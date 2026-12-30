@@ -28,7 +28,11 @@ export class CloudflareResources {
     sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_owned (
       resource TEXT PRIMARY KEY, worker TEXT NOT NULL) WITHOUT ROWID`);
     sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_workers (
-      worker TEXT PRIMARY KEY, modified TEXT, agent_id TEXT) WITHOUT ROWID`);
+      worker TEXT PRIMARY KEY, modified TEXT, agent_id TEXT, deployed_at INTEGER) WITHOUT ROWID`);
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(cloudflare_workers)").toArray();
+    if (!columns.some(({ name }) => name === "deployed_at")) {
+      sql.exec("ALTER TABLE cloudflare_workers ADD COLUMN deployed_at INTEGER");
+    }
   }
 
   own(resource: string, worker: string): void {
@@ -41,13 +45,28 @@ export class CloudflareResources {
   }
 
   /** Notes who deployed a test copy, whose cost is then that agent's. */
-  noteDeploy(agentId: string, worker: string): void {
+  noteDeploy(agentId: string, worker: string, now = Date.now()): void {
     this.#sql.exec(
-      `INSERT INTO cloudflare_workers (worker, agent_id) VALUES (?, ?)
-       ON CONFLICT (worker) DO UPDATE SET agent_id = excluded.agent_id`,
+      `INSERT INTO cloudflare_workers (worker, agent_id, deployed_at) VALUES (?, ?, ?)
+       ON CONFLICT (worker) DO UPDATE SET agent_id = excluded.agent_id, deployed_at = excluded.deployed_at`,
       worker,
       agentId,
+      now,
     );
+  }
+
+  /** Who deployed `worker`, and when, if recorded. */
+  deployerOf(worker: string): { agentId: string; deployedAt: number | null } | undefined {
+    const row = this.#sql
+      .exec<{ agent_id: string | null; deployed_at: number | null }>(
+        "SELECT agent_id, deployed_at FROM cloudflare_workers WHERE worker = ?",
+        worker,
+      )
+      .toArray()[0];
+    if (row === undefined || row.agent_id === null || row.agent_id === "") {
+      return undefined;
+    }
+    return { agentId: row.agent_id, deployedAt: row.deployed_at };
   }
 
   async readNamespaces(read: ReadCloudflare): Promise<void> {

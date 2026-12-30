@@ -4580,6 +4580,11 @@ img[data-awaited] {
   color: var(--quiet);
 }
 
+.letter [data-hidden-in-mail] {
+  outline: 1px dashed var(--warning);
+  padding-inline: 2px;
+}
+
 .letter-line {
   display: flex;
   align-items: baseline;

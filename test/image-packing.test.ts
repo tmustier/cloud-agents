@@ -216,16 +216,14 @@ describe("images no request will send again", () => {
     }
     store.save("i0", images.get("i0") ?? "");
 
-    expect(await store.cool(keepTwo, false)).toBe(false);
-    expect(objects.size).toBe(0);
-    expect(await store.cool(keepTwo, true)).toBe(false);
+    expect(await store.cool(keepTwo)).toBe(false);
 
     expect(hot(database)).toEqual(["i0", "i4"]);
     expect([...objects.values()].map(({ length }) => length)).toEqual([3_300_006]);
     for (const [id, data] of images) {
       expect(await whole(store, id)).toBe(data);
     }
-    expect(await store.cool({ count: 0, size: 0 }, true)).toBe(false);
+    expect(await store.cool({ count: 0, size: 0 })).toBe(false);
     expect(hot(database)).toEqual([]);
     expect(objects.size).toBe(2);
     for (const [id, data] of images) {
@@ -233,21 +231,29 @@ describe("images no request will send again", () => {
     }
   });
 
-  it("go once there are enough of them for a batch, a batch at a time", async () => {
+  it("go at once when a request leaves them out, a batch of at most 16 MB at a time", async () => {
     const { database, storage } = chunkStorage();
     const { cold, objects } = coldBucket();
-    const store = new SqlImageStore(storage, cold);
-    for (let n = 0; n < 30; n++) {
-      store.save(`i${String(n).padStart(2, "0")}`, base64Of(1_500_000, n));
+    const work: Array<Promise<unknown>> = [];
+    const store = new SqlImageStore(storage, cold, (done) => work.push(done));
+    const ids = Array.from({ length: 30 }, (_, n) => `i${String(n).padStart(2, "0")}`);
+    for (const [n, id] of ids.entries()) {
+      store.save(id, base64Of(1_500_000, n));
     }
-    const calls = [];
-    for (let more = true; more;) {
-      more = await store.cool(keepTwo, false);
-      calls.push(more);
-    }
-    expect(calls).toEqual([true, true, true, false]);
-    expect(objects.size).toBe(3);
-    expect(hot(database)).toHaveLength(2 + 28 - 3 * 8);
+    await Promise.all(work);
+    expect(objects.size).toBe(0);
+
+    store.carried(ids.slice(-2));
+    store.save("after", base64Of(10, 99));
+    await Promise.all(work);
+    expect([...objects.values()].map(({ length }) => length / 1_500_000)).toEqual([8, 8, 8, 4]);
+    expect(hot(database)).toEqual(["after", "i28", "i29"]);
+
+    store.carried(["i28", "i29", "after"]);
+    store.carried([]);
+    await Promise.all(work);
+    expect(hot(database)).toEqual([]);
+    expect(await whole(store, "i00")).toBe(base64Of(1_500_000, 0));
   });
 
   it("come back for a request, and stay while it is among the newest", async () => {
@@ -258,7 +264,7 @@ describe("images no request will send again", () => {
     for (const [id, image] of data) {
       store.save(id, image);
     }
-    await store.cool({ count: 1, size: 100_000_000 }, true);
+    await store.cool({ count: 1, size: 100_000_000 });
     expect(hot(database)).toEqual(["c"]);
 
     await store.warm(["a", "c", "a"]);
@@ -269,7 +275,7 @@ describe("images no request will send again", () => {
     expect(await whole(store, "a")).toBe(data[0]?.[1]);
     expect(reads).toEqual([]);
 
-    await store.cool({ count: 1, size: 100_000_000 }, true);
+    await store.cool({ count: 1, size: 100_000_000 });
     expect(hot(database)).toEqual(["a"]);
     expect(reads).toEqual([]);
   });
@@ -283,7 +289,7 @@ describe("images no request will send again", () => {
     store.save("b", base64Of(10, 4));
     const pieces = store.read("a")[Symbol.asyncIterator]();
     const first = await pieces.next();
-    await store.cool({ count: 1, size: 100_000_000 }, true);
+    await store.cool({ count: 1, size: 100_000_000 });
     const rest: Array<string> = [];
     for (let next = await pieces.next(); next.done !== true; next = await pieces.next()) {
       rest.push(next.value);
@@ -299,7 +305,7 @@ describe("images no request will send again", () => {
     const odd = `${base64Of(1_500_000, 5)}QQ`;
     store.save("odd", odd);
     store.save("new", base64Of(10, 6));
-    await store.cool({ count: 1, size: 100_000_000 }, true);
+    await store.cool({ count: 1, size: 100_000_000 });
     expect([...objects.values()].map(({ length }) => length)).toEqual([odd.length]);
     expect(await whole(store, "odd")).toBe(odd);
     await store.warm(["odd"]);
@@ -340,7 +346,7 @@ describe("images no request will send again", () => {
     expect(await store.register(entries, { count: 2, size: 100_000_000 })).toBe(true);
     expect(await store.register(entries, { count: 2, size: 100_000_000 })).toBe(false);
     store.save("e".repeat(16), base64Of(10, 9));
-    await store.cool({ count: 3, size: 100_000_000 }, true);
+    await store.cool({ count: 3, size: 100_000_000 });
     expect(hot(database)).toEqual(["a", "d", "e"].map((id) => id.repeat(16)));
     for (const [id, data] of old) {
       expect(await whole(store, id)).toBe(data);
@@ -400,7 +406,7 @@ describe("a request whose images went to R2", () => {
     const image = `iVBORw0KGgo${base64Of(1_200_000, 7)}`;
     const block = storedBlock({ type: "image", mimeType: "image/png", data: image }, store);
     store.save("newer", base64Of(10, 8));
-    await store.cool({ count: 1, size: 100_000_000 }, true);
+    await store.cool({ count: 1, size: 100_000_000 });
     expect(hot(database)).toEqual(["newer"]);
 
     const body = JSON.stringify({

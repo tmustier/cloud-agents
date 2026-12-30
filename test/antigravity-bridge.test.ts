@@ -94,9 +94,10 @@ describe("the Antigravity bridge", () => {
       {
         type: "http",
         name: "cloud",
-        headers: [{ name: "Authorization", value: `Bearer ${TOKEN}` }],
+        headers: [{ name: "Authorization", value: expect.stringMatching(/^Bearer [0-9a-f]{48}$/) }],
       },
     ]);
+    expect(JSON.stringify(made?.params["mcpServers"])).not.toContain(`Bearer ${TOKEN}`);
     expect(received(dir, "session/set_config_option").map((entry) => entry.params)).toEqual([
       { sessionId: "session-1", configId: "model", value: "deep" },
       { sessionId: "session-1", configId: "thought_level", value: "High" },
@@ -421,7 +422,8 @@ describe("the Antigravity bridge", () => {
       error: "prompt must be a list of ACP content blocks",
     });
     expect((await call("GET", "/events?after=-1")).status).toBe(400);
-    expect((await call("GET", "/mcp")).status).toBe(405);
+    // BRIDGE_TOKEN is not accepted on /mcp, which uses a separate per-process MCP token.
+    expect((await call("GET", "/mcp")).status).toBe(401);
     expect((await call("GET", "/nothing")).status).toBe(404);
   });
 

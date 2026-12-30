@@ -1,6 +1,7 @@
 import { HEAD, plain, words } from "../clients/pi-roam/letter.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
+import { siteOf } from "./typed-secrets.ts";
 
 /** What a call that waits for a yes would do, in the words and the order a person decides by. */
 export type AskView = {
@@ -148,6 +149,31 @@ const completeBody = (letter: JsonObject): string =>
 export function askView(tool: string, args: JsonObject, draft?: JsonObject): AskView {
   if (tool === "type_secret") {
     return typing(args);
+  }
+  if (tool === "keep_secret") {
+    return keeping(args);
+  }
+  if (tool === "test_copy_login") {
+    return {
+      title: `Lend your Anthropic sign-in to ${words(args["worker"] ?? "a test copy")}?`,
+      fields: [{ name: "Worker", value: words(args["worker"] ?? "") }],
+    };
+  }
+  if (tool === "agent_start" && typeof args["target"] === "string") {
+    const fields: Array<{ name: string; value: string }> = [
+      { name: "Target", value: args["target"] },
+    ];
+    if (typeof args["name"] === "string" && args["name"] !== "") {
+      fields.push({ name: "Name", value: args["name"] });
+    }
+    if (typeof args["cwd"] === "string" && args["cwd"] !== "") {
+      fields.push({ name: "Folder", value: args["cwd"] });
+    }
+    return {
+      title: `Start an agent on ${args["target"]}?`,
+      fields,
+      ...(typeof args["task"] === "string" && { body: args["task"] }),
+    };
   }
   const [service, name] = tool.includes("__") ? tool.split("__", 2) : [undefined, tool];
   const isSending = /^send_(draft|e?mail|message)$/.test(name ?? "");
@@ -432,13 +458,36 @@ export function draftIn(result: string, id: string): JsonObject | undefined {
 
 function typing({ secret, site, reason, part, ...others }: JsonObject): AskView {
   const what = `${words(secret ?? "a secret")}${part === undefined ? "" : ` (${words(part)})`}`;
+  const rawSite = words(site ?? "a page");
+  const normalizedSite = typeof site === "string" ? (siteOf(site) ?? rawSite) : rawSite;
   return {
-    title: `Type ${what} into ${words(site ?? "a page")}?`,
+    title: `Type ${what} into ${normalizedSite}?`,
     fields: Object.entries(others).map(([key, value]) => ({
       name: sentence(key),
       value: words(value),
     })),
     ...(reason !== undefined && { body: words(reason) }),
+  };
+}
+
+function keeping({ site, name, kind, hosts, app, press, label }: JsonObject): AskView {
+  const rawSite = words(site ?? "a page");
+  const normalizedSite = typeof site === "string" ? (siteOf(site) ?? rawSite) : rawSite;
+  const appObj = isJsonObject(app) ? app : undefined;
+  const target =
+    appObj !== undefined
+      ? `app for ${words(appObj["connector"] ?? "")} (${words(appObj["for"] ?? "")})`
+      : `secret ${words(name ?? "")}`;
+  const fields: Array<{ name: string; value: string }> = [
+    { name: "Site", value: normalizedSite },
+    ...(label !== undefined ? [{ name: "Label", value: words(label) }] : []),
+    ...(press !== undefined ? [{ name: "Button", value: words(press) }] : []),
+    ...(kind !== undefined ? [{ name: "Kind", value: words(kind) }] : []),
+    ...(hosts !== undefined ? [{ name: "Hosts", value: words(hosts) }] : []),
+  ];
+  return {
+    title: `Keep ${target} from ${normalizedSite}?`,
+    fields,
   };
 }
 

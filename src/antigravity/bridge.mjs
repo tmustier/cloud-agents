@@ -3,7 +3,7 @@
  * The contract is in docs/antigravity/README.md. No dependencies: the Worker writes this file into a sandbox as text.
  */
 import { execFile, spawn } from "node:child_process";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -23,6 +23,7 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 
 const TOKEN = process.env["BRIDGE_TOKEN"] ?? "";
+const MCP_TOKEN = randomBytes(24).toString("hex");
 const PORT = Number(process.env["BRIDGE_PORT"] ?? 7431);
 const HOST = process.env["BRIDGE_HOST"] ?? "0.0.0.0";
 const DIR = process.env["BRIDGE_DIR"] ?? join(homedir(), ".antigravity-bridge");
@@ -271,6 +272,11 @@ class Agy {
   constructor(onUpdate, onExit) {
     this.#onUpdate = onUpdate;
     const stderr = openSync(join(DIR, "agy-stderr.log"), "a");
+    const childEnv = { ...process.env, SSH_CONNECTION };
+    delete childEnv["BRIDGE_TOKEN"];
+    delete childEnv["BRIDGE_DIR"];
+    delete childEnv["BRIDGE_EPOCH"];
+    delete childEnv["BRIDGE_MEMORY_URL"];
     this.#child = spawn(
       AGY_BIN,
       [
@@ -282,7 +288,7 @@ class Agy {
       ],
       {
         cwd: CWD,
-        env: { ...process.env, SSH_CONNECTION },
+        env: childEnv,
         stdio: ["pipe", "pipe", stderr],
       },
     );
@@ -456,7 +462,7 @@ function sessionParams(instructions) {
         type: "http",
         name: MCP_SERVER,
         url: `http://127.0.0.1:${PORT}/mcp`,
-        headers: [{ name: "Authorization", value: `Bearer ${TOKEN}` }],
+        headers: [{ name: "Authorization", value: `Bearer ${MCP_TOKEN}` }],
       },
     ],
     _meta: { antigravity },
@@ -1341,19 +1347,22 @@ function digest(value) {
   return createHash("sha256").update(value).digest();
 }
 
-function hasToken(request) {
-  return timingSafeEqual(digest(request.headers.authorization ?? ""), digest(`Bearer ${TOKEN}`));
+function hasToken(request, expected = TOKEN) {
+  return timingSafeEqual(digest(request.headers.authorization ?? ""), digest(`Bearer ${expected}`));
 }
 
 async function route(request) {
-  if (!hasToken(request)) {
-    return { status: 401, json: { error: "This needs the bridge's token" } };
-  }
   const url = new URL(request.url ?? "/", "http://bridge");
-  const path = `${request.method} ${url.pathname}`;
   if (url.pathname === "/mcp") {
+    if (!hasToken(request, MCP_TOKEN)) {
+      return { status: 401, json: { error: "This needs the MCP token" } };
+    }
     return serveMcp(request, await readJson(request));
   }
+  if (!hasToken(request, TOKEN)) {
+    return { status: 401, json: { error: "This needs the bridge's token" } };
+  }
+  const path = `${request.method} ${url.pathname}`;
   switch (path) {
     case "GET /health":
       return {

@@ -54,6 +54,28 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
+const EXPIRES_AS_REPLACED = `
+  const { setTimeout: later, clearTimeout: forget } = window;
+  const notice = () => document.querySelector(".toasts")?.textContent ?? "";
+  const waiting = new Map();
+  let held = 0;
+  window.replaced = 0;
+  window.setTimeout = (run, ms, ...rest) => {
+    if (ms !== 5000 || notice() === "") return later(run, ms, ...rest);
+    waiting.set(--held, { run, of: notice() });
+    return held;
+  };
+  window.clearTimeout = (timer) => void (waiting.delete(timer) || forget(timer));
+  new MutationObserver(() => {
+    for (const [timer, { run, of }] of waiting) {
+      if (notice() === "" || notice() === of) continue;
+      waiting.delete(timer);
+      window.replaced++;
+      run();
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+`;
 /** One word that no part of repeats, as a model that repeats itself is stopped. */
 const longWord = (length: number) =>
   Array.from({ length: Math.ceil(length / 5) }, (_, at) => `rain${at}`)
@@ -7755,6 +7777,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.mics.push(...stream.getTracks());
           return stream;
         };
+        ${EXPIRES_AS_REPLACED}
       })()`);
 
       await pull();
@@ -7795,6 +7818,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
+      await until("window.replaced === 1");
       await shows("I didn’t hear anything, so no agent started.");
       await isGone();
 
@@ -7950,6 +7974,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector(".reply-line")?.innerText === "And the figs"`);
     });
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
+  });
+
+  it("composes a reply on a question card in Focus, closes the open ask, and shows a later question", async () => {
+    const id = await start(
+      ask({
+        question: "Add a key for the test?",
+        secret: { name: "FOCUS_REPLY_KEY", kind: "env" },
+      }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    const { until, press, write, shows, during } = await openPage("/focus", {
+      width: 390,
+      height: 844,
+    });
+    const nextAsk = ask({
+      question: "Try another route?",
+      options: [{ label: "Yes" }, { label: "No" }],
+    });
+    await during(async () => {
+      await shows("Add a key for the test?");
+      await press(".focus-card .reply-line");
+      await write(nextAsk);
+      await press('.reply-box button[aria-label="Send"]');
+      await says(id, "user", nextAsk);
+      await shows("Try another route?");
+      await until(`document.querySelector(".focus-card .reply-line") !== null`);
+    });
   });
 
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {

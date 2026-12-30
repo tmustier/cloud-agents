@@ -103,6 +103,73 @@ export function hasCloudflarePlaceholder(request: Request): boolean {
   );
 }
 
+/** Whether `host` and `path` address Cloudflare's Workers Builds API. */
+export function isCloudflareBuildsPath(host: string, path: string): boolean {
+  return (
+    host.toLowerCase().replace(/\.+$/, "") === "api.cloudflare.com" &&
+    /^\/client\/v4\/accounts\/[^/]+\/builds(?:\/|$)/i.test(path)
+  );
+}
+
+// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to restrict sandbox Workers Builds requests to reads and retries.
+/** Only read calls and build retries may use a sandbox secret against Cloudflare's Workers Builds API. */
+export function buildsRequestAllowed(method: string, path: string): boolean {
+  const upper = method.toUpperCase();
+  if (upper === "GET" || upper === "HEAD") {
+    return true;
+  }
+  if (upper !== "POST") {
+    return false;
+  }
+  return (
+    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/builds\/[a-zA-Z0-9_-]+\/retry$/i.test(path) ||
+    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/triggers\/[a-zA-Z0-9_-]+\/builds$/i.test(path)
+  );
+}
+
+/** Whether `request` writes to `repo` on github.com or api.github.com. */
+export function isGitHubWriteToRepo(
+  method: string,
+  host: string,
+  path: string,
+  search: string,
+  repo: string,
+): boolean {
+  const normalizedHost = host.toLowerCase().replace(/\.+$/, "");
+  const target = repo.trim().toLowerCase();
+  if (target === "") {
+    return false;
+  }
+  const upper = method.toUpperCase();
+  const lowerPath = path.toLowerCase();
+  if (normalizedHost === "github.com") {
+    const prefix = `/${target}`;
+    const rest = lowerPath.startsWith(`${prefix}.git/`)
+      ? lowerPath.slice(prefix.length + 4)
+      : lowerPath.startsWith(`${prefix}/`)
+        ? lowerPath.slice(prefix.length)
+        : undefined;
+    if (rest === undefined) {
+      return false;
+    }
+    if (rest === "/git-receive-pack") {
+      return true;
+    }
+    return (
+      rest === "/info/refs" &&
+      new URLSearchParams(search).get("service")?.toLowerCase() === "git-receive-pack"
+    );
+  }
+  if (normalizedHost === "api.github.com") {
+    if (upper === "GET" || upper === "HEAD") {
+      return false;
+    }
+    const prefix = `/repos/${target}`;
+    return lowerPath === prefix || lowerPath.startsWith(`${prefix}/`);
+  }
+  return false;
+}
+
 const VALID_DOMAIN_PATTERN =
   /^(\*|(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
 
