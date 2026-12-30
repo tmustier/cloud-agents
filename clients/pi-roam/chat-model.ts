@@ -1,4 +1,5 @@
 import type { ShownFile } from "./agent-row.ts";
+import { withoutFileList } from "./file-list.ts";
 import { reactionOf } from "./reaction.ts";
 import {
 	IDLE,
@@ -984,9 +985,6 @@ export function withoutEnvelope(text: string): string {
 	return text.replace(/^\[source=[^\n]* author=[^\n]* requester=[^\n]*\]\n\n/, "");
 }
 
-/** The list the Worker's `formatDeliveredMessage` puts under a message for the model. */
-const FILE_LIST = "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):";
-
 type Sent = { readonly id: unknown; readonly model?: readonly { readonly content: unknown }[] | undefined };
 
 /** The row of a `cloud.message` entry as Pi keeps it, with the data the Worker's `Agent.deliver` gave it. */
@@ -997,14 +995,14 @@ export function sentRow({ id, model }: Sent, data: unknown): Row | undefined {
 		.flatMap((part) => (isRecord(part) && typeof part.text === "string" ? [part.text] : []))
 		.join("\n");
 	const { source, author, files } = isRecord(data) ? data : {};
-	const listed = Array.isArray(files) && files.length > 0 ? text.lastIndexOf(FILE_LIST) : -1;
+	const attachments = Array.isArray(files) ? files.filter(isFile) : [];
 	const entry: TimelineEntry = {
 		id: Number(id),
 		role: "user",
-		parts: [{ type: "text", text: listed === -1 ? text : text.slice(0, listed).trimEnd() }],
+		parts: [{ type: "text", text: attachments.length === 0 ? text : withoutFileList(text) }],
 		...(typeof source === "string" ? { source } : {}),
 		...(typeof author === "string" ? { author } : {}),
-		files: (Array.isArray(files) ? files : []).filter(isFile),
+		files: attachments,
 	};
 	return rowsOf([entry], IDLE)[0];
 }

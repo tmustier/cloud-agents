@@ -11,6 +11,7 @@ import type {
   JsonObject,
   LiveState,
 } from "@earendil-works/pi-durable";
+import { writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { checkerOf } from "./answer-check";
 import type { SelectedModel } from "./models";
 import { isJsonObject } from "./parse";
@@ -302,7 +303,8 @@ export type UnreadMessage = { text: string; files: Array<TimelineFile> };
 
 export function toUnread(text: string, data: JsonObject): UnreadMessage {
   const files = filesOf({ kind: "cloud.withdrawn", data });
-  return { text: plainText(withoutFiles([{ type: "text", text }], files)), files };
+  const author = typeof data["author"] === "string" ? data["author"] : undefined;
+  return { text: writtenBy(author, files.length === 0 ? text : withoutFileList(text)), files };
 }
 
 /** The files a message brought, as `Agent.deliver` recorded them. */
