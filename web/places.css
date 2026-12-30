@@ -1070,30 +1070,30 @@ main > .place {
   margin: 0;
 }
 
-.asked .said > .recording:first-child {
+.asked .said > .recording:first-child:not(:popover-open) {
   display: block;
   inline-size: 48px;
   block-size: 64px;
   aspect-ratio: auto;
 }
 
-.asked .recording > :is(img, video) {
+.asked .recording:not(:popover-open) > :is(img, video) {
   object-fit: cover;
   object-position: top;
 }
 
-.asked .recording .plays > span {
+.asked .recording:not(:popover-open) .plays > span {
   inline-size: 28px;
   block-size: 28px;
 }
 
-.asked .recording .plays svg {
+.asked .recording:not(:popover-open) .plays svg {
   inline-size: 16px;
   block-size: 16px;
 }
 
 /* So small, it is watched over the whole screen. */
-.asked .recording > :is(.whole-screen, .line) {
+.asked .recording:not(:popover-open) > :is(.whole-screen, .line) {
   display: none;
 }
 
