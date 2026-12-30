@@ -1,5 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
-import { helpersWithOldBackups } from "../src/agent-rows.ts";
+import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
+import {
+  helpersWithOldBackups,
+  writeAsked,
+  writeReport,
+  writeSeen,
+  writeStep,
+} from "../src/agent-rows.ts";
+import type { AgentFleetReport } from "../src/protocol.ts";
 import { Control, fake, nodeState } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
@@ -316,5 +324,100 @@ it("sweeps just quiet active families, leaving open questions and their helpers'
         clock.mockRestore();
       }
     }),
+  );
+});
+
+const eventInFamily = fc.record({
+  id: fc.constantFrom("head", "helper"),
+  event: fc.constantFrom(
+    "owner",
+    "read",
+    "question",
+    "failed",
+    "approval",
+    "answer",
+    "quiet",
+    "step",
+    "repeat",
+  ),
+});
+
+it("Later takes effect from the press, not its arrival; only new family events interrupt it", async () => {
+  const { sql, start, control } = fleet();
+  const history = fc.array(eventInFamily, { minLength: 1, maxLength: 10 });
+  await fc.assert(
+    fc.property(
+      history,
+      fc.nat(10),
+      fc.nat(10),
+      fc.option(fc.integer({ min: 1, max: 6 }), { nil: undefined }),
+      (events, press, delay, duration) => {
+        sql.exec("DELETE FROM agents");
+        start("head");
+        start("helper", "head");
+        const at = press % (events.length + 1);
+        const until = duration === undefined ? undefined : at + duration;
+        const later = until === undefined ? { at } : { at, until };
+        const ends = events.length;
+        const dispatch = Math.min(at + delay, ends);
+        const last = new Map<string, AgentFleetReport>();
+        const afterPress = events.slice(at);
+        const interrupted = afterPress.some(
+          ({ event }) =>
+            event === "owner" ||
+            event === "question" ||
+            event === "approval" ||
+            event === "failed" ||
+            (event === "answer" && duration === undefined),
+        );
+        const seen =
+          duration !== undefined &&
+          afterPress.slice(duration - 1).some(({ id, event }) => id === "head" && event === "read");
+        for (let time = 0; time <= ends; time++) {
+          const step = events[time - 1];
+          if (step !== undefined) {
+            const { event, id } = step;
+            const previous = last.get(id);
+            if (event === "read") {
+              writeSeen(sql, owner, id, time, time);
+            } else if (event === "owner") {
+              writeAsked(sql, owner, id, [], time);
+              last.delete(id);
+            } else if (event === "step") {
+              writeStep(sql, owner, id, "Working", time);
+            } else if (event === "repeat") {
+              if (previous !== undefined) {
+                writeReport(sql, owner, id, previous, time);
+              }
+            } else {
+              const update: AgentFleetReport = { ...report, saidThrough: time, updatedAt: time };
+              if (event === "approval") {
+                update.status = "waiting_approval";
+                update.pendingApprovals = (previous?.pendingApprovals ?? 0) + 1;
+              } else if (event === "question") {
+                update.asks = [ask(time)];
+              } else if (event === "failed") {
+                update.status = "failed";
+              } else if (event === "quiet") {
+                update.quietSince = previous?.quietSince ?? previous?.saidThrough ?? 1;
+              }
+              writeReport(sql, owner, id, update, time);
+              last.set(id, update);
+            }
+          }
+          if (time === dispatch) {
+            control.putOffAgent(owner, "head", later);
+          }
+        }
+        const head = control.agent(owner, "head");
+        const helper = control.agent(owner, "helper");
+        if (!head || !helper) {
+          throw new Error("Missing family");
+        }
+        const back = until !== undefined && until <= ends;
+        expect(isPutOff(head, [head, helper], ends)).toBe(!interrupted && !back);
+        expect(isBack(head, [head, helper], ends)).toBe(!interrupted && back && !seen);
+      },
+    ),
   );
 });
