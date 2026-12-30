@@ -21,6 +21,7 @@ import {
   searchNameForOwner,
   timingSafeEqualStrings,
 } from "./auth";
+import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
 import { isMonth, parsePrice } from "./bills";
 import { visibleMembers } from "./members";
@@ -214,11 +215,26 @@ function parseGoal(value: unknown): Goal | undefined {
 }
 
 type ReachedAgent = {
-  record: AgentRecord;
+  record: RouteAgent;
   access: AgentAccess;
   /** Its owner's. */
   control: ReturnType<typeof controlForOwner>;
 };
+
+async function forRoute(
+  control: ReachedAgent["control"],
+  owner: string,
+  id: string,
+): Promise<RouteAgent | undefined> {
+  try {
+    return await control.agentForRoute(owner, id);
+  } catch (error) {
+    if (!missingMethod(error, "agentForRoute")) {
+      throw error;
+    }
+    return control.agent(owner, id);
+  }
+}
 
 /** Agent `id` for `person`: their own, or one another member shared with the workspace. */
 async function reachAgent(
@@ -227,14 +243,14 @@ async function reachAgent(
   defaultOwner: string,
 ): Promise<ReachedAgent | undefined> {
   const own = controlForOwner(person, defaultOwner);
-  const record = await own.agent(person, id);
+  const record = await forRoute(own, person, id);
   if (record !== undefined) {
     return { record, access: "owner", control: own };
   }
   const shared = await Promise.all(
     (await getDirectory().sharers(person)).map(async (sharer) => {
       const control = controlForOwner(sharer, defaultOwner);
-      const theirs = await control.agent(sharer, id);
+      const theirs = await forRoute(control, sharer, id);
       const access = theirs === undefined ? undefined : accessTo(theirs, person);
       return theirs === undefined || access === undefined
         ? undefined
@@ -614,10 +630,10 @@ async function answerApi(
         await directory.setDefaultSharing(sharing);
       }
       if (request.method === "GET" || request.method === "PUT") {
-        const members = await directory.listUsers();
+        const { members, sharing } = await directory.pageInfo(owner);
         return json({
           me: { owner, role: principal.role },
-          sharing: await directory.defaultSharing(),
+          sharing,
           members: visibleMembers(members, principal.role, env.OWNER),
         });
       }
@@ -958,10 +974,11 @@ async function answerApi(
     if (parts[0] === "push") {
       if (request.method === "GET" && parts.length === 1) {
         const endpoint = url.searchParams.get("endpoint");
-        return json({
-          key: await control.pushKey(),
-          on: endpoint !== null && (await control.hasPushDevice(endpoint)),
-        });
+        const [key, on] = await Promise.all([
+          control.pushKey(),
+          endpoint !== null && control.hasPushDevice(endpoint),
+        ]);
+        return json({ key, on });
       }
       const body = request.method === "POST" ? await readJsonObject(request) : undefined;
       if (body !== undefined && parts.length === 1) {
@@ -1876,17 +1893,17 @@ async function answerApi(
       }
       if (action === "watches" && parts.length === 3) {
         if (request.method === "GET") {
-          const runners = await control.runnerWatches(id).catch((error: unknown) => {
-            if (missingMethod(error, "runnerWatches")) {
-              return [];
-            }
-            throw error;
-          });
-          return json([
-            ...(await control.gitHubWatches(id)),
-            ...(await control.workerWatches(id)),
-            ...runners,
+          const [github, workers, runners] = await Promise.all([
+            control.gitHubWatches(id),
+            control.workerWatches(id),
+            control.runnerWatches(id).catch((error: unknown) => {
+              if (missingMethod(error, "runnerWatches")) {
+                return [];
+              }
+              throw error;
+            }),
           ]);
+          return json([...github, ...workers, ...runners]);
         }
         if (request.method === "POST") {
           const { stop } = await readOptionalJsonObject(request);

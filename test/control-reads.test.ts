@@ -40,3 +40,30 @@ it("checks columns once per table on restart and does not re-read billing tables
   await Promise.all(work);
   expect(calls.mock.calls.some(([query]) => query.includes("github_reads"))).toBe(true);
 });
+
+it("checks route access from the latest record without decoding or sending the rest of the chat", () => {
+  const state = nodeState("control");
+  const control = new Control(state, env);
+  const { sql } = state.storage;
+  sql.exec(
+    `INSERT INTO agents(id, owner, name, model, task, created_at, sharing, asks, target,status) VALUES('one','ada','Example','test','A task',1,'prompt','[]','runner:mac','running')`,
+  );
+  const route = control.agentForRoute(owner, "one");
+  expect(route).toMatchObject({
+    id: "one",
+    owner,
+    sharing: "prompt",
+    needsYou: "question",
+    target: "runner:mac",
+  });
+  expect(control.agent(owner, "one")).toMatchObject(route ?? {});
+  expect(route).not.toHaveProperty("task");
+  expect(control.agentForRoute("bob", "one")).toBeUndefined();
+  sql.exec(
+    "UPDATE agents SET sharing = NULL, asks = NULL, plan = 'not route data', archived_at = 9",
+  );
+  const archived = control.agentForRoute(owner, "one");
+  expect(archived).not.toHaveProperty("sharing");
+  expect(archived).not.toHaveProperty("needsYou");
+  expect(archived?.archivedAt).toBe(9);
+});

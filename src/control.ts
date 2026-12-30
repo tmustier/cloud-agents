@@ -3499,6 +3499,20 @@ export class Control extends DurableObject<Env> {
     this.#listChanges.change(id);
   }
 
+  /** The identity, sharing and status fields the Worker needs before routing a call. */
+  agentForRoute(owner: string, id: string): RouteAgent | undefined {
+    const row = this.ctx.storage.sql
+      .exec<RouteRow>(
+        `SELECT id, owner, sandbox_provider, model, status, target, pending_approvals, sharing, archived_at,
+        needs_answer, CASE WHEN asks IS NOT NULL THEN '' END AS asks, owed, said_through, seen_through
+       FROM agents WHERE owner = ? AND id = ?`,
+        owner,
+        id,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : routeAgent(row);
+  }
+
   agent(owner: string, id: string): AgentRecord | undefined {
     const row = this.ctx.storage.sql
       .exec<AgentSqlRow>(
@@ -4258,26 +4272,55 @@ function parseRunState(value: string | null): AgentRunState {
 const AGENT_COLUMNS =
   "agents.*, (SELECT name FROM projects WHERE projects.id = agents.project) AS project_name";
 
-function toAgentRecord(row: AgentSqlRow): AgentRecord {
-  const record: AgentRecord = {
+type RouteRow = Pick<
+  AgentSqlRow,
+  | "id"
+  | "owner"
+  | "sandbox_provider"
+  | "model"
+  | "target"
+  | "status"
+  | "pending_approvals"
+  | "sharing"
+  | "archived_at"
+  | "needs_answer"
+  | "asks"
+  | "owed"
+  | "said_through"
+  | "seen_through"
+>;
+export type RouteAgent = Pick<
+  AgentRecord,
+  | "id"
+  | "owner"
+  | "sandboxProvider"
+  | "model"
+  | "target"
+  | "status"
+  | "pendingApprovals"
+  | "sharing"
+  | "archivedAt"
+  | "unread"
+  | "needsYou"
+>;
+
+function routeAgent(row: RouteRow): RouteAgent {
+  const status = parseRunState(row.status);
+  const pendingApprovals = row.pending_approvals ?? 0;
+  const sharing = parseSharing(row.sharing);
+  return {
     id: row.id,
     owner: row.owner,
     ...(row.sandbox_provider !== null && { sandboxProvider: row.sandbox_provider }),
-    requester: row.requester ?? row.owner,
-    name: row.name,
-    task: row.task,
     model: row.model,
-    createdAt: row.created_at,
-    status: parseRunState(row.status),
-    sandbox: row.sandbox === 1,
-    pendingApprovals: row.pending_approvals ?? 0,
-    usageInput: row.usage_input ?? 0,
-    usageOutput: row.usage_output ?? 0,
-    usageCost: row.usage_cost ?? 0,
-    updatedAt: row.updated_at ?? row.created_at,
+    status,
+    pendingApprovals,
+    ...(row.target !== null && { target: row.target }),
+    ...(row.archived_at !== null && { archivedAt: row.archived_at }),
+    ...(sharing !== undefined && sharing !== "private" && { sharing }),
     ...attentionOf({
-      status: parseRunState(row.status),
-      pendingApprovals: row.pending_approvals ?? 0,
+      status,
+      pendingApprovals,
       needsAnswer: row.needs_answer === 1,
       asks: row.asks !== null,
       owed: row.owed === 1,
@@ -4285,6 +4328,21 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
       ...(row.said_through !== null && { saidThrough: row.said_through }),
       ...(row.seen_through !== null && { seenThrough: row.seen_through }),
     }),
+  };
+}
+
+function toAgentRecord(row: AgentSqlRow): AgentRecord {
+  const record: AgentRecord = {
+    ...routeAgent(row),
+    requester: row.requester ?? row.owner,
+    name: row.name,
+    task: row.task,
+    createdAt: row.created_at,
+    sandbox: row.sandbox === 1,
+    usageInput: row.usage_input ?? 0,
+    usageOutput: row.usage_output ?? 0,
+    usageCost: row.usage_cost ?? 0,
+    updatedAt: row.updated_at ?? row.created_at,
   };
   if (row.said_through !== null) {
     record.saidThrough = row.said_through;
@@ -4307,10 +4365,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.seen_at !== null) {
     record.seenAt = row.seen_at;
-  }
-  const sharing = parseSharing(row.sharing);
-  if (sharing !== undefined && sharing !== "private") {
-    record.sharing = sharing;
   }
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
@@ -4341,9 +4395,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.activity !== null) {
     record.activity = row.activity;
   }
-  if (row.target !== null) {
-    record.target = row.target;
-  }
   if (row.cwd !== null) {
     record.cwd = row.cwd;
   }
@@ -4352,9 +4403,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.project !== null && row.project_name !== null) {
     record.project = { id: row.project, name: row.project_name };
-  }
-  if (row.archived_at !== null) {
-    record.archivedAt = row.archived_at;
   }
   if (row.schedules !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
