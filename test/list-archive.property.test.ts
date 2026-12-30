@@ -1,4 +1,5 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import { helpersWithOldBackups } from "../src/agent-rows.ts";
 import { Control, fake, nodeState } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
@@ -32,7 +33,7 @@ function fleet() {
       status: "idle",
       ...(parentId !== undefined && { parentId }),
     });
-  return { control, sql, start };
+  return { control, sql, start, reopen: () => new Control(state, env) };
 }
 
 const member = fc.record({
@@ -203,6 +204,117 @@ it("reading the last visible answer commutes with any number of silent wake-ups"
       control.reportAgentState(owner, "one", { ...report, saidThrough: through + 1 });
       control.markSeen(owner, "one", first);
       expect(current()?.unread).toBe(true);
+    }),
+  );
+});
+
+const day = 86_400_000;
+const now = 40 * day;
+const weekAgo = now - 7 * day;
+const rest = fc.record({
+  child: fc.boolean(),
+  reason: fc.oneof(
+    fc.constant("quiet"),
+    fc.constantFrom(
+      "archived",
+      "read failure",
+      "question",
+      "failed with question",
+      "working",
+      "approval",
+      "scheduled",
+      "pinned",
+      "unread",
+      "worked",
+      "seen",
+      "deadline",
+      "until news",
+    ),
+  ),
+  offset: fc.integer({ min: -1, max: 1 }),
+});
+
+it("sweeps just quiet active families, leaving open questions and their helpers' backups alone", async () => {
+  const { sql, reopen } = fleet();
+  await fc.assert(
+    fc.asyncProperty(fc.array(rest, { minLength: 1, maxLength: 12 }), async (rows) => {
+      sql.exec("DELETE FROM agents");
+      const dueBackups: Array<string> = [];
+      const families: Array<{ ids: Array<string>; kept: boolean }> = [];
+      let family: { ids: Array<string>; kept: boolean } | undefined;
+      for (const [i, { child, reason, offset }] of rows.entries()) {
+        const id = String(i);
+        const parent = child && i > 0 ? String(i - 1) : null;
+        const archived = reason === "archived";
+        if (parent === null || archived || family === undefined) {
+          family = { ids: [], kept: false };
+          families.push(family);
+        }
+        const due = weekAgo + offset;
+        const question = reason === "question" || reason === "failed with question";
+        const status =
+          reason === "working"
+            ? "running"
+            : reason === "read failure" || reason === "failed with question"
+              ? "failed"
+              : "idle";
+        const later =
+          reason === "deadline"
+            ? { at: day, until: due }
+            : reason === "until news" && family.ids.length === 0
+              ? { at: day }
+              : undefined;
+        sql.exec(
+          `INSERT INTO agents(id, parent_id, owner, name, task, model, created_at, status, archived_at, updated_at, seen_at, said_through, seen_through, owed, asks, later, pending_approvals, pinned, schedules)
+        VALUES(?, ?, ?, ?, 'task', 'test', 1, ?, ?, ?, ?, 2, ?, 1, ?, ?, ?, ?, ?)`,
+          id,
+          parent,
+          owner,
+          id,
+          status,
+          archived ? day : null,
+          reason === "worked" ? due : day,
+          reason === "seen" ? due : day,
+          reason === "unread" ? 1 : 2,
+          question ? JSON.stringify([ask(day)]) : null,
+          later ? JSON.stringify(later) : null,
+          reason === "approval" ? 1 : 0,
+          reason === "pinned" ? 1 : 0,
+          reason === "scheduled" ? JSON.stringify([schedule(id)]) : null,
+        );
+        const waiting =
+          question || reason === "working" || reason === "approval" || reason === "scheduled";
+        if (parent !== null && !waiting) {
+          dueBackups.push(id);
+        }
+        if (!archived) {
+          family.ids.push(id);
+          const recent =
+            (reason === "seen" || reason === "worked" || reason === "deadline") && offset >= 0;
+          family.kept ||=
+            waiting ||
+            recent ||
+            reason === "pinned" ||
+            reason === "unread" ||
+            (reason === "until news" && later !== undefined);
+        }
+      }
+      const mayArchive = families.flatMap(({ ids, kept }) => (kept ? [] : ids));
+      const control = reopen();
+      const agents = new Map(control.listAgents(owner, true).map((agent) => [agent.id, agent]));
+      const due = helpersWithOldBackups(sql, owner, agents, now);
+      expect(due.toSorted()).toEqual(dueBackups.toSorted());
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      try {
+        const archived = await control.archiveQuiet(owner);
+        expect(archived.toSorted()).toEqual(mayArchive.toSorted());
+        const left = control.listAgents(owner).map(({ id }) => id);
+        expect(left.toSorted()).toEqual(
+          families.flatMap(({ ids, kept }) => (kept ? ids : [])).toSorted(),
+        );
+      } finally {
+        clock.mockRestore();
+      }
     }),
   );
 });
