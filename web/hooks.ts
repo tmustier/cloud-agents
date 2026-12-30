@@ -32,6 +32,7 @@ import {
   kept,
   noteSignedIn,
   onForget,
+  stillSignedInHere,
   storeList,
   storedList,
   storedModels,
@@ -464,7 +465,7 @@ export function useAgents() {
       const before = confirmed.current;
       beginListRead();
       const answer = await api.list(before?.cursor);
-      if (request !== latest.current) {
+      if (request !== latest.current || !stillSignedInHere()) {
         return;
       }
       lastRead.current = Date.now();
@@ -511,7 +512,7 @@ export function useAgents() {
         startTransition(show);
       }
     } catch (error) {
-      if (request !== latest.current) {
+      if (request !== latest.current || !stillSignedInHere()) {
         return;
       }
       const problem = problemOf(error);

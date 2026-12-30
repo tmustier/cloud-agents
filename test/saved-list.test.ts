@@ -162,3 +162,23 @@ it("doesn't let the last tab to hide displace a later answer already saved", asy
     clock.mockRestore();
   }
 });
+
+it("invalidates in-memory rows and pending reads without clearing the new tab's device data", async () => {
+  for (const byEvent of [true, false]) {
+    const a = await page({ ...fresh, workspace: { me: { owner: "alice" } } });
+    a.storedList();
+    const reset = vi.fn();
+    a.onForget(reset);
+    const b = await page({ ...fresh, cursor: "bob", workspace: { me: { owner: "bob" } } });
+    b.storedList();
+    b.screen.dispatchEvent(new Event("pagehide"));
+    if (byEvent) {
+      a.screen.dispatchEvent(Object.assign(new Event("storage"), { key: "kept/list-session" }));
+    } else {
+      expect(a.stillSignedInHere()).toBe(false);
+    }
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(a.storedList()).toBeUndefined();
+    expect((await page()).storedList()?.cursor).toBe("bob");
+  }
+});
