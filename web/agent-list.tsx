@@ -39,7 +39,6 @@ import { askView } from "../src/ask-view.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import {
-  Loading,
   NappingCloud,
   BusyCloud,
   PosingCloud,
@@ -131,6 +130,9 @@ const SwipedContext = createContext<{
 
 /** Whether the list shows one project only, which its rows then needn't name. */
 const OneProjectContext = createContext(false);
+
+// agent-default (not a user rule): 2026-12-30 — the widths, in percent, of the names that stand in for agents until they are read.
+const COVER_ROWS = [46, 58, 38, 64, 52, 42, 60];
 
 /** The first call each agent asks its owner to allow, as a question. */
 const CallsContext = createContext<ReadonlyMap<string, string>>(new Map());
@@ -377,8 +379,13 @@ export function AgentList({
         )}
         <NotificationsOffer />
         {agents === undefined && problem === undefined && (
-          <div className="pad">
-            <Loading />
+          <div className="list-cover" role="status" aria-label="Loading your agents…">
+            {COVER_ROWS.map((width) => (
+              <div key={width}>
+                <span className="ghost" style={{ inlineSize: `${width}%` }} />
+                <span className="ghost" style={{ inlineSize: `${width + 24}%` }} />
+              </div>
+            ))}
           </div>
         )}
         {saying !== undefined && (

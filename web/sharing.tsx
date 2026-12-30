@@ -22,7 +22,8 @@ export function Choices<Value extends string>({
   disabled = false,
 }: {
   name: string;
-  value: Value;
+  /** Undefined until it is known. */
+  value: Value | undefined;
   options: ReadonlyArray<{ value: Value; label: string; about?: string | undefined }>;
   onChange: (value: Value) => void;
   disabled?: boolean;
@@ -44,6 +45,19 @@ export function Choices<Value extends string>({
             {option.about !== undefined && <span className="quiet">{option.about}</span>}
           </span>
         </label>
+      ))}
+    </div>
+  );
+}
+
+/** Stands in for `Choices` until they are read. */
+export function ChoicesCover({ rows }: { rows: number }) {
+  return (
+    <div className="choices" role="status" aria-label="Loading…">
+      {Array.from({ length: rows }, (_, index) => (
+        <span key={index} className="choice">
+          <span className="ghost" style={{ inlineSize: `${64 - (index % 3) * 14}%` }} />
+        </span>
       ))}
     </div>
   );

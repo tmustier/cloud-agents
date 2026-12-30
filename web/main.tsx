@@ -536,11 +536,11 @@ function Page() {
           </Suspense>
         ) : route.models ? (
           <Suspense fallback={<LoadingView title="Models" />}>
-            <ModelsPage agents={agents ?? []} />
+            <ModelsPage list={{ value: agents, problem }} />
           </Suspense>
         ) : route.cost ? (
           <Suspense fallback={<LoadingView title="Cost" />}>
-            <Cost agents={agents ?? []} />
+            <Cost list={{ value: agents, problem }} />
           </Suspense>
         ) : route.settings ? (
           <Suspense fallback={<LoadingView title="Settings" />}>

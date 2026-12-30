@@ -3,13 +3,12 @@ import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { Sharing } from "../src/sharing.ts";
-import { Loading } from "./cloud.tsx";
 import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import type { ProjectRow, Workspace } from "./api.ts";
 import { useAction, useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
-import { Choices } from "./sharing.tsx";
+import { Choices, ChoicesCover } from "./sharing.tsx";
 import { hasOthers } from "./workspace.ts";
 
 const NONE = "none";
@@ -115,7 +114,7 @@ export function ProjectDialog({
       >
         <h2>{title}</h2>
         <Notice problem={problem} />
-        {projects === undefined && problem === undefined && <Loading />}
+        {projects === undefined && problem === undefined && <ChoicesCover rows={5} />}
         {projects !== undefined && (
           <Choices
             name="Project"

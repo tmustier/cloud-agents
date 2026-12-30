@@ -6,12 +6,17 @@ import { BackIcon } from "./icons.tsx";
 import { InOrder } from "./in-order.tsx";
 import { placePath } from "./places.ts";
 import { usePlansLeft } from "./plan-limits.tsx";
+import type { Known } from "./question.ts";
 import { ModelSignIns, SignInsCover } from "./settings-models.tsx";
 import { UsageCover } from "./usage-cover.tsx";
 import { ModelUse, useModelUse } from "./usage-models.tsx";
 
 /** The model providers, with what is left of each subscription, and what the agents used of their models. */
-export function ModelsPage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
+export function ModelsPage({
+  list,
+}: {
+  list: Pick<Known<ReadonlyArray<AgentRow>>, "value" | "problem">;
+}) {
   const signIns = useAnswer(answers.signIns);
   const { planOf, read: limits } = usePlansLeft();
   const use = useModelUse();
@@ -46,9 +51,9 @@ export function ModelsPage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
               },
               {
                 key: "use",
-                needs: [],
+                needs: [list],
                 cover: <UsageCover count={use.days} isWhole />,
-                content: <ModelUse agents={agents} read={use} />,
+                content: <ModelUse agents={list.value ?? []} read={use} />,
               },
             ]}
             wrap={(key, drawn) =>

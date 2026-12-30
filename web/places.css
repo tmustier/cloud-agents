@@ -82,11 +82,17 @@ main > .place {
 }
 
 .app-links .place-link {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   justify-content: center;
   gap: 8px;
   color: var(--quiet);
   font-size: var(--text-dense);
+}
+
+/* Bold is wider, and would push the others aside. */
+.app-links .place-link[aria-current] {
+  color: var(--semantic-color-text-primary);
+  font-weight: inherit;
 }
 
 .list .place-link {

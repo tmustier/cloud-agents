@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import { answers } from "./answers.ts";
 import { back, useAction, useAnswer, useNarrow } from "./hooks.ts";
@@ -108,7 +108,7 @@ function useReading(asked: SettingsPart | undefined) {
     setPart(next);
     show("smooth");
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (asked !== undefined) {
       aim.current = asked;
       show("instant");

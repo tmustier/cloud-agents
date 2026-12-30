@@ -28,7 +28,7 @@ import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import { go, showInstead, useAction, useNarrow, useNow } from "./hooks.ts";
+import { go, showInstead, useAction, useLasting, useNarrow, useNow } from "./hooks.ts";
 
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
@@ -600,23 +600,46 @@ function What({
   refresh: Refresh;
 }): ReactNode {
   const { agent, key } = item;
+  const { brief, isRead } = useBrief(agent);
+  const isLate = useLasting(!isRead, BRIEF_MS);
+  const isTold = item.kind === "said" || item.kind === "result";
+  if (item.kind === "missed") {
+    return <Missed agent={agent} row={item.row} done={() => dismiss(key)} refresh={refresh} />;
+  }
+  if (!isRead && (isTold || !isLate)) {
+    return <WhatCover />;
+  }
   switch (item.kind) {
     case "approval":
-      return <Approving agent={agent} approval={item.approval} />;
+      return <Approving agent={agent} brief={brief} approval={item.approval} />;
     case "questions":
-      return <Asking agent={agent} refresh={refresh} />;
+      return <Asking agent={agent} brief={brief} refresh={refresh} />;
     case "failure":
-      return <Failure agent={agent} done={() => dismiss(key)} refresh={refresh} />;
-    case "missed":
-      return <Missed agent={agent} row={item.row} done={() => dismiss(key)} refresh={refresh} />;
+      return <Failure agent={agent} brief={brief} done={() => dismiss(key)} refresh={refresh} />;
     case "said":
     case "result":
-      return <Told agent={agent} />;
+      return <Told agent={agent} brief={brief} />;
   }
 }
 
-function Approving({ agent, approval }: { agent: AgentRow; approval: Approval }) {
-  const { brief } = useBrief(agent);
+/** With what the agent was last asked and what came of it, once that is read. */
+type Briefed = { agent: AgentRow; brief: Brief | undefined };
+
+// agent-default (not a user rule): 2026-12-30 — how long a question waits for what it is about, so that this doesn't push it down.
+const BRIEF_MS = 1000;
+
+/** Stands in for a card's contents until they are read. */
+function WhatCover() {
+  return (
+    <div className="what-cover" role="status" aria-label="Loading…">
+      <span className="ghost" />
+      <span className="ghost" />
+      <span className="ghost" />
+    </div>
+  );
+}
+
+function Approving({ agent, approval, brief }: Briefed & { approval: Approval }) {
   return (
     <>
       <Asked agent={agent} asked={brief?.asked} />
@@ -626,8 +649,7 @@ function Approving({ agent, approval }: { agent: AgentRow; approval: Approval })
 }
 
 /** What can be seen says at once what a question is about; its words are above it only when they are all there is. */
-function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
-  const { brief } = useBrief(agent);
+function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
   const { before, asked, made, answer = "" } = brief ?? {};
   const isShown = (agent.asks ?? []).some(hasShown);
   const { lead, rest } =
@@ -649,11 +671,8 @@ function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
 }
 
 /** What an agent said, which reading settles. */
-function Told({ agent }: { agent: AgentRow }) {
-  const { brief, isRead } = useBrief(agent);
-  return brief === undefined && !isRead ? (
-    <Loading />
-  ) : (
+function Told({ agent, brief }: Briefed) {
+  return (
     <>
       <Sent agent={agent} made={brief?.before} />
       <Asked agent={agent} asked={brief?.asked} />
@@ -665,15 +684,14 @@ function Told({ agent }: { agent: AgentRow }) {
 
 function Failure({
   agent,
+  brief,
   done,
   refresh,
-}: {
-  agent: AgentRow;
+}: Briefed & {
   done: () => void;
   refresh: Refresh;
 }) {
   const { pending, problem, run } = useAction();
-  const { brief } = useBrief(agent);
   return (
     <>
       <Asked agent={agent} asked={brief?.asked} />

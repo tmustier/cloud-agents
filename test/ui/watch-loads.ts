@@ -50,13 +50,18 @@ export const WATCH = `(() => {
     const tag = element.tagName.toLowerCase() + (typeof element.className === "string" && element.className !== "" ? "." + element.className.split(" ").join(".") : "");
     return tag + (text === "" ? "" : " “" + text + "”");
   };
+  /** The cloud that covers the page until there is something on it. */
+  const isOpening = () => {
+    const opening = document.querySelector("#opening:not([data-off])");
+    return opening !== null && getComputedStyle(opening).display !== "none";
+  };
   const isStandIn = (node) => {
     const element = node instanceof Element ? node : node?.parentElement;
     return !element || element.closest("[aria-hidden=true]") !== null;
   };
   new PerformanceObserver((list) => {
     for (const { sources, hadRecentInput, startTime } of list.getEntries()) {
-      for (const { node, previousRect: was, currentRect: is } of hadRecentInput ? [] : sources) {
+      for (const { node, previousRect: was, currentRect: is } of hadRecentInput || isOpening() ? [] : sources) {
         const by = Math.round(Math.max(Math.abs(is.top - was.top), Math.abs(is.left - was.left)));
         if (by >= ${SEEN_PX} && !isStandIn(node) && was.width > 0 && is.width > 0) {
           moved.push({ what: nameOf(node), by, at: Math.round(startTime) });
@@ -72,7 +77,7 @@ export const WATCH = `(() => {
   };
   const look = () => {
     const now = [...document.querySelectorAll(".loading, .cover p.quiet")].filter((one) => isSeen(one) && one.closest(".updating") === null);
-    if (now.length > loaders) {
+    if (now.length > loaders && !isOpening()) {
       loaders = now.length;
       texts = now.map((one) => one.textContent.trim());
     }
