@@ -461,12 +461,16 @@ export function useReadFor<T>(
         },
   );
   useEffect(() => {
-    const first = setTimeout(() => void refresh());
+    const first = setTimeout(() => {
+      if (immutable || isReading()) {
+        void refresh();
+      }
+    });
     return () => {
       clearTimeout(first);
       request.current?.abort();
     };
-  }, [refresh]);
+  }, [immutable, refresh]);
   return { value: immutable && found?.key !== key ? undefined : found?.value, problem, refresh };
 }
 
