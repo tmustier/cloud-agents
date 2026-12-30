@@ -10241,6 +10241,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("closes a failed voice sample and cancels pending and playing samples on departure", async () => {
+    const { page, until, shows, during } = await openPage("/settings/voice");
+    const play = async () => {
+      await shows("Play a sample");
+      await page.run(`document.querySelector('.settings-part[data-part="voice"] button').focus()`);
+      await page.enter();
+    };
+    await during(async () => {
+      await shows("Play a sample");
+      await page.run(`(() => {
+        window.contexts = [];
+        window.AudioContext = class extends AudioContext {
+          constructor() { super(); contexts.push(this); }
+          async decodeAudioData() { return this.createBuffer(1, contexts.length === 2 ? 1 : 10 * this.sampleRate, this.sampleRate); }
+          createBufferSource() { window.heard = contexts.length; return super.createBufferSource(); }
+        };
+        const ask = window.fetch;
+        window.fetch = (url, init) => {
+          if (url !== '/api/voice/sample') return ask(url, init);
+          if (contexts.length === 1) return Promise.resolve(new Response('', { status: 503 }));
+          if (contexts.length <= 3) return Promise.resolve(new Response('audio'));
+          window.pending = init.signal;
+          return new Promise((resolve, reject) => pending.addEventListener('abort', () => reject(pending.reason)));
+        };
+      })()`);
+      await play();
+      await shows("The server answered 503");
+      expect((await page.run("contexts[0].state")).value).toBe("closed");
+      await play();
+      await until('window.heard === 2 && contexts[1]?.state === "closed"');
+      await play();
+      await until('window.heard === 3 && contexts[2]?.state === "running"');
+      await page.run(
+        `window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))`,
+      );
+      await until('contexts[2].state === "closed"');
+      await play();
+      await until("window.pending?.aborted === false");
+      await page.run(
+        `history.pushState({}, "", "/"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+      );
+      await until('pending.aborted && contexts[3].state === "closed"');
+    });
+  });
+
   const speechRoom = `(() => {
     window.contexts = [];
     const Audio = window.AudioContext;
@@ -10259,7 +10304,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         super();
         window.socket = this;
         this.url = String(url);
-        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+        queueMicrotask(() => { if (this.readyState === 1) this.dispatchEvent(new Event("open")); });
       }
       said = [];
       receive(frame) {
@@ -10276,6 +10321,78 @@ describe("the Worker and its page, without containers and with a stand-in model"
       close() { this.readyState = 3; }
     };
   })()`;
+
+  it("waits for the room, keeps eight sentences in flight, and retires failed and late audio", async () => {
+    const id = await start("Check the sound");
+    const { page, during, until } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(
+        `document.querySelector('.chat .rows')?.innerText.includes('You said: Check the sound')`,
+      );
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
+      await page.run(`(() => {
+        window.sent = [];
+        window.stopped = 0;
+        window.made = 0;
+        window.analysed = 0;
+        window.WebSocket = class extends WebSocket {
+          readyState = 0;
+          send(raw) {
+            if (typeof raw === 'string' && JSON.parse(raw).type === 'speak') sent.push(JSON.parse(raw));
+          }
+          receive(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
+          say(type, i, fields = {}) { this.receive(JSON.stringify({ type, id: sent[i]?.id, ...fields })); }
+          audio(i) {
+            const bytes = new TextEncoder().encode(sent[i].id);
+            const frame = new Uint8Array(2 + bytes.length + (bytes.length % 2) + 32000);
+            frame.set([1, bytes.length, ...bytes]);
+            this.receive(frame.buffer);
+          }
+        };
+        const analyse = AnalyserNode.prototype.getByteTimeDomainData;
+        AnalyserNode.prototype.getByteTimeDomainData = function(data) { analysed++; analyse.call(this, data); };
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function(...args) { if (this.buffer.length > 1) made++; start.apply(this, args); };
+        const stop = AudioBufferSourceNode.prototype.stop;
+        AudioBufferSourceNode.prototype.stop = function() { stopped++; stop.call(this); };
+      })()`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      await until("window.socket !== undefined");
+      const sentences = Array.from({ length: 50 }, (_, n) => `Line ${n + 1}.`);
+      await worker.api("POST", `/agents/${id}/messages`, { text: sentences.join(" ") });
+      await until(`document.querySelector('.call-captions')?.innerText.includes('Line 50.')`);
+      expect((await page.run("sent.length")).value).toBe(0);
+      await page.run(`socket.readyState = 1; socket.dispatchEvent(new Event('open'))`);
+      expect((await page.run("sent.length")).value).toBe(8);
+      await page.run(`socket.say('tts_start', 0, {sampleRate:8000}); socket.audio(0)`);
+      await until("analysed > 0");
+      await page.run(
+        `socket.say('tts_error', 0); window.last = analysed; socket.say('tts_start', 0); socket.audio(0)`,
+      );
+      await page.run(
+        `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`,
+      );
+      expect((await page.run("[analysed - last, stopped, made, sent.length]")).value).toEqual([
+        0, 1, 1, 9,
+      ]);
+      await page.run(`socket.say('tts_start', 1); socket.audio(0); socket.audio(1);
+        socket.say('tts_done', 1); socket.say('tts_start', 2); socket.audio(2); socket.say('tts_done', 2, { cancelled: true });
+        socket.say('error', 3, {code:'too_many_pending'}); socket.say('speak_ack', 4, {duplicate:true});
+        socket.say('error', -1, {code:'mic_rate'});
+        for (let i = 5; i < 50; i++) socket.say('tts_done', i)`);
+      expect((await page.run("[made, stopped, new Set(sent.map(s => s.id)).size]")).value).toEqual([
+        3, 2, 50,
+      ]);
+      expect((await page.run("sent.map(s => s.text)")).value).toEqual([
+        `You said: ${sentences[0]}`,
+        ...sentences.slice(1),
+      ]);
+      await until(`document.querySelector('[data-voice-phase="listening"]') !== null`);
+      await page.run(`socket.say('tts_start', 49); socket.audio(49)`);
+      expect((await page.run("made")).value).toBe(3);
+    });
+  });
 
   it("follows work and speaks replies in a hidden chat until the pi-speech room closes", async () => {
     const id = await start("In the garden");

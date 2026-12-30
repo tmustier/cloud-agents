@@ -235,10 +235,6 @@ export function useVoice(options: Voice) {
     }
   }, [words, call?.captions, speechState?.captions]);
 
-  useLayoutEffect(() => {
-    orbRef.current?.style.setProperty("--level", (speechState?.level ?? 0).toFixed(3));
-  }, [speechState?.level]);
-
   const stopSpeech = () => {
     releaseSpeech.current?.();
     releaseSpeech.current = undefined;
@@ -291,6 +287,15 @@ export function useVoice(options: Voice) {
         stopAgent: () => {
           const currentTarget = latest.current.speech;
           return currentTarget ? currentTarget.stop() : Promise.resolve();
+        },
+        onLevel: (level) => {
+          const orb = orbRef.current;
+          if (orb && speechSession.current === session) {
+            const value = level.toFixed(3);
+            if (orb.style.getPropertyValue("--level") !== value) {
+              orb.style.setProperty("--level", value);
+            }
+          }
         },
         onState: (next) => {
           if (speechSession.current === session) {
