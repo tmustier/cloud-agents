@@ -3484,7 +3484,7 @@ export class Control extends DurableObject<Env> {
       : undefined;
     const github = this.#hasKey(GITHUB_BILLING_KEY) ? this.#github.bill(owner, shown) : undefined;
     const { true: byKey = [], false: covered = [] } = Object.groupBy(
-      this.#usage.rowsOn(owner, days),
+      this.#usage.rowsOn(owner, days, "utc"),
       ({ model }) => (keyed.has(model.split("/")[0] ?? "") ? "true" : "false"),
     );
     return {

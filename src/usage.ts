@@ -103,6 +103,10 @@ export class UsageLedger {
     sql.exec(`CREATE TABLE IF NOT EXISTS usage_days (
       day TEXT NOT NULL, agent_id TEXT NOT NULL, model TEXT NOT NULL, ${USED},
       PRIMARY KEY (day, agent_id, model)) WITHOUT ROWID`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS usage_split_days (
+      day TEXT NOT NULL, utc_day TEXT NOT NULL, agent_id TEXT NOT NULL, model TEXT NOT NULL, ${USED},
+      PRIMARY KEY (day, utc_day, agent_id, model)) WITHOUT ROWID`);
+    sql.exec("CREATE INDEX IF NOT EXISTS usage_by_utc_day ON usage_split_days (utc_day)");
   }
 
   /** Books what `totals`, all the agent has used so far, adds to its last report; nothing when the report has none. */
@@ -136,7 +140,7 @@ export class UsageLedger {
           for (const counter of COUNTERS) {
             added[counter] = Math.max(0, total[counter] - before[counter]);
           }
-          this.#book(this.#date.format(now), agent.id, model, added);
+          this.#book(now, agent.id, model, added);
         }
       }
     }
@@ -148,15 +152,24 @@ export class UsageLedger {
     const days = Array.from({ length: count }, (_, index) =>
       new Date(today - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),
     );
-    return { since: this.#since, days, rows: this.rowsOn(owner, days) };
+    return { since: this.#since, days, rows: this.rowsOn(owner, days, "local") };
   }
 
-  /** What `owner`'s agents used from the first of `days` to the last. */
-  rowsOn(owner: string, days: ReadonlyArray<string>): Array<UsageRow> {
+  /** Local dates for Models, UTC for Cost. Rows from before we kept both have only their local day. */
+  rowsOn(owner: string, days: ReadonlyArray<string>, calendar: "local" | "utc"): Array<UsageRow> {
+    const day = calendar === "utc" ? "utc_day" : "day";
     return this.#sql
       .exec<UsedRow & { day: string; agent_id: string; model: string }>(
-        `SELECT usage_days.* FROM usage_days JOIN agents ON agents.id = usage_days.agent_id
-         WHERE day >= ? AND day <= ? AND agents.owner = ? ORDER BY day`,
+        `WITH usage AS (
+           SELECT day, agent_id, model, input, output, cache_read, cache_write, cost FROM usage_days
+           UNION ALL
+           SELECT ${day}, agent_id, model, input, output, cache_read, cache_write, cost FROM usage_split_days
+         )
+         SELECT day, agent_id, usage.model, SUM(input) AS input, SUM(output) AS output,
+                SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write, SUM(cost) AS cost
+         FROM usage JOIN agents ON agents.id = usage.agent_id
+         WHERE day >= ? AND day <= ? AND agents.owner = ?
+         GROUP BY day, agent_id, usage.model ORDER BY day`,
         days[0] ?? "",
         days.at(-1) ?? "",
         owner,
@@ -180,15 +193,18 @@ export class UsageLedger {
     );
   }
 
-  #book(day: string, agentId: string, model: string, added: ModelUsage): void {
+  #book(now: number, agentId: string, model: string, added: ModelUsage): void {
+    const day = this.#date.format(now);
+    const utc = new Date(now).toISOString().slice(0, 10);
+    const table = day === utc ? "usage_days" : "usage_split_days";
+    const dates = day === utc ? [day] : [day, utc];
     this.#sql.exec(
-      `INSERT INTO usage_days (day, agent_id, model, input, output, cache_read, cache_write, cost)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (day, agent_id, model) DO UPDATE SET
+      `INSERT INTO ${table} VALUES (${dates.map(() => "?").join(", ")}, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT DO UPDATE SET
          input = input + excluded.input, output = output + excluded.output,
          cache_read = cache_read + excluded.cache_read, cache_write = cache_write + excluded.cache_write,
          cost = cost + excluded.cost`,
-      day,
+      ...dates,
       agentId,
       model,
       ...valuesOf(added),
