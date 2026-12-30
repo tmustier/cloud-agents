@@ -42,6 +42,19 @@ async function page(change?: "hooks.ts" | "page.css") {
       },
     ],
   });
+  const cloud = html.indexOf('id="opening"');
+  const styles = [...html.matchAll(/<link [^>]*rel="stylesheet"[^>]*>/g)];
+  expect(cloud).toBeGreaterThan(0);
+  expect(styles.map(([tag]) => tag)).toEqual([
+    expect.stringContaining("/assets/page-"),
+    expect.stringContaining("/assets/controls-"),
+  ]);
+  const script = html.indexOf('<script type="module"');
+  for (const { index } of styles) {
+    expect(index).toBeGreaterThan(cloud);
+    expect(index).toBeLessThan(script);
+  }
+  expect(html.slice(cloud, script)).toContain('src="data:image/svg+xml');
   const files = /<meta name="files" content="([^"]+)"/.exec(html)?.[1]?.split(" ") ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.toSorted()).toEqual(

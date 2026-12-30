@@ -64,13 +64,8 @@ const reader = {
 
 const pageChunks: Array<CodeSplittingGroup> = [
   { name: "page", test: /\/web\/.*\.css$/, tags: ["$initial"] },
-  {
-    name: "theme",
-    test: (id) =>
-      id.includes("/node_modules/") && id.endsWith(".css") && !id.endsWith(".module.css"),
-  },
-  { name: "react", test: /node_modules\/(?:react|react-dom|scheduler)\// },
-  { name: "controls", test: "/elanor-react/", tags: ["$initial"] },
+  { name: "controls", test: "/node_modules/", tags: ["$initial"] },
+  { name: "copy", test: "/elanor-react/dist/copy-button/" },
   { name: "editor", test: /\/elanor-react\/dist\/(?:composer|image-viewer|image-grid)\// },
   { name: "markdown", test: "/elanor-markdown/dist/core/" },
   {
@@ -81,21 +76,31 @@ const pageChunks: Array<CodeSplittingGroup> = [
   },
 ];
 
+const loadOrder = (tag: string) =>
+  tag.startsWith("<script") ? 2 : tag.includes("/assets/controls-") ? 1 : 0;
+
 /** Files the service worker needs for a complete page. The browser picks fallback fonts by glyph and device. */
 const namedFiles: Plugin = {
   name: "named-files",
   apply: "build",
   transformIndexHtml: {
     order: "post",
-    handler: (_html, { bundle = {} }) => {
+    handler: (html, { bundle = {} }) => {
       const files = Object.keys(bundle).flatMap((file) =>
         file.startsWith("assets/") && !file.endsWith(".map") && !file.endsWith(".woff2")
           ? [`/${file}`]
           : [],
       );
-      return [
-        { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
-      ];
+      // Vite hoists these above the opening cloud and emits dependency styles first. Keep the import
+      // order from main.tsx, and the script last: WebKit can run it before a later stylesheet arrives.
+      const assets = /<link rel="stylesheet"[^>]*>|<script type="module"[^>]*><\/script>/g;
+      const app = (html.match(assets) ?? []).sort((a, b) => loadOrder(a) - loadOrder(b)).join("\n");
+      return {
+        html: html.replaceAll(assets, "").replace("</body>", () => `${app}</body>`),
+        tags: [
+          { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
+        ],
+      };
     },
   },
 };
