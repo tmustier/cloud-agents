@@ -185,6 +185,7 @@ import {
 } from "./images";
 import type { ChunkKey } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
+import { SECRET_ASK_PARAMETERS } from "./secret-ask";
 import { secretsText } from "./secrets";
 import {
   CARD_IS_THE_APPROVAL,
@@ -2929,6 +2930,7 @@ export class Agent extends DurableObject<Env> {
                     type: "string",
                     description: "The label of the option you recommend.",
                   },
+                  ...(inSandbox && { secret: SECRET_ASK_PARAMETERS }),
                 },
               },
             },

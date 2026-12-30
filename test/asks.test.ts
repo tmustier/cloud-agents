@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import {
   asksText,
@@ -26,6 +27,10 @@ const file = (id: string, name: string, contentType = "image/png"): Shown => ({
   name,
   contentType,
   size: 1,
+});
+
+const secretQuestion = (secret: JsonObject) => ({
+  questions: [{ question: "Add your Limrun key", secret }],
 });
 
 describe("questions to an agent's owner", () => {
@@ -64,6 +69,57 @@ describe("questions to an agent's owner", () => {
     ];
     for (const [args, says] of wrong) {
       expect(() => asks(args)).toThrow(says);
+    }
+  });
+
+  it("asks for a secret with everything but its value, which it asks for anew once something changes", () => {
+    const secret = {
+      name: "LIMRUN_API_KEY",
+      kind: "request",
+      hosts: ["https://API.limrun.com"],
+      link: "https://console.limrun.com/keys",
+    };
+    const before = asks(secretQuestion(secret));
+    expect(before[0]).toMatchObject({
+      options: [],
+      secret: {
+        name: "LIMRUN_API_KEY",
+        use: {
+          kind: "proxy",
+          hosts: ["api.limrun.com"],
+          header: "Authorization: Bearer {secret}",
+        },
+        link: "https://console.limrun.com/keys",
+      },
+    });
+    expect(asksText(before)).toBe(
+      "**Add your Limrun key**\nOpen the conversation to add it there.",
+    );
+    expect(asks(secretQuestion(secret), before)[0]?.id).toBe(before[0]?.id);
+    const elsewhere = { ...secret, hosts: ["api.example.com"] };
+    expect(asks(secretQuestion(elsewhere), before)[0]?.id).not.toBe(before[0]?.id);
+    expect(asks(secretQuestion({ name: "CARD", kind: "card" }))[0]?.secret?.use).toEqual({
+      kind: "typed",
+      form: "card",
+      card: "",
+    });
+  });
+
+  it("says what is wrong with a secret it asks for", () => {
+    const wrong: Array<[JsonObject, string]> = [
+      [{ secret: "KEY" }, "an object"],
+      [{ secret: { name: "my key", kind: "env" } }, "named like an environment variable"],
+      [{ secret: { name: "KEY" } }, "kind is request, env, card or text"],
+      [{ secret: { name: "KEY", kind: "request" } }, "needs hosts"],
+      [{ secret: { name: "KEY", kind: "request", hosts: ["*"] } }, "name the hosts"],
+      [{ secret: { name: "KEY", kind: "env", link: "javascript:alert(1)" } }, "https address"],
+      [
+        { secret: { name: "KEY", kind: "env" }, options: [{ label: "Yes" }, { label: "No" }] },
+        "no options",
+      ],
+    ];
+    for (const [of, says] of wrong) {
+      expect(() => asks({ questions: [{ question: "Add it", ...of }] })).toThrow(says);
     }
   });
 

@@ -551,7 +551,7 @@ main > .place {
   background: none;
 }
 
-.focus-card :is(.question h3, .question p, .questions .buttons) {
+.focus-card :is(.question h3, .question p, .question .fields, .questions .buttons) {
   padding-inline: 0;
 }
 

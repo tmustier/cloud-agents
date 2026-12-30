@@ -4335,6 +4335,81 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("takes a secret an agent asks for from a form that lacks only its value, which the agent never sees", async () => {
+    const value = `limrun-${crypto.randomUUID()}`;
+    const id = await start(
+      ask(
+        {
+          question: "Add a Limrun key?",
+          secret: {
+            name: "LIMRUN_API_KEY",
+            kind: "request",
+            hosts: ["api.limrun.com"],
+            link: "https://console.limrun.com/keys",
+          },
+        },
+        { question: "Which phone?", options: [{ label: "Large" }, { label: "Small" }] },
+      ),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, until } = await openPage(`/a/${id}`);
+    const form = question("Add a Limrun key?");
+    await until(`(${form})?.innerText.includes("Sent only to api.limrun.com")`);
+    expect((await page.run(`(${form}).querySelector("a").href`)).value).toBe(
+      "https://console.limrun.com/keys",
+    );
+    await page.run(`(${form}).querySelector("input").focus()`);
+    await page.type(` ${value} `);
+    await until(`(() => {
+      const save = (${form}).querySelector('button[type="submit"]');
+      if (save.disabled) return false;
+      save.click();
+      return true;
+    })()`);
+    await says(id, "user", "Add a Limrun key?\n→ Saved as LIMRUN_API_KEY");
+    await until(`${form} === undefined && ${question("Which phone?")} !== undefined`);
+    expect(await rows("/secrets")).toContainEqual(
+      expect.objectContaining({
+        name: "LIMRUN_API_KEY",
+        use: {
+          kind: "proxy",
+          hosts: ["api.limrun.com"],
+          header: "Authorization: Bearer {secret}",
+        },
+      }),
+    );
+    const { json } = await worker.api("GET", `/agents/${id}/transcript`);
+    expect(JSON.stringify(json)).not.toContain(value);
+
+    const again = await start(
+      ask({
+        question: "The Limrun key ran out. Add a new one?",
+        secret: { name: "LIMRUN_API_KEY", kind: "request", hosts: ["api.limrun.com"] },
+      }),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(again)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const next = await openPage(`/a/${again}`);
+    const second = question("The Limrun key ran out. Add a new one?");
+    await next.until(`(${second})?.innerText.includes("Replaces the one from")`);
+    await next.page.run(`(${second}).querySelector("input").focus()`);
+    await next.page.type(`${value}-2`);
+    await next.until(`(() => {
+      const save = (${second}).querySelector('button[type="submit"]');
+      if (save.disabled) return false;
+      save.click();
+      return true;
+    })()`);
+    await says(again, "user", "→ Saved as LIMRUN_API_KEY");
+    expect((await rows("/secrets")).filter((one) => one["name"] === "LIMRUN_API_KEY")).toHaveLength(
+      1,
+    );
+    await worker.api("DELETE", "/secrets/LIMRUN_API_KEY");
+  });
+
   it("answers an agent's questions one by one or together, each tied to what it asked", async () => {
     const options = [{ label: "Yes", effect: "It goes out." }, { label: "No" }];
     const id = await start(

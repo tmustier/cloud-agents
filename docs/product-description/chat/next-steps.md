@@ -10,6 +10,7 @@ An agent can put a specific decision to its owner. This makes a **question**, wi
 | One whose options have something to look at | The options side by side, each a picture or a page, with what the one in the middle means under it | Swipe or press to look at another. Press the middle one to see it over the whole screen. “Choose this” answers, with five seconds to undo. The pencil answers with that option and more words. |
 | One with a picture for all of it | The picture above the choices | The same as without one. |
 | Several, of which one shows something | One after another in the same card: “1 of 3”, with a way back | Each choice or Skip goes on to the next, which has the answers so far above it, each with “Change”. After the last they are sent together, and the skipped ones closed. |
+| One that asks for a secret | A form with one empty field, for the value. A link leads to where it is made. What it is for, the hosts it is sent to and the repositories whose agents get it are in a sentence under it | Save stores it and answers “Saved as NAME”. “Change” opens the rest of the form. Skip closes it, with five seconds to undo. |
 | Several questions | One group. Each has its own choices or a text field | Select or clear a choice. “Take the agent’s picks” fills unanswered questions with recommendations, if any. It does **not** send. |
 | The small model’s reading of an answer | A short row above the message box. The words are suggestions, not necessarily the agent’s | An arrow with “Yes” or “No” sends at once. Any other suggestion goes into the message box to edit or send. |
 | Finished work on a tracked branch | Archive can appear above the box | The same action as Archive in the header. See [Archiving](archiving.md). |
@@ -35,6 +36,12 @@ A question belongs to the answer that led to it. Once the agent has finished, th
 - **The pencil** puts the option in the message box as a chip; what follows it is sent as “→ Drawer, but smaller”. In Focus, and among several questions, a text field opens in the card instead, under “Drawer, but…”. Words that name the option again are sent as written: “Drawer, but smaller” does not become “Drawer, but Drawer, but smaller”.
 - **Until they are sent,** the answers and what is being written are kept on the device: going back, opening the chat from Focus and a reload all show them as they were left.
 - **Afterwards** the held answer and the answer in the chat have a small picture of what was chosen. It opens all that could be chosen. A question that was skipped leaves its pictures in the chat.
+
+## Adding a secret
+
+An agent that lacks a key asks for it with `secret` on a question: a name, how it is used, the hosts, and the page where the key is made. Its owner pastes the value; everything else is there and can be changed. The value goes to the secrets store by the same request as from Settings, not in the answer, so neither the agent nor its transcript has it. If only the answer fails, Save sends just that again. The form starts with the repository the agent works in. A secret of that name that the agent has already is replaced where it is, and the form says from when that one is. Each secret has its own form, above any other questions. Slack shows the question with a link to the form, as a reply there would go to the agent.
+
+Source: `src/secret-ask.ts`, `web/secret-card.tsx`, `web/secret-form.tsx`.
 
 ## The interaction, event by event
 

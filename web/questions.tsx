@@ -7,33 +7,21 @@ import type { TimelineFile } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import { Thumb, Views } from "./decision.tsx";
 import { ticks } from "./haptics.ts";
-import { HeldPress, useHeightMorph, useHeld, usePresence } from "./held.tsx";
+import { HeldPress, HOLD_MS, useHeightMorph, useHeld, usePresence } from "./held.tsx";
 import { BackIcon, DoneIcon, PenIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 import { forgetReplies, useReplies } from "./replies-kept.ts";
 import type { Reply } from "./replies-kept.ts";
+import { asksSecret, SecretCard } from "./secret-card.tsx";
 import { askedOf, firstOf, hasShown, isWeighed, shownFor, withWords } from "./shown.ts";
 
-// agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
-const HOLD_MS = 5000;
 const EXIT_MS = 200;
 
 /** A question and the option its owner wants to say more about. */
 export type AboutAsk = { id: string; question: string; option: string };
 
-/**
- * An agent's open questions, each with its options and which one it would take. A lone question is answered by one
- * press; of several, whichever are answered go together, and the others stay open. Those with something to look at are
- * asked one after another, and one that was skipped is closed.
- */
-export function Questions({
-  agent,
-  onAnswered,
-  leaves = false,
-  sent: lastSent,
-  onWords,
-}: {
+type OpenQuestions = {
   agent: AgentRow;
   onAnswered: () => Promise<void>;
   /** Whether they go once answered, so that a line on the page offers to take the answer back. */
@@ -42,7 +30,28 @@ export function Questions({
   sent?: TimelineFile | undefined;
   /** Puts an option in the message box, to be sent with more words. */
   onWords?: ((about: AboutAsk) => void) | undefined;
-}) {
+};
+
+/** An agent's open questions: the secrets it asks for, each on a form of its own, and the others together. */
+export function Questions(props: OpenQuestions) {
+  const { agent, onAnswered, leaves = false } = props;
+  const asks = agent.asks ?? [];
+  return (
+    <>
+      {(agent.access === undefined ? asks.filter(asksSecret) : []).map((ask) => (
+        <SecretCard key={ask.id} agent={agent} ask={ask} onAnswered={onAnswered} leaves={leaves} />
+      ))}
+      <Choices {...props} agent={{ ...agent, asks: asks.filter((ask) => !asksSecret(ask)) }} />
+    </>
+  );
+}
+
+/**
+ * Questions, each with its options and which one the agent would take. A lone question is answered by one
+ * press; of several, whichever are answered go together, and the others stay open. Those with something to look at are
+ * asked one after another, and one that was skipped is closed.
+ */
+function Choices({ agent, onAnswered, leaves = false, sent: lastSent, onWords }: OpenQuestions) {
   const { replies, change } = useReplies(
     agent.id,
     (agent.asks ?? []).map(({ id }) => id),

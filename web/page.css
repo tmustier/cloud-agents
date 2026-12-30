@@ -5096,6 +5096,34 @@ button.view-head:active,
   margin: 8px 12px 0;
 }
 
+.question .fields {
+  margin-block-start: 16px;
+  padding-inline: 12px;
+}
+
+.question .fields p {
+  margin: 0;
+  padding: 0;
+}
+
+.question .fields b {
+  color: var(--semantic-color-text-primary);
+  font-weight: 600;
+}
+
+.question .fields .inline {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.question .does {
+  align-self: stretch;
+}
+
 .questions .skip {
   min-block-size: 44px;
   margin-inline-start: auto;
@@ -9117,8 +9145,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font-size: var(--text-body);
 }
 
-:is(.settings, .usage) :is(input:not([type="range"], [type="radio"]), select),
-.settings .pick {
+:is(.settings, .usage, .question .fields) :is(input:not([type="range"], [type="radio"]), select),
+:is(.settings, .question .fields) .pick {
   inline-size: 100%;
   min-block-size: 44px;
   padding-inline: 12px;

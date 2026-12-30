@@ -1,4 +1,4 @@
-import { Button, Input, Switch } from "@earendil-works/elanor-react";
+import { Button } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { SecretUse } from "../src/secrets.ts";
@@ -9,41 +9,13 @@ import type { SecretRow } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { EVERY_REPOSITORY, RepositoriesPicker } from "./repository-picker.tsx";
+import { AskSwitch, CardFields, isEntered, KINDS, NO_CARD } from "./secret-fields.tsx";
+import { BEARER, SecretForm } from "./secret-form.tsx";
 import { Act, Group, Item, SaveForm, Unread, ValueForm } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const BEARER = "Authorization: Bearer {secret}";
-
 type TypedUse = Extract<SecretUse, { kind: "typed" }>;
 type CardUse = Extract<SecretUse, { form: "card" }>;
-
-/** The ways an agent can use a secret, as the form for a new one offers them. */
-const KINDS = {
-  request: {
-    label: "API key",
-    example: "STRIPE_KEY",
-    about: "Added to requests to the hosts you name. Agents can’t read it.",
-  },
-  env: {
-    label: "Environment variable",
-    example: "SIGNING_KEY",
-    about: "Agents can read it, print it and send it anywhere.",
-  },
-  card: {
-    label: "Payment card",
-    example: "CARD",
-    about: "Typed into payment forms. Agents can’t read it.",
-  },
-  text: {
-    label: "Text for web forms",
-    example: "PASSPORT_NUMBER",
-    about: "Typed into web forms. Agents can’t read it.",
-  },
-} as const;
-type Kind = keyof typeof KINDS;
-
-const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind);
 
 function gistOf(use: SecretUse): string {
   switch (use.kind) {
@@ -111,7 +83,15 @@ export function Secrets({
       {secrets !== undefined && (
         <Group label="New secret">
           <Item name="Add secret" isAdd>
-            {(close) => <NewSecret refresh={refresh} onSaved={close} />}
+            {(close) => (
+              <SecretForm
+                save={async (name, repos, of) => {
+                  await api.setSecret(name, repos, of);
+                  await refresh();
+                }}
+                onSaved={close}
+              />
+            )}
           </Item>
         </Group>
       )}
@@ -225,79 +205,6 @@ function AskFirst({ use, save }: { use: TypedUse; save: (use: TypedUse) => Promi
   );
 }
 
-function AskSwitch({
-  isOn,
-  isPending = false,
-  onChange,
-}: {
-  isOn: boolean;
-  isPending?: boolean;
-  onChange: (isOn: boolean) => void;
-}) {
-  return (
-    <label className="switch">
-      <span>Ask me each time</span>
-      <Switch.Root checked={isOn} disabled={isPending} onCheckedChange={(next) => onChange(next)}>
-        <Switch.Thumb />
-      </Switch.Root>
-    </label>
-  );
-}
-
-type CardEntry = { number: string; expiry: string; code: string; name: string };
-
-const NO_CARD: CardEntry = { number: "", expiry: "", code: "", name: "" };
-
-const isEntered = (card: CardEntry): boolean =>
-  Object.values(card).every((part) => part.trim() !== "");
-
-/** The browser offers a card it has saved, as these are named like a payment form's. */
-function CardFields({ card, onChange }: { card: CardEntry; onChange: (card: CardEntry) => void }) {
-  return (
-    <>
-      <label>
-        <span>Card number</span>
-        <Input
-          autoComplete="cc-number"
-          inputMode="numeric"
-          value={card.number}
-          onChange={(event) => onChange({ ...card, number: event.target.value })}
-        />
-      </label>
-      <label>
-        <span>Expiry</span>
-        <Input
-          autoComplete="cc-exp"
-          inputMode="numeric"
-          placeholder="MM/YY"
-          value={card.expiry}
-          onChange={(event) => onChange({ ...card, expiry: event.target.value })}
-        />
-      </label>
-      <label>
-        <span>Security code</span>
-        <Input
-          type="password"
-          autoComplete="cc-csc"
-          inputMode="numeric"
-          value={card.code}
-          onChange={(event) => onChange({ ...card, code: event.target.value })}
-        />
-      </label>
-      <label>
-        <span>Name on the card</span>
-        <Input
-          autoComplete="cc-name"
-          autoCapitalize="words"
-          spellCheck={false}
-          value={card.name}
-          onChange={(event) => onChange({ ...card, name: event.target.value })}
-        />
-      </label>
-    </>
-  );
-}
-
 /** Which of the owner's addresses a card is billed to. */
 function BilledTo({
   use,
@@ -358,134 +265,6 @@ function NewCard({
       beside={beside}
     >
       <CardFields card={card} onChange={setCard} />
-    </SaveForm>
-  );
-}
-
-function NewSecret({ refresh, onSaved }: { refresh: () => Promise<void>; onSaved: () => void }) {
-  const [kind, setKind] = useState<Kind>("request");
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
-  const [card, setCard] = useState(NO_CARD);
-  const [approve, setApprove] = useState(false);
-  const [hosts, setHosts] = useState("");
-  const [header, setHeader] = useState("");
-  const [repos, setRepos] = useState<Array<string> | null>(null);
-  const named = hosts.split(/[\s,]+/).filter((host) => host !== "");
-  const asks = approve ? { approve } : {};
-  const chosenUse = (): SecretUse => {
-    switch (kind) {
-      case "request":
-        return {
-          kind: "proxy",
-          hosts: named,
-          header: header.trim() === "" ? BEARER : header.trim(),
-        };
-      case "env":
-        return { kind: "env" };
-      case "card":
-        return { kind: "typed", form: "card", card: "", ...asks };
-      case "text":
-        return { kind: "typed", form: "text", ...asks };
-    }
-  };
-  return (
-    <SaveForm
-      isReady={
-        NAME.test(name) &&
-        (kind === "card" ? isEntered(card) : value !== "") &&
-        (kind !== "request" || named.length > 0) &&
-        repos?.length !== 0
-      }
-      save={async () => {
-        await api.setSecret(name, repos, {
-          createOnly: true,
-          value: kind === "card" ? JSON.stringify(card) : value,
-          use: chosenUse(),
-        });
-        await refresh();
-      }}
-      onSaved={onSaved}
-    >
-      <label>
-        <span>Type</span>
-        <select
-          value={kind}
-          onChange={({ target }) => {
-            if (isKind(target.value)) {
-              setKind(target.value);
-            }
-          }}
-        >
-          {Object.entries(KINDS).map(([one, { label }]) => (
-            <option key={one} value={one}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p className="quiet">{KINDS[kind].about}</p>
-      <label>
-        <span>Name</span>
-        <Input
-          autoComplete="off"
-          autoCapitalize="characters"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder={KINDS[kind].example}
-          value={name}
-          onChange={(event) => setName(event.target.value.trim())}
-        />
-      </label>
-      {name !== "" && !NAME.test(name) && (
-        <p className="quiet">Use letters, digits and _, not starting with a digit.</p>
-      )}
-      {kind === "card" ? (
-        <CardFields card={card} onChange={setCard} />
-      ) : (
-        <label>
-          <span>Value</span>
-          <Input
-            type="password"
-            autoComplete="off"
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-          />
-        </label>
-      )}
-      {kind === "request" && (
-        <>
-          <label>
-            <span>Hosts</span>
-            <Input
-              autoComplete="off"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="api.stripe.com, example.com/v1"
-              value={hosts}
-              onChange={(event) => setHosts(event.target.value)}
-            />
-          </label>
-          <label>
-            <span>Header</span>
-            <Input
-              autoComplete="off"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder={BEARER}
-              value={header}
-              onChange={(event) => setHeader(event.target.value)}
-            />
-          </label>
-        </>
-      )}
-      <div className="starts-in">
-        <span>For agents in</span>
-        <RepositoriesPicker value={repos} onChange={setRepos} />
-      </div>
-      {(kind === "card" || kind === "text") && <AskSwitch isOn={approve} onChange={setApprove} />}
     </SaveForm>
   );
 }

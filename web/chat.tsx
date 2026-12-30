@@ -265,7 +265,11 @@ export function Chat({
   /** What the agent sent last, when its one question doesn't say what it is about. */
   const guess = useMemo(
     () =>
-      isAsked && asks.length === 1 && asks[0] !== undefined && !hasShown(asks[0])
+      isAsked &&
+      asks.length === 1 &&
+      asks[0] !== undefined &&
+      asks[0].secret === undefined &&
+      !hasShown(asks[0])
         ? lastSent(rows)
         : undefined,
     [asks, isAsked, rows],

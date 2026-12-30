@@ -58,7 +58,7 @@ type SecretSetting = { use: SecretUse; value: string };
 
 export type RequestHeader = { name: string; value: string; secret: string };
 
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SLOT = "{secret}";
 const BEARER = `Authorization: Bearer ${SLOT}`;
 
@@ -207,7 +207,7 @@ export function parseSecretChange(
   repos: Array<string> | undefined,
   body: unknown,
 ): SecretChange {
-  if (!NAME.test(name)) {
+  if (!SECRET_NAME.test(name)) {
     throw new Error("a secret is named like an environment variable: letters, digits and _");
   }
   if (!isJsonObject(body)) {
@@ -390,7 +390,7 @@ export function secretsText(
           `Details the platform types into a web page for you, which you cannot read. Open the page in Chrome, then call type_secret.`,
           ...list(typed),
         ]),
-    `When the task needs a credential you don't have, say which. Your owner sets it with no need to paste it here: under Secrets in the page's Settings, or on their computer with \`cloud-agents secrets set NAME --host api.example.com${where}\`, or with \`--env\` instead of \`--host\` for a tool that must hold the value. A payment card, or another detail for a web form, goes under Secrets too, as "Payment card" or "Text for web forms" (\`--card\` or \`--typed\`). You have it from your next step on.`,
+    `When the task needs a credential you don't have, ask for it with ask_owner and its \`secret\`: your owner gets a form here with all but the value filled in. They can also set it under Secrets in the page's Settings, or on their computer with \`cloud-agents secrets set NAME --host api.example.com${where}\`. You have it from your next step on.`,
   ].join("\n");
 }
 

@@ -1,6 +1,8 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isLivePage } from "./live-page.ts";
-import { isJsonObject } from "./parse.ts";
+import { formatError, isJsonObject } from "./parse.ts";
+import { parseSecretAsk } from "./secret-ask.ts";
+import type { SecretAsk } from "./secret-ask.ts";
 
 /** A picture or a web page that shows what a question or an option is about. */
 export type Shown = { id: string; name: string; contentType: string; size: number };
@@ -24,6 +26,8 @@ export type Ask = {
   /** The label of the option the agent would take. */
   pick?: string;
   shows?: Shown;
+  /** The secret it asks for, which its owner fills in on a form in place of options. */
+  secret?: SecretAsk;
   at: number;
 };
 
@@ -141,12 +145,23 @@ function readAsk(
     }
     ask.pick = pick;
   }
+  if (given["secret"] !== undefined) {
+    if (["options", "pick", "shows"].some((name) => given[name] !== undefined)) {
+      return new Error(`"${question}" asks for a secret, so it has no options, pick or shows`);
+    }
+    try {
+      ask.secret = parseSecretAsk(given["secret"]);
+    } catch (error) {
+      return new Error(`"${question}": ${formatError(error)}`);
+    }
+  }
   const same = before.find(
     (one) =>
       one.question === question &&
       one.why === ask.why &&
       one.pick === ask.pick &&
       one.shows?.id === ask.shows?.id &&
+      JSON.stringify(one.secret) === JSON.stringify(ask.secret) &&
       one.options.length === options.length &&
       options.every((option, index) => isSameOption(one.options[index], option)),
   );
@@ -282,10 +297,11 @@ export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
 /** The questions as an agent's owner reads them where there is no page. */
 export function asksText(asks: ReadonlyArray<Ask>): string {
   return asks
-    .map(({ question, why, options, pick }, index) =>
+    .map(({ question, why, options, pick, secret }, index) =>
       [
         `**${asks.length > 1 ? `${index + 1}. ` : ""}${question}**`,
         ...(why === undefined ? [] : [why]),
+        ...(secret === undefined ? [] : ["Open the conversation to add it there."]),
         ...options.map(({ label, about, effect }) => {
           const words = [about, effect].filter((one) => one !== undefined).join(" ");
           return `- ${label}${label === pick ? " (my pick)" : ""}${words === "" ? "" : `: ${words}`}`;

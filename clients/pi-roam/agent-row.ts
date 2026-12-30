@@ -34,6 +34,21 @@ export type AskOption = {
 	readonly shows?: ShownFile | undefined;
 };
 
+/** How agents use a secret (`SecretUse` in the Worker). */
+export type AskedSecretUse =
+	| { readonly kind: "proxy"; readonly hosts: string[]; readonly header: string }
+	| { readonly kind: "proxy"; readonly hosts: string[]; readonly basicUser: string }
+	| { readonly kind: "env" }
+	| { readonly kind: "typed"; readonly form: "text" }
+	| { readonly kind: "typed"; readonly form: "card"; readonly card: string };
+
+export type AskedSecret = {
+	readonly name: string;
+	readonly use: AskedSecretUse;
+	/** The page where its owner makes or finds the value. */
+	readonly link?: string | undefined;
+};
+
 export type AgentAsk = {
 	readonly id: string;
 	/** One line that makes sense on its own. */
@@ -44,6 +59,8 @@ export type AgentAsk = {
 	/** The label of the option the agent would take. */
 	readonly pick?: string | undefined;
 	readonly shows?: ShownFile | undefined;
+	/** The secret it asks for (`SecretAsk` in the Worker), which its owner fills in on a form. */
+	readonly secret?: AskedSecret | undefined;
 };
 
 /** An agent in the Worker's list (`GET /agents`). */
