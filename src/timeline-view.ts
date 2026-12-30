@@ -404,7 +404,7 @@ export function liveAppends(
       if (part.text.length > old.text.length) {
         appends.push({ to: "partial", index, text: part.text.slice(old.text.length) });
       }
-    } else if (argumentDeltas && part.type === "tool_call" && old?.type === "tool_call") {
+    } else if (part.type === "tool_call" && old?.type === "tool_call") {
       if (old.callId !== part.callId || old.name !== part.name || old.clipped !== part.clipped) {
         return undefined;
       }
@@ -419,6 +419,9 @@ export function liveAppends(
           return undefined;
         }
         if (now.length > was.length) {
+          if (!argumentDeltas) {
+            return undefined;
+          }
           appends.push({ to: "argument", index, key, text: now.slice(was.length) });
         }
       }

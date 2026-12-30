@@ -262,6 +262,17 @@ describe("timeline entries", () => {
   });
 });
 
+const sending = (args: Record<string, string>) =>
+  view([], {
+    "pi.live": {
+      generation: {
+        message: {
+          content: [{ type: "toolCall", name: "agent_send", id: "1", arguments: args }],
+        },
+      },
+    },
+  });
+
 describe("timeline feed", () => {
   it("carries a manual compaction failure across reconnects until a summary replaces it", () => {
     const feed = new TimelineFeed();
@@ -406,6 +417,15 @@ describe("timeline feed", () => {
     const legacy = new TimelineFeed();
     legacy.snapshot(call(""));
     expect(legacy.next(call("x"))?.live).toEqual(new TimelineFeed().snapshot(call("x")).live);
+  });
+
+  it("replaces reordered arguments for both versions of the page, which show the first argument", () => {
+    for (const reader of [new TimelineFeed(), new TimelineFeed(true)]) {
+      reader.snapshot(sending({ id: "abc", text: "Hi" }));
+      const event = reader.next(sending({ text: "Hi", id: "abc" }));
+      const part = event?.live?.partial[0];
+      expect(part?.type === "tool_call" && Object.keys(part.arguments)).toEqual(["text", "id"]);
+    }
   });
 
   it("sends only the text added while an answer is written", () => {
