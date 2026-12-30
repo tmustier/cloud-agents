@@ -47,8 +47,8 @@ function Layer({ of, children }: { of?: string; children: ReactNode }) {
 export type BusyFace = "busy" | "glad" | "startled";
 
 /**
- * The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and its eyes follow the balls
- * over its head.
+ * The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and in the sky
+ * its eyes follow the balls over its head.
  */
 export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
   return (
