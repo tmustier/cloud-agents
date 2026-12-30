@@ -1,8 +1,9 @@
 import type { AgentAsk, AskOption, ShownFile } from "../clients/pi-roam/agent-row.ts";
 import { filesIn } from "../clients/pi-roam/chat-model.ts";
-import type { AskedWith, Shown, Turn } from "../clients/pi-roam/chat-model.ts";
+import type { AskedWith, Made, Shown, Turn } from "../clients/pi-roam/chat-model.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { isLivePage } from "../src/live-page.ts";
+import { uiViewKind } from "../src/ui-views.ts";
 import { answeredIn } from "./answered.ts";
 
 /** Whether its options are looked at one by one, each with what it shows. */
@@ -123,4 +124,42 @@ export function askedNow(
     elsewhere: new Set([...answered, ...open.map(({ question }) => question)]),
     files: new Set(open.flatMap((ask) => filesIn(askedOf(ask)).map(({ id }) => id))),
   };
+}
+
+/** Keeps each interactive file in its own row when a turn folds several groups of results into one. */
+export function previewRows(made: Made): Array<Made> {
+  const ordinary: Array<TimelineFile> = [];
+  const views: Array<TimelineFile> = [];
+  const pages: Array<TimelineFile> = [];
+  for (const file of made.files) {
+    if (isLivePage(file.contentType)) {
+      pages.push(file);
+    } else if (uiViewKind(file.contentType) !== undefined) {
+      views.push(file);
+    } else {
+      ordinary.push(file);
+    }
+  }
+  if (views.length + pages.length === 0) {
+    return [made];
+  }
+  const rows: Array<Made> = [];
+  if (ordinary.length + made.changes.length + made.pictures.length > 0) {
+    rows.push({ ...made, files: ordinary, asked: [], agents: [] });
+  }
+  for (const file of [...views, ...pages]) {
+    rows.push({
+      kind: "made",
+      key: `preview-${file.id}`,
+      files: [file],
+      changes: [],
+      pictures: [],
+      asked: [],
+      agents: [],
+    });
+  }
+  if (made.asked.length + made.agents.length > 0) {
+    rows.push({ ...made, key: `following-${made.key}`, changes: [], pictures: [], files: [] });
+  }
+  return rows;
 }
