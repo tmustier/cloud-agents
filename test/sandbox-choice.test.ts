@@ -1,30 +1,31 @@
 import { expect, test } from "vitest";
 import { sandboxChoice } from "../web/sandbox-choice.ts";
 
-const offline = { provider: "e2b", hasKey: true } as const;
+const configured = { provider: "e2b", hasKey: true } as const;
 test("automatic follows the owner's sandbox and reacts to a removed key", () => {
+  expect(sandboxChoice(configured, undefined, undefined, "anthropic/claude").automatic).toBe("e2b");
+  const noKey = { ...configured, hasKey: false };
+  expect(sandboxChoice(noKey, undefined, undefined, undefined).automatic).toBe("cloudflare");
+  expect(sandboxChoice(noKey, "e2b", undefined, undefined).conflict).toContain("key");
+});
+
+test("an explicit E2B choice overrides a Cloudflare default", () => {
   expect(
-    sandboxChoice(offline, undefined, undefined, undefined, "anthropic/claude").automatic,
-  ).toBe("e2b");
-  const noKey = { ...offline, hasKey: false };
-  expect(sandboxChoice(noKey, undefined, undefined, undefined, undefined).automatic).toBe(
-    "cloudflare",
-  );
-  expect(sandboxChoice(noKey, "e2b", undefined, undefined, undefined).conflict).toContain("key");
+    sandboxChoice({ provider: "cloudflare", hasKey: true }, "e2b", undefined, "anthropic/claude"),
+  ).toEqual({ automatic: "cloudflare", unavailable: undefined, conflict: undefined });
 });
 
 test.each([
-  ["owner/repo", undefined, undefined],
-  [undefined, "work", undefined],
-  [undefined, undefined, "antigravity/gemini"],
+  ["work", undefined],
+  [undefined, "antigravity/gemini"],
 ])(
-  "incompatible choices use Cloudflare automatically but flag an explicit E2B override: %s %s %s",
-  (repo, profile, model) => {
-    expect(sandboxChoice(offline, undefined, repo, profile, model)).toMatchObject({
+  "incompatible choices use Cloudflare automatically but flag an explicit E2B override: %s %s",
+  (profile, model) => {
+    expect(sandboxChoice(configured, undefined, profile, model)).toMatchObject({
       automatic: "cloudflare",
       conflict: undefined,
     });
-    expect(sandboxChoice(offline, "e2b", repo, profile, model).conflict).toContain("Cloudflare");
-    expect(sandboxChoice(offline, "cloudflare", repo, profile, model).conflict).toBeUndefined();
+    expect(sandboxChoice(configured, "e2b", profile, model).conflict).toContain("Cloudflare");
+    expect(sandboxChoice(configured, "cloudflare", profile, model).conflict).toBeUndefined();
   },
 );

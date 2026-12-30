@@ -4,18 +4,15 @@ import { providerIn } from "./model-families.ts";
 export function sandboxChoice(
   settings: SandboxProviderSettings | undefined,
   picked: SandboxProvider | undefined,
-  repo: string | undefined,
   profile: string | undefined,
   model: string | undefined,
 ) {
   const requires =
-    repo !== undefined
-      ? "Repositories"
-      : profile !== undefined
-        ? "Chrome profiles"
-        : providerIn(model ?? "") === "antigravity"
-          ? "Antigravity models"
-          : undefined;
+    profile !== undefined
+      ? "Chrome profiles"
+      : providerIn(model ?? "") === "antigravity"
+        ? "Antigravity models"
+        : undefined;
   const unavailable =
     requires !== undefined
       ? `${requires} need Cloudflare.`

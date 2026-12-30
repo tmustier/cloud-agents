@@ -184,13 +184,7 @@ export function NewAgent({
     (asked !== undefined || (hasLast && (places === undefined || problem !== undefined)));
   const missing = isFinding && places !== undefined;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
-  const selection = sandboxChoice(
-    sandbox.value,
-    provider,
-    "repo" in place ? place.repo : undefined,
-    profile,
-    choice?.model,
-  );
+  const selection = sandboxChoice(sandbox.value, provider, profile, choice?.model);
   const pickPlace = (next: Place) => {
     setPicks(next);
     if (next.kind === "any") {
