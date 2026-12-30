@@ -7670,7 +7670,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "Uploaded file");
     const { page, until, press, shows, during } = await openPage(`/a/${id}`);
     await during(async () => {
-      await until(`document.querySelector(".live-page")?.clientHeight >= 200`);
+      await until(`document.querySelector('.live-page[data-drawn="true"]')?.clientHeight >= 200`);
       expect(
         (await page.run(`document.querySelector(".live-page").contentDocument === null`)).value,
       ).toBe(true);
@@ -7701,7 +7701,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const background = (color: string) =>
       until(`getComputedStyle(document.body).backgroundColor === "${color}"`);
     const saysScheme = async (scheme: string) => {
-      await until(`document.querySelector(".live-page")?.clientHeight >= 200`);
+      await until(`document.querySelector('.live-page[data-drawn="true"]')?.clientHeight >= 200`);
       await vi.waitUntil(async () => {
         await page.pressAt(".live-page", 100);
         const { value } = await page.run(`document.querySelector(".field")?.innerText`);
