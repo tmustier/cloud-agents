@@ -3960,7 +3960,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_archive",
-        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; its sandbox files are eligible for deletion after a week in the archive. This keeps its conversation and does not delete files on a paired runner. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
+        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; its sandbox files are eligible for deletion after a week in the archive, and those of an agent that another started three days after it last worked, archived or not. This keeps its conversation and does not delete files on a paired runner. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
         parameters: {
           type: "object",
           properties: {

@@ -2736,7 +2736,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     "keeps what an agent asked last in its line while it is woken without news, but nobody waiting once that is read",
     { timeout: 200_000 },
     async () => {
-      const id = await start('/schedule {"action":"add","in_minutes":1,"message":"/quiet"}');
+      const id = await start('/schedule {"action":"add","in_minutes":600,"message":"/quiet"}');
       await says(id, "assistant", "It returned: It is");
       await worker.api("POST", `/agents/${id}/messages`, { text: "Shall I merge it?" });
       const question = {
@@ -2753,15 +2753,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await agent(id))?.["unread"]).toBeUndefined();
       expect((await agent(id))?.["needsYou"]).toBeUndefined();
 
-      await vi.waitFor(async () => expect((await agent(id))?.["saidThrough"]).not.toBe(asked), {
-        // agent-default (not a user rule): 2026-12-27
-        timeout: 100_000,
-        interval: 200,
-      });
-      await vi.waitFor(async () => expect(await agent(id)).toMatchObject(question), WAIT);
-      const after = await agent(id);
-      expect(Number(after?.["saidThrough"])).toBeGreaterThan(asked);
-      expect(after?.["unread"]).toBeUndefined();
+      const schedules = `/agents/${id}/schedules`;
+      const [wake] = await rows(schedules);
+      await worker.api("POST", schedules, { run: wake?.["id"] });
+      await says(id, "assistant", "NO_REPLY");
+      await vi.waitFor(async () => {
+        const after = await agent(id);
+        expect(Number(after?.["saidThrough"])).toBeGreaterThan(asked);
+        expect(after).toMatchObject(question);
+        expect(after?.["unread"]).toBeUndefined();
+        expect(after?.["needsYou"]).toBeUndefined();
+      }, WAIT);
 
       const { page, shows, during } = await openPage(`/a/${id}`);
       await during(async () => {
