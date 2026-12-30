@@ -45,12 +45,16 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "agents": "^0.38.0",
     "aws4fetch": "^1.0.20",
+    "fflate": "0.8.4",
     "ios-haptics": "^3.4.0",
     "jose": "^6.3.1",
     "libphonenumber-js": "^1.13.19",
+    "mammoth": "1.13.1",
     "marked": "18.3.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "ssf": "0.11.2"
   },
   "devDependencies": {
     "@antithesishq/bombadil": "0.9.0",

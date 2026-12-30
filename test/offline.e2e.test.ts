@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
+  cpSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -748,7 +749,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       needsApp: { hasOther: true },
     });
     const page = await signInGmail(await setUpGmail("gmail-work", work, { app: "other" }));
-    expect(await page.text()).toContain("gmail-work is connected");
+    expect(await page.text()).toContain("Gmail (Work) is connected");
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toEqual(
         expect.arrayContaining([
@@ -1801,7 +1802,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("needs one approval for Gmail's own prompt on a plain send, reply, reply-all and draft, including signed mail", async () => {
     const connected = await signInGmail(await setUpGmail("gmail", {}, { app }));
-    expect(await connected.text()).toContain("gmail is connected");
+    expect(await connected.text()).toContain("Gmail is connected");
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toContainEqual(
         expect.objectContaining({ id: "gmail", state: "ready", approval: 3 }),
@@ -5241,7 +5242,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has a way back from a file that isn't text", async () => {
+  it("reads a PDF, a Word file, a spreadsheet and a zip in the page", async () => {
+    await onRunner("papers", async (cwd) => {
+      const open = async (name: string) => {
+        cpSync(join(import.meta.dirname, "../scripts/preview-files", name), join(cwd, name));
+        const id = await start(`/send_file ${JSON.stringify({ path: join(cwd, name) })}`, {
+          target: "runner:papers",
+          cwd,
+        });
+        await says(id, "assistant", "Uploaded file");
+        const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+        await phone.press(".made a");
+        return { id, phone };
+      };
+      const pdf = await open("family.pdf");
+      await pdf.phone.during(async () => {
+        const { until, press, page } = pdf.phone;
+        await until(`document.querySelector(".pdf-page canvas") !== null`);
+        await until(`document.querySelector(".file-about").innerText.includes("3 pages")`);
+        await until(`(() => {
+          if (document.querySelector(".file-dock q") !== null) return true;
+          const line = [...document.querySelectorAll(".textLayer span")].find((one) =>
+            one.textContent.includes("settlement papers"));
+          const box = line?.getBoundingClientRect();
+          line?.dispatchEvent(new MouseEvent("click", {
+            bubbles: true, clientX: box.left + 5, clientY: box.top + 2,
+          }));
+          return false;
+        })()`);
+        await press(".file-dock button");
+        await until('document.activeElement?.matches(".file-dock textarea") === true');
+        await page.type("Which year?");
+        await press(".file-dock button");
+        await until(`document.querySelector(".file-dock")?.innerText.startsWith("1 comment")`);
+        await press('.file-page button[aria-label="Back"]');
+        await press('button[aria-label="Send"]');
+        await says(
+          pdf.id,
+          "user",
+          "On `family.pdf` page 1:\n> The settlement papers name his father once more, but not his trade. The county archive holds the originals, which nobody has read since they were filmed.\n\nWhich year?",
+        );
+      });
+      const word = await open("family.docx");
+      await word.phone.during(async () => {
+        await word.phone.until(
+          `document.querySelector(".file-document td p")?.innerText === "Year" && document.querySelector(".file-document a")?.href === "https://archive.example.org/wells"`,
+        );
+      });
+      const costs = await open("costs.xlsx");
+      await costs.phone.during(async () => {
+        await costs.phone.until(
+          `document.querySelector('[data-row="4"]')?.innerText.replaceAll(/\\s+/g, " ") === "Films, by post 17 Dec 2026 £1,250.25 2 £2,500.50 97.9%"`,
+        );
+        expect(
+          (
+            await costs.phone.page.run(
+              `[...document.querySelectorAll(".file-text h2")].map((one) => one.innerText).join()`,
+            )
+          ).value,
+        ).toBe("Costs,Letters");
+      });
+      const zip = await open("records.zip");
+      await zip.phone.during(async () => {
+        await zip.phone.until(
+          `document.querySelector(".file-table")?.innerText.includes("registers/1841.csv")`,
+        );
+      });
+    });
+  });
+
+  it("has a way back from a file that can't be read", async () => {
     const id = await start(`/send_file ${JSON.stringify({ name: "tree.pdf", content: "a\0b" })}`);
     await says(id, "assistant", "Uploaded file");
     const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
@@ -7974,6 +8044,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector(".reply-line")?.innerText === "And the figs"`);
     });
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
+  });
+
+  it("composes a reply on a question card in Focus, closes the open ask, and shows a later question", async () => {
+    const id = await start(
+      ask({
+        question: "Add a key for the test?",
+        secret: { name: "FOCUS_REPLY_KEY", kind: "env" },
+      }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    const { until, press, write, shows, during } = await openPage("/focus", {
+      width: 390,
+      height: 844,
+    });
+    const nextAsk = ask({
+      question: "Try another route?",
+      options: [{ label: "Yes" }, { label: "No" }],
+    });
+    await during(async () => {
+      await shows("Add a key for the test?");
+      await press(".focus-card .reply-line");
+      await write(nextAsk);
+      await press('.reply-box button[aria-label="Send"]');
+      await says(id, "user", nextAsk);
+      await shows("Try another route?");
+      await until(`document.querySelector(".focus-card .reply-line") !== null`);
+    });
   });
 
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {

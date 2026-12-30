@@ -26,7 +26,15 @@ export type CommentChip = {
   on: string;
   code: string;
   text: string;
-  place?: { file: string; start: number; end: number };
+  place?: {
+    file: string;
+    start: number;
+    end: number;
+    /** Of a PDF, from 1; `start` and `end` are then letters of that page. */
+    page?: number;
+    /** A spot on that page rather than letters: how far from its left and top, from 0 to 1. */
+    spot?: { x: number; y: number };
+  };
   /** Its `code` is sent as a quote rather than as code. */
   isProse?: boolean;
 };
@@ -82,6 +90,9 @@ function blockOf(part: Message[number]): string | undefined {
       return part.text;
     case "comment": {
       const { on, code, text, isProse } = part;
+      if (code === "") {
+        return `On ${on}:\n\n${text}`;
+      }
       if (isProse === true) {
         return `On ${on}:\n${quoted(code)}\n\n${text}`;
       }

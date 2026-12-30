@@ -1,0 +1,131 @@
+.file-page > .file-pdf {
+  overflow-x: auto;
+  touch-action: pan-x pan-y;
+}
+
+.file-pdf > .file-about {
+  position: sticky;
+  inset-inline-start: 0;
+}
+
+.pdf-pages {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  padding-block-end: calc(24px + env(safe-area-inset-bottom));
+}
+
+.pdf-page {
+  position: relative;
+  margin: 0 auto 1%;
+  background: #fff;
+  color: #000;
+}
+
+.pdf-pages[data-asks] {
+  cursor: text;
+}
+
+.pdf-picture,
+.pdf-picture > canvas {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.pdf-page > a {
+  position: absolute;
+  z-index: 1;
+}
+
+.pdf-page > p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.pdf-pin {
+  position: absolute;
+  z-index: 2;
+  inline-size: 44px;
+  block-size: 44px;
+  translate: -50% -50%;
+}
+
+.pdf-pin::before {
+  position: absolute;
+  inset: 12px;
+  border: 3px solid #b7791f;
+  border-radius: 50%;
+  background: rgb(255 214 102 / 0.35);
+  box-shadow: 0 0 0 1px #fff;
+  content: "";
+}
+
+.pdf-pin[data-picked]::before {
+  border-color: #3b5bdb;
+  background: rgb(59 91 219 / 0.2);
+}
+
+/* PDF.js lays each run of text over the picture by these properties (its `web/pdf_viewer.css`). */
+.textLayer {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  color-scheme: only light;
+  letter-spacing: normal;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  transform-origin: 0 0;
+  word-spacing: normal;
+}
+
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  cursor: text;
+  transform-origin: 0% 0%;
+  white-space: pre;
+}
+
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+
+  z-index: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.textLayer .markedContent {
+  display: contents;
+}
+
+.textLayer ::selection {
+  background: rgb(0 90 255 / 0.3);
+  color: transparent;
+}
+
+.textLayer br::selection {
+  background: transparent;
+}
+
+/* On white paper, also in the dark. */
+.textLayer ::highlight(commented) {
+  background: rgb(255 200 60 / 0.4);
+}
+
+.textLayer ::highlight(picked) {
+  background: rgb(59 91 219 / 0.25);
+}

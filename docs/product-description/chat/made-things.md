@@ -50,7 +50,7 @@ stateDiagram-v2
 | **Map** | a native map view from `ui` or an older map call | Places, pins and optional photos, filters and routes. A newer version can replace the expanded view with an “Updated below” line. |
 | **The desktop** | `ui` with kind `desktop` | The agent’s screen as it was at the call, with its time and the agent’s note. While the agent works, the newest one in sight is live. A press opens the Desktop. A member sees the picture only. |
 | **A file of the workspace** | `ui` with kind `file` | Its first 12 lines, or the first of what changed in it, with “Show all *N* lines” under them; Markdown is laid out. What changed opens Files. A newer version with the same id leaves a line, “Updated below”, in place of the old one. |
-| **Other sent files** | a sent file of another type, including audio | A card one line high: a document icon, the file's name as a download link (long names cut with "…"), and the size: "1 KB" at least, whole kilobytes under a megabyte ("5 KB"), then one decimal ("2.4 MB"). |
+| **Other sent files** | a sent file of another type, including audio | A card one line high: a document icon, the file's name, which opens it in the page (long names cut with "…"), and the size: "1 KB" at least, whole kilobytes under a megabyte ("5 KB"), then one decimal ("2.4 MB"). |
 | **Started agents** | an `agent_start` call exists and is not still being written; not when it failed, unless its failure is a child's report | One agent: one line. Two or more: a fold "Started *N* agents ›" that opens to a line each. A line is the list's row in small: the *mark*, the name (bold if unread), the *status line* in grey, and the time since it last did something (no time while it works); the whole line is a link to the child. Until the child is in the list the line is only the name the agent gave it (or the first 60 characters of its task), with no mark and no link. |
 
 Inside one made row the order is fixed by kind, not by when things were made: every before-and-after pair, then the strip of tool pictures, then sent pictures, sent recordings, other files, maps, desktops and workspace files as they were shown, live pages, then started agents ([picture](../pictures/transcript/wide-made-row-order-strip-pictures-recording-file-agents.png)).
@@ -128,11 +128,17 @@ On touch, tapping a picture in a person's bubble opens the viewer without toggli
 
 Source: `web/chat-rows.tsx` (`Brought`, `Files`, `Said`), `src/timeline-view.ts` (`filesOf`, `withoutFiles`, `toQueued`), `web/chat.tsx` (the `queued` bubbles), `src/message-images.ts`.
 
+## Reading a file
+
+A file opens in the page at `/a/<agent>/file/<id>`, with “Back” at the top left. Text, code, Markdown, CSV and JSON are laid out. A PDF shows page under page and gets larger with two fingers or a trackpad; its parts are fetched as they are needed. A Word file shows as text with its headings, lists, tables and pictures, without its page layout, headers and footers. A spreadsheet shows each visible sheet as a table with the numbers written as in the file, the first 2,000 rows and 100 columns of it. A zip shows the names and sizes of what is in it. Another kind of file, one that is locked or broken, or a packed one of over 30 MB, shows its name and a button to save it.
+
+A press on a paragraph, row or line, or a selection of words, offers “Comment”. On a page of a PDF without text there, such as a scan or a picture, the comment is about that spot. Comments gather in the message box, each with the file, the place (page, row or heading) and the words it is about, and go out with the message. One can be opened again by pressing its mark in the file, to change or remove it.
+
 ## Downloads
 
 | Thing | How it is saved |
 | --- | --- |
-| A file card (the agent's or a person's) | Press the name: the browser downloads it under that name. |
+| A file card (the agent's or a person's) | Press the name, then the button at the top right: “Download”, or the share sheet on an iPhone or iPad. |
 | A picture | Open it, then "Download" in the viewer. |
 | A recording | Only through the browser's own player menu, over the whole screen. |
 | A tool picture | The viewer; the file is called "Picture". |
