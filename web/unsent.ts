@@ -119,6 +119,20 @@ export function hasUnsent(name: string): boolean {
   return (localStorage.getItem(key) ?? inTab(key)) !== null;
 }
 
+/** The current copy of one unsent item, until its writer leaves. */
+export function unsentAt(name: string): JsonObject | undefined {
+  if (!stillSignedInHere()) {
+    return undefined;
+  }
+  const key = PREFIX + name;
+  const json = inTab(key) ?? localStorage.getItem(key);
+  const value = json === null ? undefined : parse(json);
+  const writer = writerOf(value);
+  return writer === undefined || session === undefined || writer === session.owner
+    ? value
+    : undefined;
+}
+
 export const tabNames = () => new Set([...namesIn(sessionStorage), ...inMemory.keys()]);
 
 /** What was put under names that start with `kind`, by the rest of the name. */
@@ -140,15 +154,9 @@ export function unsentOf(
     if (!name.startsWith(prefix)) {
       continue;
     }
-    const json = inTab(name) ?? localStorage.getItem(name);
-    const value = json === null ? undefined : parse(json);
     const key = name.slice(prefix.length);
-    const writer = writerOf(value);
-    if (
-      value !== undefined &&
-      (writer === undefined || session === undefined || writer === session.owner) &&
-      (valid === undefined || valid(value, key))
-    ) {
+    const value = unsentAt(kind + key);
+    if (value !== undefined && (valid === undefined || valid(value, key))) {
       found.set(key, value);
     }
   }
