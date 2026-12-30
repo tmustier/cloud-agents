@@ -18,6 +18,8 @@ const CARRY_MS = 200;
 const NOT_FROM =
   ".field:focus-within, .desktop .screen, .slippy, dialog, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
 
+type Grip = { screen: HTMLElement; target: Element; caughtAt?: number };
+
 /** The screen a finger moves, until it is back in its place or gone. */
 let moving: HTMLElement | undefined;
 let waiting: (() => void) | undefined;
@@ -60,7 +62,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       | { screen: HTMLElement; timer: ReturnType<typeof setTimeout>; leaves: boolean }
       | undefined;
     const settle = (screen: HTMLElement, leaves: boolean, ms: number) => {
-      screen.style.transition = `translate ${ms}ms ease-out`;
+      screen.style.transition = `translate ${ms}ms var(--slide-ease)`;
       screen.style.translate = leaves ? "100% 0" : "0 0";
       settling = { screen, timer: setTimeout(finish, ms), leaves };
     };
@@ -90,27 +92,30 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
         settled();
       }
     };
-    let hasTicked = false;
     element.addEventListener("pointerdown", () => settling?.leaves === true && finish(), {
       capture: true,
       signal: pressed.signal,
     });
-    const stop = followSwipes<{ screen: HTMLElement; target: Element }>(element, {
+    const stop = followSwipes<Grip>(element, {
       start: (target) => {
         const screen = shown();
         const isFree =
           screen?.contains(target) === true &&
           (target.closest(NOT_FROM) === null || target.closest(DRAG_SURFACE) !== null) &&
           getSelection()?.isCollapsed !== false;
-        hasTicked = false;
         return isFree && screen !== null ? { screen, target } : undefined;
       },
       goes: ({ screen, target }, by) => by > 0 && !scrollsBack(target, screen),
-      move: ({ screen, target }, by) => {
+      move: (grip, by) => {
+        const { screen, target } = grip;
+        if (grip.caughtAt === undefined) {
+          grip.caughtAt =
+            settling?.screen === screen ? screen.getBoundingClientRect().left : endSlide(screen);
+          tickDrag(target);
+        }
         clearTimeout(settling?.timer);
         settling = undefined;
         if (moving !== screen) {
-          endSlide();
           moving = screen;
           const under = placeAt(to);
           if (under !== undefined) {
@@ -120,16 +125,12 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
             under === undefined ? "" : under === "threads" ? "list" : "place";
         }
         screen.style.transition = "none";
-        screen.style.translate = `${Math.max(by, 0)}px 0`;
-        if (!hasTicked) {
-          hasTicked = true;
-          tickDrag(target);
-        }
+        screen.style.translate = `${Math.max(grip.caughtAt + by, 0)}px 0`;
       },
-      end: ({ screen }, by, speed) => {
+      end: ({ screen, caughtAt = 0 }, by, speed) => {
         const width = screen.clientWidth;
         if (by + speed * CARRY_MS > width * FAR) {
-          const ms = (width - by) / Math.max(speed, LEAVE_SPEED);
+          const ms = (width - caughtAt - by) / Math.max(speed, LEAVE_SPEED);
           settle(screen, true, Math.min(Math.max(ms, 0), SETTLE_MS));
         } else {
           settle(screen, false, SETTLE_MS);
