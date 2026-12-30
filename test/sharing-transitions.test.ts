@@ -113,3 +113,20 @@ it("uses keyed family reads even among hundreds of archived and unrelated agents
     expect(details.join("; ")).not.toMatch(/SCAN (?:agents\b|a\b|\w+_watches\b)/);
   }
 });
+
+it("reads the watches for a large family in as few queries as for a single agent", () => {
+  const state = nodeState("control");
+  const control = new Control(state, env);
+  const { sql } = state.storage;
+  sql.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1200)
+    INSERT INTO agents(id,parent_id,owner,name,model,task,created_at)
+    SELECT i, CASE WHEN i BETWEEN 2 AND 445 THEN '1' END, 'ada', i, 'test', 'plan', i FROM n`);
+  const observed = vi.spyOn(sql, "exec");
+  expect(control.archivePlan(owner, "1200").members).toHaveLength(1);
+  const single = observed.mock.calls.length;
+  observed.mockClear();
+  expect(control.archivePlan(owner, "1").members).toHaveLength(445);
+  const calls = observed.mock.calls.length;
+  observed.mockRestore();
+  expect(calls).toBe(single);
+});
