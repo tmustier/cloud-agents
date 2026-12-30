@@ -398,3 +398,53 @@ it("a late alarm can end a checkless commit only after the grace period and whil
     ),
   );
 });
+
+it("the first failing check wakes both watches; finishing and rerunning ends only the commit", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(
+        fc.constantFrom("success", "neutral", "skipped", "failure", "cancelled", "timed_out"),
+        { minLength: 1, maxLength: 5 },
+      ),
+      fc.constantFrom("success", "failure", "error"),
+      async (outcomes, status) => {
+        const heard: Array<string> = [];
+        const { api, open } = github(async (who, _key, text) => {
+          heard.push(
+            `${who}:${text.startsWith("https://github.com/orchard/tools/pull/") ? "pull" : "commit"}:${text.includes("no longer watching") ? "end" : "keep"}`,
+          );
+        });
+        await open().add("amy", { repo, number: 7 });
+        await open().add("ben", { repo, ref: "main" });
+        const statuses = `commits/${sha}/status`;
+        api.set(statuses, { statuses: [{ id: 8, context: "deploy", state: "pending" }] });
+        const suite = { kind: "checks", sha } as const;
+        const runs = [];
+        let failed = false;
+        for (const [index, result] of outcomes.entries()) {
+          runs.push({
+            id: index + 1,
+            name: `suite-${index}`,
+            status: "completed",
+            conclusion: result,
+          });
+          api.set(`commits/${sha}/check-runs`, { check_runs: runs });
+          failed ||= ["failure", "cancelled", "timed_out"].includes(result);
+          await open().tell(repo, suite);
+          expect(heard).toEqual(failed ? ["amy:pull:keep", "ben:commit:keep"] : []);
+        }
+        heard.length = 0;
+        api.set(statuses, { statuses: [{ id: 9, context: "deploy", state: status }] });
+        await open().tell(repo, suite);
+        await open().tell(repo, suite);
+        expect(heard).toEqual(["amy:pull:keep", "ben:commit:end"]);
+        heard.length = 0;
+        api.set(statuses, { statuses: [{ id: 10, context: "deploy", state: "success" }] });
+        await open().onJob();
+        expect(heard).toEqual(["amy:pull:keep"]);
+        expect(open().list("amy")).toHaveLength(1);
+        expect(open().list("ben")).toEqual([]);
+      },
+    ),
+  );
+});
