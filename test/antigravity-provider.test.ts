@@ -59,6 +59,7 @@ async function agent(
   let running: Started | undefined;
   let epoch = 0;
   let isCutOff = false;
+  let cut = new AbortController();
   let open: string | undefined;
   let refusal: Awaited<ReturnType<AntigravityHost["refusal"]>>;
   const notices: Array<string> = [];
@@ -77,8 +78,10 @@ async function agent(
       if (isCutOff) {
         return undefined;
       }
-      return fetch(`${to.url}${path}`, {
+      const { signal } = cut;
+      const response = await fetch(`${to.url}${path}`, {
         ...init,
+        signal: init.signal === undefined ? signal : AbortSignal.any([init.signal, signal]),
         headers: { authorization: `Bearer ${to.token}`, "content-type": "application/json" },
       }).catch((error: unknown) => {
         if (init.signal?.aborted === true) {
@@ -86,6 +89,7 @@ async function agent(
         }
         return undefined;
       });
+      return signal.aborted ? undefined : response;
     });
   };
   const startBridge = async () => {
@@ -315,6 +319,11 @@ async function agent(
     },
     cutOff: (isOff: boolean) => {
       isCutOff = isOff;
+      if (isOff) {
+        cut.abort();
+      } else {
+        cut = new AbortController();
+      }
     },
     tryAgain: async () =>
       (await conversation.submit({ type: "continue" }, BACKGROUND_CONTEXT)).wait(
@@ -594,10 +603,9 @@ describe("the Antigravity CLI as an agent's model", () => {
     await vi.waitFor(async () => expect(prompts()).toHaveLength(1), 5000);
     await bridge()?.until((event) => event["type"] === "text");
     cutOff(true);
-    bridge()?.child.kill("SIGCONT");
-    await bridge()?.turn("poke", [{ text: "poked" }]);
     await vi.waitFor(async () => expect((await seen()).join()).toContain("Connection lost"), 5000);
     cutOff(false);
+    await bridge()?.turn("poke", [{ text: "poked" }]);
     expect((await ending).status).toBe("done");
     expect((await seen()).at(-1)).toBe("One. Two.poked");
     expect(prompts()).toHaveLength(2);
