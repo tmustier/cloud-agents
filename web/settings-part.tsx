@@ -1,5 +1,5 @@
 import { Button, Input } from "@earendil-works/elanor-react";
-import { useEffect, useRef, useState } from "react";
+import { createContext, use, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAction } from "./hooks.ts";
 
@@ -103,6 +103,8 @@ export function Item({
   );
 }
 
+const FormWrite = createContext<ReturnType<typeof useAction> | undefined>(undefined);
+
 /** A button that changes something at once and says so when it can't. */
 export function Act({
   label,
@@ -119,7 +121,8 @@ export function Act({
   /** What to know before saying yes to a risky one. */
   warning?: ReactNode;
 }) {
-  const action = useAction();
+  const own = useAction();
+  const action = use(FormWrite) ?? own;
   const [isAsking, setAsking] = useState(false);
   const buttons = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
@@ -157,7 +160,7 @@ export function Act({
         <button type="button" className="plain" onClick={() => setAsking(false)}>
           Keep
         </button>
-        <Notice problem={action.problem} />
+        <Notice problem={own.problem} />
       </fieldset>
     );
   }
@@ -172,7 +175,7 @@ export function Act({
       >
         {label}
       </button>
-      <Notice problem={action.problem} />
+      <Notice problem={own.problem} />
     </>
   );
 }
@@ -204,11 +207,11 @@ export function SaveForm({
     >
       {children}
       <Notice problem={action.problem} />
-      <fieldset className="does" disabled={action.pending}>
+      <fieldset className="does" disabled={action.pending} aria-busy={action.pending || undefined}>
         <Button type="submit" disabled={action.pending || !isReady}>
           {label}
         </Button>
-        {beside}
+        <FormWrite value={action}>{beside}</FormWrite>
       </fieldset>
     </form>
   );

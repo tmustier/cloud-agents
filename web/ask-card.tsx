@@ -3,7 +3,6 @@ import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
 import { HeldPress, HOLD_MS, useHeld } from "./held.tsx";
-import { Notice } from "./notice.tsx";
 
 export type AskCardOf<Ask extends AgentAsk> = {
   agent: AgentRow;
@@ -12,6 +11,15 @@ export type AskCardOf<Ask extends AgentAsk> = {
   /** Whether it goes once skipped, so that a line on the page offers to take that back. */
   leaves: boolean;
 };
+
+/** A completed form retires its question as soon as its answer is accepted, just like Skip. */
+export function useAnswered({ agent, ask, onAnswered }: AskCardOf<AgentAsk>) {
+  const { answered } = useHeld();
+  return () => {
+    answered(ask.id, { agentId: agent.id, ids: [ask.id], at: Date.now() });
+    void onAnswered();
+  };
+}
 
 /** A question that is no choice, but something its owner does on the card, or skips. */
 export function AskCard({
@@ -27,13 +35,10 @@ export function AskCard({
   children: (skip: ReactNode) => ReactNode;
 }) {
   const { id, question, why } = ask;
-  const { presses, sent, problems, press, undo } = useHeld();
+  const { presses, sent, sending, press, undo } = useHeld();
   const held = presses.get(id);
-  if (sent.has(id)) {
+  if (sent.has(id) && !sending.has(id)) {
     return null;
-  }
-  if (held !== undefined) {
-    return <HeldPress press={held} about={question} onUndo={() => undo(id)} />;
   }
   const skip = () =>
     press(id, {
@@ -43,21 +48,27 @@ export function AskCard({
       answers: { agentId: agent.id, ids: [id], at: Date.now() },
       send: async () => {
         await api.skip(agent.id, [id]);
-        await onAnswered();
+        void onAnswered();
       },
     });
   return (
-    <section className="questions" aria-label={label}>
-      <div className="question" role="group" aria-label={question}>
-        <h3>{question}</h3>
-        {why !== undefined && <p>{why}</p>}
-        {children(
-          <button type="button" className="skip" onClick={skip}>
-            Skip
-          </button>,
-        )}
-        <Notice problem={problems.get(id)} />
-      </div>
-    </section>
+    <>
+      {held !== undefined && <HeldPress press={held} about={question} onUndo={() => undo(id)} />}
+      <section
+        className="questions"
+        aria-label={label}
+        hidden={held !== undefined || sending.has(id)}
+      >
+        <div className="question" role="group" aria-label={question}>
+          <h3>{question}</h3>
+          {why !== undefined && <p>{why}</p>}
+          {children(
+            <button type="button" className="skip" onClick={skip}>
+              Skip
+            </button>,
+          )}
+        </div>
+      </section>
+    </>
   );
 }

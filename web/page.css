@@ -5093,6 +5093,10 @@ img[data-awaited] {
   background: radial-gradient(circle, currentColor 4px, transparent 4.5px);
 }
 
+.questions[hidden] {
+  display: none;
+}
+
 .questions {
   display: flex;
   flex-direction: column;
@@ -10847,6 +10851,11 @@ fieldset.does {
     translate var(--semantic-transition-movement-indicator),
     opacity var(--semantic-transition-fade),
     scale var(--semantic-transition-movement-popup);
+}
+
+.toast[data-sending] {
+  padding-inline: 16px;
+  pointer-events: none;
 }
 
 .toast[data-dragging] {
