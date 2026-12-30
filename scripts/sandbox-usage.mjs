@@ -81,9 +81,9 @@ const withProject = ready.filter((r) => r.projectMs !== undefined);
 console.log(
   `  project set up, s after the start: ${quantiles(withProject.map((r) => seconds(r.projectMs)))}`,
 );
-const loaded = ready.filter((r) => r.kbMs !== undefined);
+const loaded = (await events("sandbox_kb")).filter((r) => r.kbBytes !== undefined);
 console.log(
-  `  knowledge base loaded, s after the start: ${quantiles(loaded.map((r) => seconds(r.kbMs)))}`,
+  `  knowledge base loaded, s on first use: ${quantiles(loaded.map((r) => seconds(r.kbMs)))}`,
 );
 const downloads = loaded.filter((r) => r.kbBytes > 0);
 console.log(

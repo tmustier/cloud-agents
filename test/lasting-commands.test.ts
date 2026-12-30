@@ -4,13 +4,15 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Connection, localDaemon } from "@earendil-works/pi-env";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { LastingEnv } from "../src/lasting-commands.ts";
+import { CommandHistory, LastingEnv } from "../src/lasting-commands.ts";
 
 describe.runIf(process.platform === "linux")("lasting shell commands", () => {
   let root: string;
+  let history: CommandHistory;
   let connection: Connection;
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), "lasting-"));
+    history = new CommandHistory(root);
     connection = new Connection({ command: [localDaemon()] });
   });
   afterAll(async () => {
@@ -29,7 +31,7 @@ describe.runIf(process.platform === "linux")("lasting shell commands", () => {
       { connection, cwd: root, id: "test" },
       { id, isRestarted },
       async () => {},
-      root,
+      history,
     );
     let output = "";
     const result = await env.exec(
@@ -45,6 +47,14 @@ describe.runIf(process.platform === "linux")("lasting shell commands", () => {
     );
     return { output, exit: result.ok ? result.value.exitCode : result.error.code };
   }
+
+  it("takes one sweep for a burst, then another when due", () => {
+    const burst = new CommandHistory();
+    expect(Array.from({ length: 1000 }, (_, i) => burst.takeSweep(i)).filter(Boolean)).toHaveLength(
+      1,
+    );
+    expect(burst.takeSweep(60_000)).toBe(true);
+  });
 
   it("returns each command's merged output and status, including on replay", async () => {
     const [short, large] = await Promise.all([
@@ -75,16 +85,21 @@ describe.runIf(process.platform === "linux")("lasting shell commands", () => {
     await first.promise;
     const replay = run("live", command, true, second.resolve);
     await second.promise;
+    await run("recent", "echo recent");
     await run("expired", "true");
-    for (const path of ["live/pid", "expired/pid", "expired/exit"]) {
+    for (const path of ["live/pid", "recent/pid", "expired/pid", "expired/exit"]) {
       await utimes(join(root, path), 0, 0);
     }
+    await run("too-soon", "true");
+    expect((await run("expired", "echo unexpected", true)).exit).toBe(0);
+    history = new CommandHistory(root);
     await run("cleanup", "true");
     await writeFile(join(root, "done"), "");
     const expected = { output: "before\nafter\n", exit: 17 };
     expect(await live).toEqual(expected);
     expect(await replay).toEqual(expected);
     expect(await readFile(join(root, "starts"), "utf8")).toBe("start\n");
+    expect((await run("recent", "echo unexpected", true)).output).toBe("recent\n");
     expect((await run("expired", "echo unexpected", true)).exit).toBe("unknown");
   });
 });

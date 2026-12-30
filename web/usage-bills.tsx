@@ -194,7 +194,7 @@ function Report({
         charges={charges}
         workersPlan={isMonth ? bills.cloudflare?.plan : undefined}
         plans={isMonth ? plans : 0}
-        onPick={setPart}
+        onPick={part === undefined ? setPart : undefined}
       />
       {isMonth && <Allowance bills={bills} />}
       {isMonth && bills.settings !== undefined && (
@@ -229,7 +229,7 @@ function ServiceTable({
   charges: ReadonlyArray<Charge>;
   workersPlan: number | undefined;
   plans: number;
-  onPick: (part: Part) => void;
+  onPick: ((part: Part) => void) | undefined;
 }) {
   const base = workersPlan ?? 0;
   const services = Map.groupBy(charges, ({ service }) => service);
@@ -261,13 +261,17 @@ function ServiceTable({
           {parts.map((part) => (
             <tr key={part.key} className="within">
               <th scope="row">
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => onPick({ service, part: part.key })}
-                >
-                  {part.key}
-                </button>
+                {onPick === undefined ? (
+                  part.key
+                ) : (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => onPick({ service, part: part.key })}
+                  >
+                    {part.key}
+                  </button>
+                )}
                 {part.minutes > 0 && `, ${countText(Math.round(part.minutes))} minutes`}
               </th>
               <td>{costText(part.cost)}</td>

@@ -998,6 +998,27 @@ p.under {
   margin-inline-start: auto;
 }
 
+.group .head:has(> .sweep):has(.marks:not(:empty)) {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr [action] auto [marks] auto;
+
+  & h2,
+  & h2 button {
+    display: grid;
+    grid-area: 1 / 1 / 2 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  & .marks {
+    grid-column: marks;
+  }
+
+  & .sweep {
+    z-index: 2;
+    grid-area: 1 / action;
+  }
+}
+
 .group .count {
   font-weight: 400;
   font-variant-numeric: tabular-nums;

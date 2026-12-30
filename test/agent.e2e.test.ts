@@ -27,6 +27,7 @@ import {
 import type { DesktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
+import { pictureSize } from "../src/picture-size.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import testStorage from "../src/test-storage.json";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
@@ -423,7 +424,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         FAST_STARTS: "on",
         E2E_INTERRUPT: "1",
         E2E_DEPLOY_ID: deployId,
-        // No test uses the knowledge base, which each sandbox would otherwise download, 492 MB on 29 December.
+        // No test uses the knowledge base, which agents mount on first use.
         KNOWLEDGE_BASE: "off",
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
@@ -677,7 +678,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     try {
       if (deployed) {
         const starts = await api("POST", "/sessions/sql", {
-          query: `SELECT count(*) starts, max(json_extract(details, '$.totalMs')) longest_start_ms, max(json_extract(details, '$.kbMs')) longest_kb_ms, max(json_extract(details, '$.kbBytes')) kb_bytes FROM sandbox_events WHERE event IN ('started', 'ready') AND at >= ${suiteStart}`,
+          query: `SELECT count(*) starts, max(json_extract(details, '$.totalMs')) longest_start_ms, max(json_extract(details, '$.kbMs')) longest_kb_ms, max(json_extract(details, '$.kbBytes')) kb_bytes FROM sandbox_events WHERE event IN ('started', 'ready', 'kb') AND at >= ${suiteStart}`,
         });
         const [columns, rows] = isJsonObject(starts.json)
           ? [starts.json["columns"], starts.json["rows"]]
@@ -709,6 +710,43 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("GET", "/api/logins")).status).toBe(200);
     expect((await api("GET", "/api/tokens")).status).toBe(403);
   });
+
+  it(
+    "cuts a still from a recording, and has none for a file that Cloudflare can't read",
+    smoke,
+    async ({ expect }) => {
+      const sent = async (name: string, type: string, body: Uint8Array<ArrayBuffer>) => {
+        const answer = await fetch(`${workerUrl}/files?name=${name}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${apiToken}`, "content-type": type },
+          body,
+        });
+        expect(answer.status).toBe(201);
+        const file: unknown = await answer.json();
+        return fetch(
+          `${workerUrl}/files/${isJsonObject(file) ? String(file["id"]) : ""}?as=still`,
+          {
+            headers: { authorization: `Bearer ${apiToken}` },
+          },
+        );
+      };
+      const film = new Uint8Array(readFileSync(join(ROOT, "scripts/preview-films/after.mp4")));
+      const still = await sent("film.mp4", "video/mp4", film);
+      expect([still.status, still.headers.get("content-type")]).toEqual([200, "image/jpeg"]);
+      expect(pictureSize(new Uint8Array(await still.arrayBuffer()), "image/jpeg")).toEqual({
+        width: 402,
+        height: 874,
+      });
+      const text = new TextEncoder().encode("not a film");
+      for (const [name, type] of [
+        ["film.webm", "video/webm"],
+        ["broken.mp4", "video/mp4"],
+        ["notes.txt", "text/plain"],
+      ] as const) {
+        expect([name, (await sent(name, type, text)).status]).toEqual([name, 404]);
+      }
+    },
+  );
 
   it("rejects unauthenticated requests", smoke, async () => {
     const unauthed = await fetch(`${workerUrl}/agents`);

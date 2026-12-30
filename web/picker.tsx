@@ -94,6 +94,7 @@ export function Picker({
           <Drawer.Popup
             ref={popup}
             className="sheet picker"
+            inert={!isOpen}
             // A focused search raises a phone's keyboard over the list.
             initialFocus={popup}
             finalFocus={finalFocus}
