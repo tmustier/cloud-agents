@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { expect, it, vi } from "vite-plus/test";
 import { parseJsonObject } from "../src/parse.ts";
-import { Control, fake, nodeState } from "./node-worker.ts";
+import { Control, fake, temporaryState } from "./node-worker.ts";
 import { ConnectorProxyPool } from "../src/connectors.ts";
 import { fc } from "./property.ts";
 import { approvalVersion, digest } from "../src/approvals.ts";
@@ -135,7 +135,7 @@ it("only the first decision on the exact call can authorise one send across retr
         fc.array(step, { minLength: 1, maxLength: 24 }),
         async (subject, steps) => {
           clock.mockReturnValue(start);
-          const state = nodeState("control");
+          using state = temporaryState("control");
           const env = fake<Env>({
             OWNER: "ada",
             TIME_ZONE: "UTC",

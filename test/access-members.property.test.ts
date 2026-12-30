@@ -1,9 +1,10 @@
 import { expect, it, vi } from "vite-plus/test";
 import { pagePrincipal } from "../src/access.ts";
+import { hashToken } from "../src/auth.ts";
 import type { UserRole } from "../src/auth.ts";
 import type { CreatedTokenResult } from "../src/directory.ts";
 import { routes } from "./access-routes.ts";
-import { Directory, fake, nodeState, objects, worker } from "./node-worker.ts";
+import { Directory, fake, temporaryState, objects, worker } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
 const env = fake<Env>({ OWNER: "ada", API_TOKEN: "test-bootstrap", PORTAL_DOMAIN: "" });
@@ -43,7 +44,7 @@ it("follows the current member and role, revokes disabled members' tokens, and s
   await fc.assert(
     fc.asyncProperty(fc.array(change, { minLength: 1, maxLength: 10 }), async (changes) => {
       vi.clearAllMocks();
-      const state = nodeState("directory");
+      using state = temporaryState("directory");
       const open = () => new Directory(state, env);
       let directory = open();
       objects.Directory.getByName.mockImplementation(() => directory);
@@ -237,7 +238,7 @@ it("a disabled member has no outstanding token, including one still being issued
       fc.array(fc.string(), { minLength: 1, maxLength: 4 }),
       fc.boolean(),
       async (labels, issuedFirst) => {
-        const storage = nodeState("directory");
+        using storage = temporaryState("directory");
         const directory = new Directory(storage, env);
         directory.upsertUser({ owner: "bob" });
         const pending = Promise.all(
@@ -253,6 +254,46 @@ it("a disabled member has no outstanding token, including one still being issued
         expect(after.listTokens("bob").filter(({ revokedAt }) => revokedAt === undefined)).toEqual(
           [],
         );
+      },
+    ),
+  );
+});
+
+it("pairing a runner stays with its owner, rejects disabled users and leaves a namesake in another account alone", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.stringMatching(/^[a-z]{1,8}$/),
+      fc.boolean(),
+      async (runnerId, revokeFirst) => {
+        using state = temporaryState("directory");
+        const directory = new Directory(state, env);
+        const pair = async (owner: string, device: string) =>
+          directory.registerRunnerToken(owner, runnerId, await hashToken(device));
+        directory.upsertUser({ owner: "bob" });
+        await pair("ada", "primary-pair");
+        await pair("bob", "old-pair");
+        expect(await directory.resolveRunnerToken("old-pair")).toEqual({ owner: "bob", runnerId });
+        if (revokeFirst) {
+          directory.revokeRunnerToken("bob", runnerId);
+        }
+        directory.disableUser("bob");
+        const reopened = new Directory(state, env);
+        expect(await reopened.resolveRunnerToken("old-pair")).toBeUndefined();
+        expect(await reopened.resolveRunnerToken("primary-pair")).toEqual({
+          owner: "ada",
+          runnerId,
+        });
+        reopened.upsertUser({ owner: "bob" });
+        if (revokeFirst) {
+          expect(await reopened.resolveRunnerToken("old-pair")).toBeUndefined();
+        }
+        reopened.registerRunnerToken("bob", runnerId, await hashToken("new-pair"));
+        expect(await reopened.resolveRunnerToken("old-pair")).toBeUndefined();
+        expect(await reopened.resolveRunnerToken("new-pair")).toEqual({ owner: "bob", runnerId });
+        expect(await reopened.resolveRunnerToken("primary-pair")).toEqual({
+          owner: "ada",
+          runnerId,
+        });
       },
     ),
   );

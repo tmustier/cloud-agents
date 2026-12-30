@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import type { AgentRecord } from "../src/protocol.ts";
 import type { Sharing } from "../src/sharing.ts";
-import { Agent, Control, Directory, fake, nodeState, objects, worker } from "./node-worker.ts";
+import { Agent, Control, Directory, fake, temporaryState, objects, worker } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
 const env = fake<Env>({
@@ -24,11 +24,11 @@ const request = (method: string, path: string, body?: unknown, token = env.API_T
     fake<ExecutionContext>({}),
   );
 
-function setup() {
+function setup(states: DisposableStack) {
   vi.clearAllMocks();
-  const own = nodeState("control");
-  const other = nodeState("owner:bob");
-  const directory = new Directory(nodeState("directory"), env);
+  const own = states.use(temporaryState("control"));
+  const other = states.use(temporaryState("owner:bob"));
+  const directory = new Directory(states.use(temporaryState("directory")), env);
   directory.upsertUser({ owner: "bob" });
   const ada = new Control(own, env);
   let bob = new Control(other, env);
@@ -71,7 +71,8 @@ const idle = (owner: string, id: string) =>
 it("a new child needs its own parent's registration, even for an admin; a retry needs only the child", async () => {
   await fc.assert(
     fc.asyncProperty(sharing, sharing, fc.boolean(), async (mine, theirs, archived) => {
-      const { own, ada, bob, directory, start } = setup();
+      using states = new DisposableStack();
+      const { own, ada, bob, directory, start } = setup(states);
       directory.addSharer("bob");
       const foreign = bob.spawnAgent({ ...idle("bob", "foreign"), sharing: theirs }).record;
       const parent = ada.spawnAgent({ ...idle("ada", "mine"), sharing: mine }).record;
@@ -113,7 +114,8 @@ it("a new child needs its own parent's registration, even for an admin; a retry 
 });
 
 it("opening or adopting a Pi session never turns a workspace share into a machine or session of one's own", async () => {
-  const { directory, ada, bob } = setup();
+  using states = new DisposableStack();
+  const { directory, ada, bob } = setup(states);
   const key = directory.createToken("bob", "device");
   if (!key) {
     throw new Error("No owner token");
@@ -127,7 +129,7 @@ it("opening or adopting a Pi session never turns a workspace share into a machin
       fc.boolean(),
       fc.constantFrom("connect", "machine"),
       async (id, session, level, adopt, use) => {
-        const state = nodeState(id);
+        using state = temporaryState(id);
         const { record } = bob.spawnAgent({ ...idle("bob", id), sharing: level });
         state.storage.kv.put("record", record);
         state.storage.kv.put("piSession", true);
@@ -164,7 +166,8 @@ it("opening or adopting a Pi session never turns a workspace share into a machin
 });
 
 it("an invalid explicit share does not silently publish a new agent under the workspace default", async () => {
-  const { directory, ada, start } = setup();
+  using states = new DisposableStack();
+  const { directory, ada, start } = setup(states);
   directory.setDefaultSharing("prompt");
   await fc.assert(
     fc.asyncProperty(
@@ -228,7 +231,8 @@ it("each family keeps the right project, sharing and archive state in the regist
       sharing,
       fc.array(change, { minLength: 1, maxLength: 10 }),
       async (projectLevel, initial, changes) => {
-        const space = setup();
+        using states = new DisposableStack();
+        const space = setup(states);
         const { directory } = space;
         directory.addSharer("bob");
         directory.setDefaultSharing(initial);

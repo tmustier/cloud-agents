@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { GmailSenders } from "../src/gmail-senders.ts";
-import { Directory, fake, nodeState, objects, worker } from "./node-worker.ts";
+import { Directory, fake, temporaryState, objects, worker } from "./node-worker.ts";
 import type { Control } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
@@ -24,7 +24,7 @@ it("a callback survives restart but is routed once to its starter; listing conne
         let now = Date.now();
         const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
         try {
-          const storage = nodeState("directory");
+          using storage = temporaryState("directory");
           const directory = new Directory(storage, env);
           objects.Directory.getByName.mockReturnValue(directory);
           const state = `${id}.${suffix}`;
@@ -93,8 +93,9 @@ it("sender sign-ins supersede only the same connector and notify just the reques
       async (connectors, reverse, wrongAccount, cancelled) => {
         const notices: Array<string> = [];
         const writes: Array<string> = [];
+        using state = temporaryState("control");
         const senders = new GmailSenders({
-          kv: nodeState("control").storage.kv,
+          kv: state.storage.kv,
           read: () => undefined,
           write: (id, value) => {
             expect(value).toContain(`secret-${id}`);

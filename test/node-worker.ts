@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import type { Sessions } from "../src/sessions-db.ts";
 import type { PiHarnessOptions } from "agents/harness/pi";
 import { vi } from "vite-plus/test";
@@ -89,6 +90,16 @@ export function nodeState(name: string, sql = nodeSql()): DurableObjectState {
       delete: async (key: string) => kv.delete(key),
       sql,
       transactionSync: (work: () => void) => work(),
+    },
+  });
+}
+
+/** A state for `using` inside a generated case; leaving it closes the SQLite database. */
+export function temporaryState(name: string) {
+  const database = new DatabaseSync(":memory:");
+  return Object.assign(nodeState(name, nodeSql(database)), {
+    [Symbol.dispose]() {
+      database.close();
     },
   });
 }
