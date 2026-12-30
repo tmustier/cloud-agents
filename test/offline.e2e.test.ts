@@ -12058,6 +12058,56 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await chat.until(`document.querySelector('.earlier-steps') === null`);
     });
   });
+
+  it("pins and unpins a chat from its desktop header, keyboard shortcut and phone sheet", async () => {
+    const id = await start("Pin from chat");
+    await says(id, "assistant", "You said:");
+
+    const desktop = await openPage(`/a/${id}`, { width: 1280, height: 800 });
+    await desktop.during(async () => {
+      await desktop.until(`document.querySelector('.chat .tools [aria-label="Pin"]') !== null`);
+      await desktop.press('.chat .tools [aria-label="Pin"]');
+      await desktop.until(
+        `document.querySelector('.chat .tools [aria-label="Unpin"][data-pinned]') !== null`,
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ pinned: true });
+      }, WAIT);
+      await desktop.until(
+        `[...document.querySelectorAll('.group')].some((g) => g.querySelector('h2')?.textContent?.includes('Pinned') && g.querySelector('[data-agent="${id}"]') !== null)`,
+      );
+
+      await desktop.page.run(
+        `document.activeElement?.blur(); window.dispatchEvent(new KeyboardEvent("keydown", { key: "p" }))`,
+      );
+      await desktop.until(`document.querySelector('.chat .tools [aria-label="Pin"]') !== null`);
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.pinned).toBeUndefined();
+      }, WAIT);
+    });
+
+    const mobile = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await mobile.during(async () => {
+      await mobile.until(`document.querySelector('.chat .tools [aria-label="More"]') !== null`);
+      await mobile.press('.chat .tools [aria-label="More"]');
+      await mobile.until(`document.querySelector('.chat-sheet [data-kind="pin"]') !== null`);
+      await mobile.press('.chat-sheet [data-kind="pin"]');
+      await mobile.until(
+        `document.querySelector('.chat-sheet [data-kind="pin"][data-pinned]')?.textContent?.includes('Pinned') === true`,
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ pinned: true });
+      }, WAIT);
+
+      await mobile.press('.chat-sheet [data-kind="pin"]');
+      await mobile.until(
+        `document.querySelector('.chat-sheet [data-kind="pin"]:not([data-pinned])')?.textContent?.includes('Pin') === true`,
+      );
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.pinned).toBeUndefined();
+      }, WAIT);
+    });
+  });
 });
 
 /** Whether the Worker closes a connection of Pi's to a new session within 5 s, given the idle time Pi asks for. */

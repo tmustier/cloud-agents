@@ -1,4 +1,5 @@
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
+import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Input } from "@earendil-works/elanor-react";
@@ -82,7 +83,7 @@ import {
   useTarget,
   useTimeline,
 } from "./hooks.ts";
-import { BackIcon, DesktopIcon, FilesIcon, MoreIcon } from "./icons.tsx";
+import { BackIcon, DesktopIcon, FilesIcon, MoreIcon, PinnedIcon } from "./icons.tsx";
 import { draftRevision, returnToDraft, toWrite, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
@@ -118,6 +119,7 @@ import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { problemOf, stillShowing } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { Notice } from "./notice.tsx";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PanelContext, PanelHead, Views } from "./panel.tsx";
@@ -874,6 +876,7 @@ export function Chat({
   }
   const choice = showingChoice(observed);
   const { saving, failed } = observed;
+  const pin = usePin(id, agent?.pinned === true, writes, report);
   const saves = useRef(Promise.resolve());
   const configure = (next: Choice) => {
     setSelection((state) => ({ ...state, saving: next, failed: undefined }));
@@ -1027,9 +1030,11 @@ export function Chat({
     ...(archived
       ? []
       : [
-          agent?.pinned === true
-            ? { name: "unpin", label: "Unpin", run: () => writes.pin(id, false) }
-            : { name: "pin", label: "Pin", run: () => writes.pin(id, true) },
+          {
+            name: "pin",
+            label: pin.pinned ? "Unpin" : "Pin",
+            run: () => pin.set(!pin.pinned),
+          },
         ]),
     ...(archived || busy || agent?.saidThrough === undefined
       ? []
@@ -1083,7 +1088,10 @@ export function Chat({
       : ownItems.find(({ name }) => name === "stop");
   const isRunnerAgent = agent?.target?.startsWith("runner:") === true;
   const hasDesktop = agent !== undefined && isMine && !archived && !isRunnerAgent;
-  const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
+  const commands = items.map((item) => ({
+    ...item,
+    run: item.name === "pin" ? pin.toggle : () => act(item.run),
+  }));
   const asked = {
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId === id),
@@ -1448,6 +1456,18 @@ export function Chat({
                 onClick={() => (showDesktop ? backTo(`/a/${id}`) : go(`/a/${id}/desktop`))}
               >
                 <DesktopIcon />
+              </button>
+            )}
+            {isMine && !narrow && !archived && agent !== undefined && (
+              <button
+                type="button"
+                className="icon"
+                data-pinned={pin.pinned ? "" : undefined}
+                aria-label={pin.pinned ? "Unpin" : "Pin"}
+                title={pin.pinned ? "Unpin" : "Pin"}
+                onClick={pin.toggle}
+              >
+                {pin.pinned ? <PinnedIcon /> : <KeepIcon />}
               </button>
             )}
             {isMine && agent !== undefined && (
@@ -1990,6 +2010,11 @@ export function Chat({
             }
             modelNotice={modelNotice}
             onRename={isMine && agent !== undefined ? () => setRenaming(true) : undefined}
+            pin={
+              isMine && !archived && agent !== undefined
+                ? { pinned: pin.pinned, toggle: pin.toggle }
+                : undefined
+            }
             project={
               isMine && agent !== undefined
                 ? { ...placeOf(agent), run: () => setMoving(true) }
@@ -2254,6 +2279,36 @@ function placeOf({ project, repo }: Pick<AgentRow, "project" | "repo">) {
 }
 
 type MenuItem = { name: string; label: string; run: () => Promise<void> };
+
+function usePin(
+  id: string,
+  actual: boolean,
+  writes: Pick<ReturnType<typeof useListWrites>, "pin">,
+  report: (problem: Problem) => void,
+) {
+  const [choice, setChoice] = useState<boolean>();
+  const pinned = choice ?? actual;
+  const saves = useRef(Promise.resolve());
+  const set = useCallback(
+    (next: boolean) => {
+      setChoice(next);
+      const done = saves.current.then(async () => {
+        try {
+          await writes.pin(id, next);
+        } finally {
+          setChoice((current) => (current === next ? undefined : current));
+        }
+      });
+      saves.current = done.catch(() => {});
+      return done;
+    },
+    [id, writes],
+  );
+  const toggle = () => {
+    void set(!pinned).catch((error: unknown) => report(problemOf(error)));
+  };
+  return { pinned, set, toggle };
+}
 
 function useMenuItems(open: boolean, items: ReadonlyArray<MenuItem>) {
   const [before, setBefore] = useState<ReadonlyArray<MenuItem>>();

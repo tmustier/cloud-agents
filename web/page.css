@@ -397,6 +397,10 @@ p.under {
   border-radius: var(--round-full);
 }
 
+.tools > .icon[data-pinned] {
+  color: var(--accent);
+}
+
 @media (width < 860px) {
   .chat > .bar > .tools {
     padding-inline: 2px;
@@ -9597,6 +9601,18 @@ button.number {
 
 .setup-line > .line-act:active {
   background: var(--pressed);
+}
+
+.setup-line[data-pinned] > svg {
+  color: var(--accent);
+}
+
+.setup-line > .pin-act {
+  flex: none;
+  padding-inline-end: 4px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  font-weight: 500;
 }
 
 .topic-group {

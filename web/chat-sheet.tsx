@@ -3,6 +3,7 @@ import { EditIcon } from "@earendil-works/elanor-icons-react/edit";
 import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/format-list-bulleted";
 import { GroupIcon } from "@earendil-works/elanor-icons-react/group";
+import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { LayersIcon } from "@earendil-works/elanor-icons-react/layers";
 import { PaymentsIcon } from "@earendil-works/elanor-icons-react/payments";
 import { StopCircleIcon } from "@earendil-works/elanor-icons-react/stop-circle";
@@ -12,7 +13,8 @@ import type { ReactNode } from "react";
 import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { contextText, costText, percentText, shareOf } from "./figure-text.ts";
 import type { FigureValues } from "./figures.tsx";
-import { ChevronIcon } from "./icons.tsx";
+import { ChevronIcon, PinnedIcon } from "./icons.tsx";
+import { ticks } from "./haptics.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Picks } from "./model-picker.tsx";
 import { TopicPage } from "./topics.tsx";
@@ -28,6 +30,7 @@ export function ChatSheet({
   name,
   onRename,
   about,
+  pin,
   project,
   sharing,
   picks,
@@ -47,6 +50,7 @@ export function ChatSheet({
   onRename: (() => void) | undefined;
   /** Lines under the name. */
   about: ReactNode;
+  pin: { pinned: boolean; toggle: () => void } | undefined;
   project: SheetLine | undefined;
   sharing: SheetLine | undefined;
   /** Undefined for someone who can't change the model. */
@@ -92,6 +96,25 @@ export function ChatSheet({
         }
         about={about}
       >
+        {pin !== undefined && (
+          <div className="setup">
+            <button
+              ref={ticks}
+              type="button"
+              className="setup-line"
+              data-kind="pin"
+              data-pinned={pin.pinned ? "" : undefined}
+              onClick={pin.toggle}
+            >
+              {pin.pinned ? <PinnedIcon /> : <KeepIcon />}
+              <span className="gist">{pin.pinned ? "Pinned" : "Pin"}</span>
+              <span className="from">
+                {pin.pinned ? "At the top of Threads" : "Keep at the top"}
+              </span>
+              {pin.pinned && <span className="pin-act">Unpin</span>}
+            </button>
+          </div>
+        )}
         {(project !== undefined || sharing !== undefined || picks !== undefined) && (
           <div className="setup" role="group" aria-label="Where it works, and with what">
             {project !== undefined && lineOf(<FolderIcon />, project)}
