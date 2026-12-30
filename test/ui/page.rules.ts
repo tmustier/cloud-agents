@@ -387,13 +387,22 @@ const costlyLoops = extract(({ document }) =>
       const target = movesElement(one.effect) ? one.effect.target : null;
       const isSeen = target?.checkVisibility({ visibilityProperty: true }) === true;
       const isDrawing = target?.namespaceURI === "http://www.w3.org/2000/svg";
-      return target !== null && (isDrawing || !isSeen) ? [target.outerHTML.slice(0, 120)] : [];
+      const direction = one.effect?.getTiming().direction;
+      const runsBackwards = direction === "reverse" || direction === "alternate-reverse";
+      const alteredRate =
+        one.playbackRate !== 1 &&
+        !one.pending &&
+        !target?.closest('.flyer .busy[data-face="glad"]');
+      return target !== null && (isDrawing || !isSeen || runsBackwards || alteredRate)
+        ? [target.outerHTML.slice(0, 120)]
+        : [];
     }),
 );
 
 /**
- * Thomas, 30 December 2026: "create delight but not sacrifice performance". Browsers draw the page again 60 times a second
- * for what moves without end in a picture, or as one, and for what does so unseen.
+ * Thomas, 30 December 2026: "create delight but not sacrifice performance". A loop in a picture can redraw the page at
+ * 60 Hz, even unseen. WebKit also recalculates styles every frame for a backwards loop or a changed playback rate.
+ * https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/graphics/ca/GraphicsLayerCA.cpp#L1313
  */
 export const endlessMotionIsCheap = always(() => costlyLoops.current.length === 0);
 
