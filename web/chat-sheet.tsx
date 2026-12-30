@@ -31,6 +31,7 @@ export function ChatSheet({
   project,
   sharing,
   picks,
+  modelNotice,
   figures,
   onCompact,
   plan,
@@ -50,6 +51,7 @@ export function ChatSheet({
   sharing: SheetLine | undefined;
   /** Undefined for someone who can't change the model. */
   picks: Picks | undefined;
+  modelNotice: ReactNode;
   /** Undefined until they are known. */
   figures: FigureValues | undefined;
   /** Undefined while it can't be done. */
@@ -97,6 +99,7 @@ export function ChatSheet({
             {picks !== undefined && <ModelPicker inCard {...picks} />}
           </div>
         )}
+        {modelNotice}
         {figures !== undefined && (
           <div className="setup" role="group" aria-label="What it used">
             <div className="setup-line">

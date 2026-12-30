@@ -7829,6 +7829,12 @@ button.setup-line:is(:active, [data-popup-open]) {
   margin-block-start: -2px;
 }
 
+.saving-choice {
+  flex: none;
+  color: var(--quiet);
+  font-size: var(--text-label);
+}
+
 .setup-line > .mode {
   display: none;
 }

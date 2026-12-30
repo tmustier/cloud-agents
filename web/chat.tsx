@@ -98,6 +98,8 @@ const AgentUsageDialog = lazy(() =>
   import("./agent-usage.tsx").then((m) => ({ default: m.AgentUsageDialog })),
 );
 import type { Sent } from "./message-box.tsx";
+import { answeredChoice, observedChoice, sendingChoice, showingChoice } from "./chat-choice.ts";
+import type { ChatChoice } from "./chat-choice.ts";
 import { rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
@@ -467,7 +469,6 @@ export function Chat({
   }
   /** A press on it that the agent may not have heard of yet. */
   const [compacting, setCompacting] = useState(false);
-  const [picked, setPicked] = useState<Choice>();
   /** Opened at an answer that asks, and not moved since: what loads or grows keeps its question in view. */
   const atAsk = useRef(false);
   const toEnd = useCallback(() => {
@@ -860,21 +861,45 @@ export function Chat({
   const usual = models?.default;
   const model = live?.model ?? agent?.model ?? usual?.model ?? "";
   const thinking = live?.thinking ?? usual?.thinking ?? "";
-  const choice: Choice = picked ?? { model, thinking, speed: live?.speed ?? "standard" };
-  const changing = useAction(report);
+  const current = { model, thinking, speed: live?.speed ?? "standard" } satisfies Choice;
+  const [selection, setSelection] = useState<ChatChoice>({ live: current, awaitingEcho: [] });
+  const observed = observedChoice(selection, current);
+  if (observed !== selection) {
+    setSelection(observed);
+  }
+  const choice = showingChoice(observed);
+  const { saving, failed } = observed;
   const saves = useRef(Promise.resolve());
   const configure = (next: Choice) => {
-    setPicked(next);
-    saves.current = saves.current.then(async () => {
-      await changing.run(async () => {
-        await api.settings(id, next);
-        if (models !== undefined && next.model !== model) {
+    setSelection((state) => ({ ...state, saving: next, failed: undefined }));
+    saves.current = saves.current
+      .then(async () => {
+        setSelection((state) => sendingChoice(state, next));
+        try {
+          await api.settings(id, next);
+        } catch (error) {
+          const failure = problemOf(error);
+          setSelection((state) => answeredChoice(state, next, failure));
+          return;
+        }
+        setSelection((state) => answeredChoice(state, next));
+        if (models !== undefined && next.model !== choice.model) {
           rememberChoice(models, next);
         }
-      });
-      setPicked((current) => (current === next ? undefined : current));
-    });
+      })
+      .catch((error: unknown) => report(problemOf(error)));
   };
+  const savingInDock = narrow && !showMore && saving !== undefined;
+  const modelNotice = failed !== undefined && (
+    <Notice
+      problem={{
+        ...failed.problem,
+        text: `Couldn’t save ${modelName(failed.choice.model)} · ${failed.choice.thinking} · ${failed.choice.speed}. ${failed.problem.text}`,
+      }}
+      retry={() => configure(failed.choice)}
+    />
+  );
+  const picks = { agents, value: choice, onChange: configure, saving: saving !== undefined };
   // A summary starts the context over; its size is known with the next answer.
   const measured = useMemo(
     () =>
@@ -1217,7 +1242,7 @@ export function Chat({
     ) : (
       <>
         {isMine ? (
-          <ModelPicker models={models.models} agents={agents} value={choice} onChange={configure} />
+          <ModelPicker models={models.models} {...picks} />
         ) : (
           <span className="quiet">{modelName(choice.model)}</span>
         )}
@@ -1771,12 +1796,7 @@ export function Chat({
                   {waitsToRetry ? "Try now" : "Try again"}
                 </button>
                 {isMine && models !== undefined && (
-                  <ModelPicker
-                    models={models.models}
-                    agents={agents}
-                    value={choice}
-                    onChange={configure}
-                  />
+                  <ModelPicker models={models.models} {...picks} />
                 )}
               </div>
             )}
@@ -1824,10 +1844,11 @@ export function Chat({
               : problem
           }
         />
+        {!showMore && modelNotice}
         <div className="dock">
-          {isBehind && (
+          {(savingInDock || isBehind) && (
             <p className="updating" role="status">
-              Reconnecting…
+              {savingInDock ? "Saving model settings…" : "Reconnecting…"}
             </p>
           )}
           {toEndPresence.mounted && (
@@ -1887,7 +1908,7 @@ export function Chat({
               key={id}
               draft={id}
               received={fresh ? received : null}
-              model={picked === undefined ? model : undefined}
+              model={saving === undefined ? choice.model : undefined}
               onTask={async (text, hear) => {
                 const key = crypto.randomUUID();
                 const forget = hear(key);
@@ -1959,9 +1980,10 @@ export function Chat({
             }
             picks={
               isMine && models !== undefined && live !== undefined
-                ? { models: models.models, agents, value: choice, onChange: configure }
+                ? { models: models.models, ...picks }
                 : undefined
             }
+            modelNotice={modelNotice}
             onRename={isMine && agent !== undefined ? () => setRenaming(true) : undefined}
             project={
               isMine && agent !== undefined
