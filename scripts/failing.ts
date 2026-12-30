@@ -1,5 +1,6 @@
 // npm run failing -- "<case, or a part of it>" [--note "what you know"]
 // npm run failing -- --mine <issue number>
+// Either takes --agent <id>, for a folder that doesn't have the agent's id in its path.
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -156,13 +157,17 @@ function lastReceipts(): Array<string> {
     .toSorted();
 }
 
-function me(): string {
+const AGENT = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/;
+
+function me(given: string | undefined): string {
   const folders = [".", "/workspace"].flatMap((path) =>
     existsSync(path) ? [realpathSync(path)] : [],
   );
-  const id = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(folders.join("\n"))?.[0];
+  const id = AGENT.exec(given ?? folders.join("\n"))?.[0];
   if (id === undefined) {
-    throw new Error("This folder isn't an agent's, so there is no agent to name.");
+    throw new Error(
+      "This folder doesn't say whose it is. Add --agent and your whole id, which agents_list marks as yours.",
+    );
   }
   return id;
 }
@@ -180,7 +185,11 @@ Nobody is on it yet. Start a thread with agent_start in this repository, and go 
   A test that fails now and then has often found a real fault of the product. Make it fail on demand, so that you know the cause and that the fix holds.
   Say the cause in the issue. "Fixes #${number}" in the commit message closes it once that is on main, and tells agents with an older checkout that main has the fix.`;
 
-async function report(part: string, note: string | undefined): Promise<void> {
+async function report(
+  part: string,
+  note: string | undefined,
+  agent: string | undefined,
+): Promise<void> {
   const receipts = lastReceipts();
   const titles = [...new Set(receipts.flatMap(casesIn))];
   const matching = titles.filter((title) => title.includes(part));
@@ -194,7 +203,11 @@ async function report(part: string, note: string | undefined): Promise<void> {
     receipts
       .findLast((line) => casesIn(line).includes(title))
       ?.replaceAll(/ "(?:[^"\\]|\\.)*"/g, "") ?? "";
-  const seen = [`Seen by ${me()}`, `\`${receipt}\``, ...(note === undefined ? [] : ["", note])];
+  const seen = [
+    `Seen by ${me(agent)}`,
+    `\`${receipt}\``,
+    ...(note === undefined ? [] : ["", note]),
+  ];
   const now = await known(title, await issues());
   if (now.state === "fixed") {
     say(told(title, now));
@@ -245,17 +258,17 @@ async function report(part: string, note: string | undefined): Promise<void> {
 
 if (import.meta.main) {
   const {
-    values: { mine, note },
+    values: { mine, note, agent },
     positionals: [part],
   } = parseArgs({
     allowPositionals: true,
-    options: { mine: { type: "string" }, note: { type: "string" } },
+    options: { mine: { type: "string" }, note: { type: "string" }, agent: { type: "string" } },
   });
   if (mine !== undefined) {
-    await comment(Number(mine), `On it: ${me()}`);
+    await comment(Number(mine), `On it: ${me(agent)}`);
   } else if (part === undefined) {
     throw new Error('Name the case: npm run failing -- "<case, or a part of it>"');
   } else {
-    await report(part, note);
+    await report(part, note, agent);
   }
 }
