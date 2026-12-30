@@ -9,6 +9,8 @@ const MOVING_EVERY_MS = 250;
 const MOVING_MS = 1500;
 // agent-default (not a user rule): 2026-12-30 — how often it is while something is written and the keyboard rests.
 const RESTING_EVERY_MS = 1000;
+// agent-default (not a user rule): 2026-12-30 — how long an app that is back waits for the keyboard it was left with. An iPhone took 0.3 s.
+const RETURN_MS = 1000;
 // agent-default (not a user rule): 2026-12-30 — the part of the page that a keyboard takes at least. The bar that iOS shows alone, with a keyboard on a table, takes less.
 const LEAST = 0.25;
 // agent-default (not a user rule): 2026-12-30 — the part it is given while iOS has never said how high it is here.
@@ -52,6 +54,16 @@ export const WRITTEN =
   "textarea, [contenteditable]:not([contenteditable='false']), input:not([type='button'], [type='checkbox'], [type='color'], [type='file'], [type='radio'], [type='range'], [type='reset'], [type='submit'])";
 
 const MESSAGE_BOX = ".field [contenteditable]";
+/** What takes the focus without iOS moving the page for it. An email has its own way to keep its line in sight. */
+const IN_PLACE = `${MESSAGE_BOX}, textarea, input`;
+const boxOf = (target: EventTarget | null): HTMLElement | null => {
+  const box = elementOf(target)?.closest<HTMLElement>(IN_PLACE) ?? null;
+  return box?.matches(WRITTEN) === true ? box : null;
+};
+const isTextControl = (
+  element: Element | null,
+): element is HTMLInputElement | HTMLTextAreaElement =>
+  element !== null && /^(?:input|textarea)$/.test(element.localName);
 
 /** Where the height of this device's keyboard is kept, for a page as large as now: a turned phone has another one. */
 const KEPT = "keyboard/";
@@ -65,12 +77,21 @@ export function keptHeight(): number | undefined {
 }
 
 function press(event: MouseEvent): void {
-  const box = elementOf(event.target)?.closest<HTMLElement>(MESSAGE_BOX) ?? null;
+  const box = boxOf(event.target);
   // In a box that has the focus already, iOS places the caret without moving the page.
   if (box === null || box === document.activeElement) {
     return;
   }
   event.preventDefault();
+  if (isTextControl(box)) {
+    const at = document.caretPositionFromPoint(event.clientX, event.clientY);
+    // Fields such as one for an email address have no caret to set.
+    if (at?.offsetNode === box && box.selectionStart !== null) {
+      box.setSelectionRange(at.offset, at.offset);
+    }
+    box.focus({ preventScroll: true });
+    return;
+  }
   const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
   if (caret !== null && box.contains(caret.startContainer)) {
     getSelection()?.collapse(caret.startContainer, caret.startOffset);
@@ -80,7 +101,7 @@ function press(event: MouseEvent): void {
 
 /** Focuses a message box again once what focused it has placed the caret. */
 function settle({ target }: FocusEvent): void {
-  const box = elementOf(target)?.closest<HTMLElement>(MESSAGE_BOX) ?? null;
+  const box = boxOf(target);
   queueMicrotask(() => {
     if (box !== null && box === document.activeElement) {
       box.focus({ preventScroll: true });
@@ -89,7 +110,7 @@ function settle({ target }: FocusEvent): void {
 }
 
 /**
- * Has iOS leave the page where it is when a message box takes the focus. It would move all of it, to have the box in
+ * Has iOS leave the page where it is when a message box or a text field takes the focus. It would move all of it, to have the box in
  * the middle of what its keyboard leaves, and back once the page is laid out above that. It only spares a page whose
  * focus asks for no scrolling, and not if a press or a caret follows: `press` takes the place of the one, `settle`
  * comes after the other.
@@ -108,6 +129,8 @@ export function focusInPlace(): void {
  * https://bugs.webkit.org/show_bug.cgi?id=323322
  */
 export function followKeyboard(viewport: VisualViewport): void {
+  /** What was left above a keyboard that was open as the app was put away: iOS opens it again once the app is back. */
+  let awaited: { height: number; until: number } | undefined;
   /** The height left above the keyboard, or undefined for all of it. */
   const room = (): number | undefined => {
     const focused = document.activeElement;
@@ -115,6 +138,9 @@ export function followKeyboard(viewport: VisualViewport): void {
     const whole = root.clientHeight;
     const left = viewport.height * viewport.scale;
     const mayBeOpen = isWriting || focused?.matches("iframe") === true;
+    if (left >= whole && isWriting && awaited !== undefined && performance.now() < awaited.until) {
+      return awaited.height;
+    }
     if (left >= whole || !mayBeOpen) {
       return undefined;
     }
@@ -131,6 +157,10 @@ export function followKeyboard(viewport: VisualViewport): void {
     const wanted = height === undefined ? "" : `${height}px`;
     if (root.style.getPropertyValue("--page-height") !== wanted) {
       root.style.setProperty("--page-height", wanted);
+      const { activeElement } = document;
+      if (height !== undefined && isTextControl(activeElement)) {
+        activeElement.scrollIntoView({ block: "nearest" });
+      }
     }
     const isMoved = window.scrollX !== 0 || window.scrollY !== 0 || viewport.offsetTop !== 0;
     if (isMoved && viewport.scale === 1) {
@@ -168,11 +198,20 @@ export function followKeyboard(viewport: VisualViewport): void {
     movesUntil = performance.now() + MOVING_MS;
     timer = setTimeout(measure, MOVING_EVERY_MS);
   };
+  const comeOrGo = () => {
+    const height = Number.parseFloat(root.style.getPropertyValue("--page-height"));
+    if (document.visibilityState === "hidden") {
+      awaited = height > 0 ? { height, until: Number.POSITIVE_INFINITY } : undefined;
+    } else if (awaited !== undefined) {
+      awaited.until = performance.now() + RETURN_MS;
+    }
+    follow();
+  };
   viewport.addEventListener("resize", follow);
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", refocus);
   document.addEventListener("focusout", refocus);
-  document.addEventListener("visibilitychange", follow);
+  document.addEventListener("visibilitychange", comeOrGo);
   window.addEventListener("pageshow", follow);
   fit();
 }
