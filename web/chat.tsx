@@ -1167,6 +1167,7 @@ export function Chat({
     (busy &&
       !isRetrying &&
       (lastKind !== "steps" || (live?.tools.length === 0 && live.partial.length === 0)));
+  // The line that says who stopped it takes its place, just as high.
   const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
   const workingLabel = useRetained(
     isBehind
@@ -1585,7 +1586,7 @@ export function Chat({
                 }
               />
             )}
-            {workingPresence.mounted && (
+            {workingPresence.mounted && (showsWorking || lastKind !== "event") && (
               <div className="reveal" data-open={workingPresence.shown ? "" : undefined}>
                 <div className="reveal-inner">
                   <p className="aside">

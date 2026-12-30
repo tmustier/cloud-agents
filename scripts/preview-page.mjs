@@ -6,9 +6,10 @@
 // PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
 // PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
+// PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
@@ -54,6 +55,15 @@ execFileSync(
     stdio: "inherit",
   },
 );
+
+if (process.env.PREVIEW_IPHONE !== undefined) {
+  const index = join(folder, "index.html");
+  const phone = readFileSync(join(root, "test/ui/iphone.js"), "utf8");
+  writeFileSync(
+    index,
+    readFileSync(index, "utf8").replace("<head>", () => `<head><script>${phone}</script>`),
+  );
+}
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

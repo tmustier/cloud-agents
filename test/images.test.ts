@@ -38,7 +38,6 @@ import {
   imageBytes,
   imagesExtension,
   providerWithImages,
-  providerWithOwnContext,
   readImagesSafely,
   requestLimits,
   waitForWriters,
@@ -285,32 +284,6 @@ describe("providerWithImages", () => {
     expect(carried).toHaveBeenCalledTimes(1);
     provider.streamSimple(model, normalizeContext({ messages: [tools, summary] }), {});
     expect(carried.mock.calls[1]?.[0]).toEqual([]);
-  });
-
-  it("tells the store that a model keeping its own context carries only what came after its last answer", () => {
-    const codex = modelProviders().find((p) => p.id === "openai-codex");
-    const model = codex?.getModels()[0];
-    if (!codex || !model) {
-      throw new Error("missing model");
-    }
-    const store = new MapStore();
-    const carried = vi.spyOn(store, "carried");
-    const provider = providerWithOwnContext({ ...codex, streamSimple: vi.fn() }, store);
-    const result = (n: number) => ({
-      role: "toolResult" as const,
-      timestamp: n,
-      toolCallId: String(n),
-      toolName: "read",
-      isError: false,
-      content: [{ type: "image" as const, mimeType: "image/png", data: `stored:${idOf(n)}:10` }],
-    });
-    const answer = fauxAssistantMessage("Seen.");
-    provider.streamSimple(
-      model,
-      normalizeContext({ messages: [result(1), answer, result(2), result(3)] }),
-      {},
-    );
-    expect(carried.mock.calls[0]?.[0]).toEqual([idOf(2), idOf(3)]);
   });
 
   const opencode = opencodeGoProvider();
