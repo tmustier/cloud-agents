@@ -1810,7 +1810,7 @@ export class Agent extends DurableObject<Env> {
     };
     written(await machine.writeFile(lines, "", context));
     let size = 0;
-    const counts = await exportLines(
+    const { counts, notFetched } = await exportLines(
       {
         schema: () => sessions.exportSchema(),
         page: (table, after) => sessions.exportPage(table, after),
@@ -1849,7 +1849,11 @@ export class Agent extends DurableObject<Env> {
       notCopied.length === 0
         ? ""
         : ` The newest entries of ${notCopied.length} agents could not be copied first: ${notCopied.join(", ")}.`;
-    return `Wrote ${path}, a SQLite file with every text whole (about ${Math.round(size / 1e6)} MB of rows): ${rows}.${missing}`;
+    const trimmed =
+      notFetched === 0
+        ? ""
+        : ` ${notFetched} tool results older than 7 days could not be fetched from their agents' transcripts and keep only their start and end.`;
+    return `Wrote ${path}, a SQLite file with every text whole (about ${Math.round(size / 1e6)} MB of rows): ${rows}.${trimmed}${missing}`;
   }
 
   #executionEnv(): ExecutionEnv {
@@ -2947,7 +2951,7 @@ export class Agent extends DurableObject<Env> {
             export: {
               type: "string",
               description:
-                "Instead of a query, a path on your machine: writes the whole database there as one SQLite file with every text whole, for sqlite3, Python or DuckDB. It needs free disk for about twice the text of all transcripts.",
+                "Instead of a query, a path on your machine: writes the whole database there as one SQLite file with every text whole, older tool results fetched from their agents' transcripts, for sqlite3, Python or DuckDB. It needs free disk for about twice the text of all transcripts.",
             },
           },
         },
@@ -2983,6 +2987,10 @@ export class Agent extends DurableObject<Env> {
               result.rowsRead === undefined
                 ? ""
                 : `\n(${result.rowsRead.toLocaleString("en-US")} rows read)`;
+            const unfetched =
+              result.notFetched === undefined
+                ? ""
+                : `\n(${result.notFetched} tool results older than 7 days show only their start and end: they could not be fetched whole from their agents' transcripts in this answer)`;
             const note =
               notCopied.length === 0
                 ? ""
@@ -2992,7 +3000,7 @@ export class Agent extends DurableObject<Env> {
               table.length > MAX_TOOL_OUTPUT
                 ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
                 : table;
-            return { output: [{ type: "text", text: `${text}${read}${note}` }] };
+            return { output: [{ type: "text", text: `${text}${read}${unfetched}${note}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
           }
@@ -5678,6 +5686,29 @@ export class Agent extends DurableObject<Env> {
       through: Number(items.at(-1)?.id ?? after),
       complete: next === undefined,
     };
+  }
+
+  /** The whole text of each message at `refs` in this transcript, as the sessions database had it; null where none is. */
+  async sessionTexts(
+    refs: ReadonlyArray<{ entry: number; seq: number }>,
+  ): Promise<Array<string | null>> {
+    if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
+      return refs.map(() => null);
+    }
+    const session = this.harness.session();
+    return Promise.all(
+      refs.map(async ({ entry, seq }) => {
+        const { items } = await session.entries(
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+          { minEntryId: entry as EntryId, order: "ascending" },
+          1,
+        );
+        const [found] = items;
+        return found === undefined || Number(found.id) !== entry
+          ? null
+          : (rowsOf([found]).messages.find((message) => message.seq === seq)?.text ?? null);
+      }),
+    );
   }
 
   async #earlierContext(

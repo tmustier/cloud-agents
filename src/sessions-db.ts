@@ -4,8 +4,9 @@ import { controlNameForOwner } from "./auth";
 import { formatError } from "./parse";
 import { MAX_ROWS } from "./session-query";
 import { missingMethod } from "./session-queries";
-import { openCells, openPage, packTexts } from "./session-export";
-import { compressBefore, SessionStore } from "./sessions";
+import { shownCells, wholeTexts } from "./session-export";
+import type { FetchTexts } from "./session-export";
+import { SessionStore, trimBefore } from "./sessions";
 import type { SqlValue } from "./sessions";
 import type { QueryResult } from "./session-query";
 import type { SandboxEvent } from "./sandbox-usage";
@@ -13,12 +14,23 @@ import { REVISION } from "./revision";
 
 // agent-default (not a user rule): 2026-12-26 — agents whose transcripts are copied at once.
 const PARALLEL = 8;
-// agent-default (not a user rule): 2026-12-30 — characters compressed after each copy, of an export page, and opened in one answer.
-const COMPRESS_CHARS = 4_000_000;
-const EXPORT_PAGE_CHARS = 8_000_000;
-const OPENED_CHARS = 20_000_000;
+// agent-default (not a user rule): 2026-12-30 — texts trimmed after each copy, characters of an export page, and trimmed texts fetched whole for one answer.
+const TRIM_ROWS = 1000;
+const EXPORT_PAGE_CHARS = 4_000_000;
+const FETCHED_TEXTS = 200;
 
 const ROLLBACK = new Error("Every query is rolled back");
+
+/** Whole texts from an agent's transcript; none from an agent on a release before it could give them. */
+const fetchTexts: FetchTexts = (agentId, refs) =>
+  exports.Agent.getByName(agentId)
+    .sessionTexts(refs)
+    .catch((error: unknown) => {
+      if (missingMethod(error, "sessionTexts")) {
+        return refs.map(() => null);
+      }
+      throw error;
+    });
 
 type Copying = {
   owner: string;
@@ -66,9 +78,11 @@ export class Sessions extends DurableObject<Env> {
     return this.#store.exportSchema();
   }
 
-  /** A page of `table` after `after`, with compressed text opened. */
-  exportPage(table: string, after: Array<SqlValue> | undefined) {
-    return openPage(this.#store.exportPage(table, after, EXPORT_PAGE_CHARS));
+  /** A page of `table` after `after`, with each trimmed text fetched whole from its agent's transcript. */
+  async exportPage(table: string, after: Array<SqlValue> | undefined) {
+    const page = this.#store.exportPage(table, after, EXPORT_PAGE_CHARS);
+    const { rows, notFetched } = await wholeTexts(page.rows, fetchTexts, Number.POSITIVE_INFINITY);
+    return { ...page, rows, notFetched };
   }
 
   // Cloudflare ends a chain of calls between Workers and Durable Objects at 16, and work an object goes on with after
@@ -106,31 +120,14 @@ export class Sessions extends DurableObject<Env> {
     } finally {
       this.#copying = undefined;
     }
-    await this.#compress().catch((error: unknown) => {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "sessions_compress_failed", error: formatError(error) }));
-    });
+    this.#trim();
   }
 
-  /** Compresses the next long tool results old enough, after the copy so that no query waits for it. */
-  async #compress(): Promise<void> {
-    const before = compressBefore(Date.now(), this.ctx.storage.sql.databaseSize);
-    const { due, through } = this.#store.dueForCompression(before, COMPRESS_CHARS);
-    if (through === undefined) {
-      return;
-    }
-    const packed = await packTexts(due);
-    this.#store.compress(packed, through);
-    if (packed.length > 0) {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(
-        JSON.stringify({
-          event: "sessions_compressed",
-          rows: packed.length,
-          chars: packed.reduce((sum, { text }) => sum + text.length, 0),
-          bytes: packed.reduce((sum, { gz }) => sum + gz.byteLength, 0),
-        }),
-      );
+  /** Trims the next long tool results old enough, after the copy so that no query waits for it. */
+  #trim(): void {
+    const { due, through } = this.#store.dueForTrim(trimBefore(Date.now()), TRIM_ROWS);
+    if (through !== undefined) {
+      this.#store.trim(due, through);
     }
   }
 
@@ -210,6 +207,7 @@ export class Sessions extends DurableObject<Env> {
     if (found === undefined) {
       throw new Error("The query gave no result");
     }
-    return { ...found, rows: await openCells(found.rows, OPENED_CHARS) };
+    const { rows, notFetched } = await wholeTexts(found.rows, fetchTexts, FETCHED_TEXTS);
+    return { ...found, rows: shownCells(rows), ...(notFetched > 0 && { notFetched }) };
   }
 }

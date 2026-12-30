@@ -5005,6 +5005,49 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("opens the phone menu on Focus and Home even when an iOS switch tap fires click with detail 0", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      const tapWithSwitch = async (selector: string) => {
+        await page.run(`(() => {
+          const button = document.querySelector(${JSON.stringify(selector)});
+          let knob = button.querySelector("input[switch]");
+          if (knob === null) {
+            knob = document.createElement("input");
+            knob.type = "checkbox";
+            knob.setAttribute("switch", "");
+            knob.className = "tick-held";
+            button.append(knob);
+          }
+          const { left, top, width, height } = button.getBoundingClientRect();
+          const at = {
+            clientX: left + width / 2,
+            clientY: top + height / 2,
+            pointerId: 7,
+            pointerType: "touch",
+            isPrimary: true,
+            button: 0,
+            bubbles: true,
+          };
+          knob.dispatchEvent(new PointerEvent("pointerdown", at));
+          knob.dispatchEvent(new PointerEvent("pointerup", at));
+          knob.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+        })()`);
+      };
+      await until(`document.querySelector('.focus [data-menu-button]') !== null`);
+      await tapWithSwitch(".focus [data-menu-button]");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+
+      await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
+      await until(
+        `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
+      );
+      await until(`document.querySelector(".list .cloud-button") !== null`);
+      await tapWithSwitch(".list .cloud-button");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+    });
+  });
+
   it("sets all the text of an answer and of another agent's message in one size, and code a little smaller", async () => {
     const text = [
       "Plain https://example.com/plain, **bold [link](https://example.com/bold)**, *italic [link](https://example.com/italic)*, ~~struck~~ and `code`, <kbd>Esc</kbd>, ![picture](https://example.com/p.png)",
