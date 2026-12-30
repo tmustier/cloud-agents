@@ -101,8 +101,11 @@ it("polls an unchanged fleet without SQL or approvals and reads just the agent t
   for (let i = 0; i < 900; i++) {
     spawn(control, `agent-${i}`);
   }
+  const saved = vi.spyOn(state.storage.kv, "put");
   const first = await get();
   expect(first.agents).toHaveLength(900);
+  expect(saved.mock.calls.length).toBeLessThan(32);
+  saved.mockClear();
   expect(first.approvals).toEqual([]);
   const queried = vi.spyOn(state.storage.sql, "exec");
   const nothing = await get(first.cursor);
@@ -112,7 +115,9 @@ it("polls an unchanged fleet without SQL or approvals and reads just the agent t
   control.pinAgent(owner, "agent-3", true);
   expect(queried).toHaveBeenCalledTimes(1);
   queried.mockClear();
+  expect(saved).not.toHaveBeenCalled();
   const changed = await get(first.cursor);
+  expect(saved).toHaveBeenCalledTimes(1);
   expect(changed.agents).toMatchObject([{ id: "agent-3", pinned: true }]);
   expect(JSON.stringify(changed).length).toBeLessThan(600);
   expect(queried).toHaveBeenCalledTimes(1);
@@ -128,10 +133,29 @@ it("polls an unchanged fleet without SQL or approvals and reads just the agent t
   );
   expect((await get(changed.cursor, "/agents?all=1&changes=1")).agents).toEqual([]);
   expect(await get(undefined, "/agents?all=1")).toHaveLength(900);
-  objects.Control.getByName.mockReturnValue(new Control(state, env));
+  saved.mockClear();
+  const reopened = new Control(state, env);
+  objects.Control.getByName.mockReturnValue(reopened);
+  queried.mockClear();
+  const restored = vi.spyOn(state.storage.kv, "list");
   const reset = await get(changed.cursor);
-  expect(reset.delta).toBeUndefined();
-  expect(reset.agents).toHaveLength(900);
+  expect(reset).toEqual({ cursor: changed.cursor, delta: true, agents: [] });
+  expect(JSON.stringify(reset).length).toBeLessThan(100);
+  expect(restored).toHaveBeenCalledTimes(1);
+  const pages = restored.mock.results[0]?.value;
+  expect(Array.from(pages ?? []).length).toBeLessThan(32);
+  expect(queried.mock.calls.filter(([query]) => query.includes("SELECT agents.*"))).toHaveLength(1);
+  expect(saved).not.toHaveBeenCalled();
+  expect((await get(first.cursor)).agents).toMatchObject([{ id: "agent-3", pinned: true }]);
+  for (let i = 0; i < 30; i++) {
+    reopened.nameAgent(owner, "agent-4", `updated-${i}`, "task");
+  }
+  expect(saved).not.toHaveBeenCalled();
+  objects.Control.getByName.mockReturnValue(new Control(state, env));
+  const unsent = await get(changed.cursor);
+  expect(unsent.agents).toMatchObject([{ id: "agent-4", name: "updated-29" }]);
+  expect(JSON.stringify(unsent).length).toBeLessThan(600);
+  expect(saved).toHaveBeenCalledTimes(1);
 });
 
 it("keeps private changes private and removes shared agents after unsharing, a restart or disabling a member", async () => {
@@ -166,7 +190,15 @@ it("keeps private changes private and removes shared agents after unsharing, a r
   bob.archiveAgentTree("bob", "shared");
   expect((await get(back.cursor)).removed).toEqual(["shared"]);
   bob = new Control(state, env);
-  expect(await get(back.cursor)).toMatchObject({ replaceShared: true, agents: [] });
+  const removed = await get(back.cursor);
+  expect(removed).toEqual({ cursor: removed.cursor, delta: true, removed: ["shared"], agents: [] });
+  state.storage.sql.exec("UPDATE agents SET archived_at=NULL WHERE id='shared'");
+  bob = new Control(state, env);
+  const restored = await get(removed.cursor);
+  expect(restored.agents).toMatchObject([{ id: "shared", access: "prompt" }]);
+  state.storage.sql.exec("UPDATE agents SET sharing='private' WHERE id='shared'");
+  bob = new Control(state, env);
+  expect((await get(restored.cursor)).removed).toEqual(["shared"]);
   directory.disableUser("bob");
   expect(await get(back.cursor)).toMatchObject({ replaceShared: true, agents: [] });
 });
@@ -224,4 +256,54 @@ it("updates project names, watches and branch labels even without a status repor
   expect(branches.agents[0]).not.toHaveProperty("project");
   await control.reportBranches("a", []);
   expect((await get(branches.cursor)).agents[0]).not.toHaveProperty("landings");
+});
+
+it("reconciles unversioned writes by an older release, including hard deletion and approvals", async () => {
+  const { control, state } = open();
+  spawn(control, "a");
+  spawn(control, "b");
+  await control.requestApproval("b", {
+    owner,
+    requester: owner,
+    taskId: "1",
+    key: "key",
+    tool: "mail",
+    argumentsJson: "{}",
+    until: Date.now() + 60_000,
+  });
+  const first = await get();
+  state.storage.sql.exec("UPDATE agents SET task='older release' WHERE id='a'");
+  state.storage.sql.exec("UPDATE approvals SET arguments=?", JSON.stringify({ body: "changed" }));
+  objects.Control.getByName.mockReturnValue(new Control(state, env));
+  const back = await get(first.cursor);
+  expect(back.delta).toBe(true);
+  expect(back.agents).toMatchObject([{ id: "a", task: "older release" }]);
+  expect(back.approvals).toMatchObject([{ arguments: { body: "changed" } }]);
+  objects.Control.getByName.mockReturnValue(new Control(state, env));
+  expect(await get(back.cursor)).toEqual({ cursor: back.cursor, delta: true, agents: [] });
+  state.storage.sql.exec("DELETE FROM agents WHERE id='a'");
+  state.storage.sql.exec("DELETE FROM approvals");
+  objects.Control.getByName.mockReturnValue(new Control(state, env));
+  const after = await get(back.cursor);
+  expect(after.delta).toBeUndefined();
+  expect(after.agents).toMatchObject([{ id: "b" }]);
+  expect(after.approvals).toEqual([]);
+  expect((await get(first.cursor)).delta).toBeUndefined();
+  expect((await get(after.cursor)).agents).toEqual([]);
+});
+
+it("does not publish an uncommitted revision or accept a different owner's cursor", async () => {
+  const { control, state } = open();
+  spawn(control, "a");
+  const first = await control.pageList(owner);
+  expect((await control.pageList("bob", true, first.cursor)).delta).toBe(false);
+  control.nameAgent(owner, "a", "updated", "task");
+  const fail = vi.spyOn(state.storage, "transactionSync").mockImplementationOnce(() => {
+    throw new Error("not committed");
+  });
+  await expect(control.pageList(owner, true, first.cursor)).rejects.toThrow("not committed");
+  fail.mockRestore();
+  const next = await control.pageList(owner, true, first.cursor);
+  expect(next.agents).toMatchObject([{ id: "a", name: "updated" }]);
+  expect((await new Control(state, env).pageList(owner, true, next.cursor)).agents).toEqual([]);
 });

@@ -12,7 +12,6 @@
 
 /* The sky around the cloud of the icon: by day or at dusk. Thrice, to win over the dark tokens. */
 :root:root:root {
-  --semantic-color-background-canvas: light-dark(#f8fafe, #171930);
   --semantic-color-background-surface: light-dark(#ffffff, #12132a);
   --semantic-color-background-fill-secondary: light-dark(#ebf0f8, #292c45);
   --semantic-color-background-fill-secondary-hover: light-dark(#e2e9f3, #30334c);
@@ -64,8 +63,6 @@
   --under-menu: light-dark(#e3ebf6, #0e0f22);
   --news: light-dark(#6fb2d6, #6db3da);
   --asks: light-dark(#d9980f, #dba33a);
-  --cloud: light-dark(#f6cdb9, #f6d9c9);
-  --cloud-eyes: #2b2f55;
   --cloud-paws: light-dark(#e0a083, #dba48c);
   --cloud-toys: light-dark(#2b2f55, #9aa0d6);
   --cloud-asks: light-dark(#e9a632, #e2ad48);
@@ -2262,6 +2259,10 @@ p.under {
   overflow-wrap: anywhere;
 }
 
+.rows > .made + .made {
+  margin-block-start: -12px;
+}
+
 .made {
   display: flex;
   flex-direction: column;
@@ -2615,7 +2616,7 @@ img[data-awaited] {
 }
 
 /* What the agent shows of its machine: its desktop, or a file. */
-.view {
+.work-view {
   max-inline-size: 720px;
   margin: 0;
   overflow: hidden;
@@ -2745,7 +2746,7 @@ img[data-awaited] {
   block-size: 24px;
 }
 
-.view > figcaption {
+.work-view > figcaption {
   padding: 10px 14px 12px;
   border-block-start: var(--line);
   font-size: var(--text-dense);
@@ -7143,7 +7144,7 @@ dialog.later {
 }
 
 :is(.napping, .pulled) svg,
-:is(.sunny, #opening) > svg {
+.sunny > svg {
   overflow: visible;
 }
 
@@ -7221,24 +7222,22 @@ dialog.later {
 }
 
 /* What the cloud pulls at goes up with it, and trembles as it does. */
-.pulled[data-tugs] > div > .tugger {
+.pulled,
+.group h2 button {
+  --held: min(1, var(--longer, 0) / 9);
+}
+
+.pulled > div > .tugger {
   --shake: 1.6;
 
-  translate: 0 -8px;
+  translate: 0 calc(-8px * var(--held) - 6px * var(--yank, 0));
 }
 
 .group h2 button[data-tugged] {
   --shake: 0.9;
 
-  translate: 0 -5px;
-  rotate: -4deg;
-}
-
-.pulled > div > .tugger,
-.group h2 button {
-  transition:
-    translate 200ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    rotate 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  translate: 0 calc(-5px * var(--held) - 4px * var(--yank, 0));
+  rotate: calc(-4deg * var(--held) - 3deg * var(--yank, 0));
 }
 
 .group h2 button {
@@ -7247,22 +7246,28 @@ dialog.later {
 
 .tugger > .body {
   display: block;
+  transform: rotate(calc(5deg * var(--held) + 0.12deg * var(--longer, 0) + 3deg * var(--yank, 0)));
   transform-origin: 50% 100%;
-  transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.pulled[data-tugs] .body {
-  transform: rotate(calc(-10deg - 6deg * var(--taut, 0)))
-    scale(calc(0.97 - 0.05 * var(--taut, 0)), calc(1.06 + 0.11 * var(--taut, 0)));
+.pulled .look {
+  translate: calc(var(--look-x, 0) * 10px) calc(4px + var(--eyes, 0px));
+  transition: none;
 }
 
-.tugger > .body > svg {
+.pulled .sweat {
+  position: absolute;
+  inset: 0;
+  translate: calc(var(--longer, 0) * 0.3px) calc(var(--longer, 0) * -1px);
+}
+
+.body svg {
   display: block;
 }
 
 .grip > i {
   position: absolute;
-  inset: auto auto -3px 19px;
+  inset: auto auto -3px 22px;
   inline-size: 17px;
   block-size: 15px;
   border-radius: var(--round-full);
@@ -7272,7 +7277,7 @@ dialog.later {
 }
 
 .grip > i + i {
-  inset-inline-start: 47px;
+  inset-inline-start: 44px;
 }
 
 .pulled[data-tugs] .grip > i {
@@ -7305,26 +7310,7 @@ dialog.later {
   inset-inline-start: 12px;
 }
 
-#opening {
-  display: none;
-}
-
-/* Only the app on a home screen starts from nothing; a browser has a page there already. */
 @media (display-mode: standalone) {
-  #opening {
-    position: fixed;
-    z-index: 10;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    background: var(--semantic-color-background-canvas);
-    pointer-events: none;
-  }
-
-  #opening > svg {
-    inline-size: 132px;
-  }
-
   #opening[data-off] {
     animation: fade-off 260ms 240ms ease-in forwards;
   }
@@ -7373,7 +7359,7 @@ dialog.later {
     animation: sunny 2800ms cubic-bezier(0.3, 1.3, 0.5, 1) both;
   }
 
-  #opening[data-off] > svg {
+  #opening[data-off] > div {
     animation: float-off 500ms cubic-bezier(0.5, 0, 0.7, 0.4) forwards;
   }
 
@@ -7403,10 +7389,7 @@ dialog.later {
     rotate: none;
   }
 
-  .tugger,
-  .tugger > .body,
-  .grip > i,
-  .group h2 button {
+  .grip > i {
     transition: none;
   }
 }

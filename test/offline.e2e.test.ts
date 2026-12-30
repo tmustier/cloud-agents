@@ -1414,6 +1414,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     service.close();
   });
 
+  it("takes a tap on what shows as an email's card closes, and none for a second one on what closed it", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    const id = await gmailCall("send_message", {
+      to: ["info@example.com"],
+      subject: "Dinner",
+      body: "See the menu",
+      htmlBody: '<p>See the <a href="https://example.com/menu">menu</a></p>',
+    });
+    await asked(id);
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const preview = `document.querySelector(".letter-preview")`;
+    await during(async () => {
+      await until(`${preview} !== null`);
+      // A second tap on what closed the card presses nothing. One a moment later presses what shows by then.
+      await page.enableTouch();
+      const close = `document.querySelector('[aria-label="Back to the small card"]')`;
+      const tapAgainAfter = async (ms: number) => {
+        await press(".letter-preview");
+        await until(`document.querySelector(".approval[data-full]")?.getAnimations().length === 0`);
+        const { value } = await page.run(`(async () => {
+          const { x, y, width, height } =
+            document.querySelector(".chat .bar button.only-narrow").getBoundingClientRect();
+          const at = { clientX: x + width / 2, clientY: y + height / 2 };
+          ${close}.click();
+          await new Promise((resolve) => setTimeout(resolve, ${ms}));
+          const target = document.elementFromPoint(at.clientX, at.clientY);
+          const touch = new Touch({ identifier: 1, target, ...at });
+          const of = { bubbles: true, cancelable: true, composed: true, changedTouches: [touch] };
+          target.dispatchEvent(new TouchEvent("touchstart", { ...of, touches: [touch] }));
+          return target.dispatchEvent(new TouchEvent("touchend", { ...of, touches: [] }));
+        })()`);
+        // The browser makes no press of its own out of either.
+        expect(value).toBe(false);
+      };
+      await tapAgainAfter(100);
+      await until(`${preview} !== null`);
+      expect((await page.run("location.pathname")).value).toMatch(/^\/a\//);
+      await tapAgainAfter(330);
+      await until(`location.pathname === "/"`);
+    });
+  });
+
   it("sends an email as its owner edited it on the card, and tells the agent", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await vi.waitFor(async () => {
@@ -5369,6 +5411,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const request = window.fetch;
           window.reads = [];
           window.fetch = (url, init) => {
+            if (String(url).startsWith("/api/agents/${id}/stream")) {
+              const source = new ReadableStream({start(controller){
+                window.showLatest = async busy => {
+                  const snap = await (await request("/api/agents/${id}/snapshot")).json();
+                  snap.live.busy = busy;
+                  controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(snap) + "\\n\\n"));
+                };
+                return window.showLatest(false);
+              }});
+              return Promise.resolve(new Response(source));
+            }
             if (String(url).startsWith("/api/files/")) {
               window.reads.push(url);
               if (window.reads.length === 1) return new Promise(resolve => {
@@ -5386,20 +5439,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.run("failRead()");
         await shows("This couldn’t be loaded.");
         await page.run(`window.dispatchEvent(new Event("online"))`);
-        await until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
+        await until(`document.querySelector(".view-text .diff")?.innerText.includes("line 5")`);
         await until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
         await worker.api("POST", `/agents/${id}/messages`, {
           text: showLog({ note: "All of it." }),
         });
-        await until(`document.querySelector(".view-earlier") !== null`);
-        await until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
+        await vi.waitFor(async () => {
+          const transcript = await rows(`/agents/${id}/transcript`);
+          expect(
+            transcript.filter(
+              (line) =>
+                line["role"] === "assistant" &&
+                String(line["text"]).includes("can read it in the conversation"),
+            ),
+          ).toHaveLength(2);
+        }, WAIT);
+        await page.run(`window.showLatest(true)`);
+        await until(
+          `document.querySelector(".view-earlier") !== null && document.querySelector(".box .stop") !== null`,
+        );
+        await until(`document.querySelector("figure figcaption")?.innerText === "All of it."`);
         await press(".view-more");
-        await until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+        await until(`document.querySelector(".view-text .diff").innerText.includes("line 40")`);
+        await page.run(
+          `window.expanded = document.querySelector(".view-more"); window.showLatest(false)`,
+        );
+        await until(`document.querySelector(".box .stop") === null`);
+        expect(
+          (await page.run(`expanded.isConnected && expanded.innerText === "Show less"`)).value,
+        ).toBe(true);
         const before = await page.run("reads");
         expect((await page.run("reads[0] === reads[1] && reads[1] !== reads[2]")).value).toBe(true);
         await page.run(`window.dispatchEvent(new Event("online"))`);
         expect((await page.run("reads")).value).toEqual(before.value);
         expect((await page.run("reads.length")).value).toBe(3);
+        const figure = `document.querySelector(".view-head").closest("figure")`;
+        expect((await page.run(`getComputedStyle(${figure}).opacity`)).value).toBe("1");
       });
       const refused = await start(showLog({ path: "none.txt" }), { target: "runner:reads", cwd });
       await says(refused, "assistant", "Could not read none.txt");
@@ -8063,6 +8138,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const plus = `document.querySelector(".focus .hold-new .new")`;
     await during(async () => {
       await until(`location.pathname === "/focus" && ${card} !== null`);
+      expect((await page.run(`document.querySelector("main > .list") === null`)).value).toBe(true);
       await until(`${card}.getBoundingClientRect().bottom <= ${plus}.getBoundingClientRect().top`);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-new.png"), await page.picture());
@@ -8533,6 +8609,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await leaves(488);
       await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
       await endsBy(741, 874);
+      // It closes the keyboard of an app that is put away, and opens it again a moment after the app is back.
+      const isShown = (state: string) =>
+        page.run(`(() => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: "${state}" });
+          document.dispatchEvent(new Event("visibilitychange"));
+          return document.documentElement.style.getPropertyValue("--page-height");
+        })()`);
+      await page.run(`${BOX}.focus()`);
+      await endsBy(400, 488);
+      await isShown("hidden");
+      await leaves(874);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      expect(await isShown("visible")).toEqual({ value: "488px" });
+      // One that stays away gives the page its height back.
+      await endsBy(741, 874);
       // It moves the whole page to the caret at each key, unless something fixed holds it.
       expect(
         await page.run(`(() => {
@@ -8631,6 +8722,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${BOX}.contains(document.activeElement)`);
       await page.type("X");
       await until(`${BOX}.textContent.startsWith("wide Xwords")`);
+      expect(await page.run("window.asked")).toEqual({ value: [true, true] });
+      // A plain text field takes the focus the same way.
+      await page.run(`(() => {
+        const field = document.createElement("textarea");
+        field.id = "plain";
+        field.value = "wide words";
+        field.style.cssText = "position: fixed; z-index: 99; top: 0; left: 0; width: 300px; height: 60px";
+        document.body.append(field);
+        window.asked = [];
+      })()`);
+      await page.touch("touchStart", 40, 15);
+      await page.touch("touchEnd");
+      await until(`document.activeElement?.id === "plain"`);
+      const { value: caret } = await page.run(`document.querySelector("#plain").selectionStart`);
+      expect(caret).toBeGreaterThan(0);
+      expect(caret).toBeLessThan("wide words".length);
       expect(await page.run("window.asked")).toEqual({ value: [true, true] });
     });
   });
