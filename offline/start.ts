@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { isJsonObject } from "../src/parse.ts";
@@ -32,10 +33,14 @@ export async function startOffline(of: {
   if (await isTaken(of.port)) {
     throw new Error(`Port ${of.port} is in use, perhaps by an offline Worker that still runs`);
   }
-  const { hasEnded, stop } =
+  const { hasEnded, stop, ready } =
     of.build === undefined
       ? develop(of)
-      : { hasEnded: () => false, stop: await serveBuilt({ ...of, build: of.build }) };
+      : {
+          hasEnded: () => false,
+          stop: await serveBuilt({ ...of, build: of.build }),
+          ready: undefined,
+        };
 
   const api = async (method: string, path: string, body?: unknown): Promise<{ json: unknown }> => {
     const response = await fetch(`${url}${path}`, {
@@ -67,6 +72,7 @@ export async function startOffline(of: {
       const state = new URL(signIn).searchParams.get("state") ?? "";
       await fetch(`${url}/connectors/callback?code=offline&state=${encodeURIComponent(state)}`);
     }
+    ready?.();
     return { url, token, api, stop };
   } catch (error) {
     await stop();
@@ -77,45 +83,60 @@ export async function startOffline(of: {
 /** Serves the source as it is, with every change to it. */
 function develop(of: { port: number; state: string }) {
   // cf 1.0 starts vp in another process group before it can forward SIGTERM.
-  const server = spawn(
-    VP,
-    ["dev", "--mode", "offline", "--port", String(of.port), "--strictPort", "--bypass-lock"],
-    {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        VITEST: "",
-        OFFLINE_STATE: of.state,
-      },
-      stdio: "inherit",
-      detached: true,
-    },
-  );
-  let hasEnded = false;
-  const ended = new Promise<void>((resolve) => {
-    server.once("exit", () => {
-      hasEnded = true;
-      resolve();
-    });
-  });
+  // During startup vp itself can catch SIGTERM without exiting.
+  const endings = ["SIGINT", "SIGTERM", "exit"];
+  let group: number | undefined;
+  let signal: NodeJS.Signals = "SIGKILL";
   const end = () => {
-    if (!hasEnded && server.pid !== undefined) {
-      process.kill(-server.pid, "SIGTERM");
+    if (group !== undefined) {
+      process.kill(-group, signal);
+      group = undefined;
     }
   };
-  // The server has a process group of its own, which a Ctrl-C here doesn't reach.
-  const ENDINGS = ["SIGINT", "SIGTERM", "exit"];
-  for (const ending of ENDINGS) {
-    process.on(ending, end);
-  }
-  const stop = async () => {
-    end();
-    await ended;
-    for (const ending of ENDINGS) {
+  const remove = () => {
+    group = undefined;
+    for (const ending of endings) {
       process.off(ending, end);
     }
   };
-  return { hasEnded: () => hasEnded, stop };
+  for (const ending of endings) {
+    process.on(ending, end);
+  }
+  let server;
+  try {
+    server = spawn(
+      VP,
+      ["dev", "--mode", "offline", "--port", String(of.port), "--strictPort", "--bypass-lock"],
+      {
+        cwd: ROOT,
+        env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state },
+        stdio: "inherit",
+        detached: true,
+      },
+    );
+  } catch (error) {
+    remove();
+    throw error;
+  }
+  group = server.pid;
+  const ended = once(server, "close").then(remove, (error: unknown) => {
+    remove();
+    return new Error("Could not start vp dev", { cause: error });
+  });
+  const stop = async () => {
+    end();
+    const error = await ended;
+    if (error !== undefined) {
+      throw error;
+    }
+  };
+  return {
+    hasEnded: () => group === undefined,
+    ready: () => {
+      signal = "SIGTERM";
+    },
+    stop,
+  };
 }
 
 function isTaken(port: number): Promise<boolean> {
