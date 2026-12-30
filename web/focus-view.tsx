@@ -480,10 +480,10 @@ const NOT_FROM =
  */
 function useFlipSwipe(ref: RefObject<HTMLElement | null>, flips: Flips): void {
   const latest = useRef(flips);
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = flips;
   }, [flips]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const screen = ref.current;
     if (screen === null) {
       return undefined;
