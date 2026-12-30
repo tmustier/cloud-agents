@@ -544,12 +544,17 @@ export class Control extends DurableObject<Env> {
       () => this.#resolveSlackBotToken(this.#owner()),
       (work) => ctx.waitUntil(work),
     );
-    this.#imagePacking = new ImagePacking(ctx.storage.sql, ctx.storage.kv, {
-      pack: (agentId, limit, after) => exports.Agent.getByName(agentId).packImages(limit, after),
-    });
     this.#imageCooling = new ImageCooling(ctx.storage.sql, ctx.storage.kv, {
       cool: (agentId, all) => exports.Agent.getByName(agentId).coolImages(all),
     });
+    this.#imagePacking = new ImagePacking(
+      ctx.storage.sql,
+      ctx.storage.kv,
+      {
+        pack: (agentId, limit, after) => exports.Agent.getByName(agentId).packImages(limit, after),
+      },
+      () => this.#imageCooling.isDone(),
+    );
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
       .use(this.#senders)

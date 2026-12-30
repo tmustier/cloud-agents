@@ -8,6 +8,8 @@ const PACKING = "image-packing";
 const PROGRESS = "imagePacking";
 // agent-default (not a user rule): 2026-12-29 — pieces of about 750 KB each, rewritten in one call to an agent.
 const PIECES_PER_CALL = 16;
+// agent-default (not a user rule): 2026-12-30 — how often to look again whether images have gone to R2 first.
+const WAIT_MS = 30 * 60_000;
 
 type Progress = { agentId: string; after: ChunkKey | null } | "done";
 
@@ -42,12 +44,20 @@ export class ImagePacking extends LifecycleCapability {
   readonly #sql: Sql;
   readonly #kv: Pick<SyncKvStorage, "get" | "put">;
   readonly #agents: PackingAgents;
+  readonly #isReady: () => boolean;
 
-  constructor(sql: Sql, kv: Pick<SyncKvStorage, "get" | "put">, agents: PackingAgents) {
+  /** Packs once `isReady`: after images that go to R2 went, as packing them would be wasted. */
+  constructor(
+    sql: Sql,
+    kv: Pick<SyncKvStorage, "get" | "put">,
+    agents: PackingAgents,
+    isReady: () => boolean = () => true,
+  ) {
     super(PACKING);
     this.#sql = sql;
     this.#kv = kv;
     this.#agents = agents;
+    this.#isReady = isReady;
   }
 
   override async onStart(): Promise<void> {
@@ -65,6 +75,9 @@ export class ImagePacking extends LifecycleCapability {
     const progress = this.#progress();
     if (progress === "done") {
       return undefined;
+    }
+    if (!this.#isReady()) {
+      return { rescheduleAt: Date.now() + WAIT_MS };
     }
     const agentId = this.#agentFrom(progress?.agentId ?? "");
     if (agentId === undefined) {
