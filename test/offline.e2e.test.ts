@@ -4857,7 +4857,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has on a phone the files an agent sent one press from its chat", async () => {
+  it("keeps Chat and Files one press away on a phone, even while Desktop loads", async () => {
     const id = await start('/send_file {"content":"First test","name":"results.txt"}');
     await says(id, "assistant", "Uploaded file");
     const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
@@ -4877,6 +4877,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await see("Chat");
       await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
+
+      const release = await phone.page.holdScripts();
+      await phone.press(".chat .tabs button:last-child");
+      await phone.shows("Loading desktop…");
+      expect((await phone.page.run(`${views}.map((one) => one.innerText)`)).value).toEqual([
+        "Chat",
+        "Files",
+        "Desktop",
+      ]);
+      await see("Chat");
+      await release();
+      await see("Desktop");
+      await phone.until(`document.querySelector(".desktop canvas")?.checkVisibility() === true`);
     });
   });
 
