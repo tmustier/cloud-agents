@@ -55,7 +55,7 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
                 })
               }
             >
-              Sign in to {providerOf(serviceId) ?? service}
+              {signIn.pending ? "Opening…" : `Sign in to ${providerOf(serviceId) ?? service}`}
             </Button>
             {skip}
           </div>

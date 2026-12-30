@@ -58,7 +58,10 @@ describe("offline mode", () => {
       stdio: "ignore",
     });
     try {
-      await vi.waitUntil(() => offlineServers(port).length > 1, { timeout: 20_000, interval: 100 });
+      await vi.waitUntil(() => offlineServers(port).some((line) => line.includes("/vp dev ")), {
+        timeout: 20_000,
+        interval: 100,
+      });
       starting.kill("SIGINT");
       await vi.waitUntil(() => offlineServers(port).length === 0, {
         timeout: 20_000,

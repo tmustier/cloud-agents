@@ -1,4 +1,4 @@
-import { always } from "@antithesishq/bombadil";
+import { always, eventually } from "@antithesishq/bombadil";
 import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
@@ -249,11 +249,29 @@ const opening = extract(
     ),
 );
 
+const retiring = extract(
+  ({ document }) =>
+    document.querySelector("dialog[open][inert], [role=dialog][inert]")?.outerHTML.slice(0, 140) ??
+    null,
+);
+
+/** A popover can still block the screen one frame after its shrinking animation has finished. */
+export const aDialogLetsGo = always(
+  eventually(() => retiring.current === null || pressable.current.length > 0).within(1, "seconds"),
+);
+
 export const useThePage = weighted([
   [8, presses],
   [2, scroll],
   [1, back],
-  [1, actions(() => (opening.current && pressable.current.length === 0 ? ["Wait"] : []))],
+  [
+    1,
+    actions(() =>
+      (opening.current || retiring.current !== null) && pressable.current.length === 0
+        ? ["Wait"]
+        : [],
+    ),
+  ],
 ]);
 
 const hiddenModal = extract(({ document }) =>
