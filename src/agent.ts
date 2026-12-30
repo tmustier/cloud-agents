@@ -225,7 +225,8 @@ import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
-import { parseTestCopy } from "./test-copy";
+import { isServiceRepo, parseTestCopy } from "./test-copy";
+import { LENT_REQUESTS } from "./model-proxy";
 import { Attachments, attachmentsIn, saveFile } from "./attachments";
 import { audioBlock, MOST_HEARD, readAudio, TOO_LONG_TO_HEAR } from "./audio";
 import { imageBlock } from "./message-images";
@@ -254,6 +255,7 @@ import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import { exportLines, LOADER } from "./session-export";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
@@ -344,7 +346,7 @@ import { antigravityProvider, providerWithoutSteps } from "./antigravity/provide
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
-import type { DesktopChannel, KnowledgeBase, WorkspaceSnapshotRecord } from "./sandbox";
+import type { DesktopChannel, KnowledgeBase, Loose, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
 registerLazyBedrockProvider();
@@ -396,6 +398,8 @@ const TIMELINE_PAGE = 50;
 // agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
 const MAX_TOOL_CELL = 2000;
 const MAX_TOOL_OUTPUT = 60_000;
+// agent-default (not a user rule): 2026-12-30 — how long building the SQLite file of a sessions export may take.
+const EXPORT_BUILD_SECONDS = 30 * 60;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
 const MAX_ANTIGRAVITY_SUMMARY = 60_000;
 
@@ -567,6 +571,8 @@ export type TranscriptLine = { role: string; text: string; at?: number };
  */
 class AgentSyncCapability extends LifecycleCapability {
   readonly #reconcile: () => Promise<number | undefined>;
+  /** Whether this object pushed a sync that hasn't begun yet, which will read whatever changed meanwhile. */
+  #isPushed = false;
 
   /** `reconcile` answers in how many milliseconds it has to run again, if at all. */
   constructor(reconcile: () => Promise<number | undefined>) {
@@ -579,6 +585,11 @@ class AgentSyncCapability extends LifecycleCapability {
     if (jobs === undefined) {
       return;
     }
+    const pushed = this.#isPushed ? jobs.get("sync") : undefined;
+    if (pushed !== undefined && pushed.time <= Date.now()) {
+      return;
+    }
+    this.#isPushed = true;
     void jobs
       .push({
         id: "sync",
@@ -586,7 +597,9 @@ class AgentSyncCapability extends LifecycleCapability {
         time: Date.now(),
         singleflight: true,
       })
-      .catch(() => {});
+      .catch(() => {
+        this.#isPushed = false;
+      });
   }
 
   override onStart(): void {
@@ -594,6 +607,7 @@ class AgentSyncCapability extends LifecycleCapability {
   }
 
   async onJob(): Promise<LifecycleJobOutcome> {
+    this.#isPushed = false;
     const again = await this.#reconcile();
     return again === undefined ? undefined : { rescheduleAt: Date.now() + again };
   }
@@ -834,6 +848,22 @@ export class Agent extends DurableObject<Env> {
             await this.ctx.storage.put("workspace", record);
           }
           ctx.storage.kv.delete("backupWarning");
+        },
+        loose: {
+          get: () => {
+            const loose = ctx.storage.kv.get<Array<Loose>>("workspaceLoose") ?? [];
+            // Where releases of 30 December 2026 noted an unfinished upload.
+            const upload = ctx.storage.kv.get<Required<Loose>>("workspaceUpload");
+            return upload === undefined ? loose : [...loose, upload];
+          },
+          set: (loose) => {
+            ctx.storage.kv.delete("workspaceUpload");
+            if (loose.length > 0) {
+              ctx.storage.kv.put("workspaceLoose", loose);
+            } else {
+              ctx.storage.kv.delete("workspaceLoose");
+            }
+          },
         },
         saveChanges: (changes) => this.#saveChanges(changes),
         loadAllowedDomains: async () =>
@@ -1092,15 +1122,7 @@ export class Agent extends DurableObject<Env> {
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
               }
-              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before lending the live Anthropic sign-in to a test copy.
-              if (tool === "test_copy_login") {
-                const copy = parseTestCopy(
-                  typeof args["worker"] === "string" ? args["worker"] : "",
-                  args,
-                );
-                return copy !== undefined;
-              }
-              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before an Antigravity sandbox starts an agent on a paired runner.
+              // agent-rule (not a user rule): 2026-12-30 — require owner approval before an Antigravity sandbox starts an agent on a paired runner until container isolation is in place.
               if (
                 tool === "agent_start" &&
                 typeof args["target"] === "string" &&
@@ -1279,6 +1301,7 @@ export class Agent extends DurableObject<Env> {
             tools: [
               stepTool(steps),
               ...this.#agentTools(agentId, target.kind, env.TIME_ZONE, this.sandbox.capabilities),
+              ...(isServiceRepo(record?.repo) ? [this.#testCopyTool(agentId)] : []),
               ...(env.PORTAL_DOMAIN !== "" &&
               target.kind === "sandbox" &&
               this.sandbox.capabilities.previews
@@ -1775,6 +1798,66 @@ export class Agent extends DurableObject<Env> {
         kv.put("restoreProblemTold", true);
       }
     }
+  }
+
+  /** Writes the owner's sessions database to `path` on this agent's machine, with compressed text opened. */
+  async #exportSessions(
+    path: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string> {
+    const owner = await this.#owner();
+    const sessions = exports.Sessions.getByName(owner);
+    const notCopied = await sessions.copy(owner);
+    await this.#sandboxReady();
+    const machine = this.#executionEnv();
+    const lines = `${path}.jsonl`;
+    const written = (result: { ok: boolean; error?: { message: string } }) => {
+      if (!result.ok) {
+        throw new Error(`Could not write ${lines}: ${result.error?.message ?? "unknown error"}`);
+      }
+    };
+    written(await machine.writeFile(lines, "", context));
+    let size = 0;
+    const counts = await exportLines(
+      {
+        schema: () => sessions.exportSchema(),
+        page: (table, after) => sessions.exportPage(table, after),
+      },
+      async (line) => {
+        written(await machine.appendFile(lines, line, context));
+        size += line.length;
+      },
+    );
+    written(await machine.writeFile(`${path}.load.py`, LOADER, context));
+    let said = "";
+    const built = await machine.exec(
+      [
+        "sh",
+        "-c",
+        'rm -f "$0" && python3 "$0.load.py" "$0.jsonl" "$0" && rm -f "$0.jsonl" "$0.load.py"',
+        path,
+      ],
+      {
+        timeout: EXPORT_BUILD_SECONDS,
+        onOutput: (text) => {
+          said = `${said}${text}`.slice(-4000);
+        },
+      },
+      context,
+    );
+    if (!built.ok || built.value.exitCode !== 0) {
+      throw new Error(
+        `Wrote ${lines} but could not build ${path} from it with python3 (${path}.load.py): ${built.ok ? said : built.error.message}`,
+      );
+    }
+    const rows = Object.entries(counts)
+      .map(([table, count]) => `${table} ${count}`)
+      .join(", ");
+    const missing =
+      notCopied.length === 0
+        ? ""
+        : ` The newest entries of ${notCopied.length} agents could not be copied first: ${notCopied.join(", ")}.`;
+    return `Wrote ${path}, a SQLite file with every text whole (about ${Math.round(size / 1e6)} MB of rows): ${rows}.${missing}`;
   }
 
   #executionEnv(): ExecutionEnv {
@@ -2669,6 +2752,46 @@ export class Agent extends DurableObject<Env> {
     });
   }
 
+  #testCopyTool(self: string): ToolRegistration {
+    return {
+      name: "test_copy_login",
+      description: `Sign a test copy of the cloud-agents Worker in to your owner's Claude subscription, so agents you start there can run. For a copy you deployed with scripts/test-copy.sh in the cloud-agents repository, which prints the Worker's name and its token. The copy never gets the sign-in itself: it asks Anthropic through the live service with a token of its own, which lasts a few hours or ${LENT_REQUESTS} requests and ends when you delete the copy. Call again when the copy's agents stop answering.`,
+      parameters: {
+        type: "object",
+        required: ["worker", "token"],
+        properties: {
+          worker: { type: "string", description: "The copy's name, cloud-agents-test-…" },
+          token: { type: "string", description: "The copy's API token." },
+        },
+      },
+      replay: "safe",
+      execute: async (rawArgs) => {
+        const args = isJsonObject(rawArgs) ? rawArgs : {};
+        const copy = parseTestCopy(typeof args["worker"] === "string" ? args["worker"] : "", args);
+        if (copy === undefined) {
+          return toolSays("Give worker, named cloud-agents-test-…, and its token.", true);
+        }
+        const owner = await this.#owner();
+        try {
+          const lent = await this.#controlFor(owner).lendTestLogin(owner, copy, self);
+          return lent.ok
+            ? toolSays(
+                `Done. It lasts until ${new Date(lent.expires).toISOString()} or ${LENT_REQUESTS} requests.`,
+              )
+            : toolSays(lent.error, true);
+        } catch (error) {
+          if (!missingMethod(error, "lendTestLogin")) {
+            throw error;
+          }
+          return toolSays(
+            "The live service is still changing to its new release, within an hour. Nothing was lent. Try again then.",
+            true,
+          );
+        }
+      },
+    };
+  }
+
   #networkTool(self: string): ToolRegistration {
     return {
       name: "network_route",
@@ -2826,13 +2949,30 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           properties: {
             query: { type: "string", description: "A SELECT statement, or WITH … SELECT." },
+            export: {
+              type: "string",
+              description:
+                "Instead of a query, a path on your machine: writes the whole database there as one SQLite file with every text whole, for sqlite3, Python or DuckDB. It needs free disk for about twice the text of all transcripts.",
+            },
           },
-          required: ["query"],
         },
         replay: "safe",
-        execute: async (rawArgs) => {
+        execute: async (rawArgs, _api, context) => {
           const query =
             isJsonObject(rawArgs) && typeof rawArgs["query"] === "string" ? rawArgs["query"] : "";
+          const exportTo =
+            isJsonObject(rawArgs) && typeof rawArgs["export"] === "string"
+              ? rawArgs["export"].trim()
+              : "";
+          if (exportTo !== "") {
+            try {
+              return {
+                output: [{ type: "text", text: await this.#exportSessions(exportTo, context) }],
+              };
+            } catch (error) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
+          }
           if (query.trim() === "") {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
           }
@@ -3598,40 +3738,6 @@ export class Agent extends DurableObject<Env> {
               ? "Sent."
               : `${failed}, so this did not reach your owner. Say so in your answer.`;
           return { output: [{ type: "text", text }], isError: failed !== undefined };
-        },
-      },
-      {
-        name: "test_copy_login",
-        description:
-          "Give a test copy of the cloud-agents Worker your owner's model sign-in, so agents you start there can run. For a copy you deployed with scripts/test-copy.sh in the cloud-agents repository, which prints the Worker's name and its token. The sign-in lasts a few hours; call again when the copy's agents stop answering.",
-        parameters: {
-          type: "object",
-          required: ["worker", "token"],
-          properties: {
-            worker: { type: "string", description: "The copy's name, cloud-agents-test-…" },
-            token: { type: "string", description: "The copy's API token." },
-          },
-        },
-        replay: "safe",
-        execute: async (rawArgs) => {
-          const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const copy = parseTestCopy(
-            typeof args["worker"] === "string" ? args["worker"] : "",
-            args,
-          );
-          if (copy === undefined) {
-            const text = "Give worker, named cloud-agents-test-…, and its token.";
-            return { output: [{ type: "text", text }], isError: true };
-          }
-          const lent = await this.#controlFor(await this.#owner()).lendModelLogin(
-            await this.#owner(),
-            copy,
-            self,
-          );
-          const text = lent.ok
-            ? `Done. It lasts until ${new Date(lent.expires).toISOString()}.`
-            : lent.error;
-          return { output: [{ type: "text", text }], isError: !lent.ok };
         },
       },
       {
@@ -4711,6 +4817,10 @@ export class Agent extends DurableObject<Env> {
 
   deleteBackups(): Promise<boolean> {
     return this.sandbox.deleteBackups();
+  }
+
+  keepLatestBackup(): Promise<boolean> {
+    return this.sandbox.keepLatestBackup();
   }
 
   async closePortals(port?: number): Promise<number> {

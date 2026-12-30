@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { Problem } from "./hooks.ts";
 import { AlertIcon, WeakSignalIcon } from "./icons.tsx";
+import type { Problem } from "./problem.ts";
 import { signInAgain } from "./shell.ts";
 
 /** A retry clears `problem` or replaces it with the new failure, even when its words are the same. */

@@ -93,7 +93,7 @@ it("resumes a partly filled batch after eviction and reads only the excess to tr
   for (let i = 1; i <= MAX_EGRESS_LOG_ROWS + 1; i++) {
     write("ada", i);
   }
-  const offsets: Array<string | number | null | undefined> = [];
+  const offsets: Array<string | number | null | ArrayBuffer | undefined> = [];
   let counts = 0;
   log = new EgressLog({
     exec: (query, ...values) => {

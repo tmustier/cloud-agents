@@ -342,7 +342,7 @@ it("resumes from the complete committed tail, not from a trimmed phone copy or a
   const next = await page();
   const saved = next.kept("all")?.timeline;
   expect(saved?.revision).toBe("r+2");
-  expect(saved?.live.partial).toEqual([]);
+  expect(saved?.live.partial).toEqual(active.live.partial);
   expect(next.kept("trimmed")?.timeline).toEqual({ entries: [two], earlier: 1, live: saved?.live });
   const calls: Array<string> = [];
   const pending = Promise.withResolvers<Response>();

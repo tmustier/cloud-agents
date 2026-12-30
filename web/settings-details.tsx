@@ -5,8 +5,9 @@ import { addressLine } from "../src/addresses.ts";
 import type { Address, AddressPart, SavedAddress } from "../src/addresses.ts";
 import type { ShownDetails } from "../src/details.ts";
 import { api } from "./api.ts";
-import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import { Notice } from "./notice.tsx";
+import { Act, Group, Item, SaveForm } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 
 const FIELDS: ReadonlyArray<{
   part: AddressPart;
@@ -23,7 +24,7 @@ const FIELDS: ReadonlyArray<{
 ];
 
 /** The owner's own details, which agents read when a form asks for them. */
-export function YourDetails({ details: read }: { details: Read<ShownDetails> }) {
+export function YourDetails({ details: read }: { details: Answered<ShownDetails> }) {
   const { value: details, refresh } = read;
   const addresses = details?.addresses ?? [];
   const keep = async (change: Parameters<typeof api.setDetails>[0]) => {
@@ -32,7 +33,7 @@ export function YourDetails({ details: read }: { details: Read<ShownDetails> }) 
   };
   return (
     <>
-      <Unread of={read} />
+      <Notice problem={read.problem} />
       {details !== undefined && (
         <>
           <Group title="Contact">

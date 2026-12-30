@@ -108,6 +108,7 @@ import { addedSince, archiveEnds } from "./archive";
 import {
   markPageStartsByRequestId,
   PAGE_STARTS_MARKED,
+  withEarlierBackups,
   withOldBackups,
   writeAsked,
   writeLater,
@@ -199,7 +200,9 @@ import type {
 import { networkReset } from "./network-reset";
 import type { NetworkReset } from "./network-reset";
 import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
-import { putTestLogin } from "./test-copy";
+import { LentLogins, proxyAddress } from "./model-proxy";
+import type { LentUse } from "./model-proxy";
+import { isServiceRepo, putTestLogin, SERVICE_REPO } from "./test-copy";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
@@ -401,6 +404,7 @@ export class Control extends DurableObject<Env> {
   readonly #givenOnce: GivenOnce;
   readonly #secrets: SecretStore;
   readonly #keepTickets: KeepTickets;
+  readonly #lentLogins: LentLogins;
   readonly #details: DetailsStore;
   readonly #sayings: SayingStore;
   readonly #projectSnapshots: ProjectSnapshots;
@@ -424,6 +428,7 @@ export class Control extends DurableObject<Env> {
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
     this.#keepTickets = new KeepTickets(ctx.storage.sql);
+    this.#lentLogins = new LentLogins(ctx.storage.sql);
     this.#details = new DetailsStore(ctx.storage.sql);
     this.#sayings = new SayingStore(ctx.storage.sql);
     this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
@@ -627,6 +632,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "asked_at", "INTEGER");
       ensureColumn("agents", "project", "TEXT");
       ensureColumn("agents", "backups_deleted_at", "INTEGER");
+      ensureColumn("agents", "backups_thinned_at", "INTEGER");
       ensureColumn("agents", "started_in", "TEXT");
       if (this.ctx.storage.kv.get(PAGE_STARTS_MARKED) !== true) {
         this.ctx.storage.transactionSync(() => {
@@ -1053,36 +1059,77 @@ export class Control extends DurableObject<Env> {
     return this.secret(owner, provider);
   }
 
+  /** For an `Agent` or a Worker from before `lendTestLogin`. */
+  lendModelLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
+    return this.lendTestLogin(owner, copy, agentId);
+  }
+
   /**
-   * Gives a test copy of this Worker the owner's model sign-in, without the means to renew it, so agents there can
-   * run until it expires. The copy is reached directly, so the sign-in never passes through a sandbox.
+   * Signs a test copy of this Worker in to Anthropic through this one (`model-proxy.ts`), so agents there can run without
+   * the owner's own sign-in. The copy is reached directly, so the token never passes through a sandbox.
    */
-  async lendModelLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
+  async lendTestLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
+    const { worker } = copy;
     if (agentId !== undefined) {
-      const deployer = this.#cloudflare.resources.deployerOf(copy.worker);
+      // agent-rule (not a user rule): 2026-12-30 — agents on other repositories have no test copies, so none of them can spend the subscription through one.
+      if (!isServiceRepo(this.agentRepo(agentId))) {
+        return { ok: false, error: `Only agents started in ${SERVICE_REPO} sign in test copies` };
+      }
+      const deployer = this.testCopyOwner(worker);
       if (deployer !== undefined && deployer.agentId !== agentId) {
-        return { ok: false, error: `Test copy ${copy.worker} belongs to another agent` };
+        return { ok: false, error: `Test copy ${worker} belongs to another agent` };
       }
     }
-    const credential = await this.credential(owner, "anthropic");
-    if (credential?.type !== "oauth") {
+    if ((await this.credential(owner, "anthropic"))?.type !== "oauth") {
       return { ok: false, error: "There is no Anthropic sign-in to lend" };
     }
     const origin = new URL(this.env.WORKER_ORIGIN);
-    origin.hostname = [copy.worker, ...origin.hostname.split(".").slice(1)].join(".");
-    const response = await putTestLogin(
-      new URL("/credentials/anthropic", origin),
-      copy.token,
-      JSON.stringify({
-        type: "oauth",
-        access: credential.access,
-        refresh: "kept-by-the-live-service",
-        expires: credential.expires,
-      }),
-    );
-    return response.ok
-      ? { ok: true, expires: credential.expires }
-      : { ok: false, error: `${copy.worker} answered ${response.status}` };
+    origin.hostname = [worker, ...origin.hostname.split(".").slice(1)].join(".");
+    return this.#locked(`lend/${worker}`, async () => {
+      const { token, expires } = await this.#lentLogins.issue(worker, Date.now());
+      let problem: string | undefined;
+      try {
+        const response = await putTestLogin(
+          new URL("/credentials/anthropic", origin),
+          copy.token,
+          JSON.stringify({
+            type: "oauth",
+            access: token,
+            refresh: "kept-by-the-live-service",
+            expires,
+            baseUrl: proxyAddress(this.env.WORKER_ORIGIN, owner),
+          }),
+        );
+        problem = response.ok ? undefined : `${worker} answered ${response.status}`;
+      } catch (error) {
+        problem = `${worker} could not be reached: ${formatError(error)}`;
+      }
+      if (problem !== undefined) {
+        await this.#lentLogins.end(token);
+        return { ok: false, error: problem };
+      }
+      await this.#lentLogins.replace(worker, token);
+      return { ok: true, expires };
+    });
+  }
+
+  /** For the stateless Worker: the owner's sign-in for one request that a test copy makes with the token it was lent. */
+  async useLentLogin(owner: string, token: string): Promise<LentUse> {
+    const refusal = await this.#lentLogins.use(token, Date.now());
+    if (refusal !== undefined) {
+      return { refusal };
+    }
+    const credential = await this.credential(owner, "anthropic");
+    if (credential?.type !== "oauth") {
+      return { refusal: "signed-out" };
+    }
+    const { access, baseUrl } = credential;
+    return { access, ...(typeof baseUrl === "string" && { baseUrl }) };
+  }
+
+  /** For stateless Egress: ends what a test copy was lent, as when an agent deletes it. */
+  revokeLentLogin(worker: string): void {
+    this.#lentLogins.revoke(worker);
   }
 
   secrets(): Array<SecretSummary> {
@@ -1295,9 +1342,26 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.repoOf(agentId);
   }
 
-  /** Who deployed a test copy Worker, and when. */
-  testCopyOwner(worker: string): { agentId: string; deployedAt: number | null } | undefined {
-    return this.#cloudflare.resources.deployerOf(worker);
+  /** Who deployed a test copy Worker, when, and whether that agent is still running or awaiting approval. */
+  testCopyOwner(
+    worker: string,
+  ): { agentId: string; deployedAt: number | null; active: boolean } | undefined {
+    const owner = this.#cloudflare.resources.deployerOf(worker);
+    if (owner === undefined) {
+      return undefined;
+    }
+    const row = this.ctx.storage.sql
+      .exec<{ status: string | null; archived_at: number | null }>(
+        "SELECT status, archived_at FROM agents WHERE id = ? LIMIT 1",
+        owner.agentId,
+      )
+      .toArray()[0];
+    const status = row === undefined ? undefined : parseRunState(row.status);
+    const active =
+      row !== undefined &&
+      row.archived_at === null &&
+      (status === "running" || status === "waiting_approval");
+    return { ...owner, active };
   }
 
   /** Prefers a repo-scoped api.github.com secret when present, falling back to the general GitHub login. */
@@ -1336,7 +1400,7 @@ export class Control extends DurableObject<Env> {
       : { error: problem };
   }
 
-  // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require approval when keep_secret overwrites an existing secret/app or creates a global secret.
+  // agent-rule (not a user rule): 2026-12-30 — require approval when keep_secret overwrites an existing secret/app or creates a global secret (prevents cross-repo env pivots and silent secret swaps).
   /** Whether a `keep_secret` call requires owner approval before running. */
   keepNeedsApproval(agentId: string, to: KeepIn): boolean {
     if (this.#cannotKeep(agentId, to) !== undefined) {
@@ -3735,6 +3799,16 @@ export class Control extends DurableObject<Env> {
         if (await agent.deleteBackups()) {
           this.ctx.storage.sql.exec(
             "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
+            Date.now(),
+            owner,
+            id,
+          );
+        }
+      }
+      for (const id of withEarlierBackups(this.ctx.storage.sql, owner, Date.now())) {
+        if (await exports.Agent.getByName(id).keepLatestBackup()) {
+          this.ctx.storage.sql.exec(
+            "UPDATE agents SET backups_thinned_at = ? WHERE owner = ? AND id = ?",
             Date.now(),
             owner,
             id,

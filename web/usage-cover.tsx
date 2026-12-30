@@ -51,14 +51,15 @@ function DaysCover({
   days,
   hasLegend = false,
 }: {
-  says: string;
+  /** Undefined where something above says that it loads. */
+  says: string | undefined;
   days: ReadonlyArray<string>;
   hasLegend?: boolean;
 }) {
   return (
     <>
       <div className="total" role="status">
-        <Loading says={says} />
+        {says === undefined ? <span className="ghost" /> : <Loading says={says} />}
         <span className="ghost" aria-hidden="true" />
       </div>
       <div className="daily" aria-hidden="true">
@@ -110,14 +111,27 @@ export function BillsCover({
 }
 
 /** Stands in for what the agents used in the last `count` days until it is read, laid out as it will be. */
-export function UsageCover({ count }: { count: number }) {
+export function UsageCover({
+  count,
+  isWhole = false,
+}: {
+  count: number;
+  /** Whether it stands in for the title and the choice of days too. */
+  isWhole?: boolean;
+}) {
   const [now] = useState(Date.now);
   const days = Array.from({ length: count }, (_, index) =>
     new Date(now - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),
   );
   return (
     <div className="report-cover usage-cover">
-      <DaysCover says={`Adding up ${count} days…`} days={days} hasLegend />
+      {isWhole && (
+        <>
+          <span className="ghost title" />
+          <span className="ghost months" />
+        </>
+      )}
+      <DaysCover says={isWhole ? undefined : `Adding up ${count} days…`} days={days} hasLegend />
       <TableCover title="Model" columns={["Share", "API price"]} />
     </div>
   );

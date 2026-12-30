@@ -1,20 +1,23 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
-import type { Models, ProfileRow, ProjectRow } from "./api.ts";
+import type { Models } from "./api.ts";
 import { PeekingCloud } from "./cloud.tsx";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { back, go, MODELS_PATH, problemOf, toList, useNarrow, useRead } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { answers } from "./answers.ts";
+import { isSettled } from "./question.ts";
+import { back, go, MODELS_PATH, toList, useAnswer, useLasting, useNarrow } from "./hooks.ts";
+
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
 import { BackIcon, ModelsIcon } from "./icons.tsx";
-import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
 import { loadChat } from "./chat-screen.tsx";
 import { MessageBox } from "./message-box.tsx";
@@ -24,7 +27,6 @@ import { ModelPicker } from "./model-picker.tsx";
 import { sendSaying } from "./just-sent.ts";
 import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
-import type { RunnerRecord } from "../src/runner-protocol.ts";
 import { RunnerFolderPicker, SandboxPicker } from "./sandbox-picker.tsx";
 import { activeRunners, isRunnerChoice, runnerIdOf, sandboxChoice } from "./sandbox-choice.ts";
 import type { MachineChoice } from "./sandbox-choice.ts";
@@ -79,6 +81,21 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
     : places?.find((one) => one.kind === "project" && one.id === asked);
 }
 
+// agent-default (not a user rule): 2026-12-30 — how long the choices for a new agent wait for each other, so that none moves the others.
+const PENDING_MS = 1500;
+
+/** Why the places to start in are not all here, in words that say which are missing. */
+function missingList(
+  projects: Problem | undefined,
+  repositories: Problem | undefined,
+): Problem | undefined {
+  const problem = projects ?? repositories;
+  const what = projects === undefined ? "repositories" : "projects";
+  return problem === undefined || problem.text.includes(what)
+    ? problem
+    : { ...problem, text: `Couldn't load ${what}. ${problem.text}` };
+}
+
 export function NewAgent({
   models,
   agents,
@@ -95,89 +112,31 @@ export function NewAgent({
   onStarted: () => Promise<void>;
 }) {
   const [picked, setPicked] = useState<Choice>();
-  const [cached] = useState(storedPlaces);
-  const [repositories, setRepositories] = useState<Array<string> | undefined>(
-    () => cached?.repositories,
+  const listed = useAnswer(answers.projects);
+  const found = useAnswer(answers.repositories);
+  const { value: projects } = listed;
+  const { value: repositories } = found;
+  const savedProfiles = useAnswer(answers.profiles);
+  const { value: profiles } = savedProfiles;
+  const again = () => {
+    for (const { refresh } of [listed, found, savedProfiles, pairedRunners]) {
+      void refresh();
+    }
+  };
+  const problem = useMemo(
+    () => missingList(listed.problem, found.problem),
+    [listed.problem, found.problem],
   );
-  const [projects, setProjects] = useState<Array<ProjectRow> | undefined>(() => cached?.projects);
-  const [profiles, setProfiles] = useState<Array<ProfileRow>>();
-  const [runners, setRunners] = useState<Array<RunnerRecord>>();
-  const sandbox = useRead(api.sandboxProvider);
+  const pairedRunners = useAnswer(answers.runners);
+  const runners = useMemo(
+    () => (pairedRunners.value === undefined ? undefined : activeRunners(pairedRunners.value)),
+    [pairedRunners.value],
+  );
+  const sandbox = useAnswer(answers.sandbox);
   const [machine, setMachine] = useState<MachineChoice>();
   const [cwd, setCwd] = useState("");
   const [profile, setProfile] = useState<string>();
   const [picks, setPicks] = useState<Place>();
-  const [problem, setProblem] = useState<Problem>();
-  const [attempt, retry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    void api.profiles().then(
-      (listed) => {
-        if (active) {
-          setProfiles(listed);
-        }
-      },
-      () => {
-        if (active) {
-          setProfiles(undefined);
-        }
-      },
-    );
-    void api.runners().then(
-      (listed) => {
-        if (active) {
-          setRunners(activeRunners(listed));
-        }
-      },
-      () => {
-        if (active) {
-          setRunners(undefined);
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-  useEffect(() => {
-    let active = true;
-    void Promise.allSettled([api.repositories(), api.projects()]).then(([repos, projs]) => {
-      if (!active) {
-        return;
-      }
-      const found = repos.status === "fulfilled" ? repos.value.map((one) => one.repo) : undefined;
-      const listed = projs.status === "fulfilled" ? projs.value : undefined;
-      if (found !== undefined) {
-        setRepositories(found);
-      }
-      if (listed !== undefined) {
-        setProjects(listed);
-      }
-      if (found !== undefined && listed !== undefined) {
-        storePlaces({ projects: listed, repositories: found });
-        setProblem(undefined);
-      } else {
-        const failure =
-          projs.status === "rejected"
-            ? problemOf(projs.reason)
-            : repos.status === "rejected"
-              ? problemOf(repos.reason)
-              : undefined;
-        if (failure !== undefined) {
-          const missingList = listed === undefined ? "projects" : "repositories";
-          setProblem({
-            ...failure,
-            text: failure.text.includes(missingList)
-              ? failure.text
-              : `Couldn't load ${missingList}. ${failure.text}`,
-          });
-        }
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
   const inCall = useSyncExternalStore(liveCall.subscribe, () => liveCall.view() !== undefined);
   const leaves = useNarrow() && !inCall;
   const actions = useRef<ComposerActions<MessageChip>>(null);
@@ -208,6 +167,9 @@ export function NewAgent({
       ? undefined
       : runners?.find((runner) => runner.id === runnerIdOf(runnerTarget));
   const hasRunners = (runners?.length ?? 0) > 0;
+  const isUnknown =
+    models === undefined || ![listed, found, pairedRunners, sandbox].every(isSettled);
+  const isPending = !useLasting(isUnknown, PENDING_MS) && isUnknown;
   const selection = sandboxChoice(
     sandbox.value,
     machine,
@@ -419,13 +381,13 @@ export function NewAgent({
             </button>
           </p>
         )}
-        <Notice problem={problem} retry={() => retry(attempt + 1)} />
+        <Notice problem={problem} retry={again} />
         {selection.conflict !== undefined && <p role="alert">{selection.conflict}</p>}
         {selection.conflict === undefined && pickedRunner?.online === false && (
           <p className="quiet">{pickedRunner.name || pickedRunner.id} is offline right now.</p>
         )}
         {missing && <p>Choose a project or No project before starting.</p>}
-        <div className="setup-room">
+        <div className="setup-room" data-pending={isPending ? "" : undefined}>
           <PeekingCloud isOff={busy} />
           <div
             inert={busy}
@@ -441,15 +403,18 @@ export function NewAgent({
               onNamed={() => actions.current?.focus()}
               onChange={pickPlace}
               onAdded={(project) => {
-                setProjects([...(projects ?? []), project]);
+                answers.projects.change((all) => [...all, project]);
                 pickPlace({ kind: "project", id: project.id, name: project.name });
               }}
             />
             {choice === undefined || models === undefined ? (
-              <span className="setup-line">
-                <ModelsIcon />
-                <span className="quiet">…</span>
-              </span>
+              <>
+                <span className="setup-line">
+                  <ModelsIcon />
+                  <span className="quiet">…</span>
+                </span>
+                <span className="levels-cover" aria-hidden="true" />
+              </>
             ) : (
               <ModelPicker
                 inCard
@@ -486,7 +451,7 @@ export function NewAgent({
                   value={profile}
                   onChange={setProfile}
                   onAdded={(created) => {
-                    setProfiles([...profiles, created]);
+                    answers.profiles.change((all) => [...all, created]);
                     setProfile(created.name);
                   }}
                   onNamed={() => actions.current?.focus()}

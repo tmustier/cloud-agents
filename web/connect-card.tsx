@@ -38,7 +38,7 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
             </dl>
           )}
           <Notice problem={signIn.problem} />
-          <div className="does">
+          <fieldset className="does" disabled={signIn.pending}>
             <Button
               disabled={signIn.pending}
               onClick={() =>
@@ -58,7 +58,7 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
               {signIn.pending ? "Opening…" : `Sign in to ${providerOf(serviceId) ?? service}`}
             </Button>
             {skip}
-          </div>
+          </fieldset>
         </div>
       )}
     </AskCard>

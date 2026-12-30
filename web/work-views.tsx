@@ -3,17 +3,16 @@ import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { DesktopSession } from "../clients/pi-roam/desktop-session.ts";
-import { parseDesktopView, parseFileView } from "../src/work-views.ts";
 import type { FileView } from "../src/work-views.ts";
 import { answerComponents } from "./agent-mentions.tsx";
+import { answers } from "./answers.ts";
 import { desktopSocket, fileUrl } from "./api.ts";
-import { fetchForOwner } from "./owner.ts";
+import { measureView, ViewCover } from "./view-cover.tsx";
 import { whileReading } from "./reading.ts";
-import { Loading } from "./cloud.tsx";
 import { timeOf } from "./days.ts";
 import { Diff } from "./diff.tsx";
 import { FileLink } from "./file-link.tsx";
-import { go, useReadFor } from "./hooks.ts";
+import { go, useAnswer } from "./hooks.ts";
 import { ChevronIcon, DesktopIcon, FilesIcon } from "./icons.tsx";
 import { LiveDesktopContext } from "./live-desktop.ts";
 import { Notice } from "./notice.tsx";
@@ -25,23 +24,6 @@ export type Shown = {
   /** The file id of a newer version of it further down. */
   updatedBy: string | undefined;
 };
-
-export function useKept<View>({ id, shared }: Shown, parse: (raw: unknown) => View | undefined) {
-  const url = fileUrl(id, shared);
-  const { value: view, problem } = useReadFor(
-    url,
-    async (signal) => {
-      const response = await fetchForOwner(url, { signal });
-      const read = response.ok ? parse(await response.json()) : undefined;
-      if (read === undefined) {
-        throw new Error("This couldn’t be loaded.");
-      }
-      return read;
-    },
-    { immutable: true },
-  );
-  return { view, problem };
-}
 
 /** One line for what a newer version further down has replaced. */
 function Earlier({ icon, name, updatedBy }: { icon: ReactNode; name: string; updatedBy: string }) {
@@ -71,14 +53,18 @@ export function DesktopShown({ agent, ...shown }: Shown & { agent: string }) {
 }
 
 function DesktopPicture({ agent, ...shown }: Shown & { agent: string }) {
-  const { view, problem } = useKept(shown, parseDesktopView);
+  const { value: view, problem } = useAnswer(answers.desktopView(fileUrl(shown.id, shown.shared)));
   const isLatest = useContext(LiveDesktopContext) === shown.id;
   if (view === undefined) {
-    return problem === undefined ? <Loading what="desktop" /> : <Notice problem={problem} />;
+    return problem === undefined ? (
+      <ViewCover id={shown.id} kind="desktop" />
+    ) : (
+      <Notice problem={problem} />
+    );
   }
   const picture = <VisibleImage src={fileUrl(view.picture, shown.shared)} alt="The desktop" />;
   return (
-    <figure id={`view-${shown.id}`} className="work-view">
+    <figure ref={measureView} id={`view-${shown.id}`} className="work-view">
       {shown.shared === undefined ? (
         <button
           type="button"
@@ -152,10 +138,14 @@ const isMarkdown = (path: string): boolean => /\.(?:md|markdown)$/i.test(path);
 
 /** A file of the agent's workspace in the conversation, or what changed in it: its first lines, until a press. */
 export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
-  const { view, problem } = useKept(shown, parseFileView);
+  const { value: view, problem } = useAnswer(answers.fileView(fileUrl(shown.id, shown.shared)));
   const [isWhole, setWhole] = useState(false);
   if (view === undefined) {
-    return problem === undefined ? <Loading what="file" /> : <Notice problem={problem} />;
+    return problem === undefined ? (
+      <ViewCover id={shown.id} kind="file" />
+    ) : (
+      <Notice problem={problem} />
+    );
   }
   const name = view.path.split("/").at(-1) ?? view.path;
   if (shown.updatedBy !== undefined) {
@@ -174,7 +164,7 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
     </>
   );
   return (
-    <figure id={`view-${shown.id}`} className="work-view">
+    <figure ref={measureView} id={`view-${shown.id}`} className="work-view">
       {view.kind === "changes" ? (
         <button
           type="button"

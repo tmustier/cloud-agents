@@ -619,6 +619,26 @@ describe("Cloudflare test copy deployments", () => {
       }),
       "protected",
     );
+    const serviceRepoLogs = await cloudflareRequest(
+      new Request(`${root}workers/observability/telemetry/query`, {
+        method: "POST",
+        headers: {
+          authorization: CLOUDFLARE_PLACEHOLDER,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          parameters: {
+            filters: [
+              { key: "$metadata.service", operation: "eq", type: "string", value: "cloud-agents" },
+            ],
+          },
+        }),
+      }),
+      account,
+      "test-token",
+      { allowProtectedLogs: async () => true },
+    );
+    expect("status" in serviceRepoLogs).toBe(false);
     await allowed(
       "POST",
       "workers/observability/telemetry/query",
@@ -678,9 +698,50 @@ describe("Cloudflare test copy deployments", () => {
         testCopyOwner: async () => ({
           agentId: "agent-owner",
           deployedAt: Date.now() - 25 * 60 * 60 * 1000,
+          active: true,
         }),
       },
     );
     expect("status" in staleDelete).toBe(false);
+    const activeDelete = await cloudflareRequest(
+      new Request(`${root}workers/scripts/cloud-agents-test-named`, {
+        method: "DELETE",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-cleaner",
+        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: true }),
+      },
+    );
+    expect("status" in activeDelete && activeDelete.status).toBe(403);
+    const inactiveDelete = await cloudflareRequest(
+      new Request(`${root}workers/scripts/cloud-agents-test-named`, {
+        method: "DELETE",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-cleaner",
+        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: false }),
+      },
+    );
+    expect("status" in inactiveDelete).toBe(false);
+    const inactiveOverwrite = await cloudflareRequest(
+      new Request(root + script, {
+        method: "PUT",
+        body: upload(captured),
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-attacker",
+        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: false }),
+      },
+    );
+    expect("status" in inactiveOverwrite && inactiveOverwrite.status).toBe(403);
   });
 });

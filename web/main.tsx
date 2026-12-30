@@ -26,7 +26,6 @@ import { useWithoutAway } from "./away.ts";
 import { followAppearance } from "./color-scheme.ts";
 import { tidyDevice } from "./device.ts";
 import { awaitingWriter } from "./draft.ts";
-import { api } from "./api.ts";
 import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
 import type { SignedOut } from "./owner.ts";
 import { Notice } from "./notice.tsx";
@@ -42,7 +41,7 @@ import {
   go,
   showInstead,
   useAgents,
-  useRead,
+  useAnswer,
   useModels,
   useNarrow,
   useRoute,
@@ -72,7 +71,8 @@ import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
 import { pageAt } from "../src/page-route.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
-import { noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
+import { dropDeviceAnswers, noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
+import { answers, askAhead } from "./answers.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { elementOf } from "./swipe.ts";
@@ -90,21 +90,18 @@ const [ScheduledView, loadScheduled] = screen(
   async () => (await import("./scheduled-view.tsx")).ScheduledView,
 );
 
-const first = pageAt(location.pathname);
-if (first !== undefined) {
-  const load = {
-    chat: loadChat,
-    new: loadNewAgent,
-    threads: loadFocus,
-    focus: loadFocus,
-    scheduled: loadScheduled,
-    archive: loadArchive,
-    models: loadModels,
-    settings: loadSettings,
-    cost: loadCost,
-  };
-  void load[first.screen]();
-}
+/** The code of the screen the page is opened on, which is drawn once that is there. */
+const first = {
+  chat: loadChat,
+  new: loadNewAgent,
+  threads: loadFocus,
+  focus: loadFocus,
+  scheduled: loadScheduled,
+  archive: loadArchive,
+  models: loadModels,
+  settings: loadSettings,
+  cost: loadCost,
+}[pageAt(location.pathname)?.screen ?? "threads"]();
 
 function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -332,6 +329,10 @@ function Page() {
   useEffect(() => {
     document.title = title;
   }, [title]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(askAhead);
+    return () => cancelAnimationFrame(frame);
+  }, []);
   useLayoutEffect(() => liveCall.arrived(), [route.id]);
   useNotificationPresses();
   useNotificationsWhileSignedIn(
@@ -551,6 +552,7 @@ function Page() {
                 key={route.id}
                 id={route.id}
                 agents={agents ?? []}
+                listPending={agents === undefined && problem === undefined}
                 rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
                 approvals={approvals}
                 models={models}
@@ -567,11 +569,11 @@ function Page() {
             </Suspense>
           ) : route.models ? (
             <Suspense fallback={<LoadingView title="Models" />}>
-              <ModelsPage agents={agents ?? []} />
+              <ModelsPage list={{ value: agents, problem }} />
             </Suspense>
           ) : route.cost ? (
             <Suspense fallback={<LoadingView title="Cost" />}>
-              <Cost agents={agents ?? []} />
+              <Cost list={{ value: agents, problem }} />
             </Suspense>
           ) : route.settings ? (
             <Suspense fallback={<LoadingView title="Settings" />}>
@@ -610,13 +612,13 @@ function SignedOutPage({ reason }: { reason: SignedOut }) {
 }
 
 function Resume({ ready }: { ready: () => void }) {
-  const { value, problem, refresh } = useRead(api.whoami);
+  const { value, isWhole, problem, refresh } = useAnswer(answers.person);
   useEffect(() => {
-    if (value !== undefined) {
+    if (value !== undefined && isWhole) {
       noteSignedIn(value.owner);
       ready();
     }
-  }, [value, ready]);
+  }, [value, isWhole, ready]);
   return (
     <section className="sign-in">
       {problem === undefined ? (
@@ -676,13 +678,20 @@ if (window.visualViewport !== null) {
 
 const root = document.querySelector("#root");
 if (root !== null) {
-  createRoot(root, {
+  const drawn = createRoot(root, {
     onUncaughtError: (error, { componentStack }) => {
       note("page broke", { error: String(error), under: componentStack?.slice(0, 1500) ?? null });
       reportError(error);
-      void loadNewest();
+      if (dropDeviceAnswers()) {
+        location.reload();
+      } else {
+        void loadNewest();
+      }
     },
-  }).render(
+  });
+  // Until then the cloud of index.html is there; without the code the page draws what it can, and why.
+  await Promise.allSettled([first]);
+  drawn.render(
     <StrictMode>
       <Account />
     </StrictMode>,

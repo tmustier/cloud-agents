@@ -140,6 +140,11 @@ body {
     cursor: pointer;
   }
 
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
   a,
   button,
   summary {
@@ -480,6 +485,13 @@ p.under {
 }
 
 .plan h3,
+/* The same height whatever it holds, so that the buttons below stay where they are when more comes. */
+.usage-body {
+  block-size: min(560px, 60dvh);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
 .usage section > h3 {
   margin: 0 0 8px;
   font-size: var(--text-body);
@@ -497,10 +509,6 @@ p.under {
 }
 
 /* What scrolls keeps its layers to itself, below the buttons that float over it. */
-.list > .scroll {
-  scrollbar-gutter: stable;
-}
-
 .list-problem {
   position: sticky;
   inset-block-start: 0;
@@ -544,6 +552,7 @@ p.under {
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
@@ -825,7 +834,33 @@ p.under {
   }
 }
 
-.sign-ins-cover {
+.list-cover > div {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+}
+
+.what-cover {
+  display: grid;
+  gap: 12px;
+  min-block-size: 180px;
+  align-content: start;
+
+  > .ghost {
+    inline-size: 82%;
+  }
+
+  > .ghost:first-child {
+    inline-size: 56%;
+    block-size: 1.2em;
+  }
+
+  > .ghost:last-child {
+    inline-size: 68%;
+  }
+}
+
+.part-cover {
   display: flex;
   flex-direction: column;
   gap: inherit;
@@ -835,6 +870,12 @@ p.under {
     inline-size: 28px;
     block-size: 28px;
     border-radius: var(--round-small);
+  }
+
+  .title {
+    inline-size: 38%;
+    block-size: 20px;
+    margin-block: 4px;
   }
 }
 
@@ -863,7 +904,7 @@ p.under {
   }
 
   /* agent-default (not a user rule): 2026-12-29 — what is there within this delay shows no cover. */
-  :is(.report-cover, .sign-ins-cover) {
+  :is(.report-cover, .part-cover, .what-cover, .list-cover) {
     animation: fade-in 220ms 140ms ease-out backwards;
   }
 
@@ -1492,7 +1533,7 @@ p.under {
     --round: 1.2s;
   }
 
-  .busy:not([data-face="glad"]) > .eyes {
+  .flyer .busy:not([data-face="glad"]) > .eyes {
     animation: look-round var(--round) linear infinite var(--loops, running);
   }
 
@@ -1736,6 +1777,8 @@ p.under {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* agent-default (not a user rule): 2026-12-30 — a wait shorter than this shows nothing, where a word would only flash. */
+  animation: fade-in 120ms 160ms backwards;
 }
 
 .sign-in {
@@ -1969,6 +2012,20 @@ p.under {
 
 .rows .notice {
   margin: 0;
+}
+
+@media (width >= 860px) {
+  .chat > .bar[data-pending],
+  .chat > .bar[data-pending] ~ .scroll:has(> .rows[data-cover]) {
+    --loops: paused;
+
+    visibility: hidden;
+  }
+}
+
+.chat > .bar[data-pending] > :not(.only-narrow),
+.agent .rows[data-cover] > :not(.cover) {
+  display: none;
 }
 
 .rows[data-cover] {
@@ -2384,7 +2441,6 @@ a.sub:active {
 .started-find .filters {
   margin-inline: -16px;
   padding-inline: 16px;
-  touch-action: pan-x;
 }
 
 .started-find .count {
@@ -2621,7 +2677,7 @@ img[data-awaited] {
 
 @media (prefers-reduced-motion: no-preference) {
   :is(.recording, .view, .side > button, .strip > button):has(> img[data-awaited]) {
-    animation: awaited 1.2s ease-in-out infinite alternate;
+    animation: awaited 1.2s ease-in-out infinite alternate var(--loops, running);
   }
 
   :is(.recording, .view, .side > button, .strip > button) > img {
@@ -2648,6 +2704,15 @@ img[data-awaited] {
 
 .live-page[data-drawn="false"] {
   visibility: hidden;
+}
+
+/* agent-default (not a user rule): 2026-12-30 — space for an inline page before it has said how tall it is. */
+.made > .live-page[data-drawn="false"] {
+  visibility: visible;
+  background: var(--fill);
+  border-radius: var(--round-card);
+  block-size: 14rem;
+  pointer-events: none;
 }
 
 /* What the agent shows of its machine: its desktop, or a file. */
@@ -2841,8 +2906,7 @@ img[data-awaited] {
   background: var(--semantic-color-background-canvas);
 }
 
-.map-view-empty,
-.map-view-loading {
+.map-view-empty {
   padding: 16px;
 }
 
@@ -2882,10 +2946,38 @@ img[data-awaited] {
   font-size: var(--text-dense);
 }
 
-.map-skeleton {
-  block-size: 240px;
-  border-radius: var(--round-small);
-  background: var(--fill);
+/* agent-default (not a user rule): 2026-12-30 — a map, the first lines of a file and a desktop before their size is known. */
+.view-cover {
+  inline-size: 100%;
+  block-size: 18rem;
+  border-radius: var(--round-card);
+}
+
+.view-cover[data-kind="map"] {
+  block-size: calc(176px + 15.5rem);
+}
+
+@media (min-width: 680px) {
+  .view-cover[data-kind="map"] {
+    block-size: calc(244px + 15.5rem);
+  }
+}
+
+.view-cover[data-kind="desktop"] {
+  block-size: auto;
+  aspect-ratio: 16 / 10;
+}
+
+.rows[data-sizing] {
+  --loops: paused;
+
+  visibility: hidden;
+}
+
+.rows[data-sizing] .view-cover {
+  --loops: running;
+
+  visibility: visible;
 }
 
 .map-head {
@@ -4427,6 +4519,14 @@ img[data-awaited] {
   background: var(--semantic-color-background-canvas);
 }
 
+/* A popover’s backdrop lets presses through even where the clip hides it. */
+[data-covered] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+}
+
 /* A phone would go on drawing the clouds of a chat that nobody sees, which leaves it less time for what is typed. */
 @media (width < 860px) {
   [data-covered] :is(.small-cloud, .small-cloud *) {
@@ -4611,7 +4711,7 @@ img[data-awaited] {
   overflow-wrap: anywhere;
 }
 
-.letter a[href] {
+.letter a {
   color: var(--accent-text);
 }
 
@@ -5238,7 +5338,7 @@ img[data-awaited] {
   margin-inline: -18px;
 }
 
-.view {
+.views > .view {
   --wide: min(calc(var(--high) * var(--ratio)), 80%);
 
   position: relative;
@@ -5257,19 +5357,19 @@ img[data-awaited] {
   transition: opacity var(--semantic-transition-fade);
 }
 
-.view[aria-current="true"] {
+.views > .view[aria-current="true"] {
   opacity: 1;
 }
 
-.view:first-child {
+.views > .view:first-child {
   margin-inline-start: calc(50% - var(--wide) / 2);
 }
 
-.view:last-child {
+.views > .view:last-child {
   margin-inline-end: calc(50% - var(--wide) / 2);
 }
 
-.views[data-one] .view {
+.views[data-one] .views > .view {
   --wide: min(calc(var(--high) * var(--ratio)), 100% - 40px);
 }
 
@@ -5287,7 +5387,7 @@ img[data-awaited] {
   object-position: top;
 }
 
-.view::after,
+.views > .view::after,
 .thumb::after {
   position: absolute;
   inset: 0;
@@ -6062,6 +6162,18 @@ img[data-awaited] {
   flex: none;
 }
 
+.dock > .updating {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 calc(100% + 8px) auto;
+  padding: 4px 10px;
+  border-radius: var(--round-full);
+  background: var(--glass);
+  color: var(--quiet);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+
 .dock::before {
   position: absolute;
   inset: -16px 0 auto;
@@ -6262,6 +6374,12 @@ img[data-awaited] {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+}
+
+.next-wrap[data-reserved] {
+  --loops: paused;
+
+  visibility: hidden;
 }
 
 .next-inner {
@@ -7689,6 +7807,21 @@ button.setup-line:is(:active, [data-popup-open]) {
 .setup > .levels {
   inline-size: auto;
   margin: 2px 8px 8px;
+}
+
+.setup-room[data-pending] {
+  --loops: paused;
+
+  visibility: hidden;
+}
+
+.levels-cover {
+  grid-column: 1 / -1;
+  block-size: 40px;
+  margin: 2px 8px 8px;
+  border-radius: var(--round-full);
+  background: var(--semantic-color-background-fill-secondary-active);
+  opacity: 0.4;
 }
 
 .setup > .levels ~ .levels {
@@ -10081,6 +10214,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   text-align: end;
 }
 
+.item-head > .value > small {
+  display: block;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 400;
+}
+
 .item-head > .value:not(.quiet) {
   font-weight: 600;
 }
@@ -10147,6 +10287,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   gap: 12px;
   inline-size: 100%;
   min-block-size: 44px;
+}
+
+fieldset.does {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .does {
@@ -10370,14 +10517,17 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   overflow-x: auto;
   padding: 10px 20px 8px;
   scrollbar-width: none;
+}
+
+[data-glides] {
   touch-action: pan-y;
 }
 
-.filters button:first-child {
+[data-glides] > :first-child {
   margin-inline-start: var(--room-start, 0);
 }
 
-.filters button:last-child {
+[data-glides] > :last-child {
   margin-inline-end: var(--room-end, 0);
 }
 

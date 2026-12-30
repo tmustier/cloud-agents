@@ -1,9 +1,11 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useRef, useState } from "react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+
 import { Notice } from "./notice.tsx";
+import { ownerSignal } from "./owner.ts";
 import { Group } from "./settings-part.tsx";
 import { LANGUAGES, loadVoicePrefs, saveVoicePrefs, VOICES } from "./voice/prefs.ts";
 import type { VoicePrefs } from "./voice/prefs.ts";
@@ -13,7 +15,8 @@ export function VoiceSettings() {
   const [prefs, setPrefs] = useState<VoicePrefs>(loadVoicePrefs);
   const [testing, setTesting] = useState(false);
   const [problem, setProblem] = useState<Problem>();
-  const playback = useRef<{ context: AudioContext; source: AudioBufferSourceNode }>(undefined);
+  const stopSample = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => stopSample.current?.(), []);
 
   const update = (patch: Partial<VoicePrefs>) => {
     setPrefs((current) => {
@@ -23,47 +26,43 @@ export function VoiceSettings() {
     });
   };
 
-  const stopSample = () => {
-    const active = playback.current;
-    playback.current = undefined;
-    if (active) {
-      try {
-        active.source.stop();
-      } catch {
-        // Already ended.
-      }
-      void active.context.close().catch(() => {});
-    }
-  };
-
   const playSample = async () => {
-    stopSample();
+    stopSample.current?.();
     setProblem(undefined);
     setTesting(true);
+    const sample = new AbortController();
+    const { signal } = sample;
+    const stop = () => {
+      sample.abort();
+      stopSample.current = undefined;
+      setTesting(false);
+    };
+    stopSample.current = stop;
+    window.addEventListener("pagehide", stop, { signal });
+    ownerSignal.addEventListener("abort", stop, { signal });
     try {
       const context = new AudioContext();
-      void context.resume().catch(() => {});
-      const wav = await api.voiceSample({
-        voice: prefs.voice,
-        language: prefs.language,
-        speed: prefs.speed,
-      });
+      signal.addEventListener("abort", () => void context.close(), { once: true });
+      const [wav] = await Promise.all([
+        api.voiceSample(
+          { voice: prefs.voice, language: prefs.language, speed: prefs.speed },
+          signal,
+        ),
+        context.resume(),
+      ]);
+      signal.throwIfAborted();
       const buffer = await context.decodeAudioData(wav);
+      signal.throwIfAborted();
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(context.destination);
-      playback.current = { context, source };
-      source.onended = () => {
-        if (playback.current?.source === source) {
-          stopSample();
-          setTesting(false);
-        }
-      };
+      source.addEventListener("ended", stop, { signal });
       source.start();
     } catch (error) {
-      stopSample();
-      setProblem(problemOf(error));
-      setTesting(false);
+      if (!signal.aborted) {
+        setProblem(problemOf(error));
+        stop();
+      }
     }
   };
 

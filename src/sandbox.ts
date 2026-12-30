@@ -1,6 +1,19 @@
 import { uploadArchive } from "./workspace-upload";
+import workspaceFiles from "./workspace-files.py?raw";
+import {
+  MOST_PIECES,
+  packsOf,
+  parseFound,
+  PIECE_BYTES,
+  piecesStream,
+  planPieces,
+  readPieceList,
+  storePieces,
+  writePieceList,
+} from "./workspace-pieces";
+import type { PieceList } from "./workspace-pieces";
 import { runnerReads } from "./runner-reads";
-import { packWorkspace, workspaceChanges } from "./workspace-pack";
+import { packRest, packWorkspace, scanWorkspace, workspaceChanges } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
@@ -122,9 +135,31 @@ export type WorkspaceSnapshotRecord = {
   savedAt: number;
   /** The backup before this one, in case this one turns out to be bad. */
   previous?: Backup;
+  /** Files changed while this one was packed, so some of them may be half written in it. */
+  changedWhilePacked?: true;
+  /** The list of the larger files kept apart from the archive, in packs of their own. */
+  files?: string;
 };
 
-type Backup = { r2Key: string; savedAt: number };
+type Backup = { r2Key: string; savedAt: number; changedWhilePacked?: true; files?: string };
+
+function withoutSnapshot(record: WorkspaceSnapshotRecord): WorkspaceSnapshotRecord {
+  const { containerSnapshotId: _, ...rest } = record;
+  return rest;
+}
+
+function backupOf(record: WorkspaceSnapshotRecord & { r2Key: string }): Backup {
+  const { r2Key, savedAt, changedWhilePacked, files } = record;
+  return {
+    r2Key,
+    savedAt,
+    ...(changedWhilePacked && { changedWhilePacked }),
+    ...(files !== undefined && { files }),
+  };
+}
+
+/** An object that may be left over from a backup that was cut off, or one that is going. */
+export type Loose = { key: string; uploadId?: string };
 
 /** A mark kept in storage, as the container outlives a reset of its object. */
 export type Mark = { get(): boolean; set(on: boolean): void };
@@ -135,6 +170,9 @@ const SAVED = "/run/workspace-saved";
 const SAVE_EVERY_MS = 10 * 60_000;
 // agent-default (not a user rule): 2026-12-24 — tries at restoring a backup before giving up.
 const RESTORE_TRIES = 3;
+// agent-default (not a user rule): 2026-12-30 — sleep is counted in minutes, so an object that restarts may find the
+// last work and use up to this much older than they were.
+const ACTIVITY_LAG_MS = 15_000;
 
 const UNPACK = `
 set -o pipefail
@@ -155,6 +193,10 @@ async function verifyArchive(
   return Number(length[1]);
 }
 
+function lastLines(stderr: ArrayBuffer): string {
+  return new TextDecoder().decode(stderr).trim().split("\n").slice(-3).join("; ");
+}
+
 async function archiveDiagnostics(stderr: ReadableStream<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
   let errors = "";
@@ -164,17 +206,30 @@ async function archiveDiagnostics(stderr: ReadableStream<Uint8Array>): Promise<s
   return errors + decoder.decode();
 }
 
+/** Where backups were kept before each had a name of its own. */
 function backupKeys(folder: string): [string, string] {
   return [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
 }
 
-function archiveSlot(key: string): number {
-  return key.endsWith("/workspace-2.tar.zst") ? 2 : 1;
+/** What the machine's mark of its last backup says it is. */
+function backupMark(key: string): string {
+  if (key.endsWith("/workspace-2.tar.zst")) {
+    return "2";
+  }
+  return /\/backups\/([\w-]+)\.tar\.zst$/.exec(key)?.[1] ?? "1";
 }
 
-function keyAfter(key: string | undefined, folder: string): string {
-  const [first, second] = backupKeys(folder);
-  return key === first ? second : first;
+/** Has the hashes of the larger files, as they were when last read, so that a backup reads only those that changed. */
+const PIECES_CACHE = "/run/workspace-files.json";
+
+function lines(paths: ReadonlyArray<string>): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(paths.map((path) => `${path}\n`).join(""));
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
 }
 
 // agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
@@ -344,6 +399,24 @@ export type SandboxActivity = {
   instance: string;
 };
 
+const isNear = (one: number | undefined, other: number | undefined): boolean =>
+  one === other ||
+  (one !== undefined && other !== undefined && Math.abs(one - other) < ACTIVITY_LAG_MS);
+
+/** Whether `next` tells a restarted object nothing that `kept` doesn't, but times that moved less than ACTIVITY_LAG_MS. */
+function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
+  return (
+    kept.startedAt === next.startedAt &&
+    kept.shellUntil === next.shellUntil &&
+    kept.instance === next.instance &&
+    kept.cpu?.at === next.cpu?.at &&
+    kept.cpu?.used === next.cpu?.used &&
+    isNear(kept.workedAt, next.workedAt) &&
+    isNear(kept.agentWorkedAt, next.agentWorkedAt) &&
+    isNear(kept.seenAt, next.seenAt)
+  );
+}
+
 type SizeMemory = {
   preferred: () => Promise<{ own: Size; project?: Size }>;
   remember: (sample: SizeSample) => Promise<void>;
@@ -403,6 +476,7 @@ export class Sandbox {
   readonly #files: R2Bucket;
   readonly #loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
   readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
+  readonly #loose: { get(): Array<Loose>; set(loose: Array<Loose>): void };
   readonly #saveChanges: (changes: WorkspaceChanges) => Promise<void>;
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
   readonly terminal: SandboxTerminal;
@@ -455,6 +529,7 @@ export class Sandbox {
   #cpu: { at: number; used: number } | undefined;
   readonly #awake: () => Promise<void>;
   readonly #keepActivity: (activity: SandboxActivity) => void;
+  #keptActivity: SandboxActivity | undefined;
   readonly #record: (event: SandboxEvent) => void;
   readonly #size: SizeMemory;
   readonly #sleep: () => SandboxSleep;
@@ -475,6 +550,8 @@ export class Sandbox {
     files: R2Bucket;
     loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
     saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
+    /** Notes the objects a backup writes or deletes until it is done with them. */
+    loose: { get(): Array<Loose>; set(loose: Array<Loose>): void };
     saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
     keepAlive: () => Promise<void>;
@@ -539,6 +616,7 @@ export class Sandbox {
     this.#egress = options.egress;
     this.#loadWorkspace = options.loadWorkspace;
     this.#saveWorkspaceRecord = options.saveWorkspaceRecord;
+    this.#loose = options.loose;
     this.#saveChanges = options.saveChanges;
     this.#unsaved = options.unsaved;
     this.#restoring = options.restoring;
@@ -1347,9 +1425,15 @@ export class Sandbox {
       record,
       size,
       uploading,
-    }: { record: WorkspaceSnapshotRecord; size: number; uploading: number } = reuse
+      going,
+    }: {
+      record: WorkspaceSnapshotRecord;
+      size: number;
+      uploading: number;
+      going?: Array<string>;
+    } = reuse
       ? {
-          record: { image, r2Key: existing.r2Key, previous: existing.previous, savedAt: packing },
+          record: { ...withoutSnapshot(existing), image, savedAt: packing },
           size: 0,
           uploading: packing,
         }
@@ -1367,6 +1451,9 @@ export class Sandbox {
     await this.#saveWorkspaceRecord(record);
     if (marks === this.#marks && !wasBusy) {
       this.#unsaved.set(false);
+    }
+    if (!reuse) {
+      await this.#deleteLoose((going ?? []).map((key) => ({ key })));
     }
     const event = {
       event: "workspace_saved",
@@ -1390,20 +1477,33 @@ export class Sandbox {
     existing: WorkspaceSnapshotRecord | undefined,
   ) {
     const owner = await this.#loadOwner();
-    const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
-    const pack = packWorkspace(
-      SANDBOX_CWD,
-      SAVED,
-      this.#project.get() !== undefined,
-      archiveSlot(r2Key),
+    const folder = `workspaces/${owner}/${this.#agentId}`;
+    const [latest, previous] = await Promise.all(
+      [existing?.files, existing?.previous?.files].map((key) => this.#pieceList(key)),
     );
-    const proc = await this.#machine.exec(["bash", "-c", pack]);
+    await this.#cleanUp(folder, existing, [latest, previous]);
+    const id = `${savedAt.toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+    const r2Key = `${folder}/backups/${id}.tar.zst`;
+    const project = this.#project.get() !== undefined;
+    const pieces = await this.#savePieces(
+      folder,
+      id,
+      project,
+      [latest, previous].filter((list) => list !== undefined),
+    );
+    const proc =
+      pieces === undefined
+        ? await this.#machine.exec(["bash", "-c", packWorkspace(SANDBOX_CWD, SAVED, project, id)])
+        : await this.#machine.exec(["bash", "-c", packRest(SANDBOX_CWD, SAVED)], {
+            stdin: lines(pieces.list.files.map(([path]) => path)),
+          });
     if (proc.stdout === null || proc.stderr === null) {
       proc.kill();
       throw new Error("Container exec did not expose archive streams");
     }
     const uploading = Date.now();
     let size: number;
+    this.#addLoose({ key: r2Key });
     try {
       size = await uploadArchive(
         this.#files,
@@ -1412,17 +1512,200 @@ export class Sandbox {
         this.#agentId,
         proc.stdout,
         verifyArchive(proc.stderr, proc.exitCode),
+        (uploadId) => this.#addLoose({ key: r2Key, uploadId }),
       );
     } catch (error) {
       proc.kill();
       throw error;
     }
-    await this.#read(`rm -f ${SAVED}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED}; fi`);
     const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt };
-    if (existing?.r2Key !== undefined) {
-      record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
+    if (pieces !== undefined) {
+      record.files = `${folder}/backups/${id}.files.json.gz`;
+      this.#addLoose({ key: record.files });
+      await writePieceList(this.#files, record.files, pieces.list, {
+        owner,
+        agentId: this.#agentId,
+      });
     }
-    return { record, size, uploading };
+    const whole = await this.#read(
+      `rm -f ${SAVED}${pieces?.changed ? ` ${SAVED}.new` : ""}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED} && echo whole; fi`,
+    );
+    if (whole !== "whole\n") {
+      record.changedWhilePacked = true;
+    }
+    if (existing?.r2Key !== undefined) {
+      record.previous = backupOf({ ...existing, r2Key: existing.r2Key });
+    }
+    // Packs the latest needs are known only from its list.
+    const isLatestKnown = existing?.files === undefined || latest !== undefined;
+    const going =
+      existing?.previous === undefined
+        ? undefined
+        : this.#objectsOf(folder, existing.previous, isLatestKnown ? previous : undefined, [
+            latest,
+            pieces?.list,
+          ]);
+    return { record, size, uploading, going };
+  }
+
+  /** Sends the larger files that changed to packs of their own; leaves them to the archive on a machine without Python. */
+  async #savePieces(
+    folder: string,
+    id: string,
+    project: boolean,
+    lists: ReadonlyArray<PieceList>,
+  ): Promise<{ list: PieceList; changed: boolean } | undefined> {
+    const scan = scanWorkspace(
+      SANDBOX_CWD,
+      SAVED,
+      project,
+      id,
+      PIECES_CACHE,
+      PIECE_BYTES,
+      MOST_PIECES,
+    );
+    const scanned = await (
+      await this.#machine.exec(["bash", "-c", scan, "bash", workspaceFiles])
+    ).output();
+    if (scanned.exitCode !== 0) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "pieces_skipped",
+          agentId: this.#agentId,
+          exitCode: scanned.exitCode,
+          error: new TextDecoder().decode(scanned.stderr).trim().split("\n").at(-1),
+        }),
+      );
+      return undefined;
+    }
+    const found = parseFound(new TextDecoder().decode(scanned.stdout));
+    const plan = planPieces(found, lists);
+    if (plan.send.length === 0) {
+      return { list: { packs: plan.packs, files: plan.kept }, changed: false };
+    }
+    const proc = await this.#machine.exec(
+      ["nice", "-n", "10", "python3", "-I", "-c", workspaceFiles, "send", PIECES_CACHE],
+      { stdin: lines(plan.send.map(([path]) => path)), cwd: SANDBOX_CWD },
+    );
+    if (proc.stdout === null || proc.stderr === null) {
+      proc.kill();
+      throw new Error("Container exec did not expose the files' streams");
+    }
+    const errors = archiveDiagnostics(proc.stderr);
+    try {
+      const stored = await storePieces({
+        files: this.#files,
+        folder,
+        metadata: { customMetadata: { owner: await this.#loadOwner(), agentId: this.#agentId } },
+        stream: proc.stdout,
+        exit: proc.exitCode,
+        wanted: plan.send,
+        name: () => crypto.randomUUID(),
+        note: (key, uploadId) =>
+          this.#addLoose(uploadId === undefined ? { key } : { key, uploadId }),
+      });
+      return {
+        list: {
+          packs: { ...plan.packs, ...stored.packs },
+          files: [...plan.kept, ...stored.pieces],
+        },
+        changed: stored.changed,
+      };
+    } catch (error) {
+      proc.kill();
+      const said = (await errors.catch(() => "")).trim().split("\n").at(-1);
+      throw said ? new Error(`${formatError(error)}: ${said}`, { cause: error }) : error;
+    }
+  }
+
+  async #pieceList(key: string | undefined): Promise<PieceList | undefined> {
+    if (key === undefined) {
+      return undefined;
+    }
+    try {
+      return await readPieceList(this.#files, key);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "pieces_unreadable", key, error: formatError(error) }));
+      return undefined;
+    }
+  }
+
+  /** The objects of `backup` that no backup in `keeping` needs. */
+  #objectsOf(
+    folder: string,
+    backup: Backup,
+    list: PieceList | undefined,
+    keeping: ReadonlyArray<PieceList | undefined>,
+  ): Array<string> {
+    const kept = new Set(keeping.flatMap((other) => packsOf(folder, other)));
+    if (backup.files === undefined) {
+      return [backup.r2Key];
+    }
+    // Without its list its packs stay until the agent's files are deleted.
+    return [backup.r2Key, backup.files, ...packsOf(folder, list).filter((key) => !kept.has(key))];
+  }
+
+  #addLoose(object: Loose): void {
+    const loose = this.#loose.get().filter(({ key }) => key !== object.key);
+    this.#loose.set([...loose, object]);
+  }
+
+  /** Deletes `objects`, noted first so that the next backup finishes the job if this object is reset meanwhile. */
+  async #deleteLoose(objects: Array<Loose>, keeping = new Set<string>()): Promise<void> {
+    this.#loose.set(objects);
+    for (const { key, uploadId } of objects) {
+      if (uploadId !== undefined) {
+        // R2 leaves an object whose upload was completed as it is.
+        await this.#files
+          .resumeMultipartUpload(key, uploadId)
+          .abort()
+          .catch((error: unknown) => {
+            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+            console.log(
+              JSON.stringify({ event: "upload_not_aborted", key, error: formatError(error) }),
+            );
+          });
+      }
+    }
+    const keys = objects.flatMap(({ key }) => (keeping.has(key) ? [] : [key]));
+    for (let at = 0; at < keys.length; at += 1000) {
+      await this.#files.delete(keys.slice(at, at + 1000));
+    }
+    this.#loose.set([]);
+  }
+
+  /** Aborts and deletes what a backup cut off left behind, keeping what `record` needs. */
+  async #cleanUp(
+    folder: string,
+    record: WorkspaceSnapshotRecord | undefined,
+    lists: ReadonlyArray<PieceList | undefined>,
+  ): Promise<void> {
+    const loose = this.#loose.get();
+    if (loose.length === 0) {
+      return;
+    }
+    const needed = new Set(
+      [record?.r2Key, record?.files, record?.previous?.r2Key, record?.previous?.files].filter(
+        (key) => key !== undefined,
+      ),
+    );
+    const listed = [record?.files, record?.previous?.files].filter((key) => key !== undefined);
+    const isKnown = lists.filter((list) => list !== undefined).length === listed.length;
+    for (const key of lists.flatMap((list) => packsOf(folder, list))) {
+      needed.add(key);
+    }
+    // Without a list a pack may be needed, so it stays until the agent's files are deleted.
+    const unsure = new Set(
+      isKnown
+        ? []
+        : loose.map(({ key }) => key).filter((key) => key.startsWith(`${folder}/pieces/`)),
+    );
+    await this.#deleteLoose(
+      loose.filter(({ key }) => !needed.has(key)),
+      unsure,
+    );
   }
 
   /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
@@ -1434,7 +1717,7 @@ export class Sandbox {
       SANDBOX_CWD,
       SAVED,
       this.#project.get() !== undefined,
-      archiveSlot(key),
+      backupMark(key),
       wholeMachine,
     );
     const result = await this.#read(`bash <<'CHECK'
@@ -1453,17 +1736,69 @@ CHECK`);
     }
     const saved = await this.#loadWorkspace();
     const owner = await this.#loadOwner();
+    const folder = `workspaces/${owner}/${this.#agentId}`;
+    const keys = new Set<string>([...backupKeys(folder), memoryKey(owner, this.#agentId)]);
+    for (const key of [
+      saved?.r2Key,
+      saved?.files,
+      saved?.previous?.r2Key,
+      saved?.previous?.files,
+    ]) {
+      if (key !== undefined) {
+        keys.add(key);
+      }
+    }
+    for (const prefix of [`${folder}/backups/`, `${folder}/pieces/`]) {
+      let cursor: string | undefined;
+      do {
+        const page = await this.#files.list({ prefix, ...(cursor !== undefined && { cursor }) });
+        for (const { key } of page.objects) {
+          keys.add(key);
+        }
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor !== undefined);
+    }
     await this.#saveWorkspaceRecord(undefined);
     this.#unsaved.set(false);
-    await this.#files.delete([
-      ...backupKeys(`workspaces/${owner}/${this.#agentId}`),
-      memoryKey(owner, this.#agentId),
+    const loose = this.#loose.get();
+    await this.#deleteLoose([
+      ...loose.filter(({ key }) => !keys.has(key)),
+      ...[...keys].map((key) => loose.find((object) => object.key === key) ?? { key }),
     ]);
     if (saved !== undefined) {
       this.#tellAgent(
         `The files you had in ${SANDBOX_CWD} were deleted, as you had been archived for a while. What you pushed or sent is still there.`,
       );
     }
+    return true;
+  }
+
+  /**
+   * Deletes the backup before the latest, unless files changed while the latest was packed; false while the sandbox
+   * runs, as its next backup would take the latest's place.
+   */
+  async keepLatestBackup(): Promise<boolean> {
+    if (this.#machine.running || this.#transition !== undefined) {
+      return false;
+    }
+    const saved = await this.#loadWorkspace();
+    if (saved?.previous === undefined || saved.changedWhilePacked) {
+      return true;
+    }
+    const owner = await this.#loadOwner();
+    const folder = `workspaces/${owner}/${this.#agentId}`;
+    const { previous, ...latest } = saved;
+    const [latestList, previousList] = await Promise.all(
+      [latest.files, previous.files].map((key) => this.#pieceList(key)),
+    );
+    if (latest.files !== undefined && latestList === undefined) {
+      return true;
+    }
+    const going = this.#objectsOf(folder, previous, previousList, [latestList]);
+    const loose = [...this.#loose.get(), ...going.map((key) => ({ key }))];
+    this.#loose.set(loose);
+    await this.#saveWorkspaceRecord(latest);
+    await this.#deleteLoose(loose);
     return true;
   }
 
@@ -1481,7 +1816,7 @@ CHECK`);
     }
     const record: WorkspaceSnapshotRecord = { image: saved.image, ...saved.previous };
     if (saved.r2Key !== undefined) {
-      record.previous = { r2Key: saved.r2Key, savedAt: saved.savedAt };
+      record.previous = backupOf({ ...saved, r2Key: saved.r2Key });
     }
     await this.#saveWorkspaceRecord(record);
     return record;
@@ -1643,7 +1978,7 @@ CHECK`);
           }
           if (saved?.r2Key !== undefined) {
             const restoring = Date.now();
-            await this.#restoreWorkspace({ r2Key: saved.r2Key, savedAt: saved.savedAt });
+            await this.#restoreWorkspace(backupOf({ ...saved, r2Key: saved.r2Key }));
             restoreMs = Date.now() - restoring;
           }
         }
@@ -1764,7 +2099,7 @@ CHECK`);
   }
 
   #rememberActivity(): void {
-    this.#keepActivity({
+    const activity = {
       startedAt: this.#startedAt,
       workedAt: this.#workedAt,
       agentWorkedAt: this.#agentWorkedAt,
@@ -1772,7 +2107,11 @@ CHECK`);
       shellUntil: this.#shellUntil,
       cpu: this.#cpu,
       instance: this.#running,
-    });
+    };
+    if (this.#keptActivity === undefined || !isNearly(this.#keptActivity, activity)) {
+      this.#keptActivity = activity;
+      this.#keepActivity(activity);
+    }
   }
 
   /** The agent, or a program it started, works in the machine. */
@@ -1968,6 +2307,10 @@ CHECK`);
         this.#cpu = undefined;
       } else if (why === "asked" && this.#machine.paused) {
         await this.#machine.destroy(reason);
+      }
+      if (!this.#machine.running) {
+        clearTimeout(this.#routine);
+        this.#routine = undefined;
       }
     })();
     this.#transition = going;
@@ -2207,6 +2550,30 @@ CHECK`);
     }
   }
 
+  async #restorePieces(key: string): Promise<void> {
+    const list = await readPieceList(this.#files, key);
+    const folder = key.slice(0, key.lastIndexOf("/backups/"));
+    const { stream, sent, stop } = piecesStream(this.#files, folder, list);
+    const proc = await this.#machine.exec(
+      ["python3", "-I", "-c", workspaceFiles, "write", PIECES_CACHE],
+      { stdin: stream, cwd: SANDBOX_CWD },
+    );
+    const { stderr, exitCode } = await proc.output();
+    if (exitCode !== 0) {
+      stop();
+    }
+    const failure = await sent.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    if (failure !== undefined) {
+      throw failure instanceof Error ? failure : new Error(String(failure));
+    }
+    if (exitCode !== 0) {
+      throw new Error(lastLines(stderr));
+    }
+  }
+
   /** Leaves no container behind when it fails, as an agent would work in an empty folder and back that up. */
   async #restoreWorkspace(backup: Backup): Promise<void> {
     let reason = "";
@@ -2218,10 +2585,13 @@ CHECK`);
         }
         const proc = await this.#machine.exec(["bash", "-c", UNPACK], { stdin: object.body });
         const { stderr, exitCode } = await proc.output();
-        if (exitCode === 0) {
-          return;
+        if (exitCode !== 0) {
+          throw new Error(lastLines(stderr));
         }
-        throw new Error(new TextDecoder().decode(stderr).trim().split("\n").slice(-3).join("; "));
+        if (backup.files !== undefined) {
+          await this.#restorePieces(backup.files);
+        }
+        return;
       } catch (error) {
         reason = formatError(error);
       }

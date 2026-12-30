@@ -12,6 +12,19 @@ import type { Sql } from "./sql";
 // agent-default (not a user rule): 2026-12-26 — the longest text or tool input a row of the sessions database keeps.
 const MAX_CELL_CHARS = 100_000;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-30 — how old a tool result is before its text is compressed.
+const COMPRESS_AFTER_MS = 14 * DAY_MS;
+// agent-default (not a user rule): 2026-12-30 — sooner once the database is this large: Cloudflare stops it at 10 GB.
+const COMPRESS_SOONER_BYTES = 6_000_000_000;
+const COMPRESS_SOONER_MS = 3 * DAY_MS;
+// agent-default (not a user rule): 2026-12-30 — shorter tool results stay as they are; of longer ones, what text keeps.
+const COMPRESS_FROM_CHARS = 4000;
+const KEPT_HEAD_CHARS = 600;
+const KEPT_TAIL_CHARS = 400;
+// agent-default (not a user rule): 2026-12-30 — rows looked at, and of an export page, per call.
+const LOOK_ROWS = 2000;
+
 // agent-default (not a user rule): 2026-12-30 — how long what happened in the page is kept.
 const APP_BATCHES_MS = 30 * 24 * 60 * 60 * 1000;
 const APP_BATCHES_FORGOTTEN = 10;
@@ -275,7 +288,7 @@ const SCHEMA = [
     role TEXT NOT NULL, source TEXT, author TEXT, model TEXT, text TEXT NOT NULL,
     input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL,
     stop_reason TEXT, error TEXT, tool_call_id TEXT, tool_name TEXT, is_error INTEGER, duration_ms INTEGER,
-    PRIMARY KEY (agent_id, entry, seq))`,
+    text_gz BLOB, PRIMARY KEY (agent_id, entry, seq))`,
   "CREATE INDEX IF NOT EXISTS messages_at ON messages (at)",
   "CREATE INDEX IF NOT EXISTS messages_agent_at ON messages (agent_id, at)",
   "CREATE INDEX IF NOT EXISTS messages_user ON messages (at) WHERE role = 'user'",
@@ -319,7 +332,48 @@ const SCHEMA = [
     FROM app_batches b JOIN json_each(b.events) e`,
   `CREATE TABLE IF NOT EXISTS sync (
     agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL, turns_through INTEGER)`,
+  "CREATE TABLE IF NOT EXISTS compression (through_at INTEGER NOT NULL, through_rowid INTEGER NOT NULL)",
 ];
+
+/** The columns each table an export copies is read in order of, so that a page starts where the last ended. */
+const EXPORT_KEYS = new Map<string, ReadonlyArray<string>>([
+  ["agents", ["rowid"]],
+  ["messages", ["rowid"]],
+  ["tool_calls", ["agent_id", "entry", "call_id"]],
+  ["feedback_results", ["agent_id", "entry", "seq"]],
+  ["turns", ["agent_id", "first_entry"]],
+  ["sandbox_events", ["rowid"]],
+  ["app_batches", ["id"]],
+]);
+
+/** Before when a tool result's text is compressed, for a database of `bytes`. */
+export function compressBefore(now: number, bytes: number): number {
+  return now - (bytes > COMPRESS_SOONER_BYTES ? COMPRESS_SOONER_MS : COMPRESS_AFTER_MS);
+}
+
+/** What `text` keeps of a compressed tool result: its start and end, and where the rest is. */
+export function keptOf(whole: string): string {
+  return `${whole.slice(0, KEPT_HEAD_CHARS)}\n… ${whole.length} characters in all; text_gz has them compressed …\n${whole.slice(-KEPT_TAIL_CHARS)}`;
+}
+
+export type SqlValue = SqlStorageValue;
+
+/** About how many characters `value` holds, as compressed text is about a fifth of its characters. */
+const charsOfBytes = (value: SqlValue) =>
+  typeof value === "object" && value !== null ? value.byteLength * 5 : 8;
+
+/** Rows due to be compressed, and the last row looked at. */
+export type DueBatch = { due: Array<DueText>; through: { at: number; rowid: number } | undefined };
+
+/** A page of an export: a table's columns, rows, and the key to go on after. */
+export type ExportPage = {
+  columns: Array<string>;
+  rows: Array<Array<SqlValue>>;
+  after: Array<SqlValue> | undefined;
+};
+
+/** A tool result whose text is due to be compressed. */
+export type DueText = { rowid: number; text: string };
 
 /** A copy of every transcript of one owner, in tables to query. */
 export class SessionStore {
@@ -334,6 +388,19 @@ export class SessionStore {
     for (const statement of SCHEMA) {
       sql.exec(statement);
     }
+    if (
+      !sql
+        .exec<{ name: string }>("PRAGMA table_info(messages)")
+        .toArray()
+        .some(({ name }) => name === "text_gz")
+    ) {
+      sql.exec("ALTER TABLE messages ADD COLUMN text_gz BLOB");
+    }
+    sql.exec(
+      `INSERT INTO compression (through_at, through_rowid)
+       SELECT ?, 0 WHERE NOT EXISTS (SELECT 1 FROM compression)`,
+      Number.MIN_SAFE_INTEGER,
+    );
     const synced = sql.exec<{ name: string }>("PRAGMA table_info(sync)").toArray();
     if (!synced.some(({ name }) => name === "turns_through")) {
       sql.exec("ALTER TABLE sync ADD COLUMN turns_through INTEGER");
@@ -583,6 +650,109 @@ export class SessionStore {
         pending.through = page.through;
       }
     }
+  }
+
+  /** Long tool results from before `before` whose text is not yet compressed, oldest first, to about `maxChars`. */
+  dueForCompression(before: number, maxChars: number): DueBatch {
+    const [from] = this.#sql
+      .exec<{ at: number; rowid: number }>(
+        "SELECT through_at AS at, through_rowid AS rowid FROM compression",
+      )
+      .toArray();
+    const due: Array<DueText> = [];
+    let through: { at: number; rowid: number } | undefined;
+    let chars = 0;
+    for (const row of this.#sql.exec<{ rowid: number; at: number; text: string | null }>(
+      `SELECT rowid, at, CASE WHEN role = 'tool_result' AND text_gz IS NULL AND length(text) > ? THEN text END AS text
+       FROM messages WHERE at < ? AND (at, rowid) > (?, ?) ORDER BY at, rowid LIMIT ?`,
+      COMPRESS_FROM_CHARS,
+      before,
+      from?.at ?? Number.MIN_SAFE_INTEGER,
+      from?.rowid ?? 0,
+      LOOK_ROWS,
+    )) {
+      through = { at: row.at, rowid: row.rowid };
+      if (row.text !== null) {
+        due.push({ rowid: row.rowid, text: row.text });
+        chars += row.text.length;
+        if (chars >= maxChars) {
+          break;
+        }
+      }
+    }
+    return { due, through };
+  }
+
+  /** Keeps the start and end of each text, all of it compressed beside it, and looks on after `through` next time. */
+  compress(
+    compressed: ReadonlyArray<DueText & { gz: ArrayBuffer }>,
+    through: { at: number; rowid: number },
+  ): void {
+    for (const { rowid, text, gz } of compressed) {
+      this.#sql.exec(
+        "UPDATE messages SET text = ?, text_gz = ? WHERE rowid = ? AND text_gz IS NULL",
+        keptOf(text),
+        gz,
+        rowid,
+      );
+    }
+    this.#sql.exec(
+      "UPDATE compression SET through_at = ?, through_rowid = ?",
+      through.at,
+      through.rowid,
+    );
+  }
+
+  /** The tables, indexes and views an export makes, tables first: those an owner queries, not Cloudflare's or this store's. */
+  exportSchema(): Array<{ type: string; name: string; sql: string }> {
+    return this.#sql
+      .exec<{ type: string; name: string; table: string; sql: string }>(
+        `SELECT type, name, tbl_name AS "table", sql FROM sqlite_master WHERE sql IS NOT NULL
+         ORDER BY type != 'table', type = 'view', rowid`,
+      )
+      .toArray()
+      .filter(({ type, table }) =>
+        type === "view" ? !table.startsWith("_cf_") : EXPORT_KEYS.has(table),
+      )
+      .map(({ type, name, sql }) => ({ type, name, sql }));
+  }
+
+  /** Rows of `table` after the key `after`, to about `maxChars`, and the key of the last. */
+  exportPage(
+    table: string,
+    after: ReadonlyArray<SqlValue> | undefined,
+    maxChars: number,
+  ): ExportPage {
+    const keys = EXPORT_KEYS.get(table);
+    if (keys === undefined) {
+      throw new Error(`An export does not copy ${table}`);
+    }
+    const named = keys.map((key, at) => `${key} AS key_${at}`).join(", ");
+    const order = keys.join(", ");
+    const where =
+      after === undefined ? "" : `WHERE (${order}) > (${keys.map(() => "?").join(", ")})`;
+    const columns = this.#sql
+      .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+      .toArray()
+      .map(({ name }) => name);
+    const rows: Array<Array<SqlValue>> = [];
+    let last: Array<SqlValue> | undefined;
+    let chars = 0;
+    for (const row of this.#sql.exec<Record<string, SqlValue>>(
+      `SELECT ${named}, * FROM ${table} ${where} ORDER BY ${order} LIMIT ?`,
+      ...(after ?? []),
+      LOOK_ROWS,
+    )) {
+      rows.push(columns.map((column) => row[column] ?? null));
+      last = keys.map((_, at) => row[`key_${at}`] ?? null);
+      for (const value of Object.values(row)) {
+        chars += typeof value === "string" ? value.length : charsOfBytes(value);
+      }
+      if (chars >= maxChars) {
+        break;
+      }
+    }
+    return { columns, rows, after: rows.length === 0 ? undefined : last };
   }
 
   /** Adds what `added` brings to the agent's turns, reading only its last turn when they follow its other messages. */

@@ -11,8 +11,8 @@ import { Notice } from "./notice.tsx";
 import { Picker, useClosePicker } from "./picker.tsx";
 import { isRunnerChoice, runnerIdOf } from "./sandbox-choice.ts";
 import type { MachineChoice, sandboxChoice } from "./sandbox-choice.ts";
-import { Group, Unread } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import { Group } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 
 const name = (provider: SandboxProvider | undefined) =>
   provider === "e2b" ? "E2B" : provider === "cloudflare" ? "Cloudflare" : "Default";
@@ -145,13 +145,13 @@ export function SandboxSettings({
   settings,
   showKeys,
 }: {
-  settings: Read<SandboxProviderSettings>;
+  settings: Answered<SandboxProviderSettings>;
   showKeys: () => void;
 }) {
   const action = useAction();
   return (
     <>
-      <Unread of={settings} />
+      <Notice problem={settings.problem} />
       <Notice problem={action.problem} />
       {settings.value !== undefined && (
         <Group
@@ -197,7 +197,7 @@ export function SandboxPicker({
   value: MachineChoice | undefined;
   runners: ReadonlyArray<RunnerRecord> | undefined;
   selection: Selection;
-  settings: Read<SandboxProviderSettings>;
+  settings: Answered<SandboxProviderSettings>;
   onChange: (choice: MachineChoice | undefined) => void;
 }) {
   const hasRunners = (runners?.length ?? 0) > 0;

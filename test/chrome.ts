@@ -39,6 +39,8 @@ export type ChromePage = {
    * it blank, with nothing else to tell why.
    */
   said: () => ReadonlyArray<string>;
+  /** Loads the page again, and goes on once the new one runs. */
+  reload: () => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -258,6 +260,20 @@ export async function openInChrome(
   let isClosed = false;
   return {
     run,
+    reload: async () => {
+      await run("window.isBefore = true");
+      await send("Page.reload");
+      for (let isBefore = true; isBefore;) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        // The page that goes can't be asked any more, which is also an answer.
+        isBefore = await run("window.isBefore === true || document.readyState === 'loading'").then(
+          ({ value }) => value === true,
+          () => true,
+        );
+      }
+    },
     pressAt: async (selector, below) => {
       const { value } = await run(`(() => {
         const element = document.querySelector(${JSON.stringify(selector)});

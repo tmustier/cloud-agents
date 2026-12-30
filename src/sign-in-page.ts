@@ -116,7 +116,7 @@ const REMEMBER = `
     const end = JSON.parse(sessionStorage.getItem(key));
     root.dataset.look = end.look;
     document.title = title.textContent = end.title;
-    detail.textContent = end.look === "worked" ? "Still here. A reload can’t blow this cloud away." : end.detail;
+    detail.textContent = end.look === "worked" ? "Reloading the page didn’t change anything." : end.detail;
   }
 }
 `;
@@ -173,9 +173,9 @@ export const overduePage = (where: Pick<SignInEnd, "settings" | "isOver">): stri
   drawPage({
     ...where,
     look: "adrift",
-    title: "This sign-in drifted off",
+    title: "This sign-in link no longer works",
     detail:
-      "It floats only once, and for half an hour at most. If it already landed, you’re still connected. If not, send up a new one from the app.",
+      "Each link works once, for 30 minutes. If you were already connected, you still are. If not, sign in again from the app.",
   });
 
 const answer = (page: string, status: number): Response =>

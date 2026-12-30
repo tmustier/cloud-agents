@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
 import { chatsAhead } from "../web/chats-ahead.ts";
-import { endOf, keep, kept } from "../web/kept.ts";
+import { endOf, fetchAhead, keep, kept, setPlace } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { byKind, childOrder, startedWords } from "../web/started.ts";
 import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
@@ -146,21 +146,19 @@ describe("chats kept for another visit", () => {
     expect(kept("a2")).toBeUndefined();
   });
 
-  it("keep the last known queue but not half-written answers", () => {
+  it("keep the same partial answer, running tool output and queue that were on screen", () => {
     const live = {
       ...IDLE,
       busy: true,
       model: "anthropic/claude-opus-5-5",
       partial: [{ type: "text" as const, text: "Half an ans" }],
+      tools: [
+        { callId: "step", name: "bash", status: "running" as const, output: "first test passed" },
+      ],
       queued: [{ id: 1, text: "next", steer: false }],
     };
     keep("b", { timeline: { entries: [], live }, known: { entries: [] } });
-    expect(kept("b")?.timeline.live).toEqual({
-      ...IDLE,
-      busy: true,
-      model: "anthropic/claude-opus-5-5",
-      queued: live.queued,
-    });
+    expect(kept("b")?.timeline.live).toEqual(live);
   });
 });
 
@@ -227,6 +225,40 @@ describe("chats that are ready before they are opened", () => {
       entries: entries.slice(1),
       earlier: 1,
     });
+  });
+
+  it("leaves room on the device for the whole unfinished answer and tool output", () => {
+    const entries = [entry(1, 60_000), entry(2, 20_000)];
+    expect(endOf({ entries }, 40_000)).toEqual({ entries: entries.slice(1), earlier: 1 });
+  });
+
+  it("returns to the same row until a new entry arrives", () => {
+    const entries = [entry(1, 5), entry(2, 5)];
+    const chat = { timeline: { entries, live: IDLE }, known: { entries } };
+    keep("reading", chat);
+    setPlace("reading", { row: "m1", top: -10 });
+    keep("reading", { timeline: chat.timeline, known: { entries } });
+    expect(kept("reading")?.place).toEqual({ row: "m1", top: -10, through: 2 });
+    const more = [...entries, entry(3, 5)];
+    keep("reading", { timeline: { entries: more, live: IDLE }, known: { entries: more } });
+    expect(kept("reading")?.place).toBeUndefined();
+  });
+
+  it("does not put a late snapshot in place of newer work from the stream", async () => {
+    const original = globalThis.fetch;
+    const reply = Promise.withResolvers<Response>();
+    globalThis.fetch = () => reply.promise;
+    try {
+      const loading = fetchAhead("arriving");
+      const entries = [entry(1, 5), entry(2, 5)];
+      const current = { timeline: { entries, live: IDLE }, known: { entries } };
+      keep("arriving", current);
+      reply.resolve(Response.json({ type: "snapshot", entries: entries.slice(0, 1), live: IDLE }));
+      await loading;
+      expect(kept("arriving")).toEqual(current);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   it("fetches the likeliest next ones first, then those on screen, and one at work only once", () => {

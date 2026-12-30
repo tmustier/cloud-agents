@@ -101,7 +101,7 @@ const BLOCKED_ENV_EXACT = new Set([
 
 const BLOCKED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "BRIDGE_", "BASH_FUNC_"];
 
-// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block runtime-hijacking env variable names in keep_secret.
+// agent-rule (not a user rule): 2026-12-30 — block runtime-hijacking env variable names in keep_secret.
 /** Whether `name` alters runtime/shell/proxy execution and must not be written by an agent via `keep_secret`. */
 export function isBlockedEnvSecretName(name: string): boolean {
   const upper = name.toUpperCase();

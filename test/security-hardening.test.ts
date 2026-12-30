@@ -148,22 +148,40 @@ describe("live-service security hardening", () => {
     expect(c.connectorToolGate("removed", "create_note", false)).toBeUndefined();
   });
 
-  it("blocks lending a model login to another agent's test copy", async () => {
+  it("tracks test copy owner activity for inactive cleanup", async () => {
     const state = nodeState("control");
     const c = new Control(state, env);
-    await c.recordTestCopy("agent-1", "cloud-agents-test-demo");
-    expect(c.testCopyOwner("cloud-agents-test-demo")).toMatchObject({ agentId: "agent-1" });
-    const denied = await c.lendModelLogin(
+    const runningId = c.spawnAgent({
       owner,
-      { worker: "cloud-agents-test-demo", token: "tok" },
-      "agent-2",
-    );
-    expect(denied).toEqual({
-      ok: false,
-      error: "Test copy cloud-agents-test-demo belongs to another agent",
+      requester: owner,
+      name: "runner",
+      task: "work",
+      model: "test",
+    }).record.id;
+    await c.recordTestCopy(runningId, "cloud-agents-test-demo");
+    expect(c.testCopyOwner("cloud-agents-test-demo")).toMatchObject({
+      agentId: runningId,
+      active: true,
+    });
+    c.reportAgentState(owner, runningId, {
+      status: "idle",
+      sandbox: false,
+      pendingApprovals: 0,
+      usageInput: 0,
+      usageOutput: 0,
+      usageCost: 0,
+      updatedAt: Date.now(),
+    });
+    expect(c.testCopyOwner("cloud-agents-test-demo")).toMatchObject({
+      agentId: runningId,
+      active: false,
+    });
+    await c.recordTestCopy("gone-agent", "cloud-agents-test-orphan");
+    expect(c.testCopyOwner("cloud-agents-test-orphan")).toMatchObject({
+      agentId: "gone-agent",
+      active: false,
     });
   });
-
   it("normalizes type_secret site in approval views and renders security cards cleanly", () => {
     const view = askView("type_secret", {
       secret: "CARD",
@@ -171,12 +189,6 @@ describe("live-service security hardening", () => {
       reason: "Pay deposit",
     });
     expect(view.title).toBe("Type CARD into evil.example?");
-    expect(
-      askView("test_copy_login", { worker: "cloud-agents-test-1", token: "secret-tok" }),
-    ).toEqual({
-      title: "Lend your Anthropic sign-in to cloud-agents-test-1?",
-      fields: [{ name: "Worker", value: "cloud-agents-test-1" }],
-    });
     expect(
       askView("agent_start", { target: "runner:mac", task: "Run tests", name: "Mac helper" }),
     ).toMatchObject({

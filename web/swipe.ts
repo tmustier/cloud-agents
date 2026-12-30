@@ -5,8 +5,8 @@ export const SLOP = 10;
 // agent-default (not a user rule): 2026-12-28 — over how long before it lets go a finger's speed is taken.
 const SPEED_MS = 50;
 
-/** When a press last put back a row that a swipe had moved aside: a swipe that begins with it is about that row. */
-export const rowClosed = { at: 0 };
+/** Whether the current press put a swiped row back, instead of selecting a row or opening the menu. */
+export const rowClosed = { byPress: false };
 
 export type SwipePoint = { readonly x: number; readonly y: number };
 
@@ -165,4 +165,25 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   listen("touchend", end, true);
   listen("touchcancel", end, true);
   return () => ended.abort();
+}
+
+/**
+ * Has the click that a browser still makes of the press that just acted do nothing. It goes to what lies under the
+ * finger by then, which may be something that the press brought there.
+ */
+export function spendClick(): void {
+  const over = new AbortController();
+  const heard = { capture: true, signal: over.signal };
+  window.addEventListener("pointerdown", () => over.abort(), heard);
+  window.addEventListener(
+    "click",
+    (event) => {
+      if (event.detail !== 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        over.abort();
+      }
+    },
+    heard,
+  );
 }
