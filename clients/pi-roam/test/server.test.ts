@@ -19,6 +19,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 const worker = {
 	failing: false,
+	changes: undefined as ((cursor: string | null) => unknown) | undefined,
 	busy: false,
 	calls: [] as string[],
 	agents: [] as Record<string, unknown>[],
@@ -43,6 +44,11 @@ const fakeFetch = async (input: string, init?: RequestInit) => {
 	worker.calls.push(`${method} ${path}${body ? ` ${JSON.stringify(body)}` : ""}`);
 	if (worker.failing) return new Response("boom", { status: 500, statusText: "Internal Server Error" });
 	if (auth !== "Bearer secret-token") return Response.json({ error: "unauthorised" }, { status: 401 });
+	if (method === "GET" && path === "/agents" && worker.changes) {
+		const query = new URL(input).searchParams;
+		assert.equal(query.get("changes"), "1");
+		return Response.json(worker.changes(query.get("since")));
+	}
 	if (method === "GET" && path === "/agents") return Response.json(worker.agents);
 	if (method === "GET" && path === "/approvals") return Response.json(worker.approvals);
 	if (method === "GET" && /^\/agents\/[^/]+\/wait\/[^/]+$/.test(path)) {
@@ -81,6 +87,7 @@ const memoryVault: TokenVault = {
 let k: KindServer<typeof ConnectionKind>;
 beforeEach(async () => {
 	worker.failing = false;
+	worker.changes = undefined;
 	worker.calls = [];
 	worker.agents = [agent("a1", 1), agent("a2", 2)];
 	worker.approvals = [
@@ -134,6 +141,38 @@ it("lists the Worker's agents, newest first, and the approvals still waiting, on
 		assert.equal(ref.url!.value, "https://worker.example");
 		assert.equal(ref.hasToken!.value, true);
 		assert.equal(ref.error!.value, "");
+	});
+});
+
+it("polls with the last accepted cursor, keeps approvals across an empty delta, and accepts a restart", async () => {
+	const seen: Array<string | null> = [];
+	worker.changes = (cursor) => {
+		seen.push(cursor);
+		if (cursor === null) return { agents: worker.agents, approvals: worker.approvals, cursor: "one/1" };
+		if (seen.length === 2) return { agents: [], delta: true, cursor };
+		if (cursor === "one/1")
+			return { agents: [{ ...agent("a1", 1), status: "running" }], delta: true, cursor: "two/1" };
+		return { agents: [agent("new", 3)], approvals: [], cursor: "fresh/1" };
+	};
+	const { ann, connection } = await as("admin");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		await ref.configure!({ url: "https://worker.example/", token: "secret-token" }, ctx);
+		await until(ref.approvals!, (rows) => rows.length === 1, within("the first approval", ctx));
+		await ref.refresh!(ctx);
+		const changed = await ref.list!({}, ctx);
+		assert.deepEqual(
+			changed.agents.map((row) => row.status),
+			["idle", "running"],
+		);
+		assert.equal(ref.approvals!.value.length, 1);
+		const reset = await ref.list!({}, ctx);
+		assert.deepEqual(
+			reset.agents.map((row) => row.id),
+			["new"],
+		);
+		await until(ref.approvals!, (rows) => rows.length === 0, within("the reset", ctx));
+		assert.deepEqual(seen, [null, "one/1", "one/1", "two/1"]);
+		assert.equal(worker.calls.includes("GET /approvals"), false);
 	});
 });
 

@@ -566,3 +566,16 @@ describe("the job that looks again", () => {
     expect(held).toEqual({ look: { owner: "github-watches", time: 9 } });
   });
 });
+
+it("reads the branches of one agent independently of other agents' branches", () => {
+  const sql = nodeSql();
+  const book = new LandingBook(
+    sql,
+    () => undefined,
+    () => false,
+  );
+  book.report("one", [branch({ pushed: false })], 1);
+  book.report("two", [branch({ pushed: false })], 2);
+  expect([...book.all("one")]).toEqual([["one", book.all().get("one")]]);
+  expect(book.all("three").size).toBe(0);
+});

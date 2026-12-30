@@ -3,7 +3,7 @@ import type { Sql } from "./sql";
 
 // agent-default (not a user rule): 2026-12-09 — cap retained egress log entries per owner in Control SQLite.
 export const MAX_EGRESS_LOG_ROWS = 2000;
-// agent-default (not a user rule): 2026-12-27 — trim to the cap once every this many entries, as each trim reads the cap's rows.
+// agent-default (not a user rule): 2026-12-27 — trim to the cap once every this many extra entries.
 export const EGRESS_TRIM_EVERY = 100;
 
 const COLUMNS = `owner TEXT NOT NULL, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
@@ -17,7 +17,7 @@ const NAMES =
  * an index's entry and AUTOINCREMENT's counter in sqlite_sequence among them, which made each request cost three
  * rows where one does: the log is only read newest first by id.
  */
-export function prepareEgressLog(sql: Sql): void {
+function prepareEgressLog(sql: Sql): void {
   sql.exec(`CREATE TABLE IF NOT EXISTS egress_logs (id INTEGER PRIMARY KEY, ${COLUMNS})`);
   sql.exec("DROP INDEX IF EXISTS idx_egress_owner_agent_ts");
   const [table] = sql
@@ -42,11 +42,19 @@ export function prepareEgressLog(sql: Sql): void {
   sql.exec("ALTER TABLE egress_logs_reshaped RENAME TO egress_logs");
 }
 
-/** Logs one request from a sandbox, and now and then drops the owner's entries beyond the cap. */
-export function writeEgress(sql: Sql, entry: EgressLogEntry): void {
-  const [row] = sql
-    .exec<{ id: number }>(
-      `INSERT INTO egress_logs (${NAMES}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+/** An owner's count is read once on first use; each trim then reads the excess, not all the rows retained. */
+export class EgressLog {
+  readonly #sql: Sql;
+  readonly #kept = new Map<string, number>();
+
+  constructor(sql: Sql) {
+    this.#sql = sql;
+    prepareEgressLog(sql);
+  }
+
+  write(entry: EgressLogEntry): void {
+    this.#sql.exec(
+      `INSERT INTO egress_logs (${NAMES}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       entry.owner,
       entry.agentId,
       entry.ts,
@@ -59,17 +67,32 @@ export function writeEgress(sql: Sql, entry: EgressLogEntry): void {
       entry.credential ?? null,
       entry.durationMs,
       entry.bytes ?? null,
-    )
-    .toArray();
-  if (row === undefined || row.id % EGRESS_TRIM_EVERY !== 0) {
-    return;
-  }
-  sql.exec(
-    `DELETE FROM egress_logs WHERE owner = ? AND id <= (
-      SELECT id FROM egress_logs WHERE owner = ? ORDER BY id DESC LIMIT 1 OFFSET ?
+    );
+    const { owner } = entry;
+    const previous = this.#kept.get(owner);
+    const count =
+      previous === undefined
+        ? this.#sql
+            .exec<{ n: number }>("SELECT COUNT(*) AS n FROM egress_logs WHERE owner = ?", owner)
+            .toArray()[0]?.n
+        : previous + 1;
+    if (count === undefined) {
+      throw new Error("Could not count the egress log");
+    }
+    const excess = count - MAX_EGRESS_LOG_ROWS;
+    if (excess < EGRESS_TRIM_EVERY) {
+      this.#kept.set(owner, count);
+      return;
+    }
+    this.#kept.delete(owner);
+    this.#sql.exec(
+      `DELETE FROM egress_logs WHERE owner = ? AND id <= (
+      SELECT id FROM egress_logs WHERE owner = ? ORDER BY id LIMIT 1 OFFSET ?
     )`,
-    entry.owner,
-    entry.owner,
-    MAX_EGRESS_LOG_ROWS,
-  );
+      owner,
+      owner,
+      excess - 1,
+    );
+    this.#kept.set(owner, MAX_EGRESS_LOG_ROWS);
+  }
 }

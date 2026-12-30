@@ -295,8 +295,13 @@ function events(model: string, { text, call }: Turn, wordMs: number): ReadableSt
     );
     if (call !== undefined) {
       const tool = { type: "tool_use", id: `toolu_${id}`, name: call.name, input: {} };
-      const partial_json = JSON.stringify(call.input);
-      await block(1, tool, [{ type: "input_json_delta", partial_json }]);
+      const json = JSON.stringify(call.input);
+      const parts = wordMs > 0 ? (json.match(/.{1,128}/gsu) ?? []) : [json];
+      await block(
+        1,
+        tool,
+        parts.map((partial_json) => ({ type: "input_json_delta", partial_json })),
+      );
     }
     const stop_reason = call === undefined ? "end_turn" : "tool_use";
     await send("message_delta", { delta: { stop_reason, stop_sequence: null }, usage });

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useLayoutEffect, useRef } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { ancestorsOf } from "../clients/pi-roam/agent-tree.ts";
 import { api } from "./api.ts";
@@ -111,9 +111,13 @@ export function usePutOff(refresh: () => Promise<void>) {
 /** Brings back what was archived or put off, also when that press is still held and would else go through later. */
 export function useBringBack(agents: ReadonlyArray<AgentRow>) {
   const { presses, undo, sendNow } = useHeld();
+  const current = useRef(agents);
+  useLayoutEffect(() => {
+    current.current = agents;
+  }, [agents]);
   return useMemo(() => {
     const restore = async (id: string) => {
-      const family = new Set([id, ...ancestorsOf(agents, id)]);
+      const family = new Set([id, ...ancestorsOf(current.current, id)]);
       const held = [...presses.keys()].find((key) =>
         archivedBy(key).some((one) => family.has(one)),
       );
@@ -138,5 +142,5 @@ export function useBringBack(agents: ReadonlyArray<AgentRow>) {
       }
     };
     return { restore, show };
-  }, [agents, presses, undo, sendNow]);
+  }, [presses, undo, sendNow]);
 }

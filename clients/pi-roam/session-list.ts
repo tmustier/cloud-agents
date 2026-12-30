@@ -29,7 +29,7 @@ import { pause } from "./pause.ts";
 import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { WorkerAddress } from "./worker-address.ts";
-import { type FetchLike, workerApi } from "./worker-api.ts";
+import { type FetchLike, type WorkerList, workerApi } from "./worker-api.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 
@@ -60,6 +60,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		const machine = self.get(OneThing, { kind: CloudMachine.name }).thing;
 		const runtime = self.registry(ServerRuntime);
 		const address = self.get(WorkerAddress, { connection });
+		let knownList: WorkerList | undefined;
 		let turn: Promise<unknown> = Promise.resolve();
 		const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
 			const run = turn.then(fn);
@@ -156,7 +157,8 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 				await follow(known.session, false, ctx);
 				return known.session;
 			}
-			const agent = (await api.agents()).find((one) => one.id === id);
+			knownList = await api.readList(knownList);
+			const agent = knownList.agents.find((one) => one.id === id);
 			if (agent === undefined) throw new Error("There is no such agent.");
 			return open(agent.id, agent.name, agent.model, ctx);
 		};
@@ -172,7 +174,8 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		const look = async (ctx: Context) => {
 			const before = await placed(ctx);
 			const { url, token } = await address.read({}, ctx);
-			const agents = await workerApi(fetchImpl, url, token).agents();
+			knownList = await workerApi(fetchImpl, url, token).readList(knownList);
+			const { agents } = knownList;
 			const now = await placed(ctx);
 			for (const agent of agents) {
 				try {

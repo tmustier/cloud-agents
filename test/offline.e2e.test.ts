@@ -129,6 +129,12 @@ const withDoneOpen = (expression: string) =>
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
 
+const visibility = (hidden: boolean) => `(() => {
+    Object.defineProperty(document, "hidden", {value: ${hidden}, configurable:true});
+    Object.defineProperty(document, "visibilityState", {value: ${hidden ? '"hidden"' : '"visible"'}, configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  })()`;
+
 const connection = (label: string) => `.settings [role=group][aria-label="${label}"]`;
 const connectionAction = (label: string) => `${connection(label)} .does button`;
 
@@ -328,6 +334,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const newest = timeline?.entries.at(-1)?.id ?? 0;
     const { json } = await worker.api("GET", `/agents/${id}/entries?through=${newest}`);
     expect(json).toMatchObject({ entries: timeline?.entries });
+  });
+
+  it("streams tool arguments incrementally for a new reader alongside one with the previous page", async () => {
+    const content = longWord(7900);
+    const id = await start("First task");
+    await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+    const streams = await Promise.all(
+      ["", "?deltas=1"].map(async (query) => {
+        const response = await fetch(`${worker.url}/agents/${id}/stream${query}`, {
+          headers: { authorization: `Bearer ${worker.token}` },
+        });
+        if (!response.body) {
+          throw new Error("The stream has no body");
+        }
+        return response.body;
+      }),
+    );
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: `Slowly\n/write ${JSON.stringify({ path: "out.txt", content })}`,
+    });
+    const [legacy, updated] = await Promise.all(
+      streams.map(async (stream) => {
+        let timeline: Timeline | undefined;
+        let bytes = 0;
+        let appends = 0;
+        for await (const event of readTimelineEvents(stream)) {
+          timeline = applyTimelineEvent(timeline, event);
+          if (event.type === "update") {
+            bytes += JSON.stringify(event).length;
+            appends += (event.append ?? []).filter(({ to }) => to === "argument").length;
+          }
+          if (timeline?.entries.some(({ role }) => role === "tool")) {
+            break;
+          }
+        }
+        return { bytes, appends };
+      }),
+    );
+    expect(legacy?.appends).toBe(0);
+    expect(updated?.appends).toBeGreaterThan(0);
+    expect(updated?.bytes).toBeLessThan(legacy?.bytes ?? 0);
   });
 
   it("asks before it sends an email, also when the Worker restarts meanwhile and the mail server is slow to come back", async () => {
@@ -3664,12 +3711,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await during(async () => {
       await press('.desktop [aria-label="Chrome profile"]');
+      await until(`(() => {
+        const cancel = document.querySelector('dialog[open] .share-acts button.plain');
+        if (!cancel) return false;
+        const { left, top, width, height } = cancel.getBoundingClientRect();
+        return cancel.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      })()`);
       await press('dialog input[value="new"]');
       await until(`document.querySelector('dialog [aria-label="New profile name"]') !== null`);
       expect((await page.run("window.profileReads")).value).toBe(1);
       await page.run(`window.dispatchEvent(new Event('online'))`);
       await until("window.profileReads >= 2");
       expect((await page.run("window.profileReads")).value).toBe(2);
+      await page.pressAt("dialog[open] .share-acts button.plain", 10);
+      await until(`document.querySelector('dialog[open]') === null`);
     });
   });
 
@@ -4228,7 +4283,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const row = list.agents.find(one => one.id === "${id}");
         const agents = Array.from({length: 36}, (_, i) => ({...row, id: "row-"+i, name: "Chat "+i, pinned: true}));
         window.fetch = async (input, init) => {
-          if (String(input) !== "/api/list") return real(input, init);
+          if (String(input).split("?")[0] !== "/api/list") return real(input, init);
           if (window.fail) throw new TypeError("offline");
           if (window.hold) await new Promise(resolve => { window.releaseOld = resolve; });
           return Response.json({ agents, approvals: [] });
@@ -5272,6 +5327,87 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("POST", path, { run: "gone" })).rejects.toThrow("has ended");
   });
 
+  it("shows list controls on a phone without boot data while the first list is pending", async () => {
+    const { during, until, press } = await openPage(
+      "/",
+      { width: 402, height: 780 },
+      `(() => {
+      const query = document.querySelector.bind(document);
+      document.querySelector = (selector) => selector === "#boot" ? null : query(selector);
+      const read = window.fetch;
+      window.fetch = (url, ...args) => String(url).startsWith("/api/list") ? new Promise(() => {}) : read(url, ...args);
+    })()`,
+    );
+    await during(async () => {
+      await until(
+        `document.querySelector('.list [aria-label="Search"]')?.checkVisibility({visibilityProperty:true})`,
+      );
+      await press(".list .cloud-button");
+      await until(`document.querySelector("main").hasAttribute("data-menu")`);
+    });
+  });
+
+  it("reveals remote archives on a swipe and skips them when moving to the next chat", async () => {
+    const next = await start("Next to read");
+    const second = await start("Archived before the key");
+    const first = await start("Archived before the swipe");
+    const current = await start("Reading now");
+    for (const id of [next, second, first, current]) {
+      await says(id, "assistant", "You said:");
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    }
+    const { page, until, during } = await openPage(`/a/${current}`, { width: 402, height: 780 });
+    const remotely = async (id: string, name: string) => {
+      await worker.api("POST", `/agents/${id}/archive`);
+      await worker.api("POST", `/agents/${current}/name`, { name });
+      await until(
+        `(window.dispatchEvent(new Event("online")), document.title === ${JSON.stringify(name)})`,
+      );
+    };
+    await during(async () => {
+      await until(
+        `document.querySelector('.list [data-agent="${first}"]') !== null && document.querySelector('.chat .rows') !== null`,
+      );
+      await remotely(first, "Before swipe");
+      await page.enableTouch();
+      await page.touch("touchStart", 30, 340);
+      await page.touch("touchMove", 120, 340);
+      await until(`document.querySelector("main").dataset.peek === "list"`);
+      expect(
+        (await page.run(`document.querySelector('.list [data-agent="${first}"]') === null`)).value,
+      ).toBe(true);
+      await page.touch("touchMove", 30, 340);
+      await page.touch("touchEnd");
+      await until(`document.querySelector("main").dataset.peek === undefined`);
+      await remotely(second, "Before key");
+      await page.run(
+        `document.activeElement.blur(); window.dispatchEvent(new KeyboardEvent("keydown", {key:"j"}))`,
+      );
+      await until(`location.pathname === "/a/${next}"`);
+    });
+    for (const id of [current, next]) {
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: false });
+    }
+  });
+
+  it("leaves Threads unmounted behind the Archive on a phone until a key needs its rows", async () => {
+    const id = await start(drinkQuestion("What to drink with lunch?"));
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, during, until } = await openPage("/archive", { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector(".place .cloud-button") !== null`);
+      expect((await page.run(`document.querySelector(".list") === null`)).value).toBe(true);
+      await page.run(
+        `document.dispatchEvent(new KeyboardEvent("keydown", {key:"j",bubbles:true,cancelable:true}))`,
+      );
+      await until(
+        `location.pathname.startsWith("/a/") && document.querySelector('.list a[aria-current="page"]') !== null`,
+      );
+    });
+  });
+
   it("moves, answers and archives with single keys, which a message box keeps to itself", async () => {
     const first = await start(drinkQuestion("What to drink first?"));
     const second = await start(drinkQuestion("What to drink second?"));
@@ -5299,6 +5435,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await key("r");
       await until(`document.activeElement === ${BOX}`);
       await page.type("j2e");
+      expect(
+        (await page.run(`getComputedStyle(document.querySelector(".chat > .scroll")).contain`))
+          .value,
+      ).toContain("size");
+      expect(
+        (
+          await page.run(
+            `document.querySelector('.field textarea[aria-hidden="true"]')?.getClientRects().length ?? 0`,
+          )
+        ).value,
+      ).toBe(0);
       expect((await page.run(`${BOX}.innerText`)).value).toContain("j2e");
       await key("Escape");
       await until(`document.activeElement !== ${BOX}`);
@@ -6007,6 +6154,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }, WAIT);
       const second = await openPage(`/a/${other}`);
       await second.during(async () => {
+        await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
+        await second.press(".questions .skip");
+        await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
+        await second.press('[aria-label="Question before"]');
         await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
         await second.press(".option");
         await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
@@ -6923,6 +7074,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await isGone();
       expect((await page.run("location.pathname")).value).toBe("/");
 
+      await pull();
+      await is("listening");
+      await page.run(visibility(true));
+      await isGone();
+      await page.run(visibility(false));
+      await touch("pointerup", 200);
+      await shows("Recording interrupted");
+      expect((await page.run("window.asked.length")).value).toBe(1);
+
       await page.run('window.says = ""');
       await pull();
       await is("listening");
@@ -7522,11 +7682,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     navigator.mediaDevices.getUserMedia = async () => microphone.stream;
     const peer = new RTCPeerConnection();
     window.answers = [];
+    window.receipts = [];
+    window.spokenPosts = [];
     peer.ondatachannel = ({ channel }) => {
       channel.onmessage = ({ data }) => {
         const frame = JSON.parse(data);
         if (frame.delegation_item_id) {
           window.answers.push([frame.delegation_item_id, frame.content[0].text]);
+        } else {
+          window.receipts.push(frame.content[0].text);
         }
       };
       window.speak = (id) => {
@@ -7536,6 +7700,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const request = window.fetch;
     window.fetch = async (url, init) => {
+      if (String(url).endsWith("/messages") && init?.method === "POST") {
+        const { text, sendsDraft } = JSON.parse(init.body);
+        window.spokenPosts.push({ url, text, sendsDraft: sendsDraft === true });
+      }
       if (url !== "/api/voice/call") return request(url, init);
       await peer.setRemoteDescription({ type: "offer", sdp: JSON.parse(init.body).sdp });
       await peer.setLocalDescription(await peer.createAnswer());
@@ -7549,6 +7717,115 @@ describe("the Worker and its page, without containers and with a stand-in model"
   })()`;
   const CALL_BUTTON = 'button[aria-label="Start voice call"]';
   const VOICE_MODE_BUTTON = 'button[aria-label="Start voice mode (hold for Codex Live)"]';
+
+  const openVoiceCard = async () => {
+    const agent = await start("Count the pears");
+    await says(agent, "assistant", "You said: Count the pears");
+    const other = await start(ask({ question: "Prune the vine?" }));
+    await says(other, "assistant", "It returned: Asked");
+    const opened = await openPage("/focus", { width: 390, height: 844 });
+    const reply = async () => {
+      await opened.press('.pager [aria-label="Next card"]');
+      await opened.press(".focus-card .reply-line");
+      await opened.until(`document.querySelector(".focus-card[inert]") === null`);
+      await opened.page.run(LIVE_VOICE);
+    };
+    const call = async () => {
+      await opened.press(`.reply-box ${CALL_BUTTON}`);
+      await opened.until(
+        `window.speak !== undefined && window.microphone.enabled && window.receipts.length > 0`,
+      );
+    };
+    return { ...opened, agent, other, reply, call };
+  };
+
+  it("ends a Focus voice call when its card is flipped away", async () => {
+    const { page, during, reply, call, press, until } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await call();
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      await page.run("document.activeElement.blur()");
+      await press('.pager [aria-label="Previous card"]');
+      await until(
+        `document.querySelector(".focus-card:not([inert])")?.innerText.includes("Prune the vine?")`,
+      );
+      await until(`document.querySelector(".focus-card[inert]") === null`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("ended");
+    });
+  });
+
+  it("ends Focus voice recording when New agent covers its card", async () => {
+    const { page, during, reply, press, until } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await page.pressAt('.reply-box [aria-label="Dictate message"]', 12);
+      await until(`document.querySelector(".reply-box .voice")?.innerText.includes("Finish")`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      await page.run("document.activeElement.blur()");
+      await until(
+        `getComputedStyle(document.querySelector(".focus .hold-new")).visibility === "visible"`,
+      );
+      await press(".focus .hold-new .new");
+      await until(`document.querySelector('.chat[aria-label="New agent"] .box') !== null`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("ended");
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".focus-card[inert]") === null`,
+      );
+      expect(
+        (await page.run(`document.querySelector(".focus-card .voice [role=status]") === null`))
+          .value,
+      ).toBe(true);
+    });
+  });
+
+  it("delivers a Focus voice task to its card's agent and carries the call and typed draft into chat", async () => {
+    const { page, during, reply, write, call, agent, other, until, press } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await write("Half written");
+      await call();
+      await page.run('speak("And the plums")');
+      await until(
+        `window.receipts.length > 1 || window.answers.length > 0 || window.microphone.readyState === "ended"`,
+      );
+      expect((await page.run("window.spokenPosts")).value).toEqual([
+        { url: `/api/agents/${agent}/messages`, text: "And the plums", sendsDraft: false },
+      ]);
+      expect((await page.run("location.pathname")).value).toBe(`/a/${agent}`);
+      await until(`window.answers.length > 0 || window.microphone.readyState === "ended"`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      expect((await page.run("window.answers")).value).toEqual([
+        ["And the plums", "You said: And the plums"],
+      ]);
+      await until(`document.querySelector(".focus-card[inert]") === null`);
+      expect(
+        (
+          await page.run(
+            `[...document.querySelectorAll(".voice button")].filter((button) => button.textContent === "Hang up").map(button => button.checkVisibility({ visibilityProperty: true }))`,
+          )
+        ).value,
+      ).toEqual([true]);
+      await until(
+        `document.querySelector('.chat:not(.focus) .box [role=textbox]')?.textContent === "Half written"`,
+      );
+      await page.run('speak("And the figs")');
+      await until("window.answers.length >= 2");
+      expect((await page.run("window.answers[1]")).value).toEqual([
+        "And the figs",
+        "You said: And the figs",
+      ]);
+      const sent = await rows(`/agents/${agent}/transcript`);
+      expect(
+        sent.filter((entry) => entry["role"] === "user").map((entry) => entry["text"]),
+      ).toEqual(["Count the pears", "And the plums", "And the figs"]);
+      const untouched = await rows(`/agents/${other}/transcript`);
+      expect(untouched.filter((entry) => entry["role"] === "user")).toHaveLength(1);
+      await press(".chat:not(.focus) .bar .only-narrow");
+      await until('window.microphone.readyState === "ended"');
+    });
+  });
 
   it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns their joint answer once", async () => {
     const id = await start(mail("voice@example.com"));
@@ -7588,37 +7865,140 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("opens pi-speech live voice mode on short tap of the phone button", async () => {
-    const id = await start("Hello voice");
-    const { page, press, until, during } = await openPage(`/a/${id}`);
+  it("keeps a voice call in another tab, but ends it when signed out, even without a reload", async () => {
+    const { page, until, press, during } = await openPage("/new");
     await during(async () => {
-      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(LIVE_VOICE);
+      await press(CALL_BUTTON);
+      await until("window.speak !== undefined && window.microphone.enabled");
+      await page.run(visibility(true));
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
       await page.run(`(() => {
-        const microphone = new AudioContext().createMediaStreamDestination();
-        navigator.mediaDevices.getUserMedia = async () => microphone.stream;
-        window.openedSocket = null;
-        window.WebSocket = class extends EventTarget {
-          static OPEN = 1;
-          readyState = 1;
-          binaryType = "arraybuffer";
-          constructor(url) {
-            super();
-            window.openedSocket = String(url);
-            queueMicrotask(() => this.dispatchEvent(new Event("open")));
-          }
-          send() {}
-          close() { this.readyState = 3; }
+        sessionStorage.setItem("signed-in-at", String(Date.now()));
+        const ask = window.fetch;
+        window.fetch = (url, init) => url === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
+      })()`);
+      await page.run(visibility(false));
+      await until(`window.microphone.readyState === "ended"`);
+      expect((await page.run(`document.querySelector(".voice")`)).value).toBe(null);
+    });
+  });
+
+  it("stops hidden dictation and its preview upload, keeping the recorded audio locally", async () => {
+    const { page, until, during, shows } = await openPage("/new");
+    await during(async () => {
+      await until(`document.querySelector('[aria-label="Dictate message"]')?.disabled === false`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.previews = [];
+        window.fetch = (url, init) => {
+          if (url !== '/api/voice/transcribe') return ask(url, init);
+          window.previews.push(init.signal);
+          return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+        };
+        const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (of) => {
+          const stream = await get(of);
+          window.microphone = stream.getAudioTracks()[0];
+          return stream;
         };
       })()`);
-      await press(VOICE_MODE_BUTTON);
-      await until(`document.querySelector('[data-voice-phase="listening"]') !== null`);
-      const socketUrl = (await page.run("window.openedSocket")).value;
-      expect(String(socketUrl)).toContain(`/api/agents/${id}/voice/room?silence=`);
+      await page.pressAt('[aria-label="Dictate message"]', 12);
+      await until("window.previews.length === 1");
+      await page.run(visibility(true));
+      await until('window.microphone.readyState === "ended" && window.previews[0].aborted');
+      await page.run(visibility(false));
+      await shows("Save recording");
+      expect((await page.run("window.previews.length")).value).toBe(1);
+      await page.run(`document.querySelector('.voice button:last-child').click()`);
+      await until(`document.querySelector('[aria-label="Dictate message"]') !== null`);
+    });
+  });
+
+  const speechRoom = `(() => {
+    window.contexts = [];
+    const Audio = window.AudioContext;
+    window.AudioContext = class extends Audio {
+      constructor(...args) { super(...args); window.contexts.push(this); }
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      const source = new Audio().createMediaStreamDestination();
+      window.microphone = source.stream.getAudioTracks()[0];
+      return source.stream;
+    };
+    window.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor(url) {
+        super();
+        window.socket = this;
+        this.url = String(url);
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send() {}
+      close() { this.readyState = 3; }
+    };
+  })()`;
+
+  it("resumes live voice after a late mic unmute and releases the mic and both contexts on room failure", async () => {
+    const id = await start("Hello voice");
+    const { page, until, during, press } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
+      await page.run(`Object.defineProperty(navigator, "wakeLock", { value: {
+        request: () => new Promise(resolve => { window.giveLock = () => resolve({release: async () => {window.released = true;}}); })
+      } })`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      const phase = (name: string) =>
+        until(`document.querySelector('[data-voice-phase="${name}"]') !== null`);
+      await phase("listening");
+      expect(String((await page.run("window.socket.url")).value)).toContain(
+        `/api/agents/${id}/voice/room?silence=`,
+      );
+      await page.run(
+        `Object.defineProperty(microphone, 'muted', {value:true, configurable:true}); microphone.dispatchEvent(new Event('mute'))`,
+      );
+      await page.run(visibility(true));
+      await page.run(visibility(false));
+      await phase("paused");
+      expect((await page.run("microphone.readyState")).value).toBe("live");
+      await page.run(`delete microphone.muted; microphone.dispatchEvent(new Event('unmute'))`);
+      await phase("listening");
+      await page.run(`socket.close(); socket.dispatchEvent(new CloseEvent('close'))`);
+      await phase("error");
+      await until(
+        `microphone.readyState === "ended" && contexts.length === 2 && contexts.every(c => c.state === "closed")`,
+      );
+      await page.run("window.giveLock()");
+      await until("window.released === true");
+      await press('[aria-label="Try voice again"]');
+      await phase("listening");
+      await page.run(`microphone.stop(); window.dispatchEvent(new Event('pageshow'))`);
+      await phase("error");
+      expect((await page.run("socket.readyState")).value).toBe(3);
+    });
+  });
+
+  it("ends live voice on a covering sheet and stops a microphone that arrives after the sheet", async () => {
+    const id = await start("Voice under a sheet");
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
       await page.run(`(() => {
-        const end = [...document.querySelectorAll('button')].find((b) => b.textContent === 'End');
-        end?.click();
+        const open = navigator.mediaDevices.getUserMedia;
+        navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { window.permit = () => resolve(open()); });
       })()`);
-      await until(`document.querySelector('[data-voice-phase]') === null`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      await until("window.permit !== undefined");
+      await press('button[aria-label="More"]');
+      await until(`document.querySelector('.chat-sheet') !== null`);
+      await page.run("window.permit()");
+      await until(`window.microphone !== undefined`);
+      expect((await page.run("microphone.readyState")).value).toBe("ended");
+      expect((await page.run("window.socket")).value).toBeUndefined();
+      await until(`contexts.every(c => c.state === "closed")`);
     });
   });
 
@@ -7819,9 +8199,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".ring")?.ariaDescription.includes("60% of Claude left") === true`,
       );
     });
-    const second = await openPage(`/a/${gpt}`, phone);
+    const second = await openPage(
+      `/a/${gpt}`,
+      phone,
+      `(() => {
+      const read = window.fetch;
+      window.limits = 0;
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/limits")) window.limits++;
+        return read(url, init);
+      };
+    })()`,
+    );
     await second.during(async () => {
       await second.until(`document.querySelector(".ring circle + circle") !== null`);
+      expect((await second.page.run("window.limits")).value).toBe(1);
       await second.press(".ring");
       await second.until(
         `document.querySelector(".chat-sheet")?.innerText.includes("12% left") === true`,

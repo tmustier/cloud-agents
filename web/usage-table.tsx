@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { costText, countText, percentText } from "./figure-text.ts";
@@ -83,8 +83,8 @@ export function AgentTable<Row extends { key: string }>({
 }) {
   const [isWhole, setWhole] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const names = new Map(agents.map(({ id, name }) => [id, name]));
-  const members = Map.groupBy(byAgent, ({ key }) => topOf(key));
+  const names = useMemo(() => new Map(agents.map(({ id, name }) => [id, name])), [agents]);
+  const members = useMemo(() => Map.groupBy(byAgent, ({ key }) => topOf(key)), [byAgent, topOf]);
   const line = (row: Row) =>
     cells(row).map((text, index) => (
       <td key={columns[index]?.name} className={columns[index]?.className}>

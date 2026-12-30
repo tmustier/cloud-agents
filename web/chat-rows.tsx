@@ -39,7 +39,7 @@ import { answeredIn, isSavedSecret } from "./answered.ts";
 import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
-import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
+import { AgentsContext, answerComponents, linkAgents, useAgentIds } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
@@ -569,9 +569,6 @@ function StartedAgents({
 /** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each, or to their page. */
 export function Below({ agent, started }: { agent: string; started: ReadonlyArray<AgentNode> }) {
   const now = useNow();
-  if (started.length === 0) {
-    return null;
-  }
   // As in the list: those that need their owner first, then those at work.
   const children = started.toSorted(childOrder);
   const all = children.flatMap(familyOf);
@@ -942,7 +939,10 @@ function AnswerRow({
   }
   const arrived = row.at !== undefined && wasWriting;
   const [showsActs, setShowsActs] = useState(false);
-  const { lead, rest } = useMemo(() => leadOf(row.text), [row.text]);
+  const { lead, rest } = useMemo(
+    () => (part === undefined ? { lead: row.text, rest: "" } : leadOf(row.text)),
+    [part, row.text],
+  );
   const isLead = part === "lead" && rest !== "";
   if (part === "rest" && rest === "") {
     return null;
@@ -1004,15 +1004,15 @@ function AnswerRow({
   );
 }
 
-function Answer({ text, writing }: { text: string; writing: boolean }) {
-  const agents = useContext(AgentsContext);
+const Answer = memo(function Answer({ text, writing }: { text: string; writing: boolean }) {
+  const agents = useAgentIds();
   const linked = useMemo(() => linkAgents(text, agents), [text, agents]);
   return (
     <div className="answer" data-text-context="prose">
       <Markdown breaks text={linked} writing={writing} components={answerComponents} />
     </div>
   );
-}
+});
 
 const PROOF: Record<ProofKind, string> = {
   chose: "Chose for you",
