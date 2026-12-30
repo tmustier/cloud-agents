@@ -73,6 +73,8 @@ const SignedInShown = lazy(() =>
 );
 const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.MapView })));
 import type { Shot } from "./pictures.tsx";
+import { FileLink } from "./file-link.tsx";
+import { sizeText } from "./file-text.ts";
 import { marksOf, piecesOf, withoutLoneMarks } from "./marked-words.ts";
 import type { FileMarks } from "./marked-words.ts";
 import { withoutPictureMarks } from "./sending.ts";
@@ -843,7 +845,12 @@ function MarkedWords({
         <Chip.Label>Photo</Chip.Label>
       </Chip.Root>
     ) : (
-      <Chip.Root key={index} className="file-chip" variant="soft">
+      <Chip.Root
+        key={index}
+        className="file-chip"
+        variant="soft"
+        {...(agent !== undefined && { render: <FileLink agent={agent} file={piece.id} /> })}
+      >
         <Chip.Icon>
           <DraftIcon />
         </Chip.Icon>
@@ -915,22 +922,16 @@ function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineF
             <FileCard.Icon>
               <DraftIcon />
             </FileCard.Icon>
-            <FileCard.Title render={<a href={urlOf(file)} download={file.name} />}>
+            <FileCard.Title render={<FileLink agent={agent} file={file.id} />}>
               {file.name}
             </FileCard.Title>
-            <FileCard.Description>{size(file.size)}</FileCard.Description>
+            <FileCard.Description>{sizeText(file.size)}</FileCard.Description>
           </FileCard.Root>
           <FileNote file={file} />
         </Fragment>
       ))}
     </>
   );
-}
-
-function size(bytes: number): string {
-  return bytes < 1_000_000
-    ? `${Math.max(1, Math.round(bytes / 1000))} KB`
-    : `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
 function AnswerRow({

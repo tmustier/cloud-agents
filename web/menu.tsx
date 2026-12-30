@@ -404,6 +404,8 @@ function useMenuButton(onPress: () => void) {
   return { button, onPointerDown, onClick };
 }
 
+const menuLabel = (needs: number) => (needs === 0 ? "Menu" : `Menu, ${needs} for you`);
+
 /** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
 export function CloudButton({
   needs,
@@ -426,7 +428,7 @@ export function CloudButton({
       type="button"
       className="cloud-button only-narrow"
       data-menu-button=""
-      aria-label={needs === 0 ? "Menu" : `Menu, ${needs} for you`}
+      aria-label={menuLabel(needs)}
       aria-expanded={isOpen}
       onPointerDown={onPointerDown}
       onClick={onClick}
@@ -444,23 +446,30 @@ export function PlaceBar({
   title,
   needs,
   isShown,
+  hasCloudElsewhere = false,
   onMenu,
 }: {
   title: string;
   needs: number;
   isShown: boolean;
+  /** Whether the cloud has a place of its own on this screen. */
+  hasCloudElsewhere?: boolean;
   onMenu: () => void;
 }) {
   return (
     <header className="bar place-bar">
-      <CloudButton needs={needs} isShown={isShown} onPress={onMenu} />
+      {hasCloudElsewhere ? (
+        <PlainMenuButton needs={needs} onPress={onMenu} />
+      ) : (
+        <CloudButton needs={needs} isShown={isShown} onPress={onMenu} />
+      )}
       <h1 className="shown">{title}</h1>
     </header>
   );
 }
 
 /** The same button where the cloud is elsewhere on screen. */
-export function PlainMenuButton({ onPress }: { onPress: () => void }) {
+export function PlainMenuButton({ needs = 0, onPress }: { needs?: number; onPress: () => void }) {
   const { button, onPointerDown, onClick } = useMenuButton(onPress);
   return (
     <button
@@ -468,12 +477,13 @@ export function PlainMenuButton({ onPress }: { onPress: () => void }) {
       type="button"
       className="icon only-narrow"
       data-menu-button=""
-      aria-label="Menu"
+      aria-label={menuLabel(needs)}
       aria-expanded={use(MenuContext).isOpen}
       onPointerDown={onPointerDown}
       onClick={onClick}
     >
       <MenuIcon />
+      {needs > 0 && <span className="dot" />}
     </button>
   );
 }

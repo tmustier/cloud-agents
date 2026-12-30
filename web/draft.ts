@@ -6,6 +6,19 @@ import { api } from "./api.ts";
 import { wordsAfter } from "./shown.ts";
 import { dropUnsent, leaveUnsentToTab, namesIn, putUnsentJson, unsentOf } from "./unsent.ts";
 
+/** `code` is what the comment is about: the line of a diff, or the words that `place` marks in a file the agent sent. */
+export type CommentChip = {
+  kind: "comment";
+  id: string;
+  label: string;
+  on: string;
+  code: string;
+  text: string;
+  place?: { file: string; start: number; end: number };
+  /** Its `code` is sent as a quote rather than as code. */
+  isProse?: boolean;
+};
+
 /**
  * A chip in a message: an attached file, which the server has once it has `file`, an answer quoted whole, a file the agent has, a
  * comment on a line it changed, what was picked in a live page, whose `state` lets that page draw it again, or the
@@ -23,7 +36,7 @@ export type MessageChip =
     }
   | { kind: "quote"; id: string; label: string; text: string }
   | { kind: "path"; id: string; label: string; path: string }
-  | { kind: "comment"; id: string; label: string; on: string; code: string; text: string }
+  | CommentChip
   | { kind: "answer"; id: string; label: string; page: string; text: string; state: unknown }
   | { kind: "reply"; id: string; label: string; question: string; option: string };
 
@@ -43,6 +56,33 @@ export const uploadedIn = (message: Message): Array<string> =>
 export const isPicture = ({ type, file }: FileChip): boolean =>
   (file?.contentType ?? type ?? "").startsWith("image/");
 
+const quoted = (text: string): string => text.replaceAll(/^/gm, "> ");
+
+/** What `part` is sent as when it is a paragraph of its own. */
+function blockOf(part: Message[number]): string | undefined {
+  if (typeof part === "string") {
+    return undefined;
+  }
+  switch (part.kind) {
+    case "quote":
+      return quoted(part.text);
+    case "answer":
+      return part.text;
+    case "comment": {
+      const { on, code, text, isProse } = part;
+      if (isProse === true) {
+        return `On ${on}:\n${quoted(code)}\n\n${text}`;
+      }
+      const fence = "`".repeat(
+        Math.max(3, ...Array.from(code.matchAll(/`+/g), ([ticks]) => ticks.length + 1)),
+      );
+      return `On ${on}:\n${fence}\n${code}\n${fence}\n\n${text}`;
+    }
+    default:
+      return undefined;
+  }
+}
+
 /** What is sent: the words with quotes as Markdown and marks where files are, and the ids of the files. */
 export function toSend(message: Message): Written {
   const files: Array<string> = [];
@@ -58,52 +98,47 @@ export function toSend(message: Message): Written {
     isAfterMark = isMark;
     return needsSpace ? [" ", part] : [part];
   });
-  const text = spaced
-    .map((part, index) => {
-      if (typeof part === "string") {
-        const about = spaced[index - 1];
-        return typeof about === "object" && about.kind === "reply" && /\S/.test(part)
+  const paragraphs: Array<string> = [];
+  let words = "";
+  const endWords = () => {
+    paragraphs.push(words.replaceAll(/[ \u00a0]*\n{2,}[ \u00a0]*/g, "\n\n").trim());
+    words = "";
+  };
+  for (const [index, part] of spaced.entries()) {
+    const block = blockOf(part);
+    if (block !== undefined) {
+      endWords();
+      paragraphs.push(block);
+    } else if (typeof part === "string") {
+      const about = spaced[index - 1];
+      words +=
+        typeof about === "object" && about.kind === "reply" && /\S/.test(part)
           ? wordsAfter(about.option, part)
           : part;
-      }
-      if (part.kind === "quote") {
-        return `\n\n${part.text.replaceAll(/^/gm, "> ")}\n\n`;
-      }
-      if (part.kind === "path") {
-        return `\`${part.path}\``;
-      }
-      if (part.kind === "comment") {
-        const fence = "`".repeat(
-          Math.max(3, ...Array.from(part.code.matchAll(/`+/g), ([ticks]) => ticks.length + 1)),
-        );
-        return `\n\nOn ${part.on}:\n${fence}\n${part.code}\n${fence}\n\n${part.text}\n\n`;
-      }
-      if (part.kind === "answer") {
-        return `\n\n${part.text}\n\n`;
-      }
-      if (part.kind === "reply") {
-        const after = spaced
-          .slice(index + 1)
-          .find((one) => typeof one !== "string" || /\S/.test(one));
-        const joined = typeof after === "object" ? "\n\n" : "";
-        return `\n\n${part.question}\n→ ${part.option}${joined}`;
-      }
+    } else if (part.kind === "path") {
+      words += `\`${part.path}\``;
+    } else if (part.kind === "reply") {
+      const after = spaced
+        .slice(index + 1)
+        .find((one) => typeof one !== "string" || /\S/.test(one));
+      const joined = typeof after === "object" ? "\n\n" : "";
+      words += `\n\n${part.question}\n→ ${part.option}${joined}`;
+    } else if (part.kind === "file") {
       if (part.file !== undefined) {
         files.push(part.file.id);
       }
       if (part.voice) {
         voice = true;
-        return "";
-      }
-      if (isPicture(part)) {
+      } else if (isPicture(part)) {
         pictures += 1;
-        return imageMark(pictures);
+        words += imageMark(pictures);
+      } else {
+        words += fileMark(part.label);
       }
-      return fileMark(part.label);
-    })
-    .join("")
-    .replaceAll(/[ \u00a0]*\n{2,}[ \u00a0]*/g, "\n\n")
-    .trim();
+    }
+  }
+  endWords();
+  const text = paragraphs.filter((one) => one !== "").join("\n\n");
   return { text: voice && !text ? "Listen to the attached voice message." : text, files };
 }
 

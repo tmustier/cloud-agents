@@ -108,6 +108,8 @@ import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
 import { useBringBack } from "./away.ts";
+import { FileView } from "./file-view.tsx";
+import type { FileComments } from "./file-view.tsx";
 import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
@@ -183,6 +185,7 @@ type ActivePanel =
   | { kind: "changes" }
   | { kind: "desktop" }
   | { kind: "started" }
+  | { kind: "file"; file: string }
   | { kind: "portal"; port: number; title: string | undefined };
 
 export function Chat({
@@ -195,6 +198,7 @@ export function Chat({
   showDesktop,
   showStarted,
   portal,
+  file,
   refresh,
   markRead,
   onReply,
@@ -209,6 +213,7 @@ export function Chat({
   showDesktop: boolean;
   showStarted: boolean;
   portal: number | undefined;
+  file: string | undefined;
   refresh: () => Promise<void>;
   markRead?: (id: string) => void;
   onReply?: ((id: string) => ReplyHandle) | undefined;
@@ -369,7 +374,7 @@ export function Chat({
   const onTheirWay = sending.filter((one) => !received.has(one.key));
   const isRoomy = useRoomy();
   const [keepsChanges, setKeepsChanges] = useState(() => localStorage.getItem(BESIDE) !== null);
-  const hasPanel = showDesktop || showStarted || portal !== undefined;
+  const hasPanel = showDesktop || showStarted || portal !== undefined || file !== undefined;
   const changes = useChanges(
     id,
     `${busy}:${agent?.updatedAt ?? 0}`,
@@ -771,6 +776,17 @@ export function Chat({
       { space: true },
     );
   }, []);
+
+  const fileComments: FileComments = {
+    message: answers,
+    add: (chip) => composer.current?.insert(chip, { space: true }),
+    toMessage: isRoomy
+      ? undefined
+      : () => {
+          backTo(`/a/${id}`);
+          composer.current?.focus();
+        },
+  };
 
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
@@ -1179,8 +1195,10 @@ export function Chat({
             ? { kind: "desktop" }
             : portal !== undefined && hasAgent
               ? { kind: "portal", port: portal, title: portalTitle }
-              : undefined,
-    [seesChanges, showDesktop, showStarted, portal, hasAgent, portalTitle],
+              : file !== undefined && hasAgent
+                ? { kind: "file", file }
+                : undefined,
+    [seesChanges, showDesktop, showStarted, portal, file, hasAgent, portalTitle],
   );
   const seesPanel = activePanel !== undefined;
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
@@ -1861,10 +1879,20 @@ export function Chat({
         />
       )}
       <PictureViewer />
-      <PanelContext value={{ tabs, close: isRoomy ? () => showWork(false) : undefined }}>
+      <PanelContext
+        value={{
+          tabs,
+          close: !isRoomy
+            ? undefined
+            : renderedPanel?.kind === "file"
+              ? () => back(`/a/${id}`)
+              : () => showWork(false),
+        }}
+      >
         <div className="beside-slot" inert={!seesPanel && isRoomy}>
           {renderedPanel?.kind === "changes" && (
             <Changes
+              agent={id}
               shared={isMine ? undefined : id}
               read={changes}
               onComment={
@@ -1877,6 +1905,15 @@ export function Chat({
                       }
                     }
               }
+            />
+          )}
+          {renderedPanel?.kind === "file" && (
+            <FileView
+              key={renderedPanel.file}
+              agent={id}
+              id={renderedPanel.file}
+              shared={isMine ? undefined : id}
+              comments={access === "view" ? undefined : fileComments}
             />
           )}
           {renderedPanel?.kind === "started" && <StartedView key={id} of={id} agents={started} />}
