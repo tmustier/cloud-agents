@@ -25,6 +25,7 @@ import {
 } from "../cli/onboard.ts";
 import type { ExecResult, OnboardDeps } from "../cli/onboard.ts";
 import { pluginOptions } from "../offline/config.ts";
+import { normalizeAccessTeamDomain as normalizeForDeployment } from "../scripts/access-domain.ts";
 import { accessSettings, normalizeAccessTeamDomain } from "../src/access.ts";
 import { cli } from "./clients-cli.ts";
 
@@ -71,6 +72,17 @@ describe("owner and access domain validation", () => {
       "",
     ]) {
       expect(() => validateOwnerHandle(invalid), invalid).toThrow();
+    }
+  });
+
+  it("gives the Worker the team domain that the deployment settings give it", () => {
+    for (const raw of [
+      "myteam.cloudflareaccess.com",
+      "https://myteam.cloudflareaccess.com/",
+      "  HTTP://myteam.cloudflareaccess.com///  ",
+      "",
+    ]) {
+      expect(normalizeAccessTeamDomain(raw)).toBe(normalizeForDeployment(raw));
     }
   });
 

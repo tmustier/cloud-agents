@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
+// cf's dev runner fails to load a module of the Worker's that this file imports too, so none here is from src/.
+import { normalizeAccessTeamDomain } from "./scripts/access-domain.ts";
 import { portalDomainProblem } from "./scripts/portal-domain.ts";
-import { normalizeAccessTeamDomain } from "./src/access.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 const isOffline =
