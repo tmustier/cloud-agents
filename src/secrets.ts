@@ -35,8 +35,8 @@ export type SecretUse =
 /** A secret without its value (`GET /secrets`). */
 export type SecretSummary = {
   name: string;
-  /** The repository whose agents get it; without one, all agents do. */
-  repo?: string;
+  /** The repositories whose agents get it; without any, all agents do. */
+  repos?: Array<string>;
   use: SecretUse;
   updatedAt: number;
 };
@@ -44,7 +44,10 @@ export type SecretSummary = {
 export type SecretChange = {
   createOnly?: true;
   name: string;
-  repo?: string;
+  /** Where it is set. A secret that one of these has already is changed for all that share it. Without any, for every agent. */
+  repos?: Array<string>;
+  /** Who gets it from now on, `null` for every agent. Left out, whoever had it and `repos`. */
+  moveTo?: Array<string> | null;
   /** Left out, the secret keeps its value. */
   value?: string;
   /** Left out, the secret keeps its use. */
@@ -156,26 +159,52 @@ export function parseSecretUse(value: unknown): SecretUse {
 /** For `?repo=`: the secrets an agent without a repository gets. */
 export const NO_REPO = "none";
 
+export function isSameRepo(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** Each once, as GitHub's names ignore case. */
+export function uniqueRepos(repos: ReadonlyArray<string>): Array<string> {
+  return repos.filter((repo, i) => repos.findIndex((one) => isSameRepo(one, repo)) === i);
+}
+
 /**
- * Reads the `repo` of a request about secrets, which leaves it out for the ones every agent gets. Throws an Error for
- * anything but one repository, as a slip must not make a project's secret everyone's.
+ * Reads every `repo` of a request about secrets, which leaves it out for the ones every agent gets. Throws an Error for
+ * anything but repositories, as a slip must not make a project's secret everyone's.
  */
-export function parseSecretRepo(given: ReadonlyArray<string>): string | undefined {
-  const [text] = given;
-  if (text === undefined) {
+export function parseSecretRepos(given: ReadonlyArray<string>): Array<string> | undefined {
+  if (given.length === 0) {
     return undefined;
   }
-  const ref = parseRepo(text);
-  if (given.length > 1 || ref === undefined || ref.branch !== undefined) {
-    throw new Error("repo must be one GitHub repository, as owner/name");
+  return uniqueRepos(
+    given.map((text) => {
+      const ref = parseRepo(text);
+      if (ref === undefined || ref.branch !== undefined) {
+        throw new Error("repo must be a GitHub repository, as owner/name");
+      }
+      return ref.repo;
+    }),
+  );
+}
+
+function parseMoveTo(value: unknown): Array<string> | null {
+  if (value === null) {
+    return null;
   }
-  return ref.repo;
+  const repos =
+    Array.isArray(value) && value.every((one) => typeof one === "string")
+      ? parseSecretRepos(value)
+      : undefined;
+  if (repos === undefined) {
+    throw new Error("moveTo lists repositories, as owner/name, or is null for every agent");
+  }
+  return repos;
 }
 
 /** Reads `PUT /secrets/:name`. Throws an Error saying what is wrong. */
 export function parseSecretChange(
   name: string,
-  repo: string | undefined,
+  repos: Array<string> | undefined,
   body: unknown,
 ): SecretChange {
   if (!NAME.test(name)) {
@@ -184,10 +213,10 @@ export function parseSecretChange(
   if (!isJsonObject(body)) {
     throw new Error("expected a JSON object");
   }
-  const { value, use, createOnly, ...others } = body;
+  const { value, use, createOnly, moveTo, ...others } = body;
   const [other] = Object.keys(others);
   if (other !== undefined) {
-    throw new Error(`${other} is not part of a secret; its repository goes in ?repo=owner/name`);
+    throw new Error(`${other} is not part of a secret; its repositories go in ?repo=owner/name`);
   }
   const change: SecretChange = { name };
   if (createOnly !== undefined) {
@@ -196,8 +225,11 @@ export function parseSecretChange(
     }
     change.createOnly = true;
   }
-  if (repo !== undefined) {
-    change.repo = repo;
+  if (repos !== undefined) {
+    change.repos = repos;
+  }
+  if (moveTo !== undefined) {
+    change.moveTo = parseMoveTo(moveTo);
   }
   if (value !== undefined) {
     if (typeof value !== "string" || value === "" || value.includes("\0")) {
@@ -263,7 +295,7 @@ export function secretHeaders(
   secrets: ReadonlyArray<SecretSummary & { value: string }>,
   url: { host: string; path: string },
 ): Array<RequestHeader> {
-  const found = secrets.flatMap(({ name, repo, use, value }) =>
+  const found = secrets.flatMap(({ name, repos, use, value }) =>
     use.kind !== "proxy"
       ? []
       : use.hosts
@@ -271,7 +303,7 @@ export function secretHeaders(
           .filter((place) => isAt(place, url))
           .map(({ host, pathPrefix }) => ({
             header: headerOf(name, use, value),
-            fit: [host.startsWith("*.") ? 0 : 1, pathPrefix.length, repo === undefined ? 0 : 1],
+            fit: [host.startsWith("*.") ? 0 : 1, pathPrefix.length, repos === undefined ? 0 : 1],
           })),
   );
   const closestLast = found.toSorted(

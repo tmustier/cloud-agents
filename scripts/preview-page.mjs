@@ -32,6 +32,7 @@ const DAY = 24 * HOUR;
 const now = Date.now();
 const APP = "ada/weather-app";
 const SITE = "ada/website";
+const OTHER_REPOS = ["ada/analytical-engine", "ada/notes", "ada/bernoulli", "ada/flying-machine"];
 
 const PHONE = {
   number: "+442079460123",
@@ -2131,7 +2132,14 @@ const settings = {
     },
     {
       name: "SENTRY_TOKEN",
-      repo: APP,
+      repos: [APP],
+      use: { kind: "env" },
+      how: "environment variable, readable by agents",
+      updatedAt: now - DAY,
+    },
+    {
+      name: "DEPLOY_TOKEN",
+      repos: [APP, SITE],
       use: { kind: "env" },
       how: "environment variable, readable by agents",
       updatedAt: now - DAY,
@@ -2319,15 +2327,16 @@ function settingsAnswer(method, kind, id, body, query) {
     return settings.details;
   }
   if (kind === "secrets") {
-    const asked = query.get("repo");
-    const repo = asked === null || asked === "none" ? undefined : asked;
+    const asked = query.getAll("repo");
+    const isAsked = ({ repos }) =>
+      repos === undefined ? asked.length === 0 : repos.some((repo) => asked.includes(repo));
     if (method === "GET") {
-      return asked === null
+      return asked.length === 0
         ? settings.secrets
-        : settings.secrets.filter((secret) => secret.repo === undefined || secret.repo === repo);
+        : settings.secrets.filter((secret) => secret.repos === undefined || isAsked(secret));
     }
-    const others = settings.secrets.filter((secret) => secret.name !== id || secret.repo !== repo);
-    const was = settings.secrets.find((secret) => secret.name === id && secret.repo === repo);
+    const was = settings.secrets.find((secret) => secret.name === id && isAsked(secret));
+    const others = settings.secrets.filter((secret) => secret !== was);
     if (method === "DELETE") {
       settings.secrets = others;
       return { deleted: id };
@@ -2339,7 +2348,11 @@ function settingsAnswer(method, kind, id, body, query) {
         : use.kind === "typed"
           ? `${use.form === "card" ? `Visa ending ${body.value ? JSON.parse(body.value).number.slice(-4) : "4242"}, typed into payment forms` : "typed into web pages"} when you approve; agents cannot read it`
           : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
-    const kept = { name: id, ...(repo && { repo }), use, how, updatedAt: now };
+    const repos =
+      body.moveTo === undefined
+        ? [...new Set([...(was?.repos ?? []), ...asked])]
+        : (body.moveTo ?? []);
+    const kept = { name: id, ...(repos.length > 0 && { repos }), use, how, updatedAt: now };
     settings.secrets = [...others, kept];
     return kept;
   }
@@ -2398,7 +2411,7 @@ async function answer(method, path, body, query) {
     return search(query.get("q") ?? "");
   }
   if (kind === "repositories") {
-    return [APP, SITE].map((repo) => ({ repo, private: false }));
+    return [APP, SITE, ...OTHER_REPOS].map((repo) => ({ repo, private: false }));
   }
   if (method === "GET" && kind === "projects" && action === "agents") {
     return agents.flatMap((one) =>

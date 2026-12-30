@@ -1,21 +1,45 @@
-import { changedSecret, parseSecretUse, typedSecrets } from "./secrets";
+import { changedSecret, isSameRepo, parseSecretUse, typedSecrets, uniqueRepos } from "./secrets";
 import type { SecretChange, SecretSummary } from "./secrets";
 import { toType } from "./typed-secrets";
 import type { CardPart, ToType, TypedSecret } from "./typed-secrets";
 
 export type StoredSecret = SecretSummary & { value: string };
 
-type SummaryRow = { repo: string; name: string; how: string; updated_at: number };
+type SummaryRow = {
+  repo: string;
+  name: string;
+  how: string;
+  updated_at: number;
+  /** The same in every row of a secret that several repositories share, and null for one that is not shared. */
+  shared: string | null;
+};
 type SecretRow = SummaryRow & { value: string };
 
-function summaryOf({ repo, name, how, updated_at }: SummaryRow): SecretSummary {
+const SUMMARY = "repo, name, how, updated_at, shared";
+/** Its `repo` for a secret every agent gets. */
+const EVERY = "";
+
+const isSameSecret = (a: SummaryRow, b: SummaryRow): boolean =>
+  a.name === b.name && (a.shared === null ? a.repo === b.repo : a.shared === b.shared);
+
+const isIn = (repos: ReadonlyArray<string>, repo: string): boolean =>
+  repos.some((one) => isSameRepo(one, repo));
+
+function summaryOf(
+  { name, how, updated_at }: Pick<SummaryRow, "name" | "how" | "updated_at">,
+  places: ReadonlyArray<string>,
+): SecretSummary {
   return {
     name,
-    ...(repo !== "" && { repo }),
+    ...(!places.includes(EVERY) && { repos: places.toSorted((a, b) => a.localeCompare(b)) }),
     use: parseSecretUse(JSON.parse(how)),
     updatedAt: updated_at,
   };
 }
+
+/** The places of a row's secret, among all rows. */
+const placesOf = (row: SummaryRow, all: ReadonlyArray<SummaryRow>): Array<string> =>
+  all.flatMap((one) => (isSameSecret(one, row) ? [one.repo] : []));
 
 /** Of two rows with one name, the project's comes last and stays. */
 function byName<Row extends SummaryRow>(rows: ReadonlyArray<Row>): Array<Row> {
@@ -34,27 +58,32 @@ export class SecretStore {
     // GitHub's names ignore case. An empty one stands for every agent.
     sql.exec(`CREATE TABLE IF NOT EXISTS secrets (
       repo TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL, how TEXT NOT NULL, value TEXT NOT NULL,
-      updated_at INTEGER NOT NULL, PRIMARY KEY (repo, name))`);
+      updated_at INTEGER NOT NULL, shared TEXT, PRIMARY KEY (repo, name))`);
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(secrets)").toArray();
+    if (!columns.some(({ name }) => name === "shared")) {
+      sql.exec("ALTER TABLE secrets ADD COLUMN shared TEXT");
+    }
     sql.exec(`CREATE TABLE IF NOT EXISTS typed_tickets (
       ticket TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, part TEXT, until INTEGER NOT NULL)`);
   }
 
   all(): Array<SecretSummary> {
-    return this.#sql
-      .exec<SummaryRow>("SELECT repo, name, how, updated_at FROM secrets ORDER BY repo, name")
-      .toArray()
-      .map(summaryOf);
+    const rows = this.#rows();
+    return rows
+      .filter((row, i) => rows.findIndex((one) => isSameSecret(one, row)) === i)
+      .map((row) => summaryOf(row, placesOf(row, rows)));
   }
 
   /** What an agent in `repo` gets: a project's own secret replaces the one for every agent with the same name. */
   forRepo(repo: string | undefined): Array<SecretSummary> {
     const rows = this.#sql
       .exec<SummaryRow>(
-        "SELECT repo, name, how, updated_at FROM secrets WHERE repo IN ('', ?) ORDER BY name, repo",
-        repo ?? "",
+        `SELECT ${SUMMARY} FROM secrets WHERE repo IN ('', ?) ORDER BY name, repo`,
+        repo ?? EVERY,
       )
       .toArray();
-    return byName(rows).map(summaryOf);
+    const all = this.#rows();
+    return byName(rows).map((row) => summaryOf(row, placesOf(row, all)));
   }
 
   /** Nothing for an agent that is not one of this owner's. */
@@ -72,10 +101,11 @@ export class SecretStore {
     const rows = this.#sql
       .exec<SecretRow>(
         "SELECT * FROM secrets WHERE repo IN ('', ?) ORDER BY name, repo",
-        agent.repo ?? "",
+        agent.repo ?? EVERY,
       )
       .toArray();
-    return byName(rows).map((row) => ({ ...summaryOf(row), value: row.value }));
+    const all = this.#rows();
+    return byName(rows).map((row) => ({ ...summaryOf(row, placesOf(row, all)), value: row.value }));
   }
 
   /** The agent's secrets that are typed into pages, with their values. */
@@ -122,40 +152,81 @@ export class SecretStore {
       : toType(secret, row.part ?? undefined);
   }
 
+  /** Every place of the secrets called `name` that `repos` have, with `EVERY` for all agents. */
+  sharing(name: string, repos: ReadonlyArray<string> | undefined): Array<string> {
+    const rows = this.#rows().filter((row) => row.name === name);
+    const asked = rows.filter((row) => isIn(repos ?? [EVERY], row.repo));
+    return rows.filter((row) => asked.some((one) => isSameSecret(one, row))).map((row) => row.repo);
+  }
+
   /** Throws an Error saying what is missing or wrong. */
   set(change: SecretChange): SecretSummary {
     const { name } = change;
-    const repo = change.repo ?? "";
-    const [row] = this.#sql
-      .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? AND name = ?", repo, name)
+    const asked = change.repos ?? [EVERY];
+    const named = this.#sql
+      .exec<SecretRow>("SELECT * FROM secrets WHERE name = ? ORDER BY repo", name)
       .toArray();
-    if (change.createOnly && row !== undefined) {
-      throw new Error(`${name} already exists here. Open it to change its value.`);
+    const existing = named.filter((row) => isIn(asked, row.repo));
+    const [first] = existing;
+    if (change.createOnly && first !== undefined) {
+      const where = asked.length === 1 ? "here" : `in ${first.repo}`;
+      throw new Error(`${name} already exists ${where}. Open it to change its value.`);
+    }
+    const other = existing.find((row) => first !== undefined && !isSameSecret(row, first));
+    if (first !== undefined && other !== undefined) {
+      throw new Error(
+        `${first.repo} and ${other.repo} each have a ${name} of their own. Remove one of the two first.`,
+      );
+    }
+    const before = named.filter((row) => first !== undefined && isSameSecret(row, first));
+    const places = uniqueRepos(
+      change.moveTo === undefined
+        ? [...asked, ...before.map((row) => row.repo)]
+        : (change.moveTo ?? [EVERY]),
+    );
+    const taken = named.find((row) => !before.includes(row) && isIn(places, row.repo));
+    if (taken !== undefined) {
+      throw new Error(
+        `There is another ${name} for ${taken.repo === EVERY ? "all repositories" : taken.repo}. Remove that one first.`,
+      );
     }
     const { use, value } = changedSecret(
       change,
-      row === undefined ? undefined : { use: summaryOf(row).use, value: row.value },
+      first && { use: parseSecretUse(JSON.parse(first.how)), value: first.value },
     );
     const how = JSON.stringify(use);
     const updated_at = Date.now();
-    this.#sql.exec(
-      `INSERT INTO secrets (repo, name, how, value, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (repo, name) DO UPDATE SET repo = excluded.repo, how = excluded.how, value = excluded.value,
-         updated_at = excluded.updated_at`,
-      repo,
-      name,
-      how,
-      value,
-      updated_at,
-    );
-    return summaryOf({ repo, name, how, updated_at });
+    const shared = places.length > 1 ? crypto.randomUUID() : null;
+    for (const { repo } of before) {
+      this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo, name);
+    }
+    for (const repo of places) {
+      this.#sql.exec(
+        "INSERT INTO secrets (repo, name, how, value, updated_at, shared) VALUES (?, ?, ?, ?, ?, ?)",
+        repo,
+        name,
+        how,
+        value,
+        updated_at,
+        shared,
+      );
+    }
+    return summaryOf({ name, how, updated_at }, places);
   }
 
-  remove(name: string, repo: string | undefined): boolean {
-    return (
-      this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo ?? "", name)
-        .rowsWritten > 0
+  /** Takes it from `repos` alone: others that share it keep it. */
+  remove(name: string, repos: ReadonlyArray<string> | undefined): boolean {
+    const removed = (repos ?? [EVERY]).map(
+      (repo) =>
+        this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo, name).rowsWritten,
     );
+    return removed.some((count) => count > 0);
+  }
+
+  #rows(): Array<SummaryRow> {
+    return this.#sql
+      .exec<SummaryRow>(`SELECT ${SUMMARY} FROM secrets ORDER BY repo, name`)
+      .toArray();
   }
 
   /** An agent whose repository could not be cloned does not work in it. */

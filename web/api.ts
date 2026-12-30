@@ -234,9 +234,9 @@ export type ProjectRow = AgentProject & { agents: number };
 /** A secret as the list shows it; `how` says in words what `use` does. */
 export type SecretRow = SecretSummary & { how: string };
 
-/** `?repo=` of a call about one secret: its repository, or none for every agent's. */
-const ofRepo = (repo: string | undefined) =>
-  repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`;
+/** The query of a call about one secret: its repositories, or nothing for every agent's. */
+const ofRepos = (repos: ReadonlyArray<string> | null) =>
+  repos === null ? "" : `?${new URLSearchParams(repos.map((repo) => ["repo", repo])).toString()}`;
 
 /** Where a file is read; `agent` is the agent whose conversation has it, when that is another member's. */
 export const fileUrl = (id: string, agent?: string) =>
@@ -581,14 +581,19 @@ export const api = {
   /** Left out, a detail stays as it is; an empty phone or email is taken away. */
   setDetails: (of: Partial<Details>) => change("/details", of, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
-  /** Left out, `value` and `use` stay as they are. */
+  /** Sets it for `repos`, or for every agent with `null`. Left out, `value`, `use` and who gets it (`moveTo`) stay. */
   setSecret: (
     name: string,
-    repo: string | undefined,
-    of: { value?: string; use?: SecretUse; createOnly?: true },
-  ) => change(`/secrets/${name}${ofRepo(repo)}`, of, "PUT"),
-  removeSecret: (name: string, repo: string | undefined) =>
-    remove(`/secrets/${name}${ofRepo(repo)}`),
+    repos: ReadonlyArray<string> | null,
+    of: {
+      value?: string;
+      use?: SecretUse;
+      createOnly?: true;
+      moveTo?: ReadonlyArray<string> | null;
+    },
+  ) => change(`/secrets/${name}${ofRepos(repos)}`, of, "PUT"),
+  removeSecret: (name: string, repos: ReadonlyArray<string> | null) =>
+    remove(`/secrets/${name}${ofRepos(repos)}`),
 };
 
 /** Starts an agent's desktop if need be, and opens one of its sockets. */

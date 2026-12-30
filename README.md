@@ -68,11 +68,12 @@ Your addresses, phone number and email address, for the forms that agents fill i
 
 ### Secrets
 
-An agent gets the secrets of the repository it works in, and those set for every agent. Repositories keep secrets tidy; they are not a wall between agents, since any agent can start one in any of your repositories.
+An agent gets the secrets of the repository it works in, and those set for every agent. One secret can be for several repositories, which then share it: a new value is for all of them. Repositories keep secrets tidy; they are not a wall between agents, since any agent can start one in any of your repositories.
 
 ```sh
 cloud-agents secrets set STRIPE_KEY --repo me/shop --host api.stripe.com   # usable, not readable
 cloud-agents secrets set SIGNING_KEY --repo me/shop --env                  # in the sandbox's environment
+cloud-agents secrets set NPM_KEY --repo me/shop --repo me/site --env       # one secret for both
 cloud-agents secrets set CARD --repo me/trip --card                        # typed into payment forms
 cloud-agents secrets
 ```

@@ -7017,6 +7017,17 @@ button.setup-line:is(:active, [data-popup-open]) {
   transition: var(--press);
 }
 
+.picked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-inline-size: 0;
+}
+
+.picked:has(> :nth-child(2)) {
+  padding-block: 10px;
+}
+
 .opener:is(:active, [data-popup-open]) {
   background: var(--pressed);
 }
@@ -7081,6 +7092,10 @@ button.setup-line:is(:active, [data-popup-open]) {
   background: var(--fill);
   font-size: var(--text-dense);
   transition: var(--press);
+}
+
+.picker-new:not(:has(svg)) {
+  padding-inline: 14px;
 }
 
 .picker-new:active {
