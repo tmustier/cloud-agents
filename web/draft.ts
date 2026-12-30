@@ -9,6 +9,7 @@ import { wordsAfter } from "./shown.ts";
 import {
   dropUnsent,
   inTab,
+  hasUnsent,
   isStoredObject,
   parkWriting,
   pickUpWriting,
@@ -275,6 +276,8 @@ const MOST_AFTER_PAGE = 60_000;
 
 const PREFIX = "draft/";
 const UNSENT = "draft/";
+const REVISION = "draft-edit/";
+const competing = new Map<string, { key: string; kept: Kept; saving: boolean }>();
 const flying = new Map<string, Set<string>>();
 const due = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Map<string, Promise<void>>();
@@ -312,36 +315,63 @@ function read(key: string): Kept | undefined {
   }
 }
 
+function unsavedName(key: string, kept: Kept | undefined): string | undefined {
+  if (!kept || kept.isSaved) {
+    return undefined;
+  }
+  return kept.edit === undefined ? UNSENT + key : `${REVISION}${key}/${kept.edit}`;
+}
+
 function write(key: string, kept: Kept | undefined): void {
   if (!stillSignedInHere()) {
     return;
   }
+  const previous = unsavedName(key, read(key));
+  const next = unsavedName(key, kept);
   const box = boxes.get(key);
   if (box) {
     box.latest = kept;
   }
-  if (kept === undefined) {
-    putDraft(PREFIX + key, undefined);
-    dropUnsent(UNSENT + key);
-    return;
-  }
-  const json = writtenJson(kept);
+  const json = kept && writtenJson(kept);
   putDraft(PREFIX + key, json);
-  if (kept.isSaved) {
-    dropUnsent(UNSENT + key);
-  } else if (kept.pending === undefined) {
-    putUnsentJson(UNSENT + key, json);
-  } else {
-    const { pending: _, ...draft } = kept;
-    putUnsentJson(UNSENT + key, writtenJson(draft));
+  if (previous !== undefined && previous !== next) {
+    dropUnsent(previous);
+  }
+  if (kept && next && json) {
+    if (kept.pending === undefined) {
+      putUnsentJson(next, json);
+    } else {
+      const { pending: _, ...draft } = kept;
+      putUnsentJson(next, writtenJson(draft));
+    }
   }
 }
 
-/** Takes in the drafts that the last page here could not give the Worker. */
+function isDraftEdit(value: unknown, path: string): value is Kept {
+  const [key] = path.split("/");
+  return (
+    key !== undefined && isKeptDraft(value, key) && unsavedName(key, value) === REVISION + path
+  );
+}
+
+/** Takes in the drafts that earlier pages could not give the Worker, including independent edits from other tabs. */
 export function adoptUnsentDrafts(): void {
   for (const [key, kept] of unsentOf(UNSENT, isKeptDraft)) {
-    if (read(key) === undefined) {
+    const name = unsavedName(key, kept);
+    if (name && kept.edit !== undefined) {
+      putUnsentJson(name, writtenJson(kept));
+      dropUnsent(UNSENT + key);
+    } else if (!read(key)) {
       write(key, kept);
+    }
+  }
+  for (const [path, kept] of unsentOf(REVISION, isDraftEdit)) {
+    const [key = ""] = path.split("/");
+    const current = read(key);
+    if (current === undefined) {
+      write(key, kept);
+    } else if (kept.edit !== current.edit) {
+      competing.set(REVISION + path, { key, kept, saving: false });
     }
   }
 }
@@ -368,6 +398,44 @@ function countCopies(key: string, count: number) {
 
 export const draftRevision = (key: string) => read(key)?.revision ?? "";
 
+function editOf(kept: Kept) {
+  return {
+    message: messageOf(kept),
+    base: kept.revision ?? "",
+    revision: kept.edit ?? crypto.randomUUID(),
+  };
+}
+
+function sendEdit(key: string, body: ReturnType<typeof editOf>) {
+  const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
+  return api.keepDraft(key, body, bytes <= MOST_AFTER_PAGE);
+}
+
+function saveCompetingDrafts(): void {
+  for (const [name, one] of competing) {
+    if (one.saving) {
+      continue;
+    }
+    if (!hasUnsent(name)) {
+      competing.delete(name);
+      continue;
+    }
+    one.saving = true;
+    void sendEdit(one.key, editOf(one.kept)).then(
+      ({ count }) => {
+        if (competing.get(name) === one && stillSignedInHere()) {
+          dropUnsent(name);
+          competing.delete(name);
+          countCopies(one.key, Math.max(copiesOf(one.key), count));
+        }
+      },
+      () => {
+        one.saving = false;
+      },
+    );
+  }
+}
+
 /** Serialises this tab's saves. Acknowledging a prior edit advances the base, not the current text. */
 function save(key: string): Promise<void> {
   clearTimeout(due.get(key));
@@ -383,14 +451,9 @@ function save(key: string): Promise<void> {
   if (kept === undefined || kept.isSaved) {
     return Promise.resolve();
   }
-  const body = {
-    message: messageOf(kept),
-    base: kept.revision ?? "",
-    revision: kept.edit ?? crypto.randomUUID(),
-  };
+  const body = editOf(kept);
   reads.delete(key);
-  const work = api
-    .keepDraft(key, body, JSON.stringify(body).length <= MOST_AFTER_PAGE)
+  const work = sendEdit(key, body)
     .then(
       ({ count }) => {
         const now = read(key);
@@ -685,6 +748,7 @@ export function forgetSavedDrafts(owner?: string, leavesDevice = true): void {
   flying.clear();
   held.clear();
   saving.clear();
+  competing.clear();
   for (const key of keysHere()) {
     const kept = read(key);
     if (
@@ -708,6 +772,7 @@ export function resumeDrafts(owner?: string): void {
 
 /** Gives the Worker every draft it lacks, at once. */
 export function saveDrafts(): void {
+  saveCompetingDrafts();
   for (const key of keysHere()) {
     if ((held.get(key) ?? 0) === 0) {
       void save(key);

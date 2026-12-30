@@ -45,6 +45,10 @@ const drafts = await import("../web/draft.ts");
 const { markOf } = await import("../web/device.ts");
 
 const inTab = (key: string): string => kept.get(`draft/${key}`) ?? "";
+const onDevice = (key: string) =>
+  [...lasting].flatMap(([name, value]) =>
+    name.startsWith(`unsent/draft-edit/${key}/`) ? [value] : [],
+  );
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -75,7 +79,7 @@ describe("a draft on the page", () => {
       drafts.storeDraft("a", ["He"]);
       drafts.storeDraft("a", ["Hello"]);
       expect(get).not.toHaveBeenCalled();
-      expect(lasting.get("unsent/draft/a")).toBe(inTab("a"));
+      expect(onDevice("a")).toEqual([inTab("a")]);
       expect(inTab("a")).toContain("Hello");
       close();
       expect(drafts.storedDraft("a")).toEqual(["Hello"]);
@@ -125,7 +129,8 @@ describe("a draft on the page", () => {
     drafts.storeDraft("a", []);
     drafts.storeDraft("a", ["more"]);
     expect(inTab("a")).toContain('"key":"first"');
-    expect(lasting.get("unsent/draft/a")).not.toContain('"pending"');
+    expect(onDevice("a")).toEqual([expect.stringContaining("more")]);
+    expect(onDevice("a")[0]).not.toContain('"pending"');
     const taken: Array<unknown> = [];
     const stop = drafts.takeReturned("a", (message) => taken.push(message));
     settle();
@@ -271,7 +276,8 @@ describe("a draft on the page", () => {
   it("is taken off the device where an earlier release left it", () => {
     lasting.set("draft/b", JSON.stringify(["kept for good"]));
     drafts.adoptOldDrafts();
-    expect([...lasting.keys()]).toEqual(["unsent/draft/b"]);
+    expect([...lasting.values()]).toEqual([inTab("b")]);
+    expect(onDevice("b")).toEqual([inTab("b")]);
     expect(inTab("b")).toContain('"message":["kept for good"]');
     expect(inTab("b")).toContain('"isSaved":false');
   });
