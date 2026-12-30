@@ -9,27 +9,37 @@ export type JsonValue =
   | ReadonlyArray<JsonValue>
   | { readonly [key: string]: JsonValue };
 
+// https://sqlite.org/json1.html#compatibility
+const SQLITE_JSON_DEPTH = 1000;
+
 export function isJsonValue(value: unknown): value is JsonValue {
-  if (value === null) {
-    return true;
+  const pending: Array<{ items: ReadonlyArray<unknown>; depth: number }> = [
+    { items: [value], depth: 0 },
+  ];
+  for (let part = pending.pop(); part !== undefined; part = pending.pop()) {
+    for (const item of part.items) {
+      if (
+        item === null ||
+        typeof item === "string" ||
+        typeof item === "boolean" ||
+        Number.isFinite(item)
+      ) {
+        continue;
+      }
+      if (typeof item !== "object" || part.depth >= SQLITE_JSON_DEPTH) {
+        return false;
+      }
+      pending.push({
+        items: Array.isArray(item) ? item : Object.values(item),
+        depth: part.depth + 1,
+      });
+    }
   }
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.every(isJsonValue);
-  }
-  if (typeof value === "object") {
-    return Object.values(value).every(isJsonValue);
-  }
-  return false;
+  return true;
 }
 
 export function isJsonObject(value: unknown): value is JsonObject {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.values(value).every(isJsonValue);
+  return typeof value === "object" && value !== null && !Array.isArray(value) && isJsonValue(value);
 }
 
 export function parseJsonObject(raw: string): JsonObject {
