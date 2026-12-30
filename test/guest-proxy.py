@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run with python3 test/guest-proxy.py; requires curl, Git and OpenSSL."""
+"""Run with python3 test/guest-proxy.py; requires curl, Git and OpenSSL. Pass the unpacked browser directory to exercise the launchers too."""
 import concurrent.futures
 import json
 import os
@@ -12,10 +12,13 @@ import socket
 from urllib.parse import urlsplit
 
 
-source = (Path(__file__).parents[1] / 'src/guest-proxy.py').read_text()
-with socket.socket() as sock:
+repo = Path(__file__).resolve().parents[1]
+source = (repo / 'src/guest-proxy.py').read_text()
+with socket.socket() as sock, socket.socket() as browser_sock:
     sock.bind(('127.0.0.1', 0))
     port = sock.getsockname()[1]
+    browser_sock.bind(('127.0.0.1', 0))
+    browser_port = browser_sock.getsockname()[1]
 proxy = f'http://127.0.0.1:{port}'
 
 
@@ -47,13 +50,19 @@ def worker():
             assert len(payload) <= 256 * 1024
             pending[number][1].extend(payload)
         elif kind == b'X':
-            del pending[number]
+            pending.pop(number, None)
         else:
             assert kind == b'E'
             request, body = pending.pop(number)
             target = urlsplit(request['url'])
             headers = [['Set-Cookie', 'x=1'], ['Set-Cookie', 'y=2']]
-            if target.path.startswith('/repo.git/'):
+            if running_browser:
+                assert any(k.lower() == 'sec-fetch-site' for k, _ in request['headers'])
+                headers = [['Content-Type', 'text/html']]
+                body = f'<title>{target.hostname}</title>'.encode()
+            elif target.path == '/browser':
+                body = json.dumps([v for k, v in request['headers'] if k.lower() == 'sec-fetch-site']).encode()
+            elif target.path.startswith('/repo.git/'):
                 env = dict(client, GIT_PROJECT_ROOT=root, GIT_HTTP_EXPORT_ALL='1',
                            PATH_INFO=target.path, REQUEST_METHOD=request['method'],
                            CONTENT_TYPE=dict(request['headers']).get('Content-Type', ''),
@@ -80,10 +89,46 @@ def worker():
     assert not pending
 
 
+def browser_smoke(runtime):
+    local = Path(root)
+    for name in ['google-chrome', 'agent-browser']:
+        launcher = (repo / 'scripts/guest-browser' / name).read_text()
+        for old, new in [('/usr/local/libexec/ensure-guest-browser', 'true'),
+                         ('/opt/remote-browser', str(runtime)), ('/usr/bin/google-chrome', str(local / 'google-chrome')),
+                         ('/etc/cloudflare/certs/cloudflare-containers-ca.crt', str(ca)), ('18444', str(browser_port))]:
+            launcher = launcher.replace(old, new)
+        (local / name).write_text(launcher)
+        (local / name).chmod(0o755)
+    client.update(CHROME_PATH=str(local / 'google-chrome'), HTTP_PROXY=proxy, HTTPS_PROXY=proxy,
+                  NO_PROXY='localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY='1', NODE_EXTRA_CA_CERTS=str(ca))
+    run('node', '--input-type=module', '-e', f"""
+        import {{ createServer }} from 'node:http';
+        import {{ openInChrome, closeChrome }} from '{repo.as_uri()}/test/chrome.ts';
+        const server = createServer((_, res) => res.end('<title>loopback</title>'));
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        try {{
+            const page = await openInChrome(`http://keys.localhost:${{server.address().port}}`, {{width: 400, height: 600}});
+            const title = await page.run(`new Promise(resolve => document.readyState === 'complete' ?
+                resolve(document.title) : addEventListener('load', () => resolve(document.title)))`);
+            if (title.value !== 'loopback') throw new Error(`Expected local page, got ${{title.value}}`);
+        }} finally {{ await closeChrome(); server.close(); }}
+    """)
+    cli = local / 'agent-browser'
+    try:
+        run(cli, 'open', 'https://two.test/')
+        assert run(cli, 'get', 'title').strip() == b'two.test'
+        run(cli, 'screenshot', 'page.png')
+        assert (local / 'page.png').read_bytes().startswith(b'\x89PNG')
+    finally:
+        run(cli, 'close')
+
+
+running_browser = False
 with tempfile.TemporaryDirectory() as root:
     ca = Path(root) / 'certs/ca.crt'
     for old, new in [('/etc/cloudflare/certs/cloudflare-containers-ca.crt', str(ca)),
-                     ('/var/lib/guest-proxy', root + '/private'), ('18443', str(port))]:
+                     ('/var/lib/guest-proxy', root + '/private'), ('18443', str(port)),
+                     ('18444', str(browser_port))]:
         assert source.count(old) == 1
         source = source.replace(old, new)
     client = dict(PATH=os.environ['PATH'], HOME=root, CURL_CA_BUNDLE=str(ca), GIT_SSL_CAINFO=str(ca),
@@ -96,6 +141,11 @@ with tempfile.TemporaryDirectory() as root:
     with concurrent.futures.ThreadPoolExecutor() as pool:
         tunnel = pool.submit(worker)
         try:
+            browser = ['curl', '-fsS', '--proxy', f'http://127.0.0.1:{browser_port}']
+            for site in ['http://one.test/browser', 'https://two.test/browser']:
+                assert json.loads(run('curl', '-fsS', site)) == []
+                assert json.loads(run(*browser, site)) == ['none']
+                assert json.loads(run(*browser, '-H', 'sec-fetch-site: cross-site', site)) == ['cross-site']
             urls = ['http://one.test/a', 'https://two.test:8443/b?foo=bar', 'https://127.0.0.2/c']
             calls = [pool.submit(run, 'curl', '-fsS', url) for url in urls]
             for url, call in zip(urls, calls):
@@ -118,6 +168,9 @@ with tempfile.TemporaryDirectory() as root:
                 'https://git.test/repo.git', 'HEAD:refs/heads/test')
             run('git', 'clone', '-qb', 'test', 'https://git.test/repo.git', 'copy')
             assert (Path(root) / 'copy/file').read_bytes() == data
+            if len(sys.argv) > 1:
+                running_browser = True
+                browser_smoke(Path(sys.argv[1]).resolve())
         finally:
             process.stdin.close()
             assert process.wait(timeout=5) == 0

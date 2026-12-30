@@ -141,7 +141,7 @@ class Response:
             self.writer.write(b'HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
 
 
-async def proxy(reader, writer):
+async def proxy(reader, writer, *, browser=False):
     number = next(ids)
     try:
         method, url, headers = await read_request(reader)
@@ -163,6 +163,9 @@ async def proxy(reader, writer):
         if headers.get('Expect', '').lower() == '100-continue':
             writer.write(b'HTTP/1.1 100 Continue\r\n\r\n')
         requests[number] = Response(writer, method)
+        # Chrome's background services can omit both Sec-Fetch-Site and Origin.
+        if browser and 'Sec-Fetch-Site' not in headers:
+            headers['Sec-Fetch-Site'] = 'none'
         request = dict(url=url, method=method, headers=headers.items(), body=bool(length or encoding))
         await send(number, b'Q', json.dumps(request).encode())
         await upload(reader, number, length, bool(encoding))
@@ -205,7 +208,9 @@ async def main():
     output = asyncio.StreamWriter(transport, protocol, None, loop)
     with take_over():
         ensure_ca()
-        async with await asyncio.start_server(proxy, '127.0.0.1', 18443):
+        # agent-default (not a user rule): 2026-12-30 — adjacent loopback port for browser traffic.
+        async with (await asyncio.start_server(proxy, '127.0.0.1', 18443),
+                    await asyncio.start_server(functools.partial(proxy, browser=True), '127.0.0.1', 18444)):
             await send(0, b'Y')
             await replies(reader)
 
