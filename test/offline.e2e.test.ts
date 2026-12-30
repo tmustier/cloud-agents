@@ -9052,14 +9052,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(`document.querySelector(".chat .said") !== null`);
         await page.run("history.back()");
         await until(`location.pathname === "/" && document.querySelector(".chat") === null`);
-        const row = `document.querySelector('a[data-agent="${id}"]${LIVE}')`;
-        await until(withDoneOpen(`${row} !== null`));
-        const slide = await page.run(`(async () => {
+        const observe = withDoneOpen(`(async () => {
+          const row = document.querySelector('a[data-agent="${id}"]${LIVE}');
+          if (row === null) return false;
           const style = document.createElement("style");
           style.textContent = "html[data-nav] main > :is(.agent, .list) { " +
             "animation-duration: 10s !important; animation-timing-function: linear !important; }";
           document.head.append(style);
-          ${row}.click();
+          row.click();
           await new Promise(requestAnimationFrame);
           const chat = document.querySelector("main > .agent");
           const opening = chat.getAnimations().find(a => a.animationName === "enter-front");
@@ -9075,7 +9075,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
           }
           return state;
         })()`);
-        expect(slide.value).toEqual([true, "running", "forward"]);
+        const slide = await vi.waitUntil(async () => (await page.run(observe)).value, WAIT);
+        expect(slide).toEqual([true, "running", "forward"]);
         if (end === "caught") {
           const began = Date.now();
           await page.touch("touchStart", 240, 400, began);
