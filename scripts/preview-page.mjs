@@ -7,6 +7,7 @@
 // PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 // PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
+// PREVIEW_HEAD=file.html puts that file at the start of the page's head, to try the page with a script or a style of one's own.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -64,6 +65,15 @@ if (process.env.PREVIEW_IPHONE !== undefined) {
   writeFileSync(
     index,
     readFileSync(index, "utf8").replace("<head>", () => `<head><script>${phone}</script>`),
+  );
+}
+
+if (process.env.PREVIEW_HEAD !== undefined) {
+  const index = join(folder, "index.html");
+  const added = readFileSync(process.env.PREVIEW_HEAD, "utf8");
+  writeFileSync(
+    index,
+    readFileSync(index, "utf8").replace("<head>", () => `<head>${added}`),
   );
 }
 

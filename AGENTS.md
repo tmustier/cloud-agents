@@ -42,7 +42,7 @@ npm run test:properties # what must hold for any input or order of events, with 
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
 npm run test:ui     # explores the page like a finger for two minutes and says which rules of test/ui broke
 npm run test:loads  # opens every screen while answers come late, and says what moved or loaded twice; no sign-in
-npm run page:cost   # what each screen costs while nobody touches it: how often it wakes, why, and what it asks for
+npm run page:cost   # what each screen costs while nobody touches it: how often it wakes and draws, why, and what it asks for
 npm run speed:page  # how long the page keeps a slowed-down phone busy, with 900 agents and a long chat
 npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
 npm run phone       # an iPhone simulator to try the page on: tap, drag, type, record
