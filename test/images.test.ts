@@ -34,6 +34,7 @@ import {
   storedBlock,
   expandBody,
   fitImages,
+  KEPT_IMAGES,
   imageBytes,
   imagesExtension,
   providerWithImages,
@@ -155,6 +156,13 @@ describe("fitImages", () => {
     expect(fitImages([small], LIMITS).leftOut).toBe(51);
   });
 
+  it("keeps as many for GPT as for Claude, as each time images go its prompt cache is lost", () => {
+    const gpt = requestLimits({ provider: "openai-codex", contextWindow: 272_000 });
+    expect(gpt).toEqual(KEPT_IMAGES);
+    expect(fitImages([images(90), []], gpt).leftOut).toBe(0);
+    expect(fitImages([images(91), []], gpt).leftOut).toBe(46);
+  });
+
   it("leaves out the same images while more arrive, until the limit is passed again", () => {
     const steps = Array.from({ length: 60 }, () => images(1));
     const counts = steps.map((_, index) => fitImages(steps.slice(0, index + 1), LIMITS).leftOut);
@@ -248,7 +256,7 @@ describe("providerWithImages", () => {
     const store = new MapStore();
     const carried = vi.spyOn(store, "carried");
     const provider = providerWithImages({ ...codex, streamSimple: vi.fn() }, store);
-    const results = Array.from({ length: 120 }, (_, n) => ({
+    const results = Array.from({ length: 620 }, (_, n) => ({
       role: "toolResult" as const,
       timestamp: n,
       toolCallId: String(n),
@@ -264,7 +272,7 @@ describe("providerWithImages", () => {
     };
     provider.streamSimple(model, normalizeContext({ messages: [tools, ...results] }), {});
     const sent = carried.mock.calls[0]?.[0];
-    expect(sent).toEqual(Array.from({ length: 69 }, (_, n) => idOf(n + 51)));
+    expect(sent).toEqual(Array.from({ length: 319 }, (_, n) => idOf(n + 301)));
     expect(carriedBy(model, results)).toEqual(sent);
 
     const summary = {
