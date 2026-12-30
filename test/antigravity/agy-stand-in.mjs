@@ -251,7 +251,9 @@ function prompt(id, params) {
     send({ id, error: { code: -32_000, message: "Authentication required" } });
     return;
   }
-  const steps = stepsOf(params.prompt);
+  const steps = existsSync(join(DIR, "location-blocked"))
+    ? [{ text: "\n⚠ This feature is not available in your location.\n" }]
+    : stepsOf(params.prompt);
   const texts = params.prompt.map((block) => block.text ?? block.type).join(" ");
   memoryOf(params.sessionId).prepare("INSERT INTO heard VALUES (?)").run(texts);
   if (turn === null) {

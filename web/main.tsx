@@ -362,8 +362,9 @@ function Page() {
         sections,
         approvals.waiting.filter((approval) => !presses.has(callOf(approval))),
         now,
+        focusAt,
       ).filter(({ key }) => !dismissed.has(key)),
-    [sections, approvals.waiting, presses, now, dismissed],
+    [sections, approvals.waiting, presses, now, focusAt, dismissed],
   );
 
   const counts = useMemo(

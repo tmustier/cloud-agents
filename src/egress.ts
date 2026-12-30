@@ -46,7 +46,7 @@ import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox";
-import { relayTunnel } from "./worker-tunnel";
+import { webSocketTunnel } from "./worker-tunnel";
 import {
   memoryKey,
   MEMORY_PATH,
@@ -74,6 +74,7 @@ export type EgressProps = {
   readonly agentId?: string;
   readonly sailboxInput?: { id: string; exec: string };
   readonly routingOff?: boolean;
+  readonly tunnelViaAgent?: boolean;
   readonly target?: string;
   readonly allowedDomains?: ReadonlyArray<string>;
 };
@@ -235,28 +236,32 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       exports.Runner.getByName(runnerDoName(owner, id)),
     );
     if (runner === "direct" && leavesUntouched(host, port)) {
-      const { 0: client, 1: server } = new WebSocketPair();
-      server.accept();
-      server.binaryType = "arraybuffer";
-      const { promise: closed, resolve } = Promise.withResolvers<void>();
-      const tunnel = relayTunnel(
-        {
-          send: (data) => server.send(data),
-          close: () => server.close(1000),
-        },
+      // Container outbound Egress runs in the container's colo, which can spill outside the Agent DO's region (e.g. FRA).
+      if (this.ctx.props.tunnelViaAgent === true) {
+        try {
+          const response = await exports.Agent.getByName(agentId).fetch(
+            "https://agent.internal/antigravity-tunnel",
+            {
+              headers: {
+                upgrade: "websocket",
+                "x-owner": owner,
+                "x-agent-id": agentId,
+                "x-host": host,
+                "x-port": String(port),
+              },
+            },
+          );
+          return response.webSocket ? response : answer(503);
+        } catch {
+          return answer(503);
+        }
+      }
+      return webSocketTunnel(
         connect({ hostname: host, port }),
-        (status, bytes) => {
-          this.#logEgress(connectEntry(owner, agentId, host, port, ts, status, bytes));
-          resolve();
-        },
+        (status, bytes) =>
+          this.#logEgress(connectEntry(owner, agentId, host, port, ts, status, bytes)),
+        (closed) => this.ctx.waitUntil(closed),
       );
-      server.addEventListener("message", ({ data }: { data: string | ArrayBuffer }) =>
-        tunnel.received(data),
-      );
-      server.addEventListener("close", () => tunnel.stop());
-      server.addEventListener("error", () => tunnel.stop());
-      this.ctx.waitUntil(closed);
-      return new Response(null, { status: 101, webSocket: client });
     }
     if (runner === "direct" || typeof runner === "number") {
       return answer(runner);

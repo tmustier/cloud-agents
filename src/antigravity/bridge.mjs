@@ -645,11 +645,28 @@ function remainderUsage(total, emitted) {
   return Object.keys(extra).length > 0 ? extra : null;
 }
 
+const LOCATION_UNAVAILABLE = "⚠ This feature is not available in your location.";
+const LOCATION_UNAVAILABLE_BARE = LOCATION_UNAVAILABLE.slice(0, -1);
+
+function couldBeLocationBanner(start) {
+  return (
+    LOCATION_UNAVAILABLE.startsWith(start) ||
+    start.trimEnd() === LOCATION_UNAVAILABLE ||
+    start.trimEnd() === LOCATION_UNAVAILABLE_BARE
+  );
+}
+
+function isLocationBanner(text) {
+  const trimmed = text.trim();
+  return trimmed === LOCATION_UNAVAILABLE || trimmed === LOCATION_UNAVAILABLE_BARE;
+}
+
 function startTurn(turn, request) {
   const run = {
     turn,
     open: 0,
     sent: 0,
+    hasActivity: false,
     possibleSilence: "",
     rebuildSession: false,
     cancelled: false,
@@ -706,17 +723,23 @@ function addPrompt(run, blocksFor) {
     });
 }
 
-// agy can keep generating its next user prompt as assistant text after NO_REPLY, even across ACP chunks.
+// agy can keep generating its next user prompt as assistant text after NO_REPLY, even across ACP chunks,
+// and reports regional eligibility blocks as a lone "⚠ This feature is not available in your location." text chunk.
 function say(run, chunk) {
   if (run.possibleSilence !== undefined) {
     run.possibleSilence += chunk;
     const start = run.possibleSilence.trimStart();
-    if ("NO_REPLY".startsWith(start) || start.startsWith("NO_REPLY")) {
+    if (
+      "NO_REPLY".startsWith(start) ||
+      start.startsWith("NO_REPLY") ||
+      (!run.hasActivity && couldBeLocationBanner(start))
+    ) {
       return;
     }
     chunk = run.possibleSilence;
     run.possibleSilence = undefined;
   }
+  run.hasActivity = true;
   emit(run.turn, "text", { text: chunk });
 }
 
@@ -726,6 +749,7 @@ function finishText(run) {
   if (!text) {
     return;
   }
+  run.hasActivity = true;
   if (/^\s*NO_REPLY\s+user\s+<USER_REQUEST>\s*\[source=/.test(text)) {
     appendFileSync(join(DIR, "quarantined.jsonl"), `${JSON.stringify({ turn: run.turn, text })}\n`);
     run.rebuildSession = true;
@@ -736,6 +760,23 @@ function finishText(run) {
 }
 
 function finish(run) {
+  const outputTokens = run.promptUsage?.outputTokens ?? run.emitted?.outputTokens ?? 0;
+  if (
+    !run.cancelled &&
+    run.last.stop === "end" &&
+    !run.hasActivity &&
+    outputTokens === 0 &&
+    run.possibleSilence !== undefined &&
+    isLocationBanner(run.possibleSilence)
+  ) {
+    run.possibleSilence = "";
+    run.rebuildSession = true;
+    run.last = {
+      stop: "error",
+      error: "This feature is not available in your location.",
+      unheard: true,
+    };
+  }
   finishText(run);
   if (run.rebuildSession) {
     liveSession = null;
@@ -750,7 +791,7 @@ function finish(run) {
   for (const answer of run.calls.values()) {
     answer({ text: "The turn ended before this was answered.", isError: true });
   }
-  const { stop, error, code } = run.last;
+  const { stop, error, code, unheard } = run.last;
   const size = run.size ?? lastSize ?? undefined;
   const total = run.promptUsage ?? run.emitted;
   const extra = remainderUsage(run.promptUsage, run.emitted);
@@ -765,7 +806,7 @@ function finish(run) {
     stop: run.cancelled ? "cancelled" : stop,
     ...(error !== undefined && { error }),
     ...(code !== undefined && { code }),
-    ...(stop === "error" && run.sent === 0 && { unheard: true }),
+    ...(stop === "error" && (run.sent === 0 || unheard === true) && { unheard: true }),
     ...(total && { usage: total }),
     ...(run.used !== undefined && { used: run.used }),
     ...(size !== undefined && { size }),
@@ -988,6 +1029,7 @@ function onToolUpdate(run, update) {
     return;
   }
   run.tools.set(id, tool);
+  run.hasActivity = true;
   emit(run.turn, "tool", tool);
 }
 
@@ -1061,6 +1103,7 @@ function onUpdate(params) {
       if (kind === "agent_message_chunk") {
         say(run, chunk);
       } else {
+        run.hasActivity = true;
         emit(run.turn, "thought", { text: chunk });
       }
     }
@@ -1099,6 +1142,7 @@ function callTool(params) {
       run.calls.delete(id);
       resolve(result);
     });
+    run.hasActivity = true;
     emit(run.turn, "call", { id, name: String(params.name), arguments: args });
   });
 }

@@ -867,4 +867,22 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect(prompts().at(-1)).toEqual(["Hello"]);
     expect((await seen()).at(-1)).toBe("You said: Hello");
   });
+
+  it("fails the run on a location refusal banner instead of marking it done, and resends on retry", async () => {
+    const dir = folder();
+    const { say, seen, prompts, tryAgain } = await agent(dir);
+    writeFileSync(join(dir, "location-blocked"), "");
+    expect((await say("Check our security scans")).status).toBe("unanswered");
+    expect(await seen()).toEqual([
+      "error: The Antigravity CLI ended its turn: This feature is not available in your location.",
+    ]);
+    rmSync(join(dir, "location-blocked"));
+    expect((await tryAgain()).status).toBe("done");
+    expect(prompts().map((prompt) => prompt.at(-1))).toEqual([
+      "Check our security scans",
+      "Check our security scans",
+    ]);
+    expect(received(dir, "session/new")).toHaveLength(2);
+    expect((await seen()).at(-1)).toBe("You said: Check our security scans");
+  });
 });

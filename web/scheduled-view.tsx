@@ -5,7 +5,7 @@ import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { Button } from "@earendil-works/elanor-react";
 import { use, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, ReactNode, RefObject } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { useBringBack } from "./away.ts";
@@ -47,7 +47,6 @@ function ScheduledViewScreen({
 }) {
   const now = useMinute();
   const parts = useMemo(() => timelineOf(agents ?? [], now), [agents, now]);
-  const cloud = useRef<HTMLSpanElement>(null);
   const slots = parts.find(({ name }) => name === "today")?.slots ?? [];
   return (
     <section className="chat" aria-label="Scheduled">
@@ -65,7 +64,7 @@ function ScheduledViewScreen({
           </div>
         ) : parts.length === 0 ? (
           <div className="nothing-scheduled">
-            <DayCloud ref={cloud} isShown={isShown} />
+            <DayCloud isShown={isShown} />
             <h2>Nothing scheduled</h2>
             <p className="quiet">Ask an agent to do something every day, or at a time.</p>
           </div>
@@ -76,7 +75,7 @@ function ScheduledViewScreen({
                 Today <span>{today.format(now)}</span>
               </h2>
               <Day slots={slots} agents={agents} now={now}>
-                <DayCloud ref={cloud} isShown={isShown} />
+                <DayCloud isShown={isShown} />
               </Day>
             </section>
             {parts
@@ -98,8 +97,15 @@ export const ScheduledView = deferCovered(
 );
 
 /** The app's one cloud, which flies here from where it was on the screen before. */
-function DayCloud({ ref, isShown }: { ref: RefObject<HTMLSpanElement | null>; isShown: boolean }) {
+function DayCloud({ isShown }: { isShown: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
   const mood = use(MenuMoodContext);
+  useLayoutEffect(() => {
+    const line = ref.current?.closest("li");
+    if (line) {
+      bringUp(line);
+    }
+  }, []);
   useFlight(ref, isShown);
   return (
     <span ref={ref} className="day-cloud" data-cloud-home="" aria-hidden="true">
@@ -149,12 +155,6 @@ function Day({
   now: number;
   children: ReactNode;
 }) {
-  const line = useRef<HTMLLIElement>(null);
-  useLayoutEffect(() => {
-    if (line.current !== null) {
-      bringUp(line.current);
-    }
-  }, []);
   const over = slots.filter(({ at = now }) => at <= now);
   const toCome = slots.slice(over.length);
   const next = toCome[0]?.at;
@@ -171,7 +171,7 @@ function Day({
   return (
     <ul className="day">
       {over.map(rowOf)}
-      <li ref={line} className="now" style={skyOf(over.length)}>
+      <li className="now" style={skyOf(over.length)}>
         <time>{clock.format(now)}</time>
         {children}
         <span>{next === undefined ? "Nothing more today" : `Next in ${countdown(next, now)}`}</span>

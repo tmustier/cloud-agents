@@ -20,7 +20,10 @@ pass `--agent`, never strip its default components. We add to it only by MCP ser
 
 1. **Tunnel** (done, `src/worker-tunnel.ts`, `leavesUntouched` in `src/egress-policy.ts`). A program in the sandbox
    that uses the proxy at `127.0.0.1:7421` (`container/desktop/browser-proxy.ts`, `HTTPS_PROXY`) has its connections
-   to Antigravity's hosts carried as bytes, so Google sees the CLI's own TLS and no `CF-Worker` header.
+   to Antigravity's hosts carried as bytes, so Google sees the CLI's own TLS and no `CF-Worker` header. Because
+   container outbound `Egress` runs in the container's own colo (which can spill to Frankfurt where Google rejects
+   Cloudflare's egress IP), `Egress` forwards those tunnels to the agent's `Agent` Durable Object (`/antigravity-tunnel`),
+   so TCP connections exit from the Durable Object's region.
 2. **Bridge** (`src/antigravity/bridge.mjs`). One Node file without dependencies, written into the sandbox and run
    there. It starts `agy acp`, speaks ACP to it, serves our tools to it as an MCP server, and gives the agent's
    Durable Object a small HTTP interface. Contract below.
@@ -96,6 +99,10 @@ has it. When `agy` itself dies in a turn, the turn ends with `stop: "error"` and
 If `agy` continues a `NO_REPLY` with a generated `user` turn (`<USER_REQUEST>` and a sender header),
 the bridge saves that output in `quarantined.jsonl` beside the logs, emits just `NO_REPLY` and starts a new
 ACP session from Pi's history next time. The extra text is not a message from that sender.
+
+If `agy` ends a zero-output turn whose only text is `⚠ This feature is not available in your location.`,
+the bridge suppresses the banner text, resets the ACP session, and ends the turn as an `unheard` error so
+the run fails instead of looking Done and a retry sends the original prompt anew.
 
 Toward `agy`: `agy acp --dangerously-skip-permissions --log-file …` (the documented flag for a sandbox) and nothing
 else. ACP version 1 over stdio, no client file system or terminal (it uses its own tools), permission requests

@@ -16,7 +16,11 @@ import { sleepText, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
 import { profileName } from "./chrome-profile";
 import type { ChromeProfile } from "./chrome-profile";
+import { connect } from "cloudflare:sockets";
 import { DurableObject, exports } from "cloudflare:workers";
+import { logEgress } from "./egress-log";
+import { connectEntry, leavesUntouched } from "./egress-policy";
+import { webSocketTunnel } from "./worker-tunnel";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { registerLazyBedrockProvider } from "@earendil-works/pi-ai/lazy-bedrock-provider";
@@ -5624,9 +5628,40 @@ export class Agent extends DurableObject<Env> {
         return this.#openDesktop("stream", searchParams.get("resume") === "1");
       case "/desktop/control":
         return this.#openDesktop("control", searchParams.get("resume") === "1");
+      case "/antigravity-tunnel":
+        return this.#openAntigravityTunnel(request);
       default:
         return this.#openTerminal(searchParams);
     }
+  }
+
+  #openAntigravityTunnel(request: Request): Response {
+    if (
+      new URL(request.url).hostname !== "agent.internal" ||
+      request.headers.get("upgrade")?.toLowerCase() !== "websocket"
+    ) {
+      return new Response(null, { status: 400 });
+    }
+    const host = request.headers.get("x-host") ?? "";
+    const port = Number(request.headers.get("x-port"));
+    const owner = request.headers.get("x-owner") ?? "";
+    const agentId = request.headers.get("x-agent-id") ?? "";
+    if (!owner || !agentId || agentId !== this.#selfId() || !leavesUntouched(host, port)) {
+      return new Response(null, { status: 403 });
+    }
+    const ts = Date.now();
+    return webSocketTunnel(
+      connect({ hostname: host, port }),
+      (status, bytes) => {
+        this.ctx.waitUntil(
+          logEgress(
+            this.#controlFor(owner),
+            connectEntry(owner, agentId, host, port, ts, status, bytes),
+          ),
+        );
+      },
+      (closed) => this.ctx.waitUntil(closed),
+    );
   }
 
   /**

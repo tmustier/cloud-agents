@@ -20,6 +20,9 @@ const secrets = [
 ];
 
 const loadKb = vi.hoisted(() => vi.fn(async (_id: string) => true));
+const agentFetch = vi.hoisted(() =>
+  vi.fn<(id: string, input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(),
+);
 const control = vi.hoisted(() => ({
   forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
   recordPushes: vi.fn<(agentId: string, pushes: Array<object>) => Promise<void>>(async () => {}),
@@ -52,7 +55,12 @@ vi.mock("cloudflare:workers", () => ({
   DurableObject: class {},
   exports: {
     Control: { getByName: () => control },
-    Agent: { getByName: (id: string) => ({ loadKnowledgeBase: () => loadKb(id) }) },
+    Agent: {
+      getByName: (id: string) => ({
+        loadKnowledgeBase: () => loadKb(id),
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => agentFetch(id, input, init),
+      }),
+    },
   },
 }));
 
@@ -220,6 +228,56 @@ describe("a sandbox's requests", () => {
     }
     expect(reply).toHaveBeenCalledTimes(hosts.length);
     expect(control.forwarding).not.toHaveBeenCalled();
+  });
+
+  it("relays Antigravity tunnels through the Agent Durable Object when enabled", async () => {
+    agentFetch.mockReset();
+    const reply = vi.fn();
+    vi.stubGlobal(
+      "WebSocketPair",
+      class {
+        0 = {};
+        1 = { accept: vi.fn(), send: reply, close: vi.fn() };
+      },
+    );
+    vi.stubGlobal("Response", class {});
+    const upgraded = { status: 101, webSocket: { accept: vi.fn() } };
+    agentFetch.mockResolvedValueOnce(fake<Response>(upgraded));
+    const { response } = await send(
+      "http://192.0.2.1/browser-connect",
+      { upgrade: "websocket", "x-browser-connect": "daily-cloudcode-pa.googleapis.com:443" },
+      { agentId: "agy-agent", tunnelViaAgent: true },
+    );
+    expect(response).toBe(upgraded);
+    expect(agentFetch).toHaveBeenCalledWith(
+      "agy-agent",
+      "https://agent.internal/antigravity-tunnel",
+      {
+        headers: {
+          upgrade: "websocket",
+          "x-owner": "ada",
+          "x-agent-id": "agy-agent",
+          "x-host": "daily-cloudcode-pa.googleapis.com",
+          "x-port": "443",
+        },
+      },
+    );
+
+    agentFetch.mockRejectedValueOnce(new Error("reset"));
+    await send(
+      "http://192.0.2.1/browser-connect",
+      { upgrade: "websocket", "x-browser-connect": "aicode.googleapis.com:443" },
+      { agentId: "agy-agent", tunnelViaAgent: true },
+    );
+    expect(reply).toHaveBeenLastCalledWith(JSON.stringify({ status: 503 }));
+
+    await send(
+      "http://192.0.2.1/browser-connect",
+      { upgrade: "websocket", "x-browser-connect": "example.com:443" },
+      { agentId: "agy-agent", tunnelViaAgent: true },
+    );
+    expect(reply).toHaveBeenLastCalledWith("direct");
+    expect(agentFetch).toHaveBeenCalledTimes(2);
   });
 
   it("get a proxy secret in place of what the tool sent, and the log names it", async () => {
