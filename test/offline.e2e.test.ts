@@ -11014,6 +11014,52 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("sends a large file from the page in parts, and one of them again when its connection goes", async () => {
+    const id = await start("Wait for a film");
+    await says(id, "assistant", "You said: Wait for a film");
+    const { page, until, press, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await until(`${BOX} !== null`);
+      await page.run(`(() => {
+        const open = XMLHttpRequest.prototype.open;
+        const send = XMLHttpRequest.prototype.send;
+        window.parts = [];
+        XMLHttpRequest.prototype.open = function (method, url) {
+          this.part = /\\/parts\\/(\\d+)/.exec(url)?.[1];
+          return open.call(this, method, url);
+        };
+        XMLHttpRequest.prototype.send = function (body) {
+          window.parts.push(this.part);
+          if (this.part === "2" && window.parts.filter((part) => part === "2").length === 1) {
+            queueMicrotask(() => this.dispatchEvent(new Event("error")));
+          } else {
+            send.call(this, body);
+          }
+        };
+        const bytes = new Uint8Array(40000001).map((_, at) => at % 251);
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([bytes], "film.bin", { type: "application/x-film" }));
+        document.querySelector(".rows").dispatchEvent(
+          new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }),
+        );
+      })()`);
+      await until(
+        `document.querySelector(".field .file-chip") !== null && document.querySelector(".field .file-chip [role=progressbar]") === null`,
+      );
+      expect(await page.run("window.parts.toSorted()")).toEqual({ value: ["1", "2", "2", "3"] });
+      await press(".send");
+      await until(`document.querySelector(".said a[href*='/file/']") !== null`);
+      const { value: href } = await page.run(
+        `document.querySelector(".said a[href*='/file/']").getAttribute("href")`,
+      );
+      const file = await fetch(`${worker.url}/files/${String(href).split("/").at(-1)}`, {
+        headers: { authorization: `Bearer ${worker.token}` },
+      });
+      const sent = Buffer.from(await file.arrayBuffer());
+      expect(sent.equals(new Uint8Array(40_000_001).map((_, at) => at % 251))).toBe(true);
+    });
+  });
+
   const sendToFiles = async (method: string, path: string, body: BodyInit, type = "video/mp4") => {
     const answer = await fetch(`${worker.url}/files/${path}`, {
       method,
