@@ -28,6 +28,7 @@ import {
   validateKeyProvider,
   validateLoginProvider,
 } from "./onboard.ts";
+import { runPair, runSessions } from "./pair.ts";
 import { readCard, readSecretFromStdin, readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
@@ -78,6 +79,10 @@ const USAGE = `cloud-agents <command>
   models [--json]               List configured model providers and available models
   config <url> [--token-file <path> | --token-stdin | --token-cmd "<cmd>"]
                                 Save the Worker URL and API token (prompts hidden on a TTY; avoid passing raw tokens in argv)
+  pair [--open] [--qr] [--label N] [--revoke-all]
+                                Mint a 10-minute single-use browser/phone pairing link, 8-char code and QR
+  sessions [ls] | revoke <id|--all>
+                                List or revoke paired browser sessions
   whoami                        Show the authenticated owner, role, email and linked Slack ID
   users                         List users (admin only)
   users add <owner> [--name N] [--email E|""] [--slack U...|""] [--admin]
@@ -291,6 +296,14 @@ export async function main(argv: Array<string>): Promise<void> {
       });
       chmodSync(file, 0o600);
       console.log(`Saved ${file}`);
+      return;
+    }
+    case "pair": {
+      await runPair(rest, { apiObject });
+      return;
+    }
+    case "sessions": {
+      await runSessions(rest, { apiObject, apiArray });
       return;
     }
     case "whoami": {

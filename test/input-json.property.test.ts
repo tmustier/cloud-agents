@@ -9,7 +9,7 @@ const changed = vi.fn(() => ({ busy: [], archived: [] }));
 beforeEach(() => {
   changed.mockClear();
   objects.Directory.getByName.mockReturnValue(
-    fake({ recordsUse: () => true, createToken: changed }),
+    fake({ recordsUse: () => true, createToken: changed, createPairingCode: changed }),
   );
   objects.Control.getByName.mockReturnValue(
     fake({

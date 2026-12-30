@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { EDGE, fluffOf } from "./cloud-shape.ts";
 
 export type SignInEnd = {
@@ -196,3 +197,165 @@ export const overdueAnswer = (request: Request, settings: string | undefined): R
 
 export const settingsPage = (domain: string): string | undefined =>
   domain === "" ? undefined : `https://${domain}/settings`;
+
+const PAIR_STYLE = `
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#0d0f22, #fff4ec);
+  --quiet: light-dark(#545b76, #a9abb6);
+  --canvas: light-dark(#f8fafe, #171930);
+  --surface: light-dark(#ffffff, #20233d);
+  --line: light-dark(rgba(13, 15, 34, 0.12), rgba(255, 244, 236, 0.14));
+  --accent: light-dark(#2b2d58, #f6d9c8);
+  --on-accent: light-dark(#ffffff, #2b2d58);
+  --error: light-dark(#b9382c, #ff8f82);
+  --cloud: light-dark(#ffffff, #f6d9c9);
+  --cloud-edge: light-dark(#b3cbea, #f6d9c9);
+  --cloud-eyes: #2b2f55;
+}
+* { box-sizing: border-box; }
+html { background: var(--canvas); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100svh; padding: 24px;
+  display: grid; place-items: center;
+  color: var(--text); font: 16px/1.45 system-ui, -apple-system, sans-serif;
+}
+main {
+  width: 100%; max-width: 380px;
+  display: grid; justify-items: center; text-align: center; gap: 16px;
+}
+.fluff { fill: var(--cloud); stroke: var(--cloud-edge); paint-order: stroke; }
+.face { fill: none; stroke: var(--cloud-eyes); stroke-linecap: round; }
+.blink { stroke: none; }
+main > svg { width: 112px; overflow: visible; }
+h1 { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -0.01em; }
+p { margin: 0; color: var(--quiet); max-width: 34ch; text-wrap: pretty; }
+.card {
+  width: 100%; padding: 20px; border-radius: 18px;
+  background: var(--surface); border: 1px solid var(--line);
+  display: grid; gap: 14px; text-align: left;
+}
+label { display: grid; gap: 6px; font-size: 14px; font-weight: 500; }
+input {
+  width: 100%; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--canvas); color: var(--text);
+  font: 600 18px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.12em; text-align: center; text-transform: uppercase;
+}
+input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.primary {
+  width: 100%; padding: 12px 18px; border: 0; border-radius: 99px;
+  background: var(--accent); color: var(--on-accent);
+  font: 600 16px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer;
+}
+button.primary:disabled { opacity: 0.6; cursor: wait; }
+button.plain {
+  border: 0; background: none; color: var(--quiet); padding: 4px;
+  font: 14px/1.4 system-ui, -apple-system, sans-serif; text-decoration: underline; cursor: pointer;
+}
+.error { color: var(--error); font-size: 14px; margin: 0; text-align: center; }
+.error:empty { display: none; }
+.hint { font-size: 13px; color: var(--quiet); text-align: center; }
+code {
+  padding: 2px 6px; border-radius: 6px; background: var(--canvas);
+  border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+}
+[hidden] { display: none !important; }
+`;
+
+const PAIR_SCRIPT = `
+{
+  const tokenBox = document.getElementById("token-box");
+  const codeForm = document.getElementById("code-form");
+  const codeInput = document.getElementById("code-input");
+  const confirmBtn = document.getElementById("confirm-btn");
+  const switchBtn = document.getElementById("switch-code");
+  const err = document.getElementById("err");
+  const submitBtn = document.getElementById("submit-btn");
+  let pendingToken = "";
+  const rawHash = location.hash.startsWith("#") ? location.hash.slice(1).trim() : "";
+  if (/^[0-9a-f]{32,128}$/i.test(rawHash)) {
+    pendingToken = rawHash;
+    history.replaceState(null, "", location.pathname + location.search);
+    tokenBox.hidden = false;
+    codeForm.hidden = true;
+  }
+  const showError = (text) => { err.textContent = text; };
+  const redeem = async (payload, btn) => {
+    showError("");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/auth/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showError(typeof data.error === "string" ? data.error : "Sign-in failed.");
+        btn.disabled = false;
+        return;
+      }
+      location.replace("/");
+    } catch {
+      showError("Could not reach the server. Check your connection and try again.");
+      btn.disabled = false;
+    }
+  };
+  confirmBtn.addEventListener("click", () => redeem({ token: pendingToken }, confirmBtn));
+  switchBtn.addEventListener("click", () => {
+    pendingToken = "";
+    tokenBox.hidden = true;
+    codeForm.hidden = false;
+    codeInput.focus();
+  });
+  codeInput.addEventListener("input", () => {
+    const clean = codeInput.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 8);
+    codeInput.value = clean.length > 4 ? clean.slice(0, 4) + "-" + clean.slice(4) : clean;
+  });
+  codeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const value = codeInput.value.trim();
+    if (!value) {
+      showError("Enter your 8-character pairing code.");
+      return;
+    }
+    redeem({ backupCode: value }, submitBtn);
+  });
+}
+`;
+
+const PAIR_SCRIPT_HASH = `sha256-${createHash("sha256").update(PAIR_SCRIPT).digest("base64")}`;
+
+const PAIR_CSP = [
+  "default-src 'none'",
+  `script-src '${PAIR_SCRIPT_HASH}'`,
+  "style-src 'unsafe-inline'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const PAIR_CLOUD = `<svg viewBox="15 19 71 60" aria-hidden="true"><path class="fluff" d="${fluffOf(EDGE)}" stroke-width="${EDGE}"/><g class="face"><g class="blink" fill="var(--cloud-eyes)"><ellipse cx="37" cy="46" rx="5.6" ry="6.8"/><ellipse cx="57" cy="46" rx="5.6" ry="6.8"/><g fill="var(--cloud)"><circle cx="35.4" cy="43.2" r="2"/><circle cx="55.4" cy="43.2" r="2"/></g></g><path d="M43 57q4 4.5 8 0" stroke-width="2.8"/></g></svg>`;
+
+/** Self-contained sign-in & device-pairing page shown when Cloudflare Access is not configured. */
+export function pairingPage(mode: "pair" | "sign-in", status = 200, error?: string): Response {
+  const title = mode === "pair" ? "Pair this device" : "Sign in to cloud-agents";
+  const subtitle =
+    mode === "pair"
+      ? "Confirm once to sign this browser in for 30 days."
+      : "Enter a one-time pairing code to sign this browser in.";
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${PAIR_STYLE}</style></head><body><main>${PAIR_CLOUD}<h1>${escapeHtml(title)}</h1><p>${escapeHtml(subtitle)}</p><div class="card"><div id="token-box" hidden><button type="button" id="confirm-btn" class="primary">Sign in to cloud-agents</button><div style="text-align:center;margin-top:10px"><button type="button" id="switch-code" class="plain">Enter an 8-character code instead</button></div></div><form id="code-form" method="post" action="/auth/session"><label><span>Pairing code</span><input id="code-input" name="backupCode" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" maxlength="9" required></label><button type="submit" id="submit-btn" class="primary" style="margin-top:12px">Sign in</button></form><p id="err" class="error" role="alert">${error === undefined ? "" : escapeHtml(error)}</p><p class="hint">Run <code>node cli/cloud-agents.ts pair</code> on your computer to get a code.</p></div></main><script>${PAIR_SCRIPT}</script></body></html>`;
+  return new Response(html, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": PAIR_CSP,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}

@@ -202,6 +202,7 @@ import {
   customSignIn,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
+  defaultModelOf,
   modelOptions,
   modelProviders,
   signIns,
@@ -4282,13 +4283,14 @@ export class Control extends DurableObject<Env> {
   }> {
     const { agents, approvals, cursor } = await this.pageList(owner, true, undefined, compact);
     const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
+    const offered = modelOptions(
+      new Set(signedIn),
+      this.antigravityPlan(owner),
+      await withOwn(modelProviders(), this.ownProviders(owner)),
+    );
     const models = {
-      default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
-      models: modelOptions(
-        new Set(signedIn),
-        this.antigravityPlan(owner),
-        await withOwn(modelProviders(), this.ownProviders(owner)),
-      ),
+      default: defaultModelOf(offered) ?? { model: "", thinking: DEFAULT_THINKING },
+      models: offered,
     };
     return { agents, approvals, models, cursor };
   }

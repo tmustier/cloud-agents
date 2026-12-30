@@ -77,7 +77,7 @@ function microphoneProblem(error: unknown): Problem {
 type Going = {
   hearing: Hearing;
   person: AbortSignal;
-  choice: ReturnType<typeof lastChoice>;
+  choice: NonNullable<ReturnType<typeof lastChoice>>;
   row: Parameters<typeof beginStart>[0];
   shown: ReturnType<typeof beginStart>;
 };
@@ -308,6 +308,11 @@ export function usePullToTalk({
         return;
       }
       const choice = lastChoice(models);
+      if (choice === undefined) {
+        report({ text: "Connect a model provider under Models first.", signedOut: false });
+        drop();
+        return;
+      }
       const row = {
         task: heard === "" ? "…" : heard,
         model: choice.model,

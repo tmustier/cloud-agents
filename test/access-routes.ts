@@ -87,6 +87,7 @@ export const routes: ReadonlyArray<Route> = [
     "bytes",
   ),
   ...calls("page", "account", "POST", [
+    "/logout",
     "/connectors/gmail/accounts",
     "/files/parts?name=one&size=1",
   ]),
@@ -127,6 +128,7 @@ export const routes: ReadonlyArray<Route> = [
   ...calls("token", "account", "GET", [
     "/revision",
     "/tokens",
+    "/sessions",
     "/instructions",
     "/connectors/tools",
     "/setups",
@@ -140,7 +142,7 @@ export const routes: ReadonlyArray<Route> = [
     "/sessions/one/connect",
     "/sessions/one/machine",
   ]),
-  ...calls("token", "account", "POST", ["/tokens"], "optional"),
+  ...calls("token", "account", "POST", ["/tokens", "/pair"], "optional"),
   ...calls("token", "account", "POST", ["/jobs/one/run", "/jobs/one/stop"]),
   ...calls(
     "token",
@@ -159,6 +161,8 @@ export const routes: ReadonlyArray<Route> = [
   ...calls("token", "account", "PUT", ["/job-watches/one"]),
   ...calls("token", "account", "DELETE", [
     "/tokens/one",
+    "/sessions",
+    "/sessions/one",
     "/setups/team/app",
     "/files/one",
     "/job-watches/one",

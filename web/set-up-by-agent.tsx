@@ -38,6 +38,9 @@ export function SetUpByAgent({
   const [requestId] = useState(() => crypto.randomUUID());
   const start = async () => {
     const choice = lastChoice(await api.models());
+    if (choice === undefined) {
+      throw new Error("Connect a model provider under Models first.");
+    }
     const task = taskFor(id, purpose);
     const agent = await startAgent(
       beginStart({ task, model: choice.model }),
