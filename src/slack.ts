@@ -1,3 +1,4 @@
+import { head } from "./clip.ts";
 import type { AskingCall } from "./approvals";
 import { askLines } from "./ask-view.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
@@ -453,6 +454,19 @@ export function buildApprovalResolvedBlocks(
   ];
 }
 
+/** The beginning of escaped Slack text, keeping each escape and Unicode code point whole. */
+function slackHead(text: string, most: number): string {
+  const part = head(text, most);
+  const amp = part.lastIndexOf("&");
+  if (amp !== -1) {
+    const escape = /^&(?:amp|lt|gt);/.exec(text.slice(amp, amp + "&amp;".length));
+    if (escape && amp + escape[0].length > part.length) {
+      return part.slice(0, amp);
+    }
+  }
+  return part;
+}
+
 export function chunkSlackText(text: string, maxChars = SLACK_MAX_CHUNK_CHARS): Array<string> {
   const trimmed = text.trim();
   if (trimmed === "") {
@@ -461,12 +475,18 @@ export function chunkSlackText(text: string, maxChars = SLACK_MAX_CHUNK_CHARS): 
   const chunks: Array<string> = [];
   let remaining = trimmed;
   while (remaining.length > maxChars) {
-    let split = remaining.lastIndexOf("\n", maxChars);
-    if (split < Math.floor(maxChars * 0.5)) {
-      split = maxChars;
+    const line = remaining.lastIndexOf("\n", maxChars);
+    if (line > 0 && line >= Math.floor(maxChars * 0.5)) {
+      chunks.push(remaining.slice(0, line));
+      remaining = remaining.slice(line + 1);
+    } else {
+      const chunk = slackHead(remaining, maxChars);
+      if (chunk === "") {
+        throw new RangeError("A Slack character does not fit in the chunk");
+      }
+      chunks.push(chunk);
+      remaining = remaining.slice(chunk.length);
     }
-    chunks.push(remaining.slice(0, split));
-    remaining = remaining.slice(split).replace(/^\n+/, "");
   }
   if (remaining.length > 0) {
     chunks.push(remaining);
@@ -571,19 +591,18 @@ const MAX_SECTION = 3000;
 const MAX_NAME = 200;
 const CUT = "\n*Cut short here.* Read all of it on the page before you approve.";
 
-/** `text` escaped for Slack and at most `most` long, without half an escaped character at its end. */
-function escapedWithin(text: string, most: number): string {
-  const escaped = slackEscape(text.slice(0, most));
-  return escaped.length <= most ? escaped : escaped.slice(0, most).replace(/&[a-z]*$/, "");
+function cardName(text: string): string {
+  const escaped = slackEscape(text.replaceAll(/[\r\n\u2028\u2029`]/g, " "));
+  return escaped.length <= MAX_NAME ? escaped : `${slackHead(escaped, MAX_NAME - 1)}…`;
 }
 
 function approvalText({ agentName, view, writers }: SlackApproval): string {
-  const title = `*${escapedWithin(view.title, MAX_NAME)}*\nfrom ${escapedWithin(agentName, MAX_NAME)}\n`;
+  const title = `*${cardName(view.title)}*\nfrom ${cardName(agentName)}\n`;
   const foot = "\n```";
   let by = "";
   if (writers?.length) {
     const names = writers.map(({ name, url }) => {
-      const shown = escapedWithin(name.replaceAll(/[\r\n|`]+/g, " "), MAX_NAME);
+      const shown = cardName(name.replaceAll("|", " "));
       return url ? `<${url}|${shown}>` : shown;
     });
     by = `Asked by ${new Intl.ListFormat("en-GB").format(names)}\n`;
@@ -598,5 +617,5 @@ function approvalText({ agentName, view, writers }: SlackApproval): string {
   const said = slackEscape(lines);
   return said.length <= room
     ? `${head}${said}${foot}`
-    : `${head}${escapedWithin(lines, room - CUT.length)}${foot}${CUT}`;
+    : `${head}${slackHead(said, room - CUT.length)}${foot}${CUT}`;
 }
