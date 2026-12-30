@@ -1,3 +1,5 @@
+import type { SandboxProvider } from "./sandbox-provider";
+import type { TrialFeature } from "./sandbox-trial";
 import type { Cause, Size } from "./sandbox-size";
 
 /** What started a sandbox. */
@@ -61,7 +63,9 @@ type Attempt = { startedAt: number; instance: string; reason: WakeReason };
 export type StartStage = "prepare" | "start" | "restore" | "profile" | "launch" | "project";
 
 /** What is kept of a sandbox's life, to choose its size and how long it stays up by. */
-export type SandboxEvent =
+export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvider } & (
+  | { event: "sandbox_assigned"; instance: string }
+  | { event: "sandbox_fallback"; instance: string; feature: TrialFeature }
   | ({ event: "sandbox_starting" } & Attempt)
   | ({
       event: "sandbox_failed";
@@ -108,7 +112,8 @@ export type SandboxEvent =
       instance: string;
       why: "lost";
       reason: string;
-    } & Allocation);
+    } & Allocation)
+);
 
 export type SandboxStart = Attempt & {
   machineId?: string;

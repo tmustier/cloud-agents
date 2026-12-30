@@ -190,7 +190,7 @@ const timestamp = (s: string) => (/^\d+$/.test(s) ? Number(s) : Date.parse(s));
 if (import.meta.main) {
   const [start, end, ...extra] = process.argv.slice(2);
   const from = timestamp(start ?? ""),
-    to = end === undefined ? Date.now() : timestamp(end);
+    to = end === undefined ? Math.floor(Date.now() / 60_000) * 60_000 : timestamp(end);
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from >= to || extra.length) {
     throw new Error(
       "Usage: node scripts/sandbox-trial.ts FROM [TO] (ISO date or Unix milliseconds)",

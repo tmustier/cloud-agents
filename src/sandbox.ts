@@ -509,6 +509,7 @@ export class Sandbox {
   /** The machine whose end would come as a surprise. */
   #watched: symbol | undefined;
   #transition: Promise<void> | undefined;
+  #retired = false;
   #saving:
     | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
     | undefined;
@@ -1313,6 +1314,17 @@ export class Sandbox {
     return text;
   }
 
+  async retireForHandoff(): Promise<void> {
+    while (this.#transition) {
+      await this.#transition;
+    }
+    if (this.#machine.running && this.#project.get()) {
+      await this.ready();
+    }
+    await this.stop();
+    this.#retired = true;
+  }
+
   async stop(options?: { force: boolean }): Promise<string | undefined> {
     if (this.#machine.paused && this.dirty && !options?.force) {
       await this.ready();
@@ -1845,7 +1857,7 @@ CHECK`);
     while (this.#transition !== undefined) {
       await this.#transition;
     }
-    if (epoch !== this.#epoch) {
+    if (this.#retired || epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
     if (!isForScript) {

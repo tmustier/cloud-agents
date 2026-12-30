@@ -1615,6 +1615,27 @@ describe("workspace backups", () => {
     },
   );
 
+  it("hands over only after a successful R2 save and never restarts the old machine", async () => {
+    const { sandbox, state, r2, restart } = setUp();
+    await sandbox.ready();
+    state.takesSnapshots = false;
+    state.files = "uncommitted";
+    state.whileUploading = () => {
+      throw new Error("R2 unavailable");
+    };
+    await expect(sandbox.retireForHandoff()).rejects.toThrow("R2 unavailable");
+    expect(sandbox.running).toBe(true);
+    state.whileUploading = () => {};
+    await sandbox.retireForHandoff();
+    expect(sandbox.running).toBe(false);
+    expect(archives(r2)).toContain("uncommitted");
+    await expect(sandbox.ready()).rejects.toThrow("stopped");
+    state.image = "different-provider";
+    const next = await restart();
+    await next.ready();
+    expect(state.files).toBe("uncommitted");
+  });
+
   it("keeps the container when a deploy interrupts saving it on stop-sandbox", async () => {
     const { sandbox, state, r2 } = setUp();
     await sandbox.ready();

@@ -1389,6 +1389,36 @@ async function answerApi(
     if (parts[0] === "jobs") {
       return await answerJobs(request, url, owner, control);
     }
+    if (url.pathname === "/sandbox-provider/trial" && request.method === "PUT") {
+      const until = (await readJsonObject(request))?.["until"];
+      if (
+        until !== null &&
+        (typeof until !== "number" ||
+          !Number.isSafeInteger(until) ||
+          !Number.isFinite(new Date(until).getTime()))
+      ) {
+        return json(
+          { error: "Supply an end date in Unix milliseconds, or null to turn off the trial." },
+          400,
+        );
+      }
+      const settings = await control.setSandboxTrial(until);
+      return json(settings, "error" in settings ? 400 : 200);
+    }
+    if (url.pathname === "/sandbox-provider/trial/report" && request.method === "GET") {
+      const from = Number(url.searchParams.get("from"));
+      const to = Number(url.searchParams.get("to"));
+      if (
+        !Number.isSafeInteger(from) ||
+        !Number.isSafeInteger(to) ||
+        from <= 0 ||
+        to <= from ||
+        to > Date.now()
+      ) {
+        return json({ error: "Use from and to in Unix milliseconds through the present." }, 400);
+      }
+      return json(await control.sandboxTrialReport(from, to));
+    }
     if (url.pathname === "/sandbox-provider") {
       if (request.method === "GET") {
         return json(await control.sandboxProvider());
@@ -1785,7 +1815,11 @@ async function answerApi(
           return json({ profile: profile?.name ?? null });
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider && agentRecord.sandboxProvider !== "cloudflare") {
+          if (
+            agentRecord.sandboxProvider &&
+            agentRecord.sandboxProvider !== "cloudflare" &&
+            !agentRecord.sandboxTrial
+          ) {
             return json(
               {
                 error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} has no Chrome profiles`,
@@ -1816,7 +1850,11 @@ async function answerApi(
           return json(await control.network(id));
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider && agentRecord.sandboxProvider !== "cloudflare") {
+          if (
+            agentRecord.sandboxProvider &&
+            agentRecord.sandboxProvider !== "cloudflare" &&
+            !agentRecord.sandboxTrial
+          ) {
             return json(
               {
                 error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} cannot route network requests through a paired runner`,
@@ -1834,6 +1872,7 @@ async function answerApi(
         return json({
           ...(await agent.status()),
           sandboxProvider: agentRecord.sandboxProvider,
+          ...(agentRecord.sandboxTrial && { sandboxTrial: agentRecord.sandboxTrial }),
           status: agentRecord.status,
           pendingApprovals: agentRecord.pendingApprovals,
           needsYou: agentRecord.needsYou,
