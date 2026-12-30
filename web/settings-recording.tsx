@@ -1,10 +1,9 @@
 import { api } from "./api.ts";
-import type { Workspace } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { Group } from "./settings-part.tsx";
 import { Choices } from "./usage-choices.tsx";
-import { keepWorkspace } from "./workspace.ts";
+import { keepWorkspace, useWorkspace } from "./workspace.ts";
 
 const SWITCH = [
   { value: "on", label: "On" },
@@ -12,8 +11,12 @@ const SWITCH = [
 ] as const;
 
 /** Turns on or off what `recorder.ts` keeps of how the page ran. */
-export function RecordingSettings({ workspace }: { workspace: Workspace }) {
+export function RecordingSettings() {
+  const workspace = useWorkspace();
   const { problem, run } = useAction();
+  if (workspace === undefined) {
+    return null;
+  }
   const set = (isOn: boolean) =>
     void run(async () => {
       await api.setRecordsUse(isOn);

@@ -6,6 +6,7 @@ import { parsePatch } from "../clients/pi-roam/patch-model.ts";
 import { toSend } from "../web/draft.ts";
 import { lineWords, placeOf } from "../web/line-comment.ts";
 import { revealed } from "../web/reveal.ts";
+import { activeRunners, sandboxChoice } from "../web/sandbox-choice.ts";
 import { assetAnswer, webRefusal, webRequest } from "../src/web.ts";
 
 const SETTINGS = {
@@ -269,6 +270,9 @@ describe("what the page may ask for", () => {
     expect(ask("GET", "/api/sandbox-provider")).toBeUndefined();
     expect(ask("PUT", "/api/sandbox-provider", own)).toBeUndefined();
     expect(ask("PUT", "/api/sandbox-provider")).toBe("sent from another site");
+    expect(ask("GET", "/api/runners")).toBeUndefined();
+    expect(ask("POST", "/api/runners", own)).toBe("not available here");
+    expect(ask("DELETE", "/api/runners/mac", own)).toBe("not available here");
     expect(ask("GET", "/api/profiles")).toBeUndefined();
     expect(ask("POST", "/api/profiles", own)).toBeUndefined();
     expect(ask("DELETE", "/api/profiles/claude", own)).toBeUndefined();
@@ -286,7 +290,7 @@ describe("what the page may ask for", () => {
   });
 
   it("reaches nothing else", () => {
-    const paths = ["tokens", "runners", "egress", "jobs", "instructions"];
+    const paths = ["tokens", "egress", "jobs", "instructions"];
     for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
       expect(ask("GET", `/api/${path}`)).toBe("not available here");
       expect(ask("POST", `/api/${path}`, own)).toBe("not available here");
@@ -384,4 +388,32 @@ it("never lets a browser keep the page in place of a missing file", () => {
   expect(assetAnswer(script, "file", "/assets/index-1.js").headers.get("cache-control")).toContain(
     "immutable",
   );
+});
+
+describe("machine and runner choice on New agent", () => {
+  it("lists only active runners, online ones first", () => {
+    const runners = [
+      { id: "old", owner: "ada", name: "Old", online: true, createdAt: 1, revokedAt: 2 },
+      { id: "studio", owner: "ada", name: "Mac Studio", online: false, createdAt: 2 },
+      { id: "mini", owner: "ada", name: "Mac mini", online: true, createdAt: 3 },
+      { id: "air", owner: "ada", name: "MacBook Air", online: true, createdAt: 4 },
+    ];
+    expect(activeRunners(runners).map((runner) => runner.id)).toEqual(["mini", "air", "studio"]);
+  });
+
+  it("flags runner conflicts with repositories and Antigravity models", () => {
+    const settings = { provider: "cloudflare" as const, hasKey: true };
+    expect(
+      sandboxChoice(settings, "runner:mac", undefined, "anthropic/claude-opus-4-6", false).conflict,
+    ).toBeUndefined();
+    expect(
+      sandboxChoice(settings, "runner:mac", undefined, "anthropic/claude-opus-4-6", true).conflict,
+    ).toContain("repository");
+    expect(
+      sandboxChoice(settings, "runner:mac", undefined, "antigravity/pro", false).conflict,
+    ).toContain("Cloudflare");
+    expect(sandboxChoice(settings, "e2b", undefined, "antigravity/pro", false).conflict).toContain(
+      "Choose another sandbox",
+    );
+  });
 });

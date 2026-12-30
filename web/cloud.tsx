@@ -3,12 +3,13 @@ import type { ReactNode, RefObject } from "react";
 import { ticks } from "./haptics.ts";
 import { useReducedMotion } from "./hooks.ts";
 
-export type Mood = "open" | "glad" | "asleep" | "strains";
+export type Mood = "open" | "glad" | "asleep" | "squish" | "strains";
 
 const LIDS: Record<Exclude<Mood, "open">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
   strains: "M35 42.5l9.5 5.5l-9.5 5.5M65 42.5l-9.5 5.5l9.5 5.5M47 60.5h6",
+  squish: "M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5",
 };
 
 const HEART = { cx: 50, cy: 51, r: 21 };

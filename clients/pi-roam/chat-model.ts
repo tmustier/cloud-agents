@@ -194,6 +194,34 @@ export function rowsOf(
 	/** Whose yes its calls wait for. */
 	owner?: string,
 ): Row[] {
+	const { rows, waiting } = committedRows(entries, names, reader, owner);
+	return withLive(rows, waiting, live);
+}
+
+/** Folds history once, leaving only the turns with outstanding calls and the newest turn to draw as the answer arrives. */
+export function prepareTurns(
+	entries: readonly TimelineEntry[],
+	names: ReadonlyMap<string, string>,
+	reader?: string,
+	owner?: string,
+): (live: Timeline["live"], running: boolean) => (Shown | Turn)[] {
+	const { rows, waiting } = committedRows(entries, names, reader, owner);
+	const pending = rows.findIndex((row) => row.kind === "call" && waiting.get(row.callId) === row.key);
+	const start = Math.max(
+		0,
+		rows.findLastIndex((row, index) => (pending < 0 || index <= pending) && wakes(row)),
+	);
+	const past = withTurns(withLive(rows.slice(0, start), waiting, IDLE), false);
+	const current = rows.slice(start);
+	return (live, running) => past.concat(withTurns(withLive([...current], waiting, live), running));
+}
+
+function committedRows(
+	entries: readonly TimelineEntry[],
+	names: ReadonlyMap<string, string>,
+	reader: string | undefined,
+	owner: string | undefined,
+) {
 	const results = new Map<string, { result: Result; entry: TimelineEntry }>();
 	const waiting = new Map<string, string>();
 	const paired = new Set<string>();
@@ -217,7 +245,6 @@ export function rowsOf(
 	}
 	const recipients = recipientsOf(entries, names);
 	const people = new Set(entries.flatMap((entry) => (entry.role === "user" && isOwn(entry) ? [entry.author] : [])));
-	const tools = new Map(live.tools.map((tool) => [tool.callId, tool]));
 	const rows: Row[] = [];
 	for (const entry of entries) {
 		if (entry.role === "summary" || entry.role === "reset") {
@@ -317,8 +344,7 @@ export function rowsOf(
 			}
 			if (part.type === "tool_call") {
 				const clipped = part.clipped === true ? [entry.id] : [];
-				const running = waiting.get(part.callId) === key ? tools.get(part.callId) : undefined;
-				rows.push(callRow(key, part, part.arguments, results.get(key), running, clipped));
+				rows.push(callRow(key, part, part.arguments, results.get(key), undefined, clipped));
 				return;
 			}
 			if (part.type === "image") {
@@ -350,6 +376,18 @@ export function rowsOf(
 				const key = `${entry.id}-error`;
 				rows.push({ kind: "error", key, text, times: 1, from: entry.at, to: entry.at, passed: false });
 			}
+		}
+	}
+	return { rows, waiting };
+}
+
+function withLive(rows: Row[], waiting: ReadonlyMap<string, string>, live: Timeline["live"]): Row[] {
+	if (live.tools.length > 0) {
+		const tools = new Map(live.tools.map((tool) => [tool.callId, tool]));
+		for (const [index, row] of rows.entries()) {
+			if (row.kind !== "call" || waiting.get(row.callId) !== row.key) continue;
+			const tool = tools.get(row.callId);
+			if (tool) rows[index] = callRow(row.key, row, row.arguments, undefined, tool, row.clippedIn);
 		}
 	}
 	live.partial.forEach((part, index) => {
@@ -442,9 +480,10 @@ export function queuedRow(
 /** Puts `said` on the message it answers when it is only an emoji. News and reports take none, so there it stays an answer. */
 function reacts(rows: Row[], said: Row): boolean {
 	const reaction = said.kind === "answer" ? reactionOf(said.text) : undefined;
+	if (reaction === undefined) return false;
 	const index = rows.findLastIndex(wakes);
 	const message = rows[index];
-	if (reaction === undefined || message?.kind !== "message") return false;
+	if (message?.kind !== "message") return false;
 	const { reactions = [] } = message;
 	const before = rows.at(-1);
 	if (before?.kind === "error") rows[rows.length - 1] = { ...before, passed: true };

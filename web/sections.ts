@@ -1,6 +1,6 @@
 import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
+import { currentTrees, familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
 import { needsOwner } from "../clients/pi-roam/needs-owner.ts";
@@ -94,9 +94,21 @@ function sectionOf(
     : "done";
 }
 
+const archived = new WeakMap<ReadonlyArray<AgentRow>, ReadonlyArray<AgentNode>>();
+
+function archivedTrees(agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNode> {
+  const known = archived.get(agents);
+  if (known !== undefined) {
+    return known;
+  }
+  const nodes = treeOf(agents.filter(({ archivedAt }) => archivedAt !== undefined));
+  archived.set(agents, nodes);
+  return nodes;
+}
+
 export const treesOf = (agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNode> => [
-  ...treeOf(agents.filter(({ archivedAt }) => archivedAt === undefined)),
-  ...treeOf(agents.filter(({ archivedAt }) => archivedAt !== undefined)),
+  ...currentTrees(agents),
+  ...archivedTrees(agents),
 ];
 
 /** Whether `kept` still holds an agent in `kept.section` when its live state would place it in `section`. */
@@ -117,7 +129,7 @@ export function keep(
   id: string,
   now = Date.now(),
 ): Kept | undefined {
-  const node = treesOf(agents).find((one) => one.agent.id === id);
+  const node = currentTrees(agents).find((one) => one.agent.id === id);
   const section = node && sectionOf(node, now);
   return section === undefined ? undefined : { id, section };
 }
@@ -132,13 +144,13 @@ const isAtRest = (node: AgentNode): boolean =>
   familyOf(node).every(({ status }) => status !== "running");
 
 export const archivedAtOf = (node: AgentNode): number =>
-  Math.max(...familyOf(node).map(({ archivedAt = 0 }) => archivedAt));
+  familyOf(node).reduce((at, agent) => Math.max(at, agent.archivedAt ?? 0), 0);
 
 /** Whether nothing happened in a family for days. */
-function isResting(node: AgentNode, section: SectionName, now: number): boolean {
+function isResting(node: AgentNode, now: number): boolean {
   const family = familyOf(node);
   const last = Math.max(lastActive(node), ...family.map(({ seenAt = 0 }) => seenAt));
-  return section === "done" && now - last > QUIET_MS;
+  return now - last > QUIET_MS;
 }
 
 /**
@@ -151,7 +163,7 @@ export function sectionsOf(
   kept?: Kept,
   sent?: Sent,
 ): Array<Section> {
-  const placed = treesOf(agents).flatMap((node) => {
+  const placed = currentTrees(agents).flatMap((node) => {
     const section = sectionOf(node, now, sent);
     const isKept =
       section !== "sent" && kept !== undefined && keepsSection(kept, node.agent.id, section);
@@ -163,10 +175,17 @@ export function sectionsOf(
     const all = placed
       .filter(({ section }) => section === name)
       .map(({ node }) => node)
-      .toSorted((a, b) => (byNews ? lastNews(b) - lastNews(a) : lastAsked(b) - lastAsked(a)))
-      .toSorted((a, b) => (name === "working" ? Number(isAtRest(a)) - Number(isAtRest(b)) : 0));
-    const resting = all.filter((node) => node.agent.id !== kept?.id && isResting(node, name, now));
-    const nodes = all.filter((node) => !resting.includes(node));
+      .toSorted(
+        (a, b) =>
+          (name === "working" ? Number(isAtRest(a)) - Number(isAtRest(b)) : 0) ||
+          (byNews ? lastNews(b) - lastNews(a) : lastAsked(b) - lastAsked(a)),
+      );
+    const resting: Array<AgentNode> = [];
+    const nodes: Array<AgentNode> = [];
+    for (const node of all) {
+      const quiet = name === "done" && node.agent.id !== kept?.id && isResting(node, now);
+      (quiet ? resting : nodes).push(node);
+    }
     return all.length === 0 ? [] : [{ name, heading, nodes, resting }];
   });
 }
@@ -197,6 +216,6 @@ export function projectsIn(sections: ReadonlyArray<Section>): Array<InProject> {
 
 /** The archived families, the one put away last first. */
 export const archivedIn = (agents: ReadonlyArray<AgentRow>): Array<AgentNode> =>
-  treeOf(agents.filter(({ archivedAt }) => archivedAt !== undefined)).toSorted(
+  archivedTrees(agents).toSorted(
     (a, b) => archivedAtOf(b) - archivedAtOf(a) || lastNews(b) - lastNews(a),
   );

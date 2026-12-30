@@ -82,6 +82,8 @@ function mail(to: string): string {
 
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
 
+const search = (words: string) => `/tool_search {"query":"${words}"}`;
+
 const askSignIn = (purpose: string) =>
   ask({
     question: "Sign in for the Send button?",
@@ -126,6 +128,12 @@ const withDoneOpen = (expression: string) =>
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
+
+const visibility = (hidden: boolean) => `(() => {
+    Object.defineProperty(document, "hidden", {value: ${hidden}, configurable:true});
+    Object.defineProperty(document, "visibilityState", {value: ${hidden ? '"hidden"' : '"visible"'}, configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  })()`;
 
 const connection = (label: string) => `.settings [role=group][aria-label="${label}"]`;
 const connectionAction = (label: string) => `${connection(label)} .does button`;
@@ -326,6 +334,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const newest = timeline?.entries.at(-1)?.id ?? 0;
     const { json } = await worker.api("GET", `/agents/${id}/entries?through=${newest}`);
     expect(json).toMatchObject({ entries: timeline?.entries });
+  });
+
+  it("streams tool arguments incrementally for a new reader alongside one with the previous page", async () => {
+    const content = longWord(7900);
+    const id = await start("First task");
+    await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+    const streams = await Promise.all(
+      ["", "?deltas=1"].map(async (query) => {
+        const response = await fetch(`${worker.url}/agents/${id}/stream${query}`, {
+          headers: { authorization: `Bearer ${worker.token}` },
+        });
+        if (!response.body) {
+          throw new Error("The stream has no body");
+        }
+        return response.body;
+      }),
+    );
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: `Slowly\n/write ${JSON.stringify({ path: "out.txt", content })}`,
+    });
+    const [legacy, updated] = await Promise.all(
+      streams.map(async (stream) => {
+        let timeline: Timeline | undefined;
+        let bytes = 0;
+        let appends = 0;
+        for await (const event of readTimelineEvents(stream)) {
+          timeline = applyTimelineEvent(timeline, event);
+          if (event.type === "update") {
+            bytes += JSON.stringify(event).length;
+            appends += (event.append ?? []).filter(({ to }) => to === "argument").length;
+          }
+          if (timeline?.entries.some(({ role }) => role === "tool")) {
+            break;
+          }
+        }
+        return { bytes, appends };
+      }),
+    );
+    expect(legacy?.appends).toBe(0);
+    expect(updated?.appends).toBeGreaterThan(0);
+    expect(updated?.bytes).toBeLessThan(legacy?.bytes ?? 0);
   });
 
   it("asks before it sends an email, also when the Worker restarts meanwhile and the mail server is slow to come back", async () => {
@@ -635,7 +684,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return isJsonObject(json) ? json : {};
   };
   const app = { id: "offline-app", secret: "offline-secret" };
-  const signInGmail = async ({ authUrl }: JsonObject) => {
+  const signInGmail = async ({ authUrl }: JsonObject, code = "offline") => {
     const address = new URL(String(authUrl));
     expect(address.origin).toBe("https://accounts.google.com");
     const asked = address.searchParams;
@@ -643,7 +692,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(asked.get("access_type")).toBe("offline");
     expect(asked.get("scope")).toContain("gmail.compose");
     const state = encodeURIComponent(asked.get("state") ?? "");
-    return fetch(`${worker.url}/connectors/callback?code=offline&state=${state}`, {
+    return fetch(`${worker.url}/connectors/callback?code=${code}&state=${state}`, {
       redirect: "manual",
     });
   };
@@ -1073,6 +1122,91 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/connectors/gmail");
   });
 
+  const lastResult = async (id: string) => {
+    const results = (await rows(`/agents/${id}/transcript`)).filter(
+      ({ role }) => role === "tool result",
+    );
+    return String(results.at(-1)?.["text"]);
+  };
+  it("tells agents and their owner when one of two accounts doesn't work, and mends it with one press", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await gmailIs({ sender: null });
+    await worker.api("PUT", "/connectors/gmail-alt", { service: "gmail", account: "alt" });
+    const altIs = async (row: JsonObject) =>
+      vi.waitFor(async () => {
+        expect(await rows("/connectors")).toContainEqual(
+          expect.objectContaining({ id: "gmail-alt", ...row }),
+        );
+      }, WAIT);
+    await altIs({ state: "not connected" });
+    const labels = `${search("gmail-alt list_labels")}\n/gmail-alt__list_labels {}`;
+
+    const id = await start(search("gmail alt search_threads"));
+    await says(id, "tool result", "gmail-alt: Not working now: Your owner hasn't finished signing");
+    expect(await lastResult(id)).toContain("Tools of gmail are left out");
+    expect(await lastResult(id)).not.toMatch(/Loaded|gmail__/);
+    const one = await start(search("gmail list_labels"));
+    await says(one, "tool result", "- gmail__list_labels");
+    expect(await lastResult(one)).not.toContain("gmail-alt");
+    const said = await start("/told Not working now");
+    await says(said, "assistant", "Not working now: Your owner hasn't finished signing in to it.");
+
+    const settingsShow = async (label: string, why: string, name: string) => {
+      const settings = await openPage("/settings/connections", { width: 402, height: 874 });
+      await settings.during(async () => {
+        const row = `[...document.querySelectorAll(".settings .item")].find((item) => item.innerText.includes("alt"))`;
+        await settings.until(`(${row})?.innerText.includes("${label}")`);
+        await settings.page.run(`(${row}).querySelector(".item-head").click()`);
+        await settings.until(`document.body.innerText.includes("${why}")`);
+        if (PICTURES !== undefined) {
+          writeFileSync(join(PICTURES, name), await settings.page.picture());
+        }
+      });
+    };
+    await settingsShow("Sign in", "its sign-in was never finished", "alt-unfinished.png");
+
+    const question = "Sign in to your other Gmail?";
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: ask({ question, connect: { connector: "gmail-alt", for: "agents" } }),
+    });
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const chat = await openPage(`/a/${id}`, { width: 402, height: 874 });
+    await chat.during(async () => {
+      await chat.until(`document.body.innerText.includes("Sign in to Google")`);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "alt-card.png"), await chat.page.picture());
+      }
+    });
+    const press = async () => {
+      const of = { agent: id, for: "agents" };
+      const { json } = await worker.api("POST", "/connectors/gmail-alt/sign-in", of);
+      return isJsonObject(json) ? json : {};
+    };
+    await signInGmail(await press());
+    await says(id, "assistant", "Gmail (alt) is connected.");
+    await altIs({ state: "ready" });
+    await worker.api("POST", `/agents/${id}/messages`, { text: labels });
+    await says(id, "tool result", "- gmail-alt__list_labels");
+    await vi.waitFor(async () => expect(await lastResult(id)).toContain("list_labels"), WAIT);
+
+    await signInGmail(await press(), "ended");
+    await altIs({ state: "ready" });
+    const late = await start(labels);
+    await says(late, "tool error", "the service ended the sign-in");
+    await altIs({ state: "failed", recovery: "sign-in" });
+    await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
+    await says(late, "tool result", "gmail-alt: Not working now: The service ended the sign-in");
+    await settingsShow("Sign in again", "The service ended the sign-in", "alt-ended.png");
+    await signInGmail(await press());
+    await altIs({ state: "ready" });
+    await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
+    await says(late, "tool result", "- gmail-alt__list_labels");
+    await worker.api("DELETE", "/connectors/gmail-alt");
+    await worker.api("DELETE", "/connectors/gmail");
+  });
+
   it("keeps what was typed into the form for an app while its owner is elsewhere on the page", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await gmailIs({ sender: null });
@@ -1220,6 +1354,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await chat.during(async () => {
       await chat.until(`document.querySelector(".chat .approval") !== null`);
       await picture("edit-card.png");
+      // Back again while it still grows.
+      await chat.page.run(`(async () => {
+        document.querySelector(".letter-preview").click();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        document.querySelector('.approval button[aria-label="Back to the small card"]').click();
+      })()`);
+      await chat.until(
+        `document.querySelector(".approval:popover-open") === null && document.querySelector(".letter-preview") !== null`,
+      );
       await chat.press(".letter-preview");
       await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
       await field("Cc", "masha@example.com, nobody");
@@ -3568,12 +3711,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await during(async () => {
       await press('.desktop [aria-label="Chrome profile"]');
+      await until(`(() => {
+        const cancel = document.querySelector('dialog[open] .share-acts button.plain');
+        if (!cancel) return false;
+        const { left, top, width, height } = cancel.getBoundingClientRect();
+        return cancel.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      })()`);
       await press('dialog input[value="new"]');
       await until(`document.querySelector('dialog [aria-label="New profile name"]') !== null`);
       expect((await page.run("window.profileReads")).value).toBe(1);
       await page.run(`window.dispatchEvent(new Event('online'))`);
       await until("window.profileReads >= 2");
       expect((await page.run("window.profileReads")).value).toBe(2);
+      await page.pressAt("dialog[open] .share-acts button.plain", 10);
+      await until(`document.querySelector('dialog[open]') === null`);
     });
   });
 
@@ -3761,6 +3912,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchEnd");
       await until(`${flyer}.querySelector(".busy").dataset.face === "glad"`);
       await until(`${flyer}.querySelector(".busy").dataset.face === "busy"`);
+    });
+  });
+
+  it("lets the big cloud on Focus be pressed to squish and released to pop and scatter flyers", async () => {
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const hero = `document.querySelector(".hero")`;
+      const flyer = `document.querySelector(".flyer")`;
+      await until(`${hero}?.checkVisibility() && ${flyer}?.checkVisibility()`);
+      const { value: key } = await page.run(
+        `document.querySelector(".focus-card .who")?.textContent ?? ""`,
+      );
+      const { value: from } = await page.run(`(() => {
+        const { left, top, width, height } = ${hero}.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(from)) {
+        throw new Error("No big cloud on Focus");
+      }
+      const [x, y] = [Number(from["x"]), Number(from["y"])];
+      await page.touch("touchStart", x, y);
+      await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+      await page.touch("touchMove", x + 36, y + 6);
+      await page.touch("touchEnd");
+      await until(`${hero}.dataset.mood === "glad" && ${flyer}.dataset.flying === ""`);
+      await until(
+        `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
+      );
+      await until(`${flyer}.dataset.flying === undefined`);
+      expect(
+        (
+          await page.run(
+            `[location.pathname, document.querySelector("main").dataset.menu ?? "", document.querySelector(".focus-card .who")?.textContent ?? ""]`,
+          )
+        ).value,
+      ).toEqual(["/focus", "", key]);
     });
   });
 
@@ -4094,7 +4283,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const row = list.agents.find(one => one.id === "${id}");
         const agents = Array.from({length: 36}, (_, i) => ({...row, id: "row-"+i, name: "Chat "+i, pinned: true}));
         window.fetch = async (input, init) => {
-          if (String(input) !== "/api/list") return real(input, init);
+          if (String(input).split("?")[0] !== "/api/list") return real(input, init);
           if (window.fail) throw new TypeError("offline");
           if (window.hold) await new Promise(resolve => { window.releaseOld = resolve; });
           return Response.json({ agents, approvals: [] });
@@ -5138,6 +5327,87 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("POST", path, { run: "gone" })).rejects.toThrow("has ended");
   });
 
+  it("shows list controls on a phone without boot data while the first list is pending", async () => {
+    const { during, until, press } = await openPage(
+      "/",
+      { width: 402, height: 780 },
+      `(() => {
+      const query = document.querySelector.bind(document);
+      document.querySelector = (selector) => selector === "#boot" ? null : query(selector);
+      const read = window.fetch;
+      window.fetch = (url, ...args) => String(url).startsWith("/api/list") ? new Promise(() => {}) : read(url, ...args);
+    })()`,
+    );
+    await during(async () => {
+      await until(
+        `document.querySelector('.list [aria-label="Search"]')?.checkVisibility({visibilityProperty:true})`,
+      );
+      await press(".list .cloud-button");
+      await until(`document.querySelector("main").hasAttribute("data-menu")`);
+    });
+  });
+
+  it("reveals remote archives on a swipe and skips them when moving to the next chat", async () => {
+    const next = await start("Next to read");
+    const second = await start("Archived before the key");
+    const first = await start("Archived before the swipe");
+    const current = await start("Reading now");
+    for (const id of [next, second, first, current]) {
+      await says(id, "assistant", "You said:");
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    }
+    const { page, until, during } = await openPage(`/a/${current}`, { width: 402, height: 780 });
+    const remotely = async (id: string, name: string) => {
+      await worker.api("POST", `/agents/${id}/archive`);
+      await worker.api("POST", `/agents/${current}/name`, { name });
+      await until(
+        `(window.dispatchEvent(new Event("online")), document.title === ${JSON.stringify(name)})`,
+      );
+    };
+    await during(async () => {
+      await until(
+        `document.querySelector('.list [data-agent="${first}"]') !== null && document.querySelector('.chat .rows') !== null`,
+      );
+      await remotely(first, "Before swipe");
+      await page.enableTouch();
+      await page.touch("touchStart", 30, 340);
+      await page.touch("touchMove", 120, 340);
+      await until(`document.querySelector("main").dataset.peek === "list"`);
+      expect(
+        (await page.run(`document.querySelector('.list [data-agent="${first}"]') === null`)).value,
+      ).toBe(true);
+      await page.touch("touchMove", 30, 340);
+      await page.touch("touchEnd");
+      await until(`document.querySelector("main").dataset.peek === undefined`);
+      await remotely(second, "Before key");
+      await page.run(
+        `document.activeElement.blur(); window.dispatchEvent(new KeyboardEvent("keydown", {key:"j"}))`,
+      );
+      await until(`location.pathname === "/a/${next}"`);
+    });
+    for (const id of [current, next]) {
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: false });
+    }
+  });
+
+  it("leaves Threads unmounted behind the Archive on a phone until a key needs its rows", async () => {
+    const id = await start(drinkQuestion("What to drink with lunch?"));
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, during, until } = await openPage("/archive", { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector(".place .cloud-button") !== null`);
+      expect((await page.run(`document.querySelector(".list") === null`)).value).toBe(true);
+      await page.run(
+        `document.dispatchEvent(new KeyboardEvent("keydown", {key:"j",bubbles:true,cancelable:true}))`,
+      );
+      await until(
+        `location.pathname.startsWith("/a/") && document.querySelector('.list a[aria-current="page"]') !== null`,
+      );
+    });
+  });
+
   it("moves, answers and archives with single keys, which a message box keeps to itself", async () => {
     const first = await start(drinkQuestion("What to drink first?"));
     const second = await start(drinkQuestion("What to drink second?"));
@@ -5165,6 +5435,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await key("r");
       await until(`document.activeElement === ${BOX}`);
       await page.type("j2e");
+      expect(
+        (await page.run(`getComputedStyle(document.querySelector(".chat > .scroll")).contain`))
+          .value,
+      ).toContain("size");
+      expect(
+        (
+          await page.run(
+            `document.querySelector('.field textarea[aria-hidden="true"]')?.getClientRects().length ?? 0`,
+          )
+        ).value,
+      ).toBe(0);
       expect((await page.run(`${BOX}.innerText`)).value).toContain("j2e");
       await key("Escape");
       await until(`document.activeElement !== ${BOX}`);
@@ -5873,6 +6154,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }, WAIT);
       const second = await openPage(`/a/${other}`);
       await second.during(async () => {
+        await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
+        await second.press(".questions .skip");
+        await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
+        await second.press('[aria-label="Question before"]');
         await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
         await second.press(".option");
         await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
@@ -6716,6 +7001,50 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("has the cloud heave at a phone's list for as long as a finger keeps it pulled down", async () => {
+    await start("Mend the fence");
+    const { page, until, during } = await openThreads();
+    /** Chrome's lists don't bounce as those of an iPhone do. */
+    const pull = (px: number) =>
+      page.run(`(() => {
+        const list = document.querySelector(".list > .scroll");
+        Object.defineProperty(list, "scrollTop", { configurable: true, value: ${-px} });
+        list.dispatchEvent(new Event("scroll"));
+      })()`);
+    const finger = (kind: string) =>
+      page.run(`(() => {
+        const target = document.querySelector(".list > .scroll");
+        const at = new Touch({ identifier: 1, target, clientX: 200, clientY: 400 });
+        target.dispatchEvent(new TouchEvent(${JSON.stringify(kind)}, {
+          bubbles: true, changedTouches: [at], touches: ${kind === "touchend" ? "[]" : "[at]"},
+        }));
+      })()`);
+    const heaves = (isSo: boolean) =>
+      until(
+        `document.querySelector(".list > .scroll").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
+      );
+    const holds = (visibility: string) =>
+      until(`getComputedStyle(document.querySelector(".hold")).visibility === "${visibility}"`);
+    await during(async () => {
+      await until(`${rowNamed("Mend the fence")} !== undefined`);
+      await holds("hidden");
+      await finger("touchstart");
+      await pull(40);
+      await heaves(false);
+      await pull(120);
+      await holds("visible");
+      await heaves(true);
+      await finger("touchend");
+      await heaves(false);
+      await pull(0);
+      await holds("hidden");
+      await pull(120);
+      await heaves(false);
+      await pull(0);
+      await until(`document.querySelector(".list[data-pulled]") === null`);
+    });
+  });
+
   it("starts a new agent with what is said while a phone's + is pulled to the left and held", async () => {
     await start("Paint the door");
     const { page, until, shows, during } = await openThreads();
@@ -6788,6 +7117,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
       await isGone();
       expect((await page.run("location.pathname")).value).toBe("/");
+
+      await pull();
+      await is("listening");
+      await page.run(visibility(true));
+      await isGone();
+      await page.run(visibility(false));
+      await touch("pointerup", 200);
+      await shows("Recording interrupted");
+      expect((await page.run("window.asked.length")).value).toBe(1);
 
       await page.run('window.says = ""');
       await pull();
@@ -7212,7 +7550,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await endsBy(488, 741);
       await leaves(488);
       await endsBy(400, 488);
-      await page.run(`${BOX}.blur()`);
+      // iOS takes the focus from the box between a press and its click, which has to find what was pressed.
+      expect(
+        await page.run(`(() => {
+          const model = document.querySelector('.start [aria-label="Model"]');
+          const { top } = model.getBoundingClientRect();
+          ${BOX}.blur();
+          model.focus();
+          return model.getBoundingClientRect().top - top;
+        })()`),
+      ).toEqual({ value: 0 });
       await leaves(874);
       await endsBy(741, 874);
       // As an iPhone had it with its keyboard open, which it took to be as high as the screen.
@@ -7264,6 +7611,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(
         `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
           .find((one) => one.textContent === "Off").click()`,
+      );
+      await until(
+        `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
+          .map((one) => one.getAttribute("aria-pressed")).join() === "false,true"`,
       );
       await vi.waitUntil(async () => (await refused()).includes("answered 410"), WAIT);
       await worker.api("PUT", "/app-events", { on: true });
@@ -7375,11 +7726,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     navigator.mediaDevices.getUserMedia = async () => microphone.stream;
     const peer = new RTCPeerConnection();
     window.answers = [];
+    window.receipts = [];
+    window.spokenPosts = [];
     peer.ondatachannel = ({ channel }) => {
       channel.onmessage = ({ data }) => {
         const frame = JSON.parse(data);
         if (frame.delegation_item_id) {
           window.answers.push([frame.delegation_item_id, frame.content[0].text]);
+        } else {
+          window.receipts.push(frame.content[0].text);
         }
       };
       window.speak = (id) => {
@@ -7389,6 +7744,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const request = window.fetch;
     window.fetch = async (url, init) => {
+      if (String(url).endsWith("/messages") && init?.method === "POST") {
+        const { text, sendsDraft } = JSON.parse(init.body);
+        window.spokenPosts.push({ url, text, sendsDraft: sendsDraft === true });
+      }
       if (url !== "/api/voice/call") return request(url, init);
       await peer.setRemoteDescription({ type: "offer", sdp: JSON.parse(init.body).sdp });
       await peer.setLocalDescription(await peer.createAnswer());
@@ -7402,6 +7761,115 @@ describe("the Worker and its page, without containers and with a stand-in model"
   })()`;
   const CALL_BUTTON = 'button[aria-label="Start voice call"]';
   const VOICE_MODE_BUTTON = 'button[aria-label="Start voice mode (hold for Codex Live)"]';
+
+  const openVoiceCard = async () => {
+    const agent = await start("Count the pears");
+    await says(agent, "assistant", "You said: Count the pears");
+    const other = await start(ask({ question: "Prune the vine?" }));
+    await says(other, "assistant", "It returned: Asked");
+    const opened = await openPage("/focus", { width: 390, height: 844 });
+    const reply = async () => {
+      await opened.press('.pager [aria-label="Next card"]');
+      await opened.press(".focus-card .reply-line");
+      await opened.until(`document.querySelector(".focus-card[inert]") === null`);
+      await opened.page.run(LIVE_VOICE);
+    };
+    const call = async () => {
+      await opened.press(`.reply-box ${CALL_BUTTON}`);
+      await opened.until(
+        `window.speak !== undefined && window.microphone.enabled && window.receipts.length > 0`,
+      );
+    };
+    return { ...opened, agent, other, reply, call };
+  };
+
+  it("ends a Focus voice call when its card is flipped away", async () => {
+    const { page, during, reply, call, press, until } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await call();
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      await page.run("document.activeElement.blur()");
+      await press('.pager [aria-label="Previous card"]');
+      await until(
+        `document.querySelector(".focus-card:not([inert])")?.innerText.includes("Prune the vine?")`,
+      );
+      await until(`document.querySelector(".focus-card[inert]") === null`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("ended");
+    });
+  });
+
+  it("ends Focus voice recording when New agent covers its card", async () => {
+    const { page, during, reply, press, until } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await page.pressAt('.reply-box [aria-label="Dictate message"]', 12);
+      await until(`document.querySelector(".reply-box .voice")?.innerText.includes("Finish")`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      await page.run("document.activeElement.blur()");
+      await until(
+        `getComputedStyle(document.querySelector(".focus .hold-new")).visibility === "visible"`,
+      );
+      await press(".focus .hold-new .new");
+      await until(`document.querySelector('.chat[aria-label="New agent"] .box') !== null`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("ended");
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".focus-card[inert]") === null`,
+      );
+      expect(
+        (await page.run(`document.querySelector(".focus-card .voice [role=status]") === null`))
+          .value,
+      ).toBe(true);
+    });
+  });
+
+  it("delivers a Focus voice task to its card's agent and carries the call and typed draft into chat", async () => {
+    const { page, during, reply, write, call, agent, other, until, press } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await write("Half written");
+      await call();
+      await page.run('speak("And the plums")');
+      await until(
+        `window.receipts.length > 1 || window.answers.length > 0 || window.microphone.readyState === "ended"`,
+      );
+      expect((await page.run("window.spokenPosts")).value).toEqual([
+        { url: `/api/agents/${agent}/messages`, text: "And the plums", sendsDraft: false },
+      ]);
+      expect((await page.run("location.pathname")).value).toBe(`/a/${agent}`);
+      await until(`window.answers.length > 0 || window.microphone.readyState === "ended"`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      expect((await page.run("window.answers")).value).toEqual([
+        ["And the plums", "You said: And the plums"],
+      ]);
+      await until(`document.querySelector(".focus-card[inert]") === null`);
+      expect(
+        (
+          await page.run(
+            `[...document.querySelectorAll(".voice button")].filter((button) => button.textContent === "Hang up").map(button => button.checkVisibility({ visibilityProperty: true }))`,
+          )
+        ).value,
+      ).toEqual([true]);
+      await until(
+        `document.querySelector('.chat:not(.focus) .box [role=textbox]')?.textContent === "Half written"`,
+      );
+      await page.run('speak("And the figs")');
+      await until("window.answers.length >= 2");
+      expect((await page.run("window.answers[1]")).value).toEqual([
+        "And the figs",
+        "You said: And the figs",
+      ]);
+      const sent = await rows(`/agents/${agent}/transcript`);
+      expect(
+        sent.filter((entry) => entry["role"] === "user").map((entry) => entry["text"]),
+      ).toEqual(["Count the pears", "And the plums", "And the figs"]);
+      const untouched = await rows(`/agents/${other}/transcript`);
+      expect(untouched.filter((entry) => entry["role"] === "user")).toHaveLength(1);
+      await press(".chat:not(.focus) .bar .only-narrow");
+      await until('window.microphone.readyState === "ended"');
+    });
+  });
 
   it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns their joint answer once", async () => {
     const id = await start(mail("voice@example.com"));
@@ -7441,37 +7909,140 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("opens pi-speech live voice mode on short tap of the phone button", async () => {
-    const id = await start("Hello voice");
-    const { page, press, until, during } = await openPage(`/a/${id}`);
+  it("keeps a voice call in another tab, but ends it when signed out, even without a reload", async () => {
+    const { page, until, press, during } = await openPage("/new");
     await during(async () => {
-      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(LIVE_VOICE);
+      await press(CALL_BUTTON);
+      await until("window.speak !== undefined && window.microphone.enabled");
+      await page.run(visibility(true));
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
       await page.run(`(() => {
-        const microphone = new AudioContext().createMediaStreamDestination();
-        navigator.mediaDevices.getUserMedia = async () => microphone.stream;
-        window.openedSocket = null;
-        window.WebSocket = class extends EventTarget {
-          static OPEN = 1;
-          readyState = 1;
-          binaryType = "arraybuffer";
-          constructor(url) {
-            super();
-            window.openedSocket = String(url);
-            queueMicrotask(() => this.dispatchEvent(new Event("open")));
-          }
-          send() {}
-          close() { this.readyState = 3; }
+        sessionStorage.setItem("signed-in-at", String(Date.now()));
+        const ask = window.fetch;
+        window.fetch = (url, init) => url === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
+      })()`);
+      await page.run(visibility(false));
+      await until(`window.microphone.readyState === "ended"`);
+      expect((await page.run(`document.querySelector(".voice")`)).value).toBe(null);
+    });
+  });
+
+  it("stops hidden dictation and its preview upload, keeping the recorded audio locally", async () => {
+    const { page, until, during, shows } = await openPage("/new");
+    await during(async () => {
+      await until(`document.querySelector('[aria-label="Dictate message"]')?.disabled === false`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.previews = [];
+        window.fetch = (url, init) => {
+          if (url !== '/api/voice/transcribe') return ask(url, init);
+          window.previews.push(init.signal);
+          return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+        };
+        const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (of) => {
+          const stream = await get(of);
+          window.microphone = stream.getAudioTracks()[0];
+          return stream;
         };
       })()`);
-      await press(VOICE_MODE_BUTTON);
-      await until(`document.querySelector('[data-voice-phase="listening"]') !== null`);
-      const socketUrl = (await page.run("window.openedSocket")).value;
-      expect(String(socketUrl)).toContain(`/api/agents/${id}/voice/room?silence=`);
+      await page.pressAt('[aria-label="Dictate message"]', 12);
+      await until("window.previews.length === 1");
+      await page.run(visibility(true));
+      await until('window.microphone.readyState === "ended" && window.previews[0].aborted');
+      await page.run(visibility(false));
+      await shows("Save recording");
+      expect((await page.run("window.previews.length")).value).toBe(1);
+      await page.run(`document.querySelector('.voice button:last-child').click()`);
+      await until(`document.querySelector('[aria-label="Dictate message"]') !== null`);
+    });
+  });
+
+  const speechRoom = `(() => {
+    window.contexts = [];
+    const Audio = window.AudioContext;
+    window.AudioContext = class extends Audio {
+      constructor(...args) { super(...args); window.contexts.push(this); }
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      const source = new Audio().createMediaStreamDestination();
+      window.microphone = source.stream.getAudioTracks()[0];
+      return source.stream;
+    };
+    window.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor(url) {
+        super();
+        window.socket = this;
+        this.url = String(url);
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send() {}
+      close() { this.readyState = 3; }
+    };
+  })()`;
+
+  it("resumes live voice after a late mic unmute and releases the mic and both contexts on room failure", async () => {
+    const id = await start("Hello voice");
+    const { page, until, during, press } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
+      await page.run(`Object.defineProperty(navigator, "wakeLock", { value: {
+        request: () => new Promise(resolve => { window.giveLock = () => resolve({release: async () => {window.released = true;}}); })
+      } })`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      const phase = (name: string) =>
+        until(`document.querySelector('[data-voice-phase="${name}"]') !== null`);
+      await phase("listening");
+      expect(String((await page.run("window.socket.url")).value)).toContain(
+        `/api/agents/${id}/voice/room?silence=`,
+      );
+      await page.run(
+        `Object.defineProperty(microphone, 'muted', {value:true, configurable:true}); microphone.dispatchEvent(new Event('mute'))`,
+      );
+      await page.run(visibility(true));
+      await page.run(visibility(false));
+      await phase("paused");
+      expect((await page.run("microphone.readyState")).value).toBe("live");
+      await page.run(`delete microphone.muted; microphone.dispatchEvent(new Event('unmute'))`);
+      await phase("listening");
+      await page.run(`socket.close(); socket.dispatchEvent(new CloseEvent('close'))`);
+      await phase("error");
+      await until(
+        `microphone.readyState === "ended" && contexts.length === 2 && contexts.every(c => c.state === "closed")`,
+      );
+      await page.run("window.giveLock()");
+      await until("window.released === true");
+      await press('[aria-label="Try voice again"]');
+      await phase("listening");
+      await page.run(`microphone.stop(); window.dispatchEvent(new Event('pageshow'))`);
+      await phase("error");
+      expect((await page.run("socket.readyState")).value).toBe(3);
+    });
+  });
+
+  it("ends live voice on a covering sheet and stops a microphone that arrives after the sheet", async () => {
+    const id = await start("Voice under a sheet");
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
       await page.run(`(() => {
-        const end = [...document.querySelectorAll('button')].find((b) => b.textContent === 'End');
-        end?.click();
+        const open = navigator.mediaDevices.getUserMedia;
+        navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { window.permit = () => resolve(open()); });
       })()`);
-      await until(`document.querySelector('[data-voice-phase]') === null`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      await until("window.permit !== undefined");
+      await press('button[aria-label="More"]');
+      await until(`document.querySelector('.chat-sheet') !== null`);
+      await page.run("window.permit()");
+      await until(`window.microphone !== undefined`);
+      expect((await page.run("microphone.readyState")).value).toBe("ended");
+      expect((await page.run("window.socket")).value).toBeUndefined();
+      await until(`contexts.every(c => c.state === "closed")`);
     });
   });
 
@@ -7672,9 +8243,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".ring")?.ariaDescription.includes("60% of Claude left") === true`,
       );
     });
-    const second = await openPage(`/a/${gpt}`, phone);
+    const second = await openPage(
+      `/a/${gpt}`,
+      phone,
+      `(() => {
+      const read = window.fetch;
+      window.limits = 0;
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/limits")) window.limits++;
+        return read(url, init);
+      };
+    })()`,
+    );
     await second.during(async () => {
       await second.until(`document.querySelector(".ring circle + circle") !== null`);
+      expect((await second.page.run("window.limits")).value).toBe(1);
       await second.press(".ring");
       await second.until(
         `document.querySelector(".chat-sheet")?.innerText.includes("12% left") === true`,
@@ -8163,6 +8746,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
     } finally {
       await worker.api("DELETE", `/profiles/${encodeURIComponent(profile)}`).catch(() => {});
+    }
+  });
+
+  it("picks a paired runner and working folder on New agent and starts it on that runner", async () => {
+    const runnerId = `mac-${Date.now().toString(36)}`;
+    const runnerName = "Work Mac";
+    const defaultCwd = "/Users/ada/work";
+    const customCwd = "/Users/ada/work/app";
+    let createdId: string | undefined;
+    try {
+      await worker.api("POST", "/runners", {
+        id: runnerId,
+        name: runnerName,
+        defaultCwd,
+      });
+
+      const fresh = await openPage("/new", { width: 375, height: 812 });
+      await fresh.during(async () => {
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"]') !== null`,
+        );
+        await fresh.press('.start [aria-label="Sandbox or runner"]');
+        await fresh.until(
+          `[...document.querySelectorAll(".sandbox-options button.item-head")].some((one) => one.textContent?.includes(${JSON.stringify(runnerName)}) && (one.click(), true))`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"] .gist')?.textContent === ${JSON.stringify(runnerName)}`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Project"]')?.textContent === "No project"`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(defaultCwd)}`,
+        );
+        await fresh.press('.start [aria-label="Working folder"]');
+        await fresh.until(`document.querySelector('.folder-form input') !== null`);
+        await fresh.page.run(`(() => {
+          const input = document.querySelector('.folder-form input');
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, ${JSON.stringify(customCwd)});
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await fresh.press('.folder-form button[type="submit"]');
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(customCwd)}`,
+        );
+        const task = `Run on runner ${runnerId}`;
+        await fresh.send(task);
+        await fresh.until(`location.pathname === "/"`);
+        const created = await vi.waitUntil(
+          async () => (await rows("/agents")).find((row) => row["task"] === task),
+          WAIT,
+        );
+        expect(created?.["target"]).toBe(`runner:${runnerId}`);
+        expect(created?.["cwd"]).toBe(customCwd);
+        createdId = typeof created?.["id"] === "string" ? created["id"] : undefined;
+      });
+    } finally {
+      if (createdId !== undefined) {
+        await worker.api("POST", `/agents/${createdId}/stop`).catch(() => {});
+      }
+      await worker.api("DELETE", `/runners/${encodeURIComponent(runnerId)}`).catch(() => {});
     }
   });
 });

@@ -1,16 +1,17 @@
+import { deferCovered } from "./covered.ts";
 import { Button } from "@earendil-works/elanor-react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { usePresence } from "./held.tsx";
-import { useAction, useNow } from "./hooks.ts";
+import { useAction } from "./hooks.ts";
 import { useBringBack } from "./away.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { PlaceBar } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
-import { amissWords, timelineOf, titleOf, whenOf } from "./scheduled.ts";
+import { amissWords, nextChange, timelineOf, titleOf, whenOf } from "./scheduled.ts";
 import type { Entry, Part } from "./scheduled.ts";
 import { Item } from "./settings-part.tsx";
 import { JobDetails } from "./standing.tsx";
@@ -21,7 +22,7 @@ type Refresh = () => Promise<void>;
 type Of<Kind extends Entry["kind"]> = Extract<Entry, { kind: Kind }>;
 
 /** What starts by itself: what repeats, by how often, and what is to come once. */
-export function ScheduledView({
+function ScheduledViewScreen({
   agents,
   refresh,
   needs,
@@ -34,8 +35,29 @@ export function ScheduledView({
   isShown: boolean;
   onMenu: () => void;
 }) {
-  const now = useNow();
+  const [now, setNow] = useState(Date.now);
   const parts = useMemo(() => timelineOf(agents, now), [agents, now]);
+  const next = nextChange(parts, now);
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wake = () => {
+      clearTimeout(timer);
+      if (!document.hidden) {
+        const current = Date.now();
+        if (current >= next) {
+          setNow(current);
+        } else {
+          timer = setTimeout(() => setNow(Date.now()), next - current);
+        }
+      }
+    };
+    wake();
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [next]);
   return (
     <section className="chat" aria-label="Scheduled">
       <PlaceBar title="Scheduled" needs={needs} isShown={isShown} onMenu={onMenu} />
@@ -48,7 +70,7 @@ export function ScheduledView({
             </p>
           )}
           {parts.map((part) => (
-            <PartOf key={part.heading} part={part} agents={agents} refresh={refresh} />
+            <PartOf now={now} key={part.heading} part={part} agents={agents} refresh={refresh} />
           ))}
         </div>
       </div>
@@ -56,21 +78,29 @@ export function ScheduledView({
   );
 }
 
+export const ScheduledView = deferCovered(
+  "scheduled",
+  ScheduledViewScreen,
+  (a, b) => !a.isShown && !b.isShown,
+);
+
 function PartOf({
+  now,
   part: { heading, entries, isFolded },
   agents,
   refresh,
 }: {
   part: Part;
+  now: number;
   agents: ReadonlyArray<AgentRow>;
   refresh: Refresh;
 }) {
-  const now = useNow();
   const [chosen, setChosen] = useState<boolean>();
   const isOpen =
     chosen ??
     (!isFolded ||
       entries.some((entry) => entry.kind === "job" && amissWords(entry.row, now) !== undefined));
+  const times = isOpen ? entries.map((entry) => whenOf(entry, now)) : [];
   const title = (
     <>
       {heading} <span className="count">{entries.length}</span>
@@ -91,13 +121,14 @@ function PartOf({
       {isOpen && (
         <ul className="settings-card">
           {entries.map((entry, index) => {
-            const when = whenOf(entry, now);
-            const before = heading === "Coming up" ? entries[index - 1] : undefined;
-            const isSameDay = before !== undefined && whenOf(before, now)?.days === when?.days;
+            const when = times[index];
+            const before = heading === "Coming up" ? times[index - 1] : undefined;
+            const isSameDay = before !== undefined && before.days === when?.days;
             return (
               <Row
                 key={keyOf(entry)}
                 entry={entry}
+                now={now}
                 when={
                   when && (
                     <time className="when">
@@ -125,19 +156,21 @@ function keyOf(entry: Entry): string {
 }
 
 function Row({
+  now,
   entry,
   when,
   agents,
   refresh,
 }: {
   entry: Entry;
+  now: number;
   when: ReactNode;
   agents: ReadonlyArray<AgentRow>;
   refresh: Refresh;
 }) {
   switch (entry.kind) {
     case "job":
-      return <JobRow entry={entry} when={when} refresh={refresh} />;
+      return <JobRow now={now} entry={entry} when={when} refresh={refresh} />;
     case "watch":
       return <WatchRow entry={entry} refresh={refresh} />;
     case "later":
@@ -198,8 +231,17 @@ function Leaving({ isGone, children }: { isGone: boolean; children: ReactNode })
   ) : null;
 }
 
-function JobRow({ entry, when, refresh }: { entry: Of<"job">; when: ReactNode; refresh: Refresh }) {
-  const now = useNow();
+function JobRow({
+  now,
+  entry,
+  when,
+  refresh,
+}: {
+  now: number;
+  entry: Of<"job">;
+  when: ReactNode;
+  refresh: Refresh;
+}) {
   const { agent, row } = entry;
   const { keeps } = useEndings(agent.id, refresh);
   const { title, detail } = titleOf(entry);

@@ -1,4 +1,6 @@
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
+import type { ListUpdate } from "../clients/pi-roam/list-update.ts";
+import type { RunnerRecord } from "../src/runner-protocol.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
@@ -180,8 +182,11 @@ async function answerOf<T>(response: Response): Promise<T> {
   return response.json();
 }
 
-async function read<T>(path: string): Promise<T> {
-  const response = await call(path, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const response = await call(path, {
+    signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
+  });
   return answerOf<T>(response);
 }
 
@@ -329,7 +334,10 @@ export const api = {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
-  list: () => read<{ agents: Array<AgentRow>; approvals: Array<Approval> }>("/list"),
+  list: (cursor?: string) =>
+    read<ListUpdate<AgentRow> & { owner?: string; approvals?: Array<Approval> }>(
+      cursor === undefined ? "/list" : `/list?since=${encodeURIComponent(cursor)}`,
+    ),
   snapshot: async (
     id: string,
     signal?: AbortSignal,
@@ -343,7 +351,7 @@ export const api = {
   },
   sinceAsked: (id: string) => read<SinceAsked>(`/agents/${id}/since-asked`),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
-    const { body } = await call(`/agents/${id}/stream`, { signal });
+    const { body } = await call(`/agents/${id}/stream?deltas=1`, { signal });
     if (body === null) {
       throw new Error("The server sent an empty stream");
     }
@@ -405,7 +413,8 @@ export const api = {
     change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
   limits: () => read<Limits>("/limits"),
-  search: (text: string) => read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`),
+  search: (text: string, signal: AbortSignal) =>
+    read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`, signal),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (of: {
     task: string;
@@ -417,6 +426,8 @@ export const api = {
     /** A project's id. Without `repo` the agent starts in the project's repository. */
     project?: string;
     repo?: string;
+    target?: string;
+    cwd?: string;
     sandboxProvider?: SandboxProvider;
     /** Saved Chrome profile name for a sandbox. */
     profile?: string;
@@ -546,6 +557,7 @@ export const api = {
   /** Its agents stay, in no project. */
   removeProject: (id: string) => remove(`/projects/${id}`),
   profiles: () => read<Array<ProfileRow>>("/profiles"),
+  runners: () => read<Array<RunnerRecord>>("/runners"),
   createProfile: (name: string) => write<ProfileRow>("/profiles", { name }),
   deleteProfile: (name: string) => remove(`/profiles/${encodeURIComponent(name)}`),
   agentProfile: (id: string) => read<{ profile: string | null }>(`/agents/${id}/profile`),

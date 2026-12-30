@@ -12,6 +12,7 @@ import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
+import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
 import { sinceAsked } from "../src/since-asked.ts";
@@ -1639,6 +1640,41 @@ if (many > 0) {
     );
   }
 }
+const listChanges = new ListChanges();
+const lastRows = new Map();
+let lastApprovals;
+let approvalsVersion = 0;
+function listSince(since) {
+  const rows = new Map(agents.map((one) => [one.id, withEnd(one)]));
+  for (const [id, row] of rows) {
+    const now = JSON.stringify(row);
+    if (lastRows.get(id) !== now) {
+      listChanges.change(id);
+      lastRows.set(id, now);
+    }
+  }
+  for (const id of lastRows.keys()) {
+    if (!rows.has(id)) {
+      listChanges.change(id);
+      lastRows.delete(id);
+    }
+  }
+  const pending = JSON.stringify(approvals);
+  if (pending !== lastApprovals) {
+    approvalsVersion++;
+    lastApprovals = pending;
+  }
+  const [from, approvalsAt] = since?.split("/") ?? [];
+  const { cursor, ids } = listChanges.since(from);
+  const removed = ids?.filter((id) => !rows.has(id));
+  return {
+    cursor: `${cursor}/${approvalsVersion}`,
+    ...(ids !== undefined && { delta: true }),
+    ...(removed?.length && { removed }),
+    agents: ids === undefined ? [...rows.values()] : ids.flatMap((id) => rows.get(id) ?? []),
+    ...((ids === undefined || String(approvalsVersion) !== approvalsAt) && { approvals }),
+  };
+}
 let timesRead = 0;
 const goOn = () => {
   timesRead += 1;
@@ -2323,6 +2359,28 @@ const stored = (provider, type, daysAgo) => ({ provider, type, updatedAt: now - 
 const settings = {
   sandboxProvider: "cloudflare",
   profiles: [],
+  runners: [
+    {
+      id: "mac",
+      owner: "ada",
+      name: "MacBook Pro",
+      hostname: "adas-macbook-pro",
+      platform: "darwin",
+      defaultCwd: "/Users/ada/work",
+      online: true,
+      createdAt: now - 14 * DAY,
+    },
+    {
+      id: "studio",
+      owner: "ada",
+      name: "Mac Studio",
+      hostname: "mac-studio",
+      platform: "darwin",
+      defaultCwd: "/Users/ada",
+      online: false,
+      createdAt: now - 30 * DAY,
+    },
+  ],
   signIns: [
     {
       provider: "anthropic",
@@ -2571,6 +2629,9 @@ function settingsAnswer(method, kind, id, body, query) {
     settings.profiles.push(profile);
     return profile;
   }
+  if (kind === "runners" && method === "GET") {
+    return settings.runners;
+  }
   if (kind === "sandbox-provider") {
     if (method === "PUT") {
       settings.sandboxProvider = body.provider;
@@ -2799,7 +2860,7 @@ async function answer(method, path, body, query) {
   }
   if (kind === "list") {
     goOn();
-    return { agents: agents.map(withEnd), approvals };
+    return listSince(query.get("since"));
   }
   if (kind === "approvals") {
     if (method === "POST" && body.reason?.includes("fail")) {
@@ -2853,6 +2914,7 @@ async function answer(method, path, body, query) {
     agents.unshift(
       Object.assign(
         made,
+        typeof body.target === "string" && body.target !== "" && { target: body.target },
         repo && { repo },
         (into ?? repo) && { project: inProject(into?.id) ?? projectOfRepo(repo) },
       ),

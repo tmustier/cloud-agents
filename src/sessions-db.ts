@@ -3,6 +3,7 @@ import type { AppBatch } from "./app-events";
 import { controlNameForOwner } from "./auth";
 import { formatError } from "./parse";
 import { MAX_ROWS } from "./session-query";
+import { missingMethod } from "./session-queries";
 import { SessionStore } from "./sessions";
 import type { QueryResult } from "./session-query";
 import type { SandboxEvent } from "./sandbox-usage";
@@ -26,6 +27,7 @@ type Copying = {
 export class Sessions extends DurableObject<Env> {
   readonly #store: SessionStore;
   #copying: Copying | undefined;
+  #cursor: string | undefined;
 
   /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
   revision(): string {
@@ -93,11 +95,18 @@ export class Sessions extends DurableObject<Env> {
 
   /** Copies the new entries of every agent that may have some; answers the agents that could not be read. */
   async #copy(owner: string): Promise<Array<string>> {
-    const agents = await exports.Control.getByName(
-      controlNameForOwner(owner, this.env.OWNER),
-    ).listAgents(owner, true);
+    const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+    const { agents, cursor, full } = await control
+      .sessionsAgents(owner, this.#cursor)
+      .catch(async (error: unknown) => {
+        if (!missingMethod(error, "sessionsAgents")) {
+          throw error;
+        }
+        return { agents: await control.listAgents(owner, true), cursor: undefined, full: true };
+      });
     this.#store.setAgents(agents);
-    const queue = this.#store.behind(agents);
+    const queue = this.#store.behind(agents, full);
+    this.#cursor = cursor;
     const failed: Array<string> = [];
     const worker = async () => {
       for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
@@ -108,8 +117,9 @@ export class Sessions extends DurableObject<Env> {
           let after = next.through;
           for (;;) {
             const page = await agent.sessionRows(after);
-            this.#store.add(id, page, startedAt);
-            if (page.through <= after) {
+            const complete = page.complete === true || page.through <= after;
+            this.#store.add(id, { ...page, complete }, startedAt);
+            if (complete) {
               break;
             }
             after = page.through;
