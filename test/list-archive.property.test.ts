@@ -218,7 +218,7 @@ it("reading the last visible answer commutes with any number of silent wake-ups"
 
 const day = 86_400_000;
 const now = 40 * day;
-const weekAgo = now - 7 * day;
+const archiveBoundary = now - 2 * day;
 const rest = fc.record({
   child: fc.boolean(),
   reason: fc.oneof(
@@ -258,7 +258,8 @@ it("sweeps just quiet active families, leaving open questions and their helpers'
           family = { ids: [], kept: false };
           families.push(family);
         }
-        const due = weekAgo + offset;
+        const due = archiveBoundary + offset;
+        const updatedAt = reason === "worked" ? due : day;
         const question = reason === "question" || reason === "failed with question";
         const status =
           reason === "working"
@@ -281,7 +282,7 @@ it("sweeps just quiet active families, leaving open questions and their helpers'
           id,
           status,
           archived ? day : null,
-          reason === "worked" ? due : day,
+          updatedAt,
           reason === "seen" ? due : day,
           reason === "unread" ? 1 : 2,
           question ? JSON.stringify([ask(day)]) : null,
@@ -292,7 +293,7 @@ it("sweeps just quiet active families, leaving open questions and their helpers'
         );
         const waiting =
           question || reason === "working" || reason === "approval" || reason === "scheduled";
-        if (parent !== null && !waiting) {
+        if (parent !== null && !waiting && updatedAt < now - 3 * day) {
           dueBackups.push(id);
         }
         if (!archived) {

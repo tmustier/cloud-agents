@@ -12,12 +12,12 @@ const agent = (id: string, daysAgo: number, more: Partial<Agent> = {}): Agent =>
   ...more,
 });
 
-it("archives what has been at rest and unlooked at for more than seven days", () => {
+it("archives what has been at rest and unlooked at for more than two days", () => {
   expect(
     quietFamilies(
       [
-        agent("old", 8),
-        agent("recent", 6),
+        agent("old", 3),
+        agent("recent", 2),
         agent("looked", 30, { seenAt: NOW - DAY }),
         agent("failed", 8, { status: "failed" }),
       ],
@@ -53,6 +53,15 @@ it("keeps what is put off, and starts over once it is back", () => {
     agent(String(until - NOW), 30, { later: { at: NOW - 20 * DAY, until }, ...more });
   const agents = [put(NOW + DAY), put(NOW - DAY), put(NOW - 9 * DAY)];
   expect(quietFamilies(agents, NOW).map(({ id }) => id)).toEqual([String(-9 * DAY)]);
+});
+
+it("keeps a quiet parent and siblings while a child has an open question", () => {
+  const family = [
+    agent("parent", 30),
+    agent("child", 30, { parentId: "parent", needsYou: "question" }),
+    agent("sibling", 30, { parentId: "parent" }),
+  ];
+  expect(quietFamilies(family, NOW)).toEqual([]);
 });
 
 it("returns exactly the active family it checked, descendants first", () => {

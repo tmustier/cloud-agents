@@ -203,7 +203,7 @@ it("keeps private changes private and removes shared agents after unsharing, a r
   expect(await get(back.cursor)).toMatchObject({ replaceShared: true, agents: [] });
 });
 
-it("expires approvals without a write, and quietly archives after a week even with a cursor", async () => {
+it("expires approvals without a write, and quietly archives after two days even with a cursor", async () => {
   vi.useFakeTimers();
   try {
     const { control } = open();
@@ -226,7 +226,7 @@ it("expires approvals without a write, and quietly archives after a week even wi
     const expired = await get(waiting.cursor);
     expect(expired.approvals).toEqual([]);
     expect(expired.agents).toMatchObject([{ id: "b", pendingApprovals: 0, status: "running" }]);
-    vi.setSystemTime(Date.now() + 8 * 86_400_000);
+    vi.setSystemTime(Date.now() + 3 * 86_400_000);
     expect((await get(expired.cursor)).agents).toMatchObject([{ id: "a", archivedAt: Date.now() }]);
   } finally {
     vi.useRealTimers();

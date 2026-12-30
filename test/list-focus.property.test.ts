@@ -310,7 +310,7 @@ it("an interrupted Later no longer resets the quiet clock, but an actual return 
           ...(i ? { parentId: "head" } : { later: { at, until: now + wait } }),
           ...(interrupted && Boolean(i) === helper && interruption),
         }));
-      expect(quietFamilies(rows(false), now + wait + 7 * day)).toEqual([]);
+      expect(quietFamilies(rows(false), now + wait + 2 * day)).toEqual([]);
       expect(quietFamilies(rows(true), now).map(({ id }) => id)).toEqual(["helper", "head"]);
     }),
   );

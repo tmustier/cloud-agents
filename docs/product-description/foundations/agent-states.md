@@ -72,7 +72,7 @@ Archived families live in Archive. A distant one-off, a deferred family (Later) 
 
 ## Archived, and how an agent gets there and back
 
-An owner can archive at rest or explicitly stop first. An agent can request self-archive, subject to unfinished work and unanswered questions. The quiet sweep considers the whole family after seven days, not all old rows. A separate retention clock applies to sandbox backups after archive. Restore reactivates descendants; writing restores its recipient. See [Archive](../chat/archiving.md).
+An owner can archive at rest or explicitly stop first. An agent can request self-archive, subject to unfinished work and unanswered questions. The quiet sweep considers the whole family after two days, not all old rows. A separate retention clock applies to sandbox backups after archive. Restore reactivates descendants; writing restores its recipient. See [Archive](../chat/archiving.md).
 
 ## How fresh each place is
 

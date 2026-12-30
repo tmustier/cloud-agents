@@ -28,8 +28,9 @@ function setUp() {
     });
     const worked = Date.now() - quietDays * DAY;
     sql.exec(
-      "UPDATE agents SET parent_id = 'root', updated_at = ?, archived_at = ? WHERE id = ?",
+      "UPDATE agents SET parent_id = 'root', updated_at = ?, seen_at = ?, archived_at = ? WHERE id = ?",
       worked,
+      Date.now(),
       isArchived ? worked : null,
       id,
     );

@@ -301,7 +301,7 @@ export function writeSeenBelow(sql: StoredSql, owner: string, id: string) {
     .toArray();
 }
 
-/** Restoring resets the seven-day quiet clock without claiming the owner has read a particular message. */
+/** Restoring resets the two-day quiet clock without claiming the owner has read a particular message. */
 export function writeRestored(sql: Sql, owner: string, id: string, now: number): void {
   sql.exec(
     `UPDATE agents SET archived_at = NULL, later = NULL,

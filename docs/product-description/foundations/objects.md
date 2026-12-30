@@ -101,7 +101,7 @@ Owner identity determines sign-ins, cost and approval authority. Workspace read 
 | Line and suggestions | At most 120 characters for the line and three suggested replies up to 60 characters each. A list preview is not a reply button. |
 | Questions | Up to 10 per current set. Free text, 2–5 options (labels up to 60 chars, `about` up to 160, `effect`/`why` up to 300), or a `fill` (1–6 fields), `connect` or `secret` card. |
 | Context | The measured model’s compaction threshold where set, otherwise its window. A million-token model compacts at 500,000 (except Antigravity, which compacts its own). |
-| Quiet, archive and backups | Three days folds quiet Done rows in Threads while a far-off wait lives under Scheduled. The seven-day quiet sweep and a separate week of backup retention (three days for a child after it last worked) start at different events. |
+| Quiet, archive and backups | Three days folds quiet Done rows in Threads while a far-off wait lives under Scheduled. The two-day quiet sweep and a separate week of backup retention (three days for a child after it last worked) start at different events. |
 | Page storage and refresh | See [navigation](navigation.md) for in-memory, device and Worker state, and [turns](turn-model.md) for holds and alerts. |
 
 Source: `src/protocol.ts`, `src/control.ts`, `src/agent.ts`, `src/agent-rows.ts`, `src/asks.ts`, `src/fill-ask.ts`, `src/connect-ask.ts`, `src/secret-ask.ts`, `src/keep-secret.ts`, `src/models.ts`, `src/audio.ts`, `src/outcome.ts`, `src/quiet.ts`, `src/approvals.ts`, `src/sharing.ts`, `web/sections.ts`, `web/chat.tsx`.

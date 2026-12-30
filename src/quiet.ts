@@ -2,8 +2,8 @@ import { isPutOff, returnAt } from "../clients/pi-roam/later.ts";
 import { familiesOf, isAgentBusy } from "./protocol.ts";
 import type { AgentRecord } from "./protocol.ts";
 
-// The owner's number: "auto archive after 7".
-const ARCHIVE_AFTER_MS = 7 * 24 * 3_600_000;
+// user-rule: 2026-12-30 — "2 day rule makes sense"
+const ARCHIVE_AFTER_MS = 2 * 24 * 3_600_000;
 
 type Resting = Pick<
   AgentRecord,
