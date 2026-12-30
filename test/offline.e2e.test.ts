@@ -7976,6 +7976,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
   });
 
+  it("composes a reply on a question card in Focus, closes the open ask, and shows a later question", async () => {
+    const id = await start(
+      ask({
+        question: "Add a key for the test?",
+        secret: { name: "FOCUS_REPLY_KEY", kind: "env" },
+      }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    const { until, press, write, shows, during } = await openPage("/focus", {
+      width: 390,
+      height: 844,
+    });
+    const nextAsk = ask({
+      question: "Try another route?",
+      options: [{ label: "Yes" }, { label: "No" }],
+    });
+    await during(async () => {
+      await shows("Add a key for the test?");
+      await press(".focus-card .reply-line");
+      await write(nextAsk);
+      await press('.reply-box button[aria-label="Send"]');
+      await says(id, "user", nextAsk);
+      await shows("Try another route?");
+      await until(`document.querySelector(".focus-card .reply-line") !== null`);
+    });
+  });
+
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {
     for (let index = 0; index < 14; index += 1) {
       await start(`Filler ${index}`);
