@@ -51,8 +51,8 @@ const cacheOf = (path: string): string =>
       ? LOGO_CACHE
       : "no-store";
 
-/** Of the script in `index.html` that sets the page's colours before it is first drawn. */
-export const FIRST_SCRIPT = "sha256-1cypC/EvcMhxjmoSq0eM8h9Qs8fT9P3Bi3gaWEmmOM4=";
+/** Of the script in `index.html` that sets the page's colours and lets the opening cloud squish before the bundle loads. */
+export const FIRST_SCRIPT = "sha256-ir6CmGNPgz4UIyY4ZdOPK7eWGunekKWydJnOQGrRtBk=";
 
 const PAGE_HEADERS = {
   "content-security-policy": [
