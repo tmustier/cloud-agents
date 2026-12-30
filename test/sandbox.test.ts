@@ -446,6 +446,43 @@ describe("workspace backups", () => {
   });
 
   it.runIf(process.platform === "linux")(
+    "loads once per KB mount, even if a saved machine kept its marker but lost the mount",
+    () => {
+      const folder = mkdtempSync(join(tmpdir(), "kb-wrapper-"));
+      try {
+        const store = join(folder, "store");
+        mkdirSync(join(store, "scripts/kb"), { recursive: true });
+        writeFileSync(join(store, "scripts/kb/kb"), 'print("ready")');
+        writeFileSync(
+          join(folder, "curl"),
+          "#!/bin/sh\necho load >> requests; touch store/REVISION; echo 204\n",
+          { mode: 0o755 },
+        );
+        writeFileSync(join(folder, "kb-on-demand"), "");
+        const script = readFileSync("container/kb", "utf8")
+          .replaceAll("/run/kb-", "kb-")
+          .replaceAll("/opt/kb/", "./");
+        const run = () =>
+          execFileSync("sh", ["-c", script], {
+            cwd: folder,
+            env: { PATH: `${folder}:${process.env["PATH"]}` },
+            encoding: "utf8",
+            stdio: "pipe",
+            timeout: 5000,
+          });
+        expect(run()).toBe("ready\n");
+        expect(run()).toBe("ready\n");
+        expect(readFileSync(join(folder, "requests"), "utf8")).toBe("load\n");
+        rmSync(join(store, "REVISION"));
+        expect(run()).toBe("ready\n");
+        expect(readFileSync(join(folder, "requests"), "utf8")).toBe("load\nload\n");
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(process.platform === "linux")(
     "rejects a short KB download before replacing the image and retries on the next request",
     async () => {
       const { state, sandbox } = setUp();
