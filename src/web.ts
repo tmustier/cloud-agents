@@ -21,13 +21,13 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/(?:accounts|sender))?|projects|profiles|providers|said(?:\/[\w-]{1,100}\/\d{1,3})?|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|app-events|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/(?:accounts|sender))?|projects|profiles|providers|said(?:\/[\w-]{1,100}\/\d{1,3})?|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
     ),
   ],
   [
     "PUT",
     new RegExp(
-      String.raw`^\/(?:workspace|details|sandbox-provider|cost-settings|cost-projects|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|${AGENT}\/profile)$`,
+      String.raw`^\/(?:workspace|app-events|details|sandbox-provider|cost-settings|cost-projects|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|${AGENT}\/profile)$`,
     ),
   ],
   [

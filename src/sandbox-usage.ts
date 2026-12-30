@@ -1,4 +1,4 @@
-import type { Cause, Upgrade } from "./sandbox-size";
+import type { Cause, Size } from "./sandbox-size";
 
 /** What started a sandbox. */
 export type WakeReason =
@@ -77,7 +77,7 @@ export type SandboxEvent =
   | ({
       event: "sandbox_usage";
       instance: string;
-      moveTo?: Upgrade;
+      moveTo?: Size;
       causes?: Array<Cause>;
     } & SandboxUsage &
       Allocation)
@@ -95,6 +95,10 @@ export type SandboxEvent =
     } & Allocation);
 
 export type SandboxStart = {
+  preferred?: { own: Size; project?: Size };
+  memoryMib?: number;
+  diskMb?: number;
+  vcpu?: number;
   startedAt: number;
   instance: string;
   reason: WakeReason;
