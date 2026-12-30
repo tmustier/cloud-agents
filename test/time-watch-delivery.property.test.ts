@@ -198,3 +198,203 @@ it("a failed GitHub wake does not block other agents and only unacknowledged new
     ),
   );
 });
+
+it("a late alarm result or receipt belongs to the watch it started with, not its replacement", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      agent,
+      fc.constantFrom("look", "receipt", "add"),
+      fc.nat(10),
+      fc.boolean(),
+      async (who, pause, offset, duplicate) => {
+        let now = epoch;
+        vi.spyOn(Date, "now").mockImplementation(() => now);
+        const entered = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const wait = async () => {
+          entered.resolve();
+          await resume.promise;
+        };
+        const heard: Array<string> = [];
+        const { api, open } = github(async (_who, key) => {
+          heard.push(key);
+          if (pause === "receipt") {
+            await wait();
+          }
+        });
+        const book = open();
+        const target = { repo, ref: "main" };
+        if (pause !== "add") {
+          await book.add(who, target);
+        }
+        const results = `commits/${sha}/status`;
+        api.set(results, { statuses: [{ id: 1, context: "test", state: "failure" }] });
+        const fetchNow = fetch;
+        vi.stubGlobal("fetch", async (request: string) => {
+          const response = await fetchNow(request);
+          if (pause !== "receipt" && new URL(request).pathname.endsWith(results)) {
+            vi.stubGlobal("fetch", fetchNow);
+            await wait();
+          }
+          return response;
+        });
+        const pending = pause === "add" ? book.add(who, target) : book.onJob();
+        await Promise.race([
+          entered.promise,
+          pending.then(() => {
+            throw new Error("watch finished before reaching the delay");
+          }),
+        ]);
+        await book.remove(who);
+        now += offset;
+        api.set(results, { statuses: [{ id: 2, context: "test", state: "pending" }] });
+        await book.add(who, target);
+        if (duplicate) {
+          await book.add(who, target);
+        }
+        resume.resolve();
+        await pending;
+        expect(heard).toHaveLength(pause === "receipt" ? 1 : 0);
+        expect(book.list(who)).toMatchObject([{ createdAt: now }]);
+        api.set(results, { statuses: [{ id: 3, context: "test", state: "success" }] });
+        expect(await open().onJob()).toBeUndefined();
+        expect(heard.at(-1)).toContain(`checks:${sha}:3`);
+        expect(open().list(who)).toEqual([]);
+      },
+    ),
+  );
+});
+
+const entry = fc.record({
+  review: fc.boolean(),
+  inline: fc.boolean(),
+  role: fc.constantFrom("MEMBER", "OWNER", "COLLABORATOR", "BOT", "NONE", "CONTRIBUTOR"),
+  marked: fc.boolean(),
+  hook: fc.constantFrom("missed", "direct", "repeated", "backwards"),
+});
+
+it("missed and replayed hooks plus the next look yield one wake per eligible comment or review", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.array(entry), fc.boolean(), async (entries, merge) => {
+      vi.spyOn(Date, "now").mockReturnValue(epoch + 111);
+      const heard: Array<string> = [];
+      const prefix = `github:https://github.com/${repo}/pull/7:`;
+      const { api, open } = github(async (_who, key) => {
+        heard.push(key);
+      });
+      const book = open();
+      await book.add("amy", { repo, number: 7 });
+      const expected = [];
+      const comments = [];
+      const reviews = [];
+      const inlineComments = [];
+      for (const [index, event] of entries.entries()) {
+        const id = index + 1;
+        const at = new Date(epoch + index * 1000).toISOString();
+        const comment = {
+          id,
+          created_at: at,
+          author_association: event.role === "BOT" ? "NONE" : event.role,
+          user: { login: "dev", type: event.role === "BOT" ? "Bot" : "User" },
+          body: event.marked ? "Done.\n<!-- cloud-agent -->" : "Check the colour",
+        };
+        const notices = [];
+        if (event.review) {
+          const review = { ...comment, state: "approved", submitted_at: at };
+          reviews.push({ ...review, state: "APPROVED" });
+          notices.push(
+            readGitHubDelivery("pull_request_review", {
+              action: "submitted",
+              pull_request: pull,
+              review,
+            }),
+          );
+          if (event.inline) {
+            const line = { ...comment, id: id + entries.length, pull_request_review_id: id };
+            inlineComments.push(line);
+            notices.push(
+              readGitHubDelivery("pull_request_review_comment", {
+                action: "created",
+                pull_request: pull,
+                comment: line,
+              }),
+            );
+          }
+        } else {
+          comments.push(comment);
+          notices.push(readGitHubDelivery("issue_comment", { action: "created", issue, comment }));
+        }
+        if (!event.marked && event.role !== "NONE" && event.role !== "CONTRIBUTOR") {
+          expected.push(`${prefix}${event.review ? "review" : "comment"}:${id}`);
+        }
+        if (event.hook === "backwards") {
+          notices.reverse();
+        }
+        for (const news of notices) {
+          if (news && event.hook !== "missed") {
+            await book.tell(repo, news);
+            if (event.hook === "repeated") {
+              await book.tell(repo, news);
+            }
+          }
+        }
+      }
+      api.set("issues/7/comments", comments);
+      api.set("pulls/7/reviews", reviews);
+      api.set("pulls/7/comments", inlineComments);
+      await open().onJob();
+      await open().onJob();
+      expect(heard.sort()).toEqual(expected.sort());
+      const closed = new Date(epoch + 600_000).toISOString();
+      api.set("pulls/7", { ...pull, state: "closed", merged: merge, closed_at: closed });
+      expect(await open().onJob()).toBeUndefined();
+      expect(heard).toEqual([...expected, `${prefix}closed:${closed}`]);
+      expect(open().list("amy")).toEqual([]);
+    }),
+  );
+});
+
+it("a late alarm can end a checkless commit only after the grace period and while Actions isn't waiting", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(
+        fc.record({
+          elapsed: fc.oneof(
+            fc.constantFrom(-1, 599_999, 600_000, 600_001),
+            fc.integer({ min: 0, max: 3_600_000 }),
+          ),
+          waiting: fc.boolean(),
+        }),
+      ),
+      async (looks) => {
+        let now = epoch;
+        vi.spyOn(Date, "now").mockImplementation(() => now);
+        const heard: Array<string> = [];
+        const { api, open } = github(async (_who, key) => {
+          heard.push(key);
+        });
+        await open().add("amy", { repo, ref: "main" });
+        let ended = false;
+        for (const { elapsed, waiting } of [...looks, { elapsed: 600_000, waiting: false }]) {
+          now = epoch + elapsed;
+          api.set(`commits/${sha}/check-suites`, {
+            check_suites: [
+              { app: { slug: "build" }, status: "queued", latest_check_runs_count: 0 },
+              {
+                app: { slug: "github-actions" },
+                status: waiting ? "queued" : "completed",
+                latest_check_runs_count: 0,
+              },
+            ],
+          });
+          ended ||= elapsed >= 600_000 && !waiting;
+          const reschedule = await open().onJob();
+          expect(reschedule === undefined).toBe(ended);
+          expect(heard).toEqual(
+            ended ? [`github:https://github.com/${repo}/commit/${sha}:none:${sha}`] : [],
+          );
+        }
+      },
+    ),
+  );
+});
