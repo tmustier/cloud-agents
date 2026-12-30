@@ -723,7 +723,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       needsApp: { hasOther: true },
     });
     const page = await signInGmail(await setUpGmail("gmail-work", work, { app: "other" }));
-    expect(await page.text()).toContain("gmail-work is connected");
+    expect(await page.text()).toContain("Gmail (Work) is connected");
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toEqual(
         expect.arrayContaining([
@@ -1750,7 +1750,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("needs one approval for Gmail's own prompt on a plain send, reply, reply-all and draft, including signed mail", async () => {
     const connected = await signInGmail(await setUpGmail("gmail", {}, { app }));
-    expect(await connected.text()).toContain("gmail is connected");
+    expect(await connected.text()).toContain("Gmail is connected");
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toContainEqual(
         expect.objectContaining({ id: "gmail", state: "ready", approval: 3 }),
