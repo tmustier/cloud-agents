@@ -57,11 +57,15 @@ function Earlier({ icon, name, updatedBy }: { icon: ReactNode; name: string; upd
 
 /** An agent's screen in the conversation: live while the agent works, and as it was sent otherwise. A press opens it. */
 export function DesktopShown({ agent, ...shown }: Shown & { agent: string }) {
-  const { view, problem } = useKept(shown, parseDesktopView);
-  const isLatest = useContext(LiveDesktopContext) === shown.id;
   if (shown.updatedBy !== undefined) {
     return <Earlier icon={<DesktopIcon />} name="Desktop" updatedBy={shown.updatedBy} />;
   }
+  return <DesktopPicture agent={agent} {...shown} />;
+}
+
+function DesktopPicture({ agent, ...shown }: Shown & { agent: string }) {
+  const { view, problem } = useKept(shown, parseDesktopView);
+  const isLatest = useContext(LiveDesktopContext) === shown.id;
   if (view === undefined) {
     return problem === undefined ? <Loading what="desktop" /> : <Notice problem={problem} />;
   }

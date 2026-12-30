@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   distanceMeters,
@@ -139,7 +139,7 @@ function useUserLocation(onCenter: (coords: UserLocation) => void) {
 }
 
 /** A native interactive map, places explorer, or day-by-day itinerary rendered in the conversation. */
-export function MapView({
+function MapScreen({
   id,
   name,
   shared,
@@ -194,8 +194,8 @@ export function MapView({
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(fileUrl(id, shared))
+    const request = new AbortController();
+    fetch(fileUrl(id, shared), { signal: request.signal })
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`Could not load map (${response.status})`);
@@ -205,18 +205,18 @@ export function MapView({
         if ("error" in parsed) {
           throw new Error(parsed.error);
         }
-        if (!cancelled) {
+        if (!request.signal.aborted) {
           setSpec(parsed.spec);
           setSelectedId(parsed.spec.places[0]?.id);
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
+        if (!request.signal.aborted) {
           setProblem(error instanceof Error ? error.message : "Could not load map");
         }
       });
     return () => {
-      cancelled = true;
+      request.abort();
     };
   }, [id, shared]);
 
@@ -1359,3 +1359,5 @@ export function MapView({
     </>
   );
 }
+
+export const MapView = memo(MapScreen);

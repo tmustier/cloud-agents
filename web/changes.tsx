@@ -198,7 +198,7 @@ function SentFiles({
 }) {
   const now = useMinute();
   const pictures = files.filter(({ contentType }) => contentType.startsWith("image/"));
-  const others = files.filter((file) => !pictures.includes(file));
+  const others = files.filter(({ contentType }) => !contentType.startsWith("image/"));
   return (
     <div className="sent">
       <h2>Sent</h2>
