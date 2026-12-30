@@ -489,6 +489,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   /** With this machine's test login, or else by the cloud agent that runs these tests and reads their output. */
   async function signInToModel() {
+    if (process.env["GITHUB_ACTIONS"] === "true") {
+      const key = requiredSetting("E2E_ANTHROPIC_API_KEY");
+      expect((await api("PUT", "/credentials/anthropic", { type: "api_key", key })).status).toBe(
+        200,
+      );
+      return;
+    }
     if (existsSync(TEST_LOGIN)) {
       const anthropic = await anthropicTestCredential(TEST_LOGIN);
       expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
