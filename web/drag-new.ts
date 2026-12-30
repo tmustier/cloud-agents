@@ -90,19 +90,19 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         window.removeEventListener("pointercancel", cancel);
         window.removeEventListener("keydown", key, { capture: true });
         cancelAnimationFrame(frame);
-        const address = over?.dataset["new"];
+        const address = drops && isDragging ? dropAt(at.x, at.y)?.dataset["new"] : undefined;
         mark(undefined);
         button.style.translate = "";
         delete button.dataset["dragging"];
         delete document.documentElement.dataset["draggingNew"];
+        spent.current = isDragging || pointerType !== "mouse";
         if (!drops) {
           return;
         }
-        spent.current = isDragging || pointerType !== "mouse";
         if (spent.current) {
           spendClick();
         }
-        if (isDragging && address !== undefined) {
+        if (address !== undefined) {
           go(address);
         } else if (spent.current && isAt(from, at.x, at.y)) {
           // A browser makes no click of a touch that slid, so a finger's press is told by where it lifts.
