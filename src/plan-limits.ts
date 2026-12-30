@@ -19,7 +19,11 @@ export type PlanLimits = {
 };
 
 /** `GET /limits`: every subscription's by its provider. Beside them the Claude subscription's, as pages from before `plans` read it. */
-export type Limits = PlanLimits & { plans: { [provider: string]: PlanLimits } };
+export type Limits = PlanLimits & {
+  plans: { [provider: string]: PlanLimits };
+  /** The providers that didn't say when last asked. A Worker from before 30 December 2026 leaves it out. */
+  unread?: ReadonlyArray<string>;
+};
 
 const CLAUDE_WINDOWS = [
   { name: "5h", hours: 5 },

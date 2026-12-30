@@ -3449,18 +3449,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await offered("xai")).toContain("xai/grok-4.7");
     await says(await start("Hello", { model: "xai/grok-4.7" }), "assistant", "Grok says hello");
 
-    const { json: asked } = await worker.api("POST", "/logins", {
-      provider: "opencode-go",
-      method: "api_key",
-    });
-    const login = isJsonObject(asked) ? String(asked["id"]) : "";
-    await worker.api("POST", `/logins/${login}`, { answer: "offline-key" });
+    const addGoKey = async (answer: string) => {
+      const { json } = await worker.api("POST", "/logins", {
+        provider: "opencode-go",
+        method: "api_key",
+      });
+      const id = isJsonObject(json) ? String(json["id"]) : "";
+      await worker.api("POST", `/logins/${id}`, { answer });
+    };
+    await addGoKey("refused");
+    await vi.waitFor(async () => {
+      expect((await worker.api("GET", "/limits")).json).toMatchObject({ unread: ["opencode-go"] });
+    }, WAIT);
+    await addGoKey("offline-key");
     await vi.waitFor(async () => {
       expect((await worker.api("GET", "/limits")).json).toMatchObject({
         plans: {
           xai: { windows: [{ hours: 168, used: 0.36 }] },
           "opencode-go": { windows: [{ used: 0.08 }, { used: 0.27 }, { used: 0.41 }] },
         },
+        unread: [],
       });
     }, WAIT);
 

@@ -1,6 +1,7 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
 // PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
 // PREVIEW_READABLE=1 keeps the names of functions, for a profile.
+// PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 import { execFileSync } from "node:child_process";
@@ -2202,6 +2203,7 @@ const DAY_MS = 86_400_000;
 const LIMITS = {
   at: 0,
   windows: [],
+  unread: (process.env.PREVIEW_UNREAD ?? "").split(","),
   plans: {
     radius: {
       at: Date.now(),
