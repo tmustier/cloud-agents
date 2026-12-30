@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+lib=/usr/local/libexec
+exec 9>/run/cloud-agents-browser.lock
+flock 9
+read -r expected < "$lib/guest-browser-parts"
+if [ -f /opt/remote-browser/sha256 ] && [ "$(cat /opt/remote-browser/sha256)" = "$expected" ]; then exit 0; fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+tail -n +2 "$lib/guest-browser-parts" | while read -r digest; do
+  # agent-default (not a user rule): 2026-12-30 — retry a transient proxy failure without repeating earlier parts.
+  curl -fsS --retry 2 -o part "https://environment.cloud-agents.internal/browser/$digest"
+  echo "$digest  part" | sha256sum -c --quiet -
+  cat part >> browser.tar.zst
+done
+"$lib/install-browser.sh" browser.tar.zst "$expected"

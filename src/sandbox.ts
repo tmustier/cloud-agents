@@ -272,7 +272,7 @@ function writeShell(folder: string, managed: boolean): string {
   ].join("\n");
 }
 
-const NO_CHROME = { ok: false, said: "This sandbox has no Chrome." };
+const NO_CHROME = { ok: false, said: "This sandbox has no interactive Chrome desktop." };
 
 // agent-default (not a user rule): 2026-12-27 — longest that work with a secret in a page may take.
 const IN_CHROME_TIMEOUT_S = 60;
@@ -816,7 +816,7 @@ export class Sandbox {
   async startDesktop(): Promise<string> {
     if (!this.#machine.desktop) {
       throw new Error(
-        "This sandbox has no desktop. Choose Cloudflare when starting a new agent to use Chrome.",
+        "This sandbox has no desktop. Choose Cloudflare when starting a new agent to use an interactive desktop.",
       );
     }
     await this.#enter("desktop");

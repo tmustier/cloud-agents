@@ -63,6 +63,8 @@ export abstract class RemoteMachine implements SandboxMachine {
     return {
       ...root,
       ...proxyEnv,
+      CHROME_PATH: "/usr/bin/google-chrome",
+      PUPPETEER_EXECUTABLE_PATH: "/usr/bin/google-chrome",
       BASH_ENV: "/run/agent-environment",
       GH_TOKEN: "added-by-egress",
       GIT_TERMINAL_PROMPT: "0",
@@ -206,6 +208,16 @@ cd "$work"
 echo '${skills.digest}  skills.tar.gz' | sha256sum -c -
 tar --no-same-owner -xzf skills.tar.gz
 test -d skills
+if [ -f src/browser-parts.json ]; then
+  install -D -m 644 desktop/chrome-policy.json /etc/opt/chrome/policies/managed/cloud-agents.json
+  install -D -m 755 scripts/install-browser.sh /usr/local/libexec/install-browser.sh
+  install -m 755 scripts/guest-browser/ensure-guest-browser /usr/local/libexec/
+  python3 -I -c 'import json; m=json.load(open("src/browser-parts.json")); print(m["sha256"]); [print(p["sha256"]) for p in m["parts"]]' > /usr/local/libexec/guest-browser-parts
+  install -m 755 scripts/guest-browser/google-chrome /usr/bin/google-chrome
+  ln -sf google-chrome /usr/bin/chromium
+  ln -sf google-chrome /usr/bin/google-chrome-stable
+  install -D -m 755 scripts/guest-browser/agent-browser /usr/local/bin/agent-browser
+fi
 if [ -e /opt/skills ]; then mv /opt/skills previous; fi
 mv skills /opt/skills`,
       skills.archive(),

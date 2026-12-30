@@ -57,4 +57,7 @@ if (!response.ok || (await response.json()).name !== 'npm') {
   throw new Error(`npm registry: ${response.status}`);
 }
 JS
+google-chrome --version | grep -F '159.0.8154.112'
+agent-browser --version | grep -F '0.45.1'
+google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --user-data-dir="$tmp/profile" --dump-dom 'data:text/html,<script>document.title="headless"</script>' 2>chrome-errors | grep -F '<title>headless</title>'
 echo 'sandbox parity passed'

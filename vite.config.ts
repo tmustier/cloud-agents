@@ -200,7 +200,7 @@ export default defineConfig((run) => ({
         }
         return {
           define: {
-            GUEST_SKILLS: JSON.stringify(guestSkills(join(import.meta.dirname, "container"))),
+            GUEST_SKILLS: JSON.stringify(guestSkills(join(import.meta.dirname, "container"), true)),
           },
         };
       },

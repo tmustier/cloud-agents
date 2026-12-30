@@ -514,7 +514,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await armOf(await start("hello", { sandboxProvider: "cloudflare" }))).not.toHaveProperty(
       "sandboxTrial",
     );
-    expect(await armOf(await start("Use the browser"))).not.toHaveProperty("sandboxTrial");
+    expect(await armOf(await start("Use the desktop"))).not.toHaveProperty("sandboxTrial");
     expect((await worker.api("PUT", path, { until: null })).json).not.toHaveProperty("trialUntil");
     expect(await armOf(await start("hello"))).not.toHaveProperty("sandboxTrial");
     await worker.api("POST", `/agents/${id}/messages`, {
