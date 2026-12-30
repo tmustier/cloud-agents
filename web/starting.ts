@@ -53,7 +53,7 @@ function confirm(startingId: string, id: string): void {
 
 /** Shows an agent in the list before the Worker has answered. */
 export function beginStart(
-  { task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo">,
+  { task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo" | "target">,
   bySpeech = false,
 ) {
   const now = Date.now();

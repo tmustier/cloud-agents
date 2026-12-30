@@ -82,6 +82,8 @@ function mail(to: string): string {
 
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
 
+const search = (words: string) => `/tool_search {"query":"${words}"}`;
+
 const askSignIn = (purpose: string) =>
   ask({
     question: "Sign in for the Send button?",
@@ -635,7 +637,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return isJsonObject(json) ? json : {};
   };
   const app = { id: "offline-app", secret: "offline-secret" };
-  const signInGmail = async ({ authUrl }: JsonObject) => {
+  const signInGmail = async ({ authUrl }: JsonObject, code = "offline") => {
     const address = new URL(String(authUrl));
     expect(address.origin).toBe("https://accounts.google.com");
     const asked = address.searchParams;
@@ -643,7 +645,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(asked.get("access_type")).toBe("offline");
     expect(asked.get("scope")).toContain("gmail.compose");
     const state = encodeURIComponent(asked.get("state") ?? "");
-    return fetch(`${worker.url}/connectors/callback?code=offline&state=${state}`, {
+    return fetch(`${worker.url}/connectors/callback?code=${code}&state=${state}`, {
       redirect: "manual",
     });
   };
@@ -1073,6 +1075,91 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/connectors/gmail");
   });
 
+  const lastResult = async (id: string) => {
+    const results = (await rows(`/agents/${id}/transcript`)).filter(
+      ({ role }) => role === "tool result",
+    );
+    return String(results.at(-1)?.["text"]);
+  };
+  it("tells agents and their owner when one of two accounts doesn't work, and mends it with one press", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await gmailIs({ sender: null });
+    await worker.api("PUT", "/connectors/gmail-alt", { service: "gmail", account: "alt" });
+    const altIs = async (row: JsonObject) =>
+      vi.waitFor(async () => {
+        expect(await rows("/connectors")).toContainEqual(
+          expect.objectContaining({ id: "gmail-alt", ...row }),
+        );
+      }, WAIT);
+    await altIs({ state: "not connected" });
+    const labels = `${search("gmail-alt list_labels")}\n/gmail-alt__list_labels {}`;
+
+    const id = await start(search("gmail alt search_threads"));
+    await says(id, "tool result", "gmail-alt: Not working now: Your owner hasn't finished signing");
+    expect(await lastResult(id)).toContain("Tools of gmail are left out");
+    expect(await lastResult(id)).not.toMatch(/Loaded|gmail__/);
+    const one = await start(search("gmail list_labels"));
+    await says(one, "tool result", "- gmail__list_labels");
+    expect(await lastResult(one)).not.toContain("gmail-alt");
+    const said = await start("/told Not working now");
+    await says(said, "assistant", "Not working now: Your owner hasn't finished signing in to it.");
+
+    const settingsShow = async (label: string, why: string, name: string) => {
+      const settings = await openPage("/settings/connections", { width: 402, height: 874 });
+      await settings.during(async () => {
+        const row = `[...document.querySelectorAll(".settings .item")].find((item) => item.innerText.includes("alt"))`;
+        await settings.until(`(${row})?.innerText.includes("${label}")`);
+        await settings.page.run(`(${row}).querySelector(".item-head").click()`);
+        await settings.until(`document.body.innerText.includes("${why}")`);
+        if (PICTURES !== undefined) {
+          writeFileSync(join(PICTURES, name), await settings.page.picture());
+        }
+      });
+    };
+    await settingsShow("Sign in", "its sign-in was never finished", "alt-unfinished.png");
+
+    const question = "Sign in to your other Gmail?";
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: ask({ question, connect: { connector: "gmail-alt", for: "agents" } }),
+    });
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const chat = await openPage(`/a/${id}`, { width: 402, height: 874 });
+    await chat.during(async () => {
+      await chat.until(`document.body.innerText.includes("Sign in to Google")`);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "alt-card.png"), await chat.page.picture());
+      }
+    });
+    const press = async () => {
+      const of = { agent: id, for: "agents" };
+      const { json } = await worker.api("POST", "/connectors/gmail-alt/sign-in", of);
+      return isJsonObject(json) ? json : {};
+    };
+    await signInGmail(await press());
+    await says(id, "assistant", "Gmail (alt) is connected.");
+    await altIs({ state: "ready" });
+    await worker.api("POST", `/agents/${id}/messages`, { text: labels });
+    await says(id, "tool result", "- gmail-alt__list_labels");
+    await vi.waitFor(async () => expect(await lastResult(id)).toContain("list_labels"), WAIT);
+
+    await signInGmail(await press(), "ended");
+    await altIs({ state: "ready" });
+    const late = await start(labels);
+    await says(late, "tool error", "the service ended the sign-in");
+    await altIs({ state: "failed", recovery: "sign-in" });
+    await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
+    await says(late, "tool result", "gmail-alt: Not working now: The service ended the sign-in");
+    await settingsShow("Sign in again", "The service ended the sign-in", "alt-ended.png");
+    await signInGmail(await press());
+    await altIs({ state: "ready" });
+    await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
+    await says(late, "tool result", "- gmail-alt__list_labels");
+    await worker.api("DELETE", "/connectors/gmail-alt");
+    await worker.api("DELETE", "/connectors/gmail");
+  });
+
   it("keeps what was typed into the form for an app while its owner is elsewhere on the page", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await gmailIs({ sender: null });
@@ -1220,6 +1307,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await chat.during(async () => {
       await chat.until(`document.querySelector(".chat .approval") !== null`);
       await picture("edit-card.png");
+      // Back again while it still grows.
+      await chat.page.run(`(async () => {
+        document.querySelector(".letter-preview").click();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        document.querySelector('.approval button[aria-label="Back to the small card"]').click();
+      })()`);
+      await chat.until(
+        `document.querySelector(".approval:popover-open") === null && document.querySelector(".letter-preview") !== null`,
+      );
       await chat.press(".letter-preview");
       await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
       await field("Cc", "masha@example.com, nobody");
@@ -3761,6 +3857,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchEnd");
       await until(`${flyer}.querySelector(".busy").dataset.face === "glad"`);
       await until(`${flyer}.querySelector(".busy").dataset.face === "busy"`);
+    });
+  });
+
+  it("lets the big cloud on Focus be pressed to squish and released to pop and scatter flyers", async () => {
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const hero = `document.querySelector(".hero")`;
+      const flyer = `document.querySelector(".flyer")`;
+      await until(`${hero}?.checkVisibility() && ${flyer}?.checkVisibility()`);
+      const { value: key } = await page.run(
+        `document.querySelector(".focus-card .who")?.textContent ?? ""`,
+      );
+      const { value: from } = await page.run(`(() => {
+        const { left, top, width, height } = ${hero}.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(from)) {
+        throw new Error("No big cloud on Focus");
+      }
+      const [x, y] = [Number(from["x"]), Number(from["y"])];
+      await page.touch("touchStart", x, y);
+      await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+      await page.touch("touchMove", x + 36, y + 6);
+      await page.touch("touchEnd");
+      await until(`${hero}.dataset.mood === "glad" && ${flyer}.dataset.flying === ""`);
+      await until(
+        `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
+      );
+      await until(`${flyer}.dataset.flying === undefined`);
+      expect(
+        (
+          await page.run(
+            `[location.pathname, document.querySelector("main").dataset.menu ?? "", document.querySelector(".focus-card .who")?.textContent ?? ""]`,
+          )
+        ).value,
+      ).toEqual(["/focus", "", key]);
     });
   });
 
@@ -7212,7 +7346,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await endsBy(488, 741);
       await leaves(488);
       await endsBy(400, 488);
-      await page.run(`${BOX}.blur()`);
+      // iOS takes the focus from the box between a press and its click, which has to find what was pressed.
+      expect(
+        await page.run(`(() => {
+          const model = document.querySelector('.start [aria-label="Model"]');
+          const { top } = model.getBoundingClientRect();
+          ${BOX}.blur();
+          model.focus();
+          return model.getBoundingClientRect().top - top;
+        })()`),
+      ).toEqual({ value: 0 });
       await leaves(874);
       await endsBy(741, 874);
       // As an iPhone had it with its keyboard open, which it took to be as high as the screen.
@@ -7264,6 +7407,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(
         `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
           .find((one) => one.textContent === "Off").click()`,
+      );
+      await until(
+        `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
+          .map((one) => one.getAttribute("aria-pressed")).join() === "false,true"`,
       );
       await vi.waitUntil(async () => (await refused()).includes("answered 410"), WAIT);
       await worker.api("PUT", "/app-events", { on: true });
@@ -8163,6 +8310,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
     } finally {
       await worker.api("DELETE", `/profiles/${encodeURIComponent(profile)}`).catch(() => {});
+    }
+  });
+
+  it("picks a paired runner and working folder on New agent and starts it on that runner", async () => {
+    const runnerId = `mac-${Date.now().toString(36)}`;
+    const runnerName = "Work Mac";
+    const defaultCwd = "/Users/ada/work";
+    const customCwd = "/Users/ada/work/app";
+    let createdId: string | undefined;
+    try {
+      await worker.api("POST", "/runners", {
+        id: runnerId,
+        name: runnerName,
+        defaultCwd,
+      });
+
+      const fresh = await openPage("/new", { width: 375, height: 812 });
+      await fresh.during(async () => {
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"]') !== null`,
+        );
+        await fresh.press('.start [aria-label="Sandbox or runner"]');
+        await fresh.until(
+          `[...document.querySelectorAll(".sandbox-options button.item-head")].some((one) => one.textContent?.includes(${JSON.stringify(runnerName)}) && (one.click(), true))`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"] .gist')?.textContent === ${JSON.stringify(runnerName)}`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Project"]')?.textContent === "No project"`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(defaultCwd)}`,
+        );
+        await fresh.press('.start [aria-label="Working folder"]');
+        await fresh.until(`document.querySelector('.folder-form input') !== null`);
+        await fresh.page.run(`(() => {
+          const input = document.querySelector('.folder-form input');
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, ${JSON.stringify(customCwd)});
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await fresh.press('.folder-form button[type="submit"]');
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(customCwd)}`,
+        );
+        const task = `Run on runner ${runnerId}`;
+        await fresh.send(task);
+        await fresh.until(`location.pathname === "/"`);
+        const created = await vi.waitUntil(
+          async () => (await rows("/agents")).find((row) => row["task"] === task),
+          WAIT,
+        );
+        expect(created?.["target"]).toBe(`runner:${runnerId}`);
+        expect(created?.["cwd"]).toBe(customCwd);
+        createdId = typeof created?.["id"] === "string" ? created["id"] : undefined;
+      });
+    } finally {
+      if (createdId !== undefined) {
+        await worker.api("POST", `/agents/${createdId}/stop`).catch(() => {});
+      }
+      await worker.api("DELETE", `/runners/${encodeURIComponent(runnerId)}`).catch(() => {});
     }
   });
 });

@@ -112,6 +112,14 @@ const CLOSED: ReadonlyArray<ClosedService> = [
 export const serviceName = (id: string): string =>
   [...BUILT_IN, ...SERVICES].find((one) => one.id === id)?.name ?? id;
 
+/** Its service, and which of the owner's accounts there when they gave it a name. */
+export const accountName = ({
+  id,
+  service,
+  account,
+}: Pick<Connector, "id" | "service" | "account">): string =>
+  `${serviceName(service ?? id)}${account === undefined ? "" : ` (${account})`}`;
+
 /** What the page shows: every service by name, and why some can't be connected. */
 export function directory() {
   const services = [
