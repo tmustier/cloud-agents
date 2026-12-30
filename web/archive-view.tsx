@@ -2,7 +2,7 @@ import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { memo, useDeferredValue, useMemo, useState } from "react";
-import { matching } from "../clients/pi-roam/agent-groups.ts";
+import { useMatching } from "./matching.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
@@ -38,13 +38,14 @@ function ArchiveViewScreen({
   const nodes = useMemo(() => archivedIn(agents), [agents]);
   const query = useDeferredValue(text.trim());
   const { restore } = useBringBack(agents);
+  const { matches, pending, problem } = useMatching(agents, query);
   const found = useMemo(() => {
     if (query === "") {
       return nodes;
     }
-    const ids = new Set(matching(agents, query).map(({ id }) => id));
+    const ids = new Set(matches.map(({ id }) => id));
     return nodes.filter((node) => familyOf(node).some(({ id }) => ids.has(id)));
-  }, [agents, nodes, query]);
+  }, [matches, nodes, query]);
   const shown = showsAll ? found : found.slice(0, FIRST);
   const today = new Date(useMinute());
   const days = Map.groupBy(shown, (node) => dayOf(archivedAtOf(node), today));
@@ -63,9 +64,14 @@ function ArchiveViewScreen({
               onChange={(event) => setText(event.target.value)}
             />
           </label>
-          {found.length === 0 && (
+          {problem !== undefined && <p className="quiet">{problem}</p>}
+          {found.length === 0 && problem === undefined && (
             <p className="quiet">
-              {query === "" ? "Nothing is archived yet." : `Nothing archived matches “${query}”.`}
+              {pending
+                ? "Searching…"
+                : query === ""
+                  ? "Nothing is archived yet."
+                  : `Nothing archived matches “${query}”.`}
             </p>
           )}
           {[...days].map(([day, inIt]) => (
