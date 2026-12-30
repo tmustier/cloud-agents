@@ -94,7 +94,7 @@ it("reserves incompatible starts, including child tasks, for full-image sandboxe
     { network: "runner:home" },
     { task: "Open my desktop" },
     { task: "Build a preview" },
-    { task: "Use Chrome" },
+    { task: "Use my browser profile" },
   ];
   const parentId = c.spawnAgent(input).record.id;
   for (const option of options) {
@@ -104,6 +104,9 @@ it("reserves incompatible starts, including child tasks, for full-image sandboxe
   }
   expect(c.spawnAgent({ ...input, target: "runner:home" }).record.sandboxProvider).toBeUndefined();
   for (const task of [
+    "Use Chrome",
+    "Use agent-browser for screenshots",
+    "Run Playwright against headless Chromium",
     "Read /opt/skills/pdf/SKILL.md",
     "Generate a contract.docx",
     "Use the xlsx skill",
@@ -111,7 +114,12 @@ it("reserves incompatible starts, including child tasks, for full-image sandboxe
   ]) {
     expect(c.spawnAgent({ ...input, parentId, task }).record.sandboxTrial).toBeDefined();
   }
-  expect(needsFullImage("Compare browser performance")).toBe(true);
+  expect(needsFullImage("Compare browser performance")).toBe(false);
+  expect(
+    needsFullImage("Run headless Chrome, Chromium, agent-browser, Playwright or Puppeteer"),
+  ).toBe(false);
+  expect(needsFullImage("Use my Chrome profile")).toBe(true);
+  expect(needsFullImage("Open the desktop")).toBe(true);
   expect(needsFullImage("Run the unit tests")).toBe(false);
 });
 

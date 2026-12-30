@@ -53,6 +53,8 @@ The portal requests an entrance address and opens it in a frame. The app gets it
 
 On a narrow page the swipe from the left that goes back does not start on the Desktop's screen, so that dragging there scrolls the sandbox instead; it works from the bar. The same swipe cannot start inside a portal's frame either, because touches inside a frame do not reach the outer page.
 
+**Terminal.** “Terminal”, beside Desktop, opens a shell in the agent’s sandbox at `/a/<agent>/terminal`, in `/workspace` and with the agent’s environment secrets. It is the shell of `cloud-agents shell <id>`: one per agent, which goes on for 15 minutes after its last viewer leaves and shows what it said meanwhile. Opening it wakes the sandbox. On a phone, press the terminal or the keyboard button to type; the row of keys above the keyboard has what a phone lacks, and Ctrl holds for the next letter. Dragging scrolls back, or turns the wheel in a full-screen program. One device shows it at a time: the other says “It was opened somewhere else.” and offers **Use it here**. After `exit` it offers **Start another**. The page’s shortcuts stand down while it has the focus. A runner’s agent and an archived one have none, and a shared conversation doesn’t open its owner’s. The text is drawn with Ghostty’s terminal (`web/terminal/`).
+
 **Portal, using it.** It is the app. Inside the frame the app may run scripts, submit forms, open dialogs, download files, open pop-ups (which leave the frame), write to the clipboard and go full screen; it may not navigate the page around it. Links inside stay inside. The header's three controls:
 
 - **Reload** asks for a fresh entrance address and rebuilds the frame at the portal's start path. It is the way to restart a server that died and to get past an expired sign-in. Whatever state the app had in the frame is lost. Disabled while the request is in flight.
@@ -65,7 +67,7 @@ The app itself can navigate or ask for access to the clipboard. Reloading the fr
 
 Closing the view leaves the portal registered. Closing the portal, stopping its agent as a whole or archiving it ends the registration. Existing content can remain in a tab until it next asks the server. Hiding the Desktop drops its live link; reopening reconnects. Neither leaving the panel nor losing the picture undoes clicks already sent to the machine.
 
-Source: `web/chat.tsx`, `web/panel.tsx`, `web/desktop.tsx`, `web/portal.tsx`, `web/hooks.ts` (`showInstead`), `clients/pi-roam/desktop-session.ts`, `src/portals.ts`, `src/portal-server.ts`, `src/portal-tool.ts`, `src/index.ts`.
+Source: `web/chat.tsx`, `web/panel.tsx`, `web/desktop.tsx`, `web/terminal/`, `src/terminal.ts`, `web/portal.tsx`, `web/hooks.ts` (`showInstead`), `clients/pi-roam/desktop-session.ts`, `src/portals.ts`, `src/portal-server.ts`, `src/portal-tool.ts`, `src/index.ts`.
 
 ## Variants
 

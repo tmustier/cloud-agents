@@ -12,6 +12,7 @@ import type { UserRecord } from "../src/auth.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { TerminalSize } from "../src/terminal.ts";
 import type { DesktopChannel } from "../clients/pi-roam/desktop-session.ts";
 import type { AgentFiles } from "../src/changes.ts";
 import type {
@@ -874,6 +875,14 @@ export const api = {
   removeSecret: (name: string, repos: ReadonlyArray<string> | null) =>
     remove(`/secrets/${name}${ofRepos(repos)}`),
 };
+
+/** The shell in an agent's sandbox, which it starts (`src/terminal.ts`). */
+export function shellSocket(id: string, { cols, rows }: TerminalSize): WebSocket {
+  const url = new URL(`/api/agents/${id}/terminal?cols=${cols}&rows=${rows}`, location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  checkOwner();
+  return new WebSocket(url);
+}
 
 /** Opens a desktop socket. An explicit visit starts the desktop first, a reconnect does not. */
 export async function desktopSocket(

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+/usr/local/libexec/ensure-guest-browser
+export AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome
+export AGENT_BROWSER_PROXY=http://127.0.0.1:18444
+exec /opt/remote-browser/agent-browser "$@"

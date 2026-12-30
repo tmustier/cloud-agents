@@ -131,3 +131,18 @@ it("unpins a vanished Sailbox when opening its guest tunnel fails after a Worker
   expect(machine.paused).toBe(false);
   expect(save).toHaveBeenCalledWith(undefined);
 });
+
+it("does not record a failed pause as stopped", async () => {
+  const save = vi.fn();
+  const machine = new SailboxMachine({
+    load: () => ({ id: "sb_a", memory: 2048, cpu: 2, until: null }),
+    save,
+    call: async () => new Response(null, { status: 503 }),
+    daemon: unexpected,
+    squashfuse: unexpected,
+    runtime: unexpected,
+  });
+  await expect(machine.pause()).rejects.toThrow("pause failed (HTTP 503)");
+  expect(machine.running).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+});

@@ -133,6 +133,7 @@ it("delivers live and missed bytes once and only accepts input from the current 
             if (kind === "open") {
               if (active) {
                 active.replaced = true;
+                active.expected.push('{"type":"elsewhere"}');
               }
               active = await attach();
               viewers.push(active);

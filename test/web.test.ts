@@ -153,10 +153,14 @@ describe("what the page may ask for", () => {
       expect(ask("GET", path, socket)).toBeDefined();
       expect(ask("GET", path, own)).toBeDefined();
     }
-    for (const path of ["terminal", "machine", "stream", "desktop", "desktop/audio"]) {
+    for (const path of ["machine", "stream", "desktop", "desktop/audio"]) {
       expect(ask("GET", `/api/agents/a1/${path}`, { ...own, ...socket })).toBeDefined();
     }
     expect(ask("POST", "/api/agents/a1/desktop", own)).toBeUndefined();
+    const shell = "/api/agents/a1/terminal?cols=80&rows=24";
+    expect(ask("GET", shell, { ...own, ...socket })).toBeUndefined();
+    expect(ask("GET", shell, { origin: "https://evil.example", ...socket })).toBeDefined();
+    expect(ask("GET", shell, socket)).toBeDefined();
   });
 
   it("picks models, brings files and shows pictures", () => {

@@ -44,7 +44,7 @@ export function pageAt(path: string): Page | undefined {
     return { screen: path === MODELS_PATH ? "models" : "settings", settingsPart: settings[1] };
   }
   const [, id, view, port, file] =
-    /^\/a\/([\w-]{1,100})(?:\/(?:(changes|desktop|agents)|portal\/(\d{1,5})|file\/([\w-]{1,100})))?$/.exec(
+    /^\/a\/([\w-]{1,100})(?:\/(?:(changes|desktop|terminal|agents)|portal\/(\d{1,5})|file\/([\w-]{1,100})))?$/.exec(
       path,
     ) ?? [];
   if (id === undefined) {

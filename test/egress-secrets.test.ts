@@ -1,3 +1,4 @@
+import browser from "../src/browser-parts.json";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { wranglerDiagnostic } from "../src/wrangler";
 import { Egress } from "../src/egress.ts";
@@ -79,7 +80,7 @@ const stored = new Map<string, string>();
 const files = {
   get: async (key: string) => {
     const kept = stored.get(key);
-    return kept === undefined ? null : { body: new Response(kept).body };
+    return kept === undefined ? null : { body: new Response(kept).body, size: kept.length };
   },
   put: async (key: string, body: ReadableStream) => {
     stored.set(key, await new Response(body).text());
@@ -143,6 +144,27 @@ afterEach(() => {
 });
 
 describe("a sandbox's requests", () => {
+  it("serves only pinned browser parts inside a sandbox and checks owner and size on writes", async () => {
+    const part = browser.parts.at(-1);
+    if (!part) {
+      throw new Error("No browser parts");
+    }
+    const url = `https://environment.cloud-agents.internal/browser/${part.sha256}`;
+    expect((await send(url, { "Sec-Fetch-Site": "none" })).response.status).toBe(403);
+    expect((await send(url, {}, { target: "github" })).response.status).toBe(403);
+    expect((await send(`${url}extra`)).response.status).toBe(404);
+    expect((await send(url)).response.status).toBe(404);
+    const put = () => new Request(url, { method: "PUT", body: "unverified" });
+    expect((await send(put(), {}, { owner: "other" })).response.status).toBe(403);
+    expect((await send(put())).response.status).toBe(400);
+    const read = vi
+      .spyOn(files, "get")
+      .mockResolvedValueOnce({ body: new Response("download").body, size: part.size });
+    const served = await send(url);
+    expect(read).toHaveBeenCalledWith(`runtime/browser/${part.sha256}`);
+    expect(await served.response.text()).toBe("download");
+    expect(served.request).toBeUndefined();
+  });
   it("mounts the KB for the sandbox alone, not a page or another client", async () => {
     const url = "https://environment.cloud-agents.internal/knowledge-base";
     expect((await send(url, { origin: "https://example.org" })).response.status).toBe(403);

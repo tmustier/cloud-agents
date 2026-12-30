@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
-export function guestSkills(context: string) {
+export function guestSkills(context: string, browser = false) {
   for (const entry of readdirSync(join(context, "skills"), {
     recursive: true,
     withFileTypes: true,
@@ -26,6 +26,18 @@ export function guestSkills(context: string) {
       "-C",
       context,
       "skills",
+      ...(browser
+        ? [
+            "desktop/chrome-policy.json",
+            "-C",
+            join(import.meta.dirname, ".."),
+            "scripts/guest-browser/google-chrome",
+            "scripts/guest-browser/agent-browser",
+            "scripts/guest-browser/ensure-guest-browser",
+            "scripts/install-browser.sh",
+            "src/browser-parts.json",
+          ]
+        : []),
     ],
     { maxBuffer: Infinity },
   );

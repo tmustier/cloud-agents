@@ -30,6 +30,13 @@ Anthropic, OpenAI, Google, xAI, or any third-party service shown in the connecto
 - **Source:** https://github.com/IgorWarzocha/howaboua-agent-stuff
 - **Copyright:** Copyright (c) 2026 Igor Warzocha — MIT License.
 
+### Ghostty's terminal, and tailrex's wrapper for it (MIT)
+
+- **Where:** `web/terminal/vt/` (from tailrex commit `c5e3b6a317dbc95aa53b378225c35f35a168320b`, changed) and
+  `web/terminal/ghosttyvt.wasm`, built from it and Ghostty commit `a5ed303d0a067e11b839b9d63dc7e4dfe5123faf`
+- **Source:** https://github.com/akameco/tailrex and https://github.com/ghostty-org/ghostty
+- **Copyright:** Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; tailrex as in `web/terminal/vt/LICENSE`
+
 ### Waymote (MIT)
 
 - **Where:** `clients/pi-roam/vendor/waymote/` (v0.1.11 browser SDK, modified; licence and modification notes preserved

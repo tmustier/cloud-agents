@@ -163,6 +163,15 @@ describe("sandbox terminal", () => {
     expect(quiet).toBe(3);
   });
 
+  it("tells a viewer in words that another took the shell, before it closes", async () => {
+    const first = await attach();
+    const second = await attach();
+    expect(first.sent.at(-1)).toBe('{"type":"elsewhere"}');
+    expect(first.closed).toBe(4001);
+    expect(second.sent.at(-1)).toBe('{"type":"live"}');
+    expect(shells.length).toBe(1);
+  });
+
   it("keeps the original deadline across a reset and a failed reconnect", async () => {
     const deadline = Date.now() + 5000;
     const removing = Promise.withResolvers<void>();

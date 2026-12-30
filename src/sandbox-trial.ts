@@ -40,7 +40,7 @@ export function trialArm(random = Math.random()): SandboxProvider {
 
 // agent-default (not a user rule): 2026-12-30 — signs a first task already needs the Cloudflare image.
 export function needsFullImage(task: string): boolean {
-  return /\b(?:desktop|agent-browser|cua-driver|chrom(?:e|ium)|browser|playwright|puppeteer|previews?|portal|antigravity|network[_ ]rout(?:e|ing))\b/i.test(
+  return /\b(?:desktop|cua-driver|(?:chrome|browser) profiles?|previews?|portal|antigravity|network[_ ]rout(?:e|ing))\b/i.test(
     task,
   );
 }

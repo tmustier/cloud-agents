@@ -9,6 +9,8 @@ export type TerminalServerMessage =
   | { type: "live" }
   | { type: "exit"; code: number }
   | { type: "failed"; reason: string }
+  /** Another viewer took the shell. */
+  | { type: "elsewhere" }
   | { type: "pong" };
 
 export type TerminalClientMessage =
@@ -19,7 +21,10 @@ export type TerminalClientMessage =
 
 export type TerminalSize = { cols: number; rows: number };
 
-/** Close codes after which a client should not connect again by itself. */
+/**
+ * Close codes after which a client should not connect again by itself. Chrome can report 1006 instead, as Cloudflare may
+ * close twice, so a message says the same before each.
+ */
 export const TERMINAL_CLOSED = { exited: 4000, elsewhere: 4001, failed: 4002 } as const;
 
 // agent-default (not a user rule): 2026-12-22 — recent output kept for whoever attaches next.
@@ -109,7 +114,10 @@ export class SandboxTerminal {
 
   /** Shows the shell on `socket`, starting one if there is none. The caller passes on what the socket receives. */
   attach(socket: ViewerSocket, size: TerminalSize): Attachment {
-    this.#viewer?.socket.close(TERMINAL_CLOSED.elsewhere, "opened elsewhere");
+    if (this.#viewer !== undefined) {
+      send(this.#viewer.socket, { type: "elsewhere" });
+      this.#viewer.socket.close(TERMINAL_CLOSED.elsewhere, "opened elsewhere");
+    }
     const viewer: Viewer = { socket, size, live: false, unacked: 0 };
     this.#viewer = viewer;
     this.#wake?.();

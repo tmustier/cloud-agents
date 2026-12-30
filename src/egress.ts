@@ -1,3 +1,4 @@
+import browser from "./browser-parts.json";
 import { sailboxInputSocket, sailboxRequest } from "./sailbox-api";
 import type { SailboxCall } from "./sailbox-api";
 import type { GuestAddress } from "./sandbox-machine";
@@ -524,6 +525,42 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
     if (url.pathname === NETWORK_CHECK_PATH) {
       return new Response(null, { status: 204 });
+    }
+    if (url.pathname.startsWith("/browser/")) {
+      const { target, agentId: caller, owner } = this.ctx.props;
+      if (target !== "sandbox" || !caller || url.port || url.search) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const part = browser.parts.find(({ sha256 }) => url.pathname === `/browser/${sha256}`);
+      if (!part) {
+        return new Response("Unknown browser part", { status: 404 });
+      }
+      const { sha256, size } = part;
+      const key = `runtime/browser/${sha256}`;
+      if (request.method === "PUT" && owner === this.env.OWNER) {
+        if (!request.body || Number(request.headers.get("content-length")) !== size) {
+          return new Response("Wrong part size", { status: 400 });
+        }
+        // R2 rejects writes whose body does not match the supplied checksum.
+        await this.env.FILES.put(key, request.body.pipeThrough(new FixedLengthStream(size)), {
+          sha256,
+        });
+        return new Response(null, { status: 204 });
+      }
+      if (request.method !== "GET") {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const object = await this.env.FILES.get(key);
+      if (!object || object.size !== size) {
+        return new Response("Browser part not installed", { status: 404 });
+      }
+      return new Response(object.body, {
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-length": String(size),
+          "cache-control": "no-store",
+        },
+      });
     }
     if (url.pathname === "/knowledge-base") {
       const { target, agentId: caller } = this.ctx.props;

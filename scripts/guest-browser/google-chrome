@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+/usr/local/libexec/ensure-guest-browser
+browser=/opt/remote-browser
+ca=/etc/cloudflare/certs/cloudflare-containers-ca.crt
+if [ -f "$ca" ]; then
+  db="$HOME/.pki/nssdb"
+  mkdir -p "$db"
+  (
+    flock 9
+    if [ ! -f "$db/cert9.db" ]; then
+      "$browser/certutil" -d "sql:$db" -N --empty-password
+    fi
+    "$browser/certutil" -d "sql:$db" -A -t C,, -n sandbox-egress -i "$ca"
+  ) 9>"$db/guest.lock"
+fi
+export FONTCONFIG_FILE="$browser/fonts.conf"
+exec "$browser/chrome" --headless=new --no-sandbox --disable-dev-shm-usage --disable-quic \
+  --disable-background-networking --proxy-server=http://127.0.0.1:18444 "$@"

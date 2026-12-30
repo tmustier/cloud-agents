@@ -410,6 +410,7 @@ function Page() {
     route.id !== undefined &&
       (route.changes ||
         route.desktop ||
+        route.terminal ||
         route.started ||
         route.portal !== undefined ||
         route.file !== undefined)
@@ -564,6 +565,7 @@ function Page() {
                 models={models}
                 showChanges={route.changes}
                 showDesktop={route.desktop}
+                showTerminal={route.terminal}
                 showStarted={route.started}
                 portal={route.portal}
                 file={route.file}

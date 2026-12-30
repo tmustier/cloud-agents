@@ -186,11 +186,14 @@ export const routes: ReadonlyArray<Route> = [
   ...calls("page", "prompt", "POST", ["/agents/one/messages", "/agents/one/voice"], "json"),
   ...calls("page", "prompt", "POST", ["/agents/one/abort"], "optional"),
   ...calls("page", "prompt", "POST", ["/agents/one/retry"]),
-  ...calls("socket", "own", "GET", ["/agents/one/desktop/stream", "/agents/one/desktop/control"]),
+  ...calls("socket", "own", "GET", [
+    "/agents/one/desktop/stream",
+    "/agents/one/desktop/control",
+    "/agents/one/terminal",
+  ]),
   ...calls("page", "own", "GET", ["/agents/one/profile", "/agents/one/since-asked"]),
   ...calls("token", "own", "GET", [
     "/agents/one/network",
-    "/agents/one/terminal",
     "/agents/one/machine",
     "/agents/one/watches",
     "/agents/one/schedules",

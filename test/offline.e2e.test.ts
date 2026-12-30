@@ -514,7 +514,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await armOf(await start("hello", { sandboxProvider: "cloudflare" }))).not.toHaveProperty(
       "sandboxTrial",
     );
-    expect(await armOf(await start("Use the browser"))).not.toHaveProperty("sandboxTrial");
+    expect(await armOf(await start("Use the desktop"))).not.toHaveProperty("sandboxTrial");
     expect((await worker.api("PUT", path, { until: null })).json).not.toHaveProperty("trialUntil");
     expect(await armOf(await start("hello"))).not.toHaveProperty("sandboxTrial");
     await worker.api("POST", `/agents/${id}/messages`, {
@@ -6549,7 +6549,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
           view?.click();
           return false;
         })()`);
-      await phone.until(`${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop"`);
+      await phone.until(
+        `${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop,Terminal"`,
+      );
       await see("Files");
       await phone.until(
         `document.querySelector(".sent a")?.innerText.startsWith("results") === true`,
@@ -6563,17 +6565,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
 
       const release = await phone.page.holdScripts();
-      await phone.press(".chat .tabs button:last-child");
+      await phone.press(".chat .tabs button:nth-child(3)");
       await phone.shows("Loading desktop…");
       expect((await phone.page.run(`${views}.map((one) => one.innerText)`)).value).toEqual([
         "Chat",
         "Files",
         "Desktop",
+        "Terminal",
       ]);
       await see("Chat");
       await release();
       await see("Desktop");
       await phone.until(`document.querySelector(".desktop canvas")?.checkVisibility() === true`);
+
+      await see("Terminal");
+      await phone.shows("This Worker runs without containers");
+      await phone.press(".terminal-note button");
+      await phone.shows("This Worker runs without containers");
+      await see("Chat");
+      await phone.page.run(`document.querySelector(".chat .tabs").scrollLeft = 1000`);
+      await see("Files");
+      await see("Chat");
+      await phone.until(`(() => {
+        const row = document.querySelector(".chat .tabs");
+        const [tab] = row.children;
+        return tab.getBoundingClientRect().left >= row.getBoundingClientRect().left - 1;
+      })()`);
     });
   });
 
@@ -12463,6 +12480,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector('.start [aria-label="Sandbox or runner"]') !== null`,
         );
         await fresh.press('.start [aria-label="Sandbox or runner"]');
+        await fresh.until(`document.querySelector(".sandbox-options") !== null`);
+        const details = await fresh.page.run(
+          `document.querySelector(".sandbox-options").textContent`,
+        );
+        expect(details.value).toContain("headless Chrome and agent-browser on first use");
+        expect(details.value).toContain(
+          "Cloudflare for an interactive desktop, saved Chrome profiles",
+        );
         await fresh.until(
           `[...document.querySelectorAll(".sandbox-options button.item-head")].some((one) => one.textContent?.includes(${JSON.stringify(runnerName)}) && (one.click(), true))`,
         );

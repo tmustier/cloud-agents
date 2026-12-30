@@ -1,3 +1,4 @@
+import browser from "../src/browser-parts.json";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,9 +20,12 @@ it.each(["e2b", "sailbox"])(
     const root = mkdtempSync(join(tmpdir(), "remote-skills-"));
     try {
       mkdirSync(join(root, "skills/theory-of-mind"), { recursive: true });
+      mkdirSync(join(root, "desktop"));
+      mkdirSync(join(root, "usr/bin"), { recursive: true });
+      writeFileSync(join(root, "desktop/chrome-policy.json"), '{"BrowserSignin":0}');
       const bundle = (value: string) => {
         writeFileSync(join(root, "skills/theory-of-mind/SKILL.md"), value);
-        const archive = guestSkills(root);
+        const archive = guestSkills(root, true);
         return {
           digest: archive.sha256,
           archive: () => new Response(Buffer.from(archive.base64, "base64")),
@@ -34,9 +38,13 @@ it.each(["e2b", "sailbox"])(
       let transfers = 0;
       const transfer = async (script: string, asset: Response) => {
         transfers++;
-        const result = spawnSync("sh", ["-ec", script.replaceAll("/opt", `${root}/opt`)], {
-          input: Buffer.from(await asset.arrayBuffer()),
-        });
+        const result = spawnSync(
+          "sh",
+          ["-ec", script.replaceAll(/(?<!\w)\/(opt|usr|etc)\b/g, `${root}/$1`)],
+          {
+            input: Buffer.from(await asset.arrayBuffer()),
+          },
+        );
         if (result.status !== 0) {
           throw new Error(result.stderr.toString());
         }
@@ -69,6 +77,20 @@ it.each(["e2b", "sailbox"])(
       expect(fresh.builtInSkills).toBe(true);
       expect(await fresh.start()).toBe("fresh");
       expect(read()).toBe("First");
+      expect(readFileSync(join(root, "usr/bin/chromium"), "utf8")).toContain(
+        "ensure-guest-browser",
+      );
+      expect(readFileSync(join(root, "usr/local/bin/agent-browser"), "utf8")).toContain(
+        "AGENT_BROWSER_PROXY",
+      );
+      expect(
+        readFileSync(join(root, "usr/local/libexec/guest-browser-parts"), "utf8")
+          .trim()
+          .split("\n"),
+      ).toEqual([browser.sha256, ...browser.parts.map((part) => part.sha256)]);
+      expect(
+        readFileSync(join(root, "etc/opt/chrome/policies/managed/cloud-agents.json"), "utf8"),
+      ).toBe('{"BrowserSignin":0}');
       await fresh.pause();
       expect(await guest(first).start()).toBe("resumed");
       await guest(first).configure(network);

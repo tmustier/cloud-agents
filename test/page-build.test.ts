@@ -74,7 +74,7 @@ async function page(change?: "hooks.ts" | "page.css") {
   expect(files.length).toBeGreaterThan(0);
   expect(files.toSorted()).toEqual(
     [...sizes.keys()]
-      .filter((path) => /^\/assets\/[^/]+$/.test(path) && !path.endsWith(".woff2"))
+      .filter((path) => /^\/assets\/[^/]+$/.test(path) && !/\.(?:woff2|wasm)$/.test(path))
       .sort(),
   );
   const shell = new Map<string, number>();
