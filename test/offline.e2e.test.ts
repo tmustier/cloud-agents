@@ -7384,7 +7384,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("keeps the reply strip at the same height but inert while the chat catches up", async () => {
-    const id = await start("Shall I merge it?");
+    const id = await start("One more line to look back at.\n\n".repeat(40));
+    await says(id, "assistant", "You said: One more line");
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Shall I merge it?" });
     const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
     await during(async () => {
       const strip = `document.querySelector(".chat .next-wrap")`;
@@ -7393,6 +7395,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `${strip}?.clientHeight > 0 && ${strip}.getAnimations({subtree:true}).length === 0`,
       );
       await page.run(`(() => {
+        window.chatScroll = document.querySelector(".chat > .scroll");
+        chatScroll.scrollTop = 0;
         window.strip = ${strip};
         window.height = strip.clientHeight;
         const read = window.fetch;
@@ -7405,6 +7409,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
           return read(url, init);
         };
       })()`);
+      await until(
+        `chatScroll.scrollTop === 0 && chatScroll.scrollHeight > chatScroll.clientHeight`,
+      );
       await page.run(visibility(true));
       await until(`strip.inert || !strip.isConnected`);
       await page.run(visibility(false));
@@ -7418,6 +7425,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       ).toBe(true);
       await page.run("release()");
       await until(`strip === ${strip} && !strip.inert && strip.clientHeight === height`);
+      expect((await page.run(`chatScroll.scrollTop`)).value).toBe(0);
     });
   });
 

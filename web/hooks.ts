@@ -948,7 +948,6 @@ export function useEndSeen(end: RefObject<Element | null>, newest: number | unde
     return () => {
       observer.disconnect();
       document.removeEventListener("visibilitychange", look);
-      setSeen(undefined);
     };
   }, [end, newest]);
   return newest !== undefined && seen === newest;
