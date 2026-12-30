@@ -192,7 +192,8 @@ export default defineConfig((run) => ({
     reader,
     {
       name: "guest-skills",
-      apply: (_config, { command, mode }) => command === "build" && mode !== "offline",
+      apply: (_config, { command, mode }) =>
+        command === "build" && mode !== "offline" && !process.env["VITEST"],
       configEnvironment(name) {
         if (name === "client") {
           return;
