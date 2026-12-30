@@ -92,6 +92,8 @@ export type AgentRow = {
 	readonly parentId?: string | undefined;
 	/** `start:<parent>:<callId>` when an `agent_start` call made it. */
 	readonly requestId?: string | undefined;
+	/** `page` when a person started it in the page; left out when a token, another agent or the Worker did. */
+	readonly startedIn?: "page" | undefined;
 	/** Where it works when that is no sandbox: `runner:<id>`. */
 	readonly target?: string | undefined;
 	/** The addresses on GitHub whose news wakes it. */

@@ -330,6 +330,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toBe(403);
   });
 
+  it("keeps which agents were started in the page", async () => {
+    const answer = await fetch(`${worker.url}/api/agents`, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin", origin: worker.url },
+      body: JSON.stringify({ task: "Started in the page" }),
+    });
+    const inPage: unknown = await answer.json();
+    if (!isJsonObject(inPage)) {
+      throw new Error(`Unexpected answer: ${JSON.stringify(inPage)}`);
+    }
+    const withToken = await start("Started by a script");
+    const startedIn = Object.fromEntries(
+      (await rows("/agents?all=1")).map((one) => [one["id"], one["startedIn"]]),
+    );
+    expect(startedIn[String(inPage["id"])]).toBe("page");
+    expect(withToken in startedIn).toBe(true);
+    expect(startedIn[withToken]).toBeUndefined();
+  });
+
   it("does not take a server that already runs for its own", async () => {
     const port = Number(new URL(worker.url).port);
     await expect(startOffline({ port, state: worker.state })).rejects.toThrow("in use");
