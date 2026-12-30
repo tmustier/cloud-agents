@@ -10925,7 +10925,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until, shows, during } = await openPage("/settings/voice");
     const play = async () => {
       await shows("Play a sample");
-      await page.run(`document.querySelector('.settings-part[data-part="voice"] button').focus()`);
+      await page.run(
+        `[...document.querySelectorAll('.settings-part[data-part="voice"] button')].find((one) => one.innerText.includes("Play a sample")).focus()`,
+      );
       await page.enter();
     };
     await during(async () => {
