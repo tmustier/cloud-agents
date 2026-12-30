@@ -66,7 +66,7 @@ export type Row =
 	| {
 			readonly kind: "answer";
 			readonly interim?: boolean;
-			/** It was interrupted while it was written, so it ends where the agent had got to. */
+			/** It was interrupted while it was written, and no line about a stop follows to say so. */
 			readonly cut?: boolean;
 			/** A second reader had the agent give it again, so the one that came of it stands for both. */
 			readonly sentBack?: boolean;
@@ -322,7 +322,7 @@ function committedRows(
 	const recipients = recipientsOf(entries, names);
 	const people = new Set(entries.flatMap((entry) => (entry.role === "user" && isOwn(entry) ? [entry.author] : [])));
 	const rows: Row[] = [];
-	for (const entry of entries) {
+	for (const [at, entry] of entries.entries()) {
 		if (entry.role === "summary" || entry.role === "reset") {
 			const before = entries.findLast((one) => one.id < entry.id && one.context !== undefined);
 			rows.push({
@@ -441,7 +441,7 @@ function committedRows(
 				...row,
 				at: entry.at,
 				...(interim.has(entry.id) && { interim: true }),
-				...(entry.cut === true && isLast && { cut: true }),
+				...(entry.cut === true && isLast && entries[at + 1]?.source !== "stopped" && { cut: true }),
 				...(to !== undefined && { to }),
 			});
 		});

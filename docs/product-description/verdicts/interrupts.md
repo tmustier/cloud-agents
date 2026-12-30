@@ -13,8 +13,8 @@ Compared [December 26](../raw/interrupts.md) with `6d1dcc7` on 30 December, by r
 | IN-7 | gone | TR-17. Froze `workerd` for 70 s: “Slow connection · Last updated 11:18” in the list after 10 s, “The server didn’t answer in time” after 40 s, “Reconnecting…” above the box after the stream’s timeout. |
 | IN-8 | left | TR-17. Killed the server mid-answer: one “Can’t reach the server · Last updated” in the list and one “Can’t reach the server · Showing the saved chat” above the box, in the calm style, not three red lines. “Working…” and the square still show under a chat that says it is saved. Wording, not a fault. |
 | IN-9 | gone | A message sent while the server was down showed as waiting, went out by itself when the server was back and left no notice behind (`web/outbox.ts`). SE-14 keeps the notice of a send that was refused. |
-| IN-10 | fixed | New. An answer the model was still writing when the run was stopped or the Worker restarted is stored with stop reason `aborted`. The timeline now marks it `cut`, and the page writes “Cut off before it was finished” under it, also inside a folded turn. Killed the offline server 9 s into a 45 s answer and restarted: the cut answer (2,330 characters) sits in “Worked for 42 seconds” above the whole one (12,406). The run still starts over; one answer is not made of two. `src/timeline-view.ts`, `clients/pi-roam/chat-model.ts`, `web/chat-rows.tsx`; `test/timeline.test.ts`, `clients/pi-roam/test/chat-model.test.ts`. [Picture](../pictures/current/answer-cut-off.png). |
-| IN-11 | fixed | TR-1 gave “Run: Stopped by owner”; with IN-10 the cut answer above it says so too. |
+| IN-10 | fixed | New. An answer the model was still writing when the Worker restarted is stored with stop reason `aborted`. The timeline now marks it `cut`, and the page writes “Cut off before it was finished” under it, also inside a folded turn. Killed the offline server 9 s into a 45 s answer and restarted: the cut answer (2,330 characters) sits in “Worked for 42 seconds” above the whole one (12,406). The run still starts over; one answer is not made of two. `src/timeline-view.ts`, `clients/pi-roam/chat-model.ts`, `web/chat-rows.tsx`; `test/timeline.test.ts`, `clients/pi-roam/test/chat-model.test.ts`. |
+| IN-11 | gone | TR-1. “Run: Stopped by owner” stands right under the cut answer, so the line of IN-10 is left out there. |
 | IN-12 | left | A reader scrolled up still gets no sign in the chat that the run ended: at 390 px the square goes and nothing else changes; “Scroll to the end” looks the same with or without something new. The title bar says “Done” on a wide page. A cue on the button is a design choice. |
 | IN-13 | left | (a) gone, TR-9: reloaded an unread 500-word answer while scrolled up; it reopened at the start of the answer and stayed unread. (b) and (c) kept, G-7: a run that ends behind the open sheet, or in a tab shown again, is read at once. A visible page is still taken for a reader. |
 | IN-14 | gone | CO-1, CO-11. Two tabs on Tide tables in the preview: the untouched box took the other tab’s draft within 5 s without being reopened; a box with its own text kept it. |
@@ -29,6 +29,8 @@ Compared [December 26](../raw/interrupts.md) with `6d1dcc7` on 30 December, by r
 | IN-25 | gone | L24. |
 | IN-26 | gone | SE-7. Stop has its own place before the voice controls. |
 | IN-27 | gone | “Next *name*” is no longer offered. |
+
+| IN-28 | left | New, seen on 30 December. An open chat keeps the place in the list it had when it was opened (`hold` in `clients/pi-roam/agent-groups.ts`). After Stop, the header said “Done” and the Worker `idle` while the row stayed under the heading “Working 1” for as long as the chat was open (watched for 45 s). It is not IN-25: the row is not late, it is held. The rule predates headings that name a state; whether a held row may contradict its heading is a product choice. |
 
 IN-23 and IN-24 were never used.
 
