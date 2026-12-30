@@ -2361,14 +2361,13 @@ CHECK`);
       throw new Error("Container exec did not expose stdio streams");
     }
     const writer = process.stdin.getWriter();
-    void pump(process.stdout, (chunk) => events.data(chunk), drain).finally(() =>
-      events.end("pi-env stdout closed"),
+    const failed = (error: unknown) => events.end(`pi-env failed: ${formatError(error)}`);
+    void pump(process.stdout, (chunk) => events.data(chunk), drain).then(
+      () => events.end("pi-env stdout closed"),
+      failed,
     );
-    void pump(process.stderr, (chunk) => events.log(new TextDecoder().decode(chunk)));
-    void process.exitCode.then(
-      (code) => events.end(`pi-env exited with code ${code}`),
-      (error: unknown) => events.end(`pi-env failed: ${formatError(error)}`),
-    );
+    void pump(process.stderr, (chunk) => events.log(new TextDecoder().decode(chunk))).catch(failed);
+    void process.exitCode.then((code) => events.end(`pi-env exited with code ${code}`), failed);
     return {
       write: (bytes) => {
         void writer.write(bytes).catch(() => events.end("pi-env stdin closed"));

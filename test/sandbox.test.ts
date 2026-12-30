@@ -121,6 +121,7 @@ function setUp({
     entrypoint: "",
     left: "",
     probeFails: false,
+    daemonFailure: "",
     usage: "",
     instances: new Array<unknown>(),
     events: new Array<SandboxEvent>(),
@@ -246,6 +247,25 @@ function setUp({
         state.environments.push(command);
       }
       state.commands.push(command);
+      if (state.daemonFailure && command.includes("pi-env serve")) {
+        const errors = Promise.withResolvers<number>();
+        const out = new TransformStream<Uint8Array>();
+        const err = new TransformStream<Uint8Array>();
+        return {
+          stdin: new WritableStream({
+            write() {
+              const failure = new Error(state.daemonFailure);
+              void out.writable.abort(failure);
+              void err.writable.abort(failure);
+              errors.reject(failure);
+            },
+          }),
+          stdout: out.readable,
+          stderr: err.readable,
+          exitCode: errors.promise,
+          kill: () => {},
+        };
+      }
       if (args.includes("kb") && args.length === 6) {
         state.kbReplace = args[2] ?? "";
       }
@@ -984,6 +1004,14 @@ describe("workspace backups", () => {
     expect(await (await restart()).rest()).toBeUndefined();
     expect(state.running).toBe(false);
     expect(r2.size).toBe(0);
+  });
+
+  it("closes Pi cleanly when the machine drops both daemon streams during a request", async () => {
+    const { sandbox, state } = setUp();
+    state.daemonFailure = "E2B SendSignal (502)";
+    const result = await sandbox.env().exists("lost", BACKGROUND_CONTEXT);
+    expect(result.ok).toBe(false);
+    expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(true);
   });
 
   it("keeps preparing the project when Pi connects during a warm start", async () => {
