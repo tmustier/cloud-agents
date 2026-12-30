@@ -157,6 +157,8 @@ with tempfile.TemporaryDirectory() as root:
                         'https://two.test/echo', data=data)
             assert reply.endswith(data) and reply.count(b'Set-Cookie:') == 2
             assert run('curl', '-fsS', '--data-binary', '@-', 'http://one.test/fixed', data=data) == data
+            form = run('curl', '-fsS', '-F', 'file=@-;filename=a', 'http://one.test/fixed', data=data)
+            assert data in form and b'filename="a"' in form
             assert run('curl', '-sS', '-w', '%{http_code}', 'http://one.test/fail') == b'502'
             run('git', 'init', '-q', '--bare', 'repo.git')
             run('git', '--git-dir=repo.git', 'config', 'http.receivepack', 'true')

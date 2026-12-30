@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 import asyncio
+from email.errors import MultipartInvariantViolationDefect
+from email.parser import HeaderParser
 import fcntl
 import functools
 import http.client
-import io
 import ipaddress
 import itertools
 import json
@@ -87,8 +88,9 @@ async def read_request(reader):
     raw = await reader.readuntil(b'\r\n\r\n')
     line, fields = raw.split(b'\r\n', 1)
     method, target, _ = line.decode('ascii').split()
-    headers = http.client.parse_headers(io.BytesIO(fields))
-    if headers.defects:
+    headers = HeaderParser(http.client.HTTPMessage).parsestr(fields.decode('iso-8859-1'))
+    # Python's email parser reports this for every multipart type whose parts it was not given to read.
+    if any(not isinstance(defect, MultipartInvariantViolationDefect) for defect in headers.defects):
         raise ValueError('Invalid request headers')
     return method, target, headers
 
