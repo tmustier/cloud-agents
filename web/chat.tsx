@@ -27,6 +27,7 @@ import { archivePlan, lossOf, stopLabel } from "./archive.ts";
 import { kept, setPlace } from "./kept.ts";
 import { placePath } from "./places.ts";
 import { DragStrip } from "./drag-strip.tsx";
+import { RowsCover } from "./in-order.tsx";
 import { needsDragStrip } from "./haptics.ts";
 import type { ReplyHandle } from "./hooks.ts";
 import { api } from "./api.ts";
@@ -177,6 +178,8 @@ const TO_END_EXIT_MS = 160;
 const BEHIND_MS = 2000;
 
 type ActivePanel =
+  /** One whose agent is still to be read. */
+  | { kind: "pending" }
   | { kind: "changes" }
   | { kind: "desktop" }
   | { kind: "started" }
@@ -1177,8 +1180,10 @@ export function Chat({
             ? { kind: "desktop" }
             : portal !== undefined && hasAgent
               ? { kind: "portal", port: portal, title: portalTitle }
-              : undefined,
-    [seesChanges, showDesktop, showStarted, portal, hasAgent, portalTitle],
+              : hasPanel && listPending
+                ? { kind: "pending" }
+                : undefined,
+    [seesChanges, showDesktop, showStarted, portal, hasAgent, portalTitle, hasPanel, listPending],
   );
   const seesPanel = activePanel !== undefined;
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
@@ -1745,6 +1750,16 @@ export function Chat({
                     }
               }
             />
+          )}
+          {renderedPanel?.kind === "pending" && (
+            <section className="started-page" role="status" aria-label="Loading…">
+              <PanelHead title="" />
+              <div className="scroll">
+                <div className="part-cover" aria-hidden="true">
+                  <RowsCover rows={4} hasTitle />
+                </div>
+              </div>
+            </section>
           )}
           {renderedPanel?.kind === "started" && <StartedView key={id} of={id} agents={started} />}
           {renderedPanel?.kind === "desktop" &&
