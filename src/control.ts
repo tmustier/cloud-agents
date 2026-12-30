@@ -2617,7 +2617,8 @@ export class Control extends DurableObject<Env> {
 
   /** The number that the app's icon shows. */
   #needing(): number {
-    return countNeeding(this.#activeAgents(this.#owner()), Date.now());
+    const { rows } = this.#currentList(this.#owner());
+    return countNeeding(Array.from(rows.values()), Date.now());
   }
 
   /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
@@ -2928,7 +2929,10 @@ export class Control extends DurableObject<Env> {
         Date.now(),
       )
       .toArray()[0];
-    const count = row?.count ?? 0;
+    this.#setAgentApprovalCount(agentId, row?.count ?? 0, status);
+  }
+
+  #setAgentApprovalCount(agentId: string, count: number, status: AgentRunState): void {
     this.ctx.storage.sql.exec(
       "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN ? ELSE status END, updated_at = ? WHERE id = ?",
       count,
@@ -4120,6 +4124,23 @@ export class Control extends DurableObject<Env> {
     return matching([...this.#rowsById(owner).values()], query).map(({ id }) => id);
   }
 
+  #currentList(owner: string) {
+    const now = Date.now();
+    if (this.#pending === undefined || this.#pending.some(({ until }) => until <= now)) {
+      const pending = this.#pending?.filter(({ until }) => until > now) ?? this.approvals(true);
+      const byAgent = Map.groupBy(pending, ({ agentId }) => agentId);
+      for (const { id, pendingApprovals } of this.#rowsById(owner).values()) {
+        const count = byAgent.get(id)?.length ?? 0;
+        if (pendingApprovals !== count) {
+          this.#setAgentApprovalCount(id, count, "running");
+        }
+      }
+      this.#pending = pending;
+      this.#pendingRevision = pending.length === 0 ? "-" : listDigest(pending);
+    }
+    return { rows: this.#rowsById(owner), approvals: this.#pending };
+  }
+
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
   async pageList(owner: string, includeArchived = true, since?: string, compact = false) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
@@ -4127,7 +4148,7 @@ export class Control extends DurableObject<Env> {
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
     const [from, approvalsAt] = since?.split("/") ?? [];
-    const rows = this.#rowsById(owner);
+    const { rows, approvals } = this.#currentList(owner);
     const { cursor, ids: changed } = includeArchived
       ? this.#published.since(this.ctx.storage, owner, rows, this.#listChanges, from)
       : this.#listChanges.since();
@@ -4136,18 +4157,10 @@ export class Control extends DurableObject<Env> {
       ids === undefined
         ? this.listAgents(owner, includeArchived)
         : ids.flatMap((id) => rows.get(id) ?? []);
-    const now = Date.now();
-    if (this.#pending === undefined) {
-      this.#pending = this.approvals(true);
-      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
-    } else if (this.#pending.some(({ until }) => until <= now)) {
-      this.#pending = this.#pending.filter(({ until }) => until > now);
-      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
-    }
     const sameApprovals = ids !== undefined && this.#pendingRevision === approvalsAt;
     return {
       agents: compact ? agents.map(compactTask) : agents,
-      approvals: sameApprovals ? [] : this.#pending,
+      approvals: sameApprovals ? [] : approvals,
       cursor: `${cursor}/${this.#pendingRevision}`,
       delta: ids !== undefined,
       sameApprovals,
