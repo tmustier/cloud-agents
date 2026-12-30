@@ -8689,6 +8689,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("closes a failed voice sample and cancels pending and playing samples on departure", async () => {
+    const { page, until, shows, during } = await openPage("/settings/voice");
+    const play = async () => {
+      await shows("Play a sample");
+      await page.pressAt('.settings-part[data-part="voice"] button', 12);
+    };
+    await during(async () => {
+      await shows("Play a sample");
+      await page.run(`(() => {
+        window.contexts = [];
+        window.AudioContext = class extends AudioContext {
+          constructor() { super(); contexts.push(this); }
+          async decodeAudioData() { return this.createBuffer(1, 10 * this.sampleRate, this.sampleRate); }
+          createBufferSource() { window.heard = true; return super.createBufferSource(); }
+        };
+        const ask = window.fetch;
+        window.fetch = (url, init) => {
+          if (url !== '/api/voice/sample') return ask(url, init);
+          if (contexts.length === 1) return Promise.resolve(new Response('', { status: 503 }));
+          if (contexts.length === 2) return Promise.resolve(new Response('audio'));
+          window.pending = init.signal;
+          return new Promise((resolve, reject) => pending.addEventListener('abort', () => reject(pending.reason)));
+        };
+      })()`);
+      await play();
+      await shows("The server answered 503");
+      expect((await page.run("contexts[0].state")).value).toBe("closed");
+      await play();
+      await until('window.heard && contexts[1]?.state === "running"');
+      await page.run(
+        `window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))`,
+      );
+      await until('contexts[1].state === "closed"');
+      await play();
+      await until("window.pending?.aborted === false");
+      await page.run(
+        `history.pushState({}, "", "/"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+      );
+      await until('pending.aborted && contexts[2].state === "closed"');
+    });
+  });
+
   const speechRoom = `(() => {
     window.contexts = [];
     const Audio = window.AudioContext;
