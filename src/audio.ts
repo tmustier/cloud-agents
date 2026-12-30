@@ -14,13 +14,17 @@ const formats = new Map([
   ["ogg", "audio/ogg"],
 ]);
 
+export function hasWavSignature(bytes: Buffer): boolean {
+  return bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WAVE";
+}
+
 function wavDuration(bytes: Buffer): number | undefined {
-  if (bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE") {
+  if (!hasWavSignature(bytes)) {
     return undefined;
   }
   let rate = 0;
   for (let i = 12; i + 8 <= bytes.length;) {
-    const chunk = bytes.toString("ascii", i, i + 4);
+    const chunk = bytes.toString("latin1", i, i + 4);
     const size = bytes.readUInt32LE(i + 4);
     i += 8;
     if (i + size > bytes.length) {

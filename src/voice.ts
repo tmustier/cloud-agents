@@ -1,4 +1,5 @@
 import { decodeJwt } from "jose";
+import { hasWavSignature } from "./audio";
 import { isJsonObject } from "./parse";
 
 // agent-default (not a user rule): 2026-12-26 — leave space for Whisper's base64 and JSON copies within the isolate.
@@ -23,11 +24,7 @@ export async function dictate(
     return failure("No recording received.", 400);
   }
   const wav = Buffer.from(await request.arrayBuffer());
-  if (
-    wav.length !== size ||
-    wav.toString("ascii", 0, 4) !== "RIFF" ||
-    wav.toString("ascii", 8, 12) !== "WAVE"
-  ) {
+  if (wav.length !== size || !hasWavSignature(wav)) {
     return failure("Invalid WAV recording.", 400);
   }
   try {
