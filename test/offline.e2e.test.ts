@@ -3442,6 +3442,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await offered("xai")).toContain("xai/grok-4.7");
     await says(await start("Hello", { model: "xai/grok-4.7" }), "assistant", "Grok says hello");
 
+    const { json: asked } = await worker.api("POST", "/logins", {
+      provider: "opencode-go",
+      method: "api_key",
+    });
+    const login = isJsonObject(asked) ? String(asked["id"]) : "";
+    await worker.api("POST", `/logins/${login}`, { answer: "offline-key" });
+    await vi.waitFor(async () => {
+      expect((await worker.api("GET", "/limits")).json).toMatchObject({
+        plans: {
+          xai: { windows: [{ hours: 168, used: 0.36 }] },
+          "opencode-go": { windows: [{ used: 0.08 }, { used: 0.27 }, { used: 0.41 }] },
+        },
+      });
+    }, WAIT);
+
     await signsIn("radius");
     expect(await offered("radius")).toEqual(["radius/only-on-the-list"]);
     await vi.waitFor(async () => {
@@ -3475,6 +3490,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await rows("/credentials")).not.toContainEqual(
       expect.objectContaining({ provider: "custom-house" }),
     );
+    await worker.api("DELETE", "/credentials/opencode-go");
     await worker.api("DELETE", "/credentials/xai");
     await worker.api("DELETE", "/credentials/radius");
   });
@@ -3977,6 +3993,83 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchStart", 237.69, 41);
       await page.touch("touchEnd");
       await until(`document.querySelector('${menu}')?.ariaExpanded === "false"`);
+    });
+  });
+
+  it("lets a finger slide to pick a destination in the phone side menu without lifting and tapping", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    const rowY = async (href: string): Promise<number> => {
+      const { value } = await page.run(`(() => {
+        const box = document.querySelector('.place-menu a[href="${href}"]')?.getBoundingClientRect();
+        return box ? box.top + box.height / 2 : -1;
+      })()`);
+      return Number(value);
+    };
+    await during(async () => {
+      await page.enableTouch();
+      await until(`document.querySelector('.focus button[aria-label="Menu"]') !== null`);
+
+      const threadsY = await rowY("/");
+      await page.touch("touchStart", 40, 400);
+      for (const x of [90, 150, 220]) {
+        await page.touch("touchMove", x, 400);
+      }
+      for (const y of [360, 310, threadsY]) {
+        await page.touch("touchMove", 210, y);
+      }
+      await until(
+        `document.querySelector('.place-menu a[href="/"]')?.dataset.over === "" && document.querySelector("main").dataset.menu === "open"`,
+      );
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
+      );
+
+      const scheduledY = await rowY("/scheduled");
+      const { value: btn } = await page.run(`(() => {
+        const box = document.querySelector(".list .cloud-button").getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`);
+      if (!isJsonObject(btn)) {
+        throw new Error("No menu button on Threads");
+      }
+      const [bx, by] = [Number(btn["x"]), Number(btn["y"])];
+      await page.touch("touchStart", bx, by);
+      for (const y of [by + 30, (by + scheduledY) / 2, scheduledY]) {
+        await page.touch("touchMove", bx, y);
+      }
+      await until(
+        `document.querySelector('.place-menu a[href="/scheduled"]')?.dataset.over === ""`,
+      );
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/scheduled" && document.querySelector("main").dataset.menu === undefined`,
+      );
+
+      const settingsY = await rowY("/settings");
+      const archiveY = await rowY("/archive");
+      await until(
+        `(() => { const box = document.querySelector(".place .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+      );
+      const { value: scheduledBtn } = await page.run(`(() => {
+        const box = document.querySelector(".place .cloud-button").getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`);
+      if (!isJsonObject(scheduledBtn)) {
+        throw new Error("No menu button on Scheduled");
+      }
+      await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
+      await page.touch("touchEnd");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+      await page.touch("touchStart", 120, archiveY);
+      for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
+        await page.touch("touchMove", 120, y);
+      }
+      await until(`document.querySelector('.place-menu a[href="/settings"]')?.dataset.over === ""`);
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/settings" && document.querySelector("main").dataset.menu === undefined`,
+      );
     });
   });
 
@@ -6239,7 +6332,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "assistant", "It is round now.");
       await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
       const { json: newest } = await worker.api("GET", `/agents/${id}/snapshot`);
-      expect(JSON.stringify(newest)).not.toContain("Make the dot rounder");
+      expect(JSON.stringify(isJsonObject(newest) ? newest["entries"] : newest)).not.toContain(
+        "Make the dot rounder",
+      );
 
       const { until, press, during } = await openPage("/focus", { width: 390, height: 844 });
       await during(async () => {
@@ -7965,7 +8060,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`(() => {
         sessionStorage.setItem("signed-in-at", String(Date.now()));
         const ask = window.fetch;
-        window.fetch = (url, init) => url === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
+        window.fetch = (url, init) => String(url).split("?")[0] === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
       })()`);
       await page.run(visibility(false));
       await until(`window.microphone.readyState === "ended"`);
@@ -8854,5 +8949,58 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await worker.api("DELETE", `/runners/${encodeURIComponent(runnerId)}`).catch(() => {});
     }
+  });
+
+  it("shows the opening message and cut-off prompt at the top of a lengthy chat, and loads earlier turns and skipped steps", async () => {
+    const opening =
+      "Build an interactive radar map view for our weather stations with rainfall intensity and regional filters.";
+    const id = await start(opening);
+    await says(id, "assistant", opening);
+
+    const followUp =
+      "Also add a storm-arrival filter and cluster nearby pins on narrow phone screens.";
+    const manyCalls = Array.from({ length: 28 }, () => "/agents_list {}").join("\n");
+    await worker.api("POST", `/agents/${id}/messages`, { text: `${followUp}\n${manyCalls}` });
+    const snapshot = await vi.waitUntil(async () => {
+      const { json } = await worker.api("GET", `/agents/${id}/snapshot`);
+      return isJsonObject(json) &&
+        typeof json["earlier"] === "number" &&
+        isJsonObject(json["live"]) &&
+        json["live"]["busy"] === false
+        ? json
+        : undefined;
+    }, WAIT);
+
+    expect(snapshot).toMatchObject({
+      earlier: expect.any(Number),
+      beforePrompt: expect.any(Number),
+      opening: expect.objectContaining({
+        role: "user",
+        parts: [{ type: "text", text: opening }],
+      }),
+      prompt: expect.objectContaining({
+        role: "user",
+        parts: [{ type: "text", text: expect.stringContaining(followUp) }],
+      }),
+    });
+
+    const chat = await openPage(`/a/${id}`, { width: 390, height: 780 });
+    await chat.during(async () => {
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="opening"]') !== null`);
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="prompt"]') !== null`);
+      await chat.shows("Started this chat");
+      await chat.shows("Show earlier messages");
+      await chat.shows(opening);
+      await chat.shows(followUp);
+
+      await chat.press(".earlier-divider button");
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="opening"]') === null`);
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="prompt"]') === null`);
+
+      await chat.press(".fold > summary");
+      await chat.until(`document.querySelector('.earlier-steps') !== null`);
+      await chat.press(".earlier-steps");
+      await chat.until(`document.querySelector('.earlier-steps') === null`);
+    });
   });
 });

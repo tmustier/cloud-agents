@@ -11,8 +11,14 @@ import {
 } from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
+import {
+  joinKnown,
+  withBeforePrompt,
+  withPage,
+  withStepPage,
+} from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import type { TimelineGap } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
@@ -650,13 +656,22 @@ export function useTimeline(id: string) {
       due = undefined;
       if (current !== undefined && !ended.signal.aborted) {
         const timeline = current;
-        const { entries, earlier } = timeline;
+        const { entries, earlier, opening, prompt, beforePrompt } = timeline;
         setChat((before) => ({
           timeline,
           known:
-            before?.timeline.entries === entries
+            before?.timeline.entries === entries &&
+            before.timeline.opening === opening &&
+            before.timeline.prompt === prompt &&
+            before.timeline.beforePrompt === beforePrompt
               ? before.known
-              : joinKnown(before?.known, { entries, earlier }),
+              : joinKnown(before?.known, {
+                  entries,
+                  ...(earlier !== undefined && { earlier }),
+                  ...(opening !== undefined && { opening }),
+                  ...(prompt !== undefined && { prompt }),
+                  ...(beforePrompt !== undefined && { beforePrompt }),
+                }),
         }));
       }
     };
@@ -781,7 +796,46 @@ export function useTimeline(id: string) {
     },
     [id],
   );
-  return { live: chat?.timeline.live, known: chat?.known, problem, earlier, fresh, isFromBefore };
+  const earlierBeforePrompt = useCallback(
+    async (through: number) => {
+      const page = await api.earlier(id, through);
+      setChat((now) =>
+        now?.known.beforePrompt === through
+          ? { ...now, known: withBeforePrompt(now.known, page) }
+          : now,
+      );
+    },
+    [id],
+  );
+  const earlierSteps = useCallback(
+    async (through: number, gap?: TimelineGap) => {
+      const page = await api.earlier(id, through);
+      setChat((now) => {
+        if (now === undefined) {
+          return now;
+        }
+        if (gap === undefined) {
+          return now.known.earlier === through
+            ? { ...now, known: withStepPage(now.known, page) }
+            : now;
+        }
+        return now.known.gaps?.some((one) => one.after === gap.after && one.through === gap.through)
+          ? { ...now, known: withStepPage(now.known, page, gap) }
+          : now;
+      });
+    },
+    [id],
+  );
+  return {
+    live: chat?.timeline.live,
+    known: chat?.known,
+    problem,
+    earlier,
+    earlierBeforePrompt,
+    earlierSteps,
+    fresh,
+    isFromBefore,
+  };
 }
 
 /**

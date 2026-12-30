@@ -98,6 +98,8 @@ export const ChatRow = memo(function ChatRow({
   waits,
   landings = NONE,
   part,
+  earlierSteps,
+  earlierPending = false,
 }: {
   row: Shown | Turn;
   agent: string;
@@ -116,6 +118,9 @@ export const ChatRow = memo(function ChatRow({
   landings?: ReadonlyArray<AgentLanding>;
   /** Of an answer that a question belongs to: what stands above the question, or below it. */
   part?: AnswerPart | undefined;
+  /** Loads skipped earlier steps inside a cut-off turn fold. */
+  earlierSteps?: (() => void) | undefined;
+  earlierPending?: boolean;
 }) {
   switch (row.kind) {
     case "message": {
@@ -213,6 +218,16 @@ export const ChatRow = memo(function ChatRow({
       return (
         <Fold title={workedFor(row)} target={row.rows.find(({ key }) => key === target)?.key}>
           <div className="turn">
+            {earlierSteps !== undefined && (
+              <button
+                type="button"
+                className="plain earlier-steps"
+                disabled={earlierPending}
+                onClick={earlierSteps}
+              >
+                Show earlier steps
+              </button>
+            )}
             {row.rows.length === 1 && row.rows[0]?.kind === "steps"
               ? row.rows[0].steps.map((step) => (
                   <StepRow agent={agent} key={step.key} step={step} whole={whole} />
