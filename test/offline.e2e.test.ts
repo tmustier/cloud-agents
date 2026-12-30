@@ -5067,6 +5067,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await press(".hand-back h4 button");
       await until(`${BOX}.innerText.includes("Blue bars.")`);
+      await page.run(`document.querySelector(".chat > .scroll").scrollTop = 0`);
+      await until(`document.querySelector(".chat .to-end[data-visible]") !== null`);
+      await page.resize({ width: 1280, height: 3500 });
+      await until(`document.querySelector(".chat .to-end") === null`);
     });
   });
 
