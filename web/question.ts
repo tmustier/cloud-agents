@@ -30,7 +30,7 @@ export class Question<T> {
   readonly #name: string;
   readonly #read: (note: (value: T) => void) => Promise<T>;
   readonly #device: ((value: T) => T) | undefined;
-  readonly #isFinal: boolean;
+  readonly isFinal: boolean;
   readonly #listeners = new Set<() => void>();
   #known: Known<T> | undefined;
   #underway: Promise<void> | undefined;
@@ -47,7 +47,7 @@ export class Question<T> {
     this.#name = name;
     this.#read = read;
     this.#device = device;
-    this.#isFinal = isFinal;
+    this.isFinal = isFinal;
     onForget(() => this.#forget());
   }
 
@@ -77,8 +77,7 @@ export class Question<T> {
 
   /** Asks once more, once for all that want it: an answer still awaited from before the page was out of sight may never come. */
   readonly again = (): void => {
-    const isAwaited = this.#isFinal && this.#underway !== undefined;
-    if (!this.#isAgain && !isAwaited && !this.#isAnswered()) {
+    if (!this.#isAgain && !this.#isAnswered()) {
       this.#isAgain = true;
       queueMicrotask(() => {
         this.#isAgain = false;
@@ -129,7 +128,7 @@ export class Question<T> {
   }
 
   #isAnswered(): boolean {
-    return this.#isFinal && this.known().value !== undefined;
+    return this.isFinal && this.known().value !== undefined;
   }
 
   /** For when another person or nobody is signed in: what was asked before is not heard any more, and asked anew for a screen that shows it. */

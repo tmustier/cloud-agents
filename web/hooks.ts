@@ -384,7 +384,7 @@ export function useShown(onShown: (() => void) | undefined): void {
 /** What the Worker answers to `question`: what is known already at once, and what is so now as soon as it says. */
 export function useAnswer<T>(question: Question<T>): Answered<T> {
   const known = useSyncExternalStore(question.listen, question.known);
-  useShown(question.again);
+  useShown(question.isFinal && known.problem === undefined ? undefined : question.again);
   useEffect(() => {
     const first = setTimeout(() => void question.look());
     return () => clearTimeout(first);
