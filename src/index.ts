@@ -1467,7 +1467,14 @@ async function answerApi(
         return json({ error: "no such session" }, 404);
       }
       await keepNew(env.OWNER, { ...opened, status: "idle" });
-      const socket = parts[2] === "machine" ? `machine${url.search}` : `pi?session=${sessionId}`;
+      const idle = url.searchParams.get("idle");
+      if (idle !== null && !/^\d{1,15}$/.test(idle)) {
+        return json({ error: "idle is a number of milliseconds" }, 400);
+      }
+      const socket =
+        parts[2] === "machine"
+          ? `machine${url.search}`
+          : `pi?session=${sessionId}${idle === null ? "" : `&idle=${idle}`}`;
       return await agent.fetch(
         new Request(`https://agent.internal/${socket}`, {
           headers: { upgrade: "websocket" },

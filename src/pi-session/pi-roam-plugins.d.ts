@@ -2,7 +2,12 @@
 // vite.config.ts resolves `pi-roam-plugins/*` to those sources; these are the parts a session's host serves.
 
 declare module "pi-roam-plugins/*" {
-  import type { FacetHost, FacetSelf, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+  import type {
+    defineFacet,
+    FacetHost,
+    FacetSelf,
+    PiRoamPrincipal,
+  } from "@earendil-works/pi-roam/v1";
 
   type Serve = (host: FacetHost<PiRoamPrincipal>) => void;
   export const serveStart: Serve;
@@ -20,6 +25,10 @@ declare module "pi-roam-plugins/*" {
   export const partyExpander: Expand;
   export const sessionMentionWorker: Expand;
   export const workspaceExpander: Expand;
+
+  /** The runner's idle stop: the session's host closes once nothing used it, and nothing was busy, for its idle time. */
+  const idleStop: ReturnType<typeof defineFacet>;
+  export default idleStop;
 }
 
 declare module "pi-durable-image" {

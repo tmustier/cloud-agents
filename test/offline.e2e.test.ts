@@ -33,6 +33,7 @@ import {
   it,
   vi,
 } from "vite-plus/test";
+import { openAuthenticatedWebSocket } from "../cli/runner.ts";
 import { buildOffline } from "../offline/built.ts";
 import { PLAN } from "../offline/gmail.ts";
 import { startOffline } from "../offline/start.ts";
@@ -3064,6 +3065,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       asked.end();
     });
     expect(status).toBe(101);
+  });
+
+  it("lets Pi's connection to a session go once nothing has used it for the idle time Pi asked for", async () => {
+    expect(
+      await Promise.all([closesByItself(worker, 300), closesByItself(worker, 600_000)]),
+    ).toEqual([true, false]);
   });
 
   it("tells an agent that it has no sandbox, and goes on", async () => {
@@ -11702,3 +11709,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 });
+
+/** Whether the Worker closes a connection of Pi's to a new session within 5 s, given the idle time Pi asks for. */
+function closesByItself(worker: OfflineWorker, idle: number): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const socket = openAuthenticatedWebSocket(
+      `${worker.url.replace(/^http/, "ws")}/sessions/${randomUUID()}/connect?idle=${idle}`,
+      worker.token,
+    );
+    socket.addEventListener("error", () => reject(new Error("the connection failed")));
+    socket.addEventListener("close", () => resolve(true));
+    void setTimeout(5000).then(() => {
+      socket.close();
+      resolve(false);
+    });
+  });
+}

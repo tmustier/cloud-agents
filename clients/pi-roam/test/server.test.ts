@@ -369,6 +369,40 @@ it("archives and restores a session whose agent was archived or restored elsewhe
 	}, context);
 });
 
+it("answers the sessions of the agents at work, for Pi to keep connected, and no others", async () => {
+	const { connection } = await as("admin");
+	const ann = await k.person("Ann");
+	await k.role(k.pi, connection, { kind: "person", person: ann.person }, "admin");
+	await k.holding(ann, k.pi, connection, (ref, ctx) =>
+		ref.configure!({ url: "https://worker.example", token: "secret-token" }, ctx),
+	);
+	const sessions = [
+		"01a29e82-ee51-77d1-a846-da127078d74d",
+		"01a29e82-ee51-77d1-a846-da127078d74e",
+		"01a29e82-ee51-77d1-a846-da127078d74f",
+	] as SessionId[];
+	const [one, two] = sessions;
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PlacementStore, {});
+		for (const [at, session] of sessions.entries()) {
+			const agent = `a${at + 1}`;
+			await store.set({ session, placement: { at: "cloud", connection, agent, archived: false } }, ctx);
+		}
+		const list = await ctx.get(SessionList, { connection });
+		worker.agents = [agent("a1", 1), agent("a2", 2), agent("a3", 3)];
+		assert.deepEqual(await list.look(ctx), { working: [] });
+		worker.agents = [
+			{ ...agent("a1", 1), status: "running" },
+			{ ...agent("a2", 2), status: "waiting_approval", pendingApprovals: 1 },
+			{ ...agent("a3", 3), status: "running", archivedAt: 4 },
+		];
+		const { working } = await list.look(ctx);
+		assert.deepEqual(working.toSorted(), [one, two]);
+		worker.agents = [agent("a1", 1), agent("a2", 2), agent("a3", 3)];
+		assert.deepEqual(await list.look(ctx), { working: [] });
+	}, context);
+});
+
 /** A page's end of the terminal relay, and the Worker's behind it. */
 function terminalEnds() {
 	const page = Object.assign(new EventEmitter(), {

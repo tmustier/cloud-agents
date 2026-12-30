@@ -381,6 +381,8 @@ const LAST_ENTRIES = 10;
 const MAX_TOLD_INPUTS = 50;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
 const PI_SESSION_CHECK_MS = 15_000;
+// Pi Roam's own idle time for a session worker (`IDLE_MS`), for a Pi that names none.
+const PI_IDLE_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-26 — how often a busy agent's calls start a new chain; see ShortCallChain.
 const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
@@ -5132,7 +5134,10 @@ export class Agent extends DurableObject<Env> {
     const { pathname, searchParams } = url;
     switch (pathname) {
       case "/pi":
-        return this.#connectPi(searchParams.get("session") ?? this.#selfId());
+        return this.#connectPi(
+          searchParams.get("session") ?? this.#selfId(),
+          Number(searchParams.get("idle") ?? PI_IDLE_MS),
+        );
       case "/machine":
         return this.#openMachine(searchParams.get("token") ?? "");
       case "/desktop/stream":
@@ -5144,8 +5149,11 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** One Pi at a time: a new connection replaces the last one. */
-  async #connectPi(session: string): Promise<Response> {
+  /**
+   * One Pi at a time: a new connection replaces the last one. It closes once nothing of Pi's has used it and the agent
+   * has not worked for `idleMs`, as Pi's own session workers stop; Pi connects again when it next needs the session.
+   */
+  async #connectPi(session: string, idleMs: number): Promise<Response> {
     const { connectSession } = await import("./pi-session/session-host");
     const durable = await this.harness.pi();
     await this.#learnProviders();
@@ -5156,6 +5164,7 @@ export class Agent extends DurableObject<Env> {
     await previous?.close();
     const connection = await connectSession(session, server, {
       durable,
+      idleMs,
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
       model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),
