@@ -148,6 +148,8 @@ import type { Limits, PlanLimits } from "./plan-limits";
 import { costByDay, UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
 import { apiPriced } from "./antigravity/prices";
+import { SailboxLedger } from "./sailbox-costs";
+import { sailboxAppId } from "./sailbox-api";
 import { daysOf } from "./bills";
 import type { Billed, Bills, CostProject, PlanPrice } from "./bills";
 import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
@@ -418,6 +420,7 @@ export class Control extends DurableObject<Env> {
   readonly #logins = new Map<string, Logins>();
   readonly #signInTickets = new SignInTickets();
   readonly #projects: AgentProjects;
+  #sailboxLedger?: SailboxLedger;
   readonly #cloudflare: CloudflareLedger;
   #readingCloudflare: Promise<void> | undefined;
   readonly #github: GitHubLedger;
@@ -3243,6 +3246,19 @@ export class Control extends DurableObject<Env> {
     const now = today.slice(0, 7);
     const shown = month ?? now;
     const days = daysOf(shown, today);
+    const key = this.sailboxKey();
+    const spend =
+      key === undefined
+        ? undefined
+        : await (this.#sailboxLedger ??= new SailboxLedger(this.ctx.storage.sql)).bill(
+            owner,
+            shown,
+            Date.now(),
+            COSTS_STALE_MS.looked,
+            isKept,
+            key,
+            sailboxAppId,
+          );
     const e2b = await exports.Sessions.getByName(owner)
       .e2bCosts(shown)
       .catch((error: unknown) => {
@@ -3263,7 +3279,10 @@ export class Control extends DurableObject<Env> {
     );
     return {
       month: shown,
-      months: [...new Set([...months, ...(e2b?.months ?? []), now])].sort(),
+      months: [
+        ...new Set([...months, ...(e2b?.months ?? []), ...(spend?.months ?? []), now]),
+      ].sort(),
+      ...(spend?.sailbox !== undefined && { sailbox: spend.sailbox }),
       ...(e2b === undefined ? { e2bUnavailable: true as const } : { e2b: e2b.rows }),
       days,
       ...(since !== undefined && { since }),
@@ -3281,7 +3300,7 @@ export class Control extends DurableObject<Env> {
       projects: this.#costProjects(),
       plans: this.#plans(owner),
       settings: this.costSettings(),
-      ...(isOld && { isOld }),
+      ...((isOld || spend?.isOld) && { isOld: true as const }),
     };
   }
 

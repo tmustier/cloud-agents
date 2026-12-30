@@ -66,7 +66,7 @@ const PRODUCTS: Record<CloudflareProduct, string> = {
 /** What a service charged for one thing on a day. */
 export type Charge = {
   day: string;
-  /** `cloudflare`, `github`, `e2b` or a model provider. */
+  /** `cloudflare`, `github`, `e2b`, `sailbox` or a model provider. */
   service: string;
   /** What of it, in words. */
   part: string;
@@ -83,8 +83,9 @@ export function chargesOf({
   cloudflare,
   github,
   e2b,
+  sailbox,
   keys,
-}: Pick<Bills, "cloudflare" | "github" | "e2b" | "keys">): Array<Charge> {
+}: Pick<Bills, "cloudflare" | "github" | "e2b" | "sailbox" | "keys">): Array<Charge> {
   return [
     ...(cloudflare?.rows ?? []).map(({ day, product, agentId, source, cost }) => ({
       day,
@@ -110,6 +111,12 @@ export function chargesOf({
       part: "E2B sandboxes (estimate)",
       minutes: 0,
     })),
+    ...(sailbox?.rows ?? []).map((row) => ({
+      ...row,
+      service: "sailbox",
+      part: "Sailbox sandboxes (estimate)",
+      minutes: 0,
+    })),
     ...keys.map(({ day, model, agentId, cost }) => ({
       day,
       service: providerIn(model),
@@ -122,8 +129,8 @@ export function chargesOf({
 }
 
 /** Whether `bills` has figures from every service it has a key to, so that its total means something. */
-export const isReadOnce = ({ cloudflare, github }: Bills): boolean =>
-  [cloudflare, github].every((bill) => bill === undefined || bill.readAt !== undefined);
+export const isReadOnce = ({ cloudflare, github, sailbox }: Bills): boolean =>
+  [cloudflare, github, sailbox].every((bill) => bill === undefined || bill.readAt !== undefined);
 
 function merged<Row extends { cost: number }>(
   rows: ReadonlyArray<Row>,
@@ -134,7 +141,7 @@ function merged<Row extends { cost: number }>(
 }
 
 /** `bills` without the agents and other sources of its charges, which are most of it. */
-export function withoutAgents({ cloudflare, github, e2b, keys, ...rest }: Bills): Bills {
+export function withoutAgents({ cloudflare, github, e2b, sailbox, keys, ...rest }: Bills): Bills {
   return {
     ...rest,
     covered: [],
@@ -176,6 +183,16 @@ export function withoutAgents({ cloudflare, github, e2b, keys, ...rest }: Bills)
         ({ day }) => day,
         (sum, { cost }) => ({ ...sum, cost: sum.cost + cost }),
       ),
+    }),
+    ...(sailbox !== undefined && {
+      sailbox: {
+        ...sailbox,
+        rows: merged(
+          sailbox.rows.map((row) => ({ ...row, agentId: "" })),
+          ({ day }) => day,
+          (sum, { cost }) => ({ ...sum, cost: sum.cost + cost }),
+        ),
+      },
     }),
     keys: merged(
       keys.map((row) => ({ ...row, agentId: "" })),

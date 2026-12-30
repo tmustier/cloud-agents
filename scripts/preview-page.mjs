@@ -2468,6 +2468,10 @@ function bills(asked) {
     ...(settings.keys.some(({ provider }) => provider === "github-billing") && {
       github: { readAt: Date.now() - 6 * 60_000, included: 18, rows: github },
     }),
+    sailbox: {
+      readAt: Date.now() - 6 * 60_000,
+      rows: days.map((day) => ({ day, agentId: agents[0].id, cost: 0.08 })),
+    },
     e2b: days.map((day) => ({ day, agentId: agents[0].id, cost: 0.15 })),
     keys: [],
     covered: usageReport(days.length).rows.map(({ day, agentId, cost }) => ({
