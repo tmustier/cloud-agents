@@ -90,6 +90,8 @@ export class CloudflareMachine implements SandboxMachine {
   readonly instance: SandboxInstance;
   readonly network = "managed";
   readonly desktop = true;
+  readonly builtInSkills = true;
+  readonly antigravity = true;
   readonly networkProbe = READ_NETWORK_WAIT;
   readonly shellEnv = SHELL_ENV;
   #routed = false;

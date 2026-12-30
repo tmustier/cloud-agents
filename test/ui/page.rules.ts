@@ -9,6 +9,7 @@ export * from "@antithesishq/bombadil/browser/defaults/properties";
 /** What came of the last press. */
 type Press = {
   label: string;
+  where: string;
   /** The page showed within a second that it was heard. */
   isHeard: boolean;
   /** Nothing needs to come of it, such as of a press on what is picked already. */
@@ -23,27 +24,74 @@ declare global {
   }
 }
 
+const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
+const labelOf = (one: HTMLElement) =>
+  (one.getAttribute("aria-label") ?? (one.innerText || one.className)).slice(0, 40);
+
+/** Buttons that can be pressed, numbered among those with the same label. Bombadil replays by exact argument match:
+ * even the same press on a screen sliding in can land a fraction of a pixel away in another run. */
+function buttons(document: Document) {
+  const counts = new Map<string, number>();
+  return [...document.querySelectorAll<HTMLElement>(PRESSABLE)].flatMap((button) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    if (
+      !button.contains(document.elementFromPoint(left + width / 2, top + height / 2)) ||
+      button.matches("[target='_blank'], [download]")
+    ) {
+      return [];
+    }
+    const label = labelOf(button);
+    const which = counts.get(label) ?? 0;
+    counts.set(label, which + 1);
+    return [{ button, label, which }];
+  });
+}
+
+const plus = ".list .drags, .hold-new .new[aria-expanded=false]";
+
 /**
  * Presses as a finger does: beside the middle, and sliding a little. The browser's own clicks land in the middle and
  * keep still, so they never found that the + took a slide for a drag.
  */
 const fingerPress = registerCustomAction(
   "FingerPress",
-  async (document, window, x: number, y: number, dx: number, dy: number, label: string) => {
-    const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
+  async (
+    document,
+    window,
+    label: string,
+    which: number,
+    across: number,
+    down: number,
+    dx: number,
+    dy: number,
+  ) => {
     // A device's files, microphone, voice and place, which a test browser has none of, its own dialog, and what may be where it leads already.
     const MOOT =
       ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, .install, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
-    const target = document.elementFromPoint(x, y);
-    const button = target?.closest(PRESSABLE);
-    if (target === null || button === null || button === undefined) {
+    delete window.lastPress;
+    const wanted = buttons(document).find((one) => one.label === label && one.which === which);
+    if (wanted === undefined) {
       return;
     }
+    const { left, top, width, height } = wanted.button.getBoundingClientRect();
+    const x = left + across * width;
+    const y = top + down * height;
+    const target = document.elementFromPoint(x, y);
+    if (target === null || target.closest(PRESSABLE) !== wanted.button) {
+      return;
+    }
+    const { button } = wanted;
+    const where = `${location.pathname} at ${Math.round(x)}, ${Math.round(y)}: ${button.outerHTML.slice(0, 130)}`;
     const shown = () =>
       [
         location.href,
+        document.fullscreenElement?.tagName,
+        button.ariaLabel,
+        ...[...button.querySelectorAll("img")].map(
+          (image) => `${image.clientWidth}×${image.clientHeight}`,
+        ),
         document.body.innerText,
         document.activeElement?.outerHTML.slice(0, 80),
         ...[...document.querySelectorAll("*")].map(
@@ -73,11 +121,14 @@ const fingerPress = registerCustomAction(
           clientY: atY,
         }),
       );
-    const isPlus = button.matches(".list .drags, .hold-new .new[aria-expanded=false]");
+    const isPlus = button.matches(plus);
     const isMoot =
       button.matches(MOOT) ||
       button.matches(".diff > [data-asks]:has(+ form.comment) > button.number");
     const before = shown();
+    const moving = button.closest(".hero") ?? button;
+    const previous = new Set(moving.getAnimations({ subtree: true }));
+    const opacity = getComputedStyle(button).opacity;
     const labelBefore = button.textContent;
     let changed = false;
     const labels = new MutationObserver(() => {
@@ -100,8 +151,21 @@ const fingerPress = registerCustomAction(
         );
       }
     }
+    const heard = () =>
+      changed ||
+      (button.matches(":disabled") && getComputedStyle(button).opacity !== opacity) ||
+      moving
+        .getAnimations({ subtree: true })
+        .some(
+          (animation) =>
+            !previous.has(animation) &&
+            animation.playState === "running" &&
+            animation.effect?.getComputedTiming().iterations !== Infinity &&
+            !("transitionProperty" in animation),
+        ) ||
+      shown() !== before;
     const from = performance.now();
-    while (!changed && shown() === before && performance.now() - from < 1000) {
+    while (!isMoot && !heard() && performance.now() - from < 1000) {
       await new Promise((resolve) => {
         setTimeout(resolve, 30);
       });
@@ -109,7 +173,8 @@ const fingerPress = registerCustomAction(
     labels.disconnect();
     window.lastPress = {
       label,
-      isHeard: changed || shown() !== before,
+      where,
+      isHeard: heard(),
       isMoot,
       // A busy page can take so long over a press that it was one that holds.
       plusLedTo: isPlus && button.ariaExpanded !== "true" ? location.pathname : null,
@@ -117,41 +182,18 @@ const fingerPress = registerCustomAction(
   },
 );
 
-/** What a finger can press now: what is in view and lies under nothing. */
-const pressable = extract(({ document, window }) => {
-  const LEAVES = "[target='_blank'], [download]";
-  return [
-    ...document.querySelectorAll<HTMLElement>(
-      "button, a[href], summary, [role=option], [role=menuitem]",
-    ),
-  ].flatMap((one) => {
-    const { left, top, width, height } = one.getBoundingClientRect();
-    const x = left + width / 2;
-    const y = top + height / 2;
-    const isInView = x > 0 && y > 0 && x < window.innerWidth && y < window.innerHeight;
-    const hit = isInView ? document.elementFromPoint(x, y) : null;
-    return hit !== null && one.contains(hit) && !one.matches(LEAVES)
-      ? [
-          {
-            x,
-            y,
-            width,
-            height,
-            label: (one.getAttribute("aria-label") ?? (one.innerText || one.className)).slice(
-              0,
-              40,
-            ),
-            isPlus: one.matches(".list .drags, .hold-new .new[aria-expanded=false]"),
-          },
-        ]
-      : [];
-  });
-});
+const pressable = extract(({ document }) =>
+  buttons(document).map(({ button, label, which }) => ({
+    label,
+    which,
+    isPlus: button.matches(plus),
+  })),
+);
 
 const PLACES = [
-  { x: 0, y: 0 },
-  { x: -0.3, y: 0.25 },
-  { x: 0.35, y: 0.35 },
+  { x: 0.5, y: 0.5 },
+  { x: 0.2, y: 0.75 },
+  { x: 0.85, y: 0.85 },
 ];
 const SLIDES = [
   { x: 0, y: 0 },
@@ -163,17 +205,17 @@ const SLIDES = [
 const STILL = SLIDES.slice(0, 1);
 
 const presses: ActionGenerator<ActionTemplate> = actions(() =>
-  pressable.current.flatMap(({ x, y, width, height, label, isPlus }) =>
+  pressable.current.flatMap(({ label, which, isPlus }) =>
     PLACES.flatMap((place) =>
       (isPlus ? SLIDES : STILL).map((slide) =>
-        fingerPress(x + place.x * width, y + place.y * height, slide.x, slide.y, label),
+        fingerPress(label, which, place.x, place.y, slide.x, slide.y),
       ),
     ),
   ),
 );
 
 const openingDialog = extract(({ document }) =>
-  [...document.querySelectorAll("dialog[open]")].some((dialog) =>
+  [...document.querySelectorAll("dialog[open], [role=dialog]")].some((dialog) =>
     dialog
       .getAnimations()
       .some((animation) => animation.playState === "running" && "transitionProperty" in animation),

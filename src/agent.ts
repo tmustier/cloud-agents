@@ -196,7 +196,7 @@ import { instructionSections, instructionsText } from "./instructions";
 import { CONNECT_ASK_PARAMETERS } from "./connect-ask";
 import { isPurpose, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
 import type { Purpose } from "./keep-secret";
-import { SECRET_ASK_PARAMETERS } from "./secret-ask";
+import { HEADLESS_SECRET_PARAMETERS, SECRET_ASK_PARAMETERS } from "./secret-ask";
 import type { SignInNews } from "./sign-in-view";
 import { secretsText } from "./secrets";
 import {
@@ -443,7 +443,7 @@ function buildPreamble(
   cwd?: string,
   parentId?: string,
   sleep = USUAL_SLEEP,
-  managed = true,
+  network: Sandbox["capabilities"]["network"] = "managed",
 ): string {
   const parent =
     parentId === undefined
@@ -452,9 +452,11 @@ function buildPreamble(
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine. Its files, installed programs and git sign-ins are local. If it has \`rex\`, \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` runs a long interactive task there. These are your owner's own files, and the platform keeps no backup of them.`
-      : !managed
+      : network === "offline"
         ? `Your bash, read, write and edit tools run in an offline E2B Linux sandbox in ${folder}. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace. The guest has no network, delegated credentials, secrets, desktop, knowledge base, mounted skills or public previews. Connectors run separately on the Worker.`
-        : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
+        : network === "proxy"
+          ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The knowledge base loads in the background: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
+          : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
@@ -750,6 +752,7 @@ export class Agent extends DurableObject<Env> {
                 },
                 call: async (call) =>
                   ctx.exports.Egress({ props: { owner: of.owner, agentId: of.id } }).e2b(call),
+                proxy: of.sandboxEgress === "proxy",
                 daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
               })
             : new CloudflareMachine(container, sandboxInstance(env.SANDBOX_INSTANCE)),
@@ -787,6 +790,7 @@ export class Agent extends DurableObject<Env> {
           } else {
             await this.ctx.storage.put("workspace", record);
           }
+          ctx.storage.kv.delete("backupWarning");
         },
         saveChanges: (changes) => this.#saveChanges(changes),
         loadAllowedDomains: async () =>
@@ -800,7 +804,10 @@ export class Agent extends DurableObject<Env> {
           get: () => ctx.storage.kv.get<boolean>("workspaceRestoring") === true,
           set: (restoring) => ctx.storage.kv.put("workspaceRestoring", restoring),
         },
-        tellAgent: (text) => {
+        tellAgent: (text, urgent) => {
+          if (urgent === "backup" && this.#wakeForBackup(text)) {
+            return;
+          }
           const earlier = ctx.storage.kv.get<string>("sandboxNotice");
           if (earlier === undefined || !earlier.includes(text)) {
             ctx.storage.kv.put(
@@ -1024,7 +1031,7 @@ export class Agent extends DurableObject<Env> {
                     record?.cwd,
                     record?.parentId,
                     target.kind === "sandbox" ? await this.#readSandboxSleep() : undefined,
-                    this.sandbox.managedNetwork,
+                    this.sandbox.capabilities.network,
                   ),
                 {
                   tag: false,
@@ -1043,7 +1050,7 @@ export class Agent extends DurableObject<Env> {
               }),
               section("added-connectors", () => addedConnectorsText(connectors)),
               section("skills", () =>
-                target.kind === "sandbox" && this.sandbox.managedNetwork
+                target.kind === "sandbox" && this.sandbox.capabilities.skills
                   ? skillsText(skills)
                   : undefined,
               ),
@@ -1058,7 +1065,12 @@ export class Agent extends DurableObject<Env> {
                   return undefined;
                 }
                 const secrets = await control.agentSecrets(agentId);
-                return secretsText(secrets, this.ctx.storage.kv.get<Project>("project")?.repo);
+                return secretsText(
+                  this.sandbox.capabilities.desktop
+                    ? secrets
+                    : secrets.filter(({ use }) => use.kind !== "typed"),
+                  this.ctx.storage.kv.get<Project>("project")?.repo,
+                );
               }),
               section("owner-instructions", () =>
                 instructionsText(this.ctx.storage.kv.get<string>("instructions")),
@@ -1137,10 +1149,10 @@ export class Agent extends DurableObject<Env> {
             ],
             tools: [
               stepTool(steps),
-              ...this.#agentTools(agentId, target.kind, env.TIME_ZONE, this.sandbox.managedNetwork),
+              ...this.#agentTools(agentId, target.kind, env.TIME_ZONE, this.sandbox.capabilities),
               ...(env.PORTAL_DOMAIN !== "" &&
               target.kind === "sandbox" &&
-              this.sandbox.managedNetwork
+              this.sandbox.capabilities.previews
                 ? [portalTool(this.portals)]
                 : []),
             ],
@@ -1497,6 +1509,44 @@ export class Agent extends DurableObject<Env> {
     this.ctx.storage.kv.put("webBlocked", true);
   }
 
+  #wakeForBackup(text: string): boolean {
+    const { kv } = this.ctx.storage;
+    const record = kv.get<AgentRecord>("record");
+    if (!record || record.id === signInMachine(record.owner) || kv.get("stopped")) {
+      return false;
+    }
+    if (kv.get("backupWarning") !== undefined) {
+      return true;
+    }
+    const id = crypto.randomUUID();
+    kv.put("backupWarning", id);
+    this.sandbox.noteActivity();
+    this.ctx.waitUntil(
+      this.#settleInOrder(async () => {
+        if (kv.get("backupWarning") !== id || kv.get("stopped")) {
+          return;
+        }
+        try {
+          await this.#submit({
+            id,
+            owner: record.owner,
+            source: "watchdog",
+            requester: "sandbox",
+            author: "Sandbox",
+            steer: true,
+            text,
+          });
+        } catch (error) {
+          if (kv.get("backupWarning") === id) {
+            kv.delete("backupWarning");
+          }
+          throw error;
+        }
+      }),
+    );
+    return true;
+  }
+
   #takeSandboxNotice(): string | undefined {
     const notice = this.ctx.storage.kv.get<string>("sandboxNotice");
     if (notice !== undefined) {
@@ -1548,7 +1598,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #setNetwork(route: NetworkRoute) {
-    if (!this.sandbox.managedNetwork) {
+    if (this.sandbox.capabilities.network !== "managed") {
       throw new Error(E2B_UNSUPPORTED);
     }
     if (route !== "off") {
@@ -2450,7 +2500,10 @@ export class Agent extends DurableObject<Env> {
     self: string,
     target: AgentTarget["kind"],
     timeZone: string,
-    managed = true,
+    { network, desktop }: Pick<Sandbox["capabilities"], "network" | "desktop"> = {
+      network: "managed",
+      desktop: true,
+    },
   ): Array<ToolRegistration> {
     const inSandbox = target === "sandbox";
     return [
@@ -2639,7 +2692,7 @@ export class Agent extends DurableObject<Env> {
               type: "string",
               enum: ["cloudflare", "e2b"],
               description:
-                "Sandbox provider for this child. Cloudflare includes network, credentials and Chrome. E2B is an offline shell with files and memory pause; no repository, Chrome, network options or Antigravity. Omit to use the owner's default when eligible.",
+                "Sandbox provider for this child. Cloudflare includes Chrome. E2B has proxied HTTP(S), delegated credentials, GitHub, knowledge base and memory pause; no direct internet, desktop, skills, previews, network routing or Antigravity. Omit to use the owner's default when eligible.",
             },
             repo: {
               type: "string",
@@ -3173,7 +3226,10 @@ export class Agent extends DurableObject<Env> {
                     type: "string",
                     description: "The label of the option you recommend.",
                   },
-                  ...(inSandbox && managed && { secret: SECRET_ASK_PARAMETERS }),
+                  ...(inSandbox &&
+                    network !== "offline" && {
+                      secret: desktop ? SECRET_ASK_PARAMETERS : HEADLESS_SECRET_PARAMETERS,
+                    }),
                   connect: CONNECT_ASK_PARAMETERS,
                 },
               },
@@ -3910,14 +3966,10 @@ export class Agent extends DurableObject<Env> {
       },
       feedbackTool(target),
       readAudio((path, ctx) => this.#fileAt(path, ctx)),
-      ...(inSandbox && managed
-        ? [
-            this.#typeSecretTool(self),
-            this.#keepSecretTool(self),
-            this.#connectAccountTool(self),
-            this.#networkTool(self),
-          ]
+      ...(inSandbox && desktop
+        ? [this.#typeSecretTool(self), this.#keepSecretTool(self), this.#connectAccountTool(self)]
         : []),
+      ...(inSandbox && network === "managed" ? [this.#networkTool(self)] : []),
     ];
   }
 
@@ -4058,6 +4110,7 @@ export class Agent extends DurableObject<Env> {
     const now = Date.now();
     await this.ctx.storage.put<AgentRecord>("record", {
       ...input,
+      ...(input.sandboxProvider === "e2b" && { sandboxEgress: "proxy" }),
       createdAt: now,
       updatedAt: now,
       status: "idle",
@@ -4306,7 +4359,7 @@ export class Agent extends DurableObject<Env> {
   /** Changes what the next model request uses. */
   async configure(change: AgentSettings): Promise<void> {
     if (change.model !== undefined && parseModel(change.model).provider === ANTIGRAVITY) {
-      if (!this.sandbox.managedNetwork) {
+      if (!this.sandbox.capabilities.antigravity) {
         throw new Error(E2B_UNSUPPORTED);
       }
       const plan = await (await this.#control()).antigravityPlan(await this.#owner());

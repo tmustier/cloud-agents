@@ -5,7 +5,7 @@
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
@@ -20,15 +20,32 @@ import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
 const port = Number(process.argv[2] ?? 4173);
-const folder = join(tmpdir(), `cloud-agents-page-${port}`);
+const folder = mkdtempSync(join(tmpdir(), "cloud-agents-page-"));
+process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
+process.on("SIGTERM", () => process.exit());
+process.on("SIGINT", () => process.exit());
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
 const readable = process.env.PREVIEW_READABLE === undefined ? [] : ["--minify", "false"];
-execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir", ...readable], {
-  cwd: root,
-  env: { ...process.env, VITEST: "1" },
-  stdio: "inherit",
-});
+execFileSync(
+  "npx",
+  [
+    "vp",
+    "build",
+    "--outDir",
+    folder,
+    "--emptyOutDir",
+    "--bypass-lock",
+    "--logLevel",
+    "error",
+    ...readable,
+  ],
+  {
+    cwd: root,
+    env: { ...process.env, VITEST: "1" },
+    stdio: "inherit",
+  },
+);
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -3030,6 +3047,5 @@ const serve = async (request, response) => {
   }
 };
 
-createServer((request, response) => void serve(request, response)).listen(port, () =>
-  console.log(`http://localhost:${port}`),
-);
+const server = createServer((request, response) => void serve(request, response));
+server.listen(port, () => console.log(`http://localhost:${server.address().port}`));

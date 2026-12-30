@@ -1,5 +1,5 @@
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { DesktopSession } from "../clients/pi-roam/desktop-session.ts";
 import { parseDesktopView, parseFileView } from "../src/work-views.ts";
@@ -9,7 +9,7 @@ import { desktopSocket, fileUrl } from "./api.ts";
 import { Loading } from "./cloud.tsx";
 import { timeOf } from "./days.ts";
 import { Diff } from "./diff.tsx";
-import { go, useRead } from "./hooks.ts";
+import { go, useReadFor } from "./hooks.ts";
 import { ChevronIcon, DesktopIcon, FilesIcon } from "./icons.tsx";
 import { LiveDesktopContext } from "./live-desktop.ts";
 import { Notice } from "./notice.tsx";
@@ -23,16 +23,15 @@ export type Shown = {
 };
 
 export function useKept<View>({ id, shared }: Shown, parse: (raw: unknown) => View | undefined) {
-  const { value: view, problem } = useRead(
-    useCallback(async () => {
-      const response = await fetch(fileUrl(id, shared));
-      const read = response.ok ? parse(await response.json()) : undefined;
-      if (read === undefined) {
-        throw new Error("This couldn’t be loaded.");
-      }
-      return read;
-    }, [id, shared, parse]),
-  );
+  const url = fileUrl(id, shared);
+  const { value: view, problem } = useReadFor(url, async () => {
+    const response = await fetch(url);
+    const read = response.ok ? parse(await response.json()) : undefined;
+    if (read === undefined) {
+      throw new Error("This couldn’t be loaded.");
+    }
+    return read;
+  });
   return { view, problem };
 }
 

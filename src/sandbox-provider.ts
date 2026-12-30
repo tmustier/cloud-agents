@@ -7,4 +7,4 @@ export function isSandboxProvider(value: unknown): value is SandboxProvider {
 
 export const E2B_NO_KEY = "Add an E2B API key first (cloud-agents creds key e2b).";
 export const E2B_UNSUPPORTED =
-  "E2B is offline. It cannot run on a paired runner or use repositories, Chrome profiles, domain lists, network routes or Antigravity.";
+  "E2B cannot run on a paired runner or use Chrome profiles, runner network routes or Antigravity.";

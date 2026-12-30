@@ -47,6 +47,19 @@ export const SECRET_ASK_PARAMETERS = {
   },
 } as const;
 
+export const HEADLESS_SECRET_PARAMETERS = {
+  ...SECRET_ASK_PARAMETERS,
+  properties: {
+    ...SECRET_ASK_PARAMETERS.properties,
+    kind: {
+      type: "string",
+      enum: ["request", "env"],
+      description:
+        "request: added to HTTPS requests to hosts outside your sandbox. env: the value itself in your sandbox's environment.",
+    },
+  },
+} as const;
+
 /** How agents use a secret, from the arguments of a tool. Throws an Error saying what is wrong. */
 export function parseAskedUse(given: JsonObject): SecretUse {
   switch (given["kind"]) {

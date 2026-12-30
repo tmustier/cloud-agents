@@ -24,7 +24,7 @@ const KNOWN: ReadonlyMap<string, KnownKey> = new Map([
     "e2b",
     {
       label: "E2B API key",
-      about: "Runs offline sandboxes on E2B.",
+      about: "Runs sandboxes on E2B.",
       make: "https://e2b.dev/dashboard?tab=keys",
     },
   ],

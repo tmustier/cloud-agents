@@ -10,9 +10,22 @@ import { Group, Unread } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 
 const name = (provider: SandboxProvider | undefined) =>
-  provider === "e2b" ? "E2B · offline" : provider === "cloudflare" ? "Cloudflare" : "Default";
-const limits =
-  "E2B supports files, shell, Pi, terminal, pause and R2 backups. No internet, credentials, knowledge base, skills, desktop or previews. Repositories, Chrome profiles, network allowlists, routing and Antigravity need Cloudflare.";
+  provider === "e2b" ? "E2B" : provider === "cloudflare" ? "Cloudflare" : "Default";
+function SandboxDetails() {
+  return (
+    <>
+      <p className="quiet">
+        E2B uses a local proxy for HTTP and HTTPS, with no direct network access. It supports GitHub
+        repositories, domain lists, request and environment secrets, your knowledge base, files,
+        shell, Pi, terminal, pause and R2 backups.
+      </p>
+      <p className="quiet">
+        Choose Cloudflare for desktop, Chrome profiles, previews, built-in skills, routing through
+        paired runners or Antigravity.
+      </p>
+    </>
+  );
+}
 
 type Selection = ReturnType<typeof sandboxChoice>;
 function Options({
@@ -61,7 +74,7 @@ function Options({
       {option("cloudflare", "Cloudflare", "Full sandbox with network access")}
       {option(
         "e2b",
-        "E2B · offline",
+        "E2B",
         selection === undefined
           ? hasKey
             ? undefined
@@ -90,8 +103,8 @@ export function SandboxSettings({
           title="Default for new agents"
           note={
             <>
-              Each agent keeps its sandbox. If E2B can’t run a setup or its key is missing, the
-              default falls back to Cloudflare.{" "}
+              Existing offline E2B agents stay offline. New agents use Cloudflare if the E2B key is
+              missing or the setup requires it.{" "}
               <button type="button" className="link" onClick={showKeys}>
                 Manage platform keys
               </button>
@@ -114,7 +127,7 @@ export function SandboxSettings({
           </div>
         </Group>
       )}
-      <p className="quiet">{limits}</p>
+      <SandboxDetails />
     </>
   );
 }
@@ -152,7 +165,7 @@ export function SandboxPicker({
           hasKey={settings.value?.hasKey === true}
           onPick={onChange}
         />
-        <p className="quiet">{limits}</p>
+        <SandboxDetails />
         <p className="quiet">You can’t change this agent’s sandbox after it starts.</p>
       </div>
     </Picker>

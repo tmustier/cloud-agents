@@ -55,7 +55,7 @@ import type { SandboxEvent, WakeReason } from "./sandbox-usage";
 import { larger, needs, SIZES } from "./sandbox-size";
 import type { Size, Upgrade } from "./sandbox-size";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
-import type { SandboxMachine } from "./sandbox-machine";
+import type { MachineNetwork, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
 
 function adaptive(instance: string): instance is Size {
@@ -115,7 +115,7 @@ export AGENT_SECRETS=1`;
 /** The knowledge base snapshot every sandbox mounts: a squashfs image of the store with its search index. */
 export { KB_OBJECT, KB_TARBALL };
 
-export type EgressBinding = (init: { props: EgressProps }) => Fetcher;
+export type EgressBinding = (init: { props: EgressProps }) => ReturnType<MachineNetwork["egress"]>;
 
 export type WorkspaceSnapshotRecord = {
   image: string;
@@ -385,7 +385,7 @@ export class Sandbox {
   readonly #nextFolder: NextFolder;
   readonly #unsaved: Mark;
   readonly #restoring: Mark;
-  readonly #tellAgent: (text: string) => void;
+  readonly #tellAgent: (text: string, urgent?: "backup") => void;
   readonly #restored: (problem: string | undefined) => Promise<void>;
   readonly #project: ProjectOptions;
   readonly #keepAlive: () => Promise<void>;
@@ -455,8 +455,8 @@ export class Sandbox {
     unsaved: Mark;
     /** Whether the container is still being given its files, so that `/workspace` must not be backed up. */
     restoring: Mark;
-    /** Shows the agent a notice with its next tool result. */
-    tellAgent: (text: string) => void;
+    /** Shows the agent a notice with its next tool result, or wakes it for a backup failure. */
+    tellAgent: (text: string, urgent?: "backup") => void;
     /** Hears whether the files could be restored. */
     restored: (problem: string | undefined) => Promise<void>;
     /** The workspace's real path. When it isn't `SANDBOX_CWD`, that is a link to it. */
@@ -583,8 +583,18 @@ export class Sandbox {
     return this.#machine.running;
   }
 
+  get capabilities() {
+    return {
+      network: this.#machine.network,
+      desktop: this.#machine.desktop,
+      skills: this.#machine.builtInSkills,
+      antigravity: this.#machine.antigravity,
+      previews: this.#machine.fetch !== undefined,
+    };
+  }
+
   get managedNetwork(): boolean {
-    return this.#machine.network === "managed";
+    return this.#machine.network !== "offline";
   }
 
   get canChooseProfile(): boolean {
@@ -1097,22 +1107,39 @@ export class Sandbox {
     if (!this.#machine.running) {
       return undefined;
     }
-    const saving = { isRoutine, marks: this.#marks, work: this.#doSaveWorkspace(isRoutine) };
+    const saving = { isRoutine, marks: this.#marks, work: this.#saveWithWarning(isRoutine) };
     this.#saving = saving;
     try {
       return await saving.work;
+    } finally {
+      this.#saving = undefined;
+    }
+  }
+
+  async #saveWithWarning(isRoutine: boolean): Promise<WorkspaceSnapshotRecord | undefined> {
+    try {
+      return await this.#doSaveWorkspace(isRoutine);
     } catch (error) {
       const reason = formatError(error);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "save_failed", agentId: this.#agentId, error: reason }));
       if (this.#machine.running && !this.#restoring.get()) {
+        const last = await this.#loadWorkspace().catch(() => null);
+        const age =
+          last === null
+            ? "The last backup time is unknown."
+            : last === undefined
+              ? "There is no earlier backup."
+              : `The last backup was ${Math.floor(Math.max(0, Date.now() - last.savedAt) / MINUTE_MS)} min ago (${new Date(last.savedAt).toISOString()}).`;
+        const rescue = this.managedNetwork
+          ? "Pushing your commits can preserve them before this machine stops."
+          : "You can save important files outside the guest with send_file.";
         this.#tellAgent(
-          `Backing up ${SANDBOX_CWD} failed, so its latest changes exist only in this sandbox: ${reason}`,
+          `Backing up ${SANDBOX_CWD} failed. ${age} Later changes may exist only on this machine. ${rescue} Error: ${reason}`,
+          "backup",
         );
       }
       throw error;
-    } finally {
-      this.#saving = undefined;
     }
   }
 
@@ -1646,6 +1673,9 @@ export class Sandbox {
     }
     // The object may have restarted, or failed, between the container's start and this.
     if (!this.#isLaunched) {
+      if (this.#machine.network === "proxy") {
+        await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), false);
+      }
       await this.#launch();
     }
     await this.#machine.setInactivityTimeout(this.#inactivityMs);
@@ -1929,6 +1959,7 @@ export class Sandbox {
     if (!this.managedNetwork) {
       return;
     }
+    await this.#machine.ensureNetwork?.();
     // Without an answer the machine asks for itself, and has none if it gets none either.
     const version = await this.#secrets().catch(() => undefined);
     if (version !== undefined && version === this.#loadedSecrets) {
