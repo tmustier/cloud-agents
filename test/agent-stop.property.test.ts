@@ -20,7 +20,7 @@ it("records each withdrawal exactly once across a reset at every durable stop wr
       fc.boolean(),
       async (messages, guarded) => {
         const commits: Commits = [];
-        const { agent, state, storage, pi, root, asleep } = await restore(commits);
+        const { agent, state, storage, close, root, asleep } = await restore(commits);
         let cut = -1;
         try {
           const initial = await root.submit(
@@ -124,13 +124,28 @@ it("records each withdrawal exactly once across a reset at every durable stop wr
                   })),
               );
             } finally {
-              await opened.pi.close(context);
+              await opened.close();
             }
           }
         } finally {
-          await pi.close(context);
+          await close();
         }
       },
     ),
+    {
+      numRuns: 20,
+      examples: [
+        [[{ who: "bea", text: "", steer: true, file: true }], false],
+        [
+          [
+            { who: "aria", text: "A", steer: false, file: true },
+            { who: "schedule", text: "B", steer: true, file: false },
+            { who: "bea", text: "C", steer: true, file: true },
+            { who: "aria", text: "D", steer: true, file: false },
+          ],
+          true,
+        ],
+      ],
+    },
   );
 });

@@ -2320,15 +2320,23 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Puts aside the calls of an agent that wait for its owner, who wrote to it instead. The agent still has to be told. */
-  overtakeApprovals(agentId: string): Array<Pick<ApprovalAsk, "taskId" | "key">> {
+  overtakeApprovals(
+    agentId: string,
+    waiting?: ReadonlyArray<Pick<ApprovalAsk, "taskId" | "key">>,
+  ): Array<Pick<ApprovalAsk, "taskId" | "key">> {
     const made: ApprovalDecision = { allow: false, wrote: true, at: Date.now() };
+    const selected = waiting === undefined ? null : JSON.stringify(waiting);
     const calls = this.ctx.storage.sql
       .exec<Pick<ApprovalAsk, "taskId" | "key">>(
-        `UPDATE approvals SET decision = ? WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL
-         AND until > ? RETURNING task_id AS taskId, key`,
+        `UPDATE approvals SET decision = coalesce(decision, ?) WHERE agent_id = ? AND withdrawn_at IS NULL
+         AND until > ? AND delivered_at IS NULL AND (decision IS NULL OR json_extract(decision, '$.wrote') = 1)
+         AND (? IS NULL OR (task_id, key) IN (SELECT json_extract(value, '$.taskId'), json_extract(value, '$.key') FROM json_each(?)))
+         RETURNING task_id AS taskId, key`,
         JSON.stringify(made),
         agentId,
         made.at,
+        selected,
+        selected,
       )
       .toArray();
     if (calls.length > 0) {

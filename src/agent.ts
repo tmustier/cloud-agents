@@ -81,7 +81,7 @@ import {
   UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
-import type { ApprovalDecision, ApprovedCall } from "./approvals";
+import type { ApprovalAsk, ApprovalDecision, ApprovedCall } from "./approvals";
 import {
   asksText,
   formatShown,
@@ -450,10 +450,13 @@ export const ChildResult = defineSignal({
   }),
 });
 
+type ApprovalAddress = Pick<ApprovalAsk, "taskId" | "key">;
+
 type Admission = Pick<MessageEnvelope, "owner" | "source" | "replyTo" | "text"> & {
   operationId: string;
   byOwner: boolean;
   closed: Array<string>;
+  overtake?: Array<ApprovalAddress>;
 };
 
 export type ModelRef = { provider: string; modelId: string };
@@ -747,6 +750,7 @@ export class Agent extends DurableObject<Env> {
   #ownerCache: string | undefined;
   #imageStore: SqlImageStore | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
+  readonly #postingApprovals = new Map<string, string>();
   readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
   readonly #judging = new Judging();
   /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
@@ -1204,7 +1208,7 @@ export class Agent extends DurableObject<Env> {
               return false;
             },
             (task) => this.#approvalIdentity(owner, task),
-            async (ask) => (await this.#control()).requestApproval(agentId, ask),
+            (ask) => this.#postApproval(ask),
             this.#approvalReceipts.remember,
             (name, args) => {
               const tool = catalogByName.get(name);
@@ -1483,6 +1487,13 @@ export class Agent extends DurableObject<Env> {
               )
             ) {
               clearViews();
+            }
+            if (this.#postingApprovals.size > 0) {
+              for (const change of changes) {
+                if (change.type === "task" && change.value.state.status === "terminal") {
+                  this.#postingApprovals.delete(String(change.value.id));
+                }
+              }
             }
             this.#afterFailedRun.observe(changes);
             rememberFailure(failedRun(changes));
@@ -4895,7 +4906,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
-    await this.harness.pi();
+    const pi = await this.harness.pi();
     const { kv } = this.ctx.storage;
     const id = this.#messageId(sent);
     if (id && (await this.#submitted(id))) {
@@ -4952,6 +4963,9 @@ export class Agent extends DurableObject<Env> {
       source: envelope.source,
       text: shortened(text, MAX_JUDGED),
       closed: (sent.answers ?? open).map(({ id }) => id),
+      ...(byOwner &&
+        steer &&
+        sent.answers === undefined && { overtake: await this.#approvalsWaiting(pi) }),
       ...(envelope.replyTo !== undefined && { replyTo: envelope.replyTo }),
     };
     kv.put<Admission>("admitting", admission);
@@ -4963,7 +4977,7 @@ export class Agent extends DurableObject<Env> {
       });
     if (receipt.accepted) {
       await this.#accept(admission);
-      if (byOwner && steer && sent.answers === undefined) {
+      if (admission.overtake?.length) {
         await this.#overtakeApprovals(envelope.owner);
       }
     } else {
@@ -5004,6 +5018,7 @@ export class Agent extends DurableObject<Env> {
     byOwner,
     closed,
     replyTo,
+    overtake,
   }: Admission): Promise<void> {
     const { kv } = this.ctx.storage;
     const isUser = source === "user";
@@ -5030,6 +5045,13 @@ export class Agent extends DurableObject<Env> {
         if (plan !== undefined && plan.done === plan.steps.length) {
           kv.delete("plan");
         }
+      }
+      if (overtake?.length) {
+        const waiting = kv.get<Array<ApprovalAddress>>("overtaking") ?? [];
+        const all = new Map(
+          [...waiting, ...overtake].map((call) => [`${call.taskId}:${call.key}`, call]),
+        );
+        kv.put("overtaking", [...all.values()]);
       }
       kv.delete("admitting");
     });
@@ -5311,19 +5333,47 @@ export class Agent extends DurableObject<Env> {
     return result === "delivered" ? result : "duplicate";
   }
 
+  #postApproval(ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
+    this.#postingApprovals.set(ask.taskId, ask.key);
+    return this.#controlFor(ask.owner).requestApproval(this.#selfId(), ask);
+  }
+
+  async #approvalsWaiting(pi: Harness): Promise<Array<ApprovalAddress>> {
+    const { tasks } = await pi.inspect(BACKGROUND_CONTEXT);
+    return tasks.flatMap(({ record: { id, state } }) => {
+      const taskId = String(id);
+      if (state.status === "sleeping") {
+        return (state.signals ?? []).flatMap(({ signal, key }) =>
+          signal === Approval.name ? [{ taskId, key }] : [],
+        );
+      }
+      const key = this.#postingApprovals.get(taskId);
+      return key === undefined ? [] : [{ taskId, key }];
+    });
+  }
+
   /** Has the agent read what its owner just wrote, instead of waiting for their yes to a call. */
-  async #overtakeApprovals(owner: string): Promise<void> {
+  async #overtakeApprovals(owner: string): Promise<boolean> {
+    const { kv } = this.ctx.storage;
+    const calls = kv.get<Array<ApprovalAddress>>("overtaking");
+    if (calls === undefined) {
+      return true;
+    }
     try {
       for (const { taskId, key } of await this.#controlFor(owner).overtakeApprovals(
         this.#selfId(),
+        calls,
       )) {
         await this.#tellDecision(taskId, key, { allow: false, wrote: true });
       }
+      kv.delete("overtaking");
+      return true;
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.error(
         JSON.stringify({ event: "approvals_not_overtaken", error: formatError(error) }),
       );
+      return false;
     }
   }
 
@@ -6607,7 +6657,7 @@ export class Agent extends DurableObject<Env> {
         ...draft,
         question: question === undefined ? { revised: true } : questionText(question),
       };
-      const existing = await this.#controlFor(owner).requestApproval(this.#selfId(), {
+      const existing = await this.#postApproval({
         ...(await this.#approvalIdentity(owner, api.taskId)),
         taskId,
         key,
@@ -7510,6 +7560,12 @@ export class Agent extends DurableObject<Env> {
       },
       { has: (id) => pendingOps.has(answeredBy(id)) },
     );
+    if (
+      this.ctx.storage.kv.get("overtaking") !== undefined &&
+      !(await this.#settleInOrder(() => this.#overtakeApprovals(record.owner)))
+    ) {
+      needsRetry = true;
+    }
     for (const { taskId, key } of this.#approvalReceipts.pending()) {
       await this.#confirmApproval(taskId, key).catch(() => {
         needsRetry = true;

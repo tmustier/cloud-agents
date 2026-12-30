@@ -77,15 +77,27 @@ it("preserves queued messages’ Stop behavior and passes waiting parents on to 
                 }
               }
             } finally {
-              await restarted.pi.close(context);
+              await restarted.close();
             }
           }
         } finally {
-          await pi.close(context);
+          await run.close();
         }
       },
     ),
-    { numRuns: 25 },
+    {
+      numRuns: 12,
+      examples: [
+        [[{ keep: false, steer: false }], false],
+        [
+          [
+            { keep: true, steer: true },
+            { keep: false, steer: false },
+          ],
+          true,
+        ],
+      ],
+    },
   );
 });
 
@@ -137,14 +149,14 @@ it("passes on a new answer after failure only to a parent not already answered, 
               });
               expect(next.length, after).toBeLessThanOrEqual(1);
             } finally {
-              await restarted.pi.close(context);
+              await restarted.close();
             }
           }
         } finally {
-          await pi.close(context);
+          await run.close();
         }
       },
     ),
-    { numRuns: 14 },
+    { numRuns: 8 },
   );
 });

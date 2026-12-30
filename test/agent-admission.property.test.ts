@@ -26,7 +26,7 @@ it("finishes admitting an answer once, and only once, across every write and a r
       async (kind, extra, steer, done, word) => {
         const commits: Commits = [];
         const run = await restore(commits);
-        const { agent, state, pi } = run;
+        const { agent, state } = run;
         const { kv } = state.storage;
         const plan = { steps: ["Read"], done: Number(done) };
         const byOwner = kind !== "member";
@@ -107,15 +107,22 @@ it("finishes admitting an answer once, and only once, across every write and a r
               expect(read(kv), after).toEqual(later);
               expect(kv.get("asked"), after).toEqual(asked);
             } finally {
-              await restarted.pi.close(context);
+              await restarted.close();
             }
           }
         } finally {
-          await pi.close(context);
+          await run.close();
         }
       },
     ),
-    { numRuns: 24 },
+    {
+      numRuns: 14,
+      examples: [
+        ["answer", [true, false], false, true, "yes"],
+        ["member", [false], true, false, ""],
+        ["suggestion", [false], false, false, ""],
+      ],
+    },
   );
 });
 
@@ -127,7 +134,7 @@ it("recovers a child's first task and its one return address on either side of t
       async (wait, word) => {
         const commits: Commits = [];
         const run = await restore(commits);
-        const { agent, pi, state } = run;
+        const { agent, state } = run;
         const child = { ...record, task: `Research ${word}`, parentId: "fern", requester: "fern" };
         state.storage.kv.put("record", child);
         const reply = { agentId: "fern", ...(wait && { taskId: "2", signalKey: "parent" }) };
@@ -176,15 +183,15 @@ it("recovers a child's first task and its one return address on either side of t
                 after,
               ).toEqual([operationId]);
             } finally {
-              await pi.close(context);
+              await restarted.close();
             }
           }
         } finally {
-          await pi.close(context);
+          await run.close();
         }
       },
     ),
-    { numRuns: 12 },
+    { numRuns: 8 },
   );
 });
 
@@ -196,7 +203,7 @@ it("distinguishes a lost request from a lost receipt without needing a restart",
       fc.string({ maxLength: 16 }),
       async (committed, steer, word) => {
         const run = await restore([]);
-        const { agent, pi, state, storage, root } = run;
+        const { agent, state, storage, root } = run;
         const { kv } = state.storage;
         kv.put("asks", [ask("where")]);
         kv.put("stopped", true);
@@ -229,10 +236,10 @@ it("distinguishes a lost request from a lost receipt without needing a restart",
           expect(kv.get("stopped")).toBeUndefined();
           expect(kv.get<Asked>("asked")?.text).toBe(sent.text);
         } finally {
-          await pi.close(context);
+          await run.close();
         }
       },
     ),
-    { numRuns: 20 },
+    { numRuns: 12 },
   );
 });

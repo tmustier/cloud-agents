@@ -9,12 +9,17 @@ import type {
   UserInput,
 } from "@earendil-works/pi-durable";
 import type { PiHarnessOptions, PiSubmitOptions } from "agents/harness/pi";
-import { Agent, fake, nodeState, objects } from "./node-worker.ts";
+import { Agent, fake, temporaryState, objects } from "./node-worker.ts";
 import type { Control } from "./node-worker.ts";
 import { NO_PROVIDERS } from "../src/own-providers.ts";
 import type { AgentRecord } from "../src/protocol.ts";
 
 export type Commits = Array<ReadonlyArray<StorageWrite>>;
+type Setup = (
+  control: Control,
+  registry: ReturnType<typeof createRegistry>,
+  kv: SyncKvStorage,
+) => void;
 
 export const record: AgentRecord = {
   owner: "aria",
@@ -33,14 +38,14 @@ export const record: AgentRecord = {
   usageCost: 0,
 };
 
-export function storedAgent() {
-  const state = nodeState(record.id);
+function storedAgent() {
+  const state = temporaryState(record.id);
   state.storage.kv.put("record", record);
   return state;
 }
 
 /** A fresh Agent and its Pi factory over any complete prefix of the previous Pi storage commits. A refusal parks a run on a fixed clock. */
-export async function restore(commits: Commits, state = storedAgent()) {
+export async function restore(commits: Commits, state = storedAgent(), setup?: Setup) {
   const storage = new MemoryStorage();
   for (const batch of commits) {
     storage.prepareCommit(batch).apply();
@@ -60,9 +65,10 @@ export async function restore(commits: Commits, state = storedAgent()) {
     ),
   );
   const sleep = Promise.withResolvers<void>();
+  const registry = createRegistry();
   const options: HarnessOptions = {
     models,
-    registry: createRegistry(),
+    registry,
     settings: {
       steeringMode: "all",
       retry: { enabled: true, maxRetries: 2, baseDelayMs: 60_000 },
@@ -86,7 +92,8 @@ export async function restore(commits: Commits, state = storedAgent()) {
     restoreAgents: async () => {},
     overtakeApprovals: async () => [],
   });
-  objects.Control.getByName.mockReturnValue(control);
+  setup?.(control, registry, state.storage.kv);
+  objects.Control.getByName.mockClear().mockReturnValue(control);
   const {
     options: { harness: open },
   } = fake<{ options: PiHarnessOptions }>(agent.harness);
@@ -118,13 +125,25 @@ export async function restore(commits: Commits, state = storedAgent()) {
       await root.submit({ type: "input", content, requestId: operationId, ...options }, context);
       return { accepted, operationId };
     },
+    pending: async () =>
+      (await pi.inspect(context)).submissions.map(({ requestId }) => ({ operationId: requestId })),
     abort: async () => root.abort(context),
   });
-  return { agent, state, storage, pi, root, asleep: sleep.promise, faux };
+  async function close() {
+    try {
+      await pi.close(context);
+    } finally {
+      state[Symbol.dispose]();
+    }
+  }
+  return { agent, state, storage, pi, root, asleep: sleep.promise, faux, setup, close };
 }
 
 /** Cuts after each Pi batch or independent Agent write, never inside a synchronous transaction. */
-export function cuts(commits: Commits, { state, storage }: Awaited<ReturnType<typeof restore>>) {
+export function cuts(
+  commits: Commits,
+  { state, storage, setup }: Awaited<ReturnType<typeof restore>>,
+) {
   const { kv, sql } = state.storage;
   const put = kv.put.bind(kv);
   const remove = kv.delete.bind(kv);
@@ -148,7 +167,7 @@ export function cuts(commits: Commits, { state, storage }: Awaited<ReturnType<ty
     history.push({
       after,
       open: () => {
-        const fresh = nodeState(record.id);
+        const fresh = temporaryState(record.id);
         for (const [key, value] of values) {
           fresh.storage.kv.put(key, value);
         }
@@ -161,7 +180,7 @@ export function cuts(commits: Commits, { state, storage }: Awaited<ReturnType<ty
             ...Object.values(row),
           );
         }
-        return restore(commits.slice(0, through), fresh);
+        return restore(commits.slice(0, through), fresh, setup);
       },
     });
   };
