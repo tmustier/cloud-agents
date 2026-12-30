@@ -3,10 +3,11 @@
 // PREVIEW_READABLE=1 keeps the names of functions, for a profile.
 // PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
@@ -678,8 +679,13 @@ const agents = [
   }),
 ].filter(({ id }) => only === undefined || only.includes(id));
 
+const recordsTo = process.env.PREVIEW_RECORDS;
 const workspace = {
-  me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
+  me: {
+    owner: "ada",
+    role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin",
+    ...(recordsTo !== undefined && { recordsUse: true }),
+  },
   sharing: "private",
   members: [
     { owner: "ada", displayName: "Ada Lovelace", role: "admin", email: "ada@example.com" },
@@ -3340,6 +3346,12 @@ const serve = async (request, response) => {
       setTimeout(resolve, slowMs);
     });
     const path = pathname.slice("/api".length);
+    if (recordsTo !== undefined && path === "/app-events" && request.method === "POST") {
+      const lines = (body.events ?? []).map((event) => `${JSON.stringify(event)}\n`);
+      appendFileSync(recordsTo, lines.join(""));
+      response.writeHead(204).end();
+      return;
+    }
     const tile = parseTileRequest(path.split("/").filter(Boolean));
     if (tile !== undefined && request.method === "GET") {
       const tileResponse = await tileAnswer(tile);

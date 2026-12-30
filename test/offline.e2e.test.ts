@@ -8444,6 +8444,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await isShown("visible")).toEqual({ value: "488px" });
       // One that stays away gives the page its height back.
       await endsBy(741, 874);
+      // An iPhone that had been turned on its side and back took its open keyboard for the bar above the keys alone.
+      await leaves(488);
+      await endsBy(400, 488);
+      await until(`localStorage.getItem("keyboard/402x874") === "386"`);
+      await leaves(806);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await endsBy(400, 488);
+      // A height that iOS says on the way is not kept.
+      await leaves(48);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await leaves(806);
+      await endsBy(400, 488);
+      expect(await page.run(`localStorage.getItem("keyboard/402x874")`)).toEqual({ value: "386" });
+      // A keyboard with keys of its own does show that bar alone.
+      await page.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta" }))`);
+      await endsBy(741, 806);
+      await leaves(488);
+      await endsBy(400, 488);
+      await leaves(806);
+      await endsBy(400, 488);
+      // Once turned, it may count with the lower keyboard of its other side.
+      await page.run(`window.dispatchEvent(new Event("orientationchange"))`);
+      await leaves(582);
+      await endsBy(400, 488);
+      await page.run(`sessionStorage.removeItem("keyboard/turned")`);
+      await endsBy(488, 582);
+      await leaves(874);
+      await endsBy(741, 874);
       // It moves the whole page to the caret at each key, unless something fixed holds it.
       expect(
         await page.run(`(() => {
@@ -8469,6 +8497,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard as high as the screen'",
       );
       expect(JSON.parse(String(details))).toMatchObject({ left: -62, page: [402, 874] });
+      await page.run(`(() => {
+        localStorage.setItem("keyboard/402x874", "386");
+        Object.defineProperty(visualViewport, "height", { configurable: true, value: 806 });
+        visualViewport.dispatchEvent(new Event("resize"));
+      })()`);
+      const [[overruled = ""] = []] = await found(
+        "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard not believed'",
+      );
+      expect(JSON.parse(String(overruled))).toMatchObject({
+        left: 806,
+        pageHeight: "488px",
+        kept: 386,
+        wasTurned: false,
+      });
       const events = await found("SELECT DISTINCT kind FROM app_events");
       expect(events.flat()).toEqual(expect.arrayContaining(["opened", "focused", "room", "odd"]));
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
