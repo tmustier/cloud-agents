@@ -452,7 +452,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("lets an owner's agent read, start, reschedule and stop its trial without changing the default", async () => {
-    const state = async (args: object, expected: string, error = false) => {
+    const state = async (args: { until?: string | null }, expected: string, error = false) => {
       const id = await start(`/sandbox_trial ${JSON.stringify(args)}`, {
         sandboxProvider: "cloudflare",
       });
