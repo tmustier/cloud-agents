@@ -16,6 +16,8 @@ The owner asks a parent to fix a problem. It starts a child to check the release
 
 The agent is told whose account it works under, its working folder and whether execution is on a Linux sandbox or a paired runner. In a sandbox the working files can be restored from the last save, while live processes do not survive replacement. Runner tools act on the owner’s machine, not on a backed-up copy. A scheduled message can wake either kind of agent; bash scripts on schedules and `network_route` are offered only for a cloud sandbox. A saved file goes to the agent’s actual machine. Available projects, local instructions, skills, connectors and user-provided directions affect a particular conversation. An agent need not have the same set of tools or sign-ins as another.
 
+Each connector its owner added is listed with what the agent may do there, or with why it doesn’t work and who can mend it. `tool_search` for one that doesn’t work says the same and leaves out other accounts of that service; it reads the connections anew first, so a sign-in finished meanwhile counts. Its owner can sign in from a card (`connect` in `ask_owner`), and a waiting agent has the tools at once.
+
 A line such as `[source=agent author=… requester=…]` identifies the delivery, separately from text a person writes. A member’s prompt still uses the owner’s budget, tools and approvals. The message visible in a bubble need not contain that line. When it lacks the small model’s interpretation, the page’s fallback drops routing text and keeps identifiers such as `user_id` intact.
 
 ### Ending at once

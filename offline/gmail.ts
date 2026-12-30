@@ -99,7 +99,7 @@ export async function answerGmail(request: Request): Promise<Response> {
     }
     return Response.json({
       access_token: "offline-gmail-spent",
-      refresh_token: RENEWAL,
+      refresh_token: form.get("code") === "ended" ? "ended" : RENEWAL,
       token_type: "Bearer",
     });
   }

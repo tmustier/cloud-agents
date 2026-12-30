@@ -1,6 +1,8 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { SERVICES } from "./connector-directory";
 import type { APPS } from "./connector-directory";
+import { problemText } from "./connection-problems.ts";
+import type { ConnectionProblem } from "./connection-problems.ts";
 import { isJsonObject, parseJsonObject } from "./parse";
 
 /**
@@ -297,16 +299,20 @@ const AGENT_MAY: Readonly<Record<Connector["access"], string>> = {
   open: "You can read and make changes without asking. When its server wants your owner to confirm a call, as Gmail has so far for every email to somebody else but not for one only to the connected address, they are shown it as an approval card and the call pauses until they answer.",
 };
 
-/** What an agent is told of the servers its owner added; undefined for none. */
-export function addedConnectorsText(connectors: ReadonlyArray<Connector>): string | undefined {
+/** What an agent is told of the servers its owner added, and which of them don't work; undefined for none. */
+export function addedConnectorsText(
+  connectors: ReadonlyArray<Connector>,
+  problems: ReadonlyArray<ConnectionProblem> = [],
+): string | undefined {
   const added = connectors.filter(({ id }) => connectorById(id) === undefined);
   return added.length === 0
     ? undefined
     : [
         "Your owner also added these connectors. tool_search loads their tools like the others':",
-        ...added.map(
-          ({ id, description, access }) => `- ${id}: ${description}. ${AGENT_MAY[access]}`,
-        ),
+        ...added.map(({ id, description, access }) => {
+          const problem = problems.find((one) => one.id === id);
+          return `- ${id}: ${description}. ${problem === undefined ? AGENT_MAY[access] : problemText(problem)}`;
+        }),
       ].join("\n");
 }
 
