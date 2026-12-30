@@ -13,7 +13,13 @@ import {
 } from "./workspace-pieces";
 import type { PieceList } from "./workspace-pieces";
 import { runnerReads } from "./runner-reads";
-import { packRest, packWorkspace, scanWorkspace, workspaceChanges } from "./workspace-pack";
+import {
+  finishBackup,
+  packRest,
+  packWorkspace,
+  scanWorkspace,
+  workspaceChanges,
+} from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
@@ -1614,7 +1620,7 @@ export class Sandbox {
       });
     }
     const whole = await this.#read(
-      `rm -f ${SAVED}${pieces?.changed ? ` ${SAVED}.new` : ""}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED} && echo whole; fi`,
+      finishBackup(SANDBOX_CWD, SAVED, project, id, pieces?.changed ?? false),
     );
     if (whole !== "whole\n") {
       record.changedWhilePacked = true;
