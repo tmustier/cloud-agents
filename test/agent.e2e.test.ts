@@ -35,6 +35,8 @@ import testStorage from "../src/test-storage.json";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { workerIssuesUrl } from "../src/worker-watch.ts";
+import { pendingSecret } from "./e2e-approval.ts";
+import type { SecretApproval } from "./e2e-approval.ts";
 import { takeCopy } from "./e2e-copy.ts";
 import { startLocalRunner } from "./local-runner.ts";
 
@@ -191,13 +193,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
   let workerUrl = "";
   let deployed = false;
   let revision = "";
-  /** Agents from earlier runs on a kept copy, whose sandboxes those runs stopped. */
+  /** Agents from earlier runs on a kept copy. */
   let earlier = new Set<string>();
   /** A model sign-in, which only tests that start agents wait for. */
   let signedIn: Promise<void> | undefined;
   // agent-default (not a user rule): 2026-12-26
   const smoke = { tags: "smoke" };
-  /** The agents a test started, whose sandboxes stop when it ends rather than after the whole run. */
+  /** The agents a test started, stopped when it ends rather than after the whole run. */
   const startedBy = new AsyncLocalStorage<Set<string>>();
 
   type Body = (context: TestContext) => Promise<void> | void;
@@ -213,16 +215,14 @@ describe.concurrent("ephemeral deployment e2e", () => {
       try {
         await startedBy.run(started, () => run(context));
       } finally {
-        await Promise.allSettled(
-          [...started].map((id) => apiOnce("POST", `/agents/${id}/stop-sandbox`)),
-        );
+        await Promise.allSettled([...started].map((id) => apiOnce("POST", `/agents/${id}/stop`)));
       }
     });
   }
 
   /**
    * Cloudflare can reset an object mid-request as a deploy rolls out. Reads, idempotent starts (`requestId`),
-   * and stopping a test sandbox that no other test uses are safe to ask again.
+   * and stopping a test agent or sandbox that no other test uses are safe to ask again.
    */
   async function api(
     method: string,
@@ -233,7 +233,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       await signedIn;
     }
     const isStart = method === "POST" && path === "/agents" && isJsonObject(body);
-    const isStop = method === "POST" && path.endsWith("/stop-sandbox");
+    const isStop = method === "POST" && (path.endsWith("/stop-sandbox") || path.endsWith("/stop"));
     const asked = isStart ? { requestId: randomUUID(), ...body } : body;
     let answer = await apiOnce(method, path, asked);
     for (const wait of PLATFORM_RETRY_MS) {
@@ -375,6 +375,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
   async function runAgent(
     task: string,
     options: { model: string; thinking?: string; repo?: string } = QUICK,
+    approve?: SecretApproval,
   ): Promise<{ agentId: string; status: string | undefined }> {
     const started = await api("POST", "/agents", { task, ...options });
     expect(started.status).toBe(201);
@@ -388,6 +389,19 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const agentId = started.json["id"];
     const operationId = started.json["operationId"];
     const deadline = Date.now() + 300_000;
+    if (approve !== undefined) {
+      const asked = await vi.waitUntil(
+        async () => pendingSecret((await api("GET", "/approvals")).json, agentId, approve),
+        { timeout: 240_000, interval: POLL_MS },
+      );
+      expect(asked["arguments"]).toMatchObject({ site: "localhost" });
+      const decided = await api("POST", `/approvals/${String(asked["key"])}`, {
+        allow: true,
+        agentId,
+        taskId: asked["taskId"],
+      });
+      expect(decided.status).toBe(200);
+    }
     while (Date.now() < deadline) {
       const wait = await api(
         "GET",
@@ -634,39 +648,59 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const sleep = { quiet: 1, programs: 5, used: 5 };
     expect((await api("PUT", "/cost-settings", { sleep })).status).toBe(200);
     phase("ready");
-    earlier = new Set(await listedIds("/agents?all=1"));
+    earlier = new Set(await stopTestAgents());
     if (GITHUB_TOKEN !== undefined) {
       const github = { type: "api_key", key: GITHUB_TOKEN };
       expect((await api("PUT", "/credentials/github", github)).status).toBe(200);
     }
   });
 
-  async function listedIds(path: string) {
+  async function listed(path: string) {
     const { status, json } = await api("GET", path);
     if (!Array.isArray(json)) {
       throw new Error(`Could not list ${path} (${status})`);
     }
     return json.map((row: unknown) => {
-      const id = isJsonObject(row) ? row["id"] : undefined;
-      if (typeof id !== "string" || !/^[a-f0-9-]+$/.test(id)) {
+      if (!isJsonObject(row) || typeof row["id"] !== "string" || !/^[a-f0-9-]+$/.test(row["id"])) {
         throw new Error(`Invalid test id in ${path}`);
       }
-      return id;
+      return { id: row["id"], row };
     });
+  }
+
+  const listedIds = async (path: string) => (await listed(path)).map(({ id }) => id);
+
+  /** Also catches child agents and work left on a kept copy by an interrupted run. */
+  async function stopTestAgents() {
+    const agents = await listed("/agents?all=1");
+    const active = agents.filter(
+      ({ row }) => row["status"] !== "stopped" || row["sandbox"] === true,
+    );
+    const stopped = await Promise.allSettled(
+      active.map(async ({ id }) => {
+        const { status } = await api("POST", `/agents/${id}/stop`);
+        if (status !== 200) {
+          throw new Error(`Could not stop test agent ${id} (${status})`);
+        }
+      }),
+    );
+    const failed = stopped.find((result) => result.status === "rejected");
+    if (failed !== undefined) {
+      throw failed.reason;
+    }
+    return agents.map(({ id }) => id);
   }
 
   /** Stops what this run started, then deletes the copy, or keeps it for the next run. */
   async function cleanUp() {
     const keys: Array<string> = [];
     try {
-      const ids = (await listedIds("/agents?all=1")).filter((id) => !earlier.has(id));
+      const ids = (await stopTestAgents()).filter((id) => !earlier.has(id));
       for (const id of ids) {
         const folder = `workspaces/${OWNER}/${id}`;
         keys.push(`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`);
       }
-      // A sandbox bills until Cloudflare's inactivity timeout, about 20 minutes, also once its Worker is deleted.
-      await Promise.allSettled(ids.map((id) => api("POST", `/agents/${id}/stop-sandbox`)));
-      phase(`stopped the sandboxes of ${ids.length} agents`);
+      phase(`stopped ${ids.length} test agents`);
       const deleted = await Promise.all(
         (await listedIds("/files")).map(async (id) => (await api("DELETE", `/files/${id}`)).status),
       );
@@ -1093,7 +1127,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     ].join("; ");
     const look =
       "agent-browser snapshot -i; echo digits=$(agent-browser eval 'document.querySelector(\"[name=cardnumber]\").value.length'); echo dots=$(agent-browser eval '[...document.querySelectorAll(\"input\")].filter((field) => getComputedStyle(field).webkitTextSecurity === \"disc\").length'); echo kept=$(grep -rlaF $(printf '4242%.0s' 1 2 3 4) /root/.config/desktop-chrome | wc -l)";
-    const run = runAgent(
+    const { agentId, status } = await runAgent(
       [
         `Run this in bash, exactly: ${open}`,
         `Then call type_secret with secret ${secret}, site localhost and reason "an e2e test, nothing is paid".`,
@@ -1101,34 +1135,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
         "Then reply with DONE.",
       ].join("\n"),
       { model: SONNET },
+      { tool: "type_secret", secret },
     );
-    const waiting = async () => {
-      const rows = (await api("GET", "/approvals")).json;
-      return Array.isArray(rows)
-        ? rows
-            .filter(isJsonObject)
-            .find(
-              (one) =>
-                one["tool"] === "type_secret" &&
-                isJsonObject(one["arguments"]) &&
-                one["arguments"]["secret"] === secret,
-            )
-        : undefined;
-    };
-    await signedIn;
-    await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
-      timeout: 240_000,
-      interval: POLL_MS,
-    });
-    const asked = await waiting();
-    expect(asked?.["arguments"]).toMatchObject({ secret, site: "localhost" });
-    const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
-      allow: true,
-      agentId: asked?.["agentId"],
-      taskId: asked?.["taskId"],
-    });
-    expect(decided.status).toBe(200);
-    const { agentId, status } = await run;
     expect(status).toBe("done");
     const results = await resultsOf(agentId);
     expect(results).toContain("Card typed into the payment form on localhost");
@@ -1210,7 +1218,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       "agent-browser open http://localhost:8378/ > /dev/null",
       "echo opened",
     ].join("; ");
-    const run = runAgent(
+    const { agentId, status } = await runAgent(
       [
         `Run this in bash, exactly: ${open}`,
         `Then call keep_secret with site localhost, press Create, label Client secret, name ${secret} and kind env.`,
@@ -1218,33 +1226,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
         "Then reply with DONE.",
       ].join("\n"),
       { model: SONNET },
+      { tool: "keep_secret", secret },
     );
-    const waiting = async () => {
-      const rows = (await api("GET", "/approvals")).json;
-      return Array.isArray(rows)
-        ? rows
-            .filter(isJsonObject)
-            .find(
-              (one) =>
-                one["tool"] === "keep_secret" &&
-                isJsonObject(one["arguments"]) &&
-                one["arguments"]["name"] === secret,
-            )
-        : undefined;
-    };
-    await signedIn;
-    await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
-      timeout: 240_000,
-      interval: POLL_MS,
-    });
-    const asked = await waiting();
-    const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
-      allow: true,
-      agentId: asked?.["agentId"],
-      taskId: asked?.["taskId"],
-    });
-    expect(decided.status).toBe(200);
-    const { agentId, status } = await run;
     expect(status).toBe("done");
     const results = await resultsOf(agentId);
     expect(results).toContain(`It has ${value.length} characters`);
