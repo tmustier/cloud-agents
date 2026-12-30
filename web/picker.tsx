@@ -14,6 +14,7 @@ export type PickRow = {
 };
 
 export type PickGroup<Row extends PickRow> = {
+  key?: string;
   label?: string;
   /** Stands before the label. */
   icon?: ReactNode;
@@ -21,6 +22,8 @@ export type PickGroup<Row extends PickRow> = {
   aside?: ReactNode;
   /** Indents rows without icons to align with the text rail of icon rows and headers. */
   indented?: boolean;
+  /** Renders as a compact sub-heading inside a provider view, without a divider above. */
+  subheading?: boolean;
   rows: ReadonlyArray<Row>;
   /** Stands below the group's rows. */
   footer?: ReactNode;
@@ -134,6 +137,7 @@ export function PickList<Row extends PickRow>({
   value,
   onPick,
   above,
+  below,
   scrollKey,
   empty,
 }: {
@@ -146,6 +150,8 @@ export function PickList<Row extends PickRow>({
   value: string | ReadonlyArray<string> | undefined;
   onPick: (row: Row) => void;
   above?: ReactNode;
+  /** Stands below the list inside the scroll region. */
+  below?: ReactNode;
   /** Changing this scrolls the list back to the top. */
   scrollKey?: string | undefined;
   /** Shown when nothing matches. */
@@ -193,11 +199,15 @@ export function PickList<Row extends PickRow>({
       <div key={scrollKey ?? groups[0]?.label} className="picker-scroll">
         <SearchableDropdown.Empty>{empty}</SearchableDropdown.Empty>
         <SearchableDropdown.List aria-label={search} className="picker-list">
-          {groups.map(({ label, icon, aside, indented, rows: own, footer }) =>
+          {groups.map(({ key, label, icon, aside, indented, subheading, rows: own, footer }) =>
             label === undefined ? (
               own.map(line)
             ) : (
-              <SearchableDropdown.Group key={label} data-indented={indented ? "" : undefined}>
+              <SearchableDropdown.Group
+                key={key ?? label}
+                data-indented={indented ? "" : undefined}
+                data-subheading={subheading ? "" : undefined}
+              >
                 <SearchableDropdown.GroupLabel>
                   {icon}
                   {label}
@@ -209,6 +219,7 @@ export function PickList<Row extends PickRow>({
             ),
           )}
         </SearchableDropdown.List>
+        {below}
       </div>
     </SearchableDropdown.Root>
   );

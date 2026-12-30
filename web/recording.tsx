@@ -111,7 +111,6 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
   const line = useRef<HTMLInputElement>(null);
   const still = stillUrl(src);
   const [hasStill, setHasStill] = useState(still !== undefined);
-  const [showsItself, setShowsItself] = useState(still === undefined);
   const [source, setSource] = useState(() => mediaNow(src)?.url ?? src);
   const [found, setFound] = useState(told);
   const [length, setLength] = useState(0);
@@ -119,6 +118,15 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
   const [isTiny, setTiny] = useState(false);
   const hasBegun = useRef(false);
   useHeld(src, source !== src);
+  // Safari on a phone draws nothing of a recording until it has played, unless it is asked for a time in it, and nothing at all in Low Power Mode.
+  const preview = hasStill ? source : `${source}#t=0.001`;
+  useLayoutEffect(() => {
+    const element = video.current;
+    // Changing even the fragment aborts play(). A paired player is unpaused before its play event fires.
+    if (element?.paused && !hasBegun.current) {
+      element.src = preview;
+    }
+  }, [preview]);
   useEffect(() => {
     const element = box.current;
     if (element === null || source !== src || src.startsWith("blob:") || weight > MOST_AHEAD) {
@@ -197,17 +205,11 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
           src={still}
           onSize={sized}
           // Where there is no still, a browser may still draw the first frame by itself.
-          onNone={() => {
-            setHasStill(false);
-            // Another address, even of a place in the same recording, would stop one that was begun.
-            setShowsItself(!hasBegun.current);
-          }}
+          onNone={() => setHasStill(false)}
         />
       )}
       <video
         ref={video}
-        // Safari on a phone draws nothing of a recording until it has played, unless it is asked for a time in it, and nothing at all in Low Power Mode.
-        src={showsItself ? `${source}#t=0.001` : source}
         data-under={hasStill && isNew ? "" : undefined}
         aria-label={label}
         muted
