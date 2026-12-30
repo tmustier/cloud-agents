@@ -1,5 +1,5 @@
-const HEART = { cx: 50, cy: 51, r: 21 };
-const PUFFS = [
+export const HEART = { cx: 50, cy: 51, r: 21 };
+export const PUFFS = [
   { cx: 57, cy: 33, r: 14 },
   { cx: 73, cy: 46, r: 13 },
   { cx: 66, cy: 63, r: 13 },
