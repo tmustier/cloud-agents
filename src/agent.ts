@@ -168,7 +168,6 @@ import {
   FIELD_REQUEST,
 } from "../clients/pi-roam/shared/desktop-fields.ts";
 import { readFleet } from "./fleet";
-import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
 import { Portals } from "./portal-server";
@@ -258,7 +257,10 @@ import { skillsText } from "./skills";
 import { isServiceRepo, parseTestCopy } from "./test-copy";
 import { LENT_REQUESTS } from "./model-proxy";
 import { Attachments, attachmentsIn, saveFile } from "./attachments";
-import { audioBlock, MOST_HEARD, readAudio, TOO_LONG_TO_HEAR } from "./audio";
+import { audioBlock, MOST_HEARD, TOO_LONG_TO_HEAR } from "./audio";
+import { FEATURES } from "./features/enabled";
+import { featureExtensions } from "./features/feature";
+import type { FeatureHost } from "./features/feature";
 import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
@@ -285,6 +287,7 @@ import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import type { JsonValue } from "./parse";
 import {
   ARCHIVE_PY,
   ARCHIVED_TABLES,
@@ -1494,6 +1497,12 @@ export class Agent extends DurableObject<Env> {
             ],
           }),
         );
+        const featuresOf = { id: agentId, owner, parentId: record?.parentId };
+        for (const extension of featureExtensions(FEATURES, (name) =>
+          this.#featureHost(name, featuresOf, target.kind),
+        )) {
+          this.registry.install(extension);
+        }
         const selected = async (sessionId: string) => {
           const pi = await this.harness.pi();
           const root = await pi.snapshot(ProviderDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
@@ -2269,6 +2278,24 @@ export class Agent extends DurableObject<Env> {
       return read(env);
     }
     return result;
+  }
+
+  #featureHost(
+    name: string,
+    agent: FeatureHost["agent"],
+    target: AgentTarget["kind"],
+  ): FeatureHost {
+    const key = (own: string) => `feature:${name}:${own}`;
+    return {
+      agent,
+      target,
+      file: (path, context) => this.#fileAt(path, context),
+      kept: {
+        get: (own) => this.ctx.storage.kv.get<JsonValue>(key(own)),
+        put: (own, value) => this.ctx.storage.kv.put(key(own), value),
+        delete: (own) => void this.ctx.storage.kv.delete(key(own)),
+      },
+    };
   }
 
   /** The file at `path` on the agent's machine, or why there is none to send. */
@@ -3274,6 +3301,9 @@ export class Agent extends DurableObject<Env> {
       ...(images.tools ?? []),
       ...(codingExtension().tools ?? []),
       ...this.#agentTools("choice", "sandbox", "UTC"),
+      ...featureExtensions(FEATURES, (name) =>
+        this.#featureHost(name, { id: "choice", owner: "river" }, "sandbox"),
+      ).flatMap((extension) => extension.tools ?? []),
     ];
     return {
       preamble: buildPreamble("river", { kind: "sandbox" }, SANDBOX_CWD),
@@ -4809,8 +4839,6 @@ export class Agent extends DurableObject<Env> {
           };
         },
       },
-      feedbackTool(target),
-      readAudio((path, ctx) => this.#fileAt(path, ctx)),
       ...(inSandbox && desktop
         ? [this.#typeSecretTool(self), this.#keepSecretTool(self), this.#connectAccountTool(self)]
         : []),

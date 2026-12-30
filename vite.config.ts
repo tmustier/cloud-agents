@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { build } from "rolldown";
@@ -43,6 +43,16 @@ const inDependencies = {
     ],
   },
 };
+
+// A deployment's own list of what its agents can do, in place of `src/features/enabled.ts` (docs/features.md).
+const ownFeatures = process.env["CLOUD_AGENTS_FEATURES"]
+  ? [
+      {
+        find: /^\.\/features\/enabled$/,
+        replacement: resolve(process.env["CLOUD_AGENTS_FEATURES"]),
+      },
+    ]
+  : [];
 
 const reader = {
   name: "runner-read",
@@ -184,6 +194,7 @@ export default defineConfig((run) => ({
       },
       piRoamCode,
       awsWithFetch,
+      ...ownFeatures,
     ],
   },
   ssr: { optimizeDeps: inDependencies },
