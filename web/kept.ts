@@ -22,6 +22,8 @@ import {
   readDeviceSession,
 } from "./owner.ts";
 export { forgetAll, onDeparture as onForget, stillSignedInHere } from "./owner.ts";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { note } from "./note.ts";
 import { namesIn } from "./unsent.ts";
 import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 
@@ -55,7 +57,8 @@ const NOTED_MS = 60_000;
 
 const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
-const LIST = `${PREFIX}list/1`;
+const LIST = `${PREFIX}list/2`;
+const FULL_TASK_LIST = `${PREFIX}list/1`;
 const SAVED_AT = `${PREFIX}list-saved-at`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
@@ -302,17 +305,23 @@ function ensureBoot(): void {
       return;
     }
     const boot = parsed as BootPayload;
-    if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
+    if (Array.isArray(boot.agents)) {
+      const agents = boot.agents.filter(isRow);
+      const complete = agents.length === boot.agents.length && Array.isArray(boot.approvals);
       startSession(
         boot.workspace?.me?.owner ?? session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner,
       );
       storeList({
-        agents: boot.agents,
+        agents,
         approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
-        cursor: Array.isArray(boot.approvals) ? boot.cursor : undefined,
+        cursor: complete ? boot.cursor : undefined,
       });
       noteSignedIn();
-      bootedAt = Date.now();
+      if (complete) {
+        bootedAt = Date.now();
+      } else {
+        listMiss = { why: "partial bootstrap", skipped: boot.agents.length - agents.length };
+      }
     }
     if (boot.models !== undefined) {
       storeModels(boot.models);
@@ -323,7 +332,7 @@ function ensureBoot(): void {
     if (boot.chat !== undefined) {
       const timeline = applyTimelineEvent(undefined, boot.chat.snapshot);
       if (timeline !== undefined) {
-        const row = boot.agents?.find((one) => one.id === boot.chat?.id);
+        const row = savedList?.agents.find((one) => one.id === boot.chat?.id);
         keep(boot.chat.id, { timeline, known: knownOf(timeline) }, row?.updatedAt, "now");
         bootedChatId = boot.chat.id;
       }
@@ -509,17 +518,30 @@ export function claimWarmStream(id: string): WarmStream | undefined {
   return claimed;
 }
 
-const TEXTS = ["id", "name", "task", "model", "status"] as const;
-const NUMBERS = ["pendingApprovals", "usageCost", "createdAt", "updatedAt"] as const;
-
-/** Whether `row` has what every agent in the list has. What a later release adds is read again from the Worker. */
+/** Required fields of a row decoded from JSON, checked before showing a saved snapshot. */
 function isRow(row: unknown): row is AgentRow {
-  if (typeof row !== "object" || row === null) {
-    return false;
-  }
-  const has = (name: string, type: string) =>
-    name in row && typeof Object.getOwnPropertyDescriptor(row, name)?.value === type;
-  return TEXTS.every((name) => has(name, "string")) && NUMBERS.every((name) => has(name, "number"));
+  return (
+    typeof row === "object" &&
+    row !== null &&
+    "id" in row &&
+    typeof row.id === "string" &&
+    "name" in row &&
+    typeof row.name === "string" &&
+    "task" in row &&
+    typeof row.task === "string" &&
+    "model" in row &&
+    typeof row.model === "string" &&
+    "status" in row &&
+    typeof row.status === "string" &&
+    "pendingApprovals" in row &&
+    typeof row.pendingApprovals === "number" &&
+    "usageCost" in row &&
+    typeof row.usageCost === "number" &&
+    "createdAt" in row &&
+    typeof row.createdAt === "number" &&
+    "updatedAt" in row &&
+    typeof row.updatedAt === "number"
+  );
 }
 
 export type SavedList = {
@@ -531,32 +553,70 @@ let savedList: SavedList | undefined;
 let changedListAt: number | undefined;
 let readDeviceList = false;
 
+let listMiss: { why: string; skipped?: number } | undefined;
+
+/** Opening the list precedes loading the recorder. Only counts and the reason cross that gap. */
+export function takeListMiss() {
+  const miss = listMiss;
+  listMiss = undefined;
+  return miss;
+}
+
+function readList(): void {
+  try {
+    const current = localStorage.getItem(LIST);
+    const raw = current ?? localStorage.getItem(FULL_TASK_LIST);
+    if (raw !== null) {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- As in readJson, the stored shape is checked below.
+      const saved = JSON.parse(raw) as { session?: string; list?: SavedList } | null;
+      if (saved?.session === undefined || saved.session !== session?.id) {
+        listMiss = { why: "session" };
+      } else if (!Array.isArray(saved.list?.agents)) {
+        listMiss = { why: "format" };
+      } else {
+        const { agents, approvals, cursor } = saved.list;
+        const kept = agents.filter(isRow);
+        const skipped = agents.length - kept.length;
+        const complete = skipped === 0 && Array.isArray(approvals) && typeof cursor === "string";
+        if (!complete) {
+          listMiss = { why: skipped > 0 ? "invalid rows" : "incomplete", skipped };
+        }
+        savedList = {
+          agents: current === null ? kept.map(compactTask) : kept,
+          approvals: Array.isArray(approvals) ? approvals : [],
+          cursor: complete ? cursor : undefined,
+        };
+        if (current === null) {
+          changedListAt = Date.now();
+        }
+      }
+    } else {
+      listMiss = { why: "absent" };
+      if (session === undefined) {
+        const agents = readJson<Array<AgentRow>>(AGENTS);
+        if (Array.isArray(agents)) {
+          const approvals = readJson<Array<Approval>>(APPROVALS);
+          savedList = {
+            agents: agents.filter(isRow).map(compactTask),
+            approvals: Array.isArray(approvals) ? approvals : [],
+            cursor: undefined,
+          };
+          changedListAt = Date.now();
+        }
+      }
+    }
+  } catch (error) {
+    listMiss = { why: error instanceof SyntaxError ? "invalid JSON" : "unavailable" };
+  }
+}
+
 /** The server's snapshot, never the page's optimistic edits. A stored cursor belongs only to the rows beside it. */
 export function storedList(): SavedList | undefined {
   ensureBoot();
-  if (!readDeviceList && savedList === undefined) {
+  if (!readDeviceList && savedList === undefined && hasDevice()) {
     readDeviceList = true;
-    const saved = readJson<{ session: string; list: SavedList }>(LIST);
-    if (
-      saved?.session !== undefined &&
-      saved.session === session?.id &&
-      Array.isArray(saved.list?.agents) &&
-      saved.list.agents.every(isRow) &&
-      Array.isArray(saved.list.approvals)
-    ) {
-      savedList = saved.list;
-    } else if (session === undefined) {
-      beginListRead();
-      const agents = readJson<Array<AgentRow>>(AGENTS);
-      if (Array.isArray(agents) && agents.every(isRow)) {
-        const approvals = readJson<Array<Approval>>(APPROVALS);
-        storeList({
-          agents,
-          approvals: Array.isArray(approvals) ? approvals : [],
-          cursor: undefined,
-        });
-      }
-    }
+    readList();
+    beginListRead();
   }
   return savedList;
 }
@@ -572,23 +632,66 @@ export function storeList(list: SavedList): void {
   }
 }
 
+function removeEarlierLists(): void {
+  for (const name of [AGENTS, APPROVALS, FULL_TASK_LIST]) {
+    localStorage.removeItem(name);
+  }
+}
+
+function isQuota(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "QuotaExceededError";
+}
+
+function writeList(raw: string): void {
+  let byAge: Array<string> | undefined;
+  for (;;) {
+    try {
+      localStorage.setItem(LIST, raw);
+      return;
+    } catch (error) {
+      if (!isQuota(error) || !canPersist()) {
+        throw error;
+      }
+      if (byAge === undefined) {
+        removeEarlierLists();
+        const index = readJson<Array<string>>(CHAT_INDEX);
+        byAge = Array.isArray(index) ? index.filter((id) => typeof id === "string") : [];
+        continue;
+      }
+      const oldest = byAge.shift();
+      if (oldest === undefined) {
+        throw error;
+      }
+      localStorage.removeItem(CHAT_PREFIX + oldest);
+      writeJson(CHAT_INDEX, byAge);
+    }
+  }
+}
+
 function flushList(): void {
   if (changedListAt === undefined || savedList === undefined || session === undefined) {
     return;
   }
   const current = readJson<number>(SAVED_AT);
   const savedAt = changedListAt;
-  changedListAt = undefined;
   if (!canPersist() || (current !== undefined && current > savedAt)) {
     return;
   }
+  let chars = 0;
   try {
-    localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
-    localStorage.removeItem(AGENTS);
-    localStorage.removeItem(APPROVALS);
+    const list = { ...savedList, agents: savedList.agents.map(compactTask) };
+    const raw = JSON.stringify({ session: session.id, list });
+    chars = raw.length;
+    writeList(raw);
+    changedListAt = undefined;
+    removeEarlierLists();
     writeJson(SAVED_AT, savedAt);
-  } catch {
-    // A full store only costs the head start.
+  } catch (error) {
+    note("list save failed", {
+      why: isQuota(error) ? "quota" : "storage",
+      chars,
+      rows: savedList.agents.length,
+    });
   }
 }
 
@@ -717,6 +820,7 @@ ownerSignal.addEventListener("abort", () => {
   pendingPersist.clear();
   wanted = [];
   savedList = undefined;
+  listMiss = undefined;
   changedListAt = undefined;
   readDeviceList = true;
   knownBills = undefined;
