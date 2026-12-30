@@ -11604,6 +11604,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("closes the simulated keyboard when its temporary field removes itself on blur", async () => {
+    const { page, until, during } = await openPage(
+      "/archive",
+      { width: 402, height: 780 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    await during(async () => {
+      await until(`document.querySelector(".archive") !== null`);
+      await page.run(`(() => {
+        const field = document.createElement("input");
+        field.className = "keyboard-hold";
+        field.addEventListener("blur", () => field.remove(), { once: true });
+        document.body.append(field);
+        field.focus({ preventScroll: true });
+      })()`);
+      await until(`visualViewport.height < innerHeight`);
+      await page.run(`document.querySelector(".keyboard-hold").blur()`);
+      await until(`visualViewport.height === innerHeight`);
+    });
+  });
+
   it("scrolls the results above an iPhone's keyboard, and opens one that a shaky finger presses", async () => {
     const id = await start("Prune the medlar", { name: "Medlar" });
     await says(id, "assistant", "You said: Prune the medlar");

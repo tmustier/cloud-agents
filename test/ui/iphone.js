@@ -108,7 +108,8 @@
     viewport.dispatchEvent(new Event("resize"));
   });
   document.addEventListener("focusin", follow);
-  document.addEventListener("focusout", follow);
+  // A field removed by its own blur handler no longer sends focusout to the document in Chrome.
+  document.addEventListener("blur", follow, { capture: true });
 
   let finger;
   let glide = 0;
