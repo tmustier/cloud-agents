@@ -188,16 +188,20 @@ export async function memoryStore() {
   let copies = 0;
   let isOpen = true;
   const server = createHttpServer((request, response) => {
-    void (async () => {
-      const chunks: Array<Uint8Array> = [];
-      request.on("data", (chunk: Uint8Array) => chunks.push(chunk));
-      await once(request, "end");
+    const chunks: Array<Uint8Array> = [];
+    request.on("data", (chunk: Uint8Array) => chunks.push(chunk));
+    request.on("error", (error) => {
+      if (!("code" in error && error.code === "ECONNRESET")) {
+        throw error;
+      }
+    });
+    request.once("end", () => {
       if (isOpen && request.method === "PUT") {
         kept = Buffer.concat(chunks);
         copies++;
       }
       response.writeHead(isOpen ? 204 : 403).end();
-    })();
+    });
   });
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", resolve);

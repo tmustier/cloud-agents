@@ -1,8 +1,10 @@
+import { once } from "node:events";
 import { rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { bridge, folder, freePort, received } from "./antigravity/run-bridge.ts";
+import { bridge, folder, freePort, memoryStore, received } from "./antigravity/run-bridge.ts";
 
 function without(events: Array<JsonObject>): Array<JsonObject> {
   return events.map(({ seq: _seq, turn: _turn, ...rest }) => rest);
@@ -15,6 +17,20 @@ const TOOL = {
 };
 
 describe("the bridge that tests run", () => {
+  it("discards an unfinished memory upload when the machine stops", async () => {
+    const store = await memoryStore();
+    const url = new URL(store.env.BRIDGE_MEMORY_URL);
+    const socket = connect(Number(url.port), url.hostname);
+    socket.resume();
+    socket.end(
+      `PUT ${url.pathname} HTTP/1.1\r\nHost: ${url.host}\r\nContent-Length: 8\r\n\r\npart`,
+    );
+    await once(socket, "close");
+    expect(store.copies()).toBe(0);
+    expect((await fetch(url, { method: "PUT", body: "complete" })).status).toBe(204);
+    expect(store.copies()).toBe(1);
+  });
+
   it("is their own, also when another test took its port first", async () => {
     const other = await bridge(folder());
     const ports = [Number(new URL(other.url).port)];
