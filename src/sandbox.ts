@@ -1,4 +1,5 @@
-import { packWorkspace } from "./workspace-pack";
+import { uploadArchive } from "./workspace-upload";
+import { packWorkspace, workspaceChanges } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
@@ -131,7 +132,6 @@ type Backup = { r2Key: string; savedAt: number };
 /** A mark kept in storage, as the container outlives a reset of its object. */
 export type Mark = { get(): boolean; set(on: boolean): void };
 
-const ARCHIVE = "/tmp/.workspace.tar.zst";
 /** As old as the start of the last backup, to tell what changed since. */
 const SAVED = "/run/workspace-saved";
 // agent-default (not a user rule): 2026-12-24 — how often files are backed up while an agent works.
@@ -142,6 +142,30 @@ const RESTORE_TRIES = 3;
 const UNPACK = `
 set -o pipefail
 mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD}`;
+
+async function verifyArchive(
+  stderr: ReadableStream<Uint8Array>,
+  exit: Promise<number>,
+): Promise<number> {
+  const [errors, code] = await Promise.all([archiveDiagnostics(stderr), exit]);
+  const length = /\narchive-bytes:(\d+)\n$/.exec(errors);
+  if (code !== 0 || !length) {
+    const reason = errors.slice(0, length?.index).trim().split("\n").at(-1);
+    throw new Error(
+      `Could not pack ${SANDBOX_CWD}: ${reason || (code === 0 ? "missing archive length" : `exit ${code}`)}`,
+    );
+  }
+  return Number(length[1]);
+}
+
+async function archiveDiagnostics(stderr: ReadableStream<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  let errors = "";
+  for await (const chunk of stderr) {
+    errors = (errors + decoder.decode(chunk, { stream: true })).slice(-SCRIPT_OUTPUT_BYTES);
+  }
+  return errors + decoder.decode();
+}
 
 function backupKeys(folder: string): [string, string] {
   return [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
@@ -919,7 +943,7 @@ export class Sandbox {
     if (!this.#machine.running || this.#restoring.get() || this.#active > 0) {
       return;
     }
-    const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key);
+    const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key, true);
     if (!isQuiet) {
       if (hasChanged) {
         this.#markUnsaved();
@@ -1344,20 +1368,33 @@ export class Sandbox {
   ) {
     const owner = await this.#loadOwner();
     const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
-    const size = await this.#archiveWorkspace(archiveSlot(r2Key));
-    const uploading = Date.now();
-    const proc = await this.#machine.exec(["cat", ARCHIVE]);
-    if (proc.stdout === null) {
-      throw new Error("Container exec did not expose stdout");
-    }
-    // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
-    await this.#files.put(r2Key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
-      httpMetadata: { contentType: "application/zstd" },
-      customMetadata: { owner, agentId: this.#agentId },
-    });
-    await this.#read(
-      `rm -f ${ARCHIVE} ${SAVED}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED}; fi`,
+    const pack = packWorkspace(
+      SANDBOX_CWD,
+      SAVED,
+      this.#project.get() !== undefined,
+      archiveSlot(r2Key),
     );
+    const proc = await this.#machine.exec(["bash", "-c", pack]);
+    if (proc.stdout === null || proc.stderr === null) {
+      proc.kill();
+      throw new Error("Container exec did not expose archive streams");
+    }
+    const uploading = Date.now();
+    let size: number;
+    try {
+      size = await uploadArchive(
+        this.#files,
+        r2Key,
+        owner,
+        this.#agentId,
+        proc.stdout,
+        verifyArchive(proc.stderr, proc.exitCode),
+      );
+    } catch (error) {
+      proc.kill();
+      throw error;
+    }
+    await this.#read(`rm -f ${SAVED}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED}; fi`);
     const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt };
     if (existing?.r2Key !== undefined) {
       record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
@@ -1366,14 +1403,21 @@ export class Sandbox {
   }
 
   /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
-  async #hasChanged(key: string | undefined): Promise<boolean> {
+  async #hasChanged(key: string | undefined, wholeMachine = false): Promise<boolean> {
     if (key === undefined) {
       return true;
     }
-    const found = await this.#read(
-      `if [ -e ${SAVED} ] && [ "$(cat ${SAVED})" = ${archiveSlot(key)} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit || echo unknown; else echo unknown; fi`,
+    const check = workspaceChanges(
+      SANDBOX_CWD,
+      SAVED,
+      this.#project.get() !== undefined,
+      archiveSlot(key),
+      wholeMachine,
     );
-    return found !== "";
+    const result = await this.#read(`bash <<'CHECK'
+${check} && echo checked
+CHECK`);
+    return result !== "checked\n";
   }
 
   /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
@@ -1428,25 +1472,6 @@ export class Sandbox {
     }
     const [text] = await Promise.all([new Response(proc.stdout).text(), proc.exitCode]);
     return text.trim();
-  }
-
-  /** Packs `/workspace` into a file in the container; its size. */
-  async #archiveWorkspace(slot: number): Promise<number> {
-    const pack = packWorkspace(
-      SANDBOX_CWD,
-      SAVED,
-      ARCHIVE,
-      this.#project.get() !== undefined,
-      slot,
-    );
-    const proc = await this.#machine.exec(["bash", "-c", pack]);
-    const { stdout, stderr, exitCode } = await proc.output();
-    if (exitCode !== 0) {
-      await this.#read(`rm -f ${ARCHIVE}`);
-      const reason = new TextDecoder().decode(stderr).trim().split("\n").at(-1);
-      throw new Error(`Could not pack ${SANDBOX_CWD}: ${reason}`);
-    }
-    return Number(new TextDecoder().decode(stdout).trim());
   }
 
   async #start(epoch: number, reason: WakeReason): Promise<void> {
