@@ -49,7 +49,7 @@ The agent, its current run and its machine have different lifetimes. A conversat
 | Landing | A reported branch | Its state can progress from local to pushed, merged, released or closed. It is independent of check notifications. |
 | File | A person attaches it or an agent sends it | Removing a chip removes a reference from the draft. A sent attachment and a local working file have separate stores. |
 | Draft | Writing in the new-agent box or an existing conversation | Sent or cleared. Pending sends are kept apart during delivery. Another writer has their own draft. |
-| Sandbox | A task needs a machine | It can sleep or be replaced. A backup can be deleted after a week in the archive, independently of the conversation. |
+| Sandbox | A task needs a machine | It can sleep or be replaced. A backup can be deleted after a week in the archive, or three days after a child last worked, independently of the conversation. |
 
 ## When the machine goes away
 

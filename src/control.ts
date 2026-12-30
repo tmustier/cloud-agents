@@ -113,6 +113,7 @@ import { addedSince, archiveEnds } from "./archive";
 import {
   markPageStartsByRequestId,
   PAGE_STARTS_MARKED,
+  helpersWithOldBackups,
   withEarlierBackups,
   withOldBackups,
   writeAsked,
@@ -3875,6 +3876,24 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  async #deleteBackupsOf(owner: string, id: string): Promise<void> {
+    try {
+      if (await exports.Agent.getByName(id).deleteBackups()) {
+        this.ctx.storage.sql.exec(
+          "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
+          Date.now(),
+          owner,
+          id,
+        );
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "backups_deleted", id }));
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "backups_not_deleted", id, error: formatError(error) }));
+    }
+  }
+
   async #deleteOldBackups(owner: string): Promise<void> {
     if (this.#isDeletingBackups) {
       return;
@@ -3882,15 +3901,19 @@ export class Control extends DurableObject<Env> {
     this.#isDeletingBackups = true;
     try {
       for (const id of withOldBackups(this.ctx.storage.sql, owner, Date.now())) {
-        const agent = exports.Agent.getByName(id);
         await this.#coolAllImages(id);
-        if (await agent.deleteBackups()) {
-          this.ctx.storage.sql.exec(
-            "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
-            Date.now(),
-            owner,
-            id,
-          );
+        await this.#deleteBackupsOf(owner, id);
+      }
+      const helpersDue = () =>
+        helpersWithOldBackups(this.ctx.storage.sql, owner, this.#rowsById(owner), Date.now());
+      for (const id of helpersDue()) {
+        // `withOldBackups` passes over an archived one from here on.
+        if (this.#rowsById(owner).get(id)?.archivedAt !== undefined) {
+          await this.#coolAllImages(id);
+        }
+        // It may have been given work while others' files were deleted.
+        if (helpersDue().includes(id)) {
+          await this.#deleteBackupsOf(owner, id);
         }
       }
       for (const id of withEarlierBackups(this.ctx.storage.sql, owner, Date.now())) {

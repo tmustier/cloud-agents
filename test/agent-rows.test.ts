@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vite-plus/test";
 import { attentionOf } from "../src/outcome.ts";
 import {
+  helpersWithOldBackups,
   withEarlierBackups,
   withOldBackups,
   writeAsked,
@@ -12,6 +13,7 @@ import {
   writeSeenBelow,
   writeStep,
 } from "../src/agent-rows.ts";
+import type { AgentRecord } from "../src/protocol.ts";
 import { nodeSql } from "./node-sql.ts";
 
 let database = new DatabaseSync(":memory:");
@@ -233,6 +235,55 @@ it("deletes the backups of agents archived over a week ago, once each time one i
     stored.exec("INSERT INTO agents VALUES (?, ?, ?, ?)", id, owner, archived, deleted);
   }
   expect(withOldBackups(stored, "ada", now)).toEqual(["again", "old"]);
+});
+
+it("deletes the backups of helpers quiet for three days, archived or not, but of none that waits", () => {
+  const stored = nodeSql();
+  stored.exec(
+    "CREATE TABLE agents (id TEXT, owner TEXT, parent_id TEXT, updated_at INTEGER, backups_deleted_at INTEGER)",
+  );
+  const day = 86_400_000;
+  const now = 100 * day;
+  const idle = { status: "idle", pendingApprovals: 0 } as const;
+  type State = Pick<AgentRecord, "status" | "pendingApprovals" | "needsYou"> & {
+    watches?: Array<string>;
+    schedules?: Array<unknown>;
+  };
+  const agents = new Map<string, State>();
+  const add = (
+    id: string,
+    quietDays: number,
+    row: { owner?: string; parent?: null; deleted?: number } = {},
+    is: Partial<State> = {},
+  ) => {
+    const { owner = "ada", parent = "root", deleted = null } = row;
+    const worked = now - quietDays * day;
+    stored.exec("INSERT INTO agents VALUES (?, ?, ?, ?, ?)", id, owner, parent, worked, deleted);
+    agents.set(id, { ...idle, ...is });
+  };
+  // More than are deleted at a time, and quiet for longer than those that are due.
+  for (let index = 0; index < 30; index++) {
+    add(`waits${index}`, 20, {}, { schedules: [{}] });
+  }
+  add("four", 4);
+  add("five", 5);
+  add("again", 6, { deleted: now - 10 * day });
+  add("done", 7, { deleted: now - 2 * day });
+  add("recent", 2);
+  add("root", 9, { parent: null });
+  add("running", 8, {}, { status: "running" });
+  add("approval", 8, {}, { pendingApprovals: 1 });
+  add("asking", 8, {}, { needsYou: "question" });
+  add("scheduled", 8, {}, { schedules: [{}] });
+  add("watching", 8, {}, { watches: ["https://github.com/a/b/pull/1"] });
+  add("others", 8, { owner: "bob" });
+  expect(helpersWithOldBackups(stored, "ada", agents, now)).toEqual(["again", "five", "four"]);
+  agents.delete("five");
+  expect(helpersWithOldBackups(stored, "ada", agents, now)).toEqual(["again", "four"]);
+  for (let index = 0; index < 30; index++) {
+    add(`due${index}`, 10 + index);
+  }
+  expect(helpersWithOldBackups(stored, "ada", agents, now)).toHaveLength(20);
 });
 
 it("finds archived agents whose backup before the latest may go, once each time one is archived", () => {

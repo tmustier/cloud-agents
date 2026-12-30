@@ -13,6 +13,9 @@ export const BACKUPS_KEPT_MS = 7 * 24 * 3_600_000;
 // agent-default (not a user rule): 2026-12-28 — agents whose backups are deleted at a time, as each one's object wakes for it.
 const DELETED_AT_ONCE = 20;
 
+// user-rule: 2026-12-30 — "Yes, after 3 days", for agents that others started, archived or not.
+const HELPER_BACKUPS_KEPT_MS = 3 * 24 * 3_600_000;
+
 /** The agents archived for long enough that their files are to go, those longest archived first. */
 export function withOldBackups(sql: StoredSql, owner: string, now: number): Array<string> {
   return sql
@@ -26,6 +29,51 @@ export function withOldBackups(sql: StoredSql, owner: string, now: number): Arra
     )
     .toArray()
     .map(({ id }) => id);
+}
+
+type Waiting = Pick<AgentRecord, "status" | "pendingApprovals" | "needsYou"> & {
+  watches?: ReadonlyArray<unknown>;
+  schedules?: ReadonlyArray<unknown>;
+};
+
+// agent-default (not a user rule): 2026-12-30 — one that is to go on with its work keeps its files. A scheduled script
+// can use them without the agent's last activity moving.
+function isWaiting({
+  status,
+  pendingApprovals,
+  needsYou,
+  watches = [],
+  schedules = [],
+}: Waiting): boolean {
+  return (
+    isAgentBusy(status) ||
+    pendingApprovals > 0 ||
+    needsYou === "question" ||
+    watches.length + schedules.length > 0
+  );
+}
+
+/** The agents that others started and whose files are to go, archived or not, those longest quiet first. */
+export function helpersWithOldBackups(
+  sql: StoredSql,
+  owner: string,
+  agents: ReadonlyMap<string, Waiting>,
+  now: number,
+): Array<string> {
+  return sql
+    .exec<{ id: string }>(
+      `SELECT id FROM agents WHERE owner = ? AND parent_id IS NOT NULL AND updated_at < ?
+         AND (backups_deleted_at IS NULL OR backups_deleted_at < updated_at)
+       ORDER BY updated_at`,
+      owner,
+      now - HELPER_BACKUPS_KEPT_MS,
+    )
+    .toArray()
+    .flatMap(({ id }) => {
+      const agent = agents.get(id);
+      return agent === undefined || isWaiting(agent) ? [] : [id];
+    })
+    .slice(0, DELETED_AT_ONCE);
 }
 
 // agent-default (not a user rule): 2026-12-30 — time for an archived agent's sandbox to stop and take its last backup.

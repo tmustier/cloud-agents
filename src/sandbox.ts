@@ -1731,6 +1731,21 @@ CHECK`);
     if (this.#machine.running || this.#transition !== undefined) {
       return false;
     }
+    const deleting = this.#deleteBackups();
+    // A start that comes meanwhile waits, and goes ahead even if this fails.
+    const settled = deleting.catch(() => {});
+    this.#transition = settled;
+    try {
+      await deleting;
+    } finally {
+      if (this.#transition === settled) {
+        this.#transition = undefined;
+      }
+    }
+    return true;
+  }
+
+  async #deleteBackups(): Promise<void> {
     if (this.#machine.paused) {
       await this.#machine.destroy("its files were deleted");
     }
@@ -1767,10 +1782,9 @@ CHECK`);
     ]);
     if (saved !== undefined) {
       this.#tellAgent(
-        `The files you had in ${SANDBOX_CWD} were deleted, as you had been archived for a while. What you pushed or sent is still there.`,
+        `The files you had in ${SANDBOX_CWD} were deleted, as you had not worked for a while. What you pushed or sent is still there.`,
       );
     }
-    return true;
   }
 
   /**

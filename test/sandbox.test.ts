@@ -177,6 +177,7 @@ function setUp({
     unpackFails: false,
     hasChanged: true,
     whileUploading: (): void | Promise<void> => {},
+    whileListing: (): void | Promise<void> => {},
     whileStopping: async () => {},
     whileLoading: async () => {},
     notices: new Array<string>(),
@@ -430,6 +431,7 @@ function setUp({
       r2.set(key, latin1(new Uint8Array(await new Response(body).arrayBuffer())));
     },
     list: async ({ prefix, cursor }: { prefix: string; cursor?: string }) => {
+      await state.whileListing();
       const keys = [...r2.keys()].filter((key) => key.startsWith(prefix)).toSorted();
       const from = cursor === undefined ? 0 : Number(cursor);
       const page = keys.slice(from, from + 2);
@@ -840,6 +842,48 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.files).toBe("");
     expect(state.problems.at(-1)).toBeUndefined();
+  });
+
+  it("has a start wait while the backups are deleted, and then begin without files", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.stop();
+    state.files = "";
+    const started = state.starts.length;
+    const listing = Promise.withResolvers<void>();
+    const goOn = Promise.withResolvers<void>();
+    state.whileListing = () => {
+      listing.resolve();
+      return goOn.promise;
+    };
+    const deleting = sandbox.deleteBackups();
+    await listing.promise;
+    const starting = sandbox.ready();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(state.starts).toHaveLength(started);
+    expect(await sandbox.deleteBackups()).toBe(false);
+    goOn.resolve();
+    expect(await deleting).toBe(true);
+    await starting;
+    expect(state.running).toBe(true);
+    expect(state.files).toBe("");
+    expect(state.problems.every((problem) => problem === undefined)).toBe(true);
+    expect(r2.size).toBe(0);
+  });
+
+  it("lets a start go ahead with its files when their deletion fails", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.stop();
+    state.files = "";
+    state.whileListing = () => Promise.reject(new Error("R2 is down"));
+    const deleting = sandbox.deleteBackups();
+    const starting = sandbox.ready();
+    await expect(deleting).rejects.toThrow("R2 is down");
+    await starting;
+    expect(state.files).toBe("one");
   });
 
   it("keeps only the latest backup once stopped, unless files changed while it was packed", async () => {
@@ -1884,6 +1928,27 @@ touch -d '2020-02-02 02:02:02' ../huge
       ...(await packsOf(state.record?.previous?.files)),
     ]);
     expect([...r2.keys()].filter((key) => !needed.has(key))).toEqual([]);
+  });
+
+  it("deletes every backup with its larger files, and starts empty afterwards", async () => {
+    const { sandbox, state, r2 } = await machine();
+    sh(WORK);
+    await sandbox.saveWorkspace();
+    sh("head -c 150000 /dev/urandom > big");
+    await sandbox.stop();
+    r2.set(`${FOLDER}/pieces/stray`, "left by a backup cut off");
+    r2.set(`${FOLDER}/workspace.tar.zst`, "from before backups had names");
+    expect([...r2.keys()].filter((key) => key.includes("/pieces/")).length).toBeGreaterThan(2);
+    expect(await sandbox.deleteBackups()).toBe(true);
+    expect([...r2.keys()]).toEqual([]);
+    expect([state.record, state.loose]).toEqual([undefined, []]);
+
+    await sandbox.ready();
+    expect(sh("ls -A")).toBe("");
+    sh("echo new > notes");
+    await sandbox.stop();
+    await sandbox.ready();
+    expect(sh("cat notes")).toBe("new\n");
   });
 
   it("finishes a backup a reset object cut off, keeping the last one whole", async () => {
