@@ -22,6 +22,7 @@
     "test:state": "npm run check:specs && node scripts/check-run.ts 'vp test run test/sandbox test/terminal test/session-queries test/runner-bridge test/approval-delivery test/connector-refresh test/sharing test/schedule test/slack-bridge test/replies test/watchdog test/timeline test/drafts'",
     "test:offline": "node scripts/check-run.ts 'node scripts/test-offline.mjs'",
     "test:ui": "node scripts/check-run.ts 'node scripts/test-ui.mjs'",
+    "phone": "node scripts/phone.ts",
     "test:e2e": "node scripts/check-run.ts 'scripts/test-e2e.sh'",
     "test:e2e:smoke": "node scripts/check-run.ts 'scripts/test-e2e.sh --tagsFilter smoke'",
     "test:e2e:delete": "scripts/test-e2e-delete.sh"

@@ -883,6 +883,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await gmailCall("send_message", booking),
       "own-send.png",
       async (chat) => {
+        await chat.press(".letter-preview");
         await chat.until(`(() => {
           const letter = document.querySelector(".letter[contenteditable]");
           letter.focus();
@@ -1018,6 +1019,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await chat.during(async () => {
       await chat.until(`document.querySelector(".chat .approval") !== null`);
       await picture("edit-card.png");
+      await chat.press(".letter-preview");
       await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
       await field("Cc", "masha@example.com, nobody");
       await button("Approve edits");
@@ -1044,7 +1046,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       chat = await openPage(`/a/${agent}`, { width: 390, height: 844 });
       await chat.during(async () => {
         await chat.until(`(() => {
-          document.querySelector(".letter-opener")?.click();
+          document.querySelector(".letter-preview")?.click();
           return document.querySelector(".letter[contenteditable]") !== null;
         })()`);
         await act();
@@ -2987,6 +2989,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(stripe, "Remove");
       await press(stripe, "Remove?");
       await until(`${stripe} === undefined || ${stripe} === null`);
+      expect(await rows("/secrets")).toEqual([]);
+
+      const pick = async (...labels: Array<string>) => {
+        await until(
+          `(() => { const button = document.querySelector('.item-body [aria-label="Repositories"]'); if (document.querySelector('.picker') === null) button?.click(); return document.querySelector('.pick-row') !== null; })()`,
+        );
+        for (const label of labels) {
+          const row = `[...document.querySelectorAll('.pick-row')].find((one) => one.textContent === ${JSON.stringify(label)})`;
+          const was = await page.run(`${row}?.ariaSelected`);
+          await until(
+            `(() => { const row = ${row}; if (row?.ariaSelected === ${JSON.stringify(was.value)}) row.click(); return row !== undefined && row.ariaSelected !== ${JSON.stringify(was.value)}; })()`,
+          );
+        }
+        await press("document.querySelector('.picker')", "Done");
+        await until(`document.querySelector('.picker') === null`);
+      };
+      await open(within("New secret", "Add secret"));
+      await fill("Name", "SHARED_KEY");
+      await fill("Value", "sk_shared");
+      await fill("Hosts", "api.example.com");
+      await pick("offline/shop", "offline/site");
+      await press("document", "Save");
+      const shared = within("offline/shop, offline/site", "SHARED_KEY");
+      await open(shared);
+      await pick("offline/site", "offline/docs");
+      await until(`${within("offline/docs, offline/shop", "SHARED_KEY")} != null`);
+      expect(await rows("/secrets")).toMatchObject([
+        { name: "SHARED_KEY", repos: ["offline/docs", "offline/shop"] },
+      ]);
+      expect(await rows("/secrets?repo=offline/site")).toEqual([]);
+      expect(await rows("/secrets?repo=offline/docs")).toHaveLength(1);
+      await expect(
+        worker.api("PUT", "/secrets/SHARED_KEY?repo=Offline/Shop", {
+          moveTo: ["Offline/Shop", "offline/gone"],
+        }),
+      ).rejects.toThrow("can't see a repository offline/gone");
+      await worker.api("DELETE", "/secrets/SHARED_KEY?repo=offline/docs&repo=offline/shop");
       expect(await rows("/secrets")).toEqual([]);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
@@ -7064,6 +7103,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector('${row}') !== null`);
     });
     await pin(false);
+    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
+  });
+
+  it("leads to a page of many agents, which keeps its search on the way back from one of them", async () => {
+    // Each waits for its owner: the report of one that ends would take the place of the calls still to come.
+    const parent = await start(
+      Array.from(
+        { length: 9 },
+        (_, at) =>
+          `/agent_start ${JSON.stringify({ name: `Reader ${at + 1}`, task: mail("ada@example.com") })}`,
+      ).join("\n"),
+    );
+    const readers = await vi.waitFor(async () => {
+      const found = (await rows("/agents")).filter((row) => row["parentId"] === parent);
+      expect(found).toHaveLength(9);
+      expect(found.every((row) => row["status"] === "waiting_approval")).toBe(true);
+      return found;
+    }, WAIT);
+    const seventh = readers.find((row) => row["name"] === "Reader 7")?.["id"];
+    const { page, until, press, during } = await openPage(`/a/${parent}`, {
+      width: 390,
+      height: 844,
+    });
+    await during(async () => {
+      await press(".around .opens");
+      await until(`location.pathname === "/a/${parent}/agents"`);
+      await until(`document.querySelectorAll(".started-row").length === 9`);
+      await page.run(`(() => {
+        const input = document.querySelector(".started-find input");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "reader 7");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await until(`document.querySelectorAll(".started-row").length === 1`);
+      await press(".started-row");
+      await until(`location.pathname === "/a/${String(seventh)}"`);
+      await press('.chat .bar [aria-label^="All agents"]');
+      await until(`location.pathname === "/a/${parent}/agents"`);
+      await until(`document.querySelector(".started-find input")?.value === "reader 7"`);
+      await press('.started-page [aria-label="Back"]');
+      await until(`location.pathname === "/a/${parent}"`);
+    });
     await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
   });
 

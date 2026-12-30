@@ -118,8 +118,8 @@ export function limitsLeft(limits: PlanLimits | undefined, now: number): PlanLim
 export function plansLine(plans: Limits["plans"]): string {
   const said = Object.entries(plans).map(([provider, { at, windows }]) => {
     const parts = windows.map(
-      ({ hours, used, resetsAt }) =>
-        `${Math.round((1 - used) * 100)}% of ${hours} h until ${new Date(resetsAt).toISOString().slice(0, 16)}Z`,
+      ({ hours, used, resetsAt, dollars }) =>
+        `${dollars === undefined ? "" : `$${(dollars.of - dollars.used).toFixed(2)} of $${dollars.of}, `}${Math.round((1 - used) * 100)}% of ${hours} h until ${new Date(resetsAt).toISOString().slice(0, 16)}Z`,
     );
     return `${provider} ${parts.join(", ")} (as of ${new Date(at).toISOString().slice(0, 16)}Z)`;
   });

@@ -318,14 +318,17 @@ export async function mailSnapshot(
     throw new Error("No recipients to show for this email. Nothing sent.");
   }
   const files = fields["attachments"];
-  const isOwnSend =
+  const ownAddress =
     mail === "gmail" &&
     (draftId !== undefined || draftToSend(name, args, { ...letter, mail }) !== undefined) &&
-    (await pool.sendsAsOwner?.(connector)) === true;
+    (await pool.sendsAsOwner?.(connector));
   return {
     ...letter,
     connection: connector,
-    ...(isOwnSend && { isOwnSend }),
+    ...(typeof ownAddress === "string" && {
+      isOwnSend: true,
+      ...(ownAddress !== "" && { from: letter["from"] ?? ownAddress }),
+    }),
     ...(mail !== undefined && { mail }),
     ...(Array.isArray(files) &&
       files.some((item) => isJsonObject(item) && item["content"] !== undefined) && {

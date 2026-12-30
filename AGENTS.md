@@ -39,6 +39,7 @@ npm test            # fast unit tests (Vitest via Vite+)
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
 npm run test:ui     # explores the page like a finger for two minutes and says which rules of test/ui broke
 npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
+npm run phone       # an iPhone simulator to try the page on: tap, drag, type, record
 npm run test:e2e    # deploys to a test Worker it keeps for the next run, and runs real agents
 npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run test:e2e:delete # deletes the test copy the live tests kept in this checkout
@@ -48,6 +49,8 @@ npm run fmt         # formats code with oxfmt via Vite+
 In a cloud sandbox `npm run test:e2e` finds the account and owner without `.env`. Run it in the background, wait with `node scripts/e2e-wait.mjs`, which returns when the log asks for a sign-in or the run ends, and call `test_copy_login` when it asks. It keeps its test copy for the next run in the checkout, which deploys over it; `npm run test:e2e:delete` deletes it, at the end of your work. For Wrangler in that shell, `. scripts/test-cloudflare.sh` sets the login placeholder and account. See [the sandbox walkthrough](docs/overnight/devloop/e2e.md).
 
 Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
+
+Chrome doesn't show how iOS scrolls, where its keyboard goes or how Safari colours its bars; `npm run phone -- start 4173` does, with the page of `node scripts/preview-page.mjs 4173` opened from the Home Screen as Thomas uses it. After a change to how the page looks or moves on a phone, show him a before and after from it (agent rule; he agreed to it on 30 December 2026). It is a simulator: it has no haptics, and pulling a short list on `c406292` didn't show the jitter that his iPhone did. Agents share 2,000 free minutes; `npm run phone -- end` gives the iPhone back and says what is left.
 
 ## Releasing
 

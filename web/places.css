@@ -628,6 +628,16 @@ main > .place {
   margin-inline: 0;
 }
 
+/* However long the email is, the answer to it is in reach. */
+.focus-card .approval:not([data-full]) .approval-rest > .buttons {
+  position: sticky;
+  z-index: 1;
+  inset-block-end: 0;
+  padding-block: 20px 4px;
+  margin-block-start: -12px;
+  background: linear-gradient(transparent, light-dark(#fffaf5, #212440) 16px);
+}
+
 .focus-card .what > .buttons {
   position: sticky;
   z-index: 1;

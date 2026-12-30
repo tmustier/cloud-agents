@@ -106,6 +106,14 @@ export function usePresence(open: boolean, ms: number) {
   return { mounted, shown };
 }
 
+const scrollerOf = (element: HTMLElement): HTMLElement | undefined => {
+  let around = element.parentElement;
+  while (around !== null && !/auto|scroll/.test(getComputedStyle(around).overflowY)) {
+    around = around.parentElement;
+  }
+  return around ?? undefined;
+};
+
 /** Glides an element's block size via WAAPI whenever `state` flips between layouts of different height. */
 export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknown): void {
   const last = useRef<{ state: unknown; height: number }>({ state, height: 0 });
@@ -137,6 +145,12 @@ export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknow
     if (fromHeight <= 0 || Math.abs(fromHeight - nextHeight) <= 2 || prefersReducedMotion()) {
       return;
     }
+    const scroller = scrollerOf(element);
+    // To measure the smaller one pulls a page that is at its end up at once; it is to follow as the card shrinks.
+    const wasPulled =
+      scroller !== undefined &&
+      nextHeight < fromHeight &&
+      scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
     const animation = element.animate(
       [
         { blockSize: `${fromHeight}px`, overflow: "hidden" },
@@ -145,6 +159,9 @@ export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknow
       { duration: 240, easing: "cubic-bezier(0.65, 0, 0.35, 1)" },
     );
     active.current = animation;
+    if (wasPulled) {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
     const clear = () => {
       if (active.current === animation) {
         active.current = undefined;

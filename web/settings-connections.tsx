@@ -410,8 +410,8 @@ function Sender({
   return address === undefined ? (
     <>
       <p className="quiet">
-        Google changes the links in emails that agents send. With a Send button of your own, those
-        you approve go out as from an email app, with their links as written.
+        Google rewrites the links in emails that agents send. With your own Send button, the ones
+        you approve keep their links.
       </p>
       <div className="does">
         <Act label="Set up the Send button" run={() => signIn()} />
@@ -419,7 +419,7 @@ function Sender({
     </>
   ) : (
     <>
-      <p className="quiet">What you approve goes out from {address}, as from an email app.</p>
+      <p className="quiet">What you approve goes out from {address}, with its links as written.</p>
       <div className="does">
         <Act label="Sign in again" run={() => signIn()} />
         <Act

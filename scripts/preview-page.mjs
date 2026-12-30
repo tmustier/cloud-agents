@@ -32,6 +32,7 @@ const DAY = 24 * HOUR;
 const now = Date.now();
 const APP = "ada/weather-app";
 const SITE = "ada/website";
+const OTHER_REPOS = ["ada/analytical-engine", "ada/notes", "ada/bernoulli", "ada/flying-machine"];
 
 const PHONE = {
   number: "+442079460123",
@@ -92,6 +93,34 @@ const FORECAST = {
   size: 900,
 };
 const drawn = (id, name) => ({ id, name, contentType: "image/svg+xml", size: 900 });
+
+const TOWNS =
+  "Lisbon Porto Bergen Oslo Kraków Trieste Marseille Galway Cardiff Leiden Ghent Tartu Split Cádiz".split(
+    " ",
+  );
+const LOOKED_FOR = ["Harbour logs", "Storms of 1941", "Rain gauges", "Parish diaries"];
+const FOUND = [
+  "Pushed the note; two readings disagree by a day",
+  "Added 41 readings, none of them doubtful",
+  "Nothing before 1890: the archive burned down",
+  "Checked against the ship’s log, which agrees",
+];
+/** What an agent started that hands out work for days: 337 of them, some by those it started. */
+const READERS = Array.from({ length: 337 }, (_, at) => {
+  const isAtWork = at < 5;
+  const lead = at % 6 === 5 ? `century-${at - (at % 6)}` : "century";
+  const place = `${TOWNS[at % TOWNS.length]} · ${LOOKED_FOR[at % LOOKED_FOR.length]}`;
+  return agent(`century-${at}`, `${place} ${1890 + (at % 97)}`, at * 13 * MINUTE + MINUTE, {
+    parentId: lead,
+    requestId: `start:${lead}:c${at}`,
+    activity: isAtWork ? `Reading page ${at * 7 + 3} of the scans` : FOUND[at % FOUND.length],
+    ...(isAtWork && { status: "running" }),
+    ...(at === 9 && { needsYou: "question", activity: "Asks which of two spellings to keep" }),
+    ...(at % 40 === 30 && {
+      landings: [{ repo: SITE, branch: "main", stage: "merged", over: true }],
+    }),
+  });
+});
 
 const only = process.env.PREVIEW_ONLY?.split(",");
 const agents = [
@@ -455,6 +484,10 @@ const agents = [
         activity: "Done, nothing left open",
       }),
   ),
+  agent("century", "A century of weather, town by town", 4 * MINUTE, {
+    activity: "Handed out the next five towns",
+  }),
+  ...READERS,
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
   agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
@@ -1317,6 +1350,20 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       { ...answered(6, REPORT, updatedAt), context: 477_300 },
     ];
   }
+  if (id === "century") {
+    const started = READERS.filter((one) => one.parentId === id).slice(0, 14);
+    return [
+      said(1, task, start),
+      ...started.flatMap(({ name, requestId }, at) => {
+        const callId = requestId.split(":").at(-1);
+        return [
+          calls(2 + at * 2, callId, "agent_start", { name, task: name }, start + MINUTE),
+          results(3 + at * 2, callId, "agent_start", "Started child agent", start + MINUTE),
+        ];
+      }),
+      answered(40, "I handed out the next towns. Each reads its scans by itself.", updatedAt),
+    ];
+  }
   if (id === "works") {
     const started = agents.filter((one) => one.parentId === id);
     return [
@@ -2131,7 +2178,14 @@ const settings = {
     },
     {
       name: "SENTRY_TOKEN",
-      repo: APP,
+      repos: [APP],
+      use: { kind: "env" },
+      how: "environment variable, readable by agents",
+      updatedAt: now - DAY,
+    },
+    {
+      name: "DEPLOY_TOKEN",
+      repos: [APP, SITE],
       use: { kind: "env" },
       how: "environment variable, readable by agents",
       updatedAt: now - DAY,
@@ -2319,15 +2373,16 @@ function settingsAnswer(method, kind, id, body, query) {
     return settings.details;
   }
   if (kind === "secrets") {
-    const asked = query.get("repo");
-    const repo = asked === null || asked === "none" ? undefined : asked;
+    const asked = query.getAll("repo");
+    const isAsked = ({ repos }) =>
+      repos === undefined ? asked.length === 0 : repos.some((repo) => asked.includes(repo));
     if (method === "GET") {
-      return asked === null
+      return asked.length === 0
         ? settings.secrets
-        : settings.secrets.filter((secret) => secret.repo === undefined || secret.repo === repo);
+        : settings.secrets.filter((secret) => secret.repos === undefined || isAsked(secret));
     }
-    const others = settings.secrets.filter((secret) => secret.name !== id || secret.repo !== repo);
-    const was = settings.secrets.find((secret) => secret.name === id && secret.repo === repo);
+    const was = settings.secrets.find((secret) => secret.name === id && isAsked(secret));
+    const others = settings.secrets.filter((secret) => secret !== was);
     if (method === "DELETE") {
       settings.secrets = others;
       return { deleted: id };
@@ -2339,7 +2394,11 @@ function settingsAnswer(method, kind, id, body, query) {
         : use.kind === "typed"
           ? `${use.form === "card" ? `Visa ending ${body.value ? JSON.parse(body.value).number.slice(-4) : "4242"}, typed into payment forms` : "typed into web pages"} when you approve; agents cannot read it`
           : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
-    const kept = { name: id, ...(repo && { repo }), use, how, updatedAt: now };
+    const repos =
+      body.moveTo === undefined
+        ? [...new Set([...(was?.repos ?? []), ...asked])]
+        : (body.moveTo ?? []);
+    const kept = { name: id, ...(repos.length > 0 && { repos }), use, how, updatedAt: now };
     settings.secrets = [...others, kept];
     return kept;
   }
@@ -2398,7 +2457,7 @@ async function answer(method, path, body, query) {
     return search(query.get("q") ?? "");
   }
   if (kind === "repositories") {
-    return [APP, SITE].map((repo) => ({ repo, private: false }));
+    return [APP, SITE, ...OTHER_REPOS].map((repo) => ({ repo, private: false }));
   }
   if (method === "GET" && kind === "projects" && action === "agents") {
     return agents.flatMap((one) =>

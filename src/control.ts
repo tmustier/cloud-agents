@@ -54,7 +54,7 @@ import type { KeptSaying } from "./say";
 import { SayingStore } from "./saying-store";
 import { DetailsStore } from "./details-store";
 import { SecretStore } from "./secret-store";
-import { secretExports, secretHeaders, secretHosts } from "./secrets";
+import { isSameRepo, secretExports, secretHeaders, secretHosts, uniqueRepos } from "./secrets";
 import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { withoutTyped } from "./typed-secrets";
 import type { CardPart, ToType } from "./typed-secrets";
@@ -982,28 +982,53 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.forRepo(repo);
   }
 
-  async setSecret(change: SecretChange): Promise<{ secret: SecretSummary } | { error: string }> {
+  async saveSecret(change: SecretChange): Promise<{ secret: SecretSummary } | { error: string }> {
     const named = { ...change };
-    if (change.repo !== undefined) {
-      const opened = await this.openProject(change.repo);
-      if ("error" in opened) {
-        return opened;
+    const had = this.#secrets.sharing(change.name, change.repos);
+    for (const key of ["repos", "moveTo"] as const) {
+      const asked = change[key];
+      if (asked) {
+        const found = await Promise.all(asked.map((repo) => this.#secretRepo(repo, had)));
+        const failed = found.find((one) => "error" in one);
+        if (failed !== undefined) {
+          return failed;
+        }
+        named[key] = found.flatMap((one) => ("repo" in one ? [one.repo] : []));
       }
-      named.repo = opened.project.repo;
     }
     try {
       const secret = this.#secrets.set(named);
-      this.#projectSnapshots.forget(named.repo);
+      this.#forgetSetups([...had, ...(secret.repos ?? [""])]);
       return { secret };
     } catch (error) {
       return { error: formatError(error) };
     }
   }
 
-  removeSecret(name: string, repo?: string): boolean {
-    const isRemoved = this.#secrets.remove(name, repo);
-    this.#projectSnapshots.forget(repo);
+  /** A repository as GitHub spells it. One that has the secret already may be gone from there. */
+  async #secretRepo(
+    asked: string,
+    had: ReadonlyArray<string>,
+  ): Promise<{ repo: string } | { error: string }> {
+    const known = had.find((repo) => isSameRepo(repo, asked));
+    if (known !== undefined) {
+      return { repo: known };
+    }
+    const opened = await this.openProject(asked);
+    return "error" in opened ? opened : { repo: opened.project.repo };
+  }
+
+  takeSecret(name: string, repos?: Array<string>): boolean {
+    const isRemoved = this.#secrets.remove(name, repos);
+    this.#forgetSetups(repos ?? [""]);
     return isRemoved;
+  }
+
+  /** A setup may have used a secret that has changed since. An empty name stands for every repository. */
+  #forgetSetups(repos: ReadonlyArray<string>): void {
+    for (const repo of repos.includes("") ? [undefined] : uniqueRepos(repos)) {
+      this.#projectSnapshots.forget(repo);
+    }
   }
 
   /** Whether the agent's sandbox has the code of its repository, whose secrets it gets only then. */
@@ -1357,8 +1382,13 @@ export class Control extends DurableObject<Env> {
     return { removed: await this.#senders.disconnect(connector) };
   }
 
+  // Agents that run since before the last release ask for it.
   hasSender(connector: string): boolean {
-    return this.#senders.of(connector) !== undefined;
+    return this.senderAddress(connector) !== undefined;
+  }
+
+  senderAddress(connector: string): string | undefined {
+    return this.#senders.of(connector)?.address;
   }
 
   /** For `Egress` alone: a token that sends, given only for an email that its owner approved. */

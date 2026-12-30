@@ -48,6 +48,8 @@ export type Route = {
   id?: string;
   changes: boolean;
   desktop: boolean;
+  /** The agents it started. */
+  started: boolean;
   /** The port of the portal shown. */
   portal?: number;
   fresh: boolean;
@@ -227,7 +229,7 @@ export const MODELS_PATH = "/settings/models";
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
-  const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop)|portal\/(\d+)))?$/.exec(path);
+  const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop|agents)|portal\/(\d+)))?$/.exec(path);
   const settings = /^\/settings(?:\/([a-z]+))?$/.exec(path);
   const fresh = path === "/new";
   const project = fresh ? searchParams.get("project") : null;
@@ -236,6 +238,7 @@ export function useRoute(): Route {
     path,
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
+    started: found?.[2] === "agents",
     fresh,
     models: path === MODELS_PATH,
     cost: path === "/cost" || path === "/usage",

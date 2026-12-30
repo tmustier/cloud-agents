@@ -1,11 +1,11 @@
 import type { Control } from "./control";
 import { formatError } from "./parse";
-import { describeUse, NO_REPO, parseSecretChange, parseSecretRepo } from "./secrets";
+import { describeUse, NO_REPO, parseSecretChange, parseSecretRepos } from "./secrets";
 import type { SecretSummary } from "./secrets";
 
 type SecretsControl = Pick<
   DurableObjectStub<Control>,
-  "secrets" | "secretsFor" | "setSecret" | "removeSecret"
+  "secrets" | "secretsFor" | "saveSecret" | "takeSecret"
 >;
 
 const shown = (secret: SecretSummary) => ({ ...secret, how: describeUse(secret.use) });
@@ -13,7 +13,10 @@ const shown = (secret: SecretSummary) => ({ ...secret, how: describeUse(secret.u
 const refused = (error: unknown, status = 400) =>
   Response.json({ error: formatError(error) }, { status });
 
-/** The `/secrets` part of the API. `?repo=` says whose, and without it they are for every agent. */
+/**
+ * The `/secrets` part of the API. `?repo=` says whose, and without it they are for every agent. One secret can be for
+ * several repositories: PUT and DELETE take `repo` more than once.
+ */
 export async function answerSecrets(
   request: Request,
   url: URL,
@@ -29,14 +32,16 @@ export async function answerSecrets(
   if (isList && asked.length === 1 && asked[0] === NO_REPO) {
     return Response.json((await control.secretsFor(undefined)).map(shown));
   }
-  let repo: string | undefined;
+  let repos: Array<string> | undefined;
   try {
-    repo = parseSecretRepo(asked);
+    repos = parseSecretRepos(asked);
   } catch (error) {
     return refused(error);
   }
   if (isList) {
-    return Response.json((await control.secretsFor(repo)).map(shown));
+    return repos?.length === 1
+      ? Response.json((await control.secretsFor(repos[0])).map(shown))
+      : refused("ask for the secrets of one repository at a time");
   }
   if (name === undefined || rest.length > 0) {
     return refused("not found", 404);
@@ -44,15 +49,15 @@ export async function answerSecrets(
   if (method === "PUT") {
     let change;
     try {
-      change = parseSecretChange(name, repo, await request.json());
+      change = parseSecretChange(name, repos, await request.json());
     } catch (error) {
       return refused(error);
     }
-    const kept = await control.setSecret(change);
+    const kept = await control.saveSecret(change);
     return "error" in kept ? refused(kept.error) : Response.json(shown(kept.secret));
   }
   if (method === "DELETE") {
-    return (await control.removeSecret(name, repo))
+    return (await control.takeSecret(name, repos))
       ? Response.json({ deleted: name })
       : refused("no such secret", 404);
   }

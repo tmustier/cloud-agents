@@ -38,9 +38,16 @@ const windowName = (hours: number): string =>
 const resetText = ({ hours, resetsAt }: LimitWindow): string =>
   `resets ${(hours < DAY ? time : hours > WEEK ? date : dayAndTime).format(resetsAt)}`;
 
-const dollarsText = ({ dollars }: LimitWindow): string | undefined =>
-  dollars &&
-  `${costText(Math.max(0, dollars.of - dollars.used))} of ${costText(dollars.of).replace(/\.00$/, "")} left`;
+const roundDollars = (amount: number): string => costText(amount).replace(/\.00$/, "");
+
+/** What is left of a window in dollars, for a plan that counts in them, else in percent. */
+const amountLeft = (window: LimitWindow): string =>
+  window.dollars === undefined
+    ? percentText(shareLeft(window))
+    : costText(Math.max(0, window.dollars.of - window.dollars.used));
+
+const byLeft = ({ windows }: PlanLimits): Array<LimitWindow> =>
+  windows.toSorted((a, b) => shareLeft(a) - shareLeft(b));
 
 // agent-default (not a user rule): 2026-12-26 — how often an open screen checks what has ended.
 const TICK_MS = 60_000;
@@ -62,7 +69,7 @@ function Windows({ limits, now }: { limits: PlanLimits; now: number }) {
         <div key={window.hours}>
           <dt>{windowName(window.hours)}</dt>
           <dd>
-            {dollarsText(window) ?? `${percentText(shareLeft(window))} left`}
+            {amountLeft(window)} {window.dollars && `of ${roundDollars(window.dollars.of)} `}left
             {window.used > 0 && <span className="quiet">, {resetText(window)}</span>}
           </dd>
         </div>
@@ -89,9 +96,7 @@ export function PlansRead({ children }: { children: ReactNode }) {
 export function PlanLeft({ provider }: { provider: string }) {
   const [now] = useState(Date.now);
   const limits = limitsLeft(useContext(PlansContext)[provider], now);
-  return (
-    limits !== undefined && <span className="plan-left">{percentText(scarcest(limits))} left</span>
-  );
+  return limits !== undefined && <span className="plan-left">{leftText(limits)}</span>;
 }
 
 // agent-default (not a user rule): 2026-12-28 — from how little on the ring warns.
@@ -111,21 +116,26 @@ export function usePlansLeft(): (
   };
 }
 
-export const leftText = (limits: PlanLimits): string => `${percentText(scarcest(limits))} left`;
+/** What is left of a subscription's scarcest window. */
+export const leastLeft = (limits: PlanLimits): string =>
+  byLeft(limits).slice(0, 1).map(amountLeft).join("");
+
+export const leftText = (limits: PlanLimits): string => `${leastLeft(limits)} left`;
 
 /** The scarcest window of a subscription as a bar, and the others in words. */
 export function PlanBar({ limits, now }: { limits: PlanLimits; now: number }) {
-  const [first, ...others] = limits.windows.toSorted((a, b) => shareLeft(a) - shareLeft(b));
+  const [first, ...others] = byLeft(limits);
   if (first === undefined) {
     return null;
   }
   const left = shareLeft(first);
   const asOf = ago(limits.at, now);
-  const dollars = dollarsText(first);
   const more = [
     first.used > 0 ? `${windowName(first.hours)}, ${resetText(first)}` : windowName(first.hours),
-    ...(dollars === undefined ? [] : [dollars]),
-    ...others.map((one) => `${windowName(one.hours)}: ${percentText(shareLeft(one))} left`),
+    ...(first.dollars === undefined
+      ? []
+      : [`${percentText(left)} of ${roundDollars(first.dollars.of)} left`]),
+    ...others.map((one) => `${windowName(one.hours)}: ${amountLeft(one)} left`),
     ...(asOf === "now" ? [] : [`As of ${asOf} ago`]),
   ];
   return (
@@ -181,13 +191,13 @@ export function Arc({ left }: { left: number }) {
 
 /** A line of a chat's sheet for a subscription, by its scarcest window. */
 export function PlanLine({ plan: { limits, left, name } }: { plan: Plan }) {
-  const [first] = limits.windows.toSorted((a, b) => shareLeft(a) - shareLeft(b));
+  const [first] = byLeft(limits);
   return (
     <div className="setup-line" data-low={lowOf(left)}>
       <span className="ring">
         <Arc left={left} />
       </span>
-      <span className="gist">{percentText(left)} left</span>
+      <span className="gist">{leftText(limits)}</span>
       <span className="from">
         of {name}
         {first !== undefined && first.used > 0 && `, ${resetText(first)}`}
@@ -220,8 +230,8 @@ export function PlanRing({
     <Popover.Root>
       <Popover.Trigger
         className="icon ring"
-        aria-label={`${percentText(left)} of ${name} left`}
-        title={`${percentText(left)} of ${name} left`}
+        aria-label={`${leastLeft(limits)} of ${name} left`}
+        title={`${leastLeft(limits)} of ${name} left`}
         data-low={lowOf(left)}
         data-full={percent === 100 || undefined}
       >

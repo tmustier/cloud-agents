@@ -194,6 +194,11 @@ describe("a question by a connector's server", () => {
       expect(addedTo(preview(same, "Subject: Hi – you"), letter)).toBe(
         "It doesn’t name To: a@example.com, b@example.com",
       );
+      const { to, ...answer } = { ...letter, messageId: "m-1" };
+      expect(addedTo(preview(same, "Subject: Hi – you"), answer, { to })).toBe("");
+      expect(addedTo(preview(same, "To: c@example.com\nSubject: Hi – you"), answer, { to })).toBe(
+        "To: c@example.com",
+      );
       expect(addedTo(preview(same, "To: a@example.com, b@example.com\nSubject: Yo"), letter)).toBe(
         "Subject: Yo",
       );

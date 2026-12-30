@@ -154,6 +154,7 @@ main {
 .chat,
 .changes,
 .desktop,
+.started-page,
 .portal {
   display: flex;
   flex-direction: column;
@@ -208,7 +209,7 @@ main[data-inside] > .agent {
   min-inline-size: 0;
 }
 
-.beside-slot > :is(.changes, .desktop, .portal) {
+.beside-slot > :is(.changes, .desktop, .started-page, .portal) {
   flex: 1;
   min-inline-size: 0;
 }
@@ -2117,6 +2118,84 @@ a.sub:active {
   font-variant-numeric: tabular-nums;
 }
 
+.more-subs {
+  padding-inline-start: 26px;
+  color: var(--quiet);
+}
+
+/* A line that leads to a page, in the look of one that opens. */
+.aside.opens {
+  inline-size: 100%;
+  padding-inline: 0;
+  text-align: start;
+}
+
+.aside.opens > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 20px;
+}
+
+.started-find {
+  flex: none;
+  padding: 8px 16px 0;
+}
+
+.started-find .filters {
+  margin-inline: -16px;
+  padding-inline: 16px;
+  touch-action: pan-x;
+}
+
+.started-find .count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.started-page > .scroll {
+  padding: 4px 16px calc(24px + env(safe-area-inset-bottom));
+}
+
+.started-page h2 {
+  padding-block: 16px 4px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.started-page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.started-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  column-gap: 10px;
+  min-block-size: 56px;
+  padding-block: 8px;
+  border-radius: var(--round-small);
+  color: inherit;
+  text-decoration: none;
+}
+
+.started-row:active {
+  background: var(--pressed);
+}
+
+.started-row time {
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.started-row > .line {
+  grid-column: 2 / -1;
+}
+
 .recording {
   display: block;
   max-inline-size: min(100%, 640px);
@@ -3776,6 +3855,7 @@ button.view-head:active,
 /* The browser's own look of a popover gives way: it is the card, as large as the screen above the keyboard. */
 .approval[data-full] {
   --under-card: var(--semantic-color-background-canvas);
+  --small-card: color-mix(in srgb, var(--fill) 60%, var(--semantic-color-background-canvas));
 
   position: fixed;
   inset: 0 0 auto;
@@ -3827,7 +3907,7 @@ button.view-head:active,
     flex-direction: column;
   }
 
-  .letter-editor:has(.letter-tools) {
+  .letter-editor {
     min-block-size: calc(100% - 4px);
   }
 
@@ -3835,8 +3915,16 @@ button.view-head:active,
     flex: 1 0 auto;
   }
 
-  .letter-tools {
-    border-block: var(--line);
+  /* An iPhone draws the text that is written in over what sticks to its end, so that this has a row of its own. */
+  > .letter-bar {
+    flex: none;
+  }
+
+  .letter-bar > .letter-tools {
+    position: static;
+    padding: 2px 8px;
+    border-block-start: var(--line);
+    border-block-end: 0;
   }
 
   .letter[contenteditable] {
@@ -3844,11 +3932,20 @@ button.view-head:active,
   }
 }
 
+.approval[data-full]:focus {
+  outline: none;
+}
+
+/* An iPhone shows it behind its status bar, its keyboard and Safari's own bar, and keeps a darker one there for a while. */
 .approval::backdrop {
-  background: rgb(0 0 0 / 40%);
+  background: var(--semantic-color-background-canvas);
 }
 
 @media (width >= 860px) {
+  .approval::backdrop {
+    background: rgb(0 0 0 / 40%);
+  }
+
   .approval[data-full] {
     inset: 24px;
     max-inline-size: 760px;
@@ -4084,6 +4181,77 @@ button.view-head:active,
   color: var(--accent-text);
 }
 
+.letter-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+
+  > span:not(.sr-only) {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    min-inline-size: 0;
+    padding: 4px 10px 4px 6px;
+    border-radius: var(--round-full);
+    background: var(--fill);
+    font-size: var(--text-dense);
+  }
+
+  svg {
+    flex: none;
+    inline-size: 16px;
+    block-size: 16px;
+    color: var(--quiet);
+  }
+}
+
+.letter-editor > .letter-files {
+  padding-block: 10px;
+  border-block-start: var(--line);
+}
+
+.letter-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+
+  > strong {
+    font-weight: 600;
+  }
+
+  .letter {
+    max-block-size: 9lh;
+    padding-block: 12px 0;
+    border-block-end: 0;
+    mask-image: none;
+  }
+
+  &:has(.letter[data-long]) .letter {
+    mask-image: linear-gradient(#000 60%, transparent);
+  }
+}
+
+.letter-people {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-block-start: -6px;
+  font-size: var(--text-dense);
+}
+
+.letter-more {
+  color: var(--accent-text);
+  font-size: var(--text-dense);
+  font-weight: 600;
+}
+
 .letter-opener {
   display: block;
   inline-size: 100%;
@@ -4138,6 +4306,7 @@ button.view-head:active,
 
 .letter-address > span {
   flex: 1;
+  padding-inline-start: 12px;
   max-block-size: 3lh;
   min-inline-size: 0;
   overflow: auto;
@@ -7029,6 +7198,17 @@ button.setup-line:is(:active, [data-popup-open]) {
   transition: var(--press);
 }
 
+.picked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-inline-size: 0;
+}
+
+.picked:has(> :nth-child(2)) {
+  padding-block: 10px;
+}
+
 .opener:is(:active, [data-popup-open]) {
   background: var(--pressed);
 }
@@ -7093,6 +7273,10 @@ button.setup-line:is(:active, [data-popup-open]) {
   background: var(--fill);
   font-size: var(--text-dense);
   transition: var(--press);
+}
+
+.picker-new:not(:has(svg)) {
+  padding-inline: 14px;
 }
 
 .picker-new:active {
@@ -7710,6 +7894,7 @@ button.number {
   }
 
   .chat .scroll,
+  .started-page .scroll,
   .changes .scroll {
     touch-action: pan-y;
   }
@@ -8323,6 +8508,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
   .changes,
   .desktop,
+  .started-page,
   .portal {
     border-inline-start: var(--line);
   }
@@ -9447,6 +9633,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   }
 
   .fold > summary,
+  .aside.opens,
   .filters button,
   .group .sweep,
   .approval-rest > a,
@@ -9457,6 +9644,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   }
 
   .fold > summary::after,
+  .aside.opens::after,
   .filters button::after,
   .group h2 button::after,
   .group .sweep::after {

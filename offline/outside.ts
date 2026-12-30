@@ -1,4 +1,5 @@
 import { answerGmail, answerGmailApi, answerSender, isSender } from "./gmail.ts";
+import { answerGitHub } from "./github.ts";
 import { answerSlack } from "./slack.ts";
 import { uncompressed } from "../src/images.ts";
 import { answerCodex, answerModel } from "./model.ts";
@@ -20,6 +21,8 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
   switch (host) {
     case "slack.com":
       return answerSlack(request);
+    case "api.github.com":
+      return answerGitHub(request);
     case "chatgpt.com":
       if (pathname === "/backend-api/codex/realtime/calls") {
         return new Response("v=0\r\nanswer", { headers: { "content-type": "application/sdp" } });
