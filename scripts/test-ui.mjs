@@ -1,7 +1,7 @@
 // npm run test:ui -- [seconds] [width] [height] [--at /a/patches --press More --press 'Rename Security patches']
 // npm run test:ui -- --reproduce trace.bin [width] [height]
 // npm run test:ui -- --walk 20261230
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -78,6 +78,10 @@ if (seed !== undefined) {
   process.exit(process.exitCode);
 }
 
+// Bombadil starts its DevTools deadline at spawn, before a first-use Chrome download can finish.
+if (process.env.CHROME_PATH) {
+  execFileSync(process.env.CHROME_PATH, ["--version"], { stdio: "inherit" });
+}
 const run = mkdtempSync(join(tmpdir(), "test-ui-"));
 const trace = join(run, "trace.bin");
 const started = performance.now();
