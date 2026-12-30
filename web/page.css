@@ -6889,7 +6889,7 @@ dialog.later {
   }
 
   .said:not([data-acts]):not([data-leaving]) > .acts,
-  .spoken:not([data-acts]):has(~ .spoken) > .acts {
+  .spoken:not([data-acts]):nth-last-child(n + 2 of .spoken) > .acts {
     display: none;
   }
 }
@@ -8252,8 +8252,8 @@ button.number {
   }
 
   :where(
-    .scroll:has(> .drag-strip)
-      > .rows
+    .drag-strip
+      + .rows
       :is(
         a,
         button,
