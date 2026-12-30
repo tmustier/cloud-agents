@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { fileAnswer } from "../src/downloads.ts";
@@ -270,9 +271,7 @@ it("keeps exactly the sent chips in order through retry, undo, late answers and 
             expect(original.signal.aborted).toBe(true);
             tab.restoreUploads([chip]);
           }
-          await expect(tab.arrivedIds([chip])).rejects.toThrow(
-            first === "fail" ? "offline" : "stopped",
-          );
+          await rejects(tab.arrivedIds([chip]), first === "fail" ? /offline/ : /stopped/);
           tab.retryUpload(chip);
           tab.retryUpload(chip);
         }
