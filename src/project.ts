@@ -293,7 +293,9 @@ export function projectEnv({ repo, branch, author }: Project) {
   };
 }
 
-const quoted = (text: string) => text.replaceAll("<", "&lt;");
+const PLATFORM_TAG =
+  /<(?=\/?(?:agents_md|project|persistent_mode|added-connectors|skills|secrets|owner-instructions|shared|personal|senders?|mention|voice)[\s/>])/gi;
+const quoted = (text: string) => text.replaceAll(PLATFORM_TAG, "&lt;");
 
 export function projectText(
   { repo, branch, agentsMd, skills }: Project,
