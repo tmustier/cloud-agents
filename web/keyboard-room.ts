@@ -17,19 +17,22 @@ export type Told = {
   wasTurned: boolean;
 };
 
+export type Room = {
+  /** The height a page takes above the keyboard, or undefined for all of it. */
+  height: number | undefined;
+  /** iOS tells of a keyboard that can be on the glass. */
+  isOnGlass: boolean;
+};
+
 /**
- * The height a page takes above the keyboard, or undefined for all of it, and whether iOS tells of a keyboard on the
- * glass. iOS lays a page out underneath its keyboard, and only its visual viewport says what is left, at times what
+ * iOS lays a page out underneath its keyboard, and only its visual viewport says what is left, at times what
  * isn't so. Once the device was turned, iOS can go on counting with where the keyboard was on its other side, until
  * the app ends: an iPhone then took its keyboard for one as high as the screen, which leaves less than nothing, and
  * another time for the bar above the keys alone, which leaves nearly all. Nothing else tells a page where the keyboard
  * is, so iOS is believed only as far as it agrees with the height kept from before.
  * https://bugs.webkit.org/show_bug.cgi?id=323322
  */
-export function roomAbove({ whole, left, kept, hasRealKeys, wasTurned }: Told): {
-  height: number | undefined;
-  isOnGlass: boolean;
-} {
+export function roomAbove({ whole, left, kept, hasRealKeys, wasTurned }: Told): Room {
   const taken = whole - left;
   if (taken <= 0) {
     return { height: undefined, isOnGlass: false };
