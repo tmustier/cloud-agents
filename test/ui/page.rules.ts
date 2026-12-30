@@ -3,6 +3,7 @@ import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { back, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+import { followFrames } from "./frames.ts";
 import { resultOf } from "./press.ts";
 import type { Press } from "./press.ts";
 
@@ -753,20 +754,7 @@ function watchForShaking(window: Window): Set<string> {
       }
     }
   };
-  // It says where things are once a frame is complete. Any earlier they can stand where nobody sees them, until what
-  // follows their size has put them right.
-  const step = (now: number) => {
-    const { offsetLeft = 0, offsetTop = 0 } = window.visualViewport ?? {};
-    const drawn = new IntersectionObserver((entries) => {
-      drawn.disconnect();
-      look(entries, now, offsetLeft, offsetTop);
-    });
-    for (const one of document.querySelectorAll(THINGS)) {
-      drawn.observe(one);
-    }
-    window.requestAnimationFrame(step);
-  };
-  window.requestAnimationFrame(step);
+  followFrames(window, THINGS, look);
   return found;
 }
 
