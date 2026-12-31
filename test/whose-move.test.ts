@@ -41,6 +41,9 @@ describe("whose move it is", () => {
     expect(line({ watches: [PULL] })).toBe("Waiting for news of app#41");
     expect(line({ watches: ["runner:mac"] })).toBe("Waiting for the Mac");
     expect(line({ schedules: schedule({ once: 1 }) })).toBe("Waiting until Mon 28 Dec, 09:00");
+    expect(
+      moveLine(moveOf(row({ schedules: schedule({ once: 1 }) }), "UTC", Date.UTC(2026, 11, 28, 7))),
+    ).toBe("Waiting until 09:00");
     const [command] = schedule({ once: 1 });
     expect(command).toBeDefined();
     if (command !== undefined) {

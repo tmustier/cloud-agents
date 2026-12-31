@@ -119,6 +119,21 @@ export function moment(at: number, language: string, timeZone?: string): string 
 	return clock.format.format(at).replace(/ (?:at|um) /, ", ");
 }
 
+let day: { language: string; timeZone: string | undefined; format: Intl.DateTimeFormat } | undefined;
+
+/** `moment`, but only the time when it is on the same day as `now` on the reader's clock, as in "19:41". */
+export function momentFrom(at: number, now: number, language: string, timeZone?: string): string {
+	if (day?.language !== language || day.timeZone !== timeZone) {
+		day = { language, timeZone, format: new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeZone }) };
+	}
+	if (day.format.format(at) !== day.format.format(now)) return moment(at, language, timeZone);
+	return new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
+		hour: "2-digit",
+		minute: "2-digit",
+		timeZone,
+	}).format(at);
+}
+
 // agent-default (not a user rule): 2026-12-27 — a run this long overdue did not happen. A script has its own time on top.
 const LATE_MS = 30 * 60_000;
 const DAY_MINUTES = 24 * 60;

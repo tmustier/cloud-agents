@@ -1,6 +1,6 @@
 import type { AgentAsk, AgentRow } from "./agent-row.ts";
 import { awaitedBy } from "./awaited.ts";
-import { moment, scheduleLabel } from "./schedule-label.ts";
+import { momentFrom, scheduleLabel } from "./schedule-label.ts";
 import { isRunnerWatch, watchLabel } from "./watch-label.ts";
 
 /**
@@ -33,7 +33,7 @@ export function asksLine(asks: readonly Pick<AgentAsk, "question">[]): string {
 	return asks.length > 1 ? `${asks.length} questions: ${first}` : first;
 }
 
-export function moveOf(agent: Moving, timeZone?: string): Move {
+export function moveOf(agent: Moving, timeZone?: string, now: number = Date.now()): Move {
 	const { status, activity, needsYou, asks = [], retry, watches = [], schedules = [] } = agent;
 	if (needsYou === "approval" || agent.pendingApprovals > 0) {
 		return { state: "needsYou", words: "Needs you", about: "waits for your approval" };
@@ -57,7 +57,7 @@ export function moveOf(agent: Moving, timeZone?: string): Move {
 		const command = awaited.schedules.find(({ isCommand }) => isCommand);
 		if (command !== undefined) return { state: "waiting", words: "Waiting", about: command.doing ?? "for a command" };
 		if (next !== undefined) {
-			return { state: "waiting", words: "Waiting", about: `until ${moment(next.nextAt, "en", timeZone)}` };
+			return { state: "waiting", words: "Waiting", about: `until ${momentFrom(next.nextAt, now, "en", timeZone)}` };
 		}
 		const [watch] = watches;
 		const schedule = schedules.find(({ isPaused }) => isPaused !== true) ?? schedules[0];

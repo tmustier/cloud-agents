@@ -3,11 +3,17 @@ import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { WebAssetIcon } from "@earendil-works/elanor-icons-react/web-asset";
 import { Popover } from "@earendil-works/elanor-react";
 import type { ReactNode } from "react";
-import { moment, RESULTS, scheduleLabel } from "../clients/pi-roam/shared/schedule-label.ts";
+import {
+  moment,
+  momentFrom,
+  RESULTS,
+  scheduleLabel,
+} from "../clients/pi-roam/shared/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { isRunnerWatch, watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { useCoarsePointer } from "./hooks.ts";
+import { useMinute } from "./minute.ts";
 import { CloseIcon, TerminalIcon } from "./icons.tsx";
 
 function WatchAddress({ url, label }: { url: string; label: string }) {
@@ -86,6 +92,7 @@ export function Waits({
   onOpen: (port: number) => void;
   onClose: (port: number) => void;
 }) {
+  const now = useMinute();
   return (
     <>
       {watches.map((url) => {
@@ -124,7 +131,8 @@ export function Waits({
             </Line>
           );
         }
-        const when = scheduleLabel(row, "en");
+        const when =
+          "once" in row.time ? momentFrom(row.time.once, now, "en") : scheduleLabel(row, "en");
         return (
           <Line
             key={row.id}
