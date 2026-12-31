@@ -118,7 +118,11 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (!agentId || this.ctx.props.target !== "sandbox" || !this.ctx.props.routingOff) {
       throw new Error("Invalid guest network context");
     }
-    return exports.GuestRelay.getByName(agentId).open({ owner, agentId, allowedDomains }, address);
+    const relay = await exports.GuestRelay.getByName(agentId).open(
+      { owner, agentId, allowedDomains },
+      address,
+    );
+    return new Response(relayedHere(relay.body), { status: relay.status });
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -1004,6 +1008,26 @@ async function mergedCommit(
 }
 
 /** Cloudflare adds these headers on the way into a container; with both twice, Node refuses the WebSocket. */
+// Cloudflare reports this request as hung when its caller cancels a body it only passed through from another
+// object, as the Agent does each time its machine pauses. Reading the body here lets the cancel finish in our code.
+function relayedHere(body: ReadableStream<Uint8Array> | null): ReadableStream<Uint8Array> | null {
+  if (!body) {
+    return null;
+  }
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+      } else {
+        controller.enqueue(value);
+      }
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+}
+
 function upgraded(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.delete("connection");
