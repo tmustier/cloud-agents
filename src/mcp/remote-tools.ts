@@ -10,7 +10,7 @@ import { parseQueryResult, SESSIONS_SCHEMA } from "../session-query.ts";
 import { parseSharing } from "../sharing.ts";
 import { PART_SIZE } from "../upload-parts.ts";
 import { createPrompts, SECURITY_DOC_SUMMARY } from "./prompts.ts";
-import { imageResult, jsonResult, textResult } from "./protocol.ts";
+import { imageResult, isValidRasterImage, jsonResult, textResult } from "./protocol.ts";
 import type {
   McpCallContext,
   McpPromptDefinition,
@@ -1423,14 +1423,15 @@ export function createRemoteSurface(
           );
         }
         const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+        const baseMime = (contentType.split(";")[0] ?? "").trim().toLowerCase();
         if (
-          contentType.startsWith("image/") &&
-          response.body.byteLength <= MAX_INLINE_IMAGE_BYTES
+          response.body.byteLength <= MAX_INLINE_IMAGE_BYTES &&
+          isValidRasterImage(response.body, baseMime)
         ) {
           return imageResult(
             bytesToBase64(response.body),
-            contentType.split(";")[0] ?? "image/png",
-            `Image (${response.body.byteLength} bytes, ${contentType})`,
+            baseMime,
+            `Image (${response.body.byteLength} bytes, ${baseMime})`,
           );
         }
         const truncated = response.body.byteLength > maxBytes;

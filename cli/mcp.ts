@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -119,30 +120,9 @@ function isInsideDir(targetPath: string, dirPath: string): boolean {
   return targetPath === realDir || targetPath.startsWith(`${realDir}${sep}`);
 }
 
-function isSensitiveLocalPath(realPath: string, configDir: string): boolean {
-  const home = homedir();
-  for (const blockedDir of [
-    configDir,
-    DEFAULT_CONFIG_DIR,
-    join(home, ".ssh"),
-    join(home, ".aws"),
-    join(home, ".gnupg"),
-    join(home, ".kube"),
-    join(home, ".config", "gh"),
-    join(home, ".config", ".wrangler"),
-    join(home, ".wrangler"),
-    join(home, "Library", "Preferences", ".wrangler"),
-    join(home, ".pi"),
-    join(home, ".claude"),
-    join(home, ".codex"),
-    join(home, ".docker"),
-  ]) {
-    if (isInsideDir(realPath, blockedDir)) {
-      return true;
-    }
-  }
-  const name = basename(realPath).toLowerCase();
-  if (
+function isSensitiveFileName(rawName: string): boolean {
+  const name = rawName.toLowerCase();
+  return (
     name === ".env" ||
     (name.startsWith(".env.") && name !== ".env.example") ||
     name === ".dev.vars" ||
@@ -160,11 +140,40 @@ function isSensitiveLocalPath(realPath: string, configDir: string): boolean {
     name === "id_ed25519" ||
     name === "id_ecdsa" ||
     name === "id_dsa" ||
+    name.endsWith(".pem") ||
+    name.endsWith(".key") ||
+    name.endsWith(".p12") ||
+    name.endsWith(".pfx") ||
     (name.startsWith(".test-copy-") && name.endsWith(".env"))
-  ) {
-    return true;
+  );
+}
+
+function resolveAllowedLocalUploadPath(
+  localPath: string,
+  repoDir: string,
+  configDir: string,
+): string {
+  const realRepo = realpathSync(resolve(repoDir));
+  const abs = realpathSync(resolve(repoDir, localPath));
+  if (!isInsideDir(abs, realRepo)) {
+    throw new Error(
+      `Refusing to read local file outside the workspace repository (${repoDir}) via MCP: ${localPath}`,
+    );
   }
-  return false;
+  if (!statSync(abs).isFile()) {
+    throw new Error(`Refusing to read non-regular file via MCP: ${localPath}`);
+  }
+  if (
+    isInsideDir(abs, configDir) ||
+    isInsideDir(abs, DEFAULT_CONFIG_DIR) ||
+    isInsideDir(abs, join(realRepo, ".git")) ||
+    isSensitiveFileName(basename(abs))
+  ) {
+    throw new Error(
+      `Refusing to read sensitive local credential/config file via MCP: ${localPath}`,
+    );
+  }
+  return abs;
 }
 
 export function createStdioServer(options: StdioMcpOptions): McpServer {
@@ -210,12 +219,7 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
   const localHooks: LocalApiHooks = {
     repoDir: options.repoDir,
     readLocalFile: async (localPath) => {
-      const abs = realpathSync(resolve(localPath));
-      if (isSensitiveLocalPath(abs, options.configDir)) {
-        throw new Error(
-          `Refusing to read sensitive local credential/config file via MCP: ${localPath}`,
-        );
-      }
+      const abs = resolveAllowedLocalUploadPath(localPath, options.repoDir, options.configDir);
       const bytes = new Uint8Array(readFileSync(abs));
       return { bytes, name: basename(abs) };
     },

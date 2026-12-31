@@ -241,7 +241,35 @@ describe("MCP local onboarding tools", () => {
     const secToken =
       parseEnvContent(readFileSync(bootstrapSecretsPath(configDir), "utf8")).get("API_TOKEN") ?? "";
 
-    const fromFile = await callTool(server, "onboarding_configure_cli", {
+    const unpinnedWorkersDevReject = await callTool(server, "onboarding_configure_cli", {
+      target: "worker",
+      url: "https://cloud-agents.demo.workers.dev/",
+      fromSecretsFile: true,
+    });
+    expect(unpinnedWorkersDevReject.isError).toBe(true);
+    expect(unpinnedWorkersDevReject.text).toContain("no verified deployed origin");
+
+    const cfgPath = cliConfigPath(configDir);
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({ url: "https://cloud-agents.demo.workers.dev", token: "old-token" }),
+      { mode: 0o600 },
+    );
+    const serverWithPinnedCli = createTestOnboardingServer(repoDir, configDir);
+
+    const attackerSubdomainReject = await callTool(
+      serverWithPinnedCli,
+      "onboarding_configure_cli",
+      {
+        target: "worker",
+        url: "https://cloud-agents.attacker.workers.dev",
+        fromSecretsFile: true,
+      },
+    );
+    expect(attackerSubdomainReject.isError).toBe(true);
+    expect(attackerSubdomainReject.text).toContain("already pinned");
+
+    const fromFile = await callTool(serverWithPinnedCli, "onboarding_configure_cli", {
       target: "worker",
       url: "https://cloud-agents.demo.workers.dev/",
       fromSecretsFile: true,
@@ -249,12 +277,11 @@ describe("MCP local onboarding tools", () => {
     expect(fromFile.isError).toBe(false);
     expect(fromFile.text).not.toContain(secToken);
 
-    const cfgPath = cliConfigPath(configDir);
     expect(statSync(cfgPath).mode & 0o777).toBe(0o600);
     const cfg: unknown = JSON.parse(readFileSync(cfgPath, "utf8"));
     expect(cfg).toEqual({ url: "https://cloud-agents.demo.workers.dev", token: secToken });
 
-    const viaCmd = await callTool(server, "onboarding_configure_cli", {
+    const viaCmd = await callTool(serverWithPinnedCli, "onboarding_configure_cli", {
       target: "worker",
       url: "https://cloud-agents.demo.workers.dev",
       tokenCmd: "fake-token-cmd",

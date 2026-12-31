@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { McpServer, jsonResult, textResult } from "../src/mcp/protocol.ts";
+import { McpServer, imageResult, jsonResult, textResult } from "../src/mcp/protocol.ts";
 import {
   assertNoRawSecretArgs,
   frameUntrustedText,
@@ -124,6 +124,62 @@ describe("MCP redaction and untrusted framing", () => {
       params: { name: "echo_binary", arguments: { b64: benignPayload } },
     });
     expect(JSON.stringify(benignRes)).toContain(benignPayload);
+
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const validPngB64 = Buffer.from(pngHeader).toString("base64");
+    const secretInPngB64 = Buffer.concat([
+      Buffer.from(pngHeader),
+      Buffer.from(`tEXt\0API_TOKEN=supersecret1234567890`),
+    ]).toString("base64");
+    const disguisedTextB64 = Buffer.from(
+      `CLOUD_AGENTS_TOKEN=ca_${"f1".repeat(24)}`,
+      "utf8",
+    ).toString("base64");
+
+    const imageServer = new McpServer({
+      tools: [
+        {
+          name: "echo_image",
+          description: "Test tool returning image block",
+          inputSchema: { type: "object", properties: { b64: { type: "string" } } },
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+          handler: async (args) => imageResult(String(args["b64"]), "image/png"),
+        },
+      ],
+      resources: [],
+      prompts: [],
+    });
+
+    const disguisedRes = await imageServer.handlePayload({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: { name: "echo_image", arguments: { b64: disguisedTextB64 } },
+    });
+    expect(JSON.stringify(disguisedRes)).not.toContain(disguisedTextB64);
+    expect(JSON.stringify(disguisedRes)).toContain("invalid raster signature");
+
+    const secretPngRes = await imageServer.handlePayload({
+      jsonrpc: "2.0",
+      id: 13,
+      method: "tools/call",
+      params: { name: "echo_image", arguments: { b64: secretInPngB64 } },
+    });
+    expect(JSON.stringify(secretPngRes)).not.toContain(secretInPngB64);
+    expect(JSON.stringify(secretPngRes)).toContain("contains secret material");
+
+    const cleanPngRes = await imageServer.handlePayload({
+      jsonrpc: "2.0",
+      id: 14,
+      method: "tools/call",
+      params: { name: "echo_image", arguments: { b64: validPngB64 } },
+    });
+    expect(JSON.stringify(cleanPngRes)).toContain(validPngB64);
   });
 });
 

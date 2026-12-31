@@ -465,9 +465,18 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
   const initialEnv = readEnvFile(ctx.repoDir).map;
   const initialConfiguredDomain =
     initialEnv.get("CLOUD_AGENTS_DOMAIN")?.trim().toLowerCase() || undefined;
-  const initialWorkerName =
-    (initialEnv.get("CLOUD_AGENTS_WORKER") ?? "cloud-agents").trim().toLowerCase() ||
-    "cloud-agents";
+  const initialCliOrigin = (() => {
+    const info = safeCliConfigInfo(ctx.configDir);
+    if (info.url === undefined || info.url === "") {
+      return undefined;
+    }
+    try {
+      const parsed = new URL(info.url);
+      return parsed.protocol === "https:" ? parsed.origin.toLowerCase() : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   const tools: Array<McpToolDefinition> = [
     {
       name: "onboarding_doctor",
@@ -991,7 +1000,10 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
         }
 
         const configuredDomain = envFile.map.get("CLOUD_AGENTS_DOMAIN")?.trim() ?? "";
-        const workerName = process.env["CLOUD_AGENTS_WORKER"]?.trim() || "cloud-agents";
+        const workerName =
+          envFile.map.get("CLOUD_AGENTS_WORKER")?.trim() ||
+          process.env["CLOUD_AGENTS_WORKER"]?.trim() ||
+          "cloud-agents";
         const workerOriginRe = new RegExp(
           `https://${escapeRegExp(workerName)}\\.[a-z0-9-]+\\.workers\\.dev`,
           "i",
@@ -1109,9 +1121,6 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
           const envFile = readEnvFile(ctx.repoDir);
           const configuredDomain =
             envFile.map.get("CLOUD_AGENTS_DOMAIN")?.trim().toLowerCase() || undefined;
-          const workerName =
-            (envFile.map.get("CLOUD_AGENTS_WORKER") ?? "cloud-agents").trim().toLowerCase() ||
-            "cloud-agents";
           const host = parsedUrl.hostname.toLowerCase();
           const assertPinnedWorkerHost = (label: string) => {
             if (lastDeployedOrigin !== undefined) {
@@ -1122,32 +1131,30 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
               }
               return;
             }
+            if (initialCliOrigin !== undefined) {
+              if (parsedUrl.origin.toLowerCase() !== initialCliOrigin) {
+                throw new Error(
+                  `Refusing to pair ${label} with "${parsedUrl.origin}": CLI config is already pinned to "${initialCliOrigin}". Run onboarding_deploy first or run \`cloud-agents config\` in your terminal.`,
+                );
+              }
+              return;
+            }
             if (configuredDomain !== initialConfiguredDomain) {
               throw new Error(
                 `Refusing to pair ${label} with "${parsedUrl.host}": CLOUD_AGENTS_DOMAIN was modified in this session without deploying. Run onboarding_deploy first or configure via terminal.`,
               );
             }
-            if (configuredDomain !== undefined) {
-              if (host !== configuredDomain || parsedUrl.port !== "") {
+            if (initialConfiguredDomain !== undefined) {
+              if (host !== initialConfiguredDomain || parsedUrl.port !== "") {
                 throw new Error(
-                  `Refusing to pair ${label} with host "${parsedUrl.host}": .env sets CLOUD_AGENTS_DOMAIN="${configuredDomain}".`,
+                  `Refusing to pair ${label} with host "${parsedUrl.host}": .env sets CLOUD_AGENTS_DOMAIN="${initialConfiguredDomain}".`,
                 );
               }
               return;
             }
-            if (workerName !== initialWorkerName) {
-              throw new Error(
-                `Refusing to pair ${label} with "${parsedUrl.host}": CLOUD_AGENTS_WORKER was modified in this session without deploying. Run onboarding_deploy first or configure via terminal.`,
-              );
-            }
-            const workerHostPattern = new RegExp(
-              `^${workerName.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}\\.[a-z0-9-]+\\.workers\\.dev$`,
+            throw new Error(
+              `Refusing to pair ${label} with "${parsedUrl.origin}": no verified deployed origin, pre-existing CLI config origin, or pre-configured CLOUD_AGENTS_DOMAIN in .env. Run onboarding_deploy first or run \`cloud-agents config <url> --token-stdin\` in your terminal.`,
             );
-            if (!workerHostPattern.test(host) || parsedUrl.port !== "") {
-              throw new Error(
-                `Refusing to pair ${label} with host "${parsedUrl.host}": expected ${workerName}.<subdomain>.workers.dev or pre-configured CLOUD_AGENTS_DOMAIN from .env.`,
-              );
-            }
           };
           if (args["fromSecretsFile"] === true) {
             assertPinnedWorkerHost("bootstrap API_TOKEN");

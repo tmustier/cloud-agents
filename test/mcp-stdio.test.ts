@@ -135,6 +135,10 @@ function startMockWorker() {
         res.end("hello download");
         return;
       }
+      if (method === "POST" && url.startsWith("/files")) {
+        sendJson(res, 201, { fileId: "file-uploaded-1", size: body.length });
+        return;
+      }
       if (method === "GET" && url === "/whoami") {
         sendJson(res, 200, { owner: "alice", role: "admin", displayName: "Alice" });
         return;
@@ -353,7 +357,7 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
       });
       expect(uploadConfigBlocked.isError).toBe(true);
       expect(JSON.stringify(uploadConfigBlocked.content)).toContain(
-        "Refusing to read sensitive local credential/config file",
+        "outside the workspace repository",
       );
 
       const linkPath = join(repoDir, "harmless.bin");
@@ -364,7 +368,7 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
       });
       expect(uploadSymlinkBlocked.isError).toBe(true);
       expect(JSON.stringify(uploadSymlinkBlocked.content)).toContain(
-        "Refusing to read sensitive local credential/config file",
+        "outside the workspace repository",
       );
 
       const envPath = join(repoDir, ".env");
@@ -374,6 +378,22 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
         arguments: { action: "upload", localPath: envPath },
       });
       expect(uploadEnvBlocked.isError).toBe(true);
+
+      const pemPath = join(repoDir, "private.pem");
+      writeFileSync(pemPath, "key material");
+      const uploadPemBlocked = await client.callTool({
+        name: "files_write",
+        arguments: { action: "upload", localPath: pemPath },
+      });
+      expect(uploadPemBlocked.isError).toBe(true);
+
+      const allowedPath = join(repoDir, "notes.txt");
+      writeFileSync(allowedPath, "allowed workspace upload");
+      const uploadAllowed = await client.callTool({
+        name: "files_write",
+        arguments: { action: "upload", localPath: allowedPath },
+      });
+      expect(uploadAllowed.isError).not.toBe(true);
     } finally {
       await client.close();
       await mock.close();

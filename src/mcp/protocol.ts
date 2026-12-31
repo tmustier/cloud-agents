@@ -157,6 +157,60 @@ function errorResponse(
   };
 }
 
+export function isValidRasterImage(bytes: Uint8Array, mimeType: string): boolean {
+  const mime = (mimeType.split(";")[0] ?? "").trim().toLowerCase();
+  if (mime === "image/png") {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (mime === "image/jpeg" || mime === "image/jpg") {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === "image/gif") {
+    return (
+      bytes.length >= 6 &&
+      bytes[0] === 0x47 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x38 &&
+      (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+      bytes[5] === 0x61
+    );
+  }
+  if (mime === "image/webp") {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    );
+  }
+  return false;
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 function scrubBase64Payloads(text: string, extraSecrets?: ReadonlyArray<string>): string {
   if (!text.includes('"base64"')) {
     return text;
@@ -164,12 +218,7 @@ function scrubBase64Payloads(text: string, extraSecrets?: ReadonlyArray<string>)
   const decoder = new TextDecoder();
   return text.replaceAll(/"base64"\s*:\s*"([A-Za-z0-9+/=]{16,})"/g, (match, b64: string) => {
     try {
-      const binary = atob(b64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i);
-      }
-      const decoded = decoder.decode(bytes);
+      const decoded = decoder.decode(decodeBase64Bytes(b64));
       if (redactText(decoded, extraSecrets) !== decoded) {
         return '"base64": "[REDACTED: binary payload contains secret material]"';
       }
@@ -178,6 +227,28 @@ function scrubBase64Payloads(text: string, extraSecrets?: ReadonlyArray<string>)
     }
     return match;
   });
+}
+
+function scrubImageBlock(
+  block: { type: "image"; data: string; mimeType: string },
+  extraSecrets?: ReadonlyArray<string>,
+): McpContentBlock {
+  try {
+    const bytes = decodeBase64Bytes(block.data);
+    if (!isValidRasterImage(bytes, block.mimeType)) {
+      return {
+        type: "text",
+        text: "[REDACTED: image payload rejected (invalid raster signature)]",
+      };
+    }
+    const decoded = new TextDecoder().decode(bytes);
+    if (redactText(decoded, extraSecrets) !== decoded) {
+      return { type: "text", text: "[REDACTED: image payload contains secret material]" };
+    }
+    return block;
+  } catch {
+    return { type: "text", text: "[REDACTED: image payload rejected (invalid base64)]" };
+  }
 }
 
 function scrubToolResult(
@@ -192,7 +263,7 @@ function scrubToolResult(
             type: "text",
             text: redactText(scrubBase64Payloads(block.text, extraSecrets), extraSecrets),
           }
-        : block,
+        : scrubImageBlock(block, extraSecrets),
     ),
   };
 }
