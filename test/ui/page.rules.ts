@@ -540,8 +540,9 @@ const covered = extract(({ document, window }) => {
       y < window.innerHeight &&
       one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
       one.closest("[inert]") === null;
-    const row = one.closest(".filters, .tabs")?.getBoundingClientRect();
-    const isPushedOut = row !== undefined && (x < row.left || x > row.right);
+    const row = one.closest(".filters, .tabs, .steps")?.getBoundingClientRect();
+    const isPushedOut =
+      row !== undefined && (x < row.left || x > row.right || y < row.top || y > row.bottom);
     const isBehind = hasChatOver && one.closest(".list") !== null;
     let isMoving = false;
     for (let up: Element | null = one; up !== null; up = up.parentElement) {

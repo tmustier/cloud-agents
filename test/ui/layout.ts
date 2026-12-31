@@ -60,11 +60,12 @@ const has = (selector: string) =>
   );
 async function ready(expected?: string) {
   const since = performance.now();
+  let calmSince: number | undefined;
   while (performance.now() - since < TIMEOUT) {
     const mounted = document.querySelector("#root main, #root .sign-in .notice") !== null;
     const waiting = [
       ...document.querySelectorAll(
-        "#opening:not([data-off]), .rows[data-sizing], .chat > .bar[data-pending], .part-cover, .report-cover, .list-cover, .what-cover",
+        "#opening:not([data-off]), .rows[data-sizing], .chat > .bar[data-pending], .part-cover, .report-cover, .list-cover, .what-cover, .loading",
       ),
     ].some((node) => node.checkVisibility({ visibilityProperty: true }));
     const entering = document
@@ -81,15 +82,15 @@ async function ready(expected?: string) {
     if (expected?.includes(".live-page") && !has(expected)) {
       document.querySelector(".made > .live-page")?.scrollIntoView({ block: "center" });
     }
-    if (
+    const calm =
       mounted &&
       !waiting &&
       (one.screen.path !== "/focus" || has(".focus-card, .all-clear")) &&
       (expected === undefined || has(expected)) &&
       !entering &&
-      pending === 0 &&
-      performance.now() - Math.max(answered, since) > QUIET
-    ) {
+      pending === 0;
+    calmSince = calm ? (calmSince ?? performance.now()) : undefined;
+    if (calmSince !== undefined && performance.now() - Math.max(answered, calmSince) > QUIET) {
       await document.fonts.ready;
       return;
     }
