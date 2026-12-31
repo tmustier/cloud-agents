@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Waits on the log of a live run (`npm run test:e2e > .wrangler/e2e.log 2>&1 &`) until it needs something or ends:
-// it prints the sign-in the run asks for, or its result. Usage: node scripts/e2e-wait.mjs [log] [--after-login]
+// Waits on the log of a live run (`npm run test:e2e > .wrangler/e2e.log 2>&1 &`) or of a release
+// (`npm run release > .wrangler/release.log 2>&1 &`) until it needs something or ends: it prints the sign-in the run
+// asks for, or its result. Usage: node scripts/e2e-wait.mjs [log] [--after-login]
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
@@ -26,6 +27,11 @@ if (!existsSync(log)) {
 for (;;) {
   const read = () => stripVTControlCharacters(readFileSync(log, "utf8"));
   const text = read();
+  const released = /^release: (released|not released)\b.*$/m.exec(text);
+  if (released) {
+    console.log(text.trimEnd().split("\n").slice(-40).join("\n"));
+    process.exit(released[1] === "released" ? 0 : 1);
+  }
   const asked = text.lastIndexOf("Waiting for a model sign-in.");
   const summary = text.lastIndexOf(" Test Files ");
   if (!afterLogin && asked > summary && !text.slice(asked).includes("] signed in")) {

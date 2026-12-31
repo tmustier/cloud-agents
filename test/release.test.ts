@@ -1,0 +1,261 @@
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { covers, suitesFor } from "../scripts/release-plan.ts";
+
+const SCRIPT = resolve("scripts/release.ts");
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "Test",
+  GIT_AUTHOR_EMAIL: "test@example.com",
+  GIT_COMMITTER_NAME: "Test",
+  GIT_COMMITTER_EMAIL: "test@example.com",
+};
+
+let dir = "";
+let suiteLog = "";
+
+function git(cwd: string, ...args: Array<string>): string {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...IDENTITY },
+  });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+  }
+  return result.stdout.trim();
+}
+
+function clone(name: string): string {
+  const path = join(dir, name);
+  git(dir, "clone", "--quiet", join(dir, "origin.git"), path);
+  return path;
+}
+
+function commit(cwd: string, file: string): string {
+  writeFileSync(join(cwd, file), `${file} ${Math.random()}\n`);
+  git(cwd, "add", file);
+  git(cwd, "commit", "--quiet", "-m", `change ${file}`);
+  return git(cwd, "rev-parse", "HEAD");
+}
+
+type Run = { status: Promise<number>; output: () => string; pid: number };
+
+/** Starts `npm run release` in a clone; its suites are a script that notes each run in `suiteLog`. */
+function release(cwd: string, holder: string, env: Record<string, string> = {}): Run {
+  let output = "";
+  const proc = spawn(process.execPath, [SCRIPT], {
+    cwd,
+    detached: true,
+    env: {
+      ...process.env,
+      ...IDENTITY,
+      RELEASE_HOLDER: holder,
+      RELEASE_RUN: `sh ${join(dir, "suite.sh")}`,
+      RELEASE_SETUP: "true",
+      RELEASE_WORKTREE: join(dir, `${holder}-release`),
+      RELEASE_TURN_SECONDS: "3",
+      RELEASE_RENEW_SECONDS: "1",
+      RELEASE_POLL_SECONDS: "0.3",
+      SUITE_LOG: suiteLog,
+      ...env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  proc.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+  proc.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+  const status = new Promise<number>((done) => {
+    proc.on("close", (code) => done(code ?? 137));
+  });
+  if (proc.pid === undefined) {
+    throw new Error("release did not start");
+  }
+  return { status, output: () => output, pid: proc.pid };
+}
+
+type SuiteRun = { phase: string; suite: string; sha: string; holder: string; at: number };
+
+function suiteRuns(): Array<SuiteRun> {
+  return readFileSync(suiteLog, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [phase = "", suite = "", sha = "", holder = "", at = "0"] = line.split(" ");
+      return { phase, suite, sha, holder, at: Number(at) };
+    });
+}
+
+function testedSuites(sha: string): Set<string> {
+  return new Set(
+    suiteRuns().flatMap((run) => (run.phase === "end" && run.sha === sha ? [run.suite] : [])),
+  );
+}
+
+async function until(test: () => boolean, ms = 20_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!test()) {
+    if (Date.now() > deadline) {
+      throw new Error("timed out");
+    }
+    await new Promise((done) => {
+      setTimeout(done, 100);
+    });
+  }
+}
+
+const remote = (cwd: string, ref: string) =>
+  git(cwd, "ls-remote", "origin", ref).split(/\s/)[0] ?? "";
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "release-"));
+  suiteLog = join(dir, "suites.log");
+  writeFileSync(suiteLog, "");
+  writeFileSync(
+    join(dir, "suite.sh"),
+    [
+      'echo "start $1 $(git rev-parse HEAD) $RELEASE_HOLDER $(date +%s%3N)" >> "$SUITE_LOG"',
+      'if [ -n "${SUITE_HOOK:-}" ]; then sh -c "$SUITE_HOOK" hook "$1" || exit 1; fi',
+      'sleep "${SUITE_SLEEP:-0.1}"',
+      'echo "end $1 $(git rev-parse HEAD) $RELEASE_HOLDER $(date +%s%3N)" >> "$SUITE_LOG"',
+    ].join("\n"),
+  );
+  git(dir, "init", "--quiet", "--bare", "--initial-branch=main", "origin.git");
+  const seed = clone("seed");
+  writeFileSync(join(seed, ".gitignore"), ".wrangler/\n");
+  git(seed, "add", ".gitignore");
+  commit(seed, "src.ts");
+  git(seed, "push", "--quiet", "origin", "HEAD:main", "HEAD:release");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("npm run release", () => {
+  it("lets two agents release at once, one after the other, each moving release only to what was tested", async () => {
+    const a = clone("a");
+    const b = clone("b");
+    commit(a, "a.ts");
+    commit(b, "b.ts");
+    const first = release(a, "agent-a", { SUITE_SLEEP: "0.4" });
+    const second = release(b, "agent-b", { SUITE_SLEEP: "0.4" });
+    expect([await first.status, await second.status]).toEqual([0, 0]);
+    expect(first.output() + second.output()).toContain("waiting: the turn is held by agent-");
+
+    const released = remote(a, "refs/heads/release");
+    git(a, "fetch", "--quiet", "origin");
+    for (const work of ["a.ts", "b.ts"]) {
+      expect(git(a, "show", `${released}:${work}`)).toContain(work);
+    }
+    expect([...testedSuites(released)].toSorted()).toEqual([
+      "check",
+      "test",
+      "test:e2e",
+      "test:offline",
+    ]);
+    const runs = suiteRuns();
+    for (const [at, run] of runs.entries()) {
+      const next = runs[at + 1];
+      if (run.phase === "start") {
+        expect(next).toMatchObject({ phase: "end", suite: run.suite, holder: run.holder });
+      }
+    }
+    expect(remote(a, "refs/heads/release-turn")).toBe("");
+    git(a, "fetch", "--quiet", "origin", "+refs/notes/releases:refs/notes/releases");
+    expect(git(a, "notes", "--ref=releases", "show", released)).toMatch(
+      / released on [\da-f]{40} by agent-/,
+    );
+  });
+
+  it("takes the turn from a holder that died, once the turn is no longer renewed", async () => {
+    const a = clone("a");
+    const b = clone("b");
+    commit(a, "a.ts");
+    commit(b, "b.ts");
+    const dying = release(a, "agent-a", { SUITE_SLEEP: "30" });
+    await until(() => dying.output().includes("running check"));
+    process.kill(-dying.pid, "SIGKILL");
+    await dying.status;
+    const turn = remote(b, "refs/heads/release-turn");
+    expect(turn).not.toBe("");
+
+    const startedAt = Date.now();
+    const next = release(b, "agent-b");
+    expect(await next.status).toBe(0);
+    expect(next.output()).toContain("waiting: the turn is held by agent-a since");
+    expect(next.output()).toMatch(/took over the turn from agent-a, not renewed since/);
+    expect(Date.now() - startedAt).toBeGreaterThan(2000);
+    git(b, "fetch", "--quiet", "origin");
+    expect(git(b, "show", `${remote(b, "refs/heads/release")}:b.ts`)).toContain("b.ts");
+  });
+
+  it("releases the commit it tested when main moves on, and nothing when release was moved meanwhile", async () => {
+    const a = clone("a");
+    const other = clone("other");
+    const work = commit(a, "a.ts");
+    const later = join(dir, "later");
+    git(dir, "clone", "--quiet", join(dir, "origin.git"), later);
+    const pushLater = `[ "$1" = test:e2e ] && cd ${later} && git pull --quiet origin main && echo x >> late.ts && git add late.ts && git commit --quiet -m late && git push --quiet origin HEAD:main; true`;
+    const moved = release(a, "agent-a", { SUITE_HOOK: pushLater });
+    expect(await moved.status).toBe(0);
+    const released = remote(a, "refs/heads/release");
+    expect(released).toBe(work);
+    expect(remote(a, "refs/heads/main")).not.toBe(work);
+    expect(testedSuites(work).has("test:e2e")).toBe(true);
+
+    commit(a, "a2.ts");
+    const emergency = commit(other, "hotfix.ts");
+    git(other, "pull", "--quiet", "--rebase", "origin", "main");
+    git(other, "push", "--quiet", "origin", "HEAD:main");
+    const byHand = `[ "$1" = test:e2e ] && cd ${join(dir, "other")} && git push --quiet origin HEAD:refs/heads/release; true`;
+    const refused = release(a, "agent-a", { SUITE_HOOK: byHand });
+    expect(await refused.status).toBe(1);
+    expect(refused.output()).toMatch(
+      /not released: release moved to [\da-f]{8} while [\da-f]{8} was tested/,
+    );
+    expect(remote(a, "refs/heads/release")).not.toBe(remote(a, "refs/heads/main"));
+    expect(emergency).not.toBe("");
+
+    const before = suiteRuns().length;
+    const again = release(a, "agent-a");
+    expect(await again.status).toBe(0);
+    expect(again.output()).toContain("receipts already cover");
+    expect(suiteRuns().length).toBe(before);
+    expect(remote(a, "refs/heads/release")).toBe(remote(a, "refs/heads/main"));
+  });
+
+  it("doesn't release a commit whose checkout changed during its tests", async () => {
+    const a = clone("a");
+    const work = commit(a, "a.ts");
+    const before = remote(a, "refs/heads/release");
+    const dirty = release(a, "agent-a", {
+      SUITE_HOOK: '[ "$1" = test ] && echo changed >> src.ts; true',
+    });
+    expect(await dirty.status).toBe(1);
+    expect(dirty.output()).toContain("the release checkout is no longer exactly");
+    expect(remote(a, "refs/heads/release")).toBe(before);
+    expect(remote(a, "refs/heads/main")).toBe(work);
+    expect(remote(a, "refs/heads/release-turn")).toBe("");
+  });
+});
+
+describe("the suites a release runs", () => {
+  it("follows AGENTS.md: the full live suite unless only the page or documentation changed", () => {
+    expect(suitesFor(["src/agent.ts"])).toEqual(["check", "test", "test:offline", "test:e2e"]);
+    expect(suitesFor(["web/app.tsx", "README.md"])).toEqual([
+      "check",
+      "test",
+      "test:offline",
+      "test:ui",
+      "test:loads",
+      "test:e2e:smoke",
+    ]);
+    expect(suitesFor(["docs/reference.md"])).toEqual(["check", "test", "test:e2e:smoke"]);
+    expect(suitesFor(["web/app.tsx", "scripts/deploy.sh"]).at(-1)).toBe("test:e2e");
+    expect(covers(new Set(["test:e2e"]), "test:e2e:smoke")).toBe(true);
+    expect(covers(new Set(["test:e2e:smoke"]), "test:e2e")).toBe(false);
+  });
+});

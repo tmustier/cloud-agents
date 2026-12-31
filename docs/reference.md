@@ -217,13 +217,13 @@ rm -f .secrets.local
 
 ### Ongoing releases (Cloudflare Workers Builds)
 
-If you connect your repository to Cloudflare Workers Builds watching a `release` branch, release by moving `release` to a tested commit on `main`:
+If you connect your repository to Cloudflare Workers Builds watching a `release` branch, release by moving `release` to a tested commit on `main`. `npm run release` does that in turns with other agents, after the suites the changes call for (see `AGENTS.md`, "Releasing"). By hand, it is a fast-forward push:
 
 ```sh
-gh api -X PATCH repos/<owner>/<repo>/git/refs/heads/release -f sha=<commit on main> -F force=false
+git push origin <commit on main>:refs/heads/release
 ```
 
-To roll back, move `release` to an earlier commit with `-F force=true`. A hosted build has no `.env`: it reads live settings (`scripts/live-settings.mjs`) and refuses to clear an existing setting (`scripts/check-settings.mjs`). To change a setting, deploy once from a local checkout whose `.env` has it (`npm run deploy`). `ALLOW_OUTDATED_DEPLOY=1` overrides the check against `origin/main` when rolling back locally.
+To roll back, move `release` to an earlier commit with `git push --force origin <commit>:refs/heads/release`. A hosted build has no `.env`: it reads live settings (`scripts/live-settings.mjs`) and refuses to clear an existing setting (`scripts/check-settings.mjs`). To change a setting, deploy once from a local checkout whose `.env` has it (`npm run deploy`). `ALLOW_OUTDATED_DEPLOY=1` overrides the check against `origin/main` when rolling back locally.
 
 ### Building an image before testing
 

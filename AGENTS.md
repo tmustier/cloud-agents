@@ -66,4 +66,11 @@ Chrome doesn't show how iOS scrolls, where its keyboard goes or how Safari colou
 
 External contributors should open a pull request (see `CONTRIBUTING.md`). On `tmustier/cloud-agents`, push finished work to `main` directly and release finished work without waiting to be asked (Thomas: "we should release by default"); use a branch while something is unfinished or waiting for a decision. On forks or other deployments, follow the repository owner's release policy.
 
-To release a self-hosted deployment backed by Cloudflare Workers Builds, move the `release` branch to a tested commit on `main`. See `docs/reference.md` ("Deploy") for the command, verification steps, and rollback. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and other Workers in that account, never `cloud-agents` itself.
+To release, commit your work and run `mkdir -p .wrangler; npm run release > .wrangler/release.log 2>&1 &`, then `node scripts/e2e-wait.mjs .wrangler/release.log` (after `test_copy_login`, with `--after-login`). It puts your commits on `main`, waits for the release turn, runs on `main`'s tip the suites the paragraph above asks for the changes since the last release, and moves `release` to exactly that commit if nobody moved it meanwhile. Agents take turns, so `release` only gets commits that were tested as they are:
+
+- The turn is the branch `release-turn`, whose commit names its holder and since when. The holder renews it every minute; one not renewed for 10 minutes (agent default, not requested) passes to whoever waits.
+- If your commits reached `release` in someone else's turn while you waited, you are done and nothing more runs.
+- Each suite that passes is kept as a receipt in the git notes `refs/notes/releases` on the commit, so a turn that tests the same commit again skips it. `npm run release -- --status` shows the turn and the receipts of the released commit.
+- The suites run in their own checkout, `.wrangler/release`, which keeps its own test copy for the live tests.
+
+In an emergency, `git push origin <commit>:refs/heads/release` still moves it by hand; a release in progress then stops without moving it. See `docs/reference.md` ("Deploy") for verification steps and rollback. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and other Workers in that account, never `cloud-agents` itself.
