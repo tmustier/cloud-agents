@@ -172,6 +172,7 @@ const action = fc.record({
     "exit",
     "write",
     "pipeError",
+    "pipeErrorKilled",
     "spawnError",
     "missingDir",
   ),
@@ -230,11 +231,26 @@ it("only the live child can read, reply or close its session, even after a faile
               retiring.add(child);
               expect(ws.sent).toEqual([]);
             } else {
-              if (kind === "pipeError") {
-                child.stdin.emit("error", new Error("EPIPE"));
+              if (kind !== "exit") {
+                child.stdin.emit("error", new Error("write EPIPE"));
+                expect(child.kills).toBe(1);
+                expect(ws.sent).toEqual([]);
               }
-              child.emit("close", 1);
-              expect(ws.sent).toMatchObject([{ type: "close", sessionId }]);
+              if (kind === "pipeErrorKilled") {
+                child.emit("close", null, "SIGTERM");
+              } else {
+                child.emit("close", 3);
+              }
+              expect(ws.sent).toEqual([
+                {
+                  type: "close",
+                  sessionId,
+                  reason:
+                    kind === "pipeErrorKilled"
+                      ? "pi-env input error: write EPIPE"
+                      : "pi-env exited (3)",
+                },
+              ]);
             }
           }
           ws.sent.length = 0;

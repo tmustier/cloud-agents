@@ -314,11 +314,19 @@ async function connectOnce(input: {
           safeSend(ws, JSON.stringify({ type: "log", sessionId, line: chunk.toString("utf8") }));
         }
       });
-      child.on("close", (code, signal) => end(`pi-env exited (${code ?? signal})`));
+      let inputError: string | undefined;
+      child.on("close", (code, signal) =>
+        end(
+          code === null && inputError !== undefined
+            ? inputError
+            : `pi-env exited (${code ?? signal})`,
+        ),
+      );
       child.on("error", (err) => end(startFailure(err, folder)));
+      // Node can report EPIPE on stdin before the exit of a helper that quit by itself: its close says why.
       child.stdin?.on("error", (err) => {
         if (isCurrent()) {
-          end(`pi-env input error: ${err.message}`);
+          inputError = `pi-env input error: ${err.message}`;
           child.kill();
         }
       });
