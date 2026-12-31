@@ -4111,9 +4111,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("signs in, stores a key and sets a secret on the page", async () => {
-    const page = await openInChrome(`${worker.url}/settings/models`, { width: 390, height: 844 });
-    const until = (expression: string) =>
-      vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const { page, until } = await openPage("/settings/models", { width: 390, height: 844 });
     const shows = (text: string) =>
       until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
     const press = (scope: string, label: string) =>
@@ -4364,9 +4362,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("adds a provider that needs more than a key on the page, and one of the owner's own", async () => {
-    const page = await openInChrome(`${worker.url}/settings/models`, { width: 390, height: 844 });
-    const until = (expression: string) =>
-      vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const { page, until } = await openPage("/settings/models", { width: 390, height: 844 });
     const shows = (text: string) =>
       until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
     const open = (item: string) =>
