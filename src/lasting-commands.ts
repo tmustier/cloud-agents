@@ -10,6 +10,8 @@ import type {
 import { RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
 
+import { isJsonObject } from "./parse";
+
 const COMMANDS = "/run/commands";
 // agent-default (not a user rule): 2026-12-24 — how long a finished command's output is kept, in minutes.
 const KEPT_MINUTES = 10;
@@ -173,27 +175,84 @@ export class LastingEnv extends RemoteExecutionEnv {
   }
 }
 
+export type WakeCommand = { id: string; command: string; seconds: number; doing?: string };
+
+// agent-default (not a user rule): 2026-12-31 — time limit in seconds for a background command.
+const WAKE_SECONDS = 30 * 60;
+
+export function withWakeParameter(tool: ToolRegistration): ToolRegistration {
+  const { parameters } = tool;
+  if (tool.name !== "bash" || !isJsonObject(parameters)) {
+    return tool;
+  }
+  const known = isJsonObject(parameters["properties"]) ? parameters["properties"] : {};
+  return {
+    ...tool,
+    parameters: {
+      ...parameters,
+      properties: {
+        ...known,
+        timeout: {
+          type: "number",
+          description: "Timeout in seconds (default 1800 with wake:true, otherwise none).",
+        },
+        wake: {
+          type: "boolean",
+          description:
+            "Run in the background and return immediately. One message wakes you when it ends with the exit code, duration and last output. Give the command without a trailing &.",
+        },
+      },
+    },
+  };
+}
+
 /** `extension`, its `bash` following the same run of a command again after a restart. */
 export function withLastingCommands(
   extension: Extension<ToolRegistration>,
   envFor: (run: CommandRun) => ExecutionEnv,
   checkMemory: () => Promise<void>,
+  start: (request: WakeCommand) => Promise<void>,
 ): Extension<ToolRegistration> {
   const tools = extension.tools?.map((tool): ToolRegistration => {
     if (tool.name !== "bash") {
       return tool;
     }
     return {
-      ...tool,
+      ...withWakeParameter(tool),
       replay: "safe",
       execute: async (args, api, context) => {
         const candidate = crypto.randomUUID();
         const id = await api.memo("command", candidate, context);
+        const input = isJsonObject(args) ? args : {};
+        const command = input["command"];
+        if (input["wake"] === true) {
+          const seconds = input["timeout"] ?? WAKE_SECONDS;
+          const doing = input["doing"];
+          if (
+            typeof command !== "string" ||
+            typeof seconds !== "number" ||
+            !Number.isFinite(seconds) ||
+            seconds <= 0
+          ) {
+            throw new Error("Expected a bash command and a positive timeout in seconds.");
+          }
+          await start({ id, command, seconds, ...(typeof doing === "string" && { doing }) });
+          const text = `Started ${id} (time limit: ${seconds} seconds). One message will wake you when it ends with the exit code, duration and end of the output. To stop it, use schedule with action=stop and id=${id}.`;
+          return { output: [{ type: "text", text }] };
+        }
         const env = envFor({ id, isRestarted: id !== candidate });
         let failed = true;
         try {
           const result = await tool.execute(args, { ...api, env }, context);
           failed = result.isError === true;
+          if (typeof command === "string" && /(?<![&<>\\])&[ \t]*(?:#.*)?$/m.test(command)) {
+            api.diagnostic({
+              severity: "info",
+              code: "untracked_background",
+              message:
+                "A job left running with & is not tracked and won't wake you. For a completion message, use bash with wake:true instead of &.",
+            });
+          }
           return result;
         } finally {
           // agent-default (not a user rule): 2026-12-30 — pipelines can mask a kill; spare ordinary successes another round trip.
