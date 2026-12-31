@@ -12334,6 +12334,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(`/cached\n${searched}\n/superhuman__list_accounts {}`);
     await says(id, "assistant", "It returned:");
     const names = "superhuman__create_or_update_draft superhuman__list_accounts";
+    await say(longWord(20_000));
     await say(longWord(120_000));
     await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
     await say("And tomorrow?");

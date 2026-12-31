@@ -119,8 +119,18 @@ it("asks about the transcript when the chat went on instead", async () => {
   expect(row?.inputTokens).toBeGreaterThan(500);
 });
 
+const transcript = (length: number): Array<Message> => [
+  { role: "user", content: "x".repeat(length), timestamp: 0 },
+];
+
 it("reads the chat again only where it is cached and leaves room", () => {
-  const model = { provider: "faux", id: "faux", contextWindow: 272_000 };
+  const model = {
+    provider: "faux",
+    id: "faux",
+    contextWindow: 272_000,
+    cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+  };
+  const long = transcript(200_000);
   const usage = {
     input: 10,
     output: 10,
@@ -139,11 +149,14 @@ it("reads the chat again only where it is cached and leaves room", () => {
       ...changes,
     },
   ];
-  expect(isWorthSharing(model, said({}), 2000)).toBe(true);
-  expect(isWorthSharing(model, said({ model: "other" }), 2000)).toBe(false);
-  expect(isWorthSharing(model, said({}), 2 * 60 * 60_000)).toBe(false);
-  expect(isWorthSharing(model, said({ usage: { ...usage, cacheRead: 0 } }), 2000)).toBe(false);
-  expect(isWorthSharing(model, said({ usage: { ...usage, totalTokens: 250_000 } }), 2000)).toBe(
+  expect(isWorthSharing(model, said({}), long, 2000)).toBe(true);
+  expect(isWorthSharing(model, said({}), transcript(4000), 2000)).toBe(false);
+  expect(isWorthSharing(model, said({ model: "other" }), long, 2000)).toBe(false);
+  expect(isWorthSharing(model, said({}), long, 2 * 60 * 60_000)).toBe(false);
+  expect(isWorthSharing(model, said({ usage: { ...usage, cacheRead: 0 } }), long, 2000)).toBe(
     false,
   );
+  expect(
+    isWorthSharing(model, said({ usage: { ...usage, totalTokens: 250_000 } }), long, 2000),
+  ).toBe(false);
 });

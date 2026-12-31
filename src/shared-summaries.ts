@@ -45,22 +45,28 @@ ${instructions}
 ${BRIEF_SUMMARY}`;
 }
 
-/** Whether `model` likely has the start of `chat` cached, and room for a summary after it. */
+/**
+ * Whether `model` likely has the start of `chat` cached, which then costs less to read than `transcript` at the full
+ * price, and has room for a summary after it. A transcript can be short, as of a chat whose latest message is huge.
+ */
 export function isWorthSharing(
-  model: Pick<Model<Api>, "provider" | "id" | "contextWindow">,
+  model: Pick<Model<Api>, "provider" | "id" | "contextWindow" | "cost">,
   chat: ReadonlyArray<Message>,
+  transcript: ReadonlyArray<Message>,
   now: number,
 ): boolean {
   const last = chat.findLast(
     (message) => message.role === "assistant" && message.usage.totalTokens > 0,
   );
+  const { tokens } = estimateContextTokens(chat);
   return (
     last?.role === "assistant" &&
     last.provider === model.provider &&
     last.model === model.id &&
     last.usage.cacheRead + last.usage.cacheWrite > 0 &&
     now - last.timestamp < CACHED_FOR_MS &&
-    estimateContextTokens(chat).tokens + ROOM_FOR_SUMMARY < model.contextWindow
+    tokens + ROOM_FOR_SUMMARY < model.contextWindow &&
+    tokens * model.cost.cacheRead <= estimateContextTokens(transcript).tokens * model.cost.input
   );
 }
 
@@ -123,7 +129,7 @@ export function providerWithSharedSummaries<TApi extends Api>(
       const answers = async function* (): AsyncGenerator<AssistantMessageEvent> {
         const chat = await host.chatOf(sessionId);
         let message: AssistantMessage | undefined;
-        if (chat !== undefined && isWorthSharing(model, chat, Date.now())) {
+        if (chat !== undefined && isWorthSharing(model, chat, context.messages, Date.now())) {
           const content = askedInChat(instructions);
           const messages = [...chat, { role: "user" as const, content, timestamp: Date.now() }];
           message = await provider.streamSimple(model, { ...context, messages }, options).result();
