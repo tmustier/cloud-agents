@@ -1,4 +1,5 @@
 import { exports } from "cloudflare:workers";
+import type { Agent } from "./agent";
 
 const LOST = [
   "Network connection lost",
@@ -6,10 +7,15 @@ const LOST = [
 ];
 
 /** Losing the connection to an agent says nothing about its work, and asking again changes nothing there. */
-export async function waitForAgent(id: string, operationId: string, timeoutMs: number) {
+export async function waitForAgent(
+  agent: DurableObjectStub<Agent>,
+  id: string,
+  operationId: string,
+  timeoutMs: number,
+) {
   const deadline = Date.now() + timeoutMs;
   try {
-    return await exports.Agent.getByName(id).wait(operationId, timeoutMs);
+    return await agent.wait(operationId, timeoutMs);
   } catch (error) {
     if (!(error instanceof Error && LOST.some((message) => error.message.includes(message)))) {
       throw error;

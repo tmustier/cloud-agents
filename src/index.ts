@@ -2404,7 +2404,7 @@ async function answerApi(
         // agent-default (not a user rule): 2026-12-08 — longest a single wait request holds open.
         const timeout = Math.min(requested, 25_000);
         try {
-          return json(await waitForAgent(id, operation, timeout));
+          return json(await waitForAgent(agent, id, operation, timeout));
         } catch (error) {
           if (isTimeout(error)) {
             return json({ status: "running" }, 202);
