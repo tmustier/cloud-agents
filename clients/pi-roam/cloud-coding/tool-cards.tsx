@@ -111,8 +111,12 @@ const questionsOf = (call: CardCall): Question[] =>
 		const question = text(one.question);
 		if (question === "") return [];
 		const options = list(one.options).map((option) => {
-			const { label, about, effect } = object(option);
-			return { label: text(label), about: [text(about), text(effect)].filter(Boolean).join(" ") };
+			const { label, about, against, effect } = object(option);
+			const cost = text(against);
+			return {
+				label: text(label),
+				about: [text(about), cost === "" ? "" : `− ${cost}`, text(effect)].filter(Boolean).join(" "),
+			};
 		});
 		return [{ question, why: text(one.why), pick: text(one.pick), options }];
 	});

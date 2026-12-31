@@ -8659,18 +8659,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }, WAIT);
       const second = await openPage(`/a/${other}`);
       await second.during(async () => {
-        await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
+        await second.until(
+          `document.querySelector(".place-of")?.textContent === "Question 1 of 3"`,
+        );
         await second.press(".questions .skip");
-        await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
+        await second.until(
+          `document.querySelector(".place-of")?.textContent === "Question 2 of 3"`,
+        );
         await second.press('[aria-label="Question before"]');
-        await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
+        await second.until(
+          `document.querySelector(".place-of")?.textContent === "Question 1 of 3"`,
+        );
         await second.press(".option");
-        await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
+        await second.until(
+          `document.querySelector(".place-of")?.textContent === "Question 2 of 3"`,
+        );
         await second.press('[aria-label="Question before"]');
         await second.until(`document.querySelector(".option")?.ariaPressed === "true"`);
         await second.press(".option");
         await second.press(".questions .skip");
-        await second.until(`document.querySelector(".place-of")?.textContent === "3 of 3"`);
+        await second.until(
+          `document.querySelector(".place-of")?.textContent === "Question 3 of 3"`,
+        );
         await second.press(".questions .skip");
         await second.until(`document.querySelector(".chat .held .thumb") !== null`);
         await says(other, "user", "Release it?\n→ Yes");
@@ -8698,17 +8708,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const words = "Tasmania, but no fireworks";
       await during(async () => {
         await press(".questions .skip");
-        const second = `document.querySelector(".place-of")?.textContent === "2 of 2"`;
+        const second = `document.querySelector(".place-of")?.textContent === "Question 2 of 2"`;
         await until(second);
         await page.run("location.reload()");
         await until(`performance.getEntriesByType("navigation")[0].type === "reload" && ${second}`);
         await press('[aria-label="Question before"]');
-        await until(`document.querySelector(".place-of")?.textContent === "1 of 2"`);
+        await until(`document.querySelector(".place-of")?.textContent === "Question 1 of 2"`);
         await press(".more-words");
         await until(`document.activeElement === ${field}`);
         await page.type(words);
         await press(".own-words [type=submit]");
-        await until(`document.querySelector(".place-of")?.textContent === "2 of 2"`);
+        await until(`document.querySelector(".place-of")?.textContent === "Question 2 of 2"`);
         await until(
           `document.querySelector(".so-far span:not(.quiet)")?.textContent === ${JSON.stringify(words)}`,
         );
@@ -8760,7 +8770,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `(() => {
             const card = document.querySelector(".focus-card");
-            const parts = [".asked .said", ".change img", ".questions", ".last-said"];
+            const parts = [".change img", ".questions", ".asked .said", ".last-said"];
             const tops = parts.map((part) => card?.querySelector(part)?.getBoundingClientRect().top);
             return (
               tops.every((top, index) => top !== undefined && (index === 0 || top > tops[index - 1])) &&
@@ -10209,7 +10219,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector(".reply-line")?.innerText === "Reply…"`);
       await press(".reply-line");
       await write("And the plums");
-      await until(`document.querySelector(".focus-card footer") === null`);
+      await until(`document.querySelector(".focus-card[data-replying]") !== null`);
       await until(
         `getComputedStyle(document.querySelector(".focus .hold-new")).visibility === "hidden"`,
       );
@@ -10236,7 +10246,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await isStillOpen();
       await pressCard();
-      await until(`document.querySelector(".focus-card footer") !== null`);
+      await until(`document.querySelector(".focus-card[data-replying]") === null`);
       await isStillOpen();
 
       await swipe(80, 320);
@@ -10248,12 +10258,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const isWriting = `document.activeElement?.matches(".reply-box [role=textbox]") === true`;
       expect((await page.run(isWriting)).value).toBe(false);
       await page.pressAt(".reply-box [role=textbox]", 14);
-      await until(`${isWriting} && document.querySelector(".focus-card footer") === null`);
+      await until(`${isWriting} && document.querySelector(".focus-card[data-replying]") !== null`);
       expect((await page.run(caret)).value).toBeLessThan("And the plums".length);
       await page.run(
         `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
       );
-      await until(`!(${isWriting}) && document.querySelector(".focus-card footer") !== null`);
+      await until(
+        `!(${isWriting}) && document.querySelector(".focus-card[data-replying]") === null`,
+      );
       await isStillOpen();
 
       await press('.reply-box button[aria-label="Send"]');
@@ -10302,12 +10314,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(
         (
           await page.run(
-            `[document.activeElement === document.body, document.querySelector(".focus-card footer") !== null]`,
+            `[document.activeElement === document.body, document.querySelector(".focus-card[data-replying]") === null]`,
           )
         ).value,
       ).toEqual([true, true]);
 
-      await press(".focus-card footer button");
+      await press(".focus-card .thread");
       const inThread = `document.querySelector(".agent [role=textbox]")`;
       await until(`${inThread}?.textContent === "Only the ripe ones"`);
       await page.run(`(() => {

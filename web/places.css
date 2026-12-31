@@ -742,21 +742,12 @@ main > .place {
   display: none;
 }
 
-.focus-card .option {
-  display: flex;
-}
-
-.focus-card .option > kbd {
-  flex: none;
-  inline-size: 32px;
+.focus-card .option:has(> kbd:empty) {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .focus-card .option > kbd:empty {
   display: none;
-}
-
-.focus-card .option > :nth-child(2) {
-  flex: 1;
 }
 
 .focus-card .questions:has(.question ~ .question) h3 {
@@ -956,24 +947,54 @@ main > .place {
 .focus-card > .who {
   display: flex;
   flex: none;
+  align-items: center;
   gap: 6px;
-  padding: 14px 18px 8px;
+  padding: 2px 8px 0 18px;
   color: var(--quiet);
   font-size: var(--text-dense);
 }
 
-.who > :is(b, span) {
+.who button {
+  flex: none;
+  min-block-size: 44px;
+  padding-inline: 10px;
+  color: inherit;
+}
+
+.who > .thread {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: 0;
+  text-align: start;
+}
+
+.thread > :is(b, span) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.who > b {
+.thread > b {
   font-weight: var(--strong);
 }
 
-.who > time {
+.thread > svg {
   flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline-start: -4px;
+  opacity: 0.7;
+}
+
+.who > time {
+  flex: 1;
+}
+
+.who button:active {
+  color: var(--semantic-color-text-primary);
 }
 
 .focus-card > .what {
@@ -1000,12 +1021,10 @@ main > .place {
     overscroll-behavior: auto;
   }
 
-  .focus-card > .reply-box {
+  .focus-card > footer {
     position: sticky;
     z-index: 3;
     inset-block-end: 0;
-    margin-block-start: 0;
-    padding-block-start: 8px;
     background: var(--under-card);
   }
 }
@@ -1036,14 +1055,49 @@ main > .place {
   gap: 4px;
 }
 
-/* The picture says what the question is about, and why it is asked can wait until it was seen. */
-.focus-card .question:has(.views) > p:not(.view-note) {
-  order: 1;
-  margin-block: 8px 0;
+.focus-card .question > p {
+  margin-block-start: 8px;
+  font-size: var(--text-dense);
 }
 
-.context:has(+ .card-morph .views) .clipped:not([data-state="whole"]) {
-  max-block-size: 2.6lh;
+/* A long picture for which the first screen has no room stands small beside why the question is asked. */
+.focus-card .question:has(> .views[data-beside]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+}
+
+.focus-card .question:has(> .views[data-beside]) > * {
+  grid-column: 1 / -1;
+}
+
+.focus-card .question:has(> .views[data-beside]) > :is(h3:not(:has(+ p)), h3 + p) {
+  grid-column: 1;
+}
+
+.focus-card .question > .views[data-beside] {
+  --high: 96px;
+
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: start;
+  margin: 4px 0 0;
+  overflow: visible;
+}
+
+.focus-card .question:has(> h3 + p) > .views[data-beside] {
+  grid-row: 2;
+}
+
+.focus-card .views[data-beside] > .view {
+  --wide: calc(var(--high) * var(--ratio));
+
+  margin: 0;
+  border-radius: var(--round-small);
+}
+
+.focus-card .views[data-beside] .grow {
+  display: none;
 }
 
 .focus-card .questions .options {
@@ -1108,6 +1162,7 @@ main > .place {
 
 .context,
 .sent,
+.latest,
 .last-said {
   display: flex;
   flex-direction: column;
@@ -1290,10 +1345,26 @@ main > .place {
   margin-block-start: 0;
 }
 
+.latest-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-start: 6px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+}
+
+.latest-line::before,
+.latest-line::after {
+  flex: 1;
+  border-block-start: var(--line);
+  content: "";
+}
+
 .reply-line {
-  flex: none;
+  flex: 1;
+  min-inline-size: 0;
   min-block-size: 44px;
-  margin: 8px 12px 0;
   padding-inline: 16px;
   overflow: hidden;
   border: var(--line);
@@ -1305,8 +1376,8 @@ main > .place {
 }
 
 .reply-box {
-  flex: none;
-  margin-block-start: 8px;
+  flex: 1 1 100%;
+  margin: -8px -12px -12px;
 
   .box {
     padding-block-end: 12px;
@@ -1321,28 +1392,23 @@ main > .place {
 .focus-card > footer {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 8px;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 12px 12px;
 }
 
 .focus-card > footer button {
   min-block-size: 44px;
 }
 
-.focus-card > footer > button:not([class]) {
-  padding-inline: 10px;
-  color: var(--quiet);
-  font-size: var(--text-dense);
-}
-
-.focus-card > footer > [class] {
+.focus-card > footer > button:not(.reply-line) {
   padding-inline: 20px;
-  margin-inline-end: 4px;
 }
 
-.focus-card > footer > button:not([class]):active {
-  color: var(--semantic-color-text-primary);
+.focus-card > footer > .reply-box + button {
+  margin-block-start: 12px;
 }
 
 @media (width < 860px) {
@@ -1700,15 +1766,31 @@ main > .place {
     display: none;
   }
 
-  /* Beside the menu's button, as the cloud looks out right below it. */
+  /* In reach of the thumb that answered, where the cards are counted, and clear of the cloud that is glad of it. */
   main[data-place="focus"]:not([data-over]) ~ .toasts {
-    inset-block: calc(10px + env(safe-area-inset-top)) auto;
-    inset-inline: 64px 12px;
+    inset-block: auto calc(24px + env(safe-area-inset-bottom));
+    inset-inline: 16px 88px;
+    align-items: flex-start;
+  }
+
+  @starting-style {
+    main[data-place="focus"]:not([data-over]) ~ .toasts .toast {
+      translate: 0 10px;
+    }
+  }
+
+  main[data-place="focus"]:not([data-over]):has(~ .toasts) .pager {
+    visibility: hidden;
   }
 
   .deck {
     padding-block: calc(56px + env(safe-area-inset-top)) var(--under-deck);
     transition: padding-block-end 0s 400ms;
+  }
+
+  /* The cloud looks out beside the menu's button, not under it. */
+  .focus:not([data-clear]) > .sky + .deck:not(:has(> .notice)) {
+    padding-block-start: calc(12px + env(safe-area-inset-top));
   }
 
   .focus {

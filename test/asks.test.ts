@@ -178,7 +178,7 @@ describe("questions to an agent's owner", () => {
           shows: "all.png",
           options: [
             { label: "Tabs", about: "Always there.", effect: "I build it.", shows: "menu.html" },
-            { label: "Drawer", shows: "menu.html" },
+            { label: "Drawer", against: "One press more.", shows: "menu.html" },
             { label: "Neither" },
           ],
         },
@@ -199,6 +199,7 @@ describe("questions to an agent's owner", () => {
       { shows: { id: "1" }, options: [{ shows: { id: "2" } }, { shows: { id: "2" } }, {}] },
     ]);
     expect(asksText(before)).toContain("- Tabs: Always there. I build it.");
+    expect(asksText(before)).toContain("- Drawer: Against it: One press more.");
     expect(formatShown(before)).toHaveLength(1);
     expect(formatShown(asks({ questions: [{ question: "A?" }] }))).toEqual([]);
     expect(read(files, before)[0]?.id).toBe(before[0]?.id);
@@ -232,6 +233,10 @@ describe("questions to an agent's owner", () => {
     for (const changed of [
       { ...first, why: "To everyone." },
       { ...first, options: [{ label: "Yes", effect: "Send it tomorrow." }, { label: "No" }] },
+      {
+        ...first,
+        options: [{ ...YES_NO[0], against: "It can't be taken back." }, { label: "No" }],
+      },
       { ...first, pick: "No" },
     ]) {
       const after = asks({ questions: [changed, { question: "Notify?" }] }, before);

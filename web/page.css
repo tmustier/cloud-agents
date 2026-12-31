@@ -5250,10 +5250,15 @@ img[data-awaited] {
   font-weight: var(--strong);
 }
 
+.option-row {
+  position: relative;
+  display: grid;
+}
+
 .option {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
   gap: 12px;
   min-block-size: 52px;
   padding: 10px 12px;
@@ -5279,6 +5284,117 @@ img[data-awaited] {
   visibility: hidden;
 }
 
+/* The numbers are keys to press, which a phone has none of. */
+@media (width < 860px) {
+  .option {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 14px;
+  }
+
+  .option kbd {
+    display: none;
+  }
+
+  .option[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+}
+
+.option .words {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 32px;
+}
+
+.named {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.named b {
+  font-weight: var(--strong);
+}
+
+.option-row:has(> .tells) .named {
+  padding-inline-end: 32px;
+}
+
+.named > .pick {
+  padding: 1px 8px;
+  border-radius: var(--round-full);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  font-size: var(--text-label);
+  font-weight: var(--strong);
+  white-space: nowrap;
+}
+
+.for,
+.against,
+.then {
+  display: block;
+  margin-block-start: 2px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.for[data-marked],
+.against {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+}
+
+.for[data-marked]::before,
+.against::before {
+  font-weight: 700;
+}
+
+.for[data-marked]::before {
+  color: var(--positive);
+  content: "+";
+}
+
+.against {
+  color: color-mix(in srgb, var(--semantic-color-text-primary) 70%, var(--quiet));
+}
+
+.against::before {
+  color: var(--asks);
+  content: "−";
+}
+
+:is(.for, .against) ~ .then {
+  margin-block-start: 8px;
+  padding-block-start: 8px;
+  border-block-start: var(--line);
+}
+
+.tells {
+  position: absolute;
+  inset: 4px 4px auto auto;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+}
+
+.tells svg {
+  inline-size: 18px;
+  block-size: 18px;
+  rotate: 90deg;
+  transition: rotate var(--semantic-transition-fade);
+}
+
+.tells[aria-expanded="true"] svg {
+  rotate: -90deg;
+}
+
 .option[data-pick],
 .option:active,
 .option[aria-pressed="true"] {
@@ -5296,17 +5412,8 @@ img[data-awaited] {
   color: var(--on-accent);
 }
 
-.option .quiet {
-  display: block;
-}
-
-.option .quiet,
-.option .pick {
-  font-size: var(--text-dense);
-}
-
-.option .pick,
 .option.other {
+  align-items: center;
   color: var(--quiet);
 }
 
@@ -5378,30 +5485,35 @@ img[data-awaited] {
   gap: 4px;
 }
 
-.question .asks {
+.stepline {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 32px;
+  margin-block-end: 8px;
+  padding-inline: 12px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.focus-card .stepline {
+  padding-inline: 0;
 }
 
 .place-of {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
-  padding-inline-end: 12px;
-  color: var(--quiet);
-  font-size: var(--text-dense);
   font-variant-numeric: tabular-nums;
 }
 
 .place-of button {
   display: grid;
   place-items: center;
-  inline-size: 44px;
+  inline-size: 32px;
   block-size: 44px;
-  margin-block: -12px;
+  margin-block: -6px;
+  margin-inline: -10px 0;
   padding: 0;
   border: 0;
   background: none;
@@ -5415,50 +5527,52 @@ img[data-awaited] {
 
 .so-far {
   display: flex;
-  flex-direction: column;
-  margin: 0 0 10px;
-  padding: 0 12px;
+  gap: 6px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto hidden;
   list-style: none;
+  scrollbar-width: none;
 }
 
-.focus-card .so-far {
-  padding-inline: 0;
+.so-far li {
+  flex: none;
 }
 
 .so-far button {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  inline-size: 100%;
-  min-block-size: 44px;
-  padding: 0;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 0 12px 0 8px;
   border: 0;
-  background: none;
-  color: inherit;
-  text-align: start;
+  border-radius: var(--round-full);
+  background: var(--pressed);
+  color: var(--semantic-color-text-primary);
+  font-size: var(--text-dense);
 }
 
-.so-far li + li {
-  border-block-start: var(--line);
+/* A finger needs more than what is seen of it. */
+.so-far button::after {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
 }
 
 .so-far svg {
   flex: none;
-  inline-size: 18px;
-  block-size: 18px;
+  inline-size: 16px;
+  block-size: 16px;
   color: var(--positive);
 }
 
 .so-far span:not(.quiet) {
-  display: -webkit-box;
-  flex: 1;
+  max-inline-size: 12em;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.so-far .quiet {
-  font-size: var(--text-dense);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .views {
@@ -5619,18 +5733,6 @@ img[data-awaited] {
   visibility: hidden;
 }
 
-.says b {
-  display: block;
-  font-weight: var(--strong);
-}
-
-.says .pick {
-  margin-inline-start: 8px;
-  color: var(--quiet);
-  font-size: var(--text-dense);
-  font-weight: 400;
-}
-
 .questions .weighed > .own-words {
   margin-block: 0 12px;
 }
@@ -5639,7 +5741,7 @@ img[data-awaited] {
   margin-inline-start: auto;
 }
 
-.focus-card :is(.says, .place-of) {
+.focus-card .says {
   padding-inline: 0;
 }
 
@@ -5865,6 +5967,10 @@ img[data-awaited] {
 
 .approval.held > .thumb + span {
   flex: 1;
+}
+
+.approval.held .then {
+  margin-block-start: 4px;
 }
 
 .questions .buttons {

@@ -43,7 +43,6 @@ import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
 import { cardOf, pruneKeys, sinceOf } from "./focus.ts";
 import type { Item, Looked } from "./focus.ts";
-import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
@@ -627,6 +626,7 @@ function Card({
   const isTold = item.kind === "result" || item.kind === "said";
   const hasReply = item.kind !== "approval";
   const hasBox = hasReply && (isReplying || hasBegun);
+  const answersInWords = item.kind === "questions" && isLoneChoice(agent);
   const isShown = useContext(OffersContext);
   const [coveredWith, setCoveredWith] = useState<string>();
   const [boxKey, setBoxKey] = useState(0);
@@ -683,48 +683,54 @@ function Card({
       : []),
   ]);
   return (
-    <article ref={card} className="focus-card" aria-label={agent.name} data-came={arrival}>
-      <p className="who">
-        <b>{agent.name}</b>
-        {agent.id !== head.id && <span>for {head.name}</span>}
+    <article
+      ref={card}
+      className="focus-card"
+      aria-label={agent.name}
+      data-came={arrival}
+      data-replying={isReplying ? "" : undefined}
+    >
+      <div className="who">
+        <button type="button" className="thread" aria-label={`Open ${agent.name}`} onClick={open}>
+          <b>{agent.name}</b>
+          {agent.id !== head.id && <span>for {head.name}</span>}
+          <ChevronIcon />
+        </button>
         <time>{ago(sinceOf(item))}</time>
-      </p>
+        {isTold && (
+          <button ref={ticks} type="button" onClick={putAway}>
+            Archive
+          </button>
+        )}
+        <button type="button" onClick={later}>
+          Later
+        </button>
+      </div>
       <div className="what">
         <CardReplyContext value={{ answers, hasBox, reply }}>
           <What item={item} dismiss={dismiss} refresh={refresh} />
         </CardReplyContext>
       </div>
-      {hasBox ? (
-        <ReplyBox
-          key={boxKey}
-          agent={agent}
-          answers={answers}
-          beginReply={beginReply}
-          dismiss={(isGone) => dismiss(item.key, isGone)}
-          isReplying={isReplying}
-          onReply={reply}
-          onRest={() => {
-            setBegun(hasBegunReply(agent.id));
-            setReplying(false);
-          }}
-        />
-      ) : (
-        hasReply && <ReplyLine agent={agent} onOpen={reply} />
-      )}
-      {!isReplying && (
+      {(hasReply || isTold) && (
         <footer>
-          <button type="button" onClick={open}>
-            Open thread
-          </button>
-          {isTold && (
-            <button ref={ticks} type="button" onClick={putAway}>
-              Archive
-            </button>
+          {hasBox ? (
+            <ReplyBox
+              key={boxKey}
+              agent={agent}
+              answers={answers}
+              beginReply={beginReply}
+              dismiss={(isGone) => dismiss(item.key, isGone)}
+              isReplying={isReplying}
+              onReply={reply}
+              onRest={() => {
+                setBegun(hasBegunReply(agent.id));
+                setReplying(false);
+              }}
+            />
+          ) : (
+            hasReply && <ReplyLine agent={agent} answersInWords={answersInWords} onOpen={reply} />
           )}
-          <button type="button" onClick={later}>
-            Later
-          </button>
-          {isTold && (
+          {isTold && !isReplying && (
             <Button ref={ticks} onClick={gotIt}>
               Got it
             </Button>
@@ -815,27 +821,36 @@ function Approving({ agent, approval, brief }: Briefed & { approval: Approval })
   );
 }
 
-/** What can be seen says at once what a question is about; its words are above it only when they are all there is. */
+/**
+ * The question comes first, under what the agent sent when the question shows nothing itself. What was last said in the
+ * thread follows it, as that can be about something else.
+ */
 function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
-  const { before, beforeAt, asked, made, answer = "" } = brief ?? {};
+  const { before, beforeAt, asked, answer = "" } = brief ?? {};
   const isShown = (agent.asks ?? []).some(hasShown);
-  const { lead, rest } =
-    isShown || before !== undefined || made !== undefined
-      ? { lead: "", rest: answer }
-      : leadOf(answer);
   return (
     <>
-      <div className="context">
-        {!isShown && <Earlier agent={agent} made={before} at={beforeAt} />}
-        <Asked agent={agent} asked={asked} />
-        {!isShown && <SentSince agent={agent} brief={brief} />}
-        <Said agent={agent} text={lead} />
-      </div>
-      <Questions agent={agent} onAnswered={refresh} leaves />
-      <Said agent={agent} text={rest} />
+      {!isShown && (
+        <div className="context">
+          <Earlier agent={agent} made={before} at={beforeAt} />
+          <SentSince agent={agent} brief={brief} />
+        </div>
+      )}
+      <Questions agent={agent} onAnswered={refresh} leaves hasReplyBelow={isLoneChoice(agent)} />
+      {(asked !== undefined || answer !== "") && (
+        <div className="latest">
+          <p className="latest-line">Latest in the thread</p>
+          <Asked agent={agent} asked={asked} />
+          <Said agent={agent} text={answer} />
+        </div>
+      )}
     </>
   );
 }
+
+/** Whether all it asks is one question with options, which the message box under it answers in other words. */
+const isLoneChoice = ({ asks = [] }: AgentRow): boolean =>
+  asks.length === 1 && asks.every(({ options }) => options.length > 0);
 
 /** What an agent said, which reading settles. */
 function Told({ agent, brief }: Briefed) {

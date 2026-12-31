@@ -48,9 +48,9 @@ export function QuestionForm({
 								{option.label}
 								{option.label === input.pick && <span className={styles.pick}> · {t("agentPick")}</span>}
 							</span>
-							{(option.about !== undefined || option.effect !== undefined) && (
-								<span className={styles.quiet}>{[option.about, option.effect].filter(Boolean).join(" ")}</span>
-							)}
+							{option.about !== undefined && <span className={styles.quiet}>{option.about}</span>}
+							{option.against !== undefined && <span className={styles.quiet}>− {option.against}</span>}
+							{option.effect !== undefined && <span className={styles.quiet}>{option.effect}</span>}
 						</button>
 					))}
 				</div>

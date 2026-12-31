@@ -41,8 +41,10 @@ const ScheduleRow = obj({
 /** One answer an agent offers to a question of its own. */
 export const AskOption = obj({
 	label: str(),
-	/** What it is like, for one that is weighed against the others. */
+	/** What it is like and what speaks for it. */
 	about: opt(str()),
+	/** What it costs or risks, besides the work it takes. */
+	against: opt(str()),
 	/** What picking it sets off. */
 	effect: opt(str()),
 });

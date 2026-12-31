@@ -33,6 +33,7 @@ export type ShownFile = {
 export type AskOption = {
 	readonly label: string;
 	readonly about?: string | undefined;
+	readonly against?: string | undefined;
 	readonly effect?: string | undefined;
 	readonly shows?: ShownFile | undefined;
 };

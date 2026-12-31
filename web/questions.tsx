@@ -8,7 +8,7 @@ import { api } from "./api.ts";
 import { Thumb, Views } from "./decision.tsx";
 import { ticks } from "./haptics.ts";
 import { HeldPress, HOLD_MS, useHeightMorph, useHeld, usePresence } from "./held.tsx";
-import { BackIcon, DoneIcon, PenIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon, DoneIcon, PenIcon } from "./icons.tsx";
 import { useOffered } from "./offered.ts";
 import { forgetReplies, useReplies } from "./replies-kept.ts";
 import type { Reply } from "./replies-kept.ts";
@@ -31,6 +31,8 @@ type OpenQuestions = {
   sent?: TimelineFile | undefined;
   /** Puts an option in the message box, to be sent with more words. */
   onWords?: ((about: AboutAsk) => void) | undefined;
+  /** Whether the message box right under them answers in other words, so that they offer no field of their own for that. */
+  hasReplyBelow?: boolean;
 };
 
 /** An agent's open questions: the secrets and sign-ins it asks for, each on a card of its own, and the others together. */
@@ -89,6 +91,7 @@ function Choices({
   leaves = false,
   sent: lastSent,
   onWords,
+  hasReplyBelow = false,
   pending,
 }: OpenQuestions & { pending: ReadonlySet<string> }) {
   const { replies, change } = useReplies(
@@ -345,7 +348,12 @@ function Choices({
   return (
     <div ref={shell} className="card-morph" data-swapped={hasSwapped ? "" : undefined}>
       {held !== undefined ? (
-        <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)}>
+        <HeldPress
+          press={held}
+          about={asksLine(asks)}
+          then={setOffBy(asks, held.said)}
+          onUndo={() => undo(key)}
+        >
           {chosenOnes.length > 0 ? chosenOnes : undefined}
         </HeldPress>
       ) : (
@@ -377,6 +385,7 @@ function Choices({
               onSend={(text) => goOn(now.id, { text, own: true })}
               onSkip={() => pass(now.id)}
               onMore={asks.length === 1 ? onWords : undefined}
+              offersWords={!hasReplyBelow}
             />
           )}
           {(isPaged ? [] : asks).map((ask) => (
@@ -384,6 +393,7 @@ function Choices({
               key={`${ask.id}/${asks.length === 1}`}
               ask={ask}
               isOnly={asks.length === 1}
+              offersWords={!hasReplyBelow}
               reply={picked.get(ask.id)}
               hasKeys={ask.id === next?.id}
               onPick={(text) => pick(ask.id, text)}
@@ -443,6 +453,7 @@ function Paged({
   onSend,
   onSkip,
   onMore,
+  offersWords,
 }: {
   ask: AgentAsk;
   note: string | undefined;
@@ -462,43 +473,44 @@ function Paged({
   onSend: (text: string) => void;
   onSkip: () => void;
   onMore: ((about: AboutAsk) => void) | undefined;
+  offersWords: boolean;
 }) {
-  const place =
-    count === 1 ? null : (
+  const send = at < count - 1 ? "Next" : "Send";
+  const step = count > 1 && (
+    <div className="stepline">
       <span className="place-of">
         {at > 0 && (
           <button type="button" aria-label="Question before" onClick={() => onTurn(at - 1)}>
             <BackIcon />
           </button>
         )}
-        {at + 1} of {count}
+        Question {at + 1} of {count}
       </span>
-    );
-  const send = at < count - 1 ? "Next" : "Send";
-  const answers = before.length > 0 && (
-    <ul className="so-far" aria-label="Your answers so far">
-      {before.map(({ index, question, text }) => (
-        <li key={index}>
-          <button
-            type="button"
-            aria-label={`Change your answer to: ${question}`}
-            onClick={() => onTurn(index)}
-          >
-            <DoneIcon />
-            <span>{text}</span>
-            <span className="quiet">Change</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+      {before.length > 0 && (
+        <ul className="so-far" aria-label="Your answers so far">
+          {before.map(({ index, question, text }) => (
+            <li key={index}>
+              <button
+                type="button"
+                aria-label={`Change your answer to: ${question}`}
+                onClick={() => onTurn(index)}
+              >
+                <DoneIcon />
+                <span>{text}</span>
+                <span className="quiet">Change</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
   if (isWeighed(ask)) {
     return (
       <>
-        {answers}
+        {step}
         <Weighed
           ask={ask}
-          place={place}
           look={look}
           reply={reply}
           words={words}
@@ -514,11 +526,11 @@ function Paged({
   }
   return (
     <>
-      {answers}
+      {step}
       <Question
         ask={ask}
-        place={place}
         isOnly
+        offersWords={offersWords}
         reply={reply}
         hasKeys
         send={send}
@@ -548,7 +560,6 @@ function Paged({
 /** A question whose options are looked at one by one. */
 function Weighed({
   ask: { id, question, why, options, pick },
-  place,
   look,
   reply,
   words,
@@ -560,7 +571,6 @@ function Weighed({
   onMore,
 }: {
   ask: AgentAsk;
-  place: ReactNode;
   look: number;
   /** What was chosen, when its owner came back to it. */
   reply: Reply | undefined;
@@ -580,25 +590,25 @@ function Weighed({
   const isWhyOfPick = picked !== undefined && picked.about === undefined;
   return (
     <div className="question weighed" role="group" aria-label={question}>
-      <div className="asks">
-        <h3>{question}</h3>
-        {place}
-      </div>
+      <h3>{question}</h3>
       {why !== undefined && !isWhyOfPick && <p>{why}</p>}
       <Views options={options} look={look} onLook={onLook} onChoose={onChoose} />
       <div className="says" aria-live="polite">
         {options.map((option, index) => (
           <div key={option.label} aria-hidden={index !== look}>
-            <b>
-              {option.label}
+            <span className="named">
+              <b>{option.label}</b>
               {reply?.text === withWords(option.label, words ?? "") ? (
                 <span className="pick">your answer</span>
               ) : (
                 option === picked && <span className="pick">agent pick</span>
               )}
-            </b>
-            {option.about ?? (option === picked && isWhyOfPick ? why : undefined)}{" "}
-            {option.effect !== undefined && <span className="quiet">{option.effect}</span>}
+            </span>
+            <Weighing
+              about={option.about ?? (option === picked && isWhyOfPick ? why : undefined)}
+              against={option.against}
+            />
+            {option.effect !== undefined && <span className="then">{option.effect}</span>}
           </div>
         ))}
       </div>
@@ -668,9 +678,9 @@ const focusOnce = (field: HTMLElement | null) => field?.focus();
 
 function Question({
   ask: { question, why, options, pick },
-  place,
   children,
   isOnly,
+  offersWords = true,
   reply,
   hasKeys,
   send = "Send",
@@ -679,10 +689,11 @@ function Question({
   onSend,
 }: {
   ask: AgentAsk;
-  place?: ReactNode;
   /** What it is about, above its options. */
   children?: ReactNode;
   isOnly: boolean;
+  /** Whether "Something else…" is among its options. */
+  offersWords?: boolean;
   reply: Reply | undefined;
   hasKeys: boolean;
   send?: string;
@@ -692,6 +703,7 @@ function Question({
 }) {
   const writes = options.length === 0 || reply?.own === true;
   const answer = reply?.text ?? "";
+  const [told, setTold] = useState<ReadonlySet<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
   const wasWriting = useRef(writes);
   useLayoutEffect(() => {
@@ -702,36 +714,56 @@ function Question({
   }, [writes]);
   return (
     <div className="question" role="group" aria-label={question}>
-      <div className="asks">
-        <h3>{question}</h3>
-        {place}
-      </div>
+      <h3>{question}</h3>
       {why !== undefined && <p>{why}</p>}
       {children}
       <div className="options">
-        {options.map(({ label, about, effect }, index) => (
-          <button
-            key={label}
-            ref={ticks}
-            type="button"
-            className="option"
-            aria-pressed={!writes && answer === label}
-            data-pick={label === pick ? "" : undefined}
-            onClick={() => onPick(label)}
-          >
-            <kbd aria-hidden="true">
-              {hasKeys ? index + 1 : !writes && answer === label ? "✓" : ""}
-            </kbd>
-            <span>
-              {label}
-              {(about ?? effect) !== undefined && (
-                <span className="quiet">{[about, effect].filter(Boolean).join(" ")}</span>
+        {options.map(({ label, about, against, effect }, index) => {
+          const isWeighed = about !== undefined || against !== undefined;
+          const isTold = !isWeighed || told.has(label);
+          return (
+            <div key={label} className="option-row">
+              <button
+                ref={ticks}
+                type="button"
+                className="option"
+                aria-pressed={!writes && answer === label}
+                data-pick={label === pick ? "" : undefined}
+                onClick={() => onPick(label)}
+              >
+                <kbd aria-hidden="true">
+                  {hasKeys ? index + 1 : !writes && answer === label ? "✓" : ""}
+                </kbd>
+                <span className="words">
+                  <span className="named">
+                    <b>{label}</b>
+                    {label === pick && <span className="pick">agent pick</span>}
+                  </span>
+                  <Weighing about={about} against={against} />
+                  {effect !== undefined && isTold && <span className="then">{effect}</span>}
+                </span>
+              </button>
+              {effect !== undefined && isWeighed && (
+                <button
+                  type="button"
+                  className="tells"
+                  aria-label={`What it sets off: ${label}`}
+                  aria-expanded={told.has(label)}
+                  onClick={() =>
+                    setTold(
+                      told.has(label)
+                        ? new Set([...told].filter((one) => one !== label))
+                        : new Set([...told, label]),
+                    )
+                  }
+                >
+                  <ChevronIcon />
+                </button>
               )}
-            </span>
-            {label === pick && <span className="pick">agent pick</span>}
-          </button>
-        ))}
-        {options.length > 0 && !writes && (
+            </div>
+          );
+        })}
+        {options.length > 0 && !writes && offersWords && (
           <button ref={ticks} type="button" className="option other" onClick={() => onWrite("")}>
             <kbd aria-hidden="true">{hasKeys ? options.length + 1 : ""}</kbd>
             <span>Something else…</span>
@@ -765,4 +797,29 @@ function Question({
       )}
     </div>
   );
+}
+
+/** What speaks for an option and what against it, each on a line of its own once both are said. */
+function Weighing({ about, against }: { about: string | undefined; against: string | undefined }) {
+  return (
+    <>
+      {about !== undefined && (
+        <span className="for" data-marked={against === undefined ? undefined : ""}>
+          {about}
+        </span>
+      )}
+      {against !== undefined && (
+        <span className="against">
+          <span className="sr-only">Against it: </span>
+          {against}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** What the answer that is on its way sets off, where it is one of the options of a lone question. */
+function setOffBy(asks: ReadonlyArray<AgentAsk>, said: string): string | undefined {
+  const [ask, ...others] = asks;
+  return others.length > 0 ? undefined : ask?.options.find(({ label }) => label === said)?.effect;
 }

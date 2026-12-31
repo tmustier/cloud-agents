@@ -606,11 +606,14 @@ export function useHeld(): Held {
 export function HeldPress({
   press: { said, ms, until },
   about,
+  then,
   onUndo,
   children,
 }: {
   press: Press;
   about: string;
+  /** What the answer sets off once it is sent. */
+  then?: string | undefined;
   onUndo: () => void;
   /** What it looks like. */
   children?: ReactNode;
@@ -622,6 +625,7 @@ export function HeldPress({
       <span>
         <b>{said}</b>
         {children === undefined && <span className="quiet"> · {about}</span>}
+        {then !== undefined && <span className="then">{then}</span>}
       </span>
       <Button hierarchy="secondary" onClick={onUndo}>
         Undo <span className="left">{Math.max(1, Math.ceil((until - now) / 1000))}</span>

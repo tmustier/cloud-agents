@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- A question's option shows what speaks against it (`against`) on a line of its own, where the agent said so.
+
 ## [0.23.0]
 
 ### Changed

@@ -57,9 +57,12 @@ function list(reply: Row, { screen, answers, letters }: Example, names: Array<st
       agent["replies"] = names.filter(Boolean);
     }
     if (id === "asks") {
-      const options = names
-        .slice(0, 5)
-        .map((label, index) => ({ label, about: `${word} ${index}`, effect: names[2] ?? word }));
+      const options = names.slice(0, 5).map((label, index) => ({
+        label,
+        about: `${word} ${index}`,
+        against: names[1] ?? word,
+        effect: names[2] ?? word,
+      }));
       agent["asks"] = [
         {
           id: "pull",

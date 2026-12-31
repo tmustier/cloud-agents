@@ -250,6 +250,7 @@ import {
   OUTSIDE_TEXT,
   SHOW_IT,
   WHEN_TO_ALERT,
+  ASK_WHAT_COSTS,
   WHEN_TO_ARCHIVE,
   WHO_ALLOWS,
   workAhead,
@@ -4183,8 +4184,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "ask_owner",
-        description:
-          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. Give what it is about as `shows`: a screenshot, a page to try, or a drawing you make for it when there is nothing to photograph. They swipe through the options, each with its picture, and choose there; it stays with the answer afterwards, and needs no send_file of its own. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+        description: `Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. ${ASK_WHAT_COSTS} Give what it is about as \`shows\`: a screenshot, a page to try, or a drawing you make for it when there is nothing to photograph. They swipe through the options, each with its picture, and choose there; it stays with the answer afterwards, and needs no send_file of its own. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.`,
         parameters: {
           type: "object",
           required: ["questions"],
@@ -4222,7 +4222,12 @@ export class Agent extends DurableObject<Env> {
                         about: {
                           type: "string",
                           description:
-                            "What it is like and what speaks for or against it, in a few words: read on a phone under its picture. At most 160 characters.",
+                            "What it is like and what speaks for it, in a few words: read on a phone under its picture. At most 160 characters.",
+                        },
+                        against: {
+                          type: "string",
+                          description:
+                            "What it costs or risks besides the work it takes, in a few words: shown as a line of its own, so that the trade-off is seen at once. Leave it out when nothing does. At most 160 characters.",
                         },
                         effect: {
                           type: "string",

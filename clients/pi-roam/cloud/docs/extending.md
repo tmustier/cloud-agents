@@ -49,7 +49,7 @@ A row of `agents`:
 | `activity` | what it does now, or one line on how its last run ended |
 | `needsYou` | `question`, `failure` or `approval`; absent when it needs nothing from its owner |
 | `replies` | up to three answers its owner is likely to give to its question |
-| `asks` | its open questions: `{ id, question, why?, options: [{ label, about?, effect? }], pick?, form? }`; `form` (`secret`, `connect`, `fill`) marks one that only the web page's card can answer |
+| `asks` | its open questions: `{ id, question, why?, options: [{ label, about?, against?, effect? }], pick?, form? }`; `form` (`secret`, `connect`, `fill`) marks one that only the web page's card can answer |
 | `plan` | `{ steps, done }`: what it is doing, the first `done` steps finished |
 | `topics` | `{ list: [{ title, state, note? }], at }`: what its conversation is about; `state` is `yours`, `open`, `later` or `done` |
 | `unread`, `saidThrough` | its last run ended after its owner last looked; that run's newest entry |

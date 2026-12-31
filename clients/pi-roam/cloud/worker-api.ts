@@ -218,6 +218,7 @@ function toAsk(value: unknown): AskRow[] {
 							{
 								label: option.label,
 								...(typeof option.about === "string" ? { about: option.about } : {}),
+								...(typeof option.against === "string" ? { against: option.against } : {}),
 								...(typeof option.effect === "string" ? { effect: option.effect } : {}),
 							},
 						];

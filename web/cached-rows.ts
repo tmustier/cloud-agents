@@ -68,7 +68,13 @@ const question = fields<AgentAsk>({
   pick: maybe(text),
   shows: maybe(shown),
   options: list(
-    fields({ label: text, about: maybe(text), effect: maybe(text), shows: maybe(shown) }),
+    fields({
+      label: text,
+      about: maybe(text),
+      against: maybe(text),
+      effect: maybe(text),
+      shows: maybe(shown),
+    }),
   ),
   secret: maybe(fields({ name: text, use, link: maybe(text) })),
   connect: maybe(

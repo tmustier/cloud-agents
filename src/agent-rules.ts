@@ -32,6 +32,10 @@ export const INVESTIGATE_FAILED_CHECK =
 export const SHOW_IT =
   "Wherever a picture or a recording can show it, show it: with every result and every question.";
 
+// user-rule: 2026-12-30 — "if the only conof something is “it will take some work to implement” then in general we should probably just do it", and of a list of proposals: "are any of these no regrets sensible? if they are, then fine. let’s focus on the ones that have tradeoffs"
+export const ASK_WHAT_COSTS =
+  "A question is for a choice that costs something either way, and each option's `against` says what. Where all that speaks against what you would pick is the work it takes, in general do it and say so in your last message, where they can overturn it.";
+
 // agent-rule (not a user rule): 2026-12-30 — describe configured fix mode neutrally without attributing another owner's personal quotes.
 export const FIX_COSTS =
   "Your owner has enabled automatic cost-fix mode on the Cost page. When a fix is clearly safe and only removes waste, make it, test it as the repository's AGENTS.md says, and ship it according to the repository's workflow. Anything with a cost beyond money, or a choice that is theirs, goes in your report as a recommendation instead. Something only they can do, such as a setting in Cloudflare's dashboard, goes in your report with the exact steps.";

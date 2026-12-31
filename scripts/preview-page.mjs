@@ -302,7 +302,12 @@ const agents = [
         question: "Open a pull request for the rain alerts?",
         why: "They work on my machine for Lisbon and Porto. I haven't tried a place without a rain radar.",
         options: [
-          { label: "Open it", effect: "You review it on GitHub, and I watch its checks." },
+          {
+            label: "Open it",
+            about: "Lisbon and Porto are right.",
+            against: "A town without a radar may show no alert at all.",
+            effect: "You review it on GitHub, and I watch its checks.",
+          },
           { label: "Try more places first", effect: "About ten more minutes." },
         ],
         pick: "Open it",
@@ -389,7 +394,8 @@ const agents = [
         options: [
           {
             label: "Bars",
-            about: "Rain at a glance, less room for the temperature.",
+            about: "Rain at a glance.",
+            against: "Less room for the temperature.",
             effect: "I build it today.",
             shows: drawn("forecast-bars", "bars.svg"),
           },
@@ -410,6 +416,47 @@ const agents = [
         shows: drawn("forecast-icons", "icons.svg"),
         options: [{ label: "Release them" }, { label: "Wait" }],
         pick: "Release them",
+      },
+    ],
+  }),
+  agent("machines", "Cloudflare costs on 27 December", 4 * HOUR, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "2 questions: Keep the Hugging Face token?",
+    replies: [],
+    asks: [
+      {
+        id: "token",
+        question: "Keep the Hugging Face token you added, now that the upload is done?",
+        shows: drawn("charts-dark", "upload.svg"),
+        options: [{ label: "Keep it" }, { label: "Remove it" }],
+        pick: "Keep it",
+      },
+      {
+        id: "sizes",
+        question:
+          "Add bigger machines for real builds: 4/8 and 8/16 CPUs/GB on Cloudflare, Sailbox up to 8/16, and Rust-friendly backups?",
+        why: "Ours stop at 4 CPUs/6 GB; 2 GB machines got killed on a big Rust build and a web install. 4/8 builds Rust twice as fast as 2/4 for about the same cost. Bigger limits cost nothing on Sailbox, which bills use.",
+        shows: drawn("charts-light", "prices.svg"),
+        options: [
+          {
+            label: "Yes, all three",
+            about:
+              "Proper Rust and web-app builds work; sizes picked per project; light agents keep small machines.",
+            against: "A project that picks 8/16 pays more per busy hour.",
+            effect:
+              "An agent adds 4/8 and 8/16 sizes and a 'short of CPU' move-up, raises Sailbox limits, fixes backup file times and skips Rust's target folder, then releases and verifies.",
+          },
+          {
+            label: "Only backups now",
+            about: "No-regrets Rust fix; sizes later when you start real builds.",
+            against: "Big builds still get killed on 2 GB.",
+            effect: "Only the backup changes ship.",
+          },
+          { label: "Not yet", effect: "No change." },
+        ],
+        pick: "Yes, all three",
       },
     ],
   }),
@@ -1979,6 +2026,16 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         { source: "agent", author: "Faster start-up" },
       ),
       answered(72, "Yes, main is free: my release is out. Nothing of mine is waiting.", updatedAt),
+    ];
+  }
+  if (id === "machines") {
+    return [
+      said(1, "can we prove whether our proxy causes the slow downloads?", start),
+      answered(
+        2,
+        "Proven: our relay causes the slow downloads, not E2B or Sailbox. On the same E2B machine, the same file downloads about 24 times faster without it. The chart is above. Two of my questions from before are still open, about your Hugging Face token and bigger machines.",
+        updatedAt,
+      ),
     ];
   }
   if (id === "pushed") {

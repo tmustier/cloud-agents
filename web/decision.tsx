@@ -244,6 +244,9 @@ function useRoom(row: RefObject<HTMLElement | null>): void {
   }, [row]);
 }
 
+/** The pictures of a question in Focus that are settled: under its words, or small beside them, which no later change of the screen undoes. */
+const placed = new WeakSet<HTMLElement>();
+
 function fit(element: HTMLElement | null): void {
   const card = element?.closest<HTMLElement>(".questions") ?? null;
   const frame = card?.closest<HTMLElement>(".deck, .scroll") ?? null;
@@ -261,6 +264,17 @@ function fit(element: HTMLElement | null): void {
       : inFocus.offsetHeight - what.clientHeight + endOf(card, what) + CLOUD;
   const high = free - others + element.offsetHeight;
   const least = inFocus === null ? HIGH.least : LEAST_IN_FOCUS;
+  const isLone = element.hasAttribute("data-one") && element.closest(".weighed") === null;
+  const isSized = element.querySelector(".view[data-unsized]") === null;
+  if (inFocus !== null && isLone && isSized && !placed.has(element) && inFocus.offsetHeight > 0) {
+    placed.add(element);
+    const isLong = element.querySelector(".view[data-wide]") === null;
+    element.toggleAttribute("data-beside", isLong && high < least);
+  }
+  if (element.hasAttribute("data-beside")) {
+    element.style.removeProperty("--high");
+    return;
+  }
   const px = `${Math.round(Math.min(Math.max(high, least), HIGH.most))}px`;
   if (element.style.getPropertyValue("--high") !== px) {
     element.style.setProperty("--high", px);
@@ -322,12 +336,8 @@ export function Views({
     <>
       <div ref={row} className="views" data-one={options.length === 1 ? "" : undefined}>
         {options.map(({ label, shows }, index) => {
-          const ratio = Math.max(
-            ratios.get(index) ??
-              knownRatio(shows, agent, label) ??
-              (options.length === 1 ? 1.5 : 0.5),
-            NARROWEST,
-          );
+          const known = ratios.get(index) ?? knownRatio(shows, agent, label);
+          const ratio = Math.max(known ?? (options.length === 1 ? 1.5 : 0.5), NARROWEST);
           const style: CSSProperties & { "--ratio": number } = { "--ratio": ratio };
           return (
             <button
@@ -335,6 +345,7 @@ export function Views({
               type="button"
               className="view"
               data-wide={ratio > 1 || undefined}
+              data-unsized={shows !== undefined && known === undefined ? "" : undefined}
               style={style}
               aria-current={index === look}
               aria-disabled={index === look && shows === undefined}

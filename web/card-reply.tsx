@@ -78,7 +78,16 @@ async function deliver(
 export const hasBegunReply = (id: string): boolean => toSend(storedDraft(id)).text !== "";
 
 /** The line at the foot of a card that opens its message box. */
-export function ReplyLine({ agent, onOpen }: { agent: AgentRow; onOpen: () => void }) {
+export function ReplyLine({
+  agent,
+  answersInWords = false,
+  onOpen,
+}: {
+  agent: AgentRow;
+  /** Whether it is also where a question is answered in other words than its options. */
+  answersInWords?: boolean;
+  onOpen: () => void;
+}) {
   return (
     <button
       type="button"
@@ -86,7 +95,7 @@ export function ReplyLine({ agent, onOpen }: { agent: AgentRow; onOpen: () => vo
       aria-label={`Reply to ${agent.name}`}
       onClick={onOpen}
     >
-      Reply…
+      {answersInWords ? "Reply, or answer in your own words…" : "Reply…"}
     </button>
   );
 }

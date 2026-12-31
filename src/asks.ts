@@ -22,8 +22,10 @@ export type Shown = {
 
 export type AskOption = {
   label: string;
-  /** What it is like, for one that is weighed against the others. */
+  /** What it is like and what speaks for it. */
   about?: string;
+  /** What it costs or risks, besides the work it takes. */
+  against?: string;
   /** What picking it sets off. */
   effect?: string;
   shows?: Shown;
@@ -95,6 +97,7 @@ function readOption(value: unknown, files: Files): AskOption | Error {
   const option: AskOption = { label, ...shownIn(value, files) };
   for (const [name, most] of [
     ["about", MOST.about],
+    ["against", MOST.about],
     ["effect", MOST.words],
   ] as const) {
     if (given[name] !== undefined) {
@@ -112,6 +115,7 @@ const isSameOption = (one: AskOption | undefined, other: AskOption) =>
   one !== undefined &&
   one.label === other.label &&
   one.about === other.about &&
+  one.against === other.against &&
   one.effect === other.effect &&
   one.shows?.id === other.shows?.id;
 
@@ -353,8 +357,14 @@ export function asksText(asks: ReadonlyArray<Ask>): string {
         ...(secret === undefined ? [] : ["Open the conversation to add it there."]),
         ...(connect === undefined ? [] : ["Open the conversation to sign in there."]),
         ...(fill === undefined ? [] : ["Open the conversation to fill it in there."]),
-        ...options.map(({ label, about, effect }) => {
-          const words = [about, effect].filter((one) => one !== undefined).join(" ");
+        ...options.map(({ label, about, against, effect }) => {
+          const words = [
+            about,
+            against === undefined ? undefined : `Against it: ${against}`,
+            effect,
+          ]
+            .filter((one) => one !== undefined)
+            .join(" ");
           return `- ${label}${label === pick ? " (my pick)" : ""}${words === "" ? "" : `: ${words}`}`;
         }),
       ].join("\n"),
