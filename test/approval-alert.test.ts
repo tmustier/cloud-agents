@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { nextAlert, sendDueAlert } from "../src/approval-alert.ts";
+import {
+  approvalAlertStateOf,
+  isAlertClaimActive,
+  nextAlert,
+  sendDueAlert,
+  transitionApprovalAlert,
+} from "../src/approval-alert.ts";
 import type { ApprovalNotice } from "../src/approval-alert.ts";
 import type { Delivery } from "../src/owner-message.ts";
 import { nodeSql } from "./node-sql.ts";
@@ -139,5 +145,51 @@ describe("alerting the owner when an approval is first requested", () => {
     await sendDueAlert(sql, tell, () => 60_000);
     expect(tell).toHaveBeenCalledWith(expect.objectContaining({ taskId: "2" }));
     expect(nextAlert(sql, 60_000)).toBeUndefined();
+  });
+
+  it("projects explicit ApprovalAlertState and transitions schedule purely", () => {
+    const base = { decision: null, withdrawnAt: null, until: 1000, alertAt: 100, alertTries: 0 };
+    expect(approvalAlertStateOf(base, 50)).toEqual({ kind: "scheduled", at: 100, tries: 0 });
+    expect(approvalAlertStateOf(base, 100)).toEqual({ kind: "due", at: 100, tries: 0 });
+    expect(approvalAlertStateOf({ ...base, alertAt: null }, 100)).toEqual({ kind: "done" });
+    expect(approvalAlertStateOf({ ...base, alertAt: 1000 }, 100)).toEqual({ kind: "done" });
+    expect(approvalAlertStateOf({ ...base, decision: '{"allow":true}' }, 100)).toEqual({
+      kind: "closed",
+    });
+    expect(approvalAlertStateOf({ ...base, withdrawnAt: 90 }, 100)).toEqual({ kind: "closed" });
+    expect(approvalAlertStateOf(base, 1000)).toEqual({ kind: "closed" });
+
+    // Claiming before due is a no-op; claiming when due bumps tries and schedules retry.
+    expect(transitionApprovalAlert(base, { kind: "claim", now: 50 })).toEqual({
+      alertAt: 100,
+      alertTries: 0,
+    });
+    const claimed = transitionApprovalAlert(base, { kind: "claim", now: 100 });
+    expect(claimed.alertTries).toBe(1);
+    expect(claimed.alertAt).toBeGreaterThan(100);
+    const inFlight = { ...base, ...claimed };
+    expect(isAlertClaimActive(inFlight, 1, 100)).toBe(true);
+    expect(isAlertClaimActive(inFlight, 2, 100)).toBe(false);
+    expect(isAlertClaimActive({ ...inFlight, withdrawnAt: 105 }, 1, 105)).toBe(false);
+
+    // Failed or thrown keeps retry armed; delivered, unavailable, or accepted clears alertAt.
+    expect(transitionApprovalAlert(inFlight, { kind: "delivery", outcome: "failed" })).toEqual(
+      claimed,
+    );
+    expect(transitionApprovalAlert(inFlight, { kind: "thrown" })).toEqual(claimed);
+    expect(transitionApprovalAlert(inFlight, { kind: "delivery", outcome: "delivered" })).toEqual({
+      alertAt: null,
+      alertTries: 1,
+    });
+    expect(transitionApprovalAlert(inFlight, { kind: "delivery", outcome: "unavailable" })).toEqual(
+      {
+        alertAt: null,
+        alertTries: 1,
+      },
+    );
+    expect(transitionApprovalAlert(inFlight, { kind: "accepted" })).toEqual({
+      alertAt: null,
+      alertTries: 1,
+    });
   });
 });

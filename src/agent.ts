@@ -85,7 +85,6 @@ import {
   approvalReceipts,
   digest,
   refusal,
-  UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovedCall } from "./approvals";
@@ -197,6 +196,12 @@ import type { RadiusArtifactCall } from "./radius-artifacts";
 import type { CatalogTool, Connector, Gate } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
+import {
+  buildConnectorCheckpoint,
+  overtakeQueue,
+  ownDrafts,
+  resolveConnectorWake,
+} from "./connector-call";
 import { DraftFiles } from "./draft-files";
 import { saveAttachments } from "./gmail-attachments";
 import { mailArguments, mailSnapshot, sameMail, sameMailContext, signedGmail } from "./mail";
@@ -206,10 +211,8 @@ import {
   editedCall,
   editedNote,
   isEdited,
-  readMailEdit,
   draftToSend,
 } from "./mail-edit";
-import type { DraftToSend } from "./gmail-sender";
 import type { MailEdit } from "./mail-edit";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
@@ -772,6 +775,8 @@ export class Agent extends DurableObject<Env> {
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   readonly #postingApprovals = new Map<string, string>();
   readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
+  readonly #ownDrafts: ReturnType<typeof ownDrafts>;
+  readonly #overtakes: ReturnType<typeof overtakeQueue>;
   readonly #judging = new Judging();
   readonly #suggesting = new Judging();
   /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
@@ -800,6 +805,8 @@ export class Agent extends DurableObject<Env> {
       throw new Error("Agent Durable Object requires a bound container");
     }
     this.#approvalReceipts = approvalReceipts(ctx.storage.kv);
+    this.#ownDrafts = ownDrafts(ctx.storage.kv);
+    this.#overtakes = overtakeQueue(ctx.storage.kv);
     this.#retries = new ModelRetries(ctx.storage.kv);
     this.#runControl = new RunControl(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
@@ -5213,11 +5220,7 @@ export class Agent extends DurableObject<Env> {
         }
       }
       if (overtake?.length) {
-        const waiting = kv.get<Array<ApprovalAddress>>("overtaking") ?? [];
-        const all = new Map(
-          [...waiting, ...overtake].map((call) => [`${call.taskId}:${call.key}`, call]),
-        );
-        kv.put("overtaking", [...all.values()]);
+        this.#overtakes.enqueue(overtake);
       }
       this.#runControl.applyStorage({ kind: "commitAdmission" });
     });
@@ -5511,8 +5514,7 @@ export class Agent extends DurableObject<Env> {
 
   /** Has the agent read what its owner just wrote, instead of waiting for their yes to a call. */
   async #overtakeApprovals(owner: string): Promise<boolean> {
-    const { kv } = this.ctx.storage;
-    const calls = kv.get<Array<ApprovalAddress>>("overtaking");
+    const calls = this.#overtakes.list();
     if (calls === undefined) {
       return true;
     }
@@ -5523,7 +5525,7 @@ export class Agent extends DurableObject<Env> {
       )) {
         await this.#tellDecision(taskId, key, { allow: false, wrote: true });
       }
-      kv.delete("overtaking");
+      this.#overtakes.complete(calls);
       return true;
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -6941,58 +6943,36 @@ export class Agent extends DurableObject<Env> {
     context: Parameters<ToolRegistration["execute"]>[2],
   ): Promise<ToolExecutionResult | ToolPark> {
     const taskId = String(api.taskId);
-    let tool = askedTool;
-    let args = asked;
-    let edited: MailEdit | undefined;
-    let previous: string | undefined;
-    let answer: ConnectorAnswer | undefined;
-    let answered: JsonObject | undefined;
-    if (api.wake !== undefined) {
-      if (api.wake.reason !== "signal") {
-        return notRun(UNANSWERED);
-      }
-      previous = api.wake.key;
-      const decision = await api.readSignal(Approval, previous, context);
-      if (decision?.kind !== "value") {
-        return notRun(UNANSWERED);
-      }
-      this.#approvalReceipts.remember(taskId, previous);
-      if (!decision.value.allow) {
-        return notRun(refusal(decision.value));
-      }
-      const saved = api.checkpoint;
-      // Only the service's own question was on the card, not the email as it would go out.
-      if (tool.gate !== "approve" && isJsonObject(saved) && saved["mail"] === null) {
-        const { mail: _mail, ...unread } = tool;
-        tool = unread;
-      }
-      if (
-        !isJsonObject(saved) ||
-        saved["key"] !== previous ||
-        saved["mail"] !== (tool.mail ?? null)
-      ) {
-        return notRun("The original connector confirmation is no longer available. Nothing sent.");
-      }
-      if (isJsonObject(saved["args"])) {
-        args = saved["args"];
-      }
-      if (typeof saved["name"] === "string") {
-        tool = { ...tool, name: saved["name"] };
-      }
-      edited = readMailEdit(saved["edited"]);
-      const response = saved["answer"];
-      if (isJsonObject(response) && isJsonObject(response["inputResponses"])) {
-        answer = {
-          inputResponses: response["inputResponses"],
-          ...(typeof response["requestState"] === "string" && {
-            requestState: response["requestState"],
-          }),
-        };
-        answered = isJsonObject(saved["sending"]) ? saved["sending"] : undefined;
-      } else if (response !== undefined || tool.mail === undefined) {
-        return notRun("The connector confirmation could not be restored. Nothing sent.");
-      }
+    const wakeDecision =
+      api.wake?.reason === "signal"
+        ? await api.readSignal(Approval, api.wake.key, context)
+        : undefined;
+    if (api.wake?.reason === "signal" && wakeDecision?.kind === "value") {
+      this.#approvalReceipts.remember(taskId, api.wake.key);
     }
+    const wakeState = resolveConnectorWake({
+      askedTool,
+      askedArgs: asked,
+      ...(api.wake !== undefined && { wake: api.wake }),
+      ...(wakeDecision !== undefined && {
+        decision:
+          wakeDecision.kind === "value"
+            ? { kind: "value", value: { ...wakeDecision.value, at: api.now() } }
+            : { kind: "expired" },
+      }),
+      checkpoint: api.checkpoint,
+    });
+    if (wakeState.kind === "blocked") {
+      return notRun(wakeState.message);
+    }
+    let tool = wakeState.tool;
+    let args = wakeState.args;
+    let edited: MailEdit | undefined = wakeState.kind === "resumed" ? wakeState.edited : undefined;
+    let previous: string | undefined = wakeState.kind === "resumed" ? wakeState.key : undefined;
+    let answer: ConnectorAnswer | undefined =
+      wakeState.kind === "resumed" ? wakeState.answer : undefined;
+    const answered: JsonObject | undefined =
+      wakeState.kind === "resumed" ? wakeState.answered : undefined;
 
     const askAgain = async (
       draft: JsonObject | undefined,
@@ -7022,19 +7002,21 @@ export class Agent extends DurableObject<Env> {
           existing.allow ? "This connector confirmation was already used." : refusal(existing),
         );
       }
+      const nextAnswer = question === undefined ? undefined : yesTo(question);
       return {
         kind: "sleep",
         signals: [Approval.key(key)],
         until,
-        checkpoint: {
+        checkpoint: buildConnectorCheckpoint({
           key,
-          mail: tool.mail ?? null,
-          ...(args !== asked && { args }),
-          ...(tool !== askedTool && { name: tool.name }),
+          tool,
+          askedTool,
+          args,
+          askedArgs: asked,
           ...(edited !== undefined && { edited }),
-          ...(question !== undefined && { answer: yesTo(question) }),
+          ...(nextAnswer !== undefined && { answer: nextAnswer }),
           ...(sending !== undefined && { sending }),
-        },
+        }),
       };
     };
 
@@ -7187,8 +7169,6 @@ export class Agent extends DurableObject<Env> {
     call: Omit<ApprovedCall, "agentId">,
     edited: MailEdit | undefined,
   ): Promise<ToolExecutionResult> {
-    const { kv } = this.ctx.storage;
-    const mark = `ownDraft:${call.taskId}:${call.key}`;
     const written = [
       edited?.body,
       edited?.html,
@@ -7199,7 +7179,7 @@ export class Agent extends DurableObject<Env> {
     ]
       .filter((text) => typeof text === "string")
       .join("\n");
-    let saved = kv.get<Pick<DraftToSend, "draftId" | "messageId">>(mark);
+    let saved = this.#ownDrafts.get(call.taskId, call.key);
     if (saved === undefined) {
       const { draftId } = args;
       if (typeof draftId === "string") {
@@ -7218,7 +7198,7 @@ export class Agent extends DurableObject<Env> {
           );
         }
         saved = { draftId: id, messageId };
-        kv.put(mark, saved);
+        this.#ownDrafts.put(call.taskId, call.key, saved);
       }
     }
     const sent = await this.ctx.exports
@@ -7226,7 +7206,7 @@ export class Agent extends DurableObject<Env> {
         props: { owner: await this.#owner(), agentId: this.#selfId(), target: tool.connector },
       })
       .sendDraft({ ...saved, written }, call);
-    kv.delete(mark);
+    this.#ownDrafts.forget(call.taskId, call.key);
     const note = (hasFailed: boolean) =>
       edited === undefined ? "" : `\n${editedNote(edited, hasFailed)}`;
     if ("problem" in sent) {
@@ -7937,7 +7917,7 @@ export class Agent extends DurableObject<Env> {
       { has: (id) => pendingOps.has(answeredBy(id)) },
     );
     if (
-      this.ctx.storage.kv.get("overtaking") !== undefined &&
+      this.#overtakes.hasPending() &&
       !(await this.#settleInOrder(() => this.#overtakeApprovals(record.owner)))
     ) {
       needsRetry = true;
@@ -7946,6 +7926,9 @@ export class Agent extends DurableObject<Env> {
       await this.#confirmApproval(taskId, key).catch(() => {
         needsRetry = true;
       });
+    }
+    if (ended) {
+      this.#ownDrafts.clearAll();
     }
     if (ended && !needsRetry) {
       await this.#archiveIfAsked(record, stopped ? "aborted" : how).catch(() => {

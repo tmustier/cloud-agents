@@ -390,6 +390,71 @@ export function mailArguments(
   return args;
 }
 
+export type SignedGmailMemoState =
+  | { readonly kind: "unstarted" }
+  | { readonly kind: "started" }
+  | { readonly kind: "saved"; readonly draftId: string };
+
+type StoredSignedGmailSaved = string | { readonly kind: "saved"; readonly draftId: string };
+
+export type SignedGmailTransition =
+  | { readonly kind: "create"; readonly next: { readonly kind: "started" } }
+  | {
+      readonly kind: "ready";
+      readonly draftId: string;
+      readonly next: { readonly kind: "saved"; readonly draftId: string };
+    }
+  | { readonly kind: "uncertain"; readonly next: SignedGmailMemoState };
+
+/** Pure state transition for the write-once Gmail signed-draft memo protocol. */
+export function transitionSignedGmail(
+  state: SignedGmailMemoState,
+  canPrepare: boolean,
+): SignedGmailTransition {
+  switch (state.kind) {
+    case "saved":
+      return { kind: "ready", draftId: state.draftId, next: state };
+    case "started":
+      return { kind: "uncertain", next: state };
+    case "unstarted":
+      return canPrepare
+        ? { kind: "create", next: { kind: "started" } }
+        : { kind: "uncertain", next: state };
+  }
+}
+
+function parseSavedDraftId(value: unknown): string | undefined {
+  if (typeof value === "string" && value !== "") {
+    return value;
+  }
+  if (
+    isJsonObject(value) &&
+    value["kind"] === "saved" &&
+    typeof value["draftId"] === "string" &&
+    value["draftId"] !== ""
+  ) {
+    return value["draftId"];
+  }
+  return undefined;
+}
+
+/**
+ * Reads the Gmail signed-draft memo state from pi-durable's write-once memo slots,
+ * lazily accepting legacy bare string values under `key` and boolean values under `${key}.started`.
+ */
+export async function readSignedGmailMemo(
+  api: Pick<HookApi, "memo">,
+  context: Parameters<HookApi["memo"]>[2],
+  key: string,
+): Promise<SignedGmailMemoState> {
+  const saved = parseSavedDraftId(await api.memo<StoredSignedGmailSaved>(key, context));
+  if (saved !== undefined) {
+    return { kind: "saved", draftId: saved };
+  }
+  const started = await api.memo<JsonValue>(`${key}.started`, context);
+  return started !== undefined ? { kind: "started" } : { kind: "unstarted" };
+}
+
 /** With no signature read in Gmail MCP, prepare once in Drafts. Execution can only recover the saved ID. */
 export async function signedGmail(
   tool: CatalogTool,
@@ -417,14 +482,15 @@ export async function signedGmail(
     );
   }
   const key = `gmail.signed.${await digest(`${connector}__${tool.name}`, JSON.stringify(args))}`;
-  const saved = await api.memo<string>(key, context);
-  if (saved !== undefined) {
-    return { tool: send, args: { draftId: saved } };
-  }
   const uncertain = new Error(
     `Gmail may have saved a signed draft. ${connector}__list_drafts({"view":"DRAFT_VIEW_FULL"}) shows recent drafts. Check the intended version with ${connector}__get_draft, then ${connector}__send_message with just its draftId. Nothing sent.`,
   );
-  if (prepare === undefined || (await api.memo(`${key}.started`, context)) !== undefined) {
+  const state = await readSignedGmailMemo(api, context, key);
+  const decision = transitionSignedGmail(state, prepare !== undefined);
+  if (decision.kind === "ready") {
+    return { tool: send, args: { draftId: decision.draftId } };
+  }
+  if (decision.kind === "uncertain" || prepare === undefined) {
     throw uncertain;
   }
   if (tool.name === "forward") {
@@ -466,7 +532,8 @@ export async function signedGmail(
   if (![draft["to"], draft["cc"], draft["bcc"]].some(hasAddresses)) {
     throw new Error("No recipients to show for this email. Nothing sent.");
   }
-  await api.memo(`${key}.started`, true, context);
+  // pi-durable memos are write-once, so `started` and `saved` occupy two write-once slots.
+  await api.memo(`${key}.started`, { kind: "started" }, context);
   let id: JsonValue | undefined;
   try {
     const result = await prepare.call(connector, "create_draft", draft);
@@ -477,6 +544,11 @@ export async function signedGmail(
   if (typeof id !== "string" || !id) {
     throw uncertain;
   }
-  const draftId = await api.memo(key, id, context);
+  const winner = await api.memo<StoredSignedGmailSaved>(
+    key,
+    { kind: "saved", draftId: id },
+    context,
+  );
+  const draftId = parseSavedDraftId(winner) ?? id;
   return { tool: send, args: { draftId } };
 }

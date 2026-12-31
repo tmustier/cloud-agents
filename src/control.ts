@@ -48,6 +48,8 @@ import { ApprovalAlertJobs } from "./approval-alert-jobs";
 import type { ApprovalNotice } from "./approval-alert";
 import {
   ApprovalConflict,
+  approvalOutcomeOf,
+  approvalPhaseOf,
   approvalToDecide,
   changesOn,
   onlyCall,
@@ -2203,25 +2205,40 @@ export class Control extends DurableObject<Env> {
     taskId: string,
     key: string,
   ): { draftJson?: string; edit?: MailEdit } | undefined {
+    const now = Date.now();
     const row = this.ctx.storage.sql
-      .exec<{ decision: string | null; draft: string | null }>(
-        "SELECT decision, draft FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ? AND withdrawn_at IS NULL AND until > ?",
+      .exec<{
+        decision: string | null;
+        draft: string | null;
+        delivered_at: number | null;
+        withdrawn_at: number | null;
+        until: number;
+      }>(
+        "SELECT decision, draft, delivered_at, withdrawn_at, until FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ?",
         agentId,
         taskId,
         key,
-        Date.now(),
       )
       .toArray()[0];
-    if (row === undefined || row.decision === null) {
+    if (row === undefined || row.until <= now) {
       return undefined;
     }
-    const decision = parseDecision(row.decision);
-    if (decision?.allow !== true) {
+    const decision = row.decision === null ? undefined : parseDecision(row.decision);
+    const phase = approvalPhaseOf(
+      {
+        until: row.until,
+        ...(decision !== undefined && { decision }),
+        ...(row.delivered_at !== null && { deliveredAt: row.delivered_at }),
+        ...(row.withdrawn_at !== null && { withdrawnAt: row.withdrawn_at }),
+      },
+      now,
+    );
+    if ((phase.kind !== "decided" && phase.kind !== "delivered") || !phase.decision.allow) {
       return undefined;
     }
     return {
       ...(row.draft !== null && { draftJson: row.draft }),
-      ...(decision.edit !== undefined && { edit: decision.edit }),
+      ...(phase.decision.edit !== undefined && { edit: phase.decision.edit }),
     };
   }
 
@@ -2296,32 +2313,43 @@ export class Control extends DurableObject<Env> {
         tool: string;
         owner: string | null;
         decision: string | null;
+        delivered_at: number | null;
         withdrawn_at: number | null;
         until: number;
         prompts: string | null;
       }>(
-        `SELECT tool, owner, decision, withdrawn_at, until, prompts FROM approvals
+        `SELECT tool, owner, decision, delivered_at, withdrawn_at, until, prompts FROM approvals
       WHERE agent_id = ? AND COALESCE(result_task_id, task_id) = ? ORDER BY created_at, rowid`,
         agent,
         task,
       )
       .toArray()
       .flatMap((row): Array<ApprovalOutcome> => {
-        const who = {
-          tool: row.tool,
-          owner: row.owner ?? this.#owner(),
-          ...storedPrompts(row.prompts),
-        };
-        if (row.withdrawn_at !== null) {
-          return [{ ...who, outcome: "withdrawn", at: row.withdrawn_at }];
+        const decision = row.decision === null ? undefined : parseDecision(row.decision);
+        if (row.withdrawn_at === null && row.decision !== null && decision === undefined) {
+          return [];
         }
-        if (row.decision !== null) {
-          const decision = parseDecision(row.decision);
-          return decision === undefined
-            ? []
-            : [{ ...who, outcome: outcomeOf(decision), at: decision.at }];
+        const phase = approvalPhaseOf(
+          {
+            until: row.until,
+            ...(decision !== undefined && { decision }),
+            ...(row.delivered_at !== null && { deliveredAt: row.delivered_at }),
+            ...(row.withdrawn_at !== null && { withdrawnAt: row.withdrawn_at }),
+          },
+          now,
+        );
+        const outcome = approvalOutcomeOf(phase);
+        if (outcome === undefined) {
+          return [];
         }
-        return row.until > now ? [] : [{ ...who, outcome: "expired", at: row.until }];
+        return [
+          {
+            tool: row.tool,
+            owner: row.owner ?? this.#owner(),
+            ...storedPrompts(row.prompts),
+            ...outcome,
+          },
+        ];
       });
   }
 
@@ -2392,7 +2420,7 @@ export class Control extends DurableObject<Env> {
     };
     if (decision === undefined) {
       this.ctx.storage.sql.exec(
-        "UPDATE approvals SET decision = ?, slack_actor = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND decision IS NULL",
+        "UPDATE approvals SET decision = ?, slack_actor = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND decision IS NULL AND withdrawn_at IS NULL AND delivered_at IS NULL",
         JSON.stringify(made),
         slackActor ?? null,
         agentId,
@@ -2442,7 +2470,7 @@ export class Control extends DurableObject<Env> {
 
   markApprovalDelivered(agentId: string, taskId: string, key: string): void {
     this.ctx.storage.sql.exec(
-      "UPDATE approvals SET delivered_at = COALESCE(delivered_at, ?) WHERE agent_id = ? AND task_id = ? AND key = ?",
+      "UPDATE approvals SET delivered_at = COALESCE(delivered_at, ?) WHERE agent_id = ? AND task_id = ? AND key = ? AND decision IS NOT NULL AND withdrawn_at IS NULL",
       Date.now(),
       agentId,
       taskId,
@@ -3057,7 +3085,7 @@ export class Control extends DurableObject<Env> {
   closeUndelivered(agentId: string, taskId: string, key: string): boolean {
     const delivered =
       this.ctx.storage.sql.exec(
-        `UPDATE approvals SET withdrawn_at = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND delivered_at IS NULL`,
+        `UPDATE approvals SET withdrawn_at = COALESCE(withdrawn_at, ?) WHERE agent_id = ? AND task_id = ? AND key = ? AND delivered_at IS NULL`,
         Date.now(),
         agentId,
         taskId,
@@ -5880,11 +5908,4 @@ function parseDecision(raw: string): ApprovalDecision | undefined {
     decision.edit = edit;
   }
   return decision;
-}
-
-function outcomeOf({ allow, wrote, edit }: ApprovalDecision): ApprovalOutcome["outcome"] {
-  if (allow) {
-    return edit === undefined ? "approved" : "edited";
-  }
-  return wrote === true ? "overtaken" : "refused";
 }

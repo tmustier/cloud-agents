@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { SlackCardStore } from "../src/slack-card-store.ts";
+import {
+  afterSlackCardUpdate,
+  SLACK_CARD_RETRY_MS,
+  slackCardPhaseOf,
+  SlackCardStore,
+} from "../src/slack-card-store.ts";
 import { nodeSql } from "./node-sql.ts";
 
 const call = { agentId: "a", taskId: "1", key: "same" };
@@ -100,4 +105,55 @@ it("does not repeat a successful edit when the delivery receipt arrives", async 
   await store.retireOne(token, 20);
   expect(post).toHaveBeenCalledTimes(1);
   expect(store.next()).toBeUndefined();
+});
+
+it("projects SlackCardPhase and post-update transitions explicitly", () => {
+  const base = {
+    shown: 0,
+    retryAt: 0,
+    until: 500,
+    deliveredAt: null,
+    withdrawnAt: null,
+    allow: null,
+    wrote: null,
+    actor: null,
+  };
+  expect(slackCardPhaseOf(base, 100)).toEqual({ kind: "waiting", wakeAt: 500 });
+  expect(slackCardPhaseOf(base, 500)).toEqual({
+    kind: "needs_update",
+    resolution: { ended: "Expired" },
+    dueAt: 500,
+  });
+
+  const decided = { ...base, allow: 1, actor: "U1" };
+  expect(slackCardPhaseOf(decided, 100)).toEqual({
+    kind: "needs_update",
+    resolution: { allow: true, actor: "U1" },
+    dueAt: 0,
+  });
+  expect(afterSlackCardUpdate(decided, { kind: "failed" }, 100)).toEqual({
+    kind: "backoff",
+    retryAt: 100 + SLACK_CARD_RETRY_MS,
+  });
+  expect(afterSlackCardUpdate(decided, { kind: "updated" }, 100)).toEqual({
+    kind: "watch_delivery",
+  });
+  expect(afterSlackCardUpdate(decided, { kind: "gone" }, 100)).toEqual({
+    kind: "retire",
+  });
+  expect(afterSlackCardUpdate({ ...decided, deliveredAt: 105 }, { kind: "updated" }, 110)).toEqual({
+    kind: "retire",
+  });
+
+  const watching = { ...decided, shown: 1 };
+  expect(slackCardPhaseOf(watching, 100)).toEqual({ kind: "watching_delivery", wakeAt: 500 });
+  expect(slackCardPhaseOf({ ...watching, deliveredAt: 120 }, 130)).toEqual({
+    kind: "ready_to_retire",
+    dueAt: 0,
+  });
+  expect(slackCardPhaseOf({ ...watching, withdrawnAt: 120 }, 130)).toEqual({
+    kind: "needs_update",
+    resolution: { ended: "Withdrawn" },
+    dueAt: 0,
+  });
 });

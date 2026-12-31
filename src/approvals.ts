@@ -131,6 +131,254 @@ export type ApprovalRecord = ApprovalAsk & {
   withdrawnAt?: number;
 };
 
+export type ApprovalDecisionKind = "allow" | "refuse" | "overtaken";
+
+export function decisionKindOf(decision: ApprovalDecision): ApprovalDecisionKind {
+  if (decision.allow) {
+    return "allow";
+  }
+  return decision.wrote === true ? "overtaken" : "refuse";
+}
+
+export function decisionOutcomeOf({
+  allow,
+  wrote,
+  edit,
+}: ApprovalDecision): "approved" | "edited" | "refused" | "overtaken" {
+  if (allow) {
+    return edit === undefined ? "approved" : "edited";
+  }
+  return wrote === true ? "overtaken" : "refused";
+}
+
+/** Explicit approval record phase matching `specs/ApprovalLifecycle.tla`. */
+export type ApprovalPhase =
+  | { readonly kind: "pending"; readonly until: number }
+  | { readonly kind: "decided"; readonly decision: ApprovalDecision; readonly until: number }
+  | {
+      readonly kind: "delivered";
+      readonly decision: ApprovalDecision;
+      readonly deliveredAt: number;
+    }
+  | {
+      readonly kind: "withdrawn";
+      readonly withdrawnAt: number;
+      readonly decision?: ApprovalDecision;
+    }
+  | {
+      readonly kind: "expired";
+      readonly until: number;
+      readonly decision?: ApprovalDecision;
+    };
+
+export type ApprovalPhaseInput = Pick<
+  ApprovalRecord,
+  "decision" | "deliveredAt" | "withdrawnAt" | "until"
+>;
+
+/** Projects a persisted approval row into its mutually exclusive `ApprovalPhase`. */
+export function approvalPhaseOf(record: ApprovalPhaseInput, now: number): ApprovalPhase {
+  if (record.deliveredAt !== undefined && record.decision !== undefined) {
+    return {
+      kind: "delivered",
+      decision: record.decision,
+      deliveredAt: record.deliveredAt,
+    };
+  }
+  if (record.withdrawnAt !== undefined) {
+    return {
+      kind: "withdrawn",
+      withdrawnAt: record.withdrawnAt,
+      ...(record.decision !== undefined && { decision: record.decision }),
+    };
+  }
+  if (record.until <= now) {
+    return {
+      kind: "expired",
+      until: record.until,
+      ...(record.decision !== undefined && { decision: record.decision }),
+    };
+  }
+  if (record.decision !== undefined) {
+    return {
+      kind: "decided",
+      decision: record.decision,
+      until: record.until,
+    };
+  }
+  return { kind: "pending", until: record.until };
+}
+
+export type ApprovalEvent =
+  | { readonly kind: "decide"; readonly decision: ApprovalDecision; readonly now: number }
+  | { readonly kind: "overtake"; readonly at: number }
+  | { readonly kind: "deliver"; readonly at: number }
+  | { readonly kind: "withdrawOpen"; readonly at: number }
+  | { readonly kind: "closeUndelivered"; readonly at: number }
+  | { readonly kind: "expire"; readonly now: number };
+
+export type ApprovalTransitionResult =
+  | { readonly ok: true; readonly phase: ApprovalPhase; readonly changed: boolean }
+  | { readonly ok: false; readonly reason: string };
+
+function sameEdit(one: MailEdit | undefined, other: MailEdit | undefined): boolean {
+  return JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+}
+
+/** Pure transition function for `ApprovalPhase` matching `specs/ApprovalLifecycle.tla`. */
+export function transitionApproval(
+  phase: ApprovalPhase,
+  event: ApprovalEvent,
+): ApprovalTransitionResult {
+  switch (event.kind) {
+    case "decide": {
+      if (phase.kind === "pending") {
+        if (event.now >= phase.until) {
+          return { ok: false, reason: "This approval has expired." };
+        }
+        return {
+          ok: true,
+          phase: { kind: "decided", decision: event.decision, until: phase.until },
+          changed: true,
+        };
+      }
+      if (phase.kind === "decided") {
+        if (event.now >= phase.until) {
+          return { ok: false, reason: "This approval has expired." };
+        }
+        if (phase.decision.allow !== event.decision.allow) {
+          return {
+            ok: false,
+            reason: `This call was already ${phase.decision.allow ? "approved" : "refused"}`,
+          };
+        }
+        if (!sameEdit(phase.decision.edit, event.decision.edit)) {
+          return {
+            ok: false,
+            reason:
+              phase.decision.edit !== undefined
+                ? "This call was already approved with different edits."
+                : "This call was already approved without edits.",
+          };
+        }
+        return { ok: true, phase, changed: false };
+      }
+      return {
+        ok: false,
+        reason: "No pending approval for this call. It was already decided, stopped or expired.",
+      };
+    }
+
+    case "overtake": {
+      if (phase.kind === "pending") {
+        if (event.at >= phase.until) {
+          return { ok: true, phase, changed: false };
+        }
+        return {
+          ok: true,
+          phase: {
+            kind: "decided",
+            decision: { allow: false, wrote: true, at: event.at },
+            until: phase.until,
+          },
+          changed: true,
+        };
+      }
+      if (phase.kind === "decided" && phase.decision.wrote === true && event.at < phase.until) {
+        return { ok: true, phase, changed: false };
+      }
+      return { ok: true, phase, changed: false };
+    }
+
+    case "deliver": {
+      if (phase.kind === "delivered") {
+        return { ok: true, phase, changed: false };
+      }
+      if (phase.kind === "decided") {
+        return {
+          ok: true,
+          phase: { kind: "delivered", decision: phase.decision, deliveredAt: event.at },
+          changed: true,
+        };
+      }
+      if (phase.kind === "expired" && phase.decision !== undefined) {
+        return {
+          ok: true,
+          phase: { kind: "delivered", decision: phase.decision, deliveredAt: event.at },
+          changed: true,
+        };
+      }
+      return {
+        ok: false,
+        reason:
+          phase.kind === "withdrawn"
+            ? "Cannot mark a withdrawn approval as delivered."
+            : "Cannot mark an undecided approval as delivered.",
+      };
+    }
+
+    case "withdrawOpen": {
+      if (phase.kind !== "pending" || event.at >= phase.until) {
+        return { ok: true, phase, changed: false };
+      }
+      return {
+        ok: true,
+        phase: { kind: "withdrawn", withdrawnAt: event.at },
+        changed: true,
+      };
+    }
+
+    case "closeUndelivered": {
+      if (phase.kind === "delivered" || phase.kind === "withdrawn") {
+        return { ok: true, phase, changed: false };
+      }
+      return {
+        ok: true,
+        phase: {
+          kind: "withdrawn",
+          withdrawnAt: event.at,
+          ...(phase.kind !== "pending" &&
+            phase.decision !== undefined && { decision: phase.decision }),
+        },
+        changed: true,
+      };
+    }
+
+    case "expire": {
+      if (phase.kind === "pending" && event.now >= phase.until) {
+        return { ok: true, phase: { kind: "expired", until: phase.until }, changed: true };
+      }
+      if (phase.kind === "decided" && event.now >= phase.until) {
+        return {
+          ok: true,
+          phase: { kind: "expired", until: phase.until, decision: phase.decision },
+          changed: true,
+        };
+      }
+      return { ok: true, phase, changed: false };
+    }
+  }
+}
+
+/** Public outcome projection of an `ApprovalPhase` for tool results; undefined while still pending. */
+export function approvalOutcomeOf(
+  phase: ApprovalPhase,
+): { readonly outcome: ApprovalOutcome["outcome"]; readonly at: number } | undefined {
+  switch (phase.kind) {
+    case "pending":
+      return undefined;
+    case "withdrawn":
+      return { outcome: "withdrawn", at: phase.withdrawnAt };
+    case "decided":
+    case "delivered":
+      return { outcome: decisionOutcomeOf(phase.decision), at: phase.decision.at };
+    case "expired":
+      return phase.decision !== undefined
+        ? { outcome: decisionOutcomeOf(phase.decision), at: phase.decision.at }
+        : { outcome: "expired", at: phase.until };
+  }
+}
+
 type Preview = (tool: string, args: JsonObject) => Promise<JsonObject | undefined>;
 
 /** The same first card on each wake, even if the draft has since changed. */
@@ -299,17 +547,14 @@ export function approvalToDecide(
   const isMeant = (one: ApprovalRecord) =>
     one.key.startsWith(prefix) &&
     (of === undefined || (one.agentId === of.agentId && one.taskId === of.taskId));
-  const waiting = pending.filter((one) => isMeant(one) && one.withdrawnAt === undefined);
+  const waiting = pending.filter(
+    (one) => isMeant(one) && approvalPhaseOf(one, now).kind === "pending",
+  );
   if (waiting.length > 1) {
     throw new ApprovalConflict(`${prefix} matches ${waiting.length} approvals`);
   }
   const untold = recent.filter(
-    (one) =>
-      isMeant(one) &&
-      one.decision !== undefined &&
-      one.deliveredAt === undefined &&
-      one.withdrawnAt === undefined &&
-      one.until > now,
+    (one) => isMeant(one) && approvalPhaseOf(one, now).kind === "decided",
   );
   const found = waiting[0] ?? (untold.length === 1 ? untold[0] : undefined);
   if (found === undefined) {

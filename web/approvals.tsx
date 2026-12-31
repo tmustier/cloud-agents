@@ -26,6 +26,7 @@ import { editOf, LetterEditor, letterOf, LetterPreview } from "./letter-editor.t
 import type { Letter } from "./letter-editor.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
+import { onDeparture } from "./owner.ts";
 
 export type Approvals = {
   waiting: ReadonlyArray<Approval>;
@@ -43,6 +44,11 @@ const SHORT_LINES = 8;
 /** What was to change, by call, when it could not be sent: its card comes back with the words in it. */
 const unsentChanges = new Map<string, string>();
 const unsentLetters = new Map<string, Letter>();
+
+onDeparture(() => {
+  unsentChanges.clear();
+  unsentLetters.clear();
+});
 
 type LeavingApproval = { key: string; said: string; about: string };
 
