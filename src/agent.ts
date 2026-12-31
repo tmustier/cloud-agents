@@ -6281,6 +6281,14 @@ export class Agent extends DurableObject<Env> {
     if (upstream === null) {
       return Response.json({ error: "the desktop did not answer" }, { status: 502 });
     }
+    if (sessionId !== undefined && !(await this.#isWebSessionActive(sessionId))) {
+      try {
+        upstream.close(1000, "session revoked");
+      } catch {
+        // Ignore already-closed socket.
+      }
+      return Response.json({ error: "session revoked" }, { status: 401 });
+    }
     if (channel === "stream" && sessionId === undefined) {
       // Passed on as it is, so a slow viewer holds the gateway back, which then skips frames.
       return gateway;

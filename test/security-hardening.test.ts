@@ -7,7 +7,7 @@ import {
   isCloudflareBuildsPath,
   isGitHubWriteToRepo,
 } from "../src/egress-policy.ts";
-import { isBlockedEnvSecretName } from "../src/secrets.ts";
+import { isBlockedEnvSecretName, isBlockedKeepSecretName } from "../src/secrets.ts";
 import { SecretStore } from "../src/secret-store.ts";
 import { Control, Egress, fake, nodeState, objects } from "./node-worker.ts";
 
@@ -470,7 +470,7 @@ describe("live-service security hardening", () => {
     );
     expect(gqlRes.status).toBe(403);
 
-    // Workers Builds path guard normalizes %-encoding and // segments.
+    // Workers Builds path guard normalizes %-encoding, // segments, and fails closed on undecodable paths.
     expect(
       isCloudflareBuildsPath("api.cloudflare.com", "/client/v4/accounts/abc/%62uilds/triggers"),
     ).toBe(true);
@@ -478,10 +478,13 @@ describe("live-service security hardening", () => {
       isCloudflareBuildsPath("api.cloudflare.com", "//client/v4/accounts/abc/builds/triggers"),
     ).toBe(true);
     expect(
+      isCloudflareBuildsPath("api.cloudflare.com", "/%63lient/v4/accounts/a/%62uilds/triggers/%2f"),
+    ).toBe(true);
+    expect(
       buildsRequestAllowed("POST", "/client/v4/accounts/0123abcd/builds/%74riggers/1/builds"),
     ).toBe(false);
 
-    // Expanded runtime-hijacking env secret names are blocked.
+    // Expanded runtime-hijacking env secret names are blocked, while owner credentials remain allowed manually.
     for (const name of [
       "TAR_OPTIONS",
       "RIPGREP_CONFIG_PATH",
@@ -489,14 +492,26 @@ describe("live-service security hardening", () => {
       "PIP_CONFIG_FILE",
       "UV_INDEX_URL",
       "GH_HOST",
-      "GITHUB_TOKEN",
       "SSH_ASKPASS",
       "BUN_OPTIONS",
       "RUSTC_WRAPPER",
+      "GNUMAKEFLAGS",
+      "GOFLAGS",
+      "OPENSSL_CONF",
       "UID",
       "EXECIGNORE",
     ]) {
       expect(isBlockedEnvSecretName(name), name).toBe(true);
+      expect(isBlockedKeepSecretName(name), name).toBe(true);
+    }
+    for (const keepOnly of [
+      "GITHUB_TOKEN",
+      "CARGO_REGISTRY_TOKEN",
+      "UV_PUBLISH_TOKEN",
+      "SSH_PRIVATE_KEY",
+    ]) {
+      expect(isBlockedEnvSecretName(keepOnly), keepOnly).toBe(false);
+      expect(isBlockedKeepSecretName(keepOnly), keepOnly).toBe(true);
     }
   });
 });

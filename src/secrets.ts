@@ -99,19 +99,57 @@ const BLOCKED_ENV_EXACT = new Set([
   "PAGER",
   "BROWSER",
   "JAVA_TOOL_OPTIONS",
+  "JDK_JAVA_OPTIONS",
+  "_JAVA_OPTIONS",
   "LESSOPEN",
   "PS0",
   "PS1",
   "PS2",
   "PS4",
   "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
   "MAKEFLAGS",
+  "GNUMAKEFLAGS",
+  "MAKEFILES",
   "TAR_OPTIONS",
   "RIPGREP_CONFIG_PATH",
-  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "GH_HOST",
+  "GH_CONFIG_DIR",
+  "PIP_INDEX_URL",
+  "PIP_EXTRA_INDEX_URL",
+  "PIP_CONFIG_FILE",
+  "UV_INDEX_URL",
+  "UV_CONFIG_FILE",
+  "SSH_ASKPASS",
+  "SSH_ASKPASS_REQUIRE",
+  "SUDO_ASKPASS",
+  "BUN_OPTIONS",
+  "GOFLAGS",
+  "RUSTC",
   "RUSTC_WRAPPER",
+  "RUSTC_WORKSPACE_WRAPPER",
+  "RUSTFLAGS",
   "CC",
   "CXX",
+  "OPENSSL_CONF",
+  "GCONV_PATH",
+  "GLIBC_TUNABLES",
+  "SHELLOPTS",
+  "BASHOPTS",
+  "BASH_VERSINFO",
+  "PYTHONINSPECT",
+  "PYTHONBREAKPOINT",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "WGETRC",
+  "DOCKER_HOST",
+  "HISTFILE",
+  "VIMINIT",
+  "MANPAGER",
+  "LUA_INIT",
+  "PERL5DB",
   "EXECIGNORE",
   "UID",
   "EUID",
@@ -119,27 +157,39 @@ const BLOCKED_ENV_EXACT = new Set([
   "BASHPID",
 ]);
 
-const BLOCKED_ENV_PREFIXES = [
-  "LD_",
-  "DYLD_",
-  "GIT_",
-  "BRIDGE_",
-  "BASH_FUNC_",
-  "NPM_CONFIG_",
+const BLOCKED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "BRIDGE_", "BASH_FUNC_", "NPM_CONFIG_"];
+
+const BLOCKED_KEEP_EXTRA_EXACT = new Set(["GITHUB_TOKEN"]);
+
+const BLOCKED_KEEP_EXTRA_PREFIXES = [
   "PIP_",
   "UV_",
   "GH_",
   "CARGO_",
   "BUN_",
   "SSH_",
+  "YARN_",
+  "COREPACK_",
 ];
 
-// agent-rule (not a user rule): 2026-12-30 — block runtime-hijacking env variable names in keep_secret.
-/** Whether `name` alters runtime/shell/proxy execution and must not be written by an agent via `keep_secret`. */
+// agent-rule (not a user rule): 2026-12-30 — block runtime-hijacking env variable names in exported secrets.
+/** Whether `name` alters runtime/shell/proxy execution and must not be stored as an exported secret. */
 export function isBlockedEnvSecretName(name: string): boolean {
   const upper = name.toUpperCase();
   return (
     BLOCKED_ENV_EXACT.has(upper) || BLOCKED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
+}
+
+/** Stricter check for agent-initiated `keep_secret`, also blocking broad tool/CLI prefixes that owners may still store manually. */
+export function isBlockedKeepSecretName(name: string): boolean {
+  if (isBlockedEnvSecretName(name)) {
+    return true;
+  }
+  const upper = name.toUpperCase();
+  return (
+    BLOCKED_KEEP_EXTRA_EXACT.has(upper) ||
+    BLOCKED_KEEP_EXTRA_PREFIXES.some((prefix) => upper.startsWith(prefix))
   );
 }
 const SLOT = "{secret}";

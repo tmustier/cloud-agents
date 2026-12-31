@@ -105,7 +105,7 @@ import { settingsPage, signInAnswer } from "./sign-in-page";
 import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
 import {
   describeUse,
-  isBlockedEnvSecretName,
+  isBlockedKeepSecretName,
   isSameRepo,
   isSameUse,
   secretExports,
@@ -1534,7 +1534,10 @@ export class Control extends DurableObject<Env> {
     }
     const existing = this.#secrets.forAgent(agentId).find(({ name }) => name === to.name);
     const effectiveKind = to.use?.kind ?? existing?.use.kind;
-    if ((effectiveKind === "env" || effectiveKind === "proxy") && isBlockedEnvSecretName(to.name)) {
+    if (
+      (effectiveKind === "env" || effectiveKind === "proxy") &&
+      isBlockedKeepSecretName(to.name)
+    ) {
       return `${to.name} is a reserved runtime variable and cannot be kept as an exported secret.`;
     }
     if (existing === undefined) {

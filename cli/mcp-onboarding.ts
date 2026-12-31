@@ -1077,9 +1077,9 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
               .toLowerCase();
             const host = parsedUrl.hostname.toLowerCase();
             if (configuredDomain !== undefined && configuredDomain !== "") {
-              if (host !== configuredDomain) {
+              if (host !== configuredDomain || parsedUrl.port !== "") {
                 throw new Error(
-                  `Refusing to pair bootstrap API_TOKEN with host "${host}": .env sets CLOUD_AGENTS_DOMAIN="${configuredDomain}".`,
+                  `Refusing to pair bootstrap API_TOKEN with host "${parsedUrl.host}": .env sets CLOUD_AGENTS_DOMAIN="${configuredDomain}".`,
                 );
               }
             } else if (lastDeployedOrigin !== undefined) {

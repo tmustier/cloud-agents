@@ -297,6 +297,21 @@ describe("MCP protocol core", () => {
         addWriteRes["result"]["isError"],
     ).toBe(true);
 
+    const addDefaultAccessRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 315,
+      method: "tools/call",
+      params: {
+        name: "connectors_manage",
+        arguments: { action: "add", id: "lin2", service: "linear" },
+      },
+    });
+    expect(
+      isJsonObject(addDefaultAccessRes) &&
+        isJsonObject(addDefaultAccessRes["result"]) &&
+        addDefaultAccessRes["result"]["isError"],
+    ).toBe(true);
+
     const listRes = await server.handlePayload({ jsonrpc: "2.0", id: 32, method: "tools/list" });
     const listedTools =
       isJsonObject(listRes) &&

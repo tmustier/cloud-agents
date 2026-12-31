@@ -2485,9 +2485,9 @@ export function createRemoteSurface(
               const access = str(args, "access");
               const hasTarget =
                 str(args, "url") !== undefined || str(args, "service") !== undefined;
-              if (!hasTarget || (access !== undefined && access !== "read")) {
+              if (!hasTarget || access !== "read") {
                 throw new Error(
-                  "Adding a connector with non-read access (or updating an existing connector's access) is disabled when --no-approvals is active.",
+                  'Adding a connector without explicit access="read" (or updating an existing connector\'s access) is disabled when --no-approvals is active.',
                 );
               }
             }

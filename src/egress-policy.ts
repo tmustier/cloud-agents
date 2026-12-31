@@ -112,7 +112,7 @@ export function isCloudflareBuildsPath(host: string, path: string): boolean {
   }
   const segments = decodePathSegments(path);
   if (segments === undefined) {
-    return /^\/+client\/+v4\/+accounts\//i.test(path) || /builds/i.test(path);
+    return true;
   }
   return (
     segments.length >= 5 &&
