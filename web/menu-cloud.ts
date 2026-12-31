@@ -198,9 +198,12 @@ export function letCloudOut(main: HTMLElement): void {
     return;
   }
   nextGeneration(main);
-  const both = [cloud, dotOf(main)].filter((one) => one !== null);
+  const dot = dotOf(main);
+  const both = [cloud, dot].filter((one) => one !== null);
+  // Not `transition: none` for the cloud, which would also have it take presses at once, on its way over the menu's rows.
+  cloud.style.transitionDuration = "0s";
+  dot?.style.setProperty("transition", "none");
   for (const one of both) {
-    one.style.transition = "none";
     one.style.setProperty("--menu-out", "0");
   }
   findHome(main);
@@ -209,6 +212,7 @@ export function letCloudOut(main: HTMLElement): void {
     void getComputedStyle(one).translate;
     one.style.removeProperty("--menu-out");
     one.style.removeProperty("transition");
+    one.style.removeProperty("transition-duration");
   }
 }
 

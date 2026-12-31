@@ -5501,77 +5501,120 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       return Number(value);
     };
-    await during(async () => {
-      await page.enableTouch();
-      await until(`document.querySelector('.focus button[aria-label="Menu"]') !== null`);
-
-      const threadsY = await rowY("/");
-      await page.touch("touchStart", 40, 400);
-      for (const x of [90, 150, 220]) {
-        await page.touch("touchMove", x, 400);
+    /** What the page heard of the finger, for a failure that leaves the menu as it was (#108). */
+    const heard = async (steps: () => Promise<void>) => {
+      await page.run(`(() => {
+        window.heard = [];
+        for (const type of ["pointerdown", "pointerup", "pointercancel", "touchcancel", "click"]) {
+          window.addEventListener(type, (event) => {
+            const on = event.target instanceof Element ? event.target.closest("button, a, nav, section") : null;
+            window.heard.push([
+              type,
+              Math.round(event.timeStamp),
+              Math.round(performance.now()),
+              Math.round(event.clientX ?? -1),
+              Math.round(event.clientY ?? -1),
+              on === null ? "" : on.cloneNode(false).outerHTML.slice(0, 120),
+              document.querySelector("main").dataset.menu ?? "shut",
+            ].join(" "));
+          }, true);
+        }
+      })()`);
+      try {
+        await steps();
+      } catch (error) {
+        const { value } = await page.run(`window.heard.slice(-30).join("\\n")`);
+        throw new Error(
+          `The page heard (event, its time, when heard, where, on what, menu):\n${String(value)}`,
+          {
+            cause: error,
+          },
+        );
       }
-      for (const y of [360, 310, threadsY]) {
-        await page.touch("touchMove", 210, y);
-      }
-      await until(
-        `document.querySelector('.place-menu a[href="/"]')?.dataset.over === "" && document.querySelector("main").dataset.menu === "open"`,
-      );
-      await page.touch("touchEnd");
-      await until(
-        `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
-      );
+    };
+    await during(() =>
+      heard(async () => {
+        await page.enableTouch();
+        await until(`document.querySelector('.focus button[aria-label="Menu"]') !== null`);
 
-      const scheduledY = await rowY("/scheduled");
-      await until(
-        `(() => { const box = document.querySelector(".list .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
-      );
-      const { value: btn } = await page.run(`(() => {
+        const threadsY = await rowY("/");
+        await page.touch("touchStart", 40, 400);
+        for (const x of [90, 150, 220]) {
+          await page.touch("touchMove", x, 400);
+        }
+        for (const y of [360, 310, threadsY]) {
+          await page.touch("touchMove", 210, y);
+        }
+        await until(
+          `document.querySelector('.place-menu a[href="/"]')?.dataset.over === "" && document.querySelector("main").dataset.menu === "open"`,
+        );
+        await page.touch("touchEnd");
+        await until(
+          `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
+        );
+
+        const scheduledY = await rowY("/scheduled");
+        await until(
+          `(() => { const box = document.querySelector(".list .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+        );
+        const { value: btn } = await page.run(`(() => {
         const box = document.querySelector(".list .cloud-button").getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
       })()`);
-      if (!isJsonObject(btn)) {
-        throw new Error("No menu button on Threads");
-      }
-      const [bx, by] = [Number(btn["x"]), Number(btn["y"])];
-      await page.touch("touchStart", bx, by);
-      for (const y of [by + 30, (by + scheduledY) / 2, scheduledY]) {
-        await page.touch("touchMove", bx, y);
-      }
-      await until(
-        `document.querySelector('.place-menu a[href="/scheduled"]')?.dataset.over === ""`,
-      );
-      await page.touch("touchEnd");
-      await until(
-        `location.pathname === "/scheduled" && document.querySelector("main").dataset.menu === undefined`,
-      );
+        if (!isJsonObject(btn)) {
+          throw new Error("No menu button on Threads");
+        }
+        const [bx, by] = [Number(btn["x"]), Number(btn["y"])];
+        await page.touch("touchStart", bx, by);
+        for (const y of [by + 30, (by + scheduledY) / 2, scheduledY]) {
+          await page.touch("touchMove", bx, y);
+        }
+        await until(
+          `document.querySelector('.place-menu a[href="/scheduled"]')?.dataset.over === ""`,
+        );
+        await page.touch("touchEnd");
+        await until(
+          `location.pathname === "/scheduled" && document.querySelector("main").dataset.menu === undefined`,
+        );
 
-      const settingsY = await rowY("/settings");
-      const archiveY = await rowY("/archive");
-      await until(
-        `(() => { const box = document.querySelector(".place [data-menu-button]")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
-      );
-      const { value: scheduledBtn } = await page.run(`(() => {
+        const settingsY = await rowY("/settings");
+        const archiveY = await rowY("/archive");
+        await until(
+          `(() => { const box = document.querySelector(".place [data-menu-button]")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+        );
+        const { value: scheduledBtn } = await page.run(`(() => {
         const box = document.querySelector(".place [data-menu-button]").getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
       })()`);
-      if (!isJsonObject(scheduledBtn)) {
-        throw new Error("No menu button on Scheduled");
-      }
-      await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
-      await page.touch("touchEnd");
-      await until(`document.querySelector("main").dataset.menu === "open"`);
-      expect((await page.run(`document.querySelector("main").dataset.menu`)).value).toBe("open");
-      await until(`document.querySelector("main > .place").getBoundingClientRect().left > 120`);
-      await page.touch("touchStart", 120, archiveY);
-      for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
-        await page.touch("touchMove", 120, y);
-      }
-      await until(`document.querySelector('.place-menu a[href="/settings"]')?.dataset.over === ""`);
-      await page.touch("touchEnd");
-      await until(
-        `location.pathname === "/settings" && document.querySelector("main").dataset.menu === undefined`,
-      );
-    });
+        if (!isJsonObject(scheduledBtn)) {
+          throw new Error("No menu button on Scheduled");
+        }
+        await page.run(`new MutationObserver(() => {
+        if (document.querySelector("main").dataset.menu === "open") {
+          window.cloudAsItLeaves ??= getComputedStyle(document.querySelector(".menu-cloud")).pointerEvents;
+        }
+      }).observe(document.querySelector("main"), { attributeFilter: ["data-menu"] })`);
+        await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
+        await page.touch("touchEnd");
+        await until(`document.querySelector("main").dataset.menu === "open"`);
+        expect((await page.run(`window.cloudAsItLeaves`)).value).toBe("none");
+        await until(
+          `getComputedStyle(document.querySelector(".menu-cloud")).pointerEvents === "auto"`,
+        );
+        await until(`document.querySelector("main > .place").getBoundingClientRect().left > 120`);
+        await page.touch("touchStart", 120, archiveY);
+        for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
+          await page.touch("touchMove", 120, y);
+        }
+        await until(
+          `document.querySelector('.place-menu a[href="/settings"]')?.dataset.over === ""`,
+        );
+        await page.touch("touchEnd");
+        await until(
+          `location.pathname === "/settings" && document.querySelector("main").dataset.menu === undefined`,
+        );
+      }),
+    );
   });
 
   it("sends the dot to Focus under a finger that opens the menu, where it becomes the count", async () => {

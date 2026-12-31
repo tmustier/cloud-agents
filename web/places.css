@@ -1380,10 +1380,15 @@ main > .place {
     pointer-events: none;
   }
 
+  /* Pressed only once it is there: on its way it passes over the menu's rows. */
   main[data-menu] > .menu-cloud {
     --menu-out: 1;
 
     pointer-events: auto;
+    transition:
+      translate 240ms var(--slide-ease, ease-out),
+      scale 240ms var(--slide-ease, ease-out),
+      pointer-events 0s 240ms allow-discrete;
   }
 
   /* The big cloud of Focus looks over a card: what the card hides of it stays hidden until it has risen past the card's edge, which it has after less than a third of the way. */
