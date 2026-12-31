@@ -360,7 +360,8 @@ type TunnelPhase = "handshaking" | "open" | "closed";
 export function guestTunnel(
   input: ReadableStream<Uint8Array>,
   output: WritableStream<Uint8Array>,
-  send: (request: Request) => Promise<Response>,
+  /** `ended` resolves once nothing more is read from the response. */
+  send: (request: Request, ended: Promise<void>) => Promise<Response>,
   budget?: Budget,
 ) {
   const ready = Promise.withResolvers<void>();
@@ -396,6 +397,7 @@ export function guestTunnel(
   const reply = batches(writer, fail, budget);
   async function serve(id: number, payload: Uint8Array, exchange: Exchange) {
     const { signal } = exchange.abort;
+    const ended = Promise.withResolvers<void>();
     try {
       const { destination, method, headers, body } = requestHead(payload);
       let bodyStream: ReadableStream<Uint8Array> | undefined;
@@ -412,7 +414,7 @@ export function guestTunnel(
         redirect: "manual" as const,
         signal,
       };
-      const response = await send(new Request(destination, init));
+      const response = await send(new Request(destination, init), ended.promise);
       if (response.webSocket) {
         const socket = response.webSocket;
         exchange.socket = socket;
@@ -461,6 +463,7 @@ export function guestTunnel(
         await reply(id, "X", signal);
       }
     } finally {
+      ended.resolve();
       if (active.get(id) === exchange) {
         stop(id);
       }

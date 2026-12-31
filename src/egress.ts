@@ -1,6 +1,7 @@
 import browser from "./browser-parts.json";
 import { sailboxInputSocket, sailboxRequest } from "./sailbox-api";
 import type { SailboxCall } from "./sailbox-api";
+import { guestRelay } from "./guest-network";
 import type { GuestAddress } from "./sandbox-machine";
 import { e2bRequest } from "./e2b-api";
 import type { E2bCall } from "./e2b-api";
@@ -119,7 +120,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (!agentId || this.ctx.props.target !== "sandbox" || !this.ctx.props.routingOff) {
       throw new Error("Invalid guest network context");
     }
-    const relay = await exports.GuestRelay.getByName(agentId).open(
+    const relay = await guestRelay(exports.GuestRelay, agentId).open(
       { owner, agentId, allowedDomains },
       address,
     );
@@ -131,7 +132,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (!agentId || this.ctx.props.target !== "sandbox") {
       throw new Error("Invalid guest network context");
     }
-    await exports.GuestRelay.getByName(agentId).close(agentId, address);
+    await guestRelay(exports.GuestRelay, agentId).close(agentId, address);
   }
 
   override async fetch(request: Request): Promise<Response> {

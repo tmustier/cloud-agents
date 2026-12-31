@@ -1,11 +1,56 @@
 import type { MachineProcess } from "./sandbox-machine";
 import { guestTunnel } from "./guest-tunnel";
+import { withoutRelayFix } from "./network-proof";
+
+/**
+ * Where an agent's relay runs. Every frame crosses between it and the machine, so it belongs beside the machine, not
+ * the agent. The name has the region in it, as Cloudflare places an object once, when it is first used.
+ */
+// agent-default (not a user rule): 2026-12-31 — E2B's and Sail's machines were 8–50 ms from Cloudflare's western US
+// sites, 57–100 ms from its eastern ones and 137–170 ms from London, where relays used to run beside the agents.
+const RELAY_REGION = "wnam";
+export const relayName = (agentId: string): string =>
+  withoutRelayFix(agentId) ? agentId : `${RELAY_REGION}:${agentId}`;
+
+/** The agent's relay, or with `helper` one of the objects that make its upstream requests. */
+export const guestRelay = <Relay extends Rpc.DurableObjectBranded>(
+  relays: DurableObjectNamespace<Relay>,
+  agentId: string,
+  helper?: number,
+) =>
+  relays.getByName(
+    relayName(agentId) + (helper === undefined ? "" : `:${helper}`),
+    withoutRelayFix(agentId) ? {} : { locationHint: RELAY_REGION },
+  );
+
+// https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections
+const OPEN_CONNECTIONS = 6;
+
+/**
+ * Hands each upstream request to a helper object with a free connection. Were the relay to open them itself, a few
+ * downloads that wait for room towards the machine would hold every connection it may have, and the one it needs to
+ * write to the machine could never open: all of them would stand still.
+ */
+export function spread(
+  send: (request: Request, helper: number) => Promise<Response>,
+): (request: Request, ended: Promise<void>) => Promise<Response> {
+  const open: Array<number> = [];
+  return async (request, ended) => {
+    const free = open.findIndex((count) => count < OPEN_CONNECTIONS);
+    const helper = free === -1 ? open.length : free;
+    open[helper] = (open[helper] ?? 0) + 1;
+    void ended.finally(() => {
+      open[helper] = (open[helper] ?? 1) - 1;
+    });
+    return send(request, helper);
+  };
+}
 
 type Tunnel = { readonly closed: Promise<unknown>; stop(): void };
 
 async function startGuestNetwork(
   process: MachineProcess,
-  send: (request: Request) => Promise<Response>,
+  send: Parameters<typeof guestTunnel>[2],
   budget?: (bytes: number) => Promise<void> | undefined,
 ): Promise<Tunnel> {
   const { stdout, stdin, exitCode } = process;
@@ -62,7 +107,7 @@ function lifetime(closed: Promise<unknown>, cancel?: () => void): Response {
 /** Only the lifetime of the connection, not the traffic it carries, is visible to the Agent. */
 export async function serveGuestNetwork(
   process: MachineProcess,
-  send: (request: Request) => Promise<Response>,
+  send: Parameters<typeof guestTunnel>[2],
   budget?: (bytes: number) => Promise<void> | undefined,
 ): Promise<Response> {
   const tunnel = await startGuestNetwork(process, send, budget);
