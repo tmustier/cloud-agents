@@ -6,6 +6,7 @@ import { KeptGuestNetwork } from "./guest-network";
 import { formatError, parseJsonObject } from "./parse";
 import type { GuestAddress } from "./sandbox-machine";
 import { GuestBudget } from "./guest-budget";
+import { inNetworkProof, measured } from "./network-proof";
 import { ensureGuestRuntime } from "./remote-skills";
 
 type Scope = { owner: string; agentId: string; allowedDomains?: ReadonlyArray<string> };
@@ -104,10 +105,10 @@ export class GuestRelay extends DurableObject<Env> {
             return response.webSocket;
           })
         : await e2bExec(request, argv, { ...options, proxyInput: true });
-    return [
-      process,
-      (request: Request) => egress.fetch(request),
-      (bytes: number) => budget.consume(bytes),
-    ] as const;
+    const send = (request: Request) => egress.fetch(request);
+    const [connected, answer] = inNetworkProof(scope.agentId)
+      ? measured(process, send)
+      : ([process, send] as const);
+    return [connected, answer, (bytes: number) => budget.consume(bytes)] as const;
   }
 }

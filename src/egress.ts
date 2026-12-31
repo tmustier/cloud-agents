@@ -44,6 +44,7 @@ import { parseKept } from "./keep-secret";
 import { sendDraft } from "./gmail-sender";
 import type { DraftToSend, OwnSend } from "./gmail-sender";
 import type { ApprovedCall } from "./approvals";
+import { inNetworkProof, switchNetwork, timed } from "./network-proof";
 import { selectTunnel } from "./runner-network";
 import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
@@ -574,6 +575,11 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         },
       });
     }
+    if (url.pathname === "/direct-network" && inNetworkProof(this.ctx.props.agentId)) {
+      return this.ctx.props.target === "sandbox" && request.method === "POST"
+        ? switchNetwork(agentId, (await request.text()) === "on", this.#control())
+        : new Response("Forbidden", { status: 403 });
+    }
     if (url.pathname === "/knowledge-base") {
       const { target, agentId: caller } = this.ctx.props;
       if (target !== "sandbox" || !caller || url.port || url.search || request.method !== "GET") {
@@ -828,7 +834,11 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         return new Response(reason, { status: 503 });
       }
     }
-    return fetch(request, { redirect: "manual" });
+    const since = Date.now();
+    const response = await fetch(request, { redirect: "manual" });
+    return inNetworkProof(this.ctx.props.agentId)
+      ? timed(response, "x-proof-upstream", since)
+      : response;
   }
 
   /** Fetches a public https image for native UI views while enforcing egress host boundaries. */
