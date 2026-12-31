@@ -2,12 +2,12 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { EgressProps } from "../src/egress.ts";
 import { Control, Egress, fake, nodeState, objects } from "./node-worker.ts";
 
-function calls() {
+async function calls() {
   const owner = "ada";
   const env = fake<Env>({ OWNER: owner, TIME_ZONE: "UTC" });
   const control = new Control(nodeState("control"), env);
   const url = "https://mcp.example.test/server";
-  control.addConnector({
+  await control.addConnector({
     id: "calendar",
     description: "Calendar",
     auth: "oauth",
@@ -36,7 +36,7 @@ afterEach(() => {
 it.each(["together", "delayed"])(
   "rotates once and retries each body once when two 401s arrive %s",
   async (order) => {
-    const { send, refresh } = calls();
+    const { send, refresh } = await calls();
     const pending = new Map<string, () => void>();
     const both = Promise.withResolvers<void>();
     const received: Array<string> = [];
@@ -75,7 +75,7 @@ it.each(["together", "delayed"])(
 );
 
 it("allows a queued call to recover when the first refresh fails", async () => {
-  const { send, refresh } = calls();
+  const { send, refresh } = await calls();
   refresh.mockRejectedValueOnce(new Error("timeout"));
   vi.stubGlobal(
     "fetch",
@@ -95,7 +95,7 @@ it("allows a queued call to recover when the first refresh fails", async () => {
 });
 
 it("says which connection to sign in to when it gets no other token", async () => {
-  const { send, refresh } = calls();
+  const { send, refresh } = await calls();
   refresh.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", async () => new Response("connect again", { status: 401 }));
   const response = await send("a");

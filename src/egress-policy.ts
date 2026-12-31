@@ -127,15 +127,17 @@ export function buildsRequestAllowed(method: string, path: string): boolean {
     /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/builds\/[a-zA-Z0-9_-]+\/retry$/i.test(path) ||
     /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/workers\/[a-zA-Z0-9_-]+\/builds\/[a-zA-Z0-9_-]+\/retry$/i.test(
       path,
-    ) ||
-    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/triggers\/[a-zA-Z0-9_-]+\/builds$/i.test(path)
+    )
   );
 }
 
-function decodePath(rawPath: string): string | undefined {
+function decodePathSegments(rawPath: string): Array<string> | undefined {
   const parts = rawPath.split("/");
-  const decoded: Array<string> = [];
+  const segments: Array<string> = [];
   for (const part of parts) {
+    if (part === "") {
+      continue;
+    }
     let segment: string;
     try {
       segment = decodeURIComponent(part);
@@ -143,6 +145,7 @@ function decodePath(rawPath: string): string | undefined {
       return undefined;
     }
     if (
+      segment === "" ||
       segment === "." ||
       segment === ".." ||
       segment.includes("/") ||
@@ -157,9 +160,14 @@ function decodePath(rawPath: string): string | undefined {
         return undefined;
       }
     }
-    decoded.push(segment);
+    segments.push(segment.toLowerCase());
   }
-  return decoded.join("/").toLowerCase();
+  return segments;
+}
+
+function decodePath(rawPath: string): string | undefined {
+  const segments = decodePathSegments(rawPath);
+  return segments === undefined ? undefined : `/${segments.join("/")}`;
 }
 
 const ALLOWED_GITHUB_GRAPHQL_MUTATIONS = new Set([
@@ -570,40 +578,50 @@ export function isGitHubWriteToRepo(
     return false;
   }
   const upper = method.toUpperCase();
-  const lowerPath = decodePath(path);
+  const segments = decodePathSegments(path);
   if (normalizedHost === "github.com") {
-    if (lowerPath === undefined) {
-      return (
-        upper !== "GET" ||
-        new URLSearchParams(search).get("service")?.toLowerCase() === "git-receive-pack"
-      );
+    const isReceivePackQuery =
+      new URLSearchParams(search).get("service")?.toLowerCase() === "git-receive-pack";
+    const isNonRead = upper !== "GET" && upper !== "HEAD";
+    if (segments === undefined || segments.length < 3) {
+      return isNonRead || isReceivePackQuery;
     }
-    const prefix = `/${target}`;
-    const rest = lowerPath.startsWith(`${prefix}.git/`)
-      ? lowerPath.slice(prefix.length + 4)
-      : lowerPath.startsWith(`${prefix}/`)
-        ? lowerPath.slice(prefix.length)
-        : undefined;
-    if (rest === undefined) {
+    const [owner, rawRepo, ...restParts] = segments;
+    if (owner === undefined || rawRepo === undefined) {
+      return isNonRead || isReceivePackQuery;
+    }
+    const repoName = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+    if (repoName === "") {
+      return isNonRead || isReceivePackQuery;
+    }
+    if (`${owner}/${repoName}` !== target) {
       return false;
     }
+    const rest = `/${restParts.join("/")}`;
     if (rest === "/git-receive-pack") {
       return true;
     }
-    return (
-      rest === "/info/refs" &&
-      new URLSearchParams(search).get("service")?.toLowerCase() === "git-receive-pack"
-    );
+    if (rest === "/info/refs") {
+      return isReceivePackQuery;
+    }
+    if (rest === "/git-upload-pack") {
+      return false;
+    }
+    return isNonRead || isReceivePackQuery;
   }
   if (normalizedHost === "api.github.com") {
     if (upper === "GET" || upper === "HEAD") {
       return false;
     }
-    if (lowerPath === undefined) {
+    if (segments === undefined) {
       return true;
     }
-    const prefix = `/repos/${target}`;
-    return lowerPath === prefix || lowerPath.startsWith(`${prefix}/`);
+    if (segments[0] === "repositories") {
+      return true;
+    }
+    return (
+      segments[0] === "repos" && segments.length >= 3 && `${segments[1]}/${segments[2]}` === target
+    );
   }
   return false;
 }

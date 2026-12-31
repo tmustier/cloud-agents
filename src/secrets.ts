@@ -98,9 +98,16 @@ const BLOCKED_ENV_EXACT = new Set([
   "VISUAL",
   "PAGER",
   "BROWSER",
+  "JAVA_TOOL_OPTIONS",
+  "PIP_INDEX_URL",
+  "LESSOPEN",
+  "PS4",
+  "XDG_CONFIG_HOME",
+  "MAKEFLAGS",
+  "GH_TOKEN",
 ]);
 
-const BLOCKED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "BRIDGE_", "BASH_FUNC_"];
+const BLOCKED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "BRIDGE_", "BASH_FUNC_", "NPM_CONFIG_"];
 
 // agent-rule (not a user rule): 2026-12-30 — block runtime-hijacking env variable names in keep_secret.
 /** Whether `name` alters runtime/shell/proxy execution and must not be written by an agent via `keep_secret`. */
@@ -330,6 +337,9 @@ function headerOf(name: string, header: SecretHeader, value: string): RequestHea
 
 /** `use` and `value` as they are stored. Throws unless the value can be used that way. */
 function checkedSecret(name: string, use: SecretUse, value: string): SecretSetting {
+  if (use.kind !== "typed" && isBlockedEnvSecretName(name)) {
+    throw new Error("reserved runtime variable and cannot be stored as an exported secret");
+  }
   if (use.kind === "typed") {
     const { approve, ...rest } = use;
     const normalized = approve === true ? { ...rest, approve: true } : rest;
@@ -496,6 +506,20 @@ export function changedSecret(
   }
   if (value === undefined) {
     throw new Error(`${change.name} is new and needs a value`);
+  }
+  if (existing !== undefined && change.value === undefined) {
+    if (
+      use.kind !== existing.use.kind ||
+      (use.kind === "typed" && existing.use.kind === "typed" && use.form !== existing.use.form)
+    ) {
+      throw new Error(`${change.name}: re-enter the value to change how this secret is used`);
+    }
+    if (use.kind === "proxy" && existing.use.kind === "proxy") {
+      const existingHosts = new Set(existing.use.hosts);
+      if (use.hosts.some((host) => !existingHosts.has(host))) {
+        throw new Error(`${change.name}: re-enter the value to send this secret to a new host`);
+      }
+    }
   }
   try {
     return checkedSecret(change.name, use, value);

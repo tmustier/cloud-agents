@@ -28,17 +28,21 @@ it("moves the dedicated Sailbox benchmark credential, not unrelated request or r
     hosts: ["api.sailresearch.com", "sailbox-api.sailresearch.com"],
     header: "Authorization: Bearer {secret}",
   };
-  const setup = { name, value: "the-key", use };
-  secrets.set({ ...setup, repos: ["some/other-project"] });
-  secrets.set({
-    ...setup,
-    repos: [SERVICE_REPO],
-    use: { ...use, hosts: ["api.sailresearch.com"] },
-  });
+  const seed = (repo: string, how: unknown, value = "the-key") => {
+    state.storage.sql.exec(
+      "INSERT OR REPLACE INTO secrets (repo, name, how, value, updated_at, shared) VALUES (?, ?, ?, ?, 1, NULL)",
+      repo,
+      name,
+      JSON.stringify(how),
+      value,
+    );
+  };
+  seed("some/other-project", use);
+  seed(SERVICE_REPO, { ...use, hosts: ["api.sailresearch.com"] });
   expect(control.sailboxKey()).toBeUndefined();
-  secrets.set({ ...setup, repos: [SERVICE_REPO], use: { ...use, header: "X-API-Key: {secret}" } });
+  seed(SERVICE_REPO, { ...use, header: "X-API-Key: {secret}" });
   expect(control.sailboxKey()).toBeUndefined();
-  secrets.set({ ...setup, repos: [SERVICE_REPO] });
+  seed(SERVICE_REPO, use);
   expect(control.sandboxProvider()).toEqual({
     provider: "cloudflare",
     hasKey: false,

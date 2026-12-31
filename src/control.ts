@@ -1517,11 +1517,9 @@ export class Control extends DurableObject<Env> {
       return takesApp ? undefined : `${to.connector} signs in without an app of its owner's.`;
     }
     const existing = this.#secrets.forAgent(agentId).find(({ name }) => name === to.name);
-    if (
-      (to.use?.kind === "env" || existing?.use.kind === "env") &&
-      isBlockedEnvSecretName(to.name)
-    ) {
-      return `${to.name} is a reserved runtime variable and cannot be kept as an environment secret.`;
+    const effectiveKind = to.use?.kind ?? existing?.use.kind;
+    if ((effectiveKind === "env" || effectiveKind === "proxy") && isBlockedEnvSecretName(to.name)) {
+      return `${to.name} is a reserved runtime variable and cannot be kept as an exported secret.`;
     }
     if (existing === undefined) {
       return to.use === undefined
@@ -1666,7 +1664,7 @@ export class Control extends DurableObject<Env> {
     }
     if (this.connector(connectorId) === undefined && purpose === "agents") {
       try {
-        this.addConnector(parseAddedConnector(connectorId, { service: connectorId }));
+        await this.addConnector(parseAddedConnector(connectorId, { service: connectorId }));
       } catch (error) {
         return { error: formatError(error) };
       }
@@ -2037,7 +2035,11 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Adds an MCP server of the owner's, or saves a connector's updated access. Connecting it is a step of its own. */
-  addConnector(connector: Connector): void {
+  async addConnector(connector: Connector): Promise<void> {
+    const prev =
+      connectorById(connector.id) === undefined ? this.connector(connector.id) : undefined;
+    const originChanged =
+      prev !== undefined && new URL(prev.url).origin !== new URL(connector.url).origin;
     this.ctx.storage.sql.exec(
       `INSERT INTO added_connectors (id, connector, created_at) VALUES (?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET connector = excluded.connector`,
@@ -2045,6 +2047,14 @@ export class Control extends DurableObject<Env> {
       JSON.stringify(connector),
       Date.now(),
     );
+    if (originChanged) {
+      const owner = this.#owner();
+      this.deleteCredential(owner, `connector:${connector.id}`);
+      this.deleteCredential(owner, senderAppKey(connector.id));
+      await this.#senders.disconnect(connector.id);
+      await this.lifecycle.start();
+      await this.connectors.disconnect(connector.id);
+    }
   }
 
   deleteCredential(owner: string, provider: string): void {

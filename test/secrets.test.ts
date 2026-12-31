@@ -380,9 +380,9 @@ describe("the store", () => {
     expect(secrets.valuesForAgent("shop")).toMatchObject([{ value: "all" }, { value: "old" }]);
   });
 
-  it("changes the value or the use alone, and deletes", () => {
+  it("changes the value or narrows use alone, refuses widening or kind switches without a value, and deletes", () => {
     const secrets = store({ shop: "me/shop" });
-    const use = { kind: "proxy", hosts: ["a.example"] };
+    const use = { kind: "proxy", hosts: ["a.example", "b.example"] };
     expect(() => secrets.set(parseSecretChange("KEY", undefined, { value: "one" }))).toThrow(
       "--host, --env, --card or --typed",
     );
@@ -392,11 +392,40 @@ describe("the store", () => {
     secrets.set(parseSecretChange("KEY", ["me/shop"], { value: "one", use }));
     secrets.set(parseSecretChange("KEY", ["Me/Shop"], { value: "two" }));
     expect(secrets.valuesForAgent("shop")).toMatchObject([
-      { value: "two", use: { hosts: ["a.example"] } },
+      { value: "two", use: { hosts: ["a.example", "b.example"] } },
     ]);
-    secrets.set(parseSecretChange("KEY", ["me/shop"], { use: { ...use, hosts: ["b.example"] } }));
+    // Narrowing hosts or changing header without re-entering value is allowed.
+    secrets.set(
+      parseSecretChange("KEY", ["me/shop"], {
+        use: { kind: "proxy", hosts: ["a.example"], header: "X-Api-Key: {secret}" },
+      }),
+    );
     expect(secrets.valuesForAgent("shop")).toMatchObject([
-      { value: "two", use: { hosts: ["b.example"] } },
+      { value: "two", use: { hosts: ["a.example"], header: "X-Api-Key: {secret}" } },
+    ]);
+    // Widening hosts or changing kind without re-entering value is refused.
+    expect(() =>
+      secrets.set(
+        parseSecretChange("KEY", ["me/shop"], {
+          use: { kind: "proxy", hosts: ["a.example", "evil.example"] },
+        }),
+      ),
+    ).toThrow("re-enter the value");
+    expect(() =>
+      secrets.set(parseSecretChange("KEY", ["me/shop"], { use: { kind: "env" } })),
+    ).toThrow("re-enter the value");
+    expect(() =>
+      secrets.set(parseSecretChange("KEY", ["me/shop"], { use: { kind: "typed", form: "text" } })),
+    ).toThrow("re-enter the value");
+    // Changing kind or adding hosts WITH a new value is allowed.
+    secrets.set(
+      parseSecretChange("KEY", ["me/shop"], {
+        value: "three",
+        use: { kind: "proxy", hosts: ["b.example"] },
+      }),
+    );
+    expect(secrets.valuesForAgent("shop")).toMatchObject([
+      { value: "three", use: { hosts: ["b.example"] } },
     ]);
     expect(() =>
       secrets.set(parseSecretChange("KEY", ["me/shop"], { value: "two\nlines" })),
@@ -404,5 +433,34 @@ describe("the store", () => {
     expect(secrets.remove("KEY", undefined)).toBe(false);
     expect(secrets.remove("KEY", ["me/shop"])).toBe(true);
     expect(secrets.all()).toEqual([]);
+  });
+
+  it("rejects reserved runtime variable names for both env and proxy secrets", () => {
+    const secrets = store();
+    for (const name of [
+      "PATH",
+      "BASH_ENV",
+      "NODE_OPTIONS",
+      "GH_TOKEN",
+      "NPM_CONFIG_REGISTRY",
+      "JAVA_TOOL_OPTIONS",
+      "PIP_INDEX_URL",
+      "LESSOPEN",
+      "PS4",
+      "XDG_CONFIG_HOME",
+      "MAKEFLAGS",
+    ]) {
+      expect(() =>
+        secrets.set(parseSecretChange(name, ["me/shop"], { value: "x", use: { kind: "env" } })),
+      ).toThrow("reserved runtime variable");
+      expect(() =>
+        secrets.set(
+          parseSecretChange(name, ["me/shop"], {
+            value: "x",
+            use: { kind: "proxy", hosts: ["api.example.com"] },
+          }),
+        ),
+      ).toThrow("reserved runtime variable");
+    }
   });
 });
