@@ -7052,6 +7052,18 @@ button.chip-picture {
   min-inline-size: 0;
 }
 
+.footer:has(.figures) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.footer:has(.figures) .opener {
+  /* agent-default (not a user rule): 2026-12-31 — leave a readable model name before usage wraps. */
+  flex: 1 0 8em;
+  max-inline-size: max-content;
+  min-inline-size: 44px;
+}
+
 .footer .level {
   flex: none;
 }
