@@ -46,7 +46,7 @@ import { parseKept } from "./keep-secret";
 import { sendDraft } from "./gmail-sender";
 import type { DraftToSend, OwnSend } from "./gmail-sender";
 import type { ApprovedCall } from "./approvals";
-import { inNetworkProof, switchNetwork, timed } from "./network-proof";
+import { inNetworkProof, timed } from "./network-proof";
 import { selectTunnel } from "./runner-network";
 import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
@@ -576,11 +576,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           "cache-control": "no-store",
         },
       });
-    }
-    if (url.pathname === "/direct-network" && inNetworkProof(this.ctx.props.agentId)) {
-      return this.ctx.props.target === "sandbox" && request.method === "POST"
-        ? switchNetwork(agentId, (await request.text()) === "on", this.#control())
-        : new Response("Forbidden", { status: 403 });
     }
     if (url.pathname === "/knowledge-base") {
       const { target, agentId: caller } = this.ctx.props;
