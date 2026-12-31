@@ -237,6 +237,31 @@ describe("guest HTTP tunnel", () => {
     expect(io.messages.filter((m) => m.type === "X").map((m) => [m.id, m.data.length])).toEqual(
       [1, 2, 3, 4, 6, 7].map((id) => [id, 0]),
     );
+    expect(io.broken.filter(({ host }) => host === "example.org")).toEqual([
+      { host: "example.org", bytes: 0, ms: expect.any(Number), error: new Error("private") },
+      { host: "example.org", bytes: 0, ms: expect.any(Number), error: new Error("private") },
+    ]);
+    await io.close();
+  });
+  it("ends a response that is shorter than its length as broken, except HEAD and compressed ones", async () => {
+    const io = fixture(async (request) => {
+      const { pathname } = new URL(request.url);
+      const headers = new Headers({ "content-length": pathname === "/2" ? "3" : "9" });
+      if (pathname === "/3") {
+        headers.set("content-encoding", "gzip");
+      }
+      return new Response(pathname === "/4" ? null : "abc", { headers });
+    });
+    await io.guest.write(
+      Buffer.concat([ready, start(1), start(2), start(3), start(4, { method: "HEAD" })]),
+    );
+    await io.wait(1, "X");
+    for (const id of [2, 3, 4]) {
+      await io.wait(id, "E");
+    }
+    expect(io.broken).toEqual([
+      expect.objectContaining({ bytes: 3, error: new Error("Response ended at 3 of 9 bytes") }),
+    ]);
     await io.close();
   });
   it("cancels unread uploads without blocking another request", async () => {

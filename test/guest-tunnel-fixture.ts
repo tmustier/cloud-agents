@@ -1,3 +1,4 @@
+import type { BrokenRequest } from "../src/guest-tunnel";
 import { guestTunnel } from "../src/guest-tunnel";
 
 function frame(id: number, type: string, bytes = Buffer.alloc(0)) {
@@ -61,11 +62,15 @@ function fixture(
       await drain?.();
     },
   });
-  const tunnel = guestTunnel(input.readable, output, send, budget);
+  const broken: Array<BrokenRequest> = [];
+  const tunnel = guestTunnel(input.readable, output, send, budget, (request) =>
+    broken.push(request),
+  );
   const guest = input.writable.getWriter();
   return {
     ...tunnel,
     guest,
+    broken,
     writes,
     messages,
     async wait(id: number, type: string) {

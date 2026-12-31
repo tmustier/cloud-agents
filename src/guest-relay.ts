@@ -6,6 +6,7 @@ import { guestRelay, KeptGuestNetwork, relayName, spread } from "./guest-network
 import { formatError, parseJsonObject } from "./parse";
 import type { GuestAddress } from "./sandbox-machine";
 import { GuestBudget } from "./guest-budget";
+import type { BrokenRequest } from "./guest-tunnel";
 import { inNetworkProof, measured, withoutRelayFix } from "./network-proof";
 import { ensureGuestRuntime } from "./remote-skills";
 
@@ -156,6 +157,18 @@ export class GuestRelay extends DurableObject<Env> {
     const [connected, answer] = inNetworkProof(scope.agentId)
       ? measured(process, send)
       : ([process, send] as const);
-    return [connected, answer, (bytes: number) => budget.consume(bytes)] as const;
+    const broken = ({ error, ...request }: BrokenRequest) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "guest_request_broken",
+          agentId: scope.agentId,
+          provider,
+          ...request,
+          error: formatError(error),
+        }),
+      );
+    };
+    return [connected, answer, (bytes: number) => budget.consume(bytes), broken] as const;
   }
 }

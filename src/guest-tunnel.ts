@@ -20,6 +20,8 @@ const FRAME_LIMITS = new Map<string, number>([
 type Reply = "H" | "D" | "X" | "E" | "T" | "B" | "t" | "b" | "C";
 
 type Budget = (bytes: number) => Promise<void> | undefined;
+/** A request that failed on our side of the tunnel, not one the guest gave up on. */
+export type BrokenRequest = { host: string; bytes: number; ms: number; error: unknown };
 
 async function* frames(input: ReadableStreamDefaultReader<Uint8Array>, budget?: Budget) {
   const header = Buffer.alloc(HEADER);
@@ -217,6 +219,14 @@ function responseHead(response: Response) {
   );
 }
 
+/** How many bytes the body must have. A compressed one has been unpacked, so its length says nothing. */
+function promisedLength(headers: Headers): number | undefined {
+  const length = headers.get("content-length");
+  return length === null || headers.has("content-encoding") || !/^\d+$/.test(length)
+    ? undefined
+    : Number(length);
+}
+
 function upload() {
   type UploadPhase = "open" | "ended" | "stopped";
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -363,6 +373,7 @@ export function guestTunnel(
   /** `ended` resolves once nothing more is read from the response. */
   send: (request: Request, ended: Promise<void>) => Promise<Response>,
   budget?: Budget,
+  broken?: (request: BrokenRequest) => void,
 ) {
   const ready = Promise.withResolvers<void>();
   const reader = input.getReader();
@@ -398,8 +409,12 @@ export function guestTunnel(
   async function serve(id: number, payload: Uint8Array, exchange: Exchange) {
     const { signal } = exchange.abort;
     const ended = Promise.withResolvers<void>();
+    const since = Date.now();
+    let host = "";
+    let bytes = 0;
     try {
       const { destination, method, headers, body } = requestHead(payload);
+      host = destination.host;
       let bodyStream: ReadableStream<Uint8Array> | undefined;
       if (body) {
         const created = upload();
@@ -439,11 +454,16 @@ export function guestTunnel(
       signal.addEventListener("abort", cancel, { once: true });
       await reply(id, "H", signal, responseHead(response));
       if (stream) {
+        const promised = promisedLength(response.headers);
         while (true) {
           const { done, value } = await stream.read();
           if (done) {
+            if (promised !== undefined && bytes !== promised) {
+              throw new Error(`Response ended at ${bytes} of ${promised} bytes`);
+            }
             break;
           }
+          bytes += value.length;
           for (let offset = 0; offset < value.length; offset += DATA) {
             await reply(id, "D", signal, value.subarray(offset, offset + DATA));
           }
@@ -458,8 +478,9 @@ export function guestTunnel(
         }
         exchange.upload = { kind: "stopped" };
       }
-    } catch {
+    } catch (error) {
       if (!signal.aborted) {
+        broken?.({ host, bytes, ms: Date.now() - since, error });
         await reply(id, "X", signal);
       }
     } finally {

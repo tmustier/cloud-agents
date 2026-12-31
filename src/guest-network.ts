@@ -1,4 +1,5 @@
 import type { MachineProcess } from "./sandbox-machine";
+import type { BrokenRequest } from "./guest-tunnel";
 import { guestTunnel } from "./guest-tunnel";
 import { withoutRelayFix } from "./network-proof";
 
@@ -90,6 +91,7 @@ async function startGuestNetwork(
   process: MachineProcess,
   send: Parameters<typeof guestTunnel>[2],
   budget?: (bytes: number) => Promise<void> | undefined,
+  broken?: (request: BrokenRequest) => void,
 ): Promise<Tunnel> {
   const { stdout, stdin, exitCode } = process;
   if (!stdout || !stdin) {
@@ -97,7 +99,7 @@ async function startGuestNetwork(
     throw new Error("No streams for the guest proxy");
   }
   const stderr = tailOf(process.stderr);
-  const tunnel = guestTunnel(stdout, stdin, send, budget);
+  const tunnel = guestTunnel(stdout, stdin, send, budget, broken);
   const closed = Promise.all([tunnel.closed, exitCode]).then(([, code]) => code);
   try {
     await Promise.race([
