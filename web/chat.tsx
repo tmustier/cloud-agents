@@ -165,6 +165,7 @@ import { asSentence, problemOf, stillShowing } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { Notice } from "./notice.tsx";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
+import { sendPicked } from "./picked.ts";
 import { PanelContext, PanelHead, Views } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
@@ -1262,6 +1263,7 @@ export function Chat({
         const ids = (await files?.()) ?? [];
         await ready;
         await decided;
+        await sendPicked(id, isAsked ? asks : []);
         const body = bodyWith(ids);
         const ask = (attempt?: AbortSignal) => api.send(id, body, attempt);
         if (written === undefined) {

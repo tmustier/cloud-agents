@@ -14,6 +14,7 @@ import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
 import { OffersContext } from "./offered.ts";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
+import { sendPicked } from "./picked.ts";
 import { sendInOrder } from "./sending.ts";
 import { elementOf } from "./swipe.ts";
 import { withArrived } from "./uploads.ts";
@@ -27,7 +28,7 @@ export type BeginReply = (id: string) => ReplyHandle;
 
 /** Sends to `agent` what was written on its card, as its chat would, which shows it on its way. */
 async function deliver(
-  { id }: AgentRow,
+  { id, asks = [] }: AgentRow,
   { text, files, brings, key, ready, written }: Sent,
   beginReply: BeginReply,
 ): Promise<void> {
@@ -56,6 +57,7 @@ async function deliver(
       async (waits) => {
         const ids = (await files?.()) ?? [];
         await ready;
+        await sendPicked(id, asks);
         const body = bodyWith(ids);
         if (written === undefined) {
           await api.send(id, body);

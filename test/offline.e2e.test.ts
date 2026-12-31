@@ -10312,6 +10312,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
   });
 
+  it("sends the answer picked on a card of Focus before a reply that is written under it", async () => {
+    const id = await start(
+      ask(
+        { question: "Prune the vine?", options: [{ label: "Yes" }, { label: "No" }] },
+        { question: "And the roses?", options: [{ label: "Yes" }, { label: "No" }] },
+      ),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    const { until, press, write, during } = await openPage("/focus", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelectorAll(".focus-card .option").length > 0`);
+      await press(".focus-card .option");
+      await until(`document.querySelector(".focus-card .option")?.ariaPressed === "true"`);
+      await press(".focus-card .reply-line");
+      await write("Only the old ones");
+      await press('.reply-box button[aria-label="Send"]');
+      await says(id, "user", "Prune the vine?\n→ Yes\n\nNot answered yet: And the roses?");
+      await says(id, "user", "Only the old ones");
+    });
+  });
+
   it("has a reply that was begun elsewhere open on its card in Focus, and what its thread made of it since", async () => {
     const id = await start(
       ask({ question: "Pick the plums?", options: [{ label: "Yes" }, { label: "No" }] }),
