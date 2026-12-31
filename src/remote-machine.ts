@@ -30,6 +30,7 @@ export type RemoteLeaseState =
     }
   | {
       readonly phase: "running";
+      readonly capped?: boolean;
       readonly id: string;
       readonly cpu: number;
       readonly memory: number;
@@ -61,12 +62,13 @@ export type RemoteLeaseEvent =
   | { readonly kind: "installed" }
   | {
       readonly kind: "resumed";
+      readonly capped?: boolean;
       readonly id: string;
       readonly cpu: number;
       readonly memory: number;
       readonly until: number | null;
     }
-  | { readonly kind: "renewed"; readonly until: number }
+  | { readonly kind: "renewed"; readonly until: number; readonly capped?: boolean }
   | { readonly kind: "renewFailed"; readonly status: number }
   | { readonly kind: "paused" }
   | { readonly kind: "died" };
@@ -122,6 +124,7 @@ export function remoteLeaseRenewAt(
   now = Date.now(),
 ): number | undefined {
   return lease?.phase === "running" &&
+    !lease.capped &&
     lease.until !== null &&
     lease.until > now &&
     renewalSeconds !== undefined
@@ -161,12 +164,13 @@ export function transitionRemoteLease(
         cpu: event.cpu,
         memory: event.memory,
         until: event.until,
+        capped: event.capped,
       };
     case "renewed":
       if (lease?.phase !== "running") {
         return lease;
       }
-      return { ...lease, until: event.until };
+      return { ...lease, until: event.until, capped: event.capped };
     case "renewFailed":
       if (lease?.phase !== "running") {
         return lease;
@@ -258,6 +262,13 @@ export abstract class RemoteMachine implements SandboxMachine {
   }
   get running() {
     return isRemoteLeaseRunning(this.lease);
+  }
+  #capped(until: number | null) {
+    return (
+      until !== null &&
+      this.options.renewal !== undefined &&
+      until <= Date.now() + this.options.renewal.seconds * 500
+    );
   }
   get renewAt() {
     return remoteLeaseRenewAt(this.lease, this.options.renewal?.seconds);
@@ -352,13 +363,23 @@ export abstract class RemoteMachine implements SandboxMachine {
             memoryMib,
             attempt: crypto.randomUUID(),
           });
-    const { id, cpu, memory } = parseJsonObject(await response.text());
+    const { id, cpu, memory, until: endAt } = parseJsonObject(await response.text());
     if (typeof id !== "string" || typeof cpu !== "number" || typeof memory !== "number") {
       throw new Error(`${this.label} did not report its machine size`);
     }
     this.lastStart.machineId = id;
     if (resumed?.ok) {
-      this.#keep(transitionRemoteLease(this.lease, { kind: "resumed", id, cpu, memory, until }));
+      const expiry = typeof endAt === "number" && until !== null ? Math.min(endAt, until) : until;
+      this.#keep(
+        transitionRemoteLease(this.lease, {
+          kind: "resumed",
+          id,
+          cpu,
+          memory,
+          until: expiry,
+          capped: this.#capped(expiry),
+        }),
+      );
       return "resumed";
     }
     this.#keep(transitionRemoteLease(this.lease, { kind: "created", id, cpu, memory, until }));
@@ -427,12 +448,21 @@ ${SAMPLE_MEMORY}`;
     if (!lease || !renewal || this.renewAt === undefined || this.renewAt > Date.now()) {
       return;
     }
-    const until = Date.now() + renewal.seconds * 1000;
+    const requested = Date.now() + renewal.seconds * 1000;
     const response = await renewal.renew(lease.id);
+    const { until } = response.ok ? parseJsonObject(await response.text()) : {};
+    if (response.ok && typeof until !== "number") {
+      throw new Error(`Missing ${this.label} lease expiry`);
+    }
     if (this.lease === lease) {
-      const next = response.ok
-        ? transitionRemoteLease(lease, { kind: "renewed", until })
-        : transitionRemoteLease(lease, { kind: "renewFailed", status: response.status });
+      const next =
+        typeof until === "number"
+          ? transitionRemoteLease(lease, {
+              kind: "renewed",
+              until: Math.min(until, requested),
+              capped: this.#capped(until),
+            })
+          : transitionRemoteLease(lease, { kind: "renewFailed", status: response.status });
       if (next !== lease) {
         this.#keep(next);
       }

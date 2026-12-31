@@ -1207,6 +1207,9 @@ export class Sandbox {
   }
 
   async lookAtScript(id: string): Promise<ScriptEnd | "running" | "gone"> {
+    if (!this.#machine.running && this.#machine.paused) {
+      await this.#enter("script");
+    }
     if (!this.#machine.running) {
       return "gone";
     }
@@ -2158,7 +2161,8 @@ CHECK`);
         this.#checkout = undefined;
         this.#setup = undefined;
         this.#loadedSecrets = undefined;
-        const restoringPhase = beginWorkspaceRestore(this.#workspaceSyncPhase());
+        const previousSync = this.#workspaceSyncPhase();
+        const restoringPhase = beginWorkspaceRestore(previousSync);
         const hasLostWork = restoringPhase.hadUnsaved;
         const machine = Symbol("machine");
         // Before anyone waiting for this start can use the machine; each of them taints it just before.
@@ -2279,7 +2283,12 @@ CHECK`);
         const resumed =
           !restoredFromSnapshot &&
           snapshot === undefined &&
-          (await this.#machine.start(target)) === "resumed";
+          (await this.#machine.start(target).catch((error: unknown) => {
+            if (this.#machine.paused) {
+              this.#writeWorkspaceSync(previousSync);
+            }
+            throw error;
+          })) === "resumed";
         from = resumed
           ? "memory"
           : restoredFromSnapshot
