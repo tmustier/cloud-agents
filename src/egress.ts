@@ -627,9 +627,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         ? new Response(result.said)
         : new Response(result.error, { status: 409 });
     }
-    return new Response(await this.#control().agentSecretExports(agentId), {
-      headers: { "cache-control": "no-store" },
-    });
+    const secrets = inNetworkProof(agentId)
+      ? ""
+      : await this.#control().agentSecretExports(agentId);
+    return new Response(secrets, { headers: { "cache-control": "no-store" } });
   }
 
   /** The files the Antigravity CLI is signed in by: put by the machine of a sign-in, fetched by a sandbox that runs it. */

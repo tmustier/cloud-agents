@@ -628,6 +628,15 @@ describe("a sandbox's environment", () => {
     );
   });
 
+  it("is empty for the network experiment's machines", async () => {
+    vi.setSystemTime(Date.UTC(2026, 11, 31));
+    const props = { agentId: "3ea51dd5-8246-46e9-b9e4-6cc9b9986337" };
+    const { response } = await send(url, {}, props);
+    vi.useRealTimers();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("");
+  });
+
   it("is refused to pages in Chrome and over HTTP", async () => {
     const refused: Array<[string, Record<string, string>?]> = [
       [url, { "sec-fetch-site": "none" }],
