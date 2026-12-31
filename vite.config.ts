@@ -243,7 +243,7 @@ export default defineConfig((run) => ({
     },
     {
       name: "linux-daemon",
-      apply: "build",
+      apply: (_config, { command }) => command === "build" && !process.env["VITEST"],
       async generateBundle() {
         if (this.environment.name === "client") {
           const executable = join(
