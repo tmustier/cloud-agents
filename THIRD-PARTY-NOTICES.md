@@ -96,14 +96,17 @@ The built web application also serves a plain-text copy of the browser notices a
 - **Elanor / Niphra Fonts** (`@earendil-works/elanor-fonts`): SIL Open Font License 1.1 (OFL-1.1). Includes modified
   versions of Commit Mono (Copyright 2023 Commit Mono authors / Eigil Nikolajsen), Atkinson Hyperlegible Next
   (Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors), Noto Arabic (Copyright 2022 The Noto Project
-  Authors), Niphra Serif (Copyright 2025 Steinberg Media Technologies GmbH, Daniel Benjamin Miller; Copyright 2026 The
-  Niphra Project Authors), and Departure Mono (Copyright 2022-2024 Helena Zhang).
+  Authors), EB Garamond (Copyright 2017 The EB Garamond Project Authors), Niphra Serif (Copyright 2025 Steinberg Media
+  Technologies GmbH, Daniel Benjamin Miller; Copyright 2026 The Niphra Project Authors), and Departure Mono (Copyright
+  2022-2024 Helena Zhang).
 - **React & React DOM**: MIT License (Copyright Meta Platforms, Inc. and affiliates).
 - **Cloudflare `agents` SDK**: MIT License (https://github.com/cloudflare/agents).
 - **PDF.js (`pdfjs-dist`)**: Apache License 2.0 (Mozilla Foundation, https://github.com/mozilla/pdf.js) — shipped as
-  static web assets under `assets/pdf-*/`.
-- **Mammoth (`mammoth`)**: BSD-2-Clause License (Michael Williamson, https://github.com/mwilliamson/mammoth.js) —
-  shipped as static web assets under `assets/word-*/`.
+  static web assets under `assets/pdf-*/`, including `standard_fonts` (Foxit, BSD-3-Clause; Liberation Sans, GPL-2.0
+  with Red Hat Font Exception) and `wasm` / fallback decoders (JBIG2, OpenJPEG, QCMS, QuickJS).
+- **Mammoth (`mammoth`)**: BSD-2-Clause License (Copyright (c) 2013 Michael Williamson,
+  https://github.com/mwilliamson/mammoth.js) — shipped as static web assets under `assets/word-*/` (bundles `jszip`,
+  `underscore`, `xmlbuilder`, `@xmldom/xmldom`, `base64-js`, `dingbat-to-unicode`, and `lop`).
 - **SheetJS `ssf`**: Apache License 2.0 (https://github.com/SheetJS/ssf).
 - **fflate**: MIT License (Copyright (c) 2023 Arjun Barrett, https://github.com/101arrowz/fflate).
 - **Marked (`marked`)**: MIT License (Copyright (c) Christopher Jeffrey, https://github.com/markedjs/marked).

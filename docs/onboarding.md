@@ -128,7 +128,7 @@ You should see the agent boot its Linux sandbox and reply in both your terminal 
 
 ### Optional: Wire up your local coding agent's MCP server
 
-Once Workstream 3's local MCP server is available, register it for Claude Code, Codex, Cursor, Antigravity, or Pi so future local sessions can spawn and inspect cloud agents natively (reads `~/.config/cloud-agents/config.json` directly, with no tokens written into editor configs):
+Register the local MCP server for Claude Code, Codex, Cursor, Antigravity, or Pi so future local sessions can spawn and inspect cloud agents natively (reads `~/.config/cloud-agents/config.json` directly, with no tokens written into editor configs):
 
 ```sh
 node cli/cloud-agents.ts mcp install --detect
@@ -170,7 +170,7 @@ Recommended once you want SSO login, a clean hostname, Portals, or additional wo
    ACCESS_AUD=<application-aud-tag>
    ACCESS_EMAILS=you@example.com
    ```
-3. Redeploy with `node cli/cloud-agents.ts deploy`. Once all three `ACCESS_*` settings are live, Cloudflare Access replaces browser session cookies automatically.
+3. Redeploy with `node cli/cloud-agents.ts deploy`. Note that setting `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD` immediately disables one-time browser pairing and session cookies, so always set `ACCESS_EMAILS` at the same time before deploying to avoid locking yourself out of the web UI.
 
 ### 4. Portals (live previews of web apps built by agents)
 

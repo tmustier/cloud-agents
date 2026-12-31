@@ -22,7 +22,7 @@ Built in plain TypeScript on `cf 1.0` and the Cloudflare `agents` SDK.
 
 ## Design choices
 
-**Self-hosted on your own Cloudflare account.** Your transcripts, sign-ins, secrets, sandboxes, and bills live in an account you control, with no vendor plan or seat limit between you and your agents. _Trade-off:_ you deploy and upgrade the Worker yourself, bring your own model subscriptions or API keys, and put Cloudflare Access in front of the web app.
+**Self-hosted on your own Cloudflare account.** Your transcripts, sign-ins, secrets, sandboxes, and bills live in an account you control, with no vendor plan or seat limit between you and your agents. _Trade-off:_ you deploy and upgrade the Worker yourself, bring your own model subscriptions or API keys, and pair devices via one-time links (`cloud-agents pair`) for immediate web & phone PWA access without a custom domain—or put Cloudflare Access in front of a custom domain as an optional hardening gate.
 
 **Each agent's state lives apart from its machine.** Every agent is a SQLite-backed Durable Object holding its transcript, queues, approvals, schedules, and watches, while its Linux sandbox is disposable compute backed by R2 workspace snapshots. Sandboxes sleep after a minute of inactivity, resize automatically as memory or disk usage grows, and recover cleanly if replaced; deploys defer updates for busy agents for up to an hour so releases rarely interrupt running work or shell commands. _Trade-off:_ files outside `/workspace` do not survive a container replacement, and waking a cold sandbox adds startup latency unless fast-start snapshots or memory-preserving pause are enabled.
 

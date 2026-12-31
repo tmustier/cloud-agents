@@ -27,7 +27,7 @@ Detailed configuration, features, local development, testing, and deployment gui
 
 ```sh
 npm ci --ignore-scripts
-node cli/cloud-agents.ts config https://cloud-agents.<your-subdomain>.workers.dev <API_TOKEN>
+node cli/cloud-agents.ts config https://cloud-agents.<your-subdomain>.workers.dev --token-stdin
 node cli/cloud-agents.ts start --wait "Clone <owner>/<repo> and count its files"
 node cli/cloud-agents.ts ls
 node cli/cloud-agents.ts --help        # every command
@@ -150,7 +150,7 @@ cloud-agents jobs watch jobs.json   # Slack messages when one fails or doesn't r
 
 Copy `.env.example` to `.env` and fill in the required fields. One primary `cloud-agents` installation is supported per Cloudflare account (the fixed production Worker and bucket names underpin the deploy guard in `src/cloudflare-deploy.ts`).
 
-- **Slack.** Create an app from `slack-app-manifest.yaml` with your `workers.dev` subdomain in its two URLs. Install it, then `cloud-agents slack-config --bot-token xoxb-… --signing-secret …`. Link users with `users add --slack <id>`.
+- **Slack.** Create an app from `slack-app-manifest.yaml` with your `workers.dev` subdomain in its two URLs. Install it, then run `cloud-agents slack-config` in a terminal for hidden prompts (or pass `--bot-token-cmd` and `--signing-secret-cmd` to read from a secret manager without exposing tokens in shell history). Link users with `users add --slack <id>`.
 - **The page on your own domain.** Put it behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application and set `CLOUD_AGENTS_DOMAIN` and the `ACCESS_` settings. **Every address in `ACCESS_EMAILS` that is not linked to a workspace member signs in as the primary admin owner.** The `workers.dev` address skips Access by design and is protected by `API_TOKEN` alone.
 - **Portals**, the web apps agents open for you:
   1. Use a separate domain used for nothing else (not a subdomain of `CLOUD_AGENTS_DOMAIN`, so apps cannot share cookies with the control plane).

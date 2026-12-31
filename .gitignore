@@ -5,6 +5,11 @@ container/pi-env
 container/chrome-version
 container/skills/
 .dev.vars
+.dev.vars.*
+!.dev.vars.example
+!.dev.vars.offline
 .env
+.env.*
+!.env.example
 .secrets.local
 .test-copy-*.env

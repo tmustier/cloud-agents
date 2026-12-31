@@ -16,7 +16,7 @@ export const DEFAULT_TILE_ATTRIBUTION = "© OpenStreetMap contributors";
 const MAX_ZOOM = 19;
 // agent-default (not a user rule): 2026-12-27 — map tiles change rarely; cache for a week (also satisfies OSM's >=7d policy).
 const TILE_CACHE = "private, max-age=604800, immutable";
-const TILE_USER_AGENT = "cloud-agents/1.0 (+https://github.com/tmustier/cloud-agents-oss)";
+const TILE_USER_AGENT = "cloud-agents/1.0 (+https://github.com/tmustier/cloud-agents)";
 const RASTER_TILE_TYPES: ReadonlySet<string> = new Set([
   "image/png",
   "image/jpeg",

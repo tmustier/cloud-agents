@@ -1,7 +1,7 @@
 # `cloud-agents` MCP Server — Audit & Design
 
-> **Purpose:** README-driven design for Workstream 3 of open-sourcing `tmustier/cloud-agents`.
-> Answers *"what can a user's local coding agent already do in practice?"*, compares local stdio vs. remote HTTP MCP architectures, defines the full tool/resource/prompt surface and secret-hygiene model aligned with [`SECURITY.md`](../SECURITY.md), and lays out a phased implementation plan for review before writing code.
+> **Purpose:** Architecture and surface design for the `cloud-agents` local stdio and remote Streamable HTTP MCP server.
+> Answers *"what can a user's local coding agent already do in practice?"*, compares local stdio vs. remote HTTP MCP architectures, defines the full tool/resource/prompt surface and secret-hygiene model aligned with [`SECURITY.md`](../SECURITY.md), and lays out the phased implementation.
 
 ---
 
@@ -35,7 +35,7 @@ In practice, a local coding agent **with shell access** can already perform a la
 
 **What the CLI already covers well:** `config`, `whoami`, `workspace`, `users`, `tokens`, `projects`, `mv`, `login`, `creds` (`push`/`key`/`github`/`rm`), `slack-config`, `secrets`, `details`, `instructions`, `connectors` (`directory`/`add`/`connect`/`accounts`/`disconnect`, `connector-tools`), `approvals`/`approve`/`refuse`, `start`, `ls`, `share`, `status`, `log`, `diff`, `send`, `wait`, `abort`, `stop`, `archive`/`restore`, `watches`, `schedules`, `sandbox-provider`, `profiles`/`profile`, `network`, `shell`, `checkpoint-sandbox`, `use-previous-backup`, `stop-sandbox`, `setups`, `egress`, `runners`/`runner start`, `jobs`, `files`/`download`, `sql`, `test-copy-login`.
 
-**Note on `origin/open-source-prep`:** `cli/cloud-agents.ts` on `open-source-prep` makes `secrets set --card` default to requiring owner approval (`--approve` by default; `--no-approve` opts out), matching `SECURITY.md`. Meanwhile, newer hardening on `main` (direct `mode: 0o600` on `writeFileSync`, `normalizeRunnerId`, runner origin mismatch guard) should be kept when merging branches.
+**Note on CLI defaults:** `cli/cloud-agents.ts` makes `secrets set --card` default to requiring owner approval (`--approve` by default; `--no-approve` opts out), matching `SECURITY.md`, while enforcing `mode: 0o600` on config/runner files, `normalizeRunnerId`, and runner origin mismatch checks.
 
 ### 2.2 Worker HTTP & WebSocket API (`src/index.ts`)
 
@@ -159,7 +159,7 @@ Annotations legend: `RO` = `readOnlyHint`, `DES` = `destructiveHint`, `IDEM` = `
 
 | # | Tool | Purpose & Key Inputs / Outputs | `RO/DES/IDEM/OW` | Repo / Endpoint Mapping |
 | --- | --- | --- | --- | --- |
-| 1 | `onboarding_doctor` | Preflight & live health check: Node version vs. `.node-version`, `node_modules`, Wrangler login status (never prints token), Docker + `linux/amd64` buildx (+ macOS Colima rosetta/snapshotter check), `.env` validation (`normalizeOwnerId`, `portalDomainProblem`), `~/.config/cloud-agents/config.json`, local runners & LaunchAgent, plus optional live `GET /revision`, `GET /whoami`, `GET /models`, `GET /credentials`. Input: `{ repoDir?, includeLive?: boolean }`. | `T / F / T / T` | `.node-version`, `scripts/deploy.sh`, `scripts/check-settings.mjs`, `scripts/portal-domain.ts`, `src/auth.ts:34-43`, `GET /revision`, `GET /whoami`, `GET /models` |
+| 1 | `onboarding_doctor` | Preflight & live health check: Node version vs. `.node-version`, `node_modules`, Wrangler login status (never prints token), Docker + `linux/amd64` buildx (+ macOS Colima rosetta/snapshotter check), `.env` validation (`normalizeOwnerId`, `portalDomainProblem`), `~/.config/cloud-agents/config.json`, local runners & LaunchAgent, plus optional live `GET /revision`, `GET /whoami`, `GET /models`, `GET /credentials`. Always inspects the server's configured `repoDir` (configured via `--repo` at server startup). Input: `{ includeLive?: boolean }`. | `T / F / T / T` | `.node-version`, `scripts/deploy.sh`, `scripts/check-settings.mjs`, `scripts/portal-domain.ts`, `src/auth.ts:34-43`, `GET /revision`, `GET /whoami`, `GET /models` |
 | 2 | `onboarding_env` | Read, set, or unset **non-secret** `.env` keys against an explicit allowlist from `.env.example` (`CLOUDFLARE_ACCOUNT_ID`, `CLOUD_AGENTS_OWNER`, `CLOUD_AGENTS_DOMAIN`, `ACCESS_*`, `PORTAL_DOMAIN`, `FAST_STARTS`, `SERVICE_REPO`, `ANSWER_CHECK_REPOS`, `KNOWLEDGE_BASE`, `SHARED_INSTRUCTIONS_URL`, `CLOUD_AGENTS_TIME_ZONE`, `CLOUDFLARE_PLACEMENT`, `MAP_TILE_*`, `VISITS_D1_*`, `LAUNCHD_LABEL_PREFIX`). **Rejects** secret keys (`API_TOKEN`, `PROFILE_KEY`, `CLOUDFLARE_API_TOKEN`, provider keys). Validates owner ID and portal domain before writing; guards changing `CLOUDFLARE_ACCOUNT_ID` when already configured unless `confirmAccountChange: true`. Input: `{ action: "read" \| "set" \| "unset", values?, keys?, confirmAccountChange? }`. | `F / F / T / F` | `.env.example`, `cloudflare.config.ts`, `src/auth.ts:34-43`, `scripts/portal-domain.ts` |
 | 3 | `onboarding_prepare_secrets` | Secret-safe generation of 32-byte hex `API_TOKEN` and/or `PROFILE_KEY` directly into `~/.config/cloud-agents/bootstrap-secrets.env` (`0600` inside `0700` dir, **outside** the git checkout so `git add` can never stage it). Optional `backupProfileKeyToKeychain` (macOS `security`). Returns **only** `{ path, apiToken: { present, sha256Prefix }, profileKey: { present, sha256Prefix }, backupNote }` — never raw bytes. Input: `{ generate?: ("API_TOKEN" \| "PROFILE_KEY")[], overwrite?: boolean, backupProfileKeyToKeychain?: boolean }`. | `F / F / F / F` | `node:crypto`, `README.md`, `docs/reference.md` |
 | 4 | `onboarding_deploy` | Runs `scripts/deploy.sh` (automatically passing `--secrets-file` when prepared secrets exist), scrubs output for secrets, writes `~/.config/cloud-agents/config.json` (`0600`) with deployed `WORKER_ORIGIN` + generated `API_TOKEN`, unlinks the temporary bootstrap secrets file on success, and verifies `GET /revision` + `GET /whoami`. Also supports `mode: "dry_run"` (`check-settings.mjs` + prepare) and `mode: "verify"`. Input: `{ mode?: "deploy" \| "dry_run" \| "verify", allowOutdated?: boolean, configureCli?: boolean }`. | `F / F / T / T` | `scripts/deploy.sh`, `scripts/check-settings.mjs`, `cli/cloud-agents.ts`, `GET /revision`, `GET /whoami` |
@@ -179,7 +179,8 @@ Annotations legend: `RO` = `readOnlyHint`, `DES` = `destructiveHint`, `IDEM` = `
 | 13 | `agent_lifecycle` | Control execution & sandbox durability: `abort`, `stop` (`tree?: boolean`), `archive` (`stops?: boolean`, `ends?`), `restore`, `checkpoint_sandbox`, `stop_sandbox`, `use_previous_backup`. Input: `{ agentId, action, tree?, stops?, ends? }`. | `F / T / F / F` | `POST /agents/:id/{abort,stop,archive,restore,checkpoint-sandbox,stop-sandbox,use-previous-backup}` |
 | 14 | `agent_configure` | Update agent settings & triage state: `name`, `model`/`thinking`/`speed`, `project` (`name \| id \| null`), `sharing` (`private \| view \| prompt`), `profile` (`name \| null`), `network` (`on \| off \| runnerId`), `pinned`, `seenThrough`, `later`. Input: `{ agentId, ...fields }`. | `F / F / T / F` | `POST /agents/:id/{name,settings,project,sharing,pin,seen,later}`, `PUT /agents/:id/{profile,network}` |
 | 15 | `agent_automations` | Manage an agent's schedules (`stop \| run \| pause \| resume`), GitHub/Worker/runner watches (`stop`), and portals (`open \| close`). Input: `{ agentId, kind: "schedule" \| "watch" \| "portal", action, target }`. | `F / F / F / T` | `POST /agents/:id/{schedules,watches,portals}` |
-| 16 | `files_read` | List stored R2 files (`GET /files?agentId=`) or fetch one file (`GET /files/:id`) or embedded entry image (`GET /agents/:id/entries/:entryId/images/:index`). On local stdio, supports saving directly to `outPath`; in both modes returns bounded UTF-8 text or MCP `image` content blocks for small files. Input: `{ action: "list" \| "get" \| "entry_image", agentId?, fileId?, entryId?, imageIndex?, outPath?, maxBytes? }`. | `T / F / T / F` | `GET /files`, `GET /files/:id`, `GET /agents/:id/entries/:entryId/images/:index` |
+| 16 | `files_read` | Strictly read-only: list stored R2 files (`GET /files?agentId=`) or fetch one file (`GET /files/:id`) or embedded entry image (`GET /agents/:id/entries/:entryId/images/:index`). Returns bounded UTF-8 text or MCP `image` content blocks for small files without writing to local disk. Input: `{ action: "list" \| "get" \| "entry_image", agentId?, fileId?, entryId?, imageIndex?, maxBytes? }`. | `T / F / T / F` | `GET /files`, `GET /files/:id`, `GET /agents/:id/entries/:entryId/images/:index` |
+| 16b | `files_download` | Local stdio only: downloads a stored R2 file (`GET /files/:id`) to a confined local destination path (`outPath`, restricted to the configured working directory / download root with symlink and path-traversal checks). Input: `{ fileId, outPath }`. | `F / F / T / F` | `GET /files/:id` |
 | 17 | `files_write` | Upload a file to R2 (`POST /files` or multipart `/files/parts` for >5 MiB, from `localPath` on stdio or inline `content`/`base64`) optionally attached to `agentId`, or delete a file (`DELETE /files/:id`). Input: `{ action: "upload" \| "delete", name?, localPath?, content?, contentType?, agentId?, fileId? }`. | `F / T / F / F` | `POST /files`, `POST /files/parts`, `PUT /files/:id/parts/:n`, `POST /files/:id/whole`, `DELETE /files/:id` |
 | 18 | `sessions_sql` | Read-only SQLite SQL across all transcripts, tool calls, turns, feedback, sandbox events, and app events; returns structured JSON rows (empty `query` returns `SESSIONS_SCHEMA`). Input: `{ query?: string }`. | `T / F / T / F` | `POST /sessions/sql` |
 | 19 | `say_route` | Route a multi-topic note through the Worker's "Choose for me" sorter (`POST /said`) or move a routed part (`POST /said/:key/:at`). Input: `{ action: "send" \| "move", key, text?, files?, model?, thinking?, speed?, at?, to?, from? }`. | `F / F / F / T` | `POST /said`, `POST /said/:key/:at` |
@@ -360,7 +361,7 @@ args = ["/path/to/cloud-agents/cli/cloud-agents.ts", "mcp"]
 }
 ```
 
-### 6.2 Short README Section (Ready for Workstream 1's `README.md`)
+### 6.2 Short README Section
 
 ```markdown
 ## Use with your local coding agent (MCP)
@@ -374,7 +375,7 @@ Add it once from your checkout:
 claude mcp add --transport stdio cloud-agents -- node /path/to/cloud-agents/cli/cloud-agents.ts mcp
 ```
 
-For Codex, Cursor, Pi, Antigravity, or remote `/mcp` clients, see [docs/mcp-design.md](docs/mcp-design.md#61-client-configuration-snippets).
+For Codex, Cursor, Pi, Antigravity, or remote `/mcp` clients, see `docs/mcp-design.md` (Section 6.1).
 
 Then ask your coding agent to set things up — for example: *"Onboard and deploy cloud-agents for my Cloudflare account, connect a model provider, and run a smoke-test agent."*
 
