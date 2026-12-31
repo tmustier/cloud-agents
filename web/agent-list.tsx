@@ -1545,7 +1545,9 @@ function goesOnWith(node: AgentNode, now: number): string | undefined {
   const move = moveOf(agent);
   const row = agent.schedules?.find((one) => isOwnWork(agent, one));
   const line =
-    (agent.watches ?? []).length > 0 || row === undefined
+    (agent.watches ?? []).length > 0 ||
+    row === undefined ||
+    agent.schedules?.some(({ isCommand }) => isCommand)
       ? moveLine(move)
       : row.nextAt <= now
         ? "Looks again now"

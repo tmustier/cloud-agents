@@ -8,7 +8,7 @@ import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { isRunnerWatch, watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { useCoarsePointer } from "./hooks.ts";
-import { CloseIcon } from "./icons.tsx";
+import { CloseIcon, TerminalIcon } from "./icons.tsx";
 
 function WatchAddress({ url, label }: { url: string; label: string }) {
   const touch = useCoarsePointer();
@@ -106,6 +106,24 @@ export function Waits({
         );
       })}
       {schedules.map((row) => {
+        if (row.isCommand === true) {
+          const what = row.doing ?? "a command";
+          return (
+            <Line
+              key={row.id}
+              sign={<TerminalIcon />}
+              end={`Stop the command: ${row.doing ?? row.message}`}
+              disabled={disabled}
+              onEnd={() => onEnd(row.id)}
+            >
+              {row.doing === undefined && (isAtRest(row.id) ? "Waiting for " : "Running ")}
+              <Popover.Root>
+                <Popover.Trigger className="name">{what}</Popover.Trigger>
+                <ScheduleDetails row={row} when={row.doing ?? "Command"} />
+              </Popover.Root>
+            </Line>
+          );
+        }
         const when = scheduleLabel(row, "en");
         return (
           <Line
@@ -147,7 +165,7 @@ function ScheduleDetails({ row, when }: { row: ScheduleRow; when: string }) {
         <Popover.Popup>
           <div className="schedule">
             <Popover.Title>{when}</Popover.Title>
-            <p>{row.message}</p>
+            {row.message !== row.doing && <p>{row.message}</p>}
             {row.script !== undefined && (
               <>
                 <p className="quiet">
@@ -157,7 +175,10 @@ function ScheduleDetails({ row, when }: { row: ScheduleRow; when: string }) {
               </>
             )}
             <p className="quiet">
-              Next: {moment(row.nextAt, "en")}
+              {row.isCommand === true
+                ? "The agent goes on when it ends. Its time limit: "
+                : "Next: "}
+              {moment(row.nextAt, "en")}
               {row.last !== undefined && (
                 <>
                   <br />

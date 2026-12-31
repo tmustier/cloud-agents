@@ -19,6 +19,10 @@ export type ScheduleRow = {
 	/** How often it ran, and how many of those runs had something for the agent. */
 	readonly runs?: { readonly all: number; readonly woke: number } | undefined;
 	readonly isPaused?: boolean | undefined;
+	/** Whether it is a command that the agent left running and that wakes it at its end, at the latest at `nextAt`. */
+	readonly isCommand?: boolean | undefined;
+	/** What the command does, in the agent's words. */
+	readonly doing?: string | undefined;
 };
 
 const WORDS = {
@@ -122,9 +126,9 @@ const DAY_MINUTES = 24 * 60;
 /** Whether a helper set a job for work of its own: it gave it no name, and it runs once or many times a day. */
 export function isOwnCheck(
 	agent: { readonly parentId?: string | undefined },
-	{ name, time }: Pick<ScheduleRow, "name" | "time">,
+	{ name, time, isCommand }: Pick<ScheduleRow, "name" | "time" | "isCommand">,
 ): boolean {
-	return (
+	return isCommand === true || (
 		name === undefined &&
 		agent.parentId !== undefined &&
 		("once" in time || ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES))

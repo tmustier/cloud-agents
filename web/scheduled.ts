@@ -38,8 +38,11 @@ const SOON_MS = 3_600_000;
 /** Whether a job is an agent looking in on work it is in the middle of, so that its thread is still at work. */
 export function isOwnWork(
   { updatedAt }: Pick<AgentRow, "updatedAt">,
-  { name, time, runs, nextAt, isPaused }: ScheduleRow,
+  { name, time, runs, nextAt, isPaused, isCommand }: ScheduleRow,
 ): boolean {
+  if (isCommand === true) {
+    return true;
+  }
   if ("once" in time) {
     return nextAt - updatedAt <= SOON_MS;
   }

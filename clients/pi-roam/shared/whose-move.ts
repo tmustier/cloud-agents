@@ -54,6 +54,8 @@ export function moveOf(agent: Moving, timeZone?: string): Move {
 		const next = awaited.schedules.toSorted((a, b) => a.nextAt - b.nextAt)[0];
 		const [news] = awaited.watches;
 		if (news !== undefined) return { state: "waiting", words: "Waiting", about: `for ${awaitedNews(news)}` };
+		const command = awaited.schedules.find(({ isCommand }) => isCommand);
+		if (command !== undefined) return { state: "waiting", words: "Waiting", about: command.doing ?? "for a command" };
 		if (next !== undefined) {
 			return { state: "waiting", words: "Waiting", about: `until ${moment(next.nextAt, "en", timeZone)}` };
 		}
@@ -71,5 +73,5 @@ export function moveOf(agent: Moving, timeZone?: string): Move {
 /** `move` in one line, such as "Waiting for the checks of weather-app#41". */
 export function moveLine({ state, words, about }: Move): string {
 	if (about === undefined || about === "") return words;
-	return state === "waiting" ? `${words} ${about}` : `${words} · ${about}`;
+	return state === "waiting" && /^(for|until) /.test(about) ? `${words} ${about}` : `${words} · ${about}`;
 }

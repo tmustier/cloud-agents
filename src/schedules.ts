@@ -45,7 +45,7 @@ type CommandHost = {
 type Kept = Omit<Schedule, "startedAt"> & {
   maxMinutes: number;
   run: ScheduleRunState;
-  command?: { seconds: number; output: string };
+  command?: { seconds: number; output: string; doing?: string };
   /** Whether the agent knows that its script fails. */
   isFailing?: boolean;
 };
@@ -159,7 +159,7 @@ export class Schedules extends LifecycleCapability {
       script: command,
       run: requestScheduleRun({ id, resumeAt: until }),
       maxMinutes: seconds / 60,
-      command: { seconds, output: "" },
+      command: { seconds, output: "", ...(doing && { doing }) },
     };
     this.#sql.exec("INSERT INTO schedules (id, schedule) VALUES (?, ?)", id, JSON.stringify(kept));
     await this.#push(id, now);
@@ -598,6 +598,9 @@ function publicPart(kept: Kept): Schedule {
   }
   if (kept.command !== undefined) {
     schedule.isCommand = true;
+    if (kept.command.doing !== undefined) {
+      schedule.doing = kept.command.doing;
+    }
     schedule.maxMinutes = maxMinutes;
   } else if (script !== undefined) {
     schedule.script = script;

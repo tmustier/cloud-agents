@@ -41,6 +41,15 @@ describe("whose move it is", () => {
     expect(line({ watches: [PULL] })).toBe("Waiting for news of app#41");
     expect(line({ watches: ["runner:mac"] })).toBe("Waiting for the Mac");
     expect(line({ schedules: schedule({ once: 1 }) })).toBe("Waiting until Mon 28 Dec, 09:00");
+    const [command] = schedule({ once: 1 });
+    expect(command).toBeDefined();
+    if (command !== undefined) {
+      const left = { ...command, isCommand: true };
+      expect(line({ schedules: [left] })).toBe("Waiting for a command");
+      expect(line({ schedules: [{ ...left, doing: "Running the live tests" }] })).toBe(
+        "Waiting · Running the live tests",
+      );
+    }
     expect(line({ schedules: schedule({ everyMinutes: 120 }) })).toBe("Scheduled · Every 2 h");
     expect(line({ status: "failed", activity: "Overloaded" })).toBe("Failed · Overloaded");
     expect(line({ status: "stopped" })).toBe("Stopped");

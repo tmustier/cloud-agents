@@ -23,6 +23,8 @@ export type Schedule = {
   script?: string;
   /** Whether it is a command of the agent that runs in the background, at the latest until `nextAt`. */
   isCommand?: boolean;
+  /** What the command does, in the agent's words. */
+  doing?: string;
   nextAt: number;
   /** Set while a run is in progress. */
   startedAt?: number;

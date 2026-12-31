@@ -99,6 +99,8 @@ const schedule = fields<ScheduleRow>({
   startedAt: maybe(instant),
   maxMinutes: maybe(number),
   isPaused: maybe(flag),
+  isCommand: maybe(flag),
+  doing: maybe(text),
   time: (value): value is ScheduleRow["time"] =>
     record(value) &&
     ("once" in value

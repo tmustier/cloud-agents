@@ -561,6 +561,22 @@ const agents = [
     ],
     activity: "Looks again in 48 min",
   }),
+  agent("command", "Fewer retries on a bad line", 4 * MINUTE, {
+    repo: APP,
+    schedules: [
+      {
+        id: "s9",
+        time: { once: now + 26 * MINUTE },
+        message: "Running the live tests",
+        doing: "Running the live tests",
+        isCommand: true,
+        nextAt: now + 26 * MINUTE,
+        startedAt: now - 4 * MINUTE,
+        maxMinutes: 30,
+      },
+    ],
+    activity: "Halved the retries, waits for the live tests",
+  }),
   agent("month", "Has the refund arrived", 20 * MINUTE, {
     schedules: [
       {
