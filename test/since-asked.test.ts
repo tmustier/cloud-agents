@@ -54,6 +54,9 @@ const read = async (entries: ReadonlyArray<TimelineEntry>, isHelper = false) => 
   };
 };
 
+const briefly = async (entries: ReadonlyArray<TimelineEntry>) =>
+  briefOf((await read(entries)).since);
+
 it("finds what was asked, sent and answered, however much work and talk with agents came after", async () => {
   const work = Array.from({ length: 200 }, (_, step) => does(20 + step * 2, "bash", "ok")).flat();
   const seen = await read([
@@ -145,6 +148,20 @@ it("doesn't bring back what was shown many messages ago", async () => {
   const talk = [5, 7, 9, 11].flatMap((id) => [asks(id, "And?"), says(id + 1, "Yes.")]);
   const seen = await read([asks(1, "Draw it"), ...sends(2, "old.png"), says(4, "Drawn."), ...talk]);
   expect(seen).toMatchObject({ before: undefined, files: undefined });
+});
+
+it("tells what came with the answer from what an earlier answer brought", async () => {
+  const drawn = [asks(1, "Draw it"), ...sends(2, "drawing.png"), says(4, "Drawn.")];
+  const woken = [asks(5, "All checks passed.", "webhook"), says(6, "It is live.")];
+  expect(await briefly(drawn)).toMatchObject({ isMadeBefore: false, madeAt: 3000 });
+  expect(await briefly([...drawn, ...woken])).toMatchObject({ isMadeBefore: true, madeAt: 3000 });
+  expect(
+    await briefly([...drawn, ...woken, asks(7, "Look again", "schedule"), ...sends(8, "new.png")]),
+  ).toMatchObject({ isMadeBefore: false, madeAt: 9000 });
+  expect(await briefly([...drawn, asks(5, "Release it"), says(6, "Live.")])).toMatchObject({
+    beforeAt: 3000,
+    made: undefined,
+  });
 });
 
 it("shows what was chosen in an answered question", async () => {

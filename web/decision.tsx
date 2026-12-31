@@ -51,7 +51,7 @@ function knownRatio(
 type Looked = Pick<AskOption, "label" | "shows">;
 
 /** A picture or a page, as large as it is given room for, and not to be pressed itself. */
-function Small({
+export function Small({
   file,
   label,
   agent,

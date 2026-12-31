@@ -86,6 +86,17 @@ function resultsIn(node: AgentNode): ReadonlyArray<Item> {
   }));
 }
 
+/** Since when there is this to look at. */
+export function sinceOf({ kind, agent }: Item): number {
+  switch (kind) {
+    case "said":
+    case "result":
+      return agent.saidAt ?? agent.updatedAt;
+    default:
+      return agent.needsAt ?? agent.updatedAt;
+  }
+}
+
 /** The card on screen, which stays with its agent when that has something else to show. */
 export type Looked = Pick<Item, "key"> & { readonly agentId: string };
 

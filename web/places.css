@@ -1215,6 +1215,50 @@ main > .place {
   flex: none;
 }
 
+.earlier {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  align-self: flex-start;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.earlier > .thumb {
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+}
+
+.earlier > .about {
+  display: grid;
+  min-inline-size: 0;
+  text-align: start;
+}
+
+.earlier b {
+  overflow: hidden;
+  font-weight: var(--stronger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.earlier > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  transition: rotate var(--semantic-transition-fade);
+}
+
+.earlier[aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+
 /* agent-default (not a user rule): 2026-12-29 — the answer begins on the same screen; a press shows a picture whole. */
 .sent :is(.side > button, .image-grid) img {
   --most: 30dvh;

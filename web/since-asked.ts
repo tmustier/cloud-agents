@@ -125,9 +125,13 @@ type Asked = Extract<Row, { kind: "message" }>;
 export type Brief = {
   /** What it showed before `asked`, when it has shown nothing since. */
   before: Made | undefined;
+  beforeAt: number | undefined;
   asked: Asked | undefined;
   /** What it sent in the last run that sent something. */
   made: Made | undefined;
+  madeAt: number | undefined;
+  /** It came with an earlier answer than this one. */
+  isMadeBefore: boolean;
   answer: string | undefined;
 };
 
@@ -148,7 +152,7 @@ function withShown(made: Made | undefined, asked: Asked | undefined): Made | und
   return { ...made, asked: [], files };
 }
 
-export function briefOf({ before, asked, sent, answer }: SinceAsked): Brief {
+export function briefOf({ before, asked, sent, isSentBefore, answer }: SinceAsked): Brief {
   const spoken = withTurns(
     rowsOf([...(asked ? [asked] : []), ...(answer ? [answer] : [])], IDLE),
     false,
@@ -157,8 +161,11 @@ export function briefOf({ before, asked, sent, answer }: SinceAsked): Brief {
   const said = spoken.flatMap((row) => (row.kind === "answer" ? [row.text] : [])).join("\n\n");
   return {
     before: withShown(madeIn(before), message),
+    beforeAt: before.at(-1)?.at,
     asked: message,
     made: withShown(madeIn(sent), message),
+    madeAt: sent.at(-1)?.at,
+    isMadeBefore: isSentBefore === true,
     answer: said === "" ? undefined : said,
   };
 }
