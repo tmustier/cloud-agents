@@ -3722,7 +3722,16 @@ const signInServer = createServer(serveSignIn)
   .on("error", ({ message }) => console.error(`No sign-in to try: ${message}`))
   .listen(port === 0 ? 0 : port + 1);
 
-const server = createServer((request, response) => void serve(request, response));
+const server = createServer((request, response) => {
+  serve(request, response).catch((/** @type {unknown} */ error) => {
+    console.error(`The preview failed to answer ${request.method} ${request.url}:`, error);
+    if (response.headersSent) {
+      response.destroy();
+    } else {
+      response.writeHead(500, { "content-type": "text/plain" }).end(String(error));
+    }
+  });
+});
 server.listen(port, () => {
   const origin = `http://localhost:${server.address().port}`;
   if (parentPort) {
