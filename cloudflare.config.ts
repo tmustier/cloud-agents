@@ -155,7 +155,6 @@ export default defineConfig({
         isOffline ? "" : (process.env["SHARED_INSTRUCTIONS_URL"] ?? ""),
       ),
       SERVICE_REPO: bindings.text(isOffline ? "" : (process.env["SERVICE_REPO"] ?? "")),
-      ANSWER_CHECK_REPOS: bindings.text(isOffline ? "" : (process.env["ANSWER_CHECK_REPOS"] ?? "")),
       MAP_TILE_LIGHT_URL: bindings.text(isOffline ? "" : (process.env["MAP_TILE_LIGHT_URL"] ?? "")),
       MAP_TILE_DARK_URL: bindings.text(isOffline ? "" : (process.env["MAP_TILE_DARK_URL"] ?? "")),
       MAP_TILE_ATTRIBUTION: bindings.text(

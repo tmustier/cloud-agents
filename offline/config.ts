@@ -56,7 +56,6 @@ function withoutContainers(config: CloudflareConfig): CloudflareConfig {
         SHARED_INSTRUCTIONS_URL: bindings.text(""),
         VISITS_D1_ID: bindings.text(""),
         SERVICE_REPO: bindings.text("offline/cloud-agents"),
-        ANSWER_CHECK_REPOS: bindings.text("offline/site"),
         MAP_TILE_LIGHT_URL: bindings.text("https://tiles.example.test/light/{z}/{x}/{y}.png"),
         MAP_TILE_DARK_URL: bindings.text("https://tiles.example.test/dark/{z}/{x}/{y}.png"),
       },

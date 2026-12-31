@@ -38,7 +38,6 @@ export async function answerModel(request: Request): Promise<Response> {
     refreshed(body["messages"]) ??
     judged(body["messages"]) ??
     suggested(body["messages"]) ??
-    checked(body["messages"]) ??
     sorted(body["messages"]) ??
     told(body) ??
     nextTurn(body["messages"], body["tools"]);
@@ -187,15 +186,6 @@ function suggested(messages: ReadonlyArray<unknown>): Turn | undefined {
   return { text: JSON.stringify({ replies }) };
 }
 
-/** What a model that reads an answer before its owner does finds missing: why, where the owner asked for something broken. */
-function checked(messages: ReadonlyArray<unknown>): Turn | undefined {
-  const [asked = ""] = messages.flatMap(blocks).map(textOf);
-  if (!asked.includes("<answer_to_check>")) {
-    return undefined;
-  }
-  return { text: asked.includes("is broken") ? "GAP: Say why it broke." : "OK" };
-}
-
 /**
  * How a model sorts "Things: One. Two. Three?": what has a thread's name in it goes to that thread, a question is about
  * them all, and the rest starts new ones; and what it answers to a question about threads.
@@ -299,10 +289,6 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
   const reply = /^\/reply (".*")$/m.exec(asked)?.[1];
   if (reply !== undefined) {
     return { text: String(JSON.parse(reply)) };
-  }
-  const gap = /^\[source=check [^\n]*\]\n+(.+)$/m.exec(asked)?.[1];
-  if (gap !== undefined) {
-    return { text: `The cable was loose. I was asked: ${gap}` };
   }
   if (/^\/cutoff$/m.test(asked)) {
     return { text: "Half a reply before the limit", stopReason: "max_tokens" };

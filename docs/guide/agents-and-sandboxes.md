@@ -15,7 +15,7 @@ Each `Agent` Durable Object runs `PiHarness` (`@earendil-works/pi-durable`):
   - `worker_watch` — wakes when a Cloudflare Worker with Issues enabled throws an exception or 5xx.
   - `runner_watch` — wakes once when a paired local runner comes online.
 - **Agent schedules:** `schedule` creates one-shot or recurring jobs inside an agent. An optional bash `script` runs in the sandbox first; if it exits 0 with no output, no model turn is billed. Output or a non-zero exit wakes the agent.
-- **Sync & answer checks:** `AgentSyncCapability` coalesces fleet-list updates into `Control` and retries parent/Slack reply deliveries durably. For repositories listed in `ANSWER_CHECK_REPOS`, a second model pass can review answers before notifying the owner.
+- **Sync:** `AgentSyncCapability` coalesces fleet-list updates into `Control` and retries parent/Slack reply deliveries durably.
 
 ## Multi-agent fleets
 

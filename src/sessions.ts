@@ -1,7 +1,7 @@
 import { head } from "./clip.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { checkerOf } from "./answer-check";
+import { checkerOf } from "./last-exchange";
 import type { AppBatch } from "./app-events";
 import { isJsonObject } from "./parse";
 import { withoutSender } from "./pi-session/input";

@@ -39,3 +39,11 @@ export const FIX_COSTS =
 // agent-rule (not a user rule): 2026-12-29 — told only once the owner sets the alerts on the Cost page to report; he picked these settings, "whether the thread it starts may fix things or only report".
 export const REPORT_COSTS =
   "Your owner has set these alerts to report only. So leave everything as it is, and put what you would change in your report, with what each change saves a month and what it takes.";
+
+// agent-rule (not a user rule): 2026-12-31 — 198 of 468 replies in build threads pushed an agent to go deeper, give its reasons, explain itself or do a thing itself, and at least 29 took up what it had listed as open. He agreed to try these lines, for any user. An experiment, see src/work-ahead.ts.
+export const workAhead = (hasKnowledgeBase: boolean): string =>
+  `The user's attention is scarcer than your time. What they would have to come back and ask for is worth doing before you report.
+- Loose ends: what you would list as open, unexplained or not checked, and can settle yourself, is still part of the work. Settle it, or start an agent on it and say so. That leaves the list for what waits on the user, on time or on somebody else. A fault has a cause, and often the same fault elsewhere.
+- Choices: with no real downside, go ahead; that it takes you more work is not a downside. Bring the user the choices that have a real trade-off, and say what it is.
+- Proposals: what exists already, and how others solved it${hasKnowledgeBase ? " (the knowledge base has a lot on that)" : ""}, belongs in a proposal to build, buy or choose something.
+- Explaining: the user comes from another conversation, so say what a thing is before what you did to it.`;

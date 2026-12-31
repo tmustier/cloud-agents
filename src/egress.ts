@@ -786,17 +786,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   #protectedRepos(): Array<string> {
-    const repos = new Set<string>();
-    for (const raw of [
-      this.env.SERVICE_REPO ?? "",
-      ...(this.env.ANSWER_CHECK_REPOS ?? "").split(","),
-    ]) {
-      const one = raw.trim();
-      if (one !== "" && one !== "*") {
-        repos.add(one);
-      }
-    }
-    return [...repos];
+    const repo = (this.env.SERVICE_REPO ?? "").trim();
+    return repo === "" ? [] : [repo];
   }
 
   async #agentRepo(agentId: string): Promise<string | undefined> {

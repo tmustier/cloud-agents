@@ -12,7 +12,7 @@ import type {
   LiveState,
 } from "@earendil-works/pi-durable";
 import { writtenBy } from "../clients/pi-roam/shared/chat-model.ts";
-import { checkerOf } from "./answer-check";
+import { checkerOf } from "./last-exchange";
 import type { SelectedModel } from "./models";
 import { isJsonObject } from "./parse";
 import { picturesOf, withoutSender } from "./pi-session/input";

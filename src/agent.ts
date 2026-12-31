@@ -90,7 +90,6 @@ import {
 import type { ApprovalAsk, ApprovalDecision, ApprovedCall } from "./approvals";
 import {
   applyAskSet,
-  asksText,
   formatShown,
   namedIn,
   openAsksOf,
@@ -179,7 +178,6 @@ import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
 import { nextMessagesContext, parseNextMessages } from "./next-messages";
-import { answerCheck, checkerOf, isChecked, noteOf, parseGap, readingOf } from "./answer-check";
 import { watchedCalls, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
@@ -254,7 +252,11 @@ import {
   WHEN_TO_ALERT,
   WHEN_TO_ARCHIVE,
   WHO_ALLOWS,
+  workAhead,
 } from "./agent-rules";
+import { checkerOf } from "./last-exchange";
+import { retiredTasks } from "./retired-tasks";
+import { worksAhead } from "./work-ahead";
 import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
@@ -1366,22 +1368,7 @@ export class Agent extends DurableObject<Env> {
               .setAgentStep(owner, agentId, step)
               .catch(() => {}),
           );
-        this.registry.install(
-          answerCheck({
-            isDue: async (conversation) =>
-              conversation === ROOT_CONVERSATION_ID && (await this.#isCheckDue()),
-            read: async (signal) => {
-              showStep("Checking the answer");
-              return await this.#checkAnswer(signal);
-            },
-            onError: (error) => {
-              // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-              console.log(
-                JSON.stringify({ event: "answer_check_failed", error: formatError(error) }),
-              );
-            },
-          }),
-        );
+        this.registry.install(retiredTasks());
         this.registry.install(
           defineExtension({
             name: "cloud-agent",
@@ -1407,6 +1394,11 @@ export class Agent extends DurableObject<Env> {
                 {
                   tag: false,
                 },
+              ),
+              section("working-ahead", ({ conversationId }) =>
+                conversationId === ROOT_CONVERSATION_ID && worksAhead(agentId, record?.parentId)
+                  ? workAhead(this.env.KNOWLEDGE_BASE !== "off")
+                  : undefined,
               ),
               section("persistent_mode", ({ agent, conversationId }) => {
                 const selected: SelectedModel | undefined = agent.model;
@@ -7428,56 +7420,6 @@ export class Agent extends DurableObject<Env> {
       throw new Error(message.errorMessage ?? message.stopReason);
     }
     return answerText(message);
-  }
-
-  async #isCheckDue(): Promise<boolean> {
-    const { kv } = this.ctx.storage;
-    const record = await this.ctx.storage.get<AgentRecord>("record");
-    return isChecked(
-      this.env.ANSWER_CHECK_REPOS,
-      record,
-      kv.get<Project>("project"),
-      activeRunOf(this.#turn()),
-      kv.get<number>("answerChecked"),
-    );
-  }
-
-  /** What a second reader, the agent's own model, sends it back with over the answer it just gave, once for each time it was woken. */
-  async #checkAnswer(signal: AbortSignal): Promise<string | undefined> {
-    const { kv } = this.ctx.storage;
-    const { answer } = await this.#lastSaid.get();
-    const asked = activeRunOf(this.#turn());
-    const record = await this.ctx.storage.get<AgentRecord>("record");
-    if (answer === undefined || asked === undefined || record === undefined) {
-      return undefined;
-    }
-    const asks = openAsksOf(kv);
-    const context = await readingOf(this.#entriesBack(), asksText(asks));
-    const model = this.#models.getModel(answer.message.provider, answer.message.model);
-    if (context === undefined || model === undefined || model.provider === ANTIGRAVITY) {
-      return undefined;
-    }
-    kv.put("answerChecked", asked.at);
-    const message = await this.#models.completeSimple(model, context, {
-      reasoning: "low",
-      cacheRetention: "none",
-      signal,
-    });
-    await this.#bookUsage(model, message.usage);
-    if (message.stopReason === "error" || message.stopReason === "aborted") {
-      throw new Error(message.errorMessage ?? message.stopReason);
-    }
-    const gap = parseGap(answerText(message));
-    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-    console.log(
-      JSON.stringify({
-        event: "answer_checked",
-        agentId: record.id,
-        sentBack: gap !== undefined,
-        ms: message.durationMs,
-      }),
-    );
-    return gap === undefined ? undefined : noteOf(gap, record.owner, asks.length > 0);
   }
 
   /** The model that says what `answer` came to: its maker's small one, or where none is known, as for the Antigravity CLI, the watchdog's. */

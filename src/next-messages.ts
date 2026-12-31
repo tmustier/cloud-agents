@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/pi-ai";
-import { lastExchange, part } from "./answer-check.ts";
-import type { Entry } from "./answer-check.ts";
+import { lastExchange, part } from "./last-exchange.ts";
+import type { Entry } from "./last-exchange.ts";
 import { HIDDEN, isQuiet, objectIn, oneLine, textOf } from "./outcome.ts";
 
 /** The messages that the owner of an agent can send it next with a press, written by the agent's own model once it answered. */

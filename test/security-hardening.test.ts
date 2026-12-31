@@ -442,11 +442,10 @@ describe("live-service security hardening", () => {
       ),
     ).toBe(true);
 
-    // Multi-repo GraphQL guard blocks SERVICE_REPO mutations from another ANSWER_CHECK_REPOS repo.
-    const multiRepoEnv = fake<Env>({
+    // The GraphQL guard blocks SERVICE_REPO mutations from an agent of another repository.
+    const otherRepoEnv = fake<Env>({
       ...env,
       SERVICE_REPO: "tmustier/cloud-agents",
-      ANSWER_CHECK_REPOS: "ada/check-repo",
     });
     objects.Control.getByName.mockReturnValue(
       fake({
@@ -457,11 +456,11 @@ describe("live-service security hardening", () => {
         recordEgress: async () => {},
       }),
     );
-    const multiEgress = new Egress(
+    const otherEgress = new Egress(
       fake({ props: { target: "sandbox", owner, agentId: "check-agent" }, waitUntil() {} }),
-      multiRepoEnv,
+      otherRepoEnv,
     );
-    const gqlRes = await multiEgress.fetch(
+    const gqlRes = await otherEgress.fetch(
       new Request("https://api.github.com/graphql", {
         method: "POST",
         body: JSON.stringify({

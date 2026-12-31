@@ -4,7 +4,7 @@
 
 The last answer has several readers. The owner usually sees it with the work folded. A smaller model can turn it into a list line, and the agent’s own model can write [suggested messages](../chat/next-steps.md) from it. A child’s first answer travels back to its parent, not necessarily to the owner. A Slack reply goes to the input’s thread. A later wake is a **new turn**, not a subscription to every later answer. Those distinctions explain several otherwise surprising differences between interfaces.
 
-This describes the instructions and their effects. It is not a second prompt. The wording actually given to an agent lives in `src/agent.ts` (`buildPreamble`, tool descriptions), `src/agent-rules.ts`, `src/connector-policy.ts`, `src/answer-check.ts` and the tools available to that particular agent.
+This describes the instructions and their effects. It is not a second prompt. The wording actually given to an agent lives in `src/agent.ts` (`buildPreamble`, tool descriptions), `src/agent-rules.ts`, `src/connector-policy.ts`, `src/work-ahead.ts` and the tools available to that particular agent.
 
 ## The simple case
 
@@ -59,11 +59,11 @@ When mentioning another agent in prose, writing its full id or first eight chara
 
 The agent is asked for a self-contained result and links, then anything needed from the owner. The page recognises `**Chose for you:**`, `**Checked:**`, `**Not checked:**` and `**Left open:**` as a summary strip. The rest can fold. This is a display convention, not evidence that a check actually ran. The owner can open the steps and tool results. A final empty message does not promote an earlier progress line to the answer. A failed turn keeps its error and folds the progress with the work.
 
-In the threads of the repositories that `ANSWER_CHECK_REPOS` names, a second reader gets the answer first: the agent’s own model at low effort, with the last few messages, the answer, and what is shown and asked beside it. It sees none of the work. It looks for one gap that the owner would have to write back about and that the agent can close itself, such as an unexplained failure or a part of the message left out. If it finds one, the agent gets it as a message from “Second reader” and gives its answer again, once for each time it was woken. The owner is told of the last answer only, but someone with the chat open sees the first one written. A question put with `ask_owner` shows at once, before the check. An answer stands when the reader fails or takes over a minute, and a message from the owner in the meantime goes first. Answers of helper agents and on the Antigravity CLI are not checked.
+Half of the threads, picked by the last digit of the agent’s id, are also told to **work ahead**: to settle what they would otherwise list as open, go ahead where a choice has no real downside, look at what exists before proposing something, and say what a thing is before what was done to it. Helper agents are not. It is an experiment on how much a user can be spared from asking; the other half shows what happens without it. Chats from 30 and 31 December 2026 can hold a note from a “Second reader”, an earlier attempt that sent an agent back to its answer.
 
 The judge normally gets up to the last 6,000 characters of the answer, the triggering message and, where relevant, an earlier open question and the original task. It can propose a title, a line of up to 120 characters and up to three replies of up to 60 characters. It does not see the entire investigation. The automatic alert can include up to the last 2,500 characters of the answer. A phone notification can be shorter still. An explicit alert (`alert_owner`) can be up to 3,000 characters, and a delivered copy of the same question can suppress the automatic one. An unrelated alert cannot silence another question or a subsequent failure. A failed alert is a failed tool step, not a separate permanent banner.
 
-Source: `src/agent.ts` (`buildPreamble`, `#submit`, `#runAsked`, `#lastSaid`, `#judgeRun`, `#tellOwner`, `#reconcile`), `src/agent-rules.ts`, `src/last-said.ts`, `src/answer-check.ts`, `src/outcome.ts`, `src/asks.ts`, `src/watchdog.ts`, `src/connector-question.ts`, `src/sandbox-trial.ts`, `web/chat-rows.tsx`.
+Source: `src/agent.ts` (`buildPreamble`, `#submit`, `#runAsked`, `#lastSaid`, `#judgeRun`, `#tellOwner`, `#reconcile`), `src/agent-rules.ts`, `src/last-said.ts`, `src/work-ahead.ts`, `src/outcome.ts`, `src/asks.ts`, `src/watchdog.ts`, `src/connector-question.ts`, `src/sandbox-trial.ts`, `web/chat-rows.tsx`.
 
 ## Variants
 

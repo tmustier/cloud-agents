@@ -169,7 +169,6 @@ Copy `.env.example` to `.env` and fill in the required fields. One primary `clou
 - **GitHub usage.** Create a fine-grained token with only "Plan: Read" and store it as `github-billing`.
 - **Optional knowledge base.** A [scheduled job](#scheduled-jobs) with `"knowledgeBase": "<file>"` publishes a squashfs image (`container-jobs/pack-kb`) to the `cloud-agents-kb` R2 bucket. Set `KNOWLEDGE_BASE=off` if you do not use one.
 - **Optional site visits.** Set `VISITS_D1_ID` only if you have a bespoke D1 `events` database for `site_visits`; otherwise leave it unset and the tool is omitted.
-- **Answers checked first.** `ANSWER_CHECK_REPOS` is a comma-separated list of `owner/repo` names (or `*`) where a second model pass checks answers before notifying you. Empty (off) by default.
 - **Standing instructions.** Set `SHARED_INSTRUCTIONS_URL` for workspace-wide guidance, or push personal instructions with `cloud-agents instructions push <file>`.
 - **Email alerts** on out-of-memory sandboxes and Worker errors: `scripts/alerts.sh <email>...`.
 

@@ -116,7 +116,7 @@ async function send(
     fake<Env>({
       OWNER: "ada",
       ACCOUNT_ID: "a",
-      ANSWER_CHECK_REPOS: "tmustier/cloud-agents",
+      SERVICE_REPO: "tmustier/cloud-agents",
       FILES: files,
       ...deployment,
     }),
