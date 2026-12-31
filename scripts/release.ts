@@ -9,7 +9,8 @@ import { hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { covers, suitesFor } from "./release-plan.ts";
+import { casesIn, ownedIssues } from "./failing.ts";
+import { covers, retryArgs, suitesFor } from "./release-plan.ts";
 
 const REMOTE = process.env["RELEASE_REMOTE"] ?? "origin";
 const TURN = "refs/heads/release-turn";
@@ -397,18 +398,28 @@ function changesTo(commit: string): string {
 
 let child: ReturnType<typeof spawn> | undefined;
 
-async function runSuite(suite: string, commit: string): Promise<boolean> {
-  const log = join(worktree, ".wrangler", `${suite.replaceAll(":", "-")}.log`);
+type Outcome = { ok: boolean; cases: Array<string>; minutes: number };
+
+async function runSuite(suite: string, commit: string, args: Array<string> = []): Promise<Outcome> {
+  const name = args.length === 0 ? suite : `${suite}-again`;
+  const log = join(worktree, ".wrangler", `${name.replaceAll(":", "-")}.log`);
   mkdirSync(join(worktree, ".wrangler"), { recursive: true });
-  say(`running ${suite} on ${short(commit)}; its log: ${log}`);
+  say(
+    `running ${suite}${args.length === 0 ? "" : ` ${args.join(" ")}`} on ${short(commit)}; its log: ${log}`,
+  );
   const out = createWriteStream(log);
   const started = Date.now();
-  const proc = spawn("sh", ["-c", `${RUN} "$1"`, "sh", suite], {
-    cwd: worktree,
-    detached: true,
-    env: { ...process.env, CHECK_REVISION: commit },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const command = args.length === 0 ? `${RUN} "$1"` : `${RUN} "$@"`;
+  const proc = spawn(
+    "sh",
+    ["-c", command, "sh", suite, ...(args.length === 0 ? [] : ["--", ...args])],
+    {
+      cwd: worktree,
+      detached: true,
+      env: { ...process.env, CHECK_REVISION: commit },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   child = proc;
   for (const stream of [proc.stdout, proc.stderr]) {
     stream.pipe(out, { end: false });
@@ -427,21 +438,71 @@ async function runSuite(suite: string, commit: string): Promise<boolean> {
   clearInterval(progress);
   child = undefined;
   out.end();
+  const minutes = Math.round((Date.now() - started) / 6000) / 10;
   if (status !== 0) {
     const text = readFileSync(log, "utf8");
+    const receipt = join(worktree, ".wrangler", "checks", `${suite.replaceAll(":", "-")}.log`);
+    const last = existsSync(receipt)
+      ? (readFileSync(receipt, "utf8").trimEnd().split("\n").at(-1) ?? "")
+      : "";
     say(
-      `${suite} failed (${status}) on ${short(commit)}. The end of ${log}:\n${text.slice(-3000)}`,
+      `${suite} failed (${status}) on ${short(commit)} after ${minutes} min. The end of ${log}:\n${text.slice(-3000)}`,
     );
-    return false;
+    return { ok: false, cases: last.includes(commit) ? casesIn(last) : [], minutes };
   }
   const changes = changesTo(commit);
   if (changes !== "") {
     say(
       `${suite} passed, but the release checkout is no longer exactly ${short(commit)}:\n${changes}`,
     );
-    return false;
+    return { ok: false, cases: [], minutes };
   }
-  return true;
+  say(`${suite} passed on ${short(commit)} in ${minutes} min`);
+  return { ok: true, cases: [], minutes };
+}
+
+/**
+ * Runs the cases that failed again, alone, when each has an open issue that someone is on; what it says for the
+ * receipt if they pass, undefined if they don't or can't be.
+ */
+async function retryKnown(
+  suite: string,
+  commit: string,
+  cases: Array<string>,
+): Promise<string | undefined> {
+  const args = retryArgs(suite, cases);
+  if (args === undefined) {
+    return undefined;
+  }
+  let owned;
+  try {
+    owned = await ownedIssues(cases);
+  } catch (error) {
+    say(
+      `could not ask GitHub about the failed cases: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
+  const issues = cases.map((one) => owned.get(one));
+  if (issues.some((issue) => issue === undefined)) {
+    const unowned = cases.filter((one) => owned.get(one) === undefined);
+    say(
+      `no retry: nobody is on an open issue for ${unowned.map((one) => JSON.stringify(one)).join(", ")}`,
+    );
+    return undefined;
+  }
+  say(
+    `the failed cases are known (${issues.map((issue) => `#${issue?.number}`).join(", ")}); running them again alone`,
+  );
+  const again = await runSuite(suite, commit, args);
+  return again.ok
+    ? cases
+        .map(
+          (one, at) =>
+            `${JSON.stringify(one)} failed once, known as #${issues[at]?.number}, and passed alone`,
+        )
+        .join("; ")
+    : undefined;
 }
 
 function status(): void {
@@ -527,14 +588,25 @@ async function release(full: boolean): Promise<number> {
       if (lostTurn) {
         return 1;
       }
-      if (!(await runSuite(suite, commit))) {
+      const outcome = await runSuite(suite, commit);
+      const retried =
+        outcome.ok || lostTurn || outcome.cases.length === 0
+          ? undefined
+          : await retryKnown(suite, commit, outcome.cases);
+      if (!outcome.ok && retried === undefined) {
         if (!lostTurn) {
-          addReceipt(commit, `${when(Date.now())} ${suite} failed on ${commit} by ${holder}`);
+          addReceipt(
+            commit,
+            `${when(Date.now())} ${suite} failed on ${commit} by ${holder} after ${outcome.minutes} min`,
+          );
           say(`not released: ${suite} didn't pass on ${short(commit)}`);
         }
         return 1;
       }
-      addReceipt(commit, `${when(Date.now())} ${suite} passed on ${commit} by ${holder}`);
+      addReceipt(
+        commit,
+        `${when(Date.now())} ${suite} passed on ${commit} by ${holder} in ${outcome.minutes} min${retried === undefined ? "" : `; ${retried}`}`,
+      );
     }
     if (lostTurn) {
       return 1;

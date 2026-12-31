@@ -167,6 +167,25 @@ export async function lookUp(
   }
 }
 
+/** The open issue of each case that someone is on; a case without one maps to undefined. */
+export async function ownedIssues(
+  titles: ReadonlyArray<string>,
+): Promise<Map<string, { number: number; onIt: string } | undefined>> {
+  const among = await issues();
+  const found = await Promise.all(
+    titles.map(async (title) => {
+      const of = await known(title, among);
+      return [
+        title,
+        of.state === "open" && of.onIt !== undefined
+          ? { number: of.number, onIt: of.onIt }
+          : undefined,
+      ] as const;
+    }),
+  );
+  return new Map(found);
+}
+
 /** The cases that a receipt of `check-run.ts` names. */
 export const casesIn = (receipt: string): Array<string> =>
   [...receipt.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(([quoted]) => String(JSON.parse(quoted)));
