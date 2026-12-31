@@ -44,6 +44,159 @@ export type NewSchedule = Pick<Schedule, "name" | "time" | "message" | "script" 
 
 export type ScriptEnd = { exitCode: number; output: string; errors: string };
 
+export type ManualRequest = {
+  readonly id: string;
+  readonly resumeAt: number;
+};
+
+/** Explicit run/delivery state of a durable schedule, matching `specs/ScheduleLifecycle.tla`. */
+export type ScheduleRunState =
+  | { readonly kind: "idle"; readonly requested?: ManualRequest }
+  | {
+      readonly kind: "running";
+      readonly startedAt: number;
+      readonly scriptId: string;
+      readonly lost: number;
+      readonly requested?: ManualRequest;
+    }
+  | {
+      readonly kind: "retry_lost";
+      readonly lost: number;
+      readonly requested?: ManualRequest;
+    }
+  | {
+      readonly kind: "delivering";
+      readonly end?: ScriptEnd;
+      readonly startedAt?: number;
+      readonly requested?: ManualRequest;
+    };
+
+export const INITIAL_SCHEDULE_RUN: ScheduleRunState = { kind: "idle" };
+
+export function isScheduleInProgress(run: ScheduleRunState): boolean {
+  return run.kind !== "idle" || run.requested !== undefined;
+}
+
+export function scheduleOccurrence(run: ScheduleRunState, nextAt: number): string | number {
+  return run.requested !== undefined ? run.requested.id : nextAt;
+}
+
+export function sameScheduleRun(a: ScheduleRunState, b: ScheduleRunState): boolean {
+  if (a.kind !== b.kind || a.requested?.id !== b.requested?.id) {
+    return false;
+  }
+  if (a.kind === "running" && b.kind === "running") {
+    return a.startedAt === b.startedAt && a.scriptId === b.scriptId && a.lost === b.lost;
+  }
+  if (a.kind === "retry_lost" && b.kind === "retry_lost") {
+    return a.lost === b.lost;
+  }
+  return true;
+}
+
+export function requestScheduleRun(request: ManualRequest): ScheduleRunState {
+  return { kind: "idle", requested: request };
+}
+
+export function startScheduleRun(
+  run: ScheduleRunState,
+  startedAt: number,
+  scriptId: string,
+): ScheduleRunState {
+  const lost = run.kind === "retry_lost" ? run.lost : 0;
+  return {
+    kind: "running",
+    startedAt,
+    scriptId,
+    lost,
+    ...(run.requested !== undefined && { requested: run.requested }),
+  };
+}
+
+export function loseScheduleRun(
+  run: ScheduleRunState,
+  count: number,
+  maxTries: number,
+): { readonly kind: "retry"; readonly run: ScheduleRunState } | { readonly kind: "exhausted" } {
+  const prior = run.kind === "running" || run.kind === "retry_lost" ? run.lost : 0;
+  const lost = prior + count;
+  if (lost < maxTries) {
+    return {
+      kind: "retry",
+      run: {
+        kind: "retry_lost",
+        lost,
+        ...(run.requested !== undefined && { requested: run.requested }),
+      },
+    };
+  }
+  return { kind: "exhausted" };
+}
+
+export function beginScheduleDelivery(run: ScheduleRunState, end?: ScriptEnd): ScheduleRunState {
+  const startedAt = run.kind === "running" || run.kind === "delivering" ? run.startedAt : undefined;
+  return {
+    kind: "delivering",
+    ...(end !== undefined && { end }),
+    ...(startedAt !== undefined && { startedAt }),
+    ...(run.requested !== undefined && { requested: run.requested }),
+  };
+}
+
+export type LegacyScheduleFields = {
+  id: string;
+  nextAt: number;
+  run?: ScheduleRunState;
+  requested?: true | ManualRequest;
+  delivery?: { end?: ScriptEnd };
+  startedAt?: number;
+  scriptId?: string;
+  lost?: number;
+};
+
+/** Reads `ScheduleRunState`, lazily migrating legacy orthogonal optional fields. */
+export function readScheduleRun(row: LegacyScheduleFields): ScheduleRunState {
+  if (row.run !== undefined) {
+    if (row.run.kind === "idle" && row.startedAt !== undefined) {
+      return {
+        kind: "running",
+        startedAt: row.startedAt,
+        scriptId: row.scriptId ?? row.id,
+        lost: row.lost ?? 0,
+        ...(row.run.requested !== undefined && { requested: row.run.requested }),
+      };
+    }
+    return row.run;
+  }
+  const requested: ManualRequest | undefined =
+    row.requested === true ? { id: String(row.nextAt), resumeAt: row.nextAt } : row.requested;
+  if (row.delivery !== undefined) {
+    return {
+      kind: "delivering",
+      ...(row.delivery.end !== undefined && { end: row.delivery.end }),
+      ...(row.startedAt !== undefined && { startedAt: row.startedAt }),
+      ...(requested !== undefined && { requested }),
+    };
+  }
+  if (row.startedAt !== undefined) {
+    return {
+      kind: "running",
+      startedAt: row.startedAt,
+      scriptId: row.scriptId ?? row.id,
+      lost: row.lost ?? 0,
+      ...(requested !== undefined && { requested }),
+    };
+  }
+  if (row.lost !== undefined && row.lost > 0) {
+    return {
+      kind: "retry_lost",
+      lost: row.lost,
+      ...(requested !== undefined && { requested }),
+    };
+  }
+  return requested !== undefined ? { kind: "idle", requested } : INITIAL_SCHEDULE_RUN;
+}
+
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const MINUTE_MS = 60_000;
 // agent-default (not a user rule): 2026-12-23 — unless the agent asks for another limit.

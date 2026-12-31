@@ -1,6 +1,6 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
-import { checkJob } from "./job-watch";
+import { checkJob, jobWatchHealthOf } from "./job-watch";
 import type { Cursor, JobWatch, watchReport } from "./job-watch";
 import { SLACK_MAX_CHUNK_CHARS } from "./slack";
 
@@ -36,16 +36,25 @@ export class JobWatches extends LifecycleCapability {
 
   list() {
     const { kv, sql } = this.#options.storage;
-    return Array.from(kv.list<Kept>({ prefix: PREFIX }), ([key, { generation, watch }]) => ({
-      name: key.slice(PREFIX.length),
-      checkedAt: watch.checkedAt,
-      lastRun: watch.after,
-      problem: watch.problem,
-      unreadable: watch.unreadable?.count ?? 0,
-      awaitingDelivery: !sql
-        .exec("SELECT 1 FROM job_notices WHERE generation = ? LIMIT 1", generation)
-        .next().done,
-    }));
+    return Array.from(kv.list<Kept>({ prefix: PREFIX }), ([key, { generation, watch }]) => {
+      const health = jobWatchHealthOf(watch);
+      const problem =
+        health.kind === "incident"
+          ? health.problem
+          : health.kind === "unreadable"
+            ? health.prior?.problem
+            : undefined;
+      return {
+        name: key.slice(PREFIX.length),
+        checkedAt: watch.checkedAt,
+        lastRun: watch.after,
+        problem,
+        unreadable: health.kind === "unreadable" ? health.count : 0,
+        awaitingDelivery: !sql
+          .exec("SELECT 1 FROM job_notices WHERE generation = ? LIMIT 1", generation)
+          .next().done,
+      };
+    });
   }
 
   async add(name: string): Promise<void> {

@@ -12,8 +12,8 @@ import {
   noChecksNews,
   readGitHubDelivery,
   silentApps,
-  targetUrl,
   watchMessage,
+  watchSubjectUrl,
 } from "./github-watch";
 import type {
   Check,
@@ -21,6 +21,7 @@ import type {
   GitHubNews,
   PullClosure,
   Suite,
+  WatchSubject,
   WatchTarget,
 } from "./github-watch";
 import { formatError, isJsonObject } from "./parse";
@@ -32,15 +33,13 @@ const LOOK_MS = 10 * 60_000;
 const LOOK = "look";
 const NONE_YET = `No checks yet; if none starts within about ${NO_CHECKS_MS / 60_000} minutes, you will be told and the watch ends`;
 
-export type Watch = {
-  agentId: string;
-  repo: string;
-  /** Of an issue or pull request; a commit has `sha`. */
-  number?: number;
-  sha?: string;
-  url: string;
-  createdAt: number;
+type WatchBase = {
+  readonly agentId: string;
+  readonly url: string;
+  readonly createdAt: number;
 };
+
+export type Watch = WatchBase & WatchSubject;
 
 type Registration = Watch & { current: () => boolean };
 
@@ -53,6 +52,7 @@ type News = { text: string; key: string; final: boolean };
 type WatchRow = {
   agent_id: string;
   repo: string;
+  kind: string | null;
   number: number | null;
   sha: string | null;
   url: string;
@@ -92,8 +92,15 @@ export class GitHubWatches extends LifecycleCapability {
     sql.exec(`CREATE TABLE IF NOT EXISTS github_hooks (
       repo TEXT PRIMARY KEY, hook_id INTEGER NOT NULL, secret TEXT NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS github_watches (
-      agent_id TEXT NOT NULL, url TEXT NOT NULL, repo TEXT NOT NULL, number INTEGER, sha TEXT,
+      agent_id TEXT NOT NULL, url TEXT NOT NULL, repo TEXT NOT NULL, kind TEXT, number INTEGER, sha TEXT,
       created_at INTEGER NOT NULL, PRIMARY KEY (agent_id, url))`);
+    const columns = sql
+      .exec<{ name: string }>("PRAGMA table_info(github_watches)")
+      .toArray()
+      .map(({ name }) => name);
+    if (!columns.includes("kind")) {
+      sql.exec("ALTER TABLE github_watches ADD COLUMN kind TEXT");
+    }
     sql.exec(`CREATE TABLE IF NOT EXISTS github_heard (
       agent_id TEXT NOT NULL, url TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (agent_id, url, key))`);
   }
@@ -116,7 +123,10 @@ export class GitHubWatches extends LifecycleCapability {
     for (const watch of watches) {
       await this.#attempt(watch.url, () => this.#look(watch));
     }
-    return this.#all().length === 0 ? undefined : { rescheduleAt: Date.now() + LOOK_MS };
+    for (const repo of this.#unusedHookRepos()) {
+      await this.#attempt(repo, () => this.#inTurn(repo, () => this.#dropUnusedHook(repo)));
+    }
+    return this.#hasWork() ? { rescheduleAt: Date.now() + LOOK_MS } : undefined;
   }
 
   /** Starts a watch and says how things stand now. */
@@ -126,11 +136,11 @@ export class GitHubWatches extends LifecycleCapability {
         `/repos/${target.repo}/commits/${encodeURIComponent(target.ref)}`,
       );
       const sha = String(commit["sha"]);
-      const url = targetUrl(target.repo, { sha });
+      const subject: WatchSubject = { kind: "commit", repo: target.repo, sha };
+      const url = watchSubjectUrl(subject);
       const watch = await this.#insert({
+        ...subject,
         agentId,
-        repo: target.repo,
-        sha,
         url,
         createdAt: Date.now(),
       });
@@ -147,11 +157,14 @@ export class GitHubWatches extends LifecycleCapability {
     const { repo, number } = target;
     const issue = await this.#get(`/repos/${repo}/issues/${number}`);
     const isPull = isJsonObject(issue["pull_request"]);
-    const url = targetUrl(repo, { number, isPull });
+    const subject: WatchSubject = isPull
+      ? { kind: "pull", repo, number }
+      : { kind: "issue", repo, number };
+    const url = watchSubjectUrl(subject);
     if (issue["state"] !== "open") {
       return `Not watching ${url}, as it is already closed.`;
     }
-    const watch = await this.#insert({ agentId, repo, number, url, createdAt: Date.now() });
+    const watch = await this.#insert({ ...subject, agentId, url, createdAt: Date.now() });
     if (!isPull) {
       return `Watching ${url}. You will be woken by comments and when it is closed.`;
     }
@@ -187,7 +200,10 @@ export class GitHubWatches extends LifecycleCapability {
       this.#changed?.(agentId);
     }
     for (const repo of new Set(ended.map((watch) => watch.repo))) {
-      await this.#inTurn(repo, () => this.#dropUnusedHook(repo));
+      await this.#attempt(repo, () => this.#inTurn(repo, () => this.#dropUnusedHook(repo)));
+    }
+    if (this.#unusedHookRepos().length > 0) {
+      await this.#planLook();
     }
     return ended;
   }
@@ -214,7 +230,7 @@ export class GitHubWatches extends LifecycleCapability {
       await this.#closed(repo, news.number, news.closure);
     }
     await deliverToAll(
-      watches.filter(({ number }) => number === news.number),
+      watches.filter((watch) => watch.kind !== "commit" && watch.number === news.number),
       (watch) => this.#tell(watch, news),
     );
   }
@@ -225,28 +241,26 @@ export class GitHubWatches extends LifecycleCapability {
     sha: string,
   ): Promise<Array<Registration>> {
     const heads = new Map<number, string>();
-    for (const { number, url, repo } of watches) {
-      if (number !== undefined && isPullUrl(url) && !heads.has(number)) {
-        heads.set(number, headOf(await this.#pull(repo, number)));
+    for (const watch of watches) {
+      if (watch.kind === "pull" && !heads.has(watch.number)) {
+        heads.set(watch.number, headOf(await this.#pull(watch.repo, watch.number)));
       }
     }
     return watches.filter(
       (watch) =>
-        watch.sha === sha || (watch.number !== undefined && heads.get(watch.number) === sha),
+        (watch.kind === "commit" && watch.sha === sha) ||
+        (watch.kind === "pull" && heads.get(watch.number) === sha),
     );
   }
 
   /** Tells an agent what its deliveries should have, had they all arrived. */
   async #look(watch: Registration): Promise<void> {
-    const { repo, number, sha } = watch;
-    if (sha !== undefined) {
-      await this.#tellChecks(repo, sha, [watch]);
+    if (watch.kind === "commit") {
+      await this.#tellChecks(watch.repo, watch.sha, [watch]);
       return;
     }
-    if (number === undefined) {
-      return;
-    }
-    const isPull = isPullUrl(watch.url);
+    const { repo, number } = watch;
+    const isPull = watch.kind === "pull";
     const thread = isPull
       ? await this.#pull(repo, number)
       : await this.#get(`/repos/${repo}/issues/${number}`);
@@ -324,7 +338,7 @@ export class GitHubWatches extends LifecycleCapability {
       return;
     }
     await deliverToAll(watches, (watch) =>
-      this.#tell(watch, { ...settled, final: settled.isOver && watch.sha !== undefined }),
+      this.#tell(watch, { ...settled, final: settled.isOver && watch.kind === "commit" }),
     );
   }
 
@@ -335,7 +349,7 @@ export class GitHubWatches extends LifecycleCapability {
     watches: ReadonlyArray<Registration>,
   ): Promise<void> {
     await deliverToAll(
-      watches.filter((one) => one.sha !== undefined),
+      watches.filter((one) => one.kind === "commit"),
       async (watch) => {
         const news = noChecksNews(sha, suites, Date.now() - watch.createdAt);
         if (news !== undefined) {
@@ -400,7 +414,7 @@ export class GitHubWatches extends LifecycleCapability {
   /** Plans the next look, unless there is one or nothing to look at. */
   async #planLook(): Promise<void> {
     const jobs = this.lifecycleServices?.jobs;
-    if (jobs !== undefined && jobs.get(LOOK) === undefined && this.#all().length > 0) {
+    if (jobs !== undefined && jobs.get(LOOK) === undefined && this.#hasWork()) {
       await jobs.push({
         id: LOOK,
         fn: LOOK,
@@ -409,6 +423,20 @@ export class GitHubWatches extends LifecycleCapability {
         hungTimeoutSeconds: LOOK_MS / 1000,
       });
     }
+  }
+
+  #hasWork(): boolean {
+    return this.#all().length > 0 || this.#unusedHookRepos().length > 0;
+  }
+
+  #unusedHookRepos(): Array<string> {
+    return this.#sql
+      .exec<{ repo: string }>(
+        `SELECT h.repo FROM github_hooks h
+         WHERE NOT EXISTS (SELECT 1 FROM github_watches w WHERE w.repo = h.repo)`,
+      )
+      .toArray()
+      .map(({ repo }) => repo);
   }
 
   /** One failure doesn't keep the rest from being looked at; the next look tries again. */
@@ -495,12 +523,13 @@ export class GitHubWatches extends LifecycleCapability {
     const registered = await this.#inTurn(watch.repo, async () => {
       await this.#ensureHook(watch.repo);
       this.#sql.exec(
-        "INSERT OR IGNORE INTO github_watches (agent_id, url, repo, number, sha, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO github_watches (agent_id, url, repo, kind, number, sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         watch.agentId,
         watch.url,
         watch.repo,
-        watch.number ?? null,
-        watch.sha ?? null,
+        watch.kind,
+        watch.kind === "commit" ? null : watch.number,
+        watch.kind === "commit" ? watch.sha : null,
         watch.createdAt,
       );
       this.#changed?.(watch.agentId);
@@ -570,9 +599,9 @@ export class GitHubWatches extends LifecycleCapability {
       return;
     }
     const gone = await this.#send("DELETE", `/repos/${repo}/hooks/${hookId}`);
-    // Otherwise it stays known, and goes with the next watch that ends.
+    // Otherwise it stays known, and the periodic look retries dropping it.
     if (gone.ok || gone.status === 404) {
-      this.#sql.exec("DELETE FROM github_hooks WHERE repo = ?", repo);
+      this.#sql.exec("DELETE FROM github_hooks WHERE repo = ? AND hook_id = ?", repo, hookId);
     }
   }
 
@@ -633,19 +662,17 @@ export class GitHubWatches extends LifecycleCapability {
 }
 
 function watchOf(row: WatchRow): Watch {
-  const watch: Watch = {
+  const base: WatchBase = {
     agentId: row.agent_id,
-    repo: row.repo,
     url: row.url,
     createdAt: row.created_at,
   };
-  if (row.number !== null) {
-    watch.number = row.number;
+  if (row.kind === "commit" || (row.kind === null && row.sha !== null)) {
+    return { ...base, kind: "commit", repo: row.repo, sha: row.sha ?? "" };
   }
-  if (row.sha !== null) {
-    watch.sha = row.sha;
-  }
-  return watch;
+  const kind =
+    row.kind === "pull" || (row.kind === null && legacyIsPullUrl(row.url)) ? "pull" : "issue";
+  return { ...base, kind, repo: row.repo, number: row.number ?? 0 };
 }
 
 function checkOf(id: unknown, name: unknown, conclusion: unknown): Check {
@@ -660,7 +687,8 @@ function headOf(pull: JsonObject): string {
   return isJsonObject(pull["head"]) ? String(pull["head"]["sha"]) : "";
 }
 
-function isPullUrl(url: string): boolean {
+/** Used only to lazily migrate legacy rows written before the explicit `kind` column existed. */
+function legacyIsPullUrl(url: string): boolean {
   return /\/pull\/\d+$/.test(url);
 }
 

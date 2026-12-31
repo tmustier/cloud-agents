@@ -52,9 +52,10 @@ JobExhausted ==
   /\ scriptRunning' = FALSE
   /\ IF ~isFailing
        THEN /\ phase' = "delivering"
+            /\ lost' = 0
             /\ pendingNews' = "failed"
             /\ jobScheduled' = TRUE
-            /\ UNCHANGED <<repeating, exists, paused, requested, lost, isFailing, wakeDelivered>>
+            /\ UNCHANGED <<repeating, exists, paused, requested, isFailing, wakeDelivered>>
        ELSE /\ exists' = repeating
             /\ phase' = "idle"
             /\ requested' = FALSE
@@ -105,9 +106,10 @@ LoseRun ==
          /\ UNCHANGED <<repeating, exists, paused, requested, isFailing, pendingNews, wakeDelivered>>
     ELSE IF ~isFailing
            THEN /\ phase' = "delivering"
+                /\ lost' = 0
                 /\ pendingNews' = "failed"
                 /\ jobScheduled' = TRUE
-                /\ UNCHANGED <<repeating, exists, paused, requested, lost, isFailing, wakeDelivered>>
+                /\ UNCHANGED <<repeating, exists, paused, requested, isFailing, wakeDelivered>>
            ELSE /\ exists' = repeating
                 /\ phase' = "idle"
                 /\ requested' = FALSE
@@ -139,9 +141,10 @@ LookFinished(result) ==
   /\ LET isNews == (result = "woke") \/ (result = "failed" /\ ~isFailing)
      IN IF isNews
           THEN /\ phase' = "delivering"
+               /\ lost' = 0
                /\ pendingNews' = result
                /\ jobScheduled' = TRUE
-               /\ UNCHANGED <<repeating, exists, paused, requested, lost, isFailing, wakeDelivered>>
+               /\ UNCHANGED <<repeating, exists, paused, requested, isFailing, wakeDelivered>>
           ELSE /\ exists' = repeating
                /\ phase' = "idle"
                /\ requested' = FALSE
@@ -232,6 +235,7 @@ PausedDiscipline ==
 
 DeliveryIntegrity ==
   /\ (phase = "delivering" <=> pendingNews # "none")
+  /\ (phase = "delivering" => lost = 0)
   /\ (pendingNews = "failed" => ~isFailing)
   /\ (wakeDelivered => phase = "delivering")
   /\ (phase = "retry_lost" => lost \in 1..2 /\ ~scriptRunning)

@@ -14,7 +14,61 @@ export const BACKUPS_KEPT_MS = 7 * 24 * 3_600_000;
 const DELETED_AT_ONCE = 20;
 
 // user-rule: 2026-12-30 — "Yes, after 3 days", for agents that others started, archived or not.
-const HELPER_BACKUPS_KEPT_MS = 3 * 24 * 3_600_000;
+export const HELPER_BACKUPS_KEPT_MS = 3 * 24 * 3_600_000;
+
+export type BackupRetentionClock = {
+  readonly isHelper: boolean;
+  readonly archivedAt: number | null;
+  readonly updatedAt: number | null;
+  readonly deletedAt: number | null;
+  readonly thinnedAt: number | null;
+  readonly waiting: boolean;
+};
+
+export type BackupRetentionPhase =
+  | { readonly kind: "active" }
+  | { readonly kind: "archive_settling"; readonly thinAt: number; readonly deleteAt: number }
+  | { readonly kind: "due_thin"; readonly deleteAt: number }
+  | { readonly kind: "thinned"; readonly deleteAt: number }
+  | { readonly kind: "due_delete"; readonly reason: "archived" | "helper_quiet" }
+  | { readonly kind: "deleted" };
+
+/** Explicit backup retention state of an agent from its archive, activity, thin and delete clocks. */
+export function backupRetentionPhase(
+  clock: BackupRetentionClock,
+  now: number,
+): BackupRetentionPhase {
+  const { isHelper, archivedAt, updatedAt, deletedAt, thinnedAt, waiting } = clock;
+  if (
+    isHelper &&
+    !waiting &&
+    updatedAt !== null &&
+    updatedAt < now - HELPER_BACKUPS_KEPT_MS &&
+    (deletedAt === null || deletedAt < updatedAt)
+  ) {
+    return { kind: "due_delete", reason: "helper_quiet" };
+  }
+  if (archivedAt !== null) {
+    if (deletedAt !== null && deletedAt >= archivedAt) {
+      return { kind: "deleted" };
+    }
+    if (archivedAt < now - BACKUPS_KEPT_MS) {
+      return { kind: "due_delete", reason: "archived" };
+    }
+    const deleteAt = archivedAt + BACKUPS_KEPT_MS;
+    if (thinnedAt !== null && thinnedAt >= archivedAt) {
+      return { kind: "thinned", deleteAt };
+    }
+    if (archivedAt < now - ARCHIVE_SETTLED_MS) {
+      return { kind: "due_thin", deleteAt };
+    }
+    return { kind: "archive_settling", thinAt: archivedAt + ARCHIVE_SETTLED_MS, deleteAt };
+  }
+  if (isHelper && updatedAt !== null && deletedAt !== null && deletedAt >= updatedAt) {
+    return { kind: "deleted" };
+  }
+  return { kind: "active" };
+}
 
 /** The agents archived for long enough that their files are to go, those longest archived first. */
 export function withOldBackups(sql: StoredSql, owner: string, now: number): Array<string> {
@@ -38,7 +92,7 @@ type Waiting = Pick<AgentRecord, "status" | "pendingApprovals" | "needsYou"> & {
 
 // agent-default (not a user rule): 2026-12-30 — one that is to go on with its work keeps its files. A scheduled script
 // can use them without the agent's last activity moving.
-function isWaiting({
+export function isAgentWaiting({
   status,
   pendingApprovals,
   needsYou,
@@ -71,7 +125,7 @@ export function helpersWithOldBackups(
     .toArray()
     .flatMap(({ id }) => {
       const agent = agents.get(id);
-      return agent === undefined || isWaiting(agent) ? [] : [id];
+      return agent === undefined || isAgentWaiting(agent) ? [] : [id];
     })
     .slice(0, DELETED_AT_ONCE);
 }

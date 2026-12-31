@@ -9,6 +9,40 @@ const RETRY_MS = 5000;
 
 type Row = { id: string; agent_id: string; runner: string; message: string };
 
+export type RunnerWatchWakeDecision =
+  | { readonly kind: "skip"; readonly reason: "missing" | "offline" | "cancelled" }
+  | {
+      readonly kind: "deliver";
+      readonly id: string;
+      readonly agentId: string;
+      readonly runner: string;
+      readonly text: string;
+    };
+
+/** Pure decision for a runner-watch wake attempt across the async online probe. */
+export function decideRunnerWatchWake(
+  before: Row | undefined,
+  isOnline: boolean,
+  after: Row | undefined,
+): RunnerWatchWakeDecision {
+  if (before === undefined) {
+    return { kind: "skip", reason: "missing" };
+  }
+  if (!isOnline) {
+    return { kind: "skip", reason: "offline" };
+  }
+  if (after === undefined || after.id !== before.id) {
+    return { kind: "skip", reason: "cancelled" };
+  }
+  return {
+    kind: "deliver",
+    id: after.id,
+    agentId: after.agent_id,
+    runner: after.runner,
+    text: `Runner ${after.runner} is online.\n${after.message}`.trimEnd(),
+  };
+}
+
 export class RunnerWatches extends LifecycleCapability {
   readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: Sql;
@@ -69,8 +103,12 @@ export class RunnerWatches extends LifecycleCapability {
   }
 
   #forget(id: string, agent: string): void {
-    this.#changed?.(agent);
-    this.#sql.exec("DELETE FROM runner_watches WHERE id = ?", id);
+    const removed = this.#sql
+      .exec<{ id: string }>("DELETE FROM runner_watches WHERE id = ? RETURNING id", id)
+      .toArray();
+    if (removed.length > 0) {
+      this.#changed?.(agent);
+    }
   }
 
   async check(runner: string, agent?: string): Promise<void> {
@@ -91,18 +129,15 @@ export class RunnerWatches extends LifecycleCapability {
   }
 
   async onJob({ job }: LifecycleJobContext): Promise<LifecycleJobOutcome> {
-    const watch = this.#get(job.id);
-    if (watch === undefined || !(await this.#online(watch.runner))) {
+    const before = this.#get(job.id);
+    if (before === undefined) {
       return undefined;
     }
-    const current = this.#get(job.id);
-    if (current !== undefined) {
-      await this.#hear(
-        current.agent_id,
-        job.id,
-        `Runner ${current.runner} is online.\n${current.message}`.trimEnd(),
-      );
-      this.#forget(job.id, current.agent_id);
+    const isOnline = await this.#online(before.runner);
+    const decision = decideRunnerWatchWake(before, isOnline, this.#get(job.id));
+    if (decision.kind === "deliver") {
+      await this.#hear(decision.agentId, decision.id, decision.text);
+      this.#forget(decision.id, decision.agentId);
     }
     return undefined;
   }

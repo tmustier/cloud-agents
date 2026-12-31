@@ -2,32 +2,42 @@ import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
 import { isMissed } from "../clients/pi-roam/shared/schedule-label.ts";
 import { formatError } from "./parse";
-import { nextDue, resultOf, wakeText, whyFailed } from "./schedule";
-import type { NewSchedule, Schedule, ScheduleResult, ScriptEnd } from "./schedule";
+import {
+  beginScheduleDelivery,
+  INITIAL_SCHEDULE_RUN,
+  isScheduleInProgress,
+  loseScheduleRun,
+  nextDue,
+  readScheduleRun,
+  requestScheduleRun,
+  resultOf,
+  sameScheduleRun,
+  scheduleOccurrence,
+  startScheduleRun,
+  wakeText,
+  whyFailed,
+} from "./schedule";
+import type {
+  LegacyScheduleFields,
+  NewSchedule,
+  Schedule,
+  ScheduleResult,
+  ScheduleRunState,
+  ScriptEnd,
+} from "./schedule";
 import type { Sql } from "./sql";
 
 export type RunScheduleResult = "started" | "restarted" | "ended" | "running";
 
-type Kept = Schedule & {
+type Kept = Omit<Schedule, "startedAt"> & {
   maxMinutes: number;
-  requested?: true | { id: string; resumeAt: number };
-  delivery?: { end?: ScriptEnd };
-  /** Set while its script runs. */
-  startedAt?: number;
-  scriptId?: string;
+  run: ScheduleRunState;
   /** Whether the agent knows that its script fails. */
   isFailing?: boolean;
-  /** Runs in a row that ended with their machine. */
-  lost?: number;
 };
 
 function inProgress(schedule: Kept): boolean {
-  return (
-    schedule.requested !== undefined ||
-    schedule.startedAt !== undefined ||
-    schedule.lost !== undefined ||
-    schedule.delivery !== undefined
-  );
+  return isScheduleInProgress(schedule.run);
 }
 
 type Machine = {
@@ -95,7 +105,11 @@ export class Schedules extends LifecycleCapability {
   }
 
   async add(schedule: NewSchedule): Promise<Schedule> {
-    const kept: Kept = { ...schedule, id: crypto.randomUUID().slice(0, 8) };
+    const kept: Kept = {
+      ...schedule,
+      id: crypto.randomUUID().slice(0, 8),
+      run: INITIAL_SCHEDULE_RUN,
+    };
     this.#sql.exec(
       "INSERT INTO schedules (id, schedule) VALUES (?, ?)",
       kept.id,
@@ -112,10 +126,12 @@ export class Schedules extends LifecycleCapability {
     for (const { id: gone } of ended) {
       this.#sql.exec("DELETE FROM schedules WHERE id = ?", gone);
     }
-    const running = ended.filter(({ startedAt }) => startedAt !== undefined);
+    const running = ended.flatMap((schedule) =>
+      schedule.run.kind === "running" ? [schedule.run.scriptId] : [],
+    );
     await Promise.all([
       ...ended.map(({ id: gone }) => this.lifecycleServices?.jobs.cancel(gone)),
-      ...running.map((schedule) => this.#machine.kill(schedule.scriptId ?? schedule.id)),
+      ...running.map((scriptId) => this.#machine.kill(scriptId)),
       this.#publish(),
     ]);
     if (running.length > 0) {
@@ -138,23 +154,14 @@ export class Schedules extends LifecycleCapability {
       if (!isMissed(publicPart(schedule), now)) {
         return "running";
       }
-      if (schedule.delivery !== undefined) {
+      if (schedule.run.kind === "delivering") {
         await this.#push(id, now);
         return "restarted";
       }
-      const previousScript =
-        schedule.startedAt !== undefined ? (schedule.scriptId ?? schedule.id) : undefined;
+      const previousScript = schedule.run.kind === "running" ? schedule.run.scriptId : undefined;
       const time = "once" in schedule.time ? { once: now } : schedule.time;
-      const requested = { id: crypto.randomUUID(), resumeAt: schedule.nextAt };
-      this.#write({
-        ...schedule,
-        time,
-        nextAt: now,
-        requested,
-        startedAt: undefined,
-        scriptId: undefined,
-        lost: undefined,
-      });
+      const run = requestScheduleRun({ id: crypto.randomUUID(), resumeAt: schedule.nextAt });
+      this.#write({ ...schedule, time, nextAt: now, run });
       if (previousScript !== undefined) {
         await this.#killQuietly(id, previousScript);
       }
@@ -163,8 +170,8 @@ export class Schedules extends LifecycleCapability {
       return "restarted";
     }
     const time = "once" in schedule.time ? { once: now } : schedule.time;
-    const requested = { id: crypto.randomUUID(), resumeAt: schedule.nextAt };
-    this.#write({ ...schedule, time, nextAt: now, requested });
+    const run = requestScheduleRun({ id: crypto.randomUUID(), resumeAt: schedule.nextAt });
+    this.#write({ ...schedule, time, nextAt: now, run });
     await this.#push(id, now);
     await this.#publishQuietly();
     return "started";
@@ -198,10 +205,10 @@ export class Schedules extends LifecycleCapability {
     ) {
       return this.#publish(job.id);
     }
-    if (schedule.delivery !== undefined) {
-      return this.#finish(schedule, schedule.delivery.end);
+    if (schedule.run.kind === "delivering") {
+      return this.#finish(schedule, schedule.run.end);
     }
-    return schedule.startedAt === undefined ? this.#begin(schedule) : this.#look(schedule);
+    return schedule.run.kind === "running" ? this.#look(schedule) : this.#begin(schedule);
   }
 
   async onJobError({ job }: LifecycleJobContext, error: unknown): Promise<LifecycleJobOutcome> {
@@ -214,7 +221,7 @@ export class Schedules extends LifecycleCapability {
       return undefined;
     }
     if (
-      schedule.delivery !== undefined ||
+      schedule.run.kind === "delivering" ||
       (!inProgress(schedule) && schedule.nextAt > Date.now())
     ) {
       return { rescheduleAt: Date.now() + LOST_RETRY_MS };
@@ -233,7 +240,7 @@ export class Schedules extends LifecycleCapability {
     const schedule = this.#current(snapshot);
     if (
       schedule === undefined ||
-      schedule.delivery !== undefined ||
+      schedule.run.kind === "delivering" ||
       (schedule.isPaused === true && !inProgress(schedule))
     ) {
       return undefined;
@@ -244,20 +251,20 @@ export class Schedules extends LifecycleCapability {
     if (script === undefined) {
       return this.#finish(schedule);
     }
-    const started = {
+    const scriptId = `${id}.${crypto.randomUUID()}`;
+    const started: Kept = {
       ...schedule,
-      startedAt: Date.now(),
-      scriptId: `${id}.${crypto.randomUUID()}`,
+      run: startScheduleRun(schedule.run, Date.now(), scriptId),
     };
     this.#write(started);
     await this.#publishQuietly();
     try {
-      await this.#machine.start(started.scriptId, script, maxMinutes * 60);
+      await this.#machine.start(scriptId, script, maxMinutes * 60);
     } catch (error) {
       return this.#lose(started, formatError(error));
     }
     if (this.#current(started) === undefined) {
-      await this.#machine.kill(started.scriptId);
+      await this.#machine.kill(scriptId);
       await this.#rest();
       return undefined;
     }
@@ -265,14 +272,18 @@ export class Schedules extends LifecycleCapability {
   }
 
   async #look(schedule: Kept): Promise<LifecycleJobOutcome> {
-    const seen = await this.#machine.look(schedule.scriptId ?? schedule.id);
+    if (schedule.run.kind !== "running") {
+      return undefined;
+    }
+    const { scriptId, startedAt } = schedule.run;
+    const seen = await this.#machine.look(scriptId);
     if (seen === "gone") {
       return this.#lose(schedule, "the sandbox stopped while it ran");
     }
     if (seen === "running") {
-      const elapsed = Date.now() - (schedule.startedAt ?? Date.now());
+      const elapsed = Date.now() - startedAt;
       if (elapsed > schedule.maxMinutes * 60_000 + OVERRUN_GRACE_MS) {
-        await this.#killQuietly(schedule.id, schedule.scriptId ?? schedule.id);
+        await this.#killQuietly(schedule.id, scriptId);
         return this.#finish(schedule, {
           exitCode: 124,
           output: "",
@@ -292,17 +303,19 @@ export class Schedules extends LifecycleCapability {
     }
     const result = end === undefined ? "woke" : resultOf(end);
     const isNews = result === "woke" || (result === "failed" && schedule.isFailing !== true);
+    let current = schedule;
     if (isNews) {
-      if (schedule.delivery === undefined) {
-        this.#write({ ...schedule, delivery: { end } });
+      if (schedule.run.kind !== "delivering") {
+        current = { ...schedule, run: beginScheduleDelivery(schedule.run, end) };
+        this.#write(current);
       }
       await this.#wake(
-        `${messageId(schedule.id)}:${occurrence(schedule)}`,
-        wakeText(publicPart(schedule), end),
+        `${messageId(current.id)}:${occurrence(current)}`,
+        wakeText(publicPart(current), end),
       );
     }
     const outcome = await this.#end(
-      schedule,
+      current,
       result,
       result === "failed" && end !== undefined ? whyFailed(end) : undefined,
     );
@@ -318,9 +331,9 @@ export class Schedules extends LifecycleCapability {
     if (schedule === undefined) {
       return undefined;
     }
-    const lost = (schedule.lost ?? 0) + count;
-    if (lost < LOST_TRIES) {
-      this.#write({ ...schedule, startedAt: undefined, scriptId: undefined, lost });
+    const next = loseScheduleRun(schedule.run, count, LOST_TRIES);
+    if (next.kind === "retry") {
+      this.#write({ ...schedule, run: next.run });
       await this.#publishQuietly();
       return { rescheduleAt: Date.now() + LOST_RETRY_MS };
     }
@@ -338,18 +351,12 @@ export class Schedules extends LifecycleCapability {
     if (nextAt === undefined) {
       this.#sql.exec("DELETE FROM schedules WHERE id = ?", schedule.id);
     } else {
+      const requested = schedule.run.requested;
       this.#write({
         ...schedule,
-        startedAt: undefined,
-        scriptId: undefined,
-        delivery: undefined,
-        lost: undefined,
-        requested: undefined,
+        run: INITIAL_SCHEDULE_RUN,
         isFailing: result === "skipped" ? schedule.isFailing : result === "failed",
-        nextAt:
-          typeof schedule.requested === "object"
-            ? Math.max(schedule.requested.resumeAt, nextAt)
-            : nextAt,
+        nextAt: requested !== undefined ? Math.max(requested.resumeAt, nextAt) : nextAt,
         last: { at: now, result, ...(why !== undefined && { why }) },
         ...(result !== "skipped" && {
           runs: { all: all + 1, woke: woke + (result === "woke" ? 1 : 0) },
@@ -387,7 +394,7 @@ export class Schedules extends LifecycleCapability {
   }
 
   async #rest(): Promise<void> {
-    if (this.#all().every(({ startedAt }) => startedAt === undefined)) {
+    if (this.#all().every(({ run }) => run.kind !== "running")) {
       await this.#machine.rest();
     }
   }
@@ -406,9 +413,7 @@ export class Schedules extends LifecycleCapability {
     const current = this.#get(snapshot.id);
     return current !== undefined &&
       occurrence(current) === occurrence(snapshot) &&
-      current.startedAt === snapshot.startedAt &&
-      current.scriptId === snapshot.scriptId &&
-      current.lost === snapshot.lost
+      sameScheduleRun(current.run, snapshot.run)
       ? current
       : undefined;
   }
@@ -437,23 +442,31 @@ export class Schedules extends LifecycleCapability {
 }
 
 function read({ schedule }: { schedule: string }): Kept {
-  // oxlint-disable-next-line typescript/no-unsafe-return -- Only this class writes these rows.
-  return JSON.parse(schedule);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only this class writes these rows.
+  const raw = JSON.parse(schedule) as Omit<Kept, "run"> & LegacyScheduleFields;
+  const run = readScheduleRun(raw);
+  const {
+    requested: _requested,
+    delivery: _delivery,
+    startedAt: _startedAt,
+    scriptId: _scriptId,
+    lost: _lost,
+    ...rest
+  } = raw;
+  return { ...rest, run };
 }
 
-const occurrence = ({ requested, nextAt }: Kept) =>
-  typeof requested === "object" ? requested.id : nextAt;
+const occurrence = ({ run, nextAt }: Kept) => scheduleOccurrence(run, nextAt);
 const messageId = (id: string) => `schedule:${id}`;
 
 function publicPart(kept: Kept): Schedule {
-  const { id, name, time, message, script, nextAt, startedAt, last, runs, isPaused, maxMinutes } =
-    kept;
+  const { id, name, time, message, script, nextAt, run, last, runs, isPaused, maxMinutes } = kept;
   const schedule: Schedule = { id, time, message, nextAt };
   if (name !== undefined) {
     schedule.name = name;
   }
-  if (startedAt !== undefined) {
-    schedule.startedAt = startedAt;
+  if ((run.kind === "running" || run.kind === "delivering") && run.startedAt !== undefined) {
+    schedule.startedAt = run.startedAt;
   }
   if (script !== undefined) {
     schedule.script = script;

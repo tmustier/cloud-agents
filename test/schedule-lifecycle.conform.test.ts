@@ -1,7 +1,8 @@
 import type { LifecycleJobContext } from "agents/lifecycle";
 import type { Observation } from "everystate";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import type { Schedule, ScriptEnd } from "../src/schedule.ts";
+import { isScheduleInProgress } from "../src/schedule.ts";
+import type { Schedule, ScheduleRunState, ScriptEnd } from "../src/schedule.ts";
 import { Schedules } from "../src/schedules.ts";
 import { assertConforms } from "./conform.ts";
 import { nodeSql } from "./node-sql.ts";
@@ -38,12 +39,8 @@ const due = (id: string): LifecycleJobContext => ({
 
 type StoredSchedule = {
   isPaused?: boolean;
-  requested?: true | { id: string; resumeAt: number };
-  startedAt?: number;
-  scriptId?: string;
-  lost?: number;
   isFailing?: boolean;
-  delivery?: { end?: ScriptEnd };
+  run: ScheduleRunState;
 };
 
 function setupSchedule(repeating: boolean, script?: string) {
@@ -114,17 +111,9 @@ function setupSchedule(repeating: boolean, script?: string) {
   ) => {
     const row = readRow();
     const exists = row !== undefined;
-    const phase =
-      overrides?.phase ??
-      (!exists
-        ? "idle"
-        : row.delivery !== undefined
-          ? "delivering"
-          : row.startedAt !== undefined
-            ? "running"
-            : (row.lost ?? 0) > 0
-              ? "retry_lost"
-              : "idle");
+    const phase = overrides?.phase ?? (exists ? row.run.kind : "idle");
+    const lost =
+      exists && (row.run.kind === "running" || row.run.kind === "retry_lost") ? row.run.lost : 0;
     trace.push({
       action,
       ...(params !== undefined && params.length > 0 && { params }),
@@ -133,8 +122,8 @@ function setupSchedule(repeating: boolean, script?: string) {
         exists,
         paused: row?.isPaused === true,
         phase,
-        requested: row?.requested !== undefined,
-        lost: row?.lost ?? 0,
+        requested: row?.run.requested !== undefined,
+        lost,
         isFailing: row?.isFailing === true,
         jobScheduled: jobs.has(currentId),
         scriptRunning: runningScripts.size > 0,
@@ -355,11 +344,7 @@ it("follows ScheduleLifecycle across generated pause, manual run, fault and rest
           if (row === undefined) {
             break;
           }
-          const inProgress =
-            row.requested !== undefined ||
-            row.startedAt !== undefined ||
-            row.lost !== undefined ||
-            row.delivery !== undefined;
+          const inProgress = isScheduleInProgress(row.run);
           if (step === "pause" || step === "resume") {
             if (!repeating) {
               continue;
@@ -395,12 +380,7 @@ it("follows ScheduleLifecycle across generated pause, manual run, fault and rest
               s.observe("OnStart");
             }
           } else if (step === "skip") {
-            if (
-              !jobs.has(id) ||
-              row.startedAt !== undefined ||
-              row.lost !== undefined ||
-              row.delivery !== undefined
-            ) {
+            if (!jobs.has(id) || row.run.kind !== "idle") {
               continue;
             }
             vi.setSystemTime(Math.max(Date.now(), jobs.get(id) ?? Date.now()));
@@ -415,7 +395,7 @@ it("follows ScheduleLifecycle across generated pause, manual run, fault and rest
             }
             vi.setSystemTime(Math.max(Date.now(), jobs.get(id) ?? Date.now()));
             const before = jobs.get(id);
-            if (row.delivery !== undefined) {
+            if (row.run.kind === "delivering") {
               const fail = step === "wake_fail";
               s.setWakeFails(fail);
               if (fail) {
@@ -426,11 +406,12 @@ it("follows ScheduleLifecycle across generated pause, manual run, fault and rest
                 s.observe("DeliverWake", [true]);
               }
               s.setWakeFails(false);
-            } else if (row.startedAt === undefined) {
+            } else if (row.run.kind !== "running") {
               const failStart = step === "tick_gone";
               s.setStartBehavior(failStart ? "fail" : "ok");
               const hadFailing = row.isFailing === true;
-              const willDeliverFailure = failStart && (row.lost ?? 0) === 2 && !hadFailing;
+              const currentLost = row.run.kind === "retry_lost" ? row.run.lost : 0;
+              const willDeliverFailure = failStart && currentLost === 2 && !hadFailing;
               s.observe("BeginStart", [], { phase: "starting" });
               if (willDeliverFailure) {
                 s.setWakeFails(true);
@@ -450,7 +431,7 @@ it("follows ScheduleLifecycle across generated pause, manual run, fault and rest
                 s.observe("LookRunning");
               } else if (step === "tick_gone") {
                 s.setLookBehavior("gone");
-                const willDeliverFailure = (row.lost ?? 0) === 2 && row.isFailing !== true;
+                const willDeliverFailure = row.run.lost === 2 && row.isFailing !== true;
                 if (willDeliverFailure) {
                   s.setWakeFails(true);
                   await expect(s.schedules.onJob(due(id))).rejects.toThrow("wake failed");

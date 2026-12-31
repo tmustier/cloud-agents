@@ -27,12 +27,49 @@ export type JobRead = {
 };
 
 export type Cursor = { since: number; after?: string };
+
+export type JobWatchHealth =
+  | { readonly kind: "healthy" }
+  | { readonly kind: "incident"; readonly problem: string; readonly remindedAt: number }
+  | {
+      readonly kind: "unreadable";
+      readonly count: number;
+      readonly remindedAt?: number;
+      readonly prior?: { readonly problem: string; readonly remindedAt: number };
+    };
+
 export type JobWatch = Cursor & {
   checkedAt?: number;
   problem?: string;
   remindedAt?: number;
   unreadable?: { count: number; remindedAt?: number };
+  health?: JobWatchHealth;
 };
+
+/** Projects stored or legacy `JobWatch` fields into its explicit health state. */
+export function jobWatchHealthOf(watch: JobWatch): JobWatchHealth {
+  if (watch.health !== undefined) {
+    return watch.health;
+  }
+  const prior =
+    watch.problem !== undefined
+      ? { problem: watch.problem, remindedAt: watch.remindedAt ?? 0 }
+      : undefined;
+  if (watch.unreadable !== undefined) {
+    return {
+      kind: "unreadable",
+      count: watch.unreadable.count,
+      ...(watch.unreadable.remindedAt !== undefined && {
+        remindedAt: watch.unreadable.remindedAt,
+      }),
+      ...(prior !== undefined && { prior }),
+    };
+  }
+  if (prior !== undefined) {
+    return { kind: "incident", ...prior };
+  }
+  return { kind: "healthy" };
+}
 
 function failed(run: Finished): boolean {
   return run.outcome !== "done" && run.outcome !== "stopped" && run.outcome !== "deferred";
@@ -128,7 +165,8 @@ export async function checkJob({
   } catch {
     report = "unknown" as const;
   }
-  const notices = observe(name, watch, now, report);
+  const { next, notices } = observeJobWatch(name, watch, now, report);
+  syncJobWatch(watch, next);
   save(watch, notices);
   try {
     await bounded(deliver);
@@ -138,26 +176,86 @@ export async function checkJob({
   return report !== "unknown";
 }
 
-function observe(
+function syncJobWatch(target: JobWatch, next: JobWatch): void {
+  target.since = next.since;
+  if (next.after === undefined) {
+    delete target.after;
+  } else {
+    target.after = next.after;
+  }
+  if (next.checkedAt === undefined) {
+    delete target.checkedAt;
+  } else {
+    target.checkedAt = next.checkedAt;
+  }
+  if (next.problem === undefined) {
+    delete target.problem;
+  } else {
+    target.problem = next.problem;
+  }
+  if (next.remindedAt === undefined) {
+    delete target.remindedAt;
+  } else {
+    target.remindedAt = next.remindedAt;
+  }
+  if (next.unreadable === undefined) {
+    delete target.unreadable;
+  } else {
+    target.unreadable = next.unreadable;
+  }
+  target.health = next.health;
+}
+
+export type JobWatchObservation = {
+  readonly next: JobWatch;
+  readonly notices: Set<string>;
+};
+
+/** Pure transition for a job watch observation; preserves prior incident state across unreadable reads. */
+export function observeJobWatch(
   name: string,
   watch: JobWatch,
   now: number,
   report: Report | "unknown" | undefined,
-): Set<string> {
+): JobWatchObservation {
   const notices = new Set<string>();
+  const prevHealth = jobWatchHealthOf(watch);
+  const priorIncident =
+    prevHealth.kind === "incident"
+      ? { problem: prevHealth.problem, remindedAt: prevHealth.remindedAt }
+      : prevHealth.kind === "unreadable"
+        ? prevHealth.prior
+        : undefined;
+
   if (report === "unknown") {
-    const issue = (watch.unreadable ??= { count: 0 });
-    issue.count++;
-    if (
-      issue.count >= READ_FAILURES &&
-      (issue.remindedAt === undefined || now - issue.remindedAt >= REMIND_MS)
-    ) {
-      issue.remindedAt = now;
+    const count = (prevHealth.kind === "unreadable" ? prevHealth.count : 0) + 1;
+    let remindedAt = prevHealth.kind === "unreadable" ? prevHealth.remindedAt : undefined;
+    if (count >= READ_FAILURES && (remindedAt === undefined || now - remindedAt >= REMIND_MS)) {
+      remindedAt = now;
       notices.add(`Cloud watchdog cannot check ${name}. The last known result may be out of date.`);
     }
-    return notices;
+    const health: JobWatchHealth = {
+      kind: "unreadable",
+      count,
+      ...(remindedAt !== undefined && { remindedAt }),
+      ...(priorIncident !== undefined && { prior: priorIncident }),
+    };
+    const next: JobWatch = {
+      since: watch.since,
+      ...(watch.after !== undefined && { after: watch.after }),
+      ...(watch.checkedAt !== undefined && { checkedAt: watch.checkedAt }),
+      ...(priorIncident !== undefined && {
+        problem: priorIncident.problem,
+        remindedAt: priorIncident.remindedAt,
+      }),
+      unreadable: { count, ...(remindedAt !== undefined && { remindedAt }) },
+      health,
+    };
+    return { next, notices };
   }
-  delete watch.unreadable;
+
+  let after = watch.after;
+  let since = watch.since;
   if (report !== undefined) {
     if (report.gap) {
       notices.add(
@@ -167,20 +265,41 @@ function observe(
     for (const run of report.failures) {
       notices.add(describe(name, run));
     }
-    watch.after = report.last?.id;
-    watch.since = Math.max(watch.since, report.last?.endedAt ?? 0, (report.lostThrough ?? -1) + 1);
+    after = report.last?.id;
+    since = Math.max(since, report.last?.endedAt ?? 0, (report.lostThrough ?? -1) + 1);
   }
+
   const problem = report === undefined ? `${name} is missing` : current(name, report, now);
-  if (
-    problem !== undefined &&
-    (watch.problem !== problem ||
-      watch.remindedAt === undefined ||
-      now - watch.remindedAt >= REMIND_MS)
-  ) {
-    notices.add(problem);
-    watch.remindedAt = now;
+  if (problem !== undefined) {
+    const sameIncident = priorIncident?.problem === problem;
+    const prevRemindedAt = sameIncident ? priorIncident.remindedAt : undefined;
+    const shouldRemind =
+      !sameIncident || prevRemindedAt === undefined || now - prevRemindedAt >= REMIND_MS;
+    const remindedAt = shouldRemind ? now : prevRemindedAt;
+    if (shouldRemind) {
+      notices.add(problem);
+    }
+    const health: JobWatchHealth = { kind: "incident", problem, remindedAt };
+    return {
+      next: {
+        since,
+        ...(after !== undefined && { after }),
+        checkedAt: now,
+        problem,
+        remindedAt,
+        health,
+      },
+      notices,
+    };
   }
-  watch.problem = problem;
-  watch.checkedAt = now;
-  return notices;
+
+  return {
+    next: {
+      since,
+      ...(after !== undefined && { after }),
+      checkedAt: now,
+      health: { kind: "healthy" },
+    },
+    notices,
+  };
 }

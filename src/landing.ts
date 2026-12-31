@@ -21,6 +21,23 @@ export type BranchHead = {
  */
 export type Stage = "unpushed" | "pushed" | "open" | "closed" | "merged" | "released";
 
+export type KnownStage = Exclude<Stage, "unpushed">;
+
+/** Explicit polling and visibility state of a tracked branch, replacing overloaded `stage IS NULL`. */
+export type LandingPollState =
+  | { readonly kind: "unpushed_unchecked" }
+  | { readonly kind: "unpushed_retrying"; readonly checkedAt?: number }
+  | { readonly kind: "unpushed_confirmed"; readonly checkedAt: number }
+  | { readonly kind: "awaiting_check"; readonly checkedAt?: number }
+  | { readonly kind: "invalidated"; readonly pull: number; readonly checkedAt?: number }
+  | {
+      readonly kind: "known";
+      readonly stage: KnownStage;
+      readonly pull?: number;
+      readonly over: boolean;
+      readonly checkedAt: number;
+    };
+
 /** How far a branch an agent committed to has got, as GitHub last said. */
 export type Landing = {
   repo: string;
@@ -33,6 +50,126 @@ export type Landing = {
 };
 
 type Found = Pick<Landing, "stage" | "pull" | "over"> & { updatedAt?: number };
+
+export function initialLandingPollState(pushed: boolean): LandingPollState {
+  return pushed ? { kind: "awaiting_check" } : { kind: "unpushed_unchecked" };
+}
+
+export function recheckUnpushedState(state: LandingPollState): LandingPollState {
+  if (state.kind === "unpushed_confirmed") {
+    return { kind: "unpushed_unchecked" };
+  }
+  if (state.kind === "unpushed_retrying") {
+    return { kind: "unpushed_retrying" };
+  }
+  return state;
+}
+
+export function invalidateLandingOnPullClose(
+  state: LandingPollState,
+  pull: number,
+): LandingPollState | undefined {
+  if (
+    state.kind === "known" &&
+    state.pull === pull &&
+    (state.stage === "open" || state.stage === "pushed" || state.stage === "closed")
+  ) {
+    return { kind: "invalidated", pull };
+  }
+  return undefined;
+}
+
+export function applyLandingPollResult(found: Found, now: number): LandingPollState {
+  if (found.stage === "unpushed") {
+    return { kind: "unpushed_confirmed", checkedAt: now };
+  }
+  return {
+    kind: "known",
+    stage: found.stage,
+    ...(found.pull !== undefined && { pull: found.pull }),
+    over: found.over,
+    checkedAt: now,
+  };
+}
+
+export function applyLandingPollBackoff(state: LandingPollState, now: number): LandingPollState {
+  switch (state.kind) {
+    case "unpushed_unchecked":
+      return { kind: "unpushed_confirmed", checkedAt: now };
+    case "unpushed_retrying":
+      return { kind: "unpushed_retrying", checkedAt: now };
+    case "unpushed_confirmed":
+      return { kind: "unpushed_confirmed", checkedAt: now };
+    case "awaiting_check":
+      return { kind: "awaiting_check", checkedAt: now };
+    case "invalidated":
+      return { kind: "invalidated", pull: state.pull, checkedAt: now };
+    case "known":
+      return { ...state, checkedAt: now };
+  }
+}
+
+export type LandingPollFailureResult = {
+  readonly next: LandingPollState;
+  readonly changedVisibility: boolean;
+};
+
+export function applyLandingPollFailure(
+  state: LandingPollState,
+  pushed: boolean,
+  now: number,
+): LandingPollFailureResult {
+  if (!pushed) {
+    const wasVisible = state.kind === "unpushed_unchecked" || state.kind === "unpushed_confirmed";
+    return {
+      next: { kind: "unpushed_retrying", checkedAt: now },
+      changedVisibility: wasVisible,
+    };
+  }
+  return {
+    next: applyLandingPollBackoff(state, now),
+    changedVisibility: false,
+  };
+}
+
+export function landingOf(
+  repo: string,
+  branch: string,
+  state: LandingPollState,
+): Landing | undefined {
+  switch (state.kind) {
+    case "unpushed_unchecked":
+    case "unpushed_confirmed":
+      return { repo, branch, stage: "unpushed", over: false };
+    case "known":
+      return {
+        repo,
+        branch,
+        stage: state.stage,
+        over: state.over,
+        ...(state.pull !== undefined && { pull: state.pull }),
+      };
+    case "unpushed_retrying":
+    case "awaiting_check":
+    case "invalidated":
+      return undefined;
+  }
+}
+
+export function landingDueAt(state: LandingPollState, reportedAt: number): number | undefined {
+  switch (state.kind) {
+    case "unpushed_unchecked":
+      return reportedAt;
+    case "unpushed_confirmed":
+      return undefined;
+    case "unpushed_retrying":
+    case "awaiting_check":
+    case "invalidated":
+      return state.checkedAt === undefined ? reportedAt : lookAgainAt(reportedAt, state.checkedAt);
+    case "known":
+      return state.over ? undefined : lookAgainAt(reportedAt, state.checkedAt);
+  }
+}
 
 /** Where a repository's work ends up. */
 export type FinishLine = { main: string; release?: string };
@@ -318,19 +455,90 @@ type LandingRow = {
   over: number;
   reported_at: number;
   checked_at: number | null;
+  poll_state?: string | null;
 };
 
-const STAGES: ReadonlySet<string> = new Set([
-  "unpushed",
+const KNOWN_STAGES: ReadonlySet<string> = new Set([
   "pushed",
   "open",
   "closed",
   "merged",
   "released",
-] satisfies Array<Stage>);
+] satisfies Array<KnownStage>);
 
-const isStage = (value: string | null): value is Stage => value !== null && STAGES.has(value);
+const isKnownStage = (value: string | null): value is KnownStage =>
+  value !== null && KNOWN_STAGES.has(value);
 const UNPUSHED: Stage = "unpushed";
+
+/** Reads explicit `LandingPollState`, lazily migrating legacy rows without `poll_state`. */
+export function readLandingPollState(
+  row: Pick<LandingRow, "pushed" | "stage" | "pull" | "over" | "checked_at" | "poll_state">,
+): LandingPollState {
+  if (typeof row.poll_state === "string") {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only LandingBook writes poll_state JSON.
+    return JSON.parse(row.poll_state) as LandingPollState;
+  }
+  if (isKnownStage(row.stage)) {
+    return {
+      kind: "known",
+      stage: row.stage,
+      ...(row.pull !== null && { pull: row.pull }),
+      over: row.over === 1,
+      checkedAt: row.checked_at ?? 0,
+    };
+  }
+  if (row.pushed === 0) {
+    if (row.stage === UNPUSHED) {
+      return row.checked_at === null
+        ? { kind: "unpushed_unchecked" }
+        : { kind: "unpushed_confirmed", checkedAt: row.checked_at };
+    }
+    return {
+      kind: "unpushed_retrying",
+      ...(row.checked_at !== null && { checkedAt: row.checked_at }),
+    };
+  }
+  if (row.pull !== null) {
+    return {
+      kind: "invalidated",
+      pull: row.pull,
+      ...(row.checked_at !== null && { checkedAt: row.checked_at }),
+    };
+  }
+  return {
+    kind: "awaiting_check",
+    ...(row.checked_at !== null && { checkedAt: row.checked_at }),
+  };
+}
+
+type LandingColumns = {
+  stage: Stage | null;
+  pull: number | null;
+  over: number;
+  checkedAt: number | null;
+};
+
+function columnsOf(state: LandingPollState): LandingColumns {
+  switch (state.kind) {
+    case "unpushed_unchecked":
+      return { stage: UNPUSHED, pull: null, over: 0, checkedAt: null };
+    case "unpushed_confirmed":
+      return { stage: UNPUSHED, pull: null, over: 0, checkedAt: state.checkedAt };
+    case "unpushed_retrying":
+      return { stage: null, pull: null, over: 0, checkedAt: state.checkedAt ?? null };
+    case "awaiting_check":
+      return { stage: null, pull: null, over: 0, checkedAt: state.checkedAt ?? null };
+    case "invalidated":
+      return { stage: null, pull: state.pull, over: 0, checkedAt: state.checkedAt ?? null };
+    case "known":
+      return {
+        stage: state.stage,
+        pull: state.pull ?? null,
+        over: state.over ? 1 : 0,
+        checkedAt: state.checkedAt,
+      };
+  }
+}
 
 /** The branches agents committed to, and how far GitHub last said each has got. */
 export class LandingBook {
@@ -353,8 +561,15 @@ export class LandingBook {
     sql.exec(`CREATE TABLE IF NOT EXISTS landings (
       agent_id TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT NOT NULL, head TEXT NOT NULL,
       pushed INTEGER NOT NULL, stage TEXT, pull INTEGER, over INTEGER NOT NULL DEFAULT 0,
-      reported_at INTEGER NOT NULL, checked_at INTEGER,
+      reported_at INTEGER NOT NULL, checked_at INTEGER, poll_state TEXT,
       PRIMARY KEY (agent_id, repo, branch))`);
+    const columns = sql
+      .exec<{ name: string }>("PRAGMA table_info(landings)")
+      .toArray()
+      .map(({ name }) => name);
+    if (!columns.includes("poll_state")) {
+      sql.exec("ALTER TABLE landings ADD COLUMN poll_state TEXT");
+    }
     sql.exec(`CREATE TABLE IF NOT EXISTS landing_pulls (
       repo TEXT COLLATE NOCASE NOT NULL, pull INTEGER NOT NULL, state TEXT NOT NULL,
       changed_at INTEGER NOT NULL, PRIMARY KEY (repo, pull))`);
@@ -380,31 +595,51 @@ export class LandingBook {
       }
     }
     for (const { repo, branch, head, pushed } of heads) {
+      const initial = initialLandingPollState(pushed);
+      const cols = columnsOf(initial);
       const written = this.#sql
         .exec(
-          `INSERT INTO landings (agent_id, repo, branch, head, pushed, stage, reported_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO landings (agent_id, repo, branch, head, pushed, stage, reported_at, poll_state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (agent_id, repo, branch) DO UPDATE SET
            head = excluded.head, pushed = excluded.pushed, reported_at = excluded.reported_at,
-           stage = excluded.stage, pull = NULL, over = 0, checked_at = NULL
+           stage = excluded.stage, pull = NULL, over = 0, checked_at = NULL, poll_state = excluded.poll_state
          WHERE head <> excluded.head OR pushed < excluded.pushed RETURNING agent_id`,
           agentId,
           repo,
           branch,
           head,
           pushed ? 1 : 0,
-          pushed ? null : UNPUSHED,
+          cols.stage,
           now,
+          JSON.stringify(initial),
         )
         .toArray();
       if (written.length > 0) {
         this.#changed?.(agentId);
+      } else {
+        const [existing] = this.#sql
+          .exec<LandingRow>(
+            "SELECT * FROM landings WHERE agent_id = ? AND repo = ? AND branch = ? AND pushed = 0",
+            agentId,
+            repo,
+            branch,
+          )
+          .toArray();
+        if (existing !== undefined) {
+          const next = recheckUnpushedState(readLandingPollState(existing));
+          const nextCols = columnsOf(next);
+          this.#sql.exec(
+            "UPDATE landings SET checked_at = ?, stage = ?, poll_state = ? WHERE agent_id = ? AND repo = ? AND branch = ?",
+            nextCols.checkedAt,
+            nextCols.stage,
+            JSON.stringify(next),
+            agentId,
+            repo,
+            branch,
+          );
+        }
       }
-      this.#sql.exec(
-        "UPDATE landings SET checked_at = NULL WHERE agent_id = ? AND repo = ? AND branch = ? AND pushed = 0",
-        agentId,
-        repo,
-        branch,
-      );
     }
   }
 
@@ -412,14 +647,8 @@ export class LandingBook {
   all(agentId?: string): Map<string, Array<Landing>> {
     const found = new Map<string, Array<Landing>>();
     for (const row of this.#rows(agentId)) {
-      if (isStage(row.stage)) {
-        const landing: Landing = {
-          repo: row.repo,
-          branch: row.branch,
-          stage: row.stage,
-          over: row.over === 1,
-          ...(row.pull !== null && { pull: row.pull }),
-        };
+      const landing = landingOf(row.repo, row.branch, readLandingPollState(row));
+      if (landing !== undefined) {
         found.set(row.agent_id, [...(found.get(row.agent_id) ?? []), landing]);
       }
     }
@@ -441,18 +670,35 @@ export class LandingBook {
     ) {
       return false;
     }
-    const changed = this.#sql
-      .exec<{ agent_id: string }>(
-        `UPDATE landings SET stage = NULL, checked_at = NULL, over = 0
-       WHERE repo = ? COLLATE NOCASE AND pull = ? AND stage IN ('open', 'pushed', 'closed') RETURNING agent_id`,
+    const candidates = this.#sql
+      .exec<LandingRow>(
+        "SELECT * FROM landings WHERE repo = ? COLLATE NOCASE AND pull = ?",
         repo,
         pull,
       )
       .toArray();
-    for (const row of changed) {
+    let changedCount = 0;
+    for (const row of candidates) {
+      const next = invalidateLandingOnPullClose(readLandingPollState(row), pull);
+      if (next === undefined) {
+        continue;
+      }
+      const cols = columnsOf(next);
+      this.#sql.exec(
+        `UPDATE landings SET stage = ?, checked_at = ?, over = ?, poll_state = ?
+         WHERE agent_id = ? AND repo = ? AND branch = ?`,
+        cols.stage,
+        cols.checkedAt,
+        cols.over,
+        JSON.stringify(next),
+        row.agent_id,
+        row.repo,
+        row.branch,
+      );
       this.#changed?.(row.agent_id);
+      changedCount++;
     }
-    return changed.length > 0;
+    return changedCount > 0;
   }
 
   #recordPull(
@@ -492,7 +738,7 @@ export class LandingBook {
 
   /** When the next branch is due to be asked about; undefined when none is, or there is no GitHub login to ask with. */
   nextLookAt(): number | undefined {
-    const due = this.#ask() === undefined ? [] : this.#open().map(dueAt);
+    const due = this.#ask() === undefined ? [] : this.#open().map(({ due }) => due);
     return due.length === 0 ? undefined : Math.min(...due);
   }
 
@@ -503,7 +749,7 @@ export class LandingBook {
       return;
     }
     const lines = new Map<string, Promise<FinishLine>>();
-    for (const row of this.#open().filter((one) => dueAt(one) <= now)) {
+    for (const { row, state } of this.#open().filter(({ due }) => due <= now)) {
       const line = lines.get(row.repo) ?? finishLineOf(row.repo, ask);
       lines.set(row.repo, line);
       const head = { repo: row.repo, branch: row.branch, head: row.head, pushed: row.pushed === 1 };
@@ -517,33 +763,42 @@ export class LandingBook {
           found.pull !== undefined &&
           this.#recordPull(row.repo, found.pull, found.stage, found.updatedAt ?? 0) === "stale"
         ) {
-          this.#sql.exec(`UPDATE landings SET checked_at = ? WHERE ${unchanged}`, now, ...at);
+          const backedOff = applyLandingPollBackoff(state, now);
+          this.#sql.exec(
+            `UPDATE landings SET checked_at = ?, poll_state = ? WHERE ${unchanged}`,
+            now,
+            JSON.stringify(backedOff),
+            ...at,
+          );
           continue;
         }
+        const next = applyLandingPollResult(found, now);
+        const cols = columnsOf(next);
         this.#sql.exec(
-          `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?, pushed = ?
+          `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?, pushed = ?, poll_state = ?
            WHERE ${unchanged}`,
-          now,
-          found.stage,
-          found.pull ?? null,
-          found.over ? 1 : 0,
-          row.pushed === 1 || found.stage !== UNPUSHED ? 1 : 0,
+          cols.checkedAt,
+          cols.stage,
+          cols.pull,
+          cols.over,
+          row.pushed === 1 || next.kind === "known" ? 1 : 0,
+          JSON.stringify(next),
           ...at,
         );
-        if (
-          row.stage !== found.stage ||
-          row.pull !== (found.pull ?? null) ||
-          Boolean(row.over) !== found.over
-        ) {
+        if (row.stage !== cols.stage || row.pull !== cols.pull || row.over !== cols.over) {
           this.#changed?.(row.agent_id);
         }
       } catch {
-        if (row.pushed === 0 && row.stage !== null) {
+        const { next, changedVisibility } = applyLandingPollFailure(state, row.pushed === 1, now);
+        const cols = columnsOf(next);
+        if (changedVisibility) {
           this.#changed?.(row.agent_id);
         }
         this.#sql.exec(
-          `UPDATE landings SET checked_at = ?, stage = CASE pushed WHEN 0 THEN NULL ELSE stage END WHERE ${unchanged}`,
-          now,
+          `UPDATE landings SET checked_at = ?, stage = ?, poll_state = ? WHERE ${unchanged}`,
+          cols.checkedAt,
+          cols.stage,
+          JSON.stringify(next),
           ...at,
         );
       }
@@ -551,14 +806,24 @@ export class LandingBook {
   }
 
   /** The branches GitHub may yet say something new about. One it said it lacks changes only when its agent works again. */
-  #open(): Array<LandingRow> {
-    return this.#sql
+  #open(): Array<{ row: LandingRow; state: LandingPollState; due: number }> {
+    const open: Array<{ row: LandingRow; state: LandingPollState; due: number }> = [];
+    for (const row of this.#sql
       .exec<LandingRow>(
         `SELECT * FROM landings WHERE over = 0 AND (pushed = 1 OR checked_at IS NULL OR stage IS NULL)
        ORDER BY reported_at, repo, branch`,
       )
-      .toArray()
-      .filter((row) => !this.#isArchived(row.agent_id));
+      .toArray()) {
+      if (this.#isArchived(row.agent_id)) {
+        continue;
+      }
+      const state = readLandingPollState(row);
+      const due = landingDueAt(state, row.reported_at);
+      if (due !== undefined) {
+        open.push({ row, state, due });
+      }
+    }
+    return open;
   }
 
   #rows(agentId?: string): Array<LandingRow> {
@@ -569,10 +834,6 @@ export class LandingBook {
       )
       .toArray();
   }
-}
-
-function dueAt(row: LandingRow): number {
-  return row.checked_at === null ? row.reported_at : lookAgainAt(row.reported_at, row.checked_at);
 }
 
 /**

@@ -94,7 +94,9 @@ it("uses keyed family reads even among hundreds of archived and unrelated agents
       CASE WHEN i>5 THEN 'not family JSON' END FROM n`);
   sql.exec("INSERT INTO worker_watches VALUES('3','worker')");
   sql.exec("INSERT INTO runner_watches VALUES('wake','5','mac','hello')");
-  sql.exec("INSERT INTO github_watches VALUES('2','https://example.org','repo',42,NULL,1)");
+  sql.exec(
+    "INSERT INTO github_watches(agent_id, url, repo, kind, number, sha, created_at) VALUES('2','https://example.org','repo','issue',42,NULL,1)",
+  );
   const observed = vi.spyOn(sql, "exec");
   const plan = control.archivePlan(owner, "1");
   expect(plan.members.map(({ id }) => id)).toEqual(["3", "5", "2", "1"]);

@@ -6,6 +6,12 @@ import { isJsonObject } from "./parse";
 /** An issue or pull request by number, or a commit by any name git knows it under. */
 export type WatchTarget = { repo: string; number: number } | { repo: string; ref: string };
 
+/** A resolved GitHub watch target: one of three explicit subject kinds. */
+export type WatchSubject =
+  | { readonly kind: "issue"; readonly repo: string; readonly number: number }
+  | { readonly kind: "pull"; readonly repo: string; readonly number: number }
+  | { readonly kind: "commit"; readonly repo: string; readonly sha: string };
+
 export type PullClosure = { at: number; merged: boolean };
 
 /** What a delivery says, for the watches it concerns. */
@@ -246,15 +252,26 @@ export function watchMessage(url: string, news: string, final: boolean): string 
   return `${url}: ${news}.${final ? " You are no longer watching it." : ""}`;
 }
 
+export function watchSubjectUrl(subject: WatchSubject): string {
+  switch (subject.kind) {
+    case "commit":
+      return `https://github.com/${subject.repo}/commit/${subject.sha}`;
+    case "pull":
+      return `https://github.com/${subject.repo}/pull/${subject.number}`;
+    case "issue":
+      return `https://github.com/${subject.repo}/issues/${subject.number}`;
+  }
+}
+
 export function targetUrl(
   repo: string,
   target: { number: number; isPull: boolean } | { sha: string },
 ) {
-  const path =
+  return watchSubjectUrl(
     "sha" in target
-      ? `commit/${target.sha}`
-      : `${target.isPull ? "pull" : "issues"}/${target.number}`;
-  return `https://github.com/${repo}/${path}`;
+      ? { kind: "commit", repo, sha: target.sha }
+      : { kind: target.isPull ? "pull" : "issue", repo, number: target.number },
+  );
 }
 
 function checksOf(sha: unknown): GitHubNews | undefined {
