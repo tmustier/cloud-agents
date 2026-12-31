@@ -23,7 +23,7 @@ Any agent can spawn and coordinate other agents while keeping clear parent/child
 
 - `agent_start` spawns a child idempotently by `(owner, requestId)`. By default it returns immediately and wakes the parent when the child finishes; `wait: true` parks the parent inline until the child settles.
 - `agent_send` messages an existing agent (`steer: true` interrupts after the current tool round; `steer: false` queues behind the active run).
-- `agents_list` reads the fleet tree from `Control` without waking idle `Agent` DOs.
+- `agents_list` reads the fleet from `Control` without waking idle `Agent` DOs: how much is left of each plan, the agent's own family, and what works, needs its owner or will be woken. It counts the finished ones, which `finished: true` lists.
 - `send_file` and `read_file_ref` pass artifacts across agents via R2 without stuffing binary payloads into transcripts.
 - **Policy narrowing:** A child agent inherits its parent's `allowedDomains` by default and can narrow them further, never widen them.
 

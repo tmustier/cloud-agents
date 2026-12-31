@@ -1,6 +1,5 @@
 import { FILE_LIST, SANDBOX_FILE_LIST } from "../clients/pi-roam/shared/file-list.ts";
 import type { SandboxProvider } from "./sandbox-provider.ts";
-import { isInPlay } from "../clients/pi-roam/shared/agent-tree.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
 import type { Plan } from "./plan.ts";
 import type { Topics } from "./topics.ts";
@@ -411,34 +410,46 @@ export type FleetTreeEntry = {
   depth: number;
 };
 
-/** `tree` without the finished families that agents other than `self` started; `finished` says how many went. */
-export function withoutFinished(
-  tree: ReadonlyArray<FleetTreeEntry>,
-  self: string,
-): Array<FleetTreeEntry & { finished: number }> {
-  const shown: Array<FleetTreeEntry & { finished: number }> = [];
+type Kept = FleetTreeEntry & { finished: number };
+export type ShortFleet = { shown: Array<Kept>; finished: number };
+
+/** Whether an agent works, waits for its owner, or will be woken. */
+function isUnderWay(
+  agent: Pick<AgentRecord, "status" | "pendingApprovals" | "needsYou" | "watches" | "schedules">,
+): boolean {
+  return (
+    isAgentBusy(agent.status) ||
+    agent.pendingApprovals > 0 ||
+    agent.needsYou !== undefined ||
+    (agent.watches ?? []).length + (agent.schedules ?? []).length > 0
+  );
+}
+
+/**
+ * What `self` likely looks for in `tree`: itself, those above it, those it started, and any that are under way with
+ * those above them. `finished` says how many went below each of them, and in all families that are left out whole.
+ */
+export function withoutFinished(tree: ReadonlyArray<FleetTreeEntry>, self: string): ShortFleet {
+  const shown: Array<Kept> = [];
   const kept = new Set<string>();
   const counts = new Map<string, number>();
+  let whole = 0;
   for (const { agent, depth } of tree.toReversed()) {
     const { id, parentId } = agent;
     const finished = counts.get(id) ?? 0;
-    if (
-      depth === 0 ||
-      parentId === undefined ||
-      parentId === self ||
-      id === self ||
-      isInPlay(agent) ||
-      kept.has(id)
-    ) {
+    const above = depth === 0 ? undefined : parentId;
+    if (above === self || id === self || isUnderWay(agent) || kept.has(id)) {
       shown.push({ agent, depth, finished });
-      if (depth > 0 && parentId !== undefined) {
-        kept.add(parentId);
+      if (above !== undefined) {
+        kept.add(above);
       }
+    } else if (above === undefined) {
+      whole += finished + 1;
     } else {
-      counts.set(parentId, (counts.get(parentId) ?? 0) + finished + 1);
+      counts.set(above, (counts.get(above) ?? 0) + finished + 1);
     }
   }
-  return shown.reverse();
+  return { shown: shown.reverse(), finished: whole };
 }
 
 /**

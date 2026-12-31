@@ -70,6 +70,8 @@ function namedIn(query: string, connectors: ReadonlyArray<Named>): Set<string> {
 }
 
 export type SearchPlan = {
+  /** The connections that the words name and that work. */
+  named: ReadonlySet<string>;
   /** The named connections that don't work. */
   broken: ReadonlyArray<ConnectionProblem>;
   /** Connections whose tools are left out: those that don't work, and other accounts of one that was named. */
@@ -99,8 +101,9 @@ export function planSearch(
       problems.every(({ id }) => id !== one.id),
   );
   const hidden = new Set([...problems.map(({ id }) => id), ...others.map(({ id }) => id)]);
+  const working = new Set([...named].filter((id) => !hidden.has(id)));
   if (broken.length === 0) {
-    return { broken, hidden, isOver: false };
+    return { named: working, broken, hidden, isOver: false };
   }
   const elsewhere =
     others.length === 0
@@ -109,6 +112,7 @@ export function planSearch(
           `Tools of ${others.map(({ id }) => id).join(", ")} are left out, as they reach another account.`,
         ];
   return {
+    named: working,
     broken,
     hidden,
     note: [...broken.map((one) => `${one.id}: ${problemText(one)}`), ...elsewhere].join("\n"),

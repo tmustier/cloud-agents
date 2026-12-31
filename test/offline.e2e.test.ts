@@ -12324,6 +12324,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
   });
 
+  it("takes tools that nothing calls any more out of a compacted conversation, whose search loads them again", async () => {
+    const say = (text: string) => worker.api("POST", `/agents/${id}/messages`, { text });
+    const searched =
+      '/tool_search {"query":"superhuman__create_or_update_draft superhuman__list_accounts"}';
+    const id = await start(`/cached\n${searched}\n/superhuman__list_accounts {}`);
+    await says(id, "assistant", "It returned:");
+    const names = "superhuman__create_or_update_draft superhuman__list_accounts";
+    await say(longWord(120_000));
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    await say("And tomorrow?");
+    await says(id, "assistant", "You said: And tomorrow?");
+    expect((await worker.api("POST", `/agents/${id}/compact`)).json).toEqual({ ok: true });
+    await say(`Afterwards\n/offered ${names}`);
+    const offered = async () => {
+      const lines = await rows(`/agents/${id}/transcript`);
+      return lines
+        .map((line) => String(line["text"]))
+        .filter((text) => text.startsWith("Offered:"));
+    };
+    await vi.waitFor(async () => expect(await offered()).toHaveLength(1), WAIT);
+    const after = (await offered()).at(-1);
+    expect(after).toContain('"name":"superhuman__list_accounts"');
+    expect(after).not.toContain("create_or_update_draft");
+    await say("/told Taken out so far");
+    await says(id, "assistant", "1 of superhuman");
+    await say(`Again\n${searched}\n/superhuman__create_or_update_draft {}`);
+    await says(id, "tool result", "You have already: superhuman__list_accounts");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    const lines = await rows(`/agents/${id}/transcript`);
+    expect(lines.some((line) => String(line["text"]).includes("is not available"))).toBe(false);
+    expect(
+      await sql(
+        `SELECT cache_read_tokens, cost > 0 FROM messages WHERE agent_id = '${id}' AND kind = 'pi.compaction'`,
+      ),
+    ).toMatchObject({ rows: [[20_000, 1]] });
+  });
+
   it("reports a late manual compaction failure across a restart and clears it on success", async () => {
     const id = await start(
       `Weather\n/refuse {"summary":true,"times":1,"status":400,"until":"compacting is seen"}\n${longWord(120_000)}`,

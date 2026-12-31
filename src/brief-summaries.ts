@@ -1,4 +1,10 @@
-import type { Api, Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type {
+  Api,
+  Message,
+  Provider,
+  SimpleStreamOptions,
+  TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { CompactionTask } from "@earendil-works/pi-durable";
 import type { CommitChange } from "@earendil-works/pi-durable";
 
@@ -22,6 +28,20 @@ export function isSummaryRequest(options: SimpleStreamOptions | undefined): bool
   return options?.sessionId !== undefined && options.cacheRetention === "none";
 }
 
+/** How a summary is asked for at the end of the chat itself (`shared-summaries.ts`). */
+export const ASKED_IN_CHAT = "[This message is from the platform, not from your user.]";
+
+export const contentText = ({ content }: Message): string =>
+  typeof content === "string"
+    ? content
+    : content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+
+/** Whether `context` asks for a summary at the end of the chat itself. */
+export function isAskedInChat({ messages }: Pick<TranscriptContext, "messages">): boolean {
+  const last = messages.at(-1);
+  return last?.role === "user" && contentText(last).startsWith(ASKED_IN_CHAT);
+}
+
 /** Whether `change` has a run wait for a summary, or ends that. Other summaries are written while the agent works on. */
 export function blockingCompaction(change: CommitChange): "runs" | "ended" | undefined {
   if (
@@ -43,7 +63,7 @@ export function providerWithBriefSummaries<TApi extends Api>(
     streamSimple: (model, context, options) =>
       provider.streamSimple(
         model,
-        isSummaryRequest(options)
+        isSummaryRequest(options) && !isAskedInChat(context)
           ? {
               ...context,
               messages: [

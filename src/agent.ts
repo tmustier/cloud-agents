@@ -306,8 +306,16 @@ import { exportLines, LOADER } from "./session-export";
 import { isAccessConfigured } from "./pairing";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import { toolTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
-import { rowsOf } from "./sessions";
-import type { SessionPage } from "./sessions";
+import { costOf, rowsOf } from "./sessions";
+import type { RequestCost, SessionPage } from "./sessions";
+import {
+  chatBeingSummarized,
+  providerWithSharedSummaries,
+  providerWithSummaryCache,
+  summaryKey,
+  summaryKeyOf,
+} from "./shared-summaries";
+import type { SummaryHost } from "./shared-summaries";
 import { describeSchedule, parseNewSchedule } from "./schedule";
 import type { NewSchedule, Schedule } from "./schedule";
 import { Schedules } from "./schedules";
@@ -1541,25 +1549,42 @@ export class Agent extends DurableObject<Env> {
             images,
           ),
         );
+        const summaries: SummaryHost = {
+          chatOf: async (sessionId) =>
+            (await selected(sessionId)) === undefined
+              ? undefined
+              : chatBeingSummarized(
+                  await this.harness.pi(),
+                  ROOT_CONVERSATION_ID,
+                  BACKGROUND_CONTEXT,
+                ),
+          wrote: async (summary, message) =>
+            this.ctx.storage.kv.put(await summaryKey(summary), costOf(message)),
+        };
         this.#wrapProvider = (provider) =>
-          providerWithHeaders(
-            providerWithImages(
-              providerWithoutSteps(
-                providerWithBriefSummaries(
-                  providerWithoutRambling(
-                    this.#retries.wrap(providerWithModes(provider, selected)),
+          providerWithSharedSummaries(
+            providerWithHeaders(
+              providerWithImages(
+                providerWithoutSteps(
+                  providerWithBriefSummaries(
+                    providerWithoutRambling(
+                      this.#retries.wrap(
+                        providerWithModes(providerWithSummaryCache(provider), selected),
+                      ),
+                    ),
                   ),
                 ),
+                images,
               ),
-              images,
+              (response) => {
+                const now = Date.now();
+                const heard = limitsIn(provider.id, response.headers, now);
+                if (heard !== undefined) {
+                  this.#plans[provider.id] = heard;
+                }
+              },
             ),
-            (response) => {
-              const now = Date.now();
-              const heard = limitsIn(provider.id, response.headers, now);
-              if (heard !== undefined) {
-                this.#plans[provider.id] = heard;
-              }
-            },
+            summaries,
           );
         await this.#learnProviders(providers);
         const instrumented = instrument({
@@ -3385,13 +3410,14 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, what its tokens would cost at API prices, which a subscription doesn't charge, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out, and finished ones that other agents started are only counted. Your own id is marked. The first line says how much is left of each model subscription.",
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, what its tokens would cost at API prices, which a subscription doesn't charge, what wakes it, whose move it is, task) without waking other agents: yourself, those above you, those you started, and all that work, need your owner or will be woken. Finished ones are only counted, and archived ones left out. Your own id is marked. The first line says how much is left of each model subscription.",
         parameters: {
           type: "object",
           properties: {
             finished: {
               type: "boolean",
-              description: "true lists the finished ones that other agents started too.",
+              description:
+                "true lists the finished ones too, which can be a thousand; sessions_sql finds one by its name or task.",
             },
           },
         },
@@ -6552,8 +6578,16 @@ export class Agent extends DurableObject<Env> {
       { minEntryId: (after + 1) as EntryId, order: "ascending" },
       TIMELINE_PAGE,
     );
+    const summaries = new Map<number, RequestCost>();
+    for (const entry of items) {
+      const key = await summaryKeyOf(entry);
+      const cost = key === undefined ? undefined : this.ctx.storage.kv.get<RequestCost>(key);
+      if (cost !== undefined) {
+        summaries.set(Number(entry.id), cost);
+      }
+    }
     return {
-      ...rowsOf(items),
+      ...rowsOf(items, summaries),
       through: Number(items.at(-1)?.id ?? after),
       complete: next === undefined,
     };

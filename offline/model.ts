@@ -15,7 +15,7 @@ const SLOW_WORD_MS = 30;
  * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit, which
  * `"after":90` says lasts that many seconds more. `"summary":true` targets the summarizer, `"until":"rain"` holds the refusal until
  * `POST /offline/release` with `{"name":"rain"}`.
- * After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
+ * After `/cached` the conversation says it was read from the prompt cache. After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
  */
 export async function answerModel(request: Request): Promise<Response> {
   const body: unknown = await request.json();
@@ -43,7 +43,10 @@ export async function answerModel(request: Request): Promise<Response> {
     told(body) ??
     nextTurn(body["messages"], body["tools"]);
   const wordMs = /slowly/i.test(JSON.stringify(body["messages"])) ? SLOW_WORD_MS : 0;
-  return new Response(events(String(body["model"]), turn, wordMs), {
+  const isCached = body["messages"]
+    .flatMap(blocks)
+    .some((block) => /^\/cached$/m.test(textOf(block)));
+  return new Response(events(String(body["model"]), turn, wordMs, isCached), {
     headers: {
       "content-type": "text/event-stream",
       "anthropic-ratelimit-unified-7d-utilization": "0.4",
@@ -331,6 +334,7 @@ function events(
   model: string,
   { text, call, stopReason }: Turn,
   wordMs: number,
+  isCached: boolean,
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
@@ -352,7 +356,11 @@ function events(
     await send("content_block_stop", { index });
   };
   const write = async () => {
-    const usage = { input_tokens: 10, output_tokens: 10 };
+    const usage = {
+      input_tokens: 10,
+      output_tokens: 10,
+      ...(isCached && { cache_read_input_tokens: 20_000 }),
+    };
     const id = crypto.randomUUID();
     await send("message_start", {
       message: { id: `msg_${id}`, type: "message", role: "assistant", model, content: [], usage },

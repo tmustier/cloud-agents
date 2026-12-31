@@ -281,7 +281,7 @@ describe("protocol helpers", () => {
     ]);
   });
 
-  it("only counts the finished agents that others started", () => {
+  it("shows an agent its own family and what is under way, and counts the rest", () => {
     const rows = [
       makeAgent({ id: "me", createdAt: 300 }),
       makeAgent({ id: "mine", parentId: "me", createdAt: 310 }),
@@ -291,15 +291,21 @@ describe("protocol helpers", () => {
       makeAgent({ id: "kept", parentId: "other", createdAt: 130 }),
       makeAgent({ id: "busy", parentId: "kept", createdAt: 140, status: "running" }),
       makeAgent({ id: "written-to", parentId: "other", createdAt: 150, askedAt: 160 }),
+      makeAgent({ id: "asks", createdAt: 90, needsYou: "question" }),
+      makeAgent({ id: "old", createdAt: 80 }),
+      makeAgent({ id: "old-too", parentId: "old", createdAt: 85 }),
     ];
-    const shown = withoutFinished(formatFleetTree(rows), "me");
+    const { shown, finished: whole } = withoutFinished(formatFleetTree(rows), "me");
+    expect(whole).toBe(2);
+    expect(fleetText(rows, { self: "me", finished: false })).toContain("2 more agents have");
+    expect(fleetText(rows, { self: "me", finished: true })).toContain("old-too");
     expect(shown.map(({ agent, finished }) => [agent.id, finished])).toEqual([
       ["me", 0],
       ["mine", 0],
-      ["other", 2],
+      ["other", 3],
       ["kept", 0],
       ["busy", 0],
-      ["written-to", 0],
+      ["asks", 0],
     ]);
   });
 

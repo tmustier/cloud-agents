@@ -7,6 +7,10 @@ import type { AgentRecord } from "./protocol";
 import { slackEscape } from "./slack";
 import { missingMethod } from "./session-queries";
 
+// agent-default (not a user rule): 2026-12-31 — how much of what an agent was asked the list says, of one's own and of others.
+const FAMILY_TASK_CHARS = 300;
+const TASK_CHARS = 120;
+
 export type ForAgent = { self: string; finished: boolean };
 
 type Source = {
@@ -53,10 +57,10 @@ export function fleetText(
   }
   const { self, finished: listsAll } = forAgent;
   const all = formatFleetTree(rows);
-  const tree = listsAll
-    ? all.map((entry) => ({ ...entry, finished: 0 }))
+  const { shown, finished: whole } = listsAll
+    ? { shown: all.map((entry) => ({ ...entry, finished: 0 })), finished: 0 }
     : withoutFinished(all, self);
-  const agents = tree
+  const agents = shown
     .map(({ agent: a, depth, finished }) => {
       const over = finished === 0 ? "" : `\n${"  ".repeat(depth + 1)}${finished} finished`;
       const indent = "  ".repeat(depth);
@@ -67,9 +71,13 @@ export function fleetText(
         a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
         a.watches === undefined ? "" : ` watches:${a.watches.length}`,
       ].join("");
-      return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${shortened(a.task, 300)}${over}`;
+      return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${shortened(a.task, a.id === self || a.parentId === self ? FAMILY_TASK_CHARS : TASK_CHARS)}${over}`;
     })
     .join("\n");
   const left = plansLine(limits?.plans ?? {});
-  return [left, agents || "No agents."].filter(Boolean).join("\n\n");
+  const isShort = whole > 0 || shown.some(({ finished }) => finished > 0);
+  const rest =
+    whole === 0 ? "" : `${whole} more ${whole === 1 ? "agent has" : "agents have"} finished. `;
+  const more = isShort ? `${rest}To list the finished ones too: {"finished": true}.` : "";
+  return [left, agents || "No agents.", more].filter(Boolean).join("\n\n");
 }

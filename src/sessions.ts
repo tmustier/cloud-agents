@@ -1,4 +1,5 @@
 import { head } from "./clip.ts";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { checkerOf } from "./answer-check";
 import type { AppBatch } from "./app-events";
@@ -145,9 +146,30 @@ const EMPTY = {
   durationMs: null,
 } as const;
 
-/** The rows of the sessions database that `entries` make. */
+/** What a request to a model took, and which model that was. */
+export type RequestCost = Pick<
+  MessageRow,
+  "model" | "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "cost"
+>;
+
+export function costOf(
+  message: Pick<AssistantMessage, "provider" | "model" | "usage">,
+): RequestCost {
+  const { usage } = message;
+  return {
+    model: `${message.provider}/${message.model}`,
+    inputTokens: usage.input,
+    outputTokens: usage.output,
+    cacheReadTokens: usage.cacheRead,
+    cacheWriteTokens: usage.cacheWrite,
+    cost: usage.cost.total,
+  };
+}
+
+/** The rows of the sessions database that `entries` make; `summaries` has what writing the summary of a compaction took, by its entry. */
 export function rowsOf(
   entries: ReadonlyArray<SourceEntry>,
+  summaries: ReadonlyMap<number, RequestCost> = new Map(),
 ): Pick<SessionPage, "messages" | "toolCalls"> {
   const messages: Array<MessageRow> = [];
   const toolCalls: Array<ToolCallRow> = [];
@@ -164,22 +186,17 @@ export function rowsOf(
           ...EMPTY,
           ...base,
           ...sender,
+          ...summaries.get(entry.id),
           role: "user",
           text: clip(textOf(withoutSender(entry, message.content))),
         });
       } else if (message.role === "assistant") {
-        const { usage } = message;
         messages.push({
           ...EMPTY,
           ...base,
+          ...costOf(message),
           role: "assistant",
-          model: `${message.provider}/${message.model}`,
           text: clip(textOf(message.content)),
-          inputTokens: usage.input,
-          outputTokens: usage.output,
-          cacheReadTokens: usage.cacheRead,
-          cacheWriteTokens: usage.cacheWrite,
-          cost: usage.cost.total,
           stopReason: message.stopReason,
           error: message.errorMessage ?? null,
           durationMs: message.durationMs ?? null,
