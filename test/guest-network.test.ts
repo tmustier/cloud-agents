@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { GuestNetwork } from "../src/guest-network";
+import { GuestNetwork, KeptGuestNetwork } from "../src/guest-network";
 
 function tunnel() {
   const cancel = vi.fn();
@@ -96,3 +96,90 @@ it.each(["stop", "timeout"])(
     await network.disconnect();
   },
 );
+
+function guestProcess() {
+  const stdout = new TransformStream<Uint8Array, Uint8Array>();
+  const exit = Promise.withResolvers<number>();
+  const kill = vi.fn(() => exit.resolve(137));
+  const guest = stdout.writable.getWriter();
+  const ready = Buffer.alloc(9);
+  ready.writeUInt32BE(5);
+  ready.write("Y", 8);
+  void guest.write(ready);
+  const process = {
+    stdout: stdout.readable,
+    stdin: new WritableStream<Uint8Array>(),
+    stderr: null,
+    exitCode: exit.promise,
+    output: async () => ({
+      exitCode: await exit.promise,
+      stdout: new ArrayBuffer(0),
+      stderr: new ArrayBuffer(0),
+    }),
+    kill,
+  };
+  return { process, guest, kill, exit };
+}
+
+it("keeps a working tunnel when it is opened again, and for a caller that stopped watching", async () => {
+  vi.useRealTimers();
+  const ended = vi.fn();
+  const kept = new KeptGuestNetwork(ended);
+  const first = guestProcess();
+  const start = vi.fn(async () => [first.process, async () => new Response()] as const);
+  const watching = await kept.watch("machine", start);
+  await watching.body?.cancel();
+  const again = await kept.watch("machine", start);
+  expect(start).toHaveBeenCalledOnce();
+  expect(first.kill).not.toHaveBeenCalled();
+  expect(ended).not.toHaveBeenCalled();
+
+  const reader = again.body?.getReader();
+  await kept.stop("other");
+  expect(first.kill).not.toHaveBeenCalled();
+  await kept.stop("machine");
+  expect(first.kill).toHaveBeenCalledOnce();
+  await first.guest.close();
+  expect(await reader?.read()).toEqual({ done: true, value: undefined });
+  expect(ended).toHaveBeenCalledWith("machine", expect.any(Number), undefined);
+});
+
+it("starts a tunnel anew once the kept one ended, or for another machine", async () => {
+  vi.useRealTimers();
+  const ended = vi.fn();
+  const kept = new KeptGuestNetwork(ended);
+  const processes = [guestProcess(), guestProcess(), guestProcess()];
+  let started = 0;
+  const start = vi.fn(async () => {
+    const next = processes[started++];
+    if (!next) {
+      throw new Error("No process left");
+    }
+    return [next.process, async () => new Response()] as const;
+  });
+  const lost = (await kept.watch("a", start)).body?.getReader();
+  await processes[0]?.guest.abort(new Error("provider closed the stream"));
+  await expect(lost?.read()).rejects.toThrow("Guest proxy disconnected");
+  expect(processes[0]?.kill).toHaveBeenCalledOnce();
+  expect(ended).toHaveBeenCalledWith("a", expect.any(Number), expect.any(Error));
+
+  await kept.watch("a", start);
+  expect(start).toHaveBeenCalledTimes(2);
+  await kept.watch("b", start);
+  expect(start).toHaveBeenCalledTimes(3);
+  expect(processes[1]?.kill).toHaveBeenCalledOnce();
+  expect(processes[2]?.kill).not.toHaveBeenCalled();
+  expect(kept.key).toBe("b");
+});
+
+it("ends the tunnel of a machine it never saw open, as after its object restarted", async () => {
+  const close = vi.fn(async (_id: string) => {});
+  const network = new GuestNetwork(async () => tunnel().response, close);
+  await network.disconnect("a");
+  expect(close.mock.calls).toEqual([["a"]]);
+  await network.ensure("b");
+  await network.disconnect();
+  expect(close.mock.calls).toEqual([["a"], ["b"]]);
+  await network.disconnect();
+  expect(close).toHaveBeenCalledTimes(2);
+});

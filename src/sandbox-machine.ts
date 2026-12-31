@@ -32,7 +32,10 @@ export type GuestAddress = { provider: "e2b" | "sailbox"; id: string };
 
 /** A private route to the same policy and credentials, whether intercepted by the host or tunneled from the guest. */
 export type MachineNetwork = {
-  egress: () => Fetcher & { guestTunnel?: (address: GuestAddress) => Promise<Response> };
+  egress: () => Fetcher & {
+    guestTunnel?: (address: GuestAddress) => Promise<Response>;
+    guestTunnelClose?: (address: GuestAddress) => Promise<void>;
+  };
   routed: boolean;
   allowedDomains?: ReadonlyArray<string>;
 };

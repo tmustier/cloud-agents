@@ -2,7 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { e2bExec } from "./e2b-process";
 import { sailboxExec } from "./sailbox-process";
 import guestProxy from "./guest-proxy.py?raw";
-import { serveGuestNetwork } from "./guest-network";
+import { KeptGuestNetwork } from "./guest-network";
+import { formatError, parseJsonObject } from "./parse";
 import type { GuestAddress } from "./sandbox-machine";
 import { GuestBudget } from "./guest-budget";
 import { ensureGuestRuntime } from "./remote-skills";
@@ -17,13 +18,49 @@ export class GuestRelay extends DurableObject<Env> {
     return new Response(null, { status: 204 });
   }
 
+  readonly #network = new KeptGuestNetwork((key, ms, error) => {
+    const { agentId, provider } = parseJsonObject(key);
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({
+        event: "guest_network_ended",
+        agentId,
+        provider,
+        ms,
+        error: error === undefined ? undefined : formatError(error),
+      }),
+    );
+  });
+
   async open(scope: Scope, { provider, id }: GuestAddress): Promise<Response> {
+    this.#check(scope.agentId, provider);
+    const { owner, agentId, allowedDomains } = scope;
+    const key = JSON.stringify({ agentId, provider, id, owner, allowedDomains });
+    if (this.#network.key === key) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "guest_network_kept", agentId, provider }));
+    }
+    return this.#network.watch(key, () => this.#start(scope, { provider, id }));
+  }
+
+  async close(agentId: string, { provider, id }: GuestAddress): Promise<void> {
+    this.#check(agentId, provider);
+    const kept = this.#network.key;
+    if (kept !== undefined && parseJsonObject(kept)["id"] === id) {
+      await this.#network.stop(kept);
+    }
+  }
+
+  #check(agentId: string, provider: string) {
     if (
-      !this.ctx.id.equals(this.ctx.exports.GuestRelay.idFromName(scope.agentId)) ||
+      !this.ctx.id.equals(this.ctx.exports.GuestRelay.idFromName(agentId)) ||
       (provider !== "sailbox" && provider !== "e2b")
     ) {
       throw new Error("Invalid guest relay address");
     }
+  }
+
+  async #start(scope: Scope, { provider, id }: GuestAddress) {
     const budget = new GuestBudget(async () => {
       const next = await this.ctx.exports.GuestRelay.get(this.ctx.id).fetch(
         "https://relay.internal/renew",
@@ -67,10 +104,10 @@ export class GuestRelay extends DurableObject<Env> {
             return response.webSocket;
           })
         : await e2bExec(request, argv, { ...options, proxyInput: true });
-    return serveGuestNetwork(
+    return [
       process,
-      (request) => egress.fetch(request),
-      (bytes) => budget.consume(bytes),
-    );
+      (request: Request) => egress.fetch(request),
+      (bytes: number) => budget.consume(bytes),
+    ] as const;
   }
 }

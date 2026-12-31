@@ -125,6 +125,14 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return new Response(relayedHere(relay.body), { status: relay.status });
   }
 
+  async guestTunnelClose(address: GuestAddress): Promise<void> {
+    const { agentId } = this.ctx.props;
+    if (!agentId || this.ctx.props.target !== "sandbox") {
+      throw new Error("Invalid guest network context");
+    }
+    await exports.GuestRelay.getByName(agentId).close(agentId, address);
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const { sailboxInput, agentId } = this.ctx.props;
     if (sailboxInput) {

@@ -1,12 +1,13 @@
 import type { MachineProcess } from "./sandbox-machine";
 import { guestTunnel } from "./guest-tunnel";
 
-/** Only the lifetime of the connection, not the traffic it carries, is visible to the Agent. */
-export async function serveGuestNetwork(
+type Tunnel = { readonly closed: Promise<unknown>; stop(): void };
+
+async function startGuestNetwork(
   process: MachineProcess,
   send: (request: Request) => Promise<Response>,
   budget?: (bytes: number) => Promise<void> | undefined,
-): Promise<Response> {
+): Promise<Tunnel> {
   const { stdout, stdin, exitCode } = process;
   if (!stdout || !stdin) {
     process.kill();
@@ -25,6 +26,11 @@ export async function serveGuestNetwork(
     process.kill();
     throw error;
   }
+  void closed.catch(() => process.kill());
+  return { closed, stop: () => process.kill() };
+}
+
+function lifetime(closed: Promise<unknown>, cancel?: () => void): Response {
   type StreamPhase = "open" | "closed" | "cancelled";
   let streamPhase: StreamPhase = "open";
   return new Response(
@@ -38,7 +44,6 @@ export async function serveGuestNetwork(
             }
           },
           () => {
-            process.kill();
             if (streamPhase === "open") {
               streamPhase = "closed";
               controller.error(new Error("Guest proxy disconnected"));
@@ -48,10 +53,63 @@ export async function serveGuestNetwork(
       },
       cancel() {
         streamPhase = "cancelled";
-        process.kill();
+        cancel?.();
       },
     }),
   );
+}
+
+/** Only the lifetime of the connection, not the traffic it carries, is visible to the Agent. */
+export async function serveGuestNetwork(
+  process: MachineProcess,
+  send: (request: Request) => Promise<Response>,
+  budget?: (bytes: number) => Promise<void> | undefined,
+): Promise<Response> {
+  const tunnel = await startGuestNetwork(process, send, budget);
+  return lifetime(tunnel.closed, () => tunnel.stop());
+}
+
+/**
+ * A machine's tunnel, kept while it works: whoever asks for the same machine again watches the one that is open,
+ * so a caller that lost its view of it does not replace a proxy that still carries requests. Only `stop` ends it.
+ */
+export class KeptGuestNetwork {
+  #kept?: { readonly key: string; readonly tunnel: Promise<Tunnel> };
+  readonly #ended: (key: string, ms: number, error: unknown) => void;
+  constructor(ended: (key: string, ms: number, error: unknown) => void) {
+    this.#ended = ended;
+  }
+  get key() {
+    return this.#kept?.key;
+  }
+  async watch(
+    key: string,
+    start: () => Promise<Readonly<Parameters<typeof startGuestNetwork>>>,
+  ): Promise<Response> {
+    if (this.#kept?.key !== key) {
+      await this.stop();
+      const since = Date.now();
+      const tunnel = start().then((parts) => startGuestNetwork(...parts));
+      const kept = { key, tunnel };
+      this.#kept = kept;
+      const forget = (error?: unknown) => {
+        if (this.#kept === kept) {
+          this.#kept = undefined;
+        }
+        this.#ended(key, Date.now() - since, error);
+      };
+      void tunnel.then(({ closed }) => closed.then(() => forget(), forget), forget);
+    }
+    return lifetime((await this.#kept.tunnel).closed);
+  }
+  async stop(key = this.#kept?.key) {
+    const kept = this.#kept;
+    if (kept !== undefined && kept.key === key) {
+      this.#kept = undefined;
+      const tunnel = await kept.tunnel.catch(() => undefined);
+      tunnel?.stop();
+    }
+  }
 }
 
 // agent-default (not a user rule): 2026-12-30 — reconnect at once, back off on flapping, bound even a stalled RPC.
@@ -87,9 +145,11 @@ type Session = {
 
 export class GuestNetwork {
   readonly #connect: (id: string) => Promise<Response>;
+  readonly #close?: (id: string) => Promise<void>;
   #session?: Session;
-  constructor(connect: (id: string) => Promise<Response>) {
+  constructor(connect: (id: string) => Promise<Response>, close?: (id: string) => Promise<void>) {
     this.#connect = connect;
+    this.#close = close;
   }
   get phase(): GuestNetworkPhaseKind {
     return this.#session?.phase.kind ?? "idle";
@@ -207,13 +267,18 @@ export class GuestNetwork {
     session.failure.abort(error);
     session.ready.resolve();
   }
-  async disconnect() {
+  /** Ends the tunnel of this machine, or of the one in use, also when this object never saw it open. */
+  async disconnect(id?: string) {
     const session = this.#session;
     this.#session = undefined;
     if (session) {
       const reader = session.phase.kind === "connected" ? session.phase.reader : undefined;
       this.#stop(session, new Error("Guest network stopped"), "stopped");
       await reader?.cancel();
+    }
+    const machine = id ?? session?.id;
+    if (machine !== undefined) {
+      await this.#close?.(machine);
     }
   }
 }

@@ -305,13 +305,16 @@ export abstract class RemoteMachine implements SandboxMachine {
       throw new Error(this.unsupported);
     }
     if (this.network === "proxy") {
-      this.#proxy ??= new GuestNetwork(async (id) => {
-        const binding = egress();
-        if (!binding.guestTunnel) {
-          throw new Error("This Worker cannot tunnel a guest network");
-        }
-        return binding.guestTunnel({ provider: this.instance, id });
-      });
+      this.#proxy ??= new GuestNetwork(
+        async (id) => {
+          const binding = egress();
+          if (!binding.guestTunnel) {
+            throw new Error("This Worker cannot tunnel a guest network");
+          }
+          return binding.guestTunnel({ provider: this.instance, id });
+        },
+        async (id) => egress().guestTunnelClose?.({ provider: this.instance, id }),
+      );
     }
   }
   get networkFailure() {
@@ -347,6 +350,8 @@ export abstract class RemoteMachine implements SandboxMachine {
       await this.destroy();
     }
     const prior = this.lease;
+    // A machine that its provider paused may have left the relay a tunnel that no longer carries anything.
+    await this.#proxy?.disconnect(prior?.id);
     const until = this.options.renewal ? Date.now() + 1000 * this.options.renewal.seconds : null;
     const resumed = prior && (await this.options.call({ action: "connect", id: prior.id }));
     if (resumed?.status === 404) {
@@ -469,7 +474,7 @@ ${SAMPLE_MEMORY}`;
     }
   }
   async pause() {
-    await this.#proxy?.disconnect();
+    await this.#proxy?.disconnect(this.lease?.id);
     const lease = this.lease;
     if (lease) {
       const response = await this.options.call({ action: "pause", id: lease.id });
@@ -482,7 +487,7 @@ ${SAMPLE_MEMORY}`;
     }
   }
   async destroy() {
-    await this.#proxy?.disconnect();
+    await this.#proxy?.disconnect(this.lease?.id);
     if (this.lease) {
       await this.options.call({ action: "remove", id: this.lease.id });
       this.#keep(transitionRemoteLease(this.lease, { kind: "died" }));
