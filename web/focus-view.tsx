@@ -88,8 +88,8 @@ const STOPPED = 0.25;
 /** How far apart two cards are as one follows the other, as in places.css. */
 const APART_PX = 12;
 const FLIP = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
-// agent-default (not a user rule): 2026-12-31 — how far up a card that was settled goes as it leaves, of its height and at most, and for how long; places.css has the next one rise meanwhile.
-const SETTLED = { share: 0.45, most: 300, ms: 300 };
+// agent-default (not a user rule): 2026-12-31 — how far up a card that was settled goes as it leaves, of the height of all cards' room, and for how long; places.css has the next one come forward once it is mostly gone.
+const SETTLED = { share: 0.28, ms: 260 };
 
 const lookedAt = ({ key, agent }: Item): Looked => ({ key, agentId: agent.id });
 
@@ -480,16 +480,15 @@ function useLeaving(ref: RefObject<HTMLElement | null>, going: RefObject<Way | u
       ghost.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;margin:0;z-index:2`;
       deck.append(ghost);
       const from = { translate: card.style.translate || "0 0" };
-      const up = Math.min(card.offsetHeight * SETTLED.share, SETTLED.most);
+      const up = deck.clientHeight * SETTLED.share;
       const leaving =
         way === undefined
           ? ghost.animate(
               [
                 { ...from, opacity: 1 },
-                { opacity: 1, offset: 0.35 },
-                { translate: `0 ${-up}px`, scale: 0.95, opacity: 0 },
+                { translate: `0 ${-up}px`, scale: 0.96, opacity: 0 },
               ],
-              { duration: SETTLED.ms, easing: "cubic-bezier(0.4, 0, 0.8, 0.6)", fill: "forwards" },
+              { duration: SETTLED.ms, easing: "cubic-bezier(0.4, 0, 1, 0.7)", fill: "forwards" },
             )
           : ghost.animate([from, { translate: `${-way * (width + APART_PX)}px 0` }], {
               ...FLIP,
