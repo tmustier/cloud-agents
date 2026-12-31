@@ -266,6 +266,11 @@ function leaveQueue(): void {
   }
 }
 
+function keptSince(sha: string): number | undefined {
+  const entry = readQueue().find((one) => one.sha === sha);
+  return entry !== undefined && !isLapsed(entry) ? entry.since : undefined;
+}
+
 function leave(): void {
   leaveQueue();
   process.exit(130);
@@ -274,7 +279,9 @@ function leave(): void {
 /** Waits for the turn, in line with the others; undefined when our work was released meanwhile. */
 async function takeTurn(work: string): Promise<{ sha: string; since: number } | undefined> {
   let told = "";
-  const since = Date.now();
+  // A run of ours that ended without leaving the line keeps its place for this one.
+  const kept = remoteSha(mine);
+  const since = (kept !== undefined && keptSince(kept)) || Date.now();
   let renewed = 0;
   for (;;) {
     if (isAncestor(work, fetch().release)) {
