@@ -56,6 +56,8 @@ let category: string | undefined;
 let recording: string | undefined;
 let seed: string | undefined;
 const cases = new Set<string>();
+/** Whether presses given to `test:ui` could not all be made, which says nothing of the page. */
+let stopped = false;
 /** The rule that `test:ui` said was broken, until it says on what. */
 let rule: { name: string; label?: string } | undefined;
 
@@ -72,7 +74,9 @@ function caseOf(file: string, path: string): string {
 function inspectRule(line: string): void {
   const name = /^✗ ([\w-]+)$/.exec(line)?.[1];
   if (name !== undefined || / actions in .* broken\.$/.test(line)) {
-    if (rule !== undefined) {
+    if (rule?.name === "replayCompleted") {
+      stopped = true;
+    } else if (rule !== undefined) {
       cases.add(`test:ui: ${rule.name}`);
     }
     rule = name === undefined ? undefined : { name };
@@ -156,21 +160,29 @@ const evidence = [
 ]
   .filter(Boolean)
   .join(" ");
+const isUnplayed = stopped && cases.size === 0;
 const receipt =
-  status === 0 ? `${started} passed` : `${started} failed (${status}) ${evidence}`.trimEnd();
+  status === 0
+    ? `${started} passed`
+    : `${started} ${isUnplayed ? "stopped" : "failed"} (${status}) ${evidence}`.trimEnd();
 const dir = process.env["CHECK_DIR"] ?? ".wrangler/checks";
 const path = join(dir, `${check.replaceAll(":", "-")}.log`);
 let previous: string | undefined;
 try {
   mkdirSync(dir, { recursive: true });
   if (status === 0 && existsSync(path)) {
-    previous = readFileSync(path, "utf8").trimEnd().split("\n").at(-1);
+    previous = readFileSync(path, "utf8")
+      .trimEnd()
+      .split("\n")
+      .findLast((line) => !/ stopped \(\d+\)/.test(line));
   }
   appendFileSync(path, `${receipt}\n`);
 } catch (error) {
   process.stderr.write(`Could not save check result: ${String(error)}\n`);
 }
-if (status !== 0 || previous?.includes(" failed (")) {
+if (isUnplayed) {
+  process.stderr.write(`\n${path}: ${receipt}\n`);
+} else if (status !== 0 || previous?.includes(" failed (")) {
   const failed = status === 0 ? (previous ?? "") : receipt;
   const known = await lookUp(status === 0 ? casesIn(failed) : [...cases], failed);
   const about =

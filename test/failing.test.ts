@@ -59,6 +59,14 @@ const fails = (id: string) =>
     join(scripts, "check-run.ts"),
     `echo ' FAIL  test/doors.test.ts > a house > shuts "softly"'; echo ' FAIL  test/doors.test.ts > opens for ada@example.org'; exit 1`,
   );
+/** Runs `test:ui` as Ada, which says that `rule` broke. */
+const breaks = (rule: string) =>
+  node(
+    ADA,
+    join(scripts, "check-run.ts"),
+    String.raw`printf '✗ ${rule}\nfound\n\n9 actions in 9 s at 402×780: 1 broken.\n'; exit 1`,
+  );
+const passes = (id: string) => node(id, join(scripts, "check-run.ts"), "true");
 const failing = (id: string, ...args: ReadonlyArray<string>) =>
   node(id, join(scripts, "failing.ts"), ...args);
 const git = (id: string, ...args: ReadonlyArray<string>) =>
@@ -212,4 +220,39 @@ it("tells the presses that a page didn't hear apart by what was pressed, and whe
     "test:ui: aPressIsHeard Pause on /scheduled",
     "test:ui: noUncaughtExceptions",
   ]);
+});
+
+it("doesn't take presses that could not be made for a failing case, nor lets them hide one", () => {
+  env = { ...env, npm_lifecycle_event: "test:ui" };
+  const stopped = breaks("replayCompleted");
+  expect(stopped.status).toBe(1);
+  expect(stopped.stderr).toContain("test:ui stopped (1) replayCompleted");
+  expect(stopped.stderr).not.toContain("No issue yet");
+  expect(passes(ADA).stderr).toBe("");
+  expect(breaks("nothingShakes").stderr).toContain("No issue yet");
+  breaks("replayCompleted");
+  expect(passes(ADA).stderr).toContain("test:ui: nothingShakes\n  No issue yet");
+});
+
+it("doesn't say that a fix failed when only the same rule of the page broke again", () => {
+  env = { ...env, npm_lifecycle_event: "test:ui" };
+  const title = "test:ui: nothingShakes";
+  const issue = { number: 1, title, html_url: "https://issues/1", state: "closed" };
+  has({ issues: [issue] });
+  const { stderr } = breaks("nothingShakes");
+  expect(stderr).toContain("Different faults can break this rule");
+  failing(ADA, title);
+  expect(hub().comments.at(-1)?.body).toContain("It may be another fault");
+  expect(hub().comments.at(-1)?.body).not.toContain("with the fix.");
+
+  git(BEN, "commit", "--allow-empty", "-qm", "Fixes #1");
+  has({
+    issues: [{ ...hub().issues[0], state: "closed" }],
+    events: [{ of: 1, event: "closed", commit_id: git(BEN, "rev-parse", "HEAD") }],
+  });
+  failing(ADA, title);
+  expect(hub().issues[0]?.state).toBe("closed");
+  failing(ADA, title, "--note", "The header this time");
+  expect(hub().issues[0]?.state).toBe("open");
+  expect(hub().comments.at(-1)?.body).toContain("The header this time");
 });
