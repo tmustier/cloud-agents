@@ -1095,6 +1095,26 @@ describe("workspace backups", () => {
     expect(JSON.stringify(state.events)).not.toContain(state.cloneProblem);
   });
 
+  it("resumes a paused script after a failed connect without destroying its VM or replaying its command", async () => {
+    const { sandbox, state, machine } = setUp();
+    await sandbox.startScript("check.run", "true", 10);
+    const starts = () => state.commands.filter((command) => command.includes("setsid sh"));
+    expect(starts()).toHaveLength(1);
+    state.running = false;
+    Object.defineProperty(machine, "paused", { get: () => !state.running });
+    vi.spyOn(machine, "start")
+      .mockRejectedValueOnce(new Error("VM is pausing"))
+      .mockImplementationOnce(async () => {
+        state.running = true;
+        return "resumed";
+      });
+    await expect(sandbox.lookAtScript("check.run")).rejects.toThrow("VM is pausing");
+    await sandbox.lookAtScript("check.run");
+    expect(state.destroyedFor).toEqual([]);
+    expect(starts()).toHaveLength(1);
+    expect(machine.running).toBe(true);
+  });
+
   it("warns about a previous setup failure but counts only new failures on memory resumes", async () => {
     const { sandbox, state, machine } = setUp();
     state.project = PROJECT;
