@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Observation } from "everystate";
 import { assertConforms } from "./conform";
-import { parseNetworkWait } from "../src/sandbox";
+import { FORCED_SAVE_MS, parseNetworkWait } from "../src/sandbox";
 import { isJsonObject } from "../src/parse";
 import type { SandboxSleep } from "../src/cost-settings";
 import type { Size } from "../src/sandbox-size";
@@ -1385,6 +1385,24 @@ describe("workspace backups", () => {
     await sandbox.stop();
     expect(sandbox.running).toBe(false);
     expect(archives(r2)).toContain("not saved anywhere yet");
+  });
+
+  it("stops a machine that doesn't finish saving when the stop is forced", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.files = "not saved anywhere yet";
+    const stuck = Promise.withResolvers<void>();
+    state.whileUploading = () => stuck.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const stop = sandbox.stop({ force: true });
+      await vi.advanceTimersByTimeAsync(FORCED_SAVE_MS);
+      expect(await stop).toBe("Workspace not saved: the machine did not answer within 3 minutes");
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sandbox.running).toBe(false);
+    stuck.resolve();
   });
 
   it("takes a fresh backup on stop even if the older upload failed", async () => {

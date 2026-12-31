@@ -110,6 +110,24 @@ export const BUSY_LOOK_MS = 60 * 1000;
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-26 — how often an idle agent proves it still waits for its setup.
 const KEEP_ALIVE_MS = 30_000;
+// agent-default (not a user rule): 2026-12-31 — a machine short of memory stopped answering reads for an hour.
+export const PROBE_MS = 15_000;
+// agent-default (not a user rule): 2026-12-31 — how long a forced stop waits to save before it stops the machine anyway.
+export const FORCED_SAVE_MS = 3 * MINUTE_MS;
+
+/** What `work` gave, or `undefined` once `ms` have gone by; the work goes on, and its later failure is dropped. */
+async function inTime<T>(work: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  work.catch(() => {});
+  try {
+    return await Promise.race([work.then((value) => ({ value })), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const PI_ENV = "/usr/local/bin/pi-env";
 const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 /** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
@@ -1463,11 +1481,19 @@ export class Sandbox {
     if (this.#machine.paused && this.dirty && !options?.force) {
       await this.ready();
     }
-    let warning = this.#isRestoring() ? undefined : await this.#profile.saveWithWarning(true);
+    const force = options?.force === true;
+    const profile = this.#isRestoring() ? undefined : this.#profile.saveWithWarning(true);
+    let warning = force
+      ? (await inTime(profile ?? Promise.resolve(undefined), FORCED_SAVE_MS))?.value
+      : await profile;
     try {
-      await this.saveWorkspace();
+      if (!force) {
+        await this.saveWorkspace();
+      } else if ((await inTime(this.saveWorkspace(), FORCED_SAVE_MS)) === undefined) {
+        throw new Error(`the machine did not answer within ${FORCED_SAVE_MS / MINUTE_MS} minutes`);
+      }
     } catch (error) {
-      if (!options?.force) {
+      if (!force) {
         throw error;
       }
       warning = [warning, `Workspace not saved: ${formatError(error)}`].filter(Boolean).join("\n");
@@ -2491,17 +2517,25 @@ CHECK`);
   }
 
   #probe() {
-    return this.#read(READ_LEFT).catch((error: unknown) => {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(
-        JSON.stringify({
-          event: "sandbox_probe_failed",
-          agentId: this.#agentId,
-          error: formatError(error),
-        }),
-      );
-      return undefined;
-    });
+    const signal = AbortSignal.timeout(PROBE_MS);
+    return inTime(this.#read(READ_LEFT, signal), PROBE_MS)
+      .then((read) => {
+        if (read === undefined) {
+          throw new Error(`no answer in ${PROBE_MS / 1000} s`);
+        }
+        return read.value;
+      })
+      .catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({
+            event: "sandbox_probe_failed",
+            agentId: this.#agentId,
+            error: formatError(error),
+          }),
+        );
+        return undefined;
+      });
   }
 
   async #restOnce(): Promise<number | undefined> {
