@@ -149,7 +149,7 @@ type Receipts = { passed: Set<string>; lines: Array<string> };
 function receipts(commit: string): Receipts {
   fetchNotes();
   const note = run("git", ["notes", "--ref=releases", "show", commit]);
-  const lines = note.status === 0 ? note.stdout.trim().split("\n") : [];
+  const lines = note.status === 0 ? note.stdout.trim().split("\n").filter(Boolean) : [];
   const passed = new Set(
     lines.flatMap((line) => /^\S+ (\S+) passed on [\da-f]{40}/.exec(line)?.[1] ?? []),
   );
