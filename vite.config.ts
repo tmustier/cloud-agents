@@ -14,6 +14,7 @@ import { guestSkills } from "./scripts/guest-skills.ts";
 import { sailboxPackages } from "./scripts/sailbox-packages.ts";
 import { installedPage } from "./scripts/page-worker.ts";
 import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
+import { partialFlagIndexes } from "./patches/pi-durable-partial-flag-indexes.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -28,6 +29,7 @@ const inDependencies = {
   rolldownOptions: {
     plugins: [
       narrowUpsert,
+      partialFlagIndexes,
       {
         name: "pi-roam-code",
         resolveId: (source: string) =>
@@ -227,6 +229,7 @@ export default defineConfig((run) => ({
   ssr: { optimizeDeps: inDependencies },
   plugins: [
     narrowUpsert,
+    partialFlagIndexes,
     reader,
     {
       name: "guest-skills",
