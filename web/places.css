@@ -1239,8 +1239,9 @@ main > .place {
     z-index: 0;
   }
 
+  /* Safari on an iPhone left the dot showing when it was picked out as the sibling of the cloud. */
   main[data-cloud-out="over"] > :is(.list, .place) [data-cloud-home],
-  main[data-cloud-out="over"] > :is(.list, .place) [data-cloud-home] + i {
+  main[data-cloud-out="over"] > :is(.list, .place) .cloud-button > i {
     visibility: hidden;
   }
 
