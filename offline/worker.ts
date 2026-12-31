@@ -53,6 +53,17 @@ export class Agent extends LiveAgent {
     return super.start(...args);
   }
 
+  override async wait(...args: Parameters<LiveAgent["wait"]>) {
+    const record = this.ctx.storage.kv.get<{ requestId?: string }>("record");
+    const lost = this.ctx.storage.kv.get<number>("lostWaits") ?? 0;
+    if (lost < Number(/^lose-wait-(\d+)$/.exec(record?.requestId ?? "")?.[1] ?? 0)) {
+      this.ctx.storage.kv.put("lostWaits", lost + 1);
+      await this.ctx.storage.sync();
+      this.ctx.abort("Network connection lost.");
+    }
+    return super.wait(...args);
+  }
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env, new NoContainer(), WATCHDOG);
   }

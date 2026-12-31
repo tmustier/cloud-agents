@@ -1,4 +1,5 @@
 import { startAgent, startIdleAgent } from "./start-agent";
+import { waitForAgent } from "./wait-for-agent";
 import {
   E2B_NO_KEY,
   E2B_UNSUPPORTED,
@@ -2403,7 +2404,7 @@ async function answerApi(
         // agent-default (not a user rule): 2026-12-08 — longest a single wait request holds open.
         const timeout = Math.min(requested, 25_000);
         try {
-          return json(await agent.wait(operation, timeout));
+          return json(await waitForAgent(id, operation, timeout));
         } catch (error) {
           if (isTimeout(error)) {
             return json({ status: "running" }, 202);

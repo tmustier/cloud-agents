@@ -360,6 +360,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
+  it("keeps waiting for an agent when the connection to it is lost once", async () => {
+    const id = await start("hello", { requestId: "lose-wait-1" });
+    const { json } = await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+    expect(json).toMatchObject({ status: "done" });
+  });
+
+  it("says so when the connection to an agent is lost again and again", async () => {
+    const id = await start("hello", { requestId: "lose-wait-2" });
+    await expect(worker.api("GET", `/agents/${id}/wait/task:${id}`)).rejects.toThrow(
+      "Network connection lost",
+    );
+  });
+
   it("reads stable choice metadata over the public registry Worker RPC", async () => {
     const { json } = await worker.api("GET", "/offline/choice");
     expect(json).toEqual({
