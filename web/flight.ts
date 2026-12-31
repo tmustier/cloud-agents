@@ -33,7 +33,7 @@ export function fly(element: HTMLElement, from: Spot): void {
   const by = `${from.x - to.x}px ${from.y - to.y}px`;
   const size = from.width / to.width;
   // Over all it passes, but still behind a card that it is to look over.
-  const zIndex = element.hasAttribute("data-cloud-home") ? 2 : "auto";
+  const zIndex = element.dataset["cloudHome"] === "" ? 2 : "auto";
   // What it passes over can be pressed all the same.
   const passing = { transformOrigin: "0 0", zIndex, pointerEvents: "none" };
   const flight = element.animate(

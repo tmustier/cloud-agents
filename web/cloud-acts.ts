@@ -25,8 +25,8 @@ const ALONE_MS = 4200;
 // agent-default (not a user rule): 2026-12-31 — how soon after the last time clouds that only now show may begin.
 const AGAIN_MS = 1500;
 // agent-default (not a user rule): 2026-12-30 — how a cloud blinks and waves.
-const BLINK: Array<Keyframe> = [{ scale: "1 1" }, { scale: "1 0.1" }, { scale: "1 1" }];
-const BLINK_MS = 240;
+export const BLINK: Array<Keyframe> = [{ scale: "1 1" }, { scale: "1 0.1" }, { scale: "1 1" }];
+export const BLINK_MS = 240;
 const WAVE: Array<Keyframe> = [0, -16, 16, -16, 16, 0].map((degrees) => ({
   rotate: `${degrees}deg`,
   easing: "ease-in-out",

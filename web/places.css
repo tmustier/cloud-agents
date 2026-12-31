@@ -668,11 +668,6 @@ main > .place {
   transition: opacity 200ms;
 }
 
-/* A card covers half of them. */
-.focus:not([data-clear]) .flyer-name {
-  display: none;
-}
-
 .flyer > .busy {
   inline-size: 46px;
   margin: 0;
@@ -692,36 +687,6 @@ main > .place {
 
 .flyer:nth-child(2) > .busy {
   inline-size: 36px;
-}
-
-/* agent-default (not a user rule): 2026-12-31 — over a card the sky is the strip above it, so each has its place there, beside the big cloud, which keeps the last 150px of the cards' column. */
-.focus:not([data-clear]) .sky {
-  --column: min(100%, 560px);
-  --beside: calc(var(--column) - 150px);
-  --from: calc(50% - var(--column) / 2 - 64px);
-}
-
-.focus:not([data-clear]) .sky > :nth-child(1) {
-  inset: calc(74px + env(safe-area-inset-top)) auto auto calc(var(--from) + var(--beside) * 0.27);
-}
-
-.focus:not([data-clear]) .sky > :nth-child(2) {
-  inset: calc(80px + env(safe-area-inset-top)) auto auto calc(var(--from) + var(--beside) * 0.56);
-}
-
-.focus:not([data-clear]) .sky > :nth-child(3) {
-  inset: calc(70px + env(safe-area-inset-top)) auto auto calc(var(--from) + var(--beside) * 0.82);
-}
-
-/* agent-default (not a user rule): 2026-12-31 — a screen this narrow has room for two beside the big cloud. */
-@media (width < 360px) {
-  .focus:not([data-clear]) .sky > :nth-child(2) {
-    inset-inline-start: calc(var(--from) + var(--beside) * 0.72);
-  }
-
-  .focus:not([data-clear]) .sky > :nth-child(3) {
-    display: none;
-  }
 }
 
 .flyer:nth-child(3) > .busy {
@@ -916,12 +881,46 @@ main > .place {
     animation: card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
+  .focus-card[data-came="next"] {
+    animation: card-next 380ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
+  }
+
+  .all-clear {
+    animation: card-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+  }
+
   .hero > [data-hop] {
     animation: hero-hop 620ms ease-out;
   }
 
+  .flyer {
+    animation: flyer-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  }
+
+  .flyer:nth-child(2) {
+    animation-delay: 90ms;
+  }
+
+  .flyer:nth-child(3) {
+    animation-delay: 180ms;
+  }
+
   .cloud-button > [data-hop] > svg {
     animation: bar-hop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 2;
+  }
+}
+
+@keyframes flyer-in {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+
+@keyframes card-next {
+  from {
+    transform: translateY(96px) scale(0.97);
+    opacity: 0;
   }
 }
 
@@ -1343,6 +1342,52 @@ main > .place {
     pointer-events: auto;
   }
 
+  /* The big cloud of Focus looks over a card: what the card hides of it stays hidden until it has risen past the card's edge, which it has after less than a third of the way. */
+  main > .menu-cloud:where([data-behind]) {
+    --size: calc((var(--home-width, 38) * var(--home) + 66 * var(--menu-out)) / var(--width));
+    --risen: calc(
+      (
+          var(--home-y, 14px) - 20px - env(safe-area-inset-top) + (var(--home-width, 38) - 66) *
+            60px / 71
+        ) *
+        var(--menu-out)
+    );
+    --hidden: max(0px, var(--home-behind, 0px) - var(--risen));
+
+    clip-path: inset(
+      -60px -60px min(var(--hidden) / var(--size), var(--hidden) * 1000 - 60px) -60px
+    );
+    transition:
+      translate 240ms var(--slide-ease, ease-out),
+      scale 240ms var(--slide-ease, ease-out),
+      clip-path 70ms linear 170ms;
+  }
+
+  /* The big cloud of Focus has no dot. */
+  .menu-cloud[data-behind] > i {
+    display: none;
+  }
+
+  main:where([data-menu]) > .menu-cloud:where([data-behind]) {
+    transition:
+      translate 240ms var(--slide-ease, ease-out),
+      scale 240ms var(--slide-ease, ease-out),
+      clip-path 70ms linear;
+  }
+
+  /* agent-default (not a user rule): 2026-12-31 — its eyes go after the screen that leaves and are back as it is there, and turn to the entry a finger is on. */
+  .menu-cloud .look {
+    translate: calc(
+        (
+            sin(var(--menu-out) * 180deg) * 3 + var(--look-x, 0) * 3.4 + var(--home-look-x, 0) * 8 *
+              var(--home)
+          ) *
+          1px
+      )
+      calc((var(--look-y, 0) * 3 + var(--home-look-y, 0) * 5 * var(--home)) * 1px);
+    transition: translate 160ms ease-out;
+  }
+
   main[data-cloud-out] > .menu-cloud {
     visibility: visible;
   }
@@ -1360,7 +1405,8 @@ main > .place {
   }
 
   main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud,
-  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud > i {
+  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud > i,
+  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud .look {
     transition: none;
   }
 
@@ -1414,6 +1460,7 @@ main > .place {
 
   @media (prefers-reduced-motion: reduce) {
     main > .menu-cloud > i,
+    main > .menu-cloud .look,
     main > .place-menu .count[data-asks] {
       transition: none;
     }

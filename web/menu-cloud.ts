@@ -1,7 +1,20 @@
+import { BLINK, BLINK_MS } from "./cloud-acts.ts";
 import { spotOf } from "./flight.ts";
 import { prefersReducedMotion } from "./held.tsx";
 
 const SLIDE_ID = "menu-slide";
+// agent-default (not a user rule): 2026-12-31 — Thomas picked "Puffs up" of four ways for the cloud to go to the menu. How far it swells past its size and settles there, how it tucks itself in again, and how soon before it is there the swell begins, are those of the mock-up he picked it in.
+const PUFF = ["1 1", "1.17 1.12", "0.96 1.03", "1.03 0.99", "1 1"];
+const PUFF_MS = 460;
+const TUCK = ["1 1", "0.86 1.1", "1.06 0.96", "1 1"];
+const TUCK_MS = 260;
+const EARLY_MS = 60;
+// agent-default (not a user rule): 2026-12-31 — how far its eyes go after the screen that leaves, in the units of its drawing, and how long after it is there it blinks.
+const GLANCE = 3;
+const BLINKS_AFTER_MS = 160;
+/** Nearer than this, its eyes turn less far towards what a finger is on. */
+const NEAR_PX = 90;
+const FOOT = "50% 82%";
 
 const cloudOf = (main: HTMLElement) => main.querySelector<HTMLElement>(":scope > .menu-cloud");
 
@@ -61,6 +74,84 @@ function findHome(main: HTMLElement): void {
   cloud.style.setProperty("--home-x", `${offsetLeft + spot.x}px`);
   cloud.style.setProperty("--home-y", `${offsetTop + spot.y}px`);
   cloud.style.setProperty("--home-width", String(spot.width));
+  const card =
+    home?.getAttribute("data-cloud-home") === "behind"
+      ? screen.querySelector<HTMLElement>(".focus-card:not([inert])")
+      : null;
+  const deck = card?.offsetParent?.getBoundingClientRect();
+  const behind =
+    card === null || deck === undefined || home === null || home === undefined
+      ? 0
+      : home.getBoundingClientRect().bottom - deck.top - card.offsetTop;
+  cloud.toggleAttribute("data-behind", behind > 0);
+  if (behind > 0) {
+    const looks = getComputedStyle(home ?? cloud);
+    cloud.style.setProperty("--home-behind", `${behind}px`);
+    cloud.style.setProperty("--home-look-x", looks.getPropertyValue("--look-x") || "0");
+    cloud.style.setProperty("--home-look-y", looks.getPropertyValue("--look-y") || "0");
+  } else {
+    for (const name of ["--home-behind", "--home-look-x", "--home-look-y"]) {
+      cloud.style.removeProperty(name);
+    }
+  }
+}
+
+const framesOf = (scales: ReadonlyArray<string>, origin?: string): Array<Keyframe> =>
+  scales.map((scale) => ({ scale, ...(origin !== undefined && { transformOrigin: origin }) }));
+
+/** Has the menu's cloud swell past its size and settle as it gets to the menu, glance after the screen that leaves and blink. */
+export function puffUp(main: HTMLElement): void {
+  const cloud = cloudOf(main);
+  const drawing = cloud?.querySelector("svg");
+  if (cloud === null || drawing === null || drawing === undefined || prefersReducedMotion()) {
+    return;
+  }
+  const way = Math.max(
+    0,
+    ...cloud.getAnimations().map(({ effect, currentTime }) => {
+      const ends = effect?.getComputedTiming().endTime;
+      return typeof ends === "number" ? ends - Number(currentTime ?? 0) : 0;
+    }),
+  );
+  cloud.dataset["puffed"] = "";
+  drawing.animate(framesOf(PUFF, FOOT), {
+    duration: PUFF_MS,
+    delay: Math.max(0, way - EARLY_MS),
+    easing: "ease-out",
+  });
+  if (way > 0) {
+    drawing
+      .querySelector(".look")
+      ?.animate([{ translate: "0 0" }, { translate: `${GLANCE}px 0` }, { translate: "0 0" }], {
+        duration: way,
+        composite: "add",
+      });
+  }
+  drawing
+    .querySelector(".blink")
+    ?.animate(BLINK, { duration: BLINK_MS, delay: way + BLINKS_AFTER_MS });
+}
+
+/** Turns the eyes of the menu's cloud to the entry a finger is on, and back when it is on none. */
+export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined): void {
+  const cloud = main === null ? null : cloudOf(main);
+  if (cloud === null) {
+    return;
+  }
+  if (entry === undefined) {
+    cloud.style.removeProperty("--look-x");
+    cloud.style.removeProperty("--look-y");
+    return;
+  }
+  const from = cloud.getBoundingClientRect();
+  const to = entry.getBoundingClientRect();
+  const by = {
+    x: to.left + to.width / 2 - from.left - from.width / 2,
+    y: to.top + to.height / 2 - from.top - from.height / 2,
+  };
+  const far = Math.max(Math.hypot(by.x, by.y), NEAR_PX);
+  cloud.style.setProperty("--look-x", (by.x / far).toFixed(2));
+  cloud.style.setProperty("--look-y", (by.y / far).toFixed(2));
 }
 
 /** Has the menu's cloud stand in for that of the screen that moves aside, from the very place that has. */
@@ -88,5 +179,13 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   await Promise.allSettled(moves.map(({ finished }) => finished));
   if (main.dataset["menu"] === undefined && main.dataset["menuPeek"] === undefined) {
     delete main.dataset["cloudOut"];
+    const cloud = cloudOf(main);
+    const home = screenOf(main)?.querySelector("[data-cloud-home]");
+    if (cloud?.dataset["puffed"] !== undefined) {
+      delete cloud.dataset["puffed"];
+      if (!prefersReducedMotion()) {
+        home?.animate(framesOf(TUCK, FOOT), { duration: TUCK_MS, easing: "ease-out" });
+      }
+    }
   }
 }

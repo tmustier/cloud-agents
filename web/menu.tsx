@@ -29,7 +29,14 @@ import {
 } from "./icons.tsx";
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
-import { cancelScreenSlide, letCloudOut, slideScreenIn, takeCloudBack } from "./menu-cloud.ts";
+import {
+  cancelScreenSlide,
+  letCloudOut,
+  lookAt,
+  puffUp,
+  slideScreenIn,
+  takeCloudBack,
+} from "./menu-cloud.ts";
 import { followPress, isNear } from "./press.ts";
 import type { Press } from "./press.ts";
 import { followSwipes, rowClosed, scrollsBack, SLOP, spendClick } from "./swipe.ts";
@@ -526,17 +533,21 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     latest.current = isOpen;
   }, [isOpen]);
   const close = useCallback((isAtOnce = false) => setWants({ isOpen: false, isAtOnce }), []);
-  const mark = useCallback((next: HTMLElement | undefined): boolean => {
-    if (next === over.current) {
-      return false;
-    }
-    delete over.current?.dataset["over"];
-    if (next !== undefined) {
-      next.dataset["over"] = "";
-    }
-    over.current = next;
-    return next !== undefined;
-  }, []);
+  const mark = useCallback(
+    (next: HTMLElement | undefined): boolean => {
+      if (next === over.current) {
+        return false;
+      }
+      delete over.current?.dataset["over"];
+      if (next !== undefined) {
+        next.dataset["over"] = "";
+      }
+      over.current = next;
+      lookAt(main.current, next);
+      return next !== undefined;
+    },
+    [main],
+  );
   const picker = useMemo<MenuPicker | undefined>(
     () =>
       isOn
@@ -569,6 +580,9 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     if (isOpen) {
       cancelScreenSlide(main.current);
       letCloudOut(main.current);
+      if (!before.isOpen) {
+        puffUp(main.current);
+      }
     } else {
       if (wants.isAtOnce) {
         cancelScreenSlide(main.current);

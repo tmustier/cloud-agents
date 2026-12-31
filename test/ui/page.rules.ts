@@ -779,32 +779,18 @@ const restlessClouds = extract(({ document }) =>
  */
 export const cloudsComeToRest = always(() => restlessClouds.current.length === 0);
 
-const coveredClouds = extract(({ document }) => {
-  const focus = document.querySelector(".focus:not([data-clear])");
-  if (focus?.checkVisibility() !== true) {
-    return [];
-  }
-  const still = [...focus.querySelectorAll(".focus-card:not([inert]), .hero")].flatMap((one) =>
-    one.getAnimations({ subtree: true }).length === 0 ? [one.getBoundingClientRect()] : [],
-  );
-  return [...focus.querySelectorAll(".flyer:not([data-flying], [data-held])")].flatMap((flyer) => {
-    const cloud = flyer.querySelector(".busy");
-    if (cloud?.checkVisibility() !== true) {
-      return [];
-    }
-    const { left, top, width, height } = cloud.getBoundingClientRect();
-    const [x, y] = [left + width / 2, top + height / 2];
-    return still.some((one) => x > one.left && x < one.right && y > one.top && y < one.bottom)
-      ? [flyer.textContent.slice(0, 40)]
-      : [];
-  });
-});
+const cloudsOverACard = extract(
+  ({ document }) =>
+    [...document.querySelectorAll(".focus:not([data-clear]) .flyer")].filter((one) =>
+      one.checkVisibility(),
+    ).length,
+);
 
 /**
- * Thomas, 31 December 2026, of a recording in which one small cloud of Focus came to rest on a card's title and one on
- * the big cloud's face: "this feels kind of weird". Their places were under the card and inside the big cloud.
+ * Thomas, 31 December 2026, of the small clouds of Focus, of which one had come to rest on a card's title and one on the
+ * big cloud's face: "this feels kind of weird", and of where they are to be: "Only on All clear".
  */
-export const aCloudRestsWhereItShows = always(() => coveredClouds.current.length === 0);
+export const smallCloudsWaitForAllClear = always(() => cloudsOverACard.current === 0);
 
 const appClouds = extract(({ document, window }) =>
   window.innerWidth >= 860

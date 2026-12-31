@@ -5196,6 +5196,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps small clouds off a card on Focus, takes the big one to the menu and back, and brings the next card up", async () => {
+    const done = [await start("Quick summary for Focus."), await start("Another for Focus.")];
+    for (const id of done) {
+      await vi.waitFor(async () => expect((await agent(id))?.["status"]).toBe("idle"), WAIT);
+    }
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      const hero = `document.querySelector(".hero")`;
+      const cloud = `document.querySelector(".menu-cloud")`;
+      const main = `document.querySelector("main")`;
+      const card = `document.querySelector(".focus-card:not([inert])")`;
+      await until(`${hero}?.checkVisibility() && ${card} !== null`);
+      await until(
+        `[${hero}, ${card}].every((one) => one.getAnimations().every((move) => move.playState !== "running"))`,
+      );
+      expect((await page.run(`document.querySelectorAll(".focus .flyer").length`)).value).toBe(0);
+      expect((await page.run(`${card}.dataset.came ?? null`)).value).toBe(null);
+
+      await page.run(`document.querySelector(".focus .bar button").click()`);
+      await until(`${main}.dataset.menu === "open" && ${main}.dataset.cloudOut === "over"`);
+      const { value: out } = await page.run(`(() => {
+        const cloud = ${cloud};
+        return {
+          isBehind: cloud.hasAttribute("data-behind"),
+          behind: parseFloat(cloud.style.getPropertyValue("--home-behind")) > 0,
+          puffs: cloud.querySelector("svg").getAnimations().length,
+          hero: getComputedStyle(${hero}).visibility,
+        };
+      })()`);
+      expect(out).toEqual({ isBehind: true, behind: true, puffs: 1, hero: "hidden" });
+      await until(`(() => {
+        const box = ${cloud}.getBoundingClientRect();
+        return ${cloud}.getAnimations().length === 0 && Math.round(box.left) === 22 && Math.round(box.width) === 66;
+      })()`);
+      expect((await page.run(`getComputedStyle(${cloud}).clipPath`)).value).toBe("inset(-60px)");
+      await page.run(`document.querySelector(".place-shade").click()`);
+      await until(
+        `${main}.dataset.cloudOut === undefined && getComputedStyle(${hero}).visibility === "visible"`,
+      );
+      expect((await page.run(`${cloud}.dataset.puffed ?? null`)).value).toBe(null);
+
+      const { value: first } = await page.run(`${card}.querySelector(".who")?.textContent ?? ""`);
+      await page.run(
+        `[...${card}.querySelectorAll("footer button")].find((b) => b.textContent?.trim() === "Got it")?.click()`,
+      );
+      await until(`${card}?.dataset.came === "next"`);
+      const { value: next } = await page.run(`(() => {
+        const ghost = document.querySelector(".deck > article[inert]");
+        const [leaves] = ghost?.getAnimations() ?? [];
+        const [last] = leaves?.effect.getKeyframes().slice(-1) ?? [];
+        return {
+          who: ${card}.querySelector(".who")?.textContent ?? "",
+          rises: ${card}.getAnimations().some((one) => one.animationName === "card-next"),
+          leavesUp: parseFloat(String(last?.translate ?? "").split(" ")[1] ?? "0") < -60,
+          flyers: document.querySelectorAll(".focus .flyer").length,
+        };
+      })()`);
+      expect(next).toMatchObject({ rises: true, leavesUp: true, flyers: 0 });
+      expect(isJsonObject(next) ? next["who"] : first).not.toBe(first);
+      await until(`document.querySelector(".deck > article[inert]") === null`);
+
+      await page.run(
+        `[...${card}.querySelectorAll("footer button")].find((b) => b.textContent?.trim() === "Got it")?.click()`,
+      );
+      await until(`document.querySelector(".all-clear") !== null`);
+      await until(`document.querySelector(".focus .flyer")?.checkVisibility() === true`);
+    });
+  });
+
   it("squishes the big cloud on Focus after opening with a delayed first card brief and clearing to All clear", async () => {
     const id = await start("Quick summary for Focus.");
     await vi.waitFor(async () => expect((await agent(id))?.["status"]).toBe("idle"), WAIT);

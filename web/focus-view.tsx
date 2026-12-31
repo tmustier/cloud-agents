@@ -4,6 +4,7 @@ import { Button } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import {
+  Component,
   Activity,
   createContext,
   useCallback,
@@ -77,6 +78,8 @@ const GLAD_MS = 900;
 const MOST_DOTS = 8;
 // agent-default (not a user rule): 2026-12-29 — how many agents at work drift by.
 const MOST_DRIFTING = 3;
+// user-rule: 2026-12-31 — of the small clouds while a card is up: "Only on All clear"
+const NONE_DRIFTING: ReadonlyArray<string> = [];
 // agent-default (not a user rule): 2026-12-29 — how far a card is swiped before the next one comes, and how much further its speed carries it.
 const FAR = 90;
 const CARRY_MS = 200;
@@ -85,6 +88,8 @@ const STOPPED = 0.25;
 /** How far apart two cards are as one follows the other, as in places.css. */
 const APART_PX = 12;
 const FLIP = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+// agent-default (not a user rule): 2026-12-31 — how far up a card that was settled goes as it leaves, of its height and at most, and for how long; places.css has the next one rise meanwhile.
+const SETTLED = { share: 0.45, most: 300, ms: 300 };
 
 const lookedAt = ({ key, agent }: Item): Looked => ({ key, agentId: agent.id });
 
@@ -175,6 +180,10 @@ function FocusViewScreen({
   if (item?.key !== chosen?.key) {
     setLeft(item?.key === left ? undefined : chosen?.key);
     setChosen(item && lookedAt(item));
+  }
+  const [shown, setShown] = useState({ key: item?.key, follows: false });
+  if (shown.key !== item?.key) {
+    setShown({ key: item?.key, follows: shown.key !== undefined });
   }
   const at = items.findIndex(({ key }) => key === item?.key);
   const isOpen = useFirstBrief(item?.kind === "missed" ? undefined : item?.agent, isReady);
@@ -282,7 +291,7 @@ function FocusViewScreen({
         <h1>Focus</h1>
       </header>
       <Sky
-        names={working.slice(0, MOST_DRIFTING)}
+        names={isClear ? working.slice(0, MOST_DRIFTING) : NONE_DRIFTING}
         hero={hero}
         skyRef={sky}
         onBump={() => {
@@ -291,6 +300,7 @@ function FocusViewScreen({
         }}
       />
       <NotificationsOffer />
+      <SpotBefore of={hero} at={isOpen ? (item?.key ?? "") : undefined} />
       <div className="deck">
         <Notice problem={problem ?? approvals.problem} />
         {isOpen ? (
@@ -298,7 +308,7 @@ function FocusViewScreen({
             ref={attachHero}
             className="hero"
             data-mood={mood}
-            data-cloud-home={isClear ? "" : undefined}
+            data-cloud-home={isClear ? "" : "behind"}
             aria-hidden="true"
           >
             <div key={last.settled} data-hop={last.settled > 0 ? "" : undefined}>
@@ -329,6 +339,7 @@ function FocusViewScreen({
                   agents={agents}
                   flips={flips}
                   came={flipped?.to === one.key ? flipped : undefined}
+                  follows={shown.follows && one.key === item?.key}
                   going={going}
                   dismiss={dismiss}
                   beginReply={beginReply}
@@ -413,22 +424,36 @@ function Pager({ items, at, flips }: { items: ReadonlyArray<Item>; at: number; f
   );
 }
 
-/** Lets an element go smoothly to where another card puts it. */
+/** Lets an element go smoothly to where another card puts it, from where `SpotBefore` found it. */
 function useMoves(ref: RefObject<HTMLElement | null>, key: string | undefined): void {
   useLayoutEffect(() => {
     const element = ref.current;
-    if (element === null) {
-      return undefined;
-    }
-    const from = spotBefore.get(element);
-    spotBefore.delete(element);
-    if (from !== undefined) {
+    const from = element === null ? undefined : spotBefore.get(element);
+    if (element !== null && from !== undefined) {
+      spotBefore.delete(element);
       fly(element, from);
     }
-    return () => {
-      spotBefore.set(element, spotOf(element));
-    };
   }, [ref, key]);
+}
+
+/**
+ * Notes where an element is before another card changes the page. React tells only a class of that moment: a layout
+ * effect's cleanup runs once the page has changed.
+ */
+class SpotBefore extends Component<{ of: RefObject<HTMLElement | null>; at: string | undefined }> {
+  override getSnapshotBeforeUpdate(before: { at: string | undefined }): null {
+    const element = this.props.of.current;
+    if (before.at !== this.props.at && element !== null) {
+      spotBefore.set(element, spotOf(element));
+    }
+    return null;
+  }
+
+  override componentDidUpdate(): void {}
+
+  override render(): null {
+    return null;
+  }
 }
 const spotBefore = new WeakMap<HTMLElement, ReturnType<typeof spotOf>>();
 
@@ -455,13 +480,17 @@ function useLeaving(ref: RefObject<HTMLElement | null>, going: RefObject<Way | u
       ghost.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;margin:0;z-index:2`;
       deck.append(ghost);
       const from = { translate: card.style.translate || "0 0" };
+      const up = Math.min(card.offsetHeight * SETTLED.share, SETTLED.most);
       const leaving =
         way === undefined
-          ? ghost.animate([from, { translate: "0 -70px", scale: 0.96, opacity: 0 }], {
-              duration: 260,
-              easing: "cubic-bezier(0.33, 1, 0.68, 1)",
-              fill: "forwards",
-            })
+          ? ghost.animate(
+              [
+                { ...from, opacity: 1 },
+                { opacity: 1, offset: 0.35 },
+                { translate: `0 ${-up}px`, scale: 0.95, opacity: 0 },
+              ],
+              { duration: SETTLED.ms, easing: "cubic-bezier(0.4, 0, 0.8, 0.6)", fill: "forwards" },
+            )
           : ghost.animate([from, { translate: `${-way * (width + APART_PX)}px 0` }], {
               ...FLIP,
               fill: "forwards",
@@ -547,6 +576,7 @@ function Card({
   agents,
   flips,
   came,
+  follows,
   going,
   dismiss,
   beginReply,
@@ -558,6 +588,8 @@ function Card({
   flips: Flips;
   /** How it was flipped to, when it was. */
   came: { way: Way; by: number } | undefined;
+  /** Whether it takes the place of a card that was there. */
+  follows: boolean;
   /** Which way the card that leaves is flipped. */
   going: RefObject<Way | undefined>;
   dismiss: (key: string, isGone?: boolean) => void;
@@ -571,6 +603,7 @@ function Card({
   const archive = useAskArchive();
   useLeaving(card, going);
   useArriving(card, came);
+  const [arrival] = useState(() => (came !== undefined ? "" : follows ? "next" : undefined));
   useHeroOn(card, hero);
   const [isReplying, setReplying] = useState(false);
   const [hasBegun, setBegun] = useState(() => hasBegunReply(agent.id));
@@ -636,12 +669,7 @@ function Card({
       : []),
   ]);
   return (
-    <article
-      ref={card}
-      className="focus-card"
-      aria-label={agent.name}
-      data-came={came === undefined ? undefined : ""}
-    >
+    <article ref={card} className="focus-card" aria-label={agent.name} data-came={arrival}>
       <p className="who">
         <b>{agent.name}</b>
         {agent.id !== head.id && <span>for {head.name}</span>}
