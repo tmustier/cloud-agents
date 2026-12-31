@@ -5,10 +5,16 @@ import { BUSY_LOOK_MS } from "./sandbox";
 
 const ID = "sandbox-rest";
 
+// The lifecycle's job driver runs one job at a time and warns at 30 s: a check that waits on a machine that no longer
+// answers would hold up the agent's model turns and retries until the platform ends the alarm at 15 minutes.
+// agent-default (not a user rule): 2026-12-31 — how long a check runs inside its alarm before it goes on by itself.
+export const REST_INLINE_MS = 20_000;
+
 /** Keeps a durable idle check for as long as a machine runs. */
 export class SandboxRest extends LifecycleCapability {
   readonly #rest: () => Promise<number | undefined>;
   readonly #isAwake: () => boolean;
+  #pending: { since: number; done: Promise<void> } | undefined;
 
   constructor(rest: () => Promise<number | undefined>, isAwake: () => boolean) {
     super("cloud-agent-sandbox-rest");
@@ -41,13 +47,50 @@ export class SandboxRest extends LifecycleCapability {
   }
 
   async onJob(): Promise<LifecycleJobOutcome> {
-    const again = await this.#rest();
-    return again === undefined ? undefined : { rescheduleAt: again };
+    if (this.#pending !== undefined) {
+      this.#logSlow(this.#pending.since);
+      return { rescheduleAt: Date.now() + BUSY_LOOK_MS };
+    }
+    const since = Date.now();
+    const work = this.#rest();
+    const settled = work.then(
+      (again) => ({ again }),
+      (error: unknown) => ({ error }),
+    );
+    const { promise: late, resolve: goOn } = Promise.withResolvers<"late">();
+    const timer = setTimeout(() => goOn("late"), REST_INLINE_MS);
+    const first = await Promise.race([settled, late]);
+    clearTimeout(timer);
+    if (first !== "late") {
+      if ("error" in first) {
+        throw first.error;
+      }
+      return first.again === undefined ? undefined : { rescheduleAt: first.again };
+    }
+    const done = settled.then((result) => {
+      this.#pending = undefined;
+      if ("error" in result) {
+        this.#logFailed(result.error);
+      }
+    });
+    this.#pending = { since, done };
+    this.lifecycleServices?.trackAlarmWork(done);
+    this.#logSlow(since);
+    return { rescheduleAt: Date.now() + BUSY_LOOK_MS };
   }
 
   onJobError(_context: LifecycleJobContext, error: unknown): LifecycleJobOutcome {
+    this.#logFailed(error);
+    return this.#isAwake() ? { rescheduleAt: Date.now() + BUSY_LOOK_MS } : undefined;
+  }
+
+  #logFailed(error: unknown): void {
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(JSON.stringify({ event: "sandbox_rest_failed", error: formatError(error) }));
-    return this.#isAwake() ? { rescheduleAt: Date.now() + BUSY_LOOK_MS } : undefined;
+  }
+
+  #logSlow(since: number): void {
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(JSON.stringify({ event: "sandbox_rest_slow", ms: Date.now() - since }));
   }
 }

@@ -1,5 +1,5 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { problemOf } from "./problem.ts";
+import { asSentence, problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
@@ -497,7 +497,7 @@ export function NewAgent({
                   ...failure,
                   text: failure.isConnection
                     ? `${failure.text} Couldn’t confirm whether your task arrived.`
-                    : `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${failure.text} What you wrote is back in New agent.`,
+                    : `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${asSentence(failure.text)} What you wrote is back in New agent.`,
                 });
               }
               throw error;

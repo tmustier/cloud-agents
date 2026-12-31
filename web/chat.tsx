@@ -125,7 +125,7 @@ import type { FileComments } from "./file-comments.tsx";
 import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
-import { problemOf, stillShowing } from "./problem.ts";
+import { asSentence, problemOf, stillShowing } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { Notice } from "./notice.tsx";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
@@ -1235,7 +1235,7 @@ export function Chat({
       if (scroller.current === null && !wasTakenBack(error)) {
         const { text, signedOut } = problemOf(error);
         report({
-          text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${text} It’s back in that chat’s message box.`,
+          text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${asSentence(text)} It’s back in that chat’s message box.`,
           signedOut,
         });
       }

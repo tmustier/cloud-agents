@@ -1,6 +1,6 @@
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { isDraftKey } from "../src/drafts.ts";
-import { problemOf } from "./problem.ts";
+import { asSentence, problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { api } from "./api.ts";
 import {
@@ -110,9 +110,12 @@ ownerSignal.addEventListener("abort", () => going.clear(), { once: true });
 const named = (error: unknown, name: string): boolean =>
   error instanceof Error && error.name === name;
 
-/** Whether a request may have arrived all the same, as when a phone puts the page to sleep before the answer. */
+/**
+ * Whether a request may have arrived all the same, as when a phone puts the page to sleep before the answer: iOS then
+ * ends the fetch with an AbortError that no signal of the page's gave.
+ */
 export const isLost = (error: unknown): boolean =>
-  error instanceof TypeError || named(error, "TimeoutError");
+  error instanceof TypeError || named(error, "TimeoutError") || named(error, "AbortError");
 
 /** Whether the person took the message back, which is no failure. */
 export const wasTakenBack = (error: unknown): boolean => named(error, "TakenBack");
@@ -432,7 +435,10 @@ async function sendAgain(kept: Kept): Promise<void> {
     if (!wasTakenBack(error)) {
       const { text, signedOut } = problemOf(error);
       const where = kept.kind === "message" ? "its chat" : "New agent";
-      refused({ text: `A message wasn’t sent: ${text} It is back in ${where}.`, signedOut });
+      refused({
+        text: `A message wasn’t sent: ${asSentence(text)} It is back in ${where}.`,
+        signedOut,
+      });
     }
   }
 }

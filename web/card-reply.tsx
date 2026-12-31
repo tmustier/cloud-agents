@@ -1,5 +1,5 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { problemOf } from "./problem.ts";
+import { asSentence, problemOf } from "./problem.ts";
 import { useCallback, useContext, useEffect, useRef } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { api } from "./api.ts";
@@ -151,7 +151,7 @@ export function ReplyBox({
       if (!wasTakenBack(error)) {
         const { text, signedOut } = problemOf(error);
         report({
-          text: `Your reply to ${agent.name} wasn’t sent: ${text} It’s back on its card.`,
+          text: `Your reply to ${agent.name} wasn’t sent: ${asSentence(text)} It’s back on its card.`,
           signedOut,
         });
       }

@@ -23,6 +23,15 @@ export function problemOf(error: unknown): Problem {
   if (error instanceof Error && error.name === "TimeoutError") {
     return { text: "The server didn’t answer in time.", signedOut: false, isConnection: true };
   }
+  // WebKit ends a fetch with this when iOS puts the page away before the answer comes.
+  if (error instanceof Error && error.name === "AbortError") {
+    return {
+      text: "The connection was cut off before the server answered.",
+      signedOut: false,
+      isConnection: true,
+      detail: String(error),
+    };
+  }
   if (error instanceof TypeError) {
     return {
       text: navigator.onLine === false ? "You’re offline." : "Can’t reach the server.",
@@ -37,3 +46,9 @@ export function problemOf(error: unknown): Problem {
   const detail = cause instanceof Error ? String(cause) : error.name === "Error" ? "" : `${error}`;
   return { text: error.message, signedOut: false, ...(detail !== "" && { detail }) };
 }
+
+/** `text` as a sentence, for putting before another one. */
+export const asSentence = (text: string): string => {
+  const said = text.trim();
+  return said === "" || /[.!?…:)"”’]$/.test(said) ? said : `${said}.`;
+};

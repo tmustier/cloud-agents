@@ -94,6 +94,15 @@ describe("a message without a connection", () => {
     expect(onDevice()).toEqual([]);
   });
 
+  it("goes out again when the phone cut its request off as it put the page away", async () => {
+    worker.answers = [new DOMException("Fetch is aborted", "AbortError")];
+    const sent = post();
+    await vi.runAllTimersAsync();
+    await expect(sent).resolves.toMatchObject({ operationId: "m1" });
+    expect(worker.asked.map(({ id }) => id)).toEqual(["m1", "m1"]);
+    expect(onDevice()).toEqual([]);
+  });
+
   it("is not tried again once the Worker refuses it", async () => {
     worker.answers = [new Error("No room.")];
     await expect(post()).rejects.toThrow("No room.");
