@@ -418,7 +418,6 @@ async function checkMetadata(
     "tail_consumers",
     "streaming_tail_consumers",
     "limits",
-    "placement",
     "usage_model",
     "keep_assets",
     "smart_placement",
@@ -460,9 +459,19 @@ async function checkMetadata(
       "tags",
       "logpush",
       "code_update_strategy",
+      "placement",
     ],
     "Worker metadata",
   );
+  const placement = metadata["placement"];
+  if (copy && placement !== undefined) {
+    ensureAllowed(isJsonObject(placement), "Invalid placement");
+    onlyFields(placement, ["mode", "region", "host", "hostname"], "Placement");
+    ensureAllowed(
+      Object.values(placement).every((value) => typeof value === "string"),
+      "Invalid placement",
+    );
+  }
   const observability = metadata["observability"];
   if (copy && observability !== undefined) {
     ensureAllowed(isJsonObject(observability), "Invalid observability settings");

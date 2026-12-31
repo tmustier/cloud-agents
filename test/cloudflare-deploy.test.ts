@@ -214,6 +214,29 @@ describe("Cloudflare test copy deployments", () => {
     );
   });
 
+  it("lets a test copy run where the live Worker runs, and nothing beside a placement", async () => {
+    const placed = { ...captured, placement: { mode: "targeted", region: "aws:eu-west-2" } };
+    await allowed("PUT", script, upload(placed));
+    await allowed(
+      "PATCH",
+      `${script}/script-settings`,
+      JSON.stringify({ placement: { region: "aws:eu-west-2" } }),
+    );
+    await refused("PUT", script, upload({ ...captured, placement: "aws:eu-west-2" }), "placement");
+    await refused(
+      "PUT",
+      script,
+      upload({ ...captured, placement: { region: "aws:eu-west-2", bindings: [] } }),
+      "Placement",
+    );
+    await refused(
+      "PUT",
+      script,
+      upload({ ...captured, placement: { region: { a: 1 } } }),
+      "placement",
+    );
+  });
+
   it("lets a test copy use Cloudflare's video tool, as it is and nothing beside it", async () => {
     const media = { name: "MEDIA", type: "media" };
     await allowed("PUT", script, upload({ ...captured, bindings: [...captured.bindings, media] }));
