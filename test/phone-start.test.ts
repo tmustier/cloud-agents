@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { afterEach, expect, it } from "vite-plus/test";
-import { creditsIn, noneLeft, pageAt } from "../scripts/phone.ts";
+import { labelsIn, minutesIn, noneLeft, pageAt } from "../scripts/phone.ts";
 
 const servers: Array<ReturnType<typeof createServer>> = [];
 afterEach(() => servers.splice(0).forEach((server) => server.close()));
@@ -26,8 +26,34 @@ it("tells a port that browsers refuse from one where nothing answers", async () 
   await expect(pageAt(gone)).rejects.toThrow("Nothing answers");
 });
 
-it("reads the shared balance, and at none names what to do instead", () => {
-  expect(creditsIn("# TYPE limrun_credit_balance gauge\nlimrun_credit_balance 0\n")).toBe(0);
-  expect(creditsIn("limrun_instances 1\n")).toBeUndefined();
-  expect(noneLeft("4180")).toContain("PREVIEW_IPHONE=1 node scripts/preview-page.mjs 4180");
+it("reads what is left for all agents, and at none names what to do instead", () => {
+  const plan = {
+    period_end: "2027-01-31T06:49:54Z",
+    payg_enrolled: false,
+    free_minutes: { ios_left: 0, ios_total: 1200 },
+  };
+  expect(minutesIn(JSON.stringify(plan))).toEqual({ left: 0, from: "2027-01-31", isPaid: false });
+  expect(minutesIn("Not signed in")).toBeUndefined();
+  const message = noneLeft("4180", "2027-01-31");
+  expect(message).toContain("until 2027-01-31");
+  expect(message).toContain("PREVIEW_IPHONE=1 node scripts/preview-page.mjs 4180");
+});
+
+it("finds where to press something that iOS names, however deep it is", () => {
+  const share = {
+    AXLabel: "Share",
+    frame: { x: 118, y: 330, width: 180, height: 42 },
+    children: [],
+  };
+  const tree = [
+    {
+      AXLabel: "Safari",
+      frame: { x: 0, y: 0, width: 402, height: 874 },
+      children: [{ AXLabel: null, frame: null, children: [share] }],
+    },
+  ];
+  expect(labelsIn(JSON.stringify(tree))).toEqual([
+    { label: "Safari", x: 201, y: 437 },
+    { label: "Share", x: 208, y: 351 },
+  ]);
 });

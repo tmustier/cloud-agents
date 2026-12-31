@@ -251,7 +251,7 @@ Read [SECURITY.md](SECURITY.md) and [docs/guide/credentials-and-egress.md](docs/
 - **[Cloudflare `agents` SDK](https://github.com/cloudflare/agents)** and **`cf`** — Durable Objects, Containers, and Workers plumbing.
 - **[integrations.sh](https://github.com/UsefulSoftwareCo/integrations)** by [Rhys Sullivan](https://github.com/UsefulSoftwareCo) — the MIT-licensed MCP connector directory data.
 - **[Anthropic Skills](https://github.com/anthropics/skills)** (`docx`, `pdf`, `xlsx`), **[unslop](https://github.com/mshumer/unslop)** by Matt Shumer, **[Lobe Icons](https://github.com/lobehub/lobe-icons)**, and **[Google Material Symbols](https://github.com/google/material-design-icons)**.
-- **[Bombadil](https://github.com/antithesishq/bombadil)** (Antithesis), **[everystate](https://github.com/mattzcarey/everystate)** (Matt Carey), **[fast-check](https://github.com/dubzzz/fast-check)**, and **[Limrun](https://limrun.com)** — property-based UI exploration, TLA+ state-machine checking, and cloud iOS simulator testing.
+- **[Bombadil](https://github.com/antithesishq/bombadil)** (Antithesis), **[everystate](https://github.com/mattzcarey/everystate)** (Matt Carey), **[fast-check](https://github.com/dubzzz/fast-check)**, **[Limrun](https://limrun.com)**, and **[Revyl](https://revyl.com)** — property-based UI exploration, TLA+ state-machine checking, and cloud iOS simulator testing.
 - **[E2B](https://github.com/e2b-dev/E2B)** and **[Sailbox](https://sailresearch.com)** — optional remote sandbox providers alongside Cloudflare Containers.
 
 ### Design, product & methodology inspirations

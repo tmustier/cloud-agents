@@ -1,124 +1,247 @@
-// An iPhone simulator to try the page on, rented from Limrun by the minute: npm run phone -- help
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// An iPhone simulator to try the page on, from Revyl: npm run phone -- help
+import { spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { isJsonObject } from "../src/parse.ts";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { isJsonObject, tryParseJsonObject } from "../src/parse.ts";
 
 const HELP = `npm run phone -- <command>
 
   start <port>     an iPhone with the page of localhost:<port> open from its Home Screen, without Safari's bars.
                    --browser stays in Safari, --light leaves dark mode off
-  drag <x> <y> <to x> <to y>   a finger that rests for --rest 0 ms, moves there in --ms 400, stays for --hold 0 ms and lets go
-  shot <file.jpg>  a picture
-  record           starts a recording, which shows each touch as a dot; stop <file.mp4> ends and saves it
+  reopen           closes the page that is on the Home Screen and opens it anew, such as after you served another
+                   build at the same port: a before and an after with one iPhone
+  tap <x> <y>      hold <x> <y> keeps the finger there for --ms 800
+  drag <x> <y> <to x> <to y>   a finger that moves there in --ms 400 and lets go
+  type <x> <y> <text>   taps the field there and writes into it, as a keyboard with a cable would: the one on
+                   the screen stays away from then on, so tap its keys where it matters
+  shot <file.png>  a picture
+  record           starts a recording of at most 3 minutes; stop <file.mp4> ends and saves it
   end              gives the iPhone back and says how long it was used and how many minutes are left
 
-Anything else goes to \`lim ios\`, such as tap 32 92, type "hello", ax tree --json or --help.
-Places are in points on a screen of 402 by 874, as in a picture.`;
+Places are in points on a screen of 402 by 874; a picture has three pixels to a point. A finger can't rest before
+it drags, as for reordering, or stay down after it. Anything else goes to \`revyl device\`, such as home, key ENTER, set-appearance light, navigate <address> or --help.`;
 
 const STATE = ".wrangler/phone.json";
-const LIM = "lim@0.89.0";
-// agent-default (not a user rule): 2026-12-30 — how long an iPhone that nobody uses, or that was forgotten, goes on costing.
-const IDLE = "4m";
-const LONGEST = "45m";
+const TUNNEL_LOG = ".wrangler/phone-tunnel.log";
+// What iOS calls every page on the Home Screen.
+const WEB_APP = "com.apple.webapp";
+const REVYL = "@revyl/cli@0.3.120";
+const API = "https://backend.revyl.ai/api/v1/execution/device-proxy";
+// agent-default (not a user rule): 2026-12-31 — how long an iPhone that nobody uses, or that was forgotten, goes on taking minutes.
+const IDLE_S = 240;
+const LONGEST_S = 45 * 60;
 // agent-default (not a user rule): 2026-12-30 — how long the page and iOS may take to show what comes next.
 const WAIT_MS = 20_000;
+// agent-default (not a user rule): 2026-12-31 — how long the page takes from the Home Screen, of which iOS says nothing; 6 s when tried.
+const LOADING_MS = 8000;
 // agent-default (not a user rule): 2026-12-30 — how often a tap that iOS ignored is tried.
-const TAPS = 3;
-const FRAME_MS = 16;
+const PRESSES = 3;
 
-type Action = { type: string; x?: number; y?: number; durationMs?: number };
+type Phone = { id: string; run: string; at: number };
+type Label = { label: string; x: number; y: number };
 
-/** A finger that goes from one place to another as slowly as a real one, so that the page follows it on the way. */
-export function drag(
-  [fromX, fromY, toX, toY]: readonly [number, number, number, number],
-  ms: number,
-  hold: number,
-  rest = 0,
-): Array<Action> {
-  const steps = Math.max(1, Math.round(ms / FRAME_MS));
-  const wait = { type: "wait", durationMs: FRAME_MS };
-  return [
-    { type: "touchDown", x: fromX, y: fromY },
-    rest > 0 ? { type: "wait", durationMs: rest } : wait,
-    ...Array.from({ length: steps }, (_, step) => {
-      const way = (step + 1) / steps;
-      return [
-        { type: "touchMove", x: fromX + (toX - fromX) * way, y: fromY + (toY - fromY) * way },
-        wait,
-      ];
-    }).flat(),
-    ...(hold > 0 ? [{ type: "wait", durationMs: hold }] : []),
-    { type: "touchUp", x: toX, y: toY },
-  ];
-}
+const environment = (phone?: Phone) => ({
+  ...process.env,
+  // The platform puts the real key, the secret REVYL_API_KEY, in requests to backend.revyl.ai.
+  REVYL_API_KEY: process.env["REVYL_API_KEY"] ?? "set-by-cloud-agents",
+  REVYL_NO_UPDATE_NOTIFIER: "1",
+  npm_config_loglevel: "error",
+  // All agents share the key, so a command that names no iPhone could reach another agent's.
+  ...(phone !== undefined && { REVYL_SESSION_ID: phone.id }),
+});
 
-function lim(...args: ReadonlyArray<string>): string {
-  const { status, stdout, stderr } = spawnSync("npx", ["--yes", LIM, "ios", ...args], {
+function revyl(args: ReadonlyArray<string>, phone?: Phone): string {
+  const { status, stdout, stderr } = spawnSync("npx", ["--yes", REVYL, ...args], {
     encoding: "utf8",
-    // The platform puts the real key, the secret LIMRUN_API_KEY, in requests to api.limrun.com.
-    env: {
-      ...process.env,
-      LIM_API_KEY: process.env["LIMRUN_API_KEY"] ?? "set-by-cloud-agents",
-      npm_config_loglevel: "error",
-    },
+    env: environment(phone),
+    stdio: ["ignore", "pipe", "pipe"],
   });
   if (status !== 0) {
-    throw new Error(`lim ios ${args[0]} failed: ${stderr.trim() || stdout.trim()}`);
+    throw new Error(
+      `revyl ${args.slice(0, 2).join(" ")} failed: ${stderr.trim() || stdout.trim()}`,
+    );
   }
   return stdout;
 }
 
-const perform = (actions: ReadonlyArray<Action>) => {
-  const file = `${STATE}.actions.json`;
-  writeFileSync(file, JSON.stringify(actions));
-  lim("perform", "--file", file);
-  rmSync(file);
-};
+const device = (phone: Phone, ...args: ReadonlyArray<string>) => revyl(["device", ...args], phone);
 
-const tap = (x: number, y: number) => lim("tap", String(x), String(y));
+function kept(): Phone | undefined {
+  const state = existsSync(STATE) ? tryParseJsonObject(readFileSync(STATE, "utf8")) : undefined;
+  const { id, run, at } = state ?? {};
+  return typeof id === "string" && typeof run === "string" && typeof at === "number"
+    ? { id, run, at }
+    : undefined;
+}
 
-async function shows(words: string, waitMs = WAIT_MS): Promise<boolean> {
+function mine(): Phone {
+  const phone = kept();
+  if (phone === undefined) {
+    throw new Error("There is no iPhone, or it ended by itself. Start one with: start <port>");
+  }
+  utimesSync(STATE, new Date(), new Date());
+  return phone;
+}
+
+async function ask(phone: Phone, action: string, body?: JsonObject): Promise<string> {
+  const answer = await fetch(`${API}/${phone.run}/${action}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      authorization: `Bearer ${environment().REVYL_API_KEY}`,
+      "content-type": "application/json",
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  const text = await answer.text();
+  if (!answer.ok) {
+    throw new Error(`The iPhone refused the ${action}: ${text}`);
+  }
+  return text;
+}
+
+/** Revyl's own command has no speed for a drag, which its API does. */
+async function touch(phone: Phone, action: string, body: JsonObject): Promise<void> {
+  await ask(phone, action, body);
+}
+
+/** What stands where, from what Revyl tells of the screen. */
+export function labelsIn(hierarchy: string): Array<Label> {
+  const found: Array<Label> = [];
+  const read = (node: unknown) => {
+    if (Array.isArray(node)) {
+      node.forEach(read);
+      return;
+    }
+    if (!isJsonObject(node)) {
+      return;
+    }
+    const { AXLabel: label, frame, children } = node;
+    if (typeof label === "string" && isJsonObject(frame)) {
+      const [x, y, width, height] = [frame["x"], frame["y"], frame["width"], frame["height"]];
+      if (
+        typeof x === "number" &&
+        typeof y === "number" &&
+        typeof width === "number" &&
+        typeof height === "number"
+      ) {
+        found.push({ label, x: Math.round(x + width / 2), y: Math.round(y + height / 2) });
+      }
+    }
+    read(children);
+  };
+  const parsed: unknown = JSON.parse(hierarchy);
+  read(parsed);
+  return found;
+}
+
+/** Waits until iOS shows something of these names, the first of them that there is. It names Safari and the Home Screen, not what is in a page. */
+async function shown(phone: Phone, names: ReadonlyArray<string>, waitMs = WAIT_MS): Promise<Label> {
   const until = Date.now() + waitMs;
-  while (!lim("ax", "tree", "--json").includes(words)) {
+  for (;;) {
+    const labels = labelsIn(await ask(phone, "hierarchy"));
+    const found = names
+      .map((name) => labels.find(({ label }) => label === name))
+      .find((label) => label !== undefined);
+    if (found !== undefined) {
+      return found;
+    }
     if (Date.now() > until) {
-      return false;
+      throw new Error(
+        `The iPhone never showed “${names.join("” or “")}”. See what it shows with: shot now.png`,
+      );
     }
     await sleep(300);
   }
-  return true;
 }
 
-async function mustShow(words: string): Promise<void> {
-  if (!(await shows(words))) {
-    throw new Error(`The iPhone never showed “${words}”. See what it shows with: shot now.jpg`);
-  }
-}
-
-/** Taps until the next sheet is there: Safari ignores a tap while it is still busy with the page or the sheet before. */
-async function tapFor(words: string, x: number, y: number): Promise<void> {
-  for (let tries = 0; tries < TAPS; tries += 1) {
-    await sleep(700);
-    tap(x, y);
-    if (await shows(words, 4000)) {
+/** Presses until it leads where it should: iOS ignores a finger while a sheet still slides in. */
+async function untilDone(pressing: () => Promise<void>): Promise<void> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      await pressing();
       return;
+    } catch (error) {
+      if (tries === PRESSES) {
+        throw error;
+      }
     }
   }
-  await mustShow(words);
 }
 
-/** Taps places, as Safari's sheets say of their elements that they are where they are not. */
-async function openFromHomeScreen(): Promise<void> {
-  await tapFor("Add to Bookmarks", 114, 816);
-  await tapFor("View More", 200, 414);
-  await tapFor("Add to Home Screen", 334, 780);
-  await tapFor("Open as Web App", 154, 637);
-  await sleep(700);
-  tap(354, 100);
-  await sleep(3000);
-  tap(340, 222);
+const press = (phone: Phone, name: string, next: string) =>
+  untilDone(async () => {
+    const { label, x, y } = await shown(phone, [next, name]);
+    if (label === next) {
+      return;
+    }
+    await sleep(500);
+    await touch(phone, "tap", { x, y });
+    await shown(phone, [next], WAIT_MS / 4);
+  });
+
+/** For iOS's share sheet, of which it names nothing: has Revyl look for the words in a picture of the screen. */
+const pressSeen = (phone: Phone, words: string) =>
+  untilDone(async () => {
+    await sleep(1000);
+    device(phone, "tap", "--target", words);
+  });
+
+/** Safari's button to stop loading turns into “refresh” once the page is there. A fresh Safari now and then never asks for the page. */
+async function openInSafari(phone: Phone, address: string): Promise<void> {
+  try {
+    device(phone, "navigate", address);
+    await shown(phone, ["refresh"], WAIT_MS / 2);
+  } catch {
+    device(phone, "navigate", address);
+    await shown(phone, ["refresh"]);
+  }
+}
+
+async function addToHomeScreen(phone: Phone): Promise<void> {
+  await press(phone, "Page Menu", "Share");
+  await press(phone, "Share", "dismiss popup");
+  await pressSeen(phone, "View More");
+  await pressSeen(phone, "Add to Home Screen");
+  await untilDone(async () => {
+    await sleep(2000);
+    // Add, which iOS doesn't always name either.
+    await touch(phone, "tap", { x: 354, y: 100 });
+    await shown(phone, ["agents"], WAIT_MS / 4);
+  });
+}
+
+async function openFromHomeScreen(phone: Phone, address: string): Promise<void> {
+  try {
+    await addToHomeScreen(phone);
+  } catch {
+    device(phone, "home");
+    await openInSafari(phone, address);
+    await addToHomeScreen(phone);
+  }
+  await press(phone, "agents", "Web");
+  await sleep(LOADING_MS);
+}
+
+/** The page opens as it was kept on the phone and fetches the newest meanwhile, so that shows the second time. */
+async function reopen(phone: Phone): Promise<void> {
+  for (let opened = 0; opened < 2; opened += 1) {
+    await touch(phone, "kill_app", { bundle_id: WEB_APP });
+    await touch(phone, "launch", { bundle_id: WEB_APP });
+    await sleep(LOADING_MS);
+  }
 }
 
 /** Which build the page there is, if it says so: two previews that should differ but are one show up by it. */
@@ -138,99 +261,161 @@ export async function pageAt(address: string): Promise<string | undefined> {
   }
 }
 
-export const noneLeft = (port: string) =>
-  `No iPhone: Limrun's free minutes are used up for every agent, so another try or a report changes nothing. Look at the page in Chrome at 402 by 874 instead, served with PREVIEW_IPHONE=1 node scripts/preview-page.mjs ${port}, and say in your answer that it was Chrome and not an iPhone.`;
+export const noneLeft = (port: string, from: string) =>
+  `No iPhone: Revyl's free minutes are used up for every agent until ${from}, so another try or a report changes nothing. Look at the page in Chrome at 402 by 874 instead, served with PREVIEW_IPHONE=1 node scripts/preview-page.mjs ${port}, and say in your answer that it was Chrome and not an iPhone.`;
+
+/** What every agent shares, from what `revyl billing status --json` prints. */
+export function minutesIn(
+  status: string,
+): { left: number; from: string; isPaid: boolean } | undefined {
+  const plan = tryParseJsonObject(status);
+  const free = plan?.["free_minutes"];
+  const left = isJsonObject(free) ? free["ios_left"] : undefined;
+  const end = plan?.["period_end"];
+  return typeof left === "number"
+    ? {
+        left,
+        from: typeof end === "string" ? end.slice(0, 10) : "next month",
+        isPaid: plan?.["payg_enrolled"] === true,
+      }
+    : undefined;
+}
+
+const minutes = () => minutesIn(revyl(["billing", "status", "--json"]));
 
 async function start(port: string, isBrowser: boolean, isLight: boolean): Promise<void> {
-  if (existsSync(STATE)) {
+  if (kept() !== undefined) {
     throw new Error("There is an iPhone already. Give it back first with: end");
   }
   const address = `http://localhost:${port}/`;
   const build = await pageAt(address);
-  if ((await creditsLeft()) === 0) {
-    throw new Error(noneLeft(port));
+  const shared = minutes();
+  if (shared?.left === 0 && !shared.isPaid) {
+    throw new Error(noneLeft(port, shared.from));
   }
-  const made: unknown = JSON.parse(
-    lim(
-      "create",
+  process.stdout.write("Revyl lends two iPhones at once; with both in use, this waits for one.\n");
+  const made = tryParseJsonObject(
+    revyl([
+      "device",
+      "start",
       "--json",
-      "--model",
-      "iphone",
+      "--no-open",
+      "--fast",
+      "--platform",
+      "ios",
+      "--device-model",
+      "iPhone 18 Pro",
       "--os-version",
-      "27",
-      "--inactivity-timeout",
-      IDLE,
-      "--hard-timeout",
-      LONGEST,
-      "--label",
-      "for=cloud-agents",
-    ),
+      "iOS 27.0",
+      "--appearance",
+      isLight ? "light" : "dark",
+      "--timeout",
+      String(IDLE_S),
+    ]),
   );
-  const id = isJsonObject(made) && isJsonObject(made["metadata"]) ? made["metadata"]["id"] : "";
+  const { session_id: id, workflow_run_id: run } = made ?? {};
+  if (typeof id !== "string" || typeof run !== "string") {
+    throw new Error(`Revyl did not say which iPhone it started: ${JSON.stringify(made)}`);
+  }
+  const phone = { id, run, at: Date.now() };
   mkdirSync(".wrangler", { recursive: true });
-  writeFileSync(STATE, JSON.stringify({ id, at: Date.now() }));
-  lim("simctl", "--", "ui", "booted", "appearance", isLight ? "light" : "dark");
+  writeFileSync(STATE, JSON.stringify(phone));
+  const log = openSync(TUNNEL_LOG, "w");
   // The preview has a service to sign in to at the next port.
   const hosts = [`localhost:${port}`, `127.0.0.1:${Number(port) + 1}`];
-  lim("tunnel", ...hosts.flatMap((host) => ["--selector", host]), "--detach");
-  lim("open-url", address);
-  await mustShow("Menu");
+  spawn(process.execPath, [import.meta.filename, "keep", ...hosts], {
+    detached: true,
+    stdio: ["ignore", log, log],
+  }).unref();
+  const until = Date.now() + WAIT_MS;
+  while (!readFileSync(TUNNEL_LOG, "utf8").includes('"status":"active"')) {
+    if (Date.now() > until) {
+      throw new Error(`The iPhone cannot reach the page: ${readFileSync(TUNNEL_LOG, "utf8")}`);
+    }
+    await sleep(200);
+  }
+  await openInSafari(phone, address);
   if (!isBrowser) {
-    await openFromHomeScreen();
-    await mustShow("Menu");
+    await openFromHomeScreen(phone, address);
   }
   process.stdout.write(
-    `The iPhone shows ${address}${build === undefined ? "" : `, build ${build}`}. It ends by itself after ${IDLE} unused.\n`,
+    `The iPhone opened ${address}${build === undefined ? "" : `, build ${build}`}. It ends by itself after ${IDLE_S / 60} minutes unused.\n`,
   );
 }
 
-/** Limrun counts in credits, of which its iPhones took two a minute when measured on 30 December 2026. */
-const CREDITS_A_MINUTE = 2;
-
-export function creditsIn(metrics: string): number | undefined {
-  const left = /^limrun_credit_balance (\S+)$/m.exec(metrics)?.[1];
-  return left === undefined ? undefined : Number(left);
-}
-
-/** What every agent shares, or undefined when Limrun doesn't say. It takes off those of an iPhone once it has ended. */
-async function creditsLeft(): Promise<number | undefined> {
-  const key = process.env["LIMRUN_API_KEY"] ?? "set-by-cloud-agents";
-  try {
-    const answer = await fetch("https://api.limrun.com/v1/metrics", {
-      headers: { Authorization: `Bearer ${key}` },
-    });
-    return creditsIn(await answer.text());
-  } catch {
-    return undefined;
+/** Runs beside the iPhone: links it to this machine, and gives it back once unused. Revyl itself takes the link for use. */
+async function keep(hosts: ReadonlyArray<string>): Promise<void> {
+  const phone = mine();
+  const tunnel = spawn("npx", ["--yes", REVYL, "device", "tunnel", "--json", ...hosts], {
+    env: environment(phone),
+    detached: true,
+    stdio: "inherit",
+  });
+  while (kept()?.id === phone.id) {
+    const unused = Date.now() - statSync(STATE).mtimeMs;
+    if (unused > IDLE_S * 1000 || Date.now() - phone.at > LONGEST_S * 1000) {
+      rmSync(STATE);
+      device(phone, "stop");
+    } else {
+      await sleep(2000);
+    }
+  }
+  if (tunnel.pid !== undefined && tunnel.exitCode === null) {
+    process.kill(-tunnel.pid);
   }
 }
 
-async function end(): Promise<void> {
-  if (!existsSync(STATE)) {
-    process.stdout.write("There is no iPhone to give back.\n");
+function end(): void {
+  const phone = kept();
+  rmSync(STATE, { force: true });
+  if (phone === undefined) {
+    process.stdout.write("There is no iPhone to give back, or it ended by itself.\n");
     return;
   }
-  const kept: unknown = JSON.parse(readFileSync(STATE, "utf8"));
-  rmSync(STATE);
-  if (!isJsonObject(kept)) {
-    return;
-  }
-  try {
-    lim("delete", String(kept["id"]));
-  } catch (error) {
-    process.stdout.write(`It had ended by itself, or could not be ended: ${String(error)}\n`);
-  }
-  const minutes = Math.ceil((Date.now() - Number(kept["at"])) / 60_000);
-  const credits = await creditsLeft();
+  device(phone, "stop");
+  const used = Math.ceil((Date.now() - phone.at) / 60_000);
+  const shared = minutes();
   const left =
-    credits === undefined
-      ? "Limrun did not say how many are left."
-      : `${Math.floor(credits / CREDITS_A_MINUTE)} are left for all agents.`;
-  process.stdout.write(`Given back after ${minutes} min. ${left}\n`);
+    shared === undefined
+      ? "Revyl did not say how many are left."
+      : `${shared.left} are left for all agents until ${shared.from}.`;
+  process.stdout.write(`Given back after ${used} min. ${left}\n`);
+}
+
+/** Saves what was recorded without the black that Revyl puts on both sides, where there is an ffmpeg to cut it off. */
+function saveRecording(phone: Phone, file: string): void {
+  device(phone, "record", "stop", "--output", file);
+  const cut = `${file}.cut.mp4`;
+  const { status } = spawnSync(
+    "ffmpeg",
+    ["-y", "-v", "error", "-i", file, "-vf", "crop=2*floor(ih*402/874/2):ih", cut],
+    { stdio: "ignore" },
+  );
+  if (status === 0) {
+    renameSync(cut, file);
+  } else {
+    rmSync(cut, { force: true });
+  }
+}
+
+function numbers(given: ReadonlyArray<string>, count: number, example: string): Array<number> {
+  const places = given.map(Number);
+  if (places.length !== count || !places.every(Number.isFinite)) {
+    throw new Error(`Say where, as in: ${example}`);
+  }
+  return places;
 }
 
 async function main(args: ReadonlyArray<string>): Promise<void> {
   const [command = "help", ...rest] = args;
+  const timed = () => {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: { ms: { type: "string" } },
+    });
+    return { ms: values.ms === undefined ? undefined : Number(values.ms), positionals };
+  };
   switch (command) {
     case "help":
       process.stdout.write(`${HELP}\n`);
@@ -247,40 +432,52 @@ async function main(args: ReadonlyArray<string>): Promise<void> {
       }
       return start(port, values.browser === true, values.light === true);
     }
+    case "keep":
+      return keep(rest);
+    case "reopen":
+      return reopen(mine());
+    case "tap": {
+      const [x = 0, y = 0] = numbers(rest, 2, "tap 32 92");
+      return touch(mine(), "tap", { x, y });
+    }
+    case "hold": {
+      const { ms = 800, positionals } = timed();
+      const [x = 0, y = 0] = numbers(positionals, 2, "hold 200 200");
+      return touch(mine(), "longpress", { x, y, duration_ms: ms });
+    }
     case "drag": {
-      const { values, positionals } = parseArgs({
-        args: rest,
-        allowPositionals: true,
-        options: { ms: { type: "string" }, hold: { type: "string" }, rest: { type: "string" } },
-      });
-      const [fromX, fromY, toX, toY] = positionals.map(Number);
-      const places = [
-        fromX ?? Number.NaN,
-        fromY ?? Number.NaN,
-        toX ?? Number.NaN,
-        toY ?? Number.NaN,
-      ] as const;
-      if (!places.every(Number.isFinite)) {
-        throw new Error("Say from where to where, as in: drag 200 440 200 720");
-      }
-      perform(
-        drag(places, Number(values.ms ?? 400), Number(values.hold ?? 0), Number(values.rest ?? 0)),
+      const { ms = 400, positionals } = timed();
+      const [fromX = 0, fromY = 0, toX = 0, toY = 0] = numbers(
+        positionals,
+        4,
+        "drag 200 440 200 720",
       );
-      return;
+      return touch(mine(), "drag", {
+        start_x: fromX,
+        start_y: fromY,
+        end_x: toX,
+        end_y: toY,
+        duration_ms: ms,
+      });
+    }
+    case "type": {
+      const [x = 0, y = 0] = numbers(rest.slice(0, 2), 2, 'type 180 416 "hello"');
+      return touch(mine(), "input", { x, y, text: rest.slice(2).join(" "), clear_first: false });
     }
     case "shot":
-      lim("screenshot", ...rest);
+      device(mine(), "screenshot", "--out", rest[0] ?? "phone.png");
       return;
     case "record":
-      lim("record", "start", "--quality", "8");
+      device(mine(), "record", "start");
       return;
     case "stop":
-      lim("record", "stop", "-o", rest[0] ?? "phone.mp4");
+      saveRecording(mine(), rest[0] ?? "phone.mp4");
       return;
     case "end":
-      return end();
+      end();
+      return;
     default:
-      process.stdout.write(lim(command, ...rest));
+      process.stdout.write(device(mine(), command, ...rest));
   }
 }
 

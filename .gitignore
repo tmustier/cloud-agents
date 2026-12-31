@@ -13,3 +13,4 @@ container/skills/
 !.env.example
 .secrets.local
 .test-copy-*.env
+.revyl/
