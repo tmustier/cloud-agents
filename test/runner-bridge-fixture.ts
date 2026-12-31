@@ -6,10 +6,11 @@ import {
   readAttachment,
   Runner,
 } from "../src/runner.ts";
-import { parseRunnerControlMessage } from "../src/runner-protocol.ts";
+import { isJsonObject } from "../src/parse.ts";
+import { encodeRunnerDataFrame, parseRunnerControlMessage } from "../src/runner-protocol.ts";
 
 const presence = vi.hoisted(() =>
-  vi.fn(async (_owner: string, _id: string, _update: { online: boolean }) => {}),
+  vi.fn(async (_owner: string, _id: string, _update: { online: boolean; problem?: string }) => {}),
 );
 const tokenHash = vi.hoisted(() =>
   vi.fn<() => Promise<string | undefined>>(async () => "valid-hash"),
@@ -118,9 +119,14 @@ function request(sessionId?: string) {
 function bridge() {
   const kv = new Map<string, unknown>();
   const sockets = new Map<Socket, Array<string>>();
+  let alarm: number | null = null;
   const ctx = {
     id: { name: "ada:mac" },
     storage: {
+      getAlarm: async () => alarm,
+      setAlarm: async (at: number) => {
+        alarm = at;
+      },
       kv: {
         get: (key: string) => kv.get(key),
         put: (key: string, value: unknown) => kv.set(key, value),
@@ -142,7 +148,44 @@ function bridge() {
     }
     return server;
   }
-  return { runner, upgrade, wake };
+  /** Moves the clock to the planned alarm and lets it ring in `on`. */
+  async function ring(on: Runner = runner) {
+    if (alarm === null) {
+      throw new Error("No alarm is set");
+    }
+    vi.setSystemTime(alarm);
+    alarm = null;
+    await on.alarm();
+  }
+  return { runner, upgrade, wake, ring };
+}
+
+/** The check the runner was last asked for. */
+function lastCheck(daemon: Socket) {
+  const opened = daemon.sent
+    .flatMap((message) =>
+      isJsonObject(message) &&
+      message["type"] === "open" &&
+      typeof message["sessionId"] === "string" &&
+      message["sessionId"].startsWith("check:") &&
+      typeof message["token"] === "string"
+        ? [{ sessionId: message["sessionId"], token: message["token"] }]
+        : [],
+    )
+    .at(-1);
+  if (opened === undefined) {
+    throw new Error("The runner was asked for no check");
+  }
+  return opened;
+}
+
+/** Says hello as a runner whose helper answers. */
+async function arrive(runner: Runner, daemon: Socket) {
+  await daemon.message(runner, hello);
+  const { sessionId, token } = lastCheck(daemon);
+  const answer = encodeRunnerDataFrame(sessionId, new TextEncoder().encode(`PI-ENV ${token}\n`));
+  await daemon.message(runner, answer.slice().buffer);
+  daemon.sent.length = 0;
 }
 
 const hello = JSON.stringify({
@@ -156,11 +199,14 @@ const online = () => presence.mock.calls.map(([, , update]) => update.online);
 
 export {
   agentOnReady,
+  arrive,
   attachmentOnClosing,
   bridge,
   daemonOnHello,
   hello,
+  lastCheck,
   online,
+  presence,
   readAttachment,
   request,
   tokenHash,

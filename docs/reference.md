@@ -119,6 +119,10 @@ The users of a deployment share one workspace; each has their own `Control`. An 
 
 `cloud-agents runners add mac --save && cloud-agents runner start mac` pairs a machine; `start --target runner:mac` runs an agent there instead of in a sandbox. **A paired runner is not a sandbox:** commands run directly as your local user, and `allowedDomains` is not enforced on a runner. `runner start mac --share-network` lets sandboxes browse through that machine (`cloud-agents network <agent> on`). Share only a computer you trust: it sees plain HTTP, cookies included.
 
+`scripts/install-mac-runner.sh mac` keeps the runner going on a Mac, from login on. It gives the runner a copy of its own of its code and helper, in `~/Library/Application Support/cloud-agents/runner/mac`, so that pulling code or installing packages in the checkout can't break it. Run the script again to update that copy: a new one is tried first, and the runner moves to it once no agent uses the machine. Only Node stays where it was installed; run the script again after removing that version.
+
+A runner counts as online once its helper, `pi-env`, has answered the Worker, which asks again every 5 minutes and after a failure. `cloud-agents runners` and New agent say why one that is connected can't run commands. A machine that sleeps goes offline within a minute, or within 15 seconds of a command. `runner_watch` wakes an agent once the helper has answered and the runner has stayed until its next ping, up to 25 seconds later.
+
 For large pictures, `read` prepares a preview on the machine holding the file (using Python 3 and Pillow).
 
 ### Sandbox providers & saved Chrome sign-ins

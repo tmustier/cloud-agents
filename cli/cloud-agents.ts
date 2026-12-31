@@ -30,6 +30,7 @@ import type { SandboxProvider } from "../src/sandbox-provider.ts";
 import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
+import { runnerOptions } from "./runner-options.ts";
 import { login } from "./login.ts";
 import { runMcpInstall } from "./mcp-install.ts";
 import { runMcpStdio } from "./mcp.ts";
@@ -948,7 +949,9 @@ export async function main(argv: Array<string>): Promise<void> {
             ? "revoked"
             : r["online"] === true
               ? "online"
-              : "offline";
+              : typeof r["problem"] === "string"
+                ? `not working: ${r["problem"]}`
+                : "offline";
         const host = typeof r["hostname"] === "string" ? r["hostname"] : "-";
         const platform = typeof r["platform"] === "string" ? r["platform"] : "-";
         const caps = Array.isArray(r["capabilities"]) ? r["capabilities"].join(",") : "";
@@ -964,48 +967,13 @@ export async function main(argv: Array<string>): Promise<void> {
           "usage: cloud-agents runner start <id> [--token rnr_...] [--cwd dir] [--share-network]",
         );
       }
-      const tokenOpt = option(rest, "--token");
-      const cwdOpt = option(rest, "--cwd");
+      const token = option(rest, "--token");
+      const cwd = option(rest, "--cwd");
       const shareNetwork = flag(rest, "--share-network");
       const id = normalizeRunnerId(single(rest.slice(1)));
-      const savedPath = join(runnersDir(), `${id}.json`);
-      let workerUrl = process.env["CLOUD_AGENTS_URL"];
-      let token = tokenOpt ?? process.env["CLOUD_AGENTS_RUNNER_TOKEN"];
-      let cwd = cwdOpt;
-      if (existsSync(savedPath)) {
-        const saved: unknown = JSON.parse(readFileSync(savedPath, "utf8"));
-        if (isJsonObject(saved)) {
-          if (!workerUrl && typeof saved["url"] === "string") {
-            workerUrl = saved["url"];
-          }
-          if (!token && typeof saved["token"] === "string" && typeof saved["url"] === "string") {
-            if (workerUrl && new URL(workerUrl).origin !== new URL(saved["url"]).origin) {
-              throw new Error(
-                "The saved runner token is for a different Worker. Pass --token or unset CLOUD_AGENTS_URL.",
-              );
-            }
-            token = saved["token"];
-          }
-          if (!cwd && typeof saved["cwd"] === "string") {
-            cwd = saved["cwd"];
-          }
-        }
-      }
-      if (!workerUrl) {
-        workerUrl = loadConfig().url;
-      }
-      if (!token) {
-        throw new Error(
-          `No runner token found for "${id}". Pass --token or run \`cloud-agents runners add ${id} --save\`.`,
-        );
-      }
-      await runOutboundRunner({
-        workerUrl,
-        runnerId: id,
-        shareNetwork,
-        token,
-        cwd: cwd ?? process.cwd(),
-      });
+      await runOutboundRunner(
+        runnerOptions(configDir(), { id, token, cwd, shareNetwork }, () => loadConfig().url),
+      );
       return;
     }
     case "jobs":

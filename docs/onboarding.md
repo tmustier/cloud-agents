@@ -188,6 +188,8 @@ node cli/cloud-agents.ts runners add mac --save
 ./scripts/install-mac-runner.sh mac ~/projects
 ```
 
+The runner works from its own copy of the code. Run the script again after pulling to update it.
+
 See [docs/reference.md](reference.md) for E2B/Sailbox sandboxes, Chrome profiles, scheduled jobs, standing instructions, and Cloudflare Workers Builds auto-releases.
 
 ---

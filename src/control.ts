@@ -534,7 +534,7 @@ export class Control extends DurableObject<Env> {
     );
     this.#runnerWatches = new RunnerWatches(
       ctx.storage.sql,
-      (runner) => exports.Runner.getByName(runnerDoName(this.#owner(), runner)).isOnline(),
+      (runner) => exports.Runner.getByName(runnerDoName(this.#owner(), runner)).isSteady(),
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("Runner", id, text),
       detailsChanged,
     );
@@ -792,6 +792,7 @@ export class Control extends DurableObject<Env> {
 				last_seen_at INTEGER,
 				created_at INTEGER NOT NULL,
 				revoked_at INTEGER)`);
+      ensureColumn("runners", "problem", "TEXT");
     });
   }
 
@@ -5451,6 +5452,7 @@ export class Control extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       `UPDATE runners
        SET online = ?,
+           problem = ?,
            hostname = COALESCE(?, hostname),
            platform = COALESCE(?, platform),
            default_cwd = COALESCE(?, default_cwd),
@@ -5458,6 +5460,7 @@ export class Control extends DurableObject<Env> {
            last_seen_at = ?
        WHERE owner = ? AND id = ? AND revoked_at IS NULL`,
       update.online ? 1 : 0,
+      update.problem ?? null,
       update.hostname ?? null,
       update.platform ?? null,
       update.defaultCwd ?? null,
@@ -5571,6 +5574,7 @@ type RunnerSqlRow = {
   platform: string | null;
   capabilities: string | null;
   online: number;
+  problem: string | null;
   last_seen_at: number | null;
   created_at: number;
   revoked_at: number | null;
@@ -5802,6 +5806,9 @@ function toRunnerRecord(row: RunnerSqlRow): RunnerRecord {
     if (Array.isArray(parsed)) {
       record.capabilities = parsed.filter((c): c is string => typeof c === "string");
     }
+  }
+  if (row.problem !== null && row.revoked_at === null) {
+    record.problem = row.problem;
   }
   if (row.last_seen_at !== null) {
     record.lastSeenAt = row.last_seen_at;

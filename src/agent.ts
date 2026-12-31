@@ -3969,7 +3969,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "runner_watch",
         description:
-          "Wake once when a paired runner connects, instead of polling on a schedule. A message arrives when it connects, or straight away if already online. The watch ends then, or when stopped or archived.",
+          "Wake once when a paired runner can run commands, instead of polling on a schedule. A message arrives when it is connected, its helper has answered and it has stayed for half a minute, or straight away if that is so already. The watch ends then, or when stopped or archived.",
         parameters: {
           type: "object",
           required: ["action"],
@@ -3994,17 +3994,19 @@ export class Agent extends DurableObject<Env> {
                 return notRun("Give the id of the runner to wait for.");
               }
               const message = typeof args["message"] === "string" ? args["message"].trim() : "";
+              const owner = await this.#owner();
               await control.runnerWatches(self, {
                 action: "watch",
                 runner,
                 message,
                 id: `runner:${self}:${api.callId}`,
               });
+              const problem = (await control.getRunner(owner, runner))?.problem;
               return {
                 output: [
                   {
                     type: "text",
-                    text: `Waiting for runner ${runner}. Once this turn ends, a message will wake you when it is online.`,
+                    text: `Waiting for runner ${runner}. ${problem === undefined ? "" : `It is connected but can't run commands: ${problem}. `}Once this turn ends, a message will wake you when it can run commands.`,
                   },
                 ],
               };

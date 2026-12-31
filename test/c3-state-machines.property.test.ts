@@ -303,7 +303,7 @@ describe("RunnerWatchWakeDecision", () => {
       id: "w1",
       agentId: "a1",
       runner: "mac",
-      text: "Runner mac is online.\nupdated",
+      text: "Runner mac is online and its helper answers.\nupdated",
     });
   });
 });

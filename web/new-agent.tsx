@@ -391,7 +391,12 @@ export function NewAgent({
             <Notice problem={problem} retry={again} />
             {selection.conflict !== undefined && <p role="alert">{selection.conflict}</p>}
             {selection.conflict === undefined && pickedRunner?.online === false && (
-              <p className="quiet">{pickedRunner.name || pickedRunner.id} is offline right now.</p>
+              <p className="quiet">
+                {pickedRunner.name || pickedRunner.id}{" "}
+                {pickedRunner.problem === undefined
+                  ? "is offline right now."
+                  : `is connected but can't run commands: ${pickedRunner.problem}`}
+              </p>
             )}
             {missing && <p>Choose a project or No project before starting.</p>}
             <div className="setup-room" data-pending={isPending ? "" : undefined}>

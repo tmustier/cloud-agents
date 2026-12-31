@@ -2,9 +2,10 @@ import { SharedNetwork } from "./network.ts";
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { formatError } from "../src/parse.ts";
 import type { RunnerControlMessage } from "../src/runner-protocol.ts";
 import {
   decodeRunnerDataFrame,
@@ -23,12 +24,21 @@ export type StartRunnerOptions = {
   runnerId: string;
   token: string;
   cwd: string;
+  /** Asked when no session runs: whether to end, so that a service manager starts the copy that replaced this one. */
+  isReplaced?: () => boolean;
 };
 
+/** The helper of a runner that has its own copy of everything (`cli/runner-copy.ts`), beside its code. */
+export const OWN_HELPER = join(import.meta.dirname, "..", "bin", "pi-env");
+
 /**
- * Resolves the prebuilt native `pi-env` daemon binary shipped with `@earendil-works/pi-env` for this OS/arch.
+ * Resolves the prebuilt native `pi-env` daemon binary: this copy's own, or the one shipped with
+ * `@earendil-works/pi-env` for this OS/arch.
  */
 export function resolveLocalPiEnvBinary(): string {
+  if (existsSync(OWN_HELPER)) {
+    return OWN_HELPER;
+  }
   const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-env"));
   const pkgDir = join(dirname(entry), "..");
   const platform =
@@ -46,6 +56,16 @@ export function resolveLocalPiEnvBinary(): string {
     throw new Error(`No prebuilt pi-env binary found at ${candidate}`);
   }
   return candidate;
+}
+
+/** What a failed start says, its code first: a reader may see only the beginning. */
+export function startFailure(error: unknown, cwd: string): string {
+  if (!existsSync(cwd)) {
+    // Node blames the program when it is the folder that is missing.
+    return `ENOENT: the folder ${cwd} is not on this machine`;
+  }
+  const code = error instanceof Error && "code" in error ? String(error.code) : undefined;
+  return `${code === undefined ? "" : `${code}: `}could not start pi-env: ${formatError(error)}`;
 }
 
 function detectCapabilities(): Array<string> {
@@ -72,7 +92,6 @@ function toWebSocketUrl(httpUrl: string, runnerId: string): string {
  * multiplexes `pi-env serve` child processes per session, and reconnects automatically with backoff.
  */
 export async function runOutboundRunner(options: StartRunnerOptions): Promise<void> {
-  const piEnvBin = resolveLocalPiEnvBinary();
   const capabilities = detectCapabilities();
   if (options.shareNetwork) {
     capabilities.push("network", "connect");
@@ -99,9 +118,12 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
     while (!stopping) {
       const connected = await connectOnce({
         wsUrl,
-        piEnvBin,
         capabilities,
         options,
+        onReplaced: () => {
+          console.log(`[runner:${options.runnerId}] a newer copy is in place; ending to start it`);
+          stop();
+        },
         onSocket: (ws) => {
           activeWs = ws;
         },
@@ -154,10 +176,10 @@ function safeSend(ws: WebSocket, data: string | Uint8Array): boolean {
 
 async function connectOnce(input: {
   wsUrl: string;
-  piEnvBin: string;
   capabilities: Array<string>;
   options: StartRunnerOptions;
   onSocket: (ws: WebSocket) => void;
+  onReplaced: () => void;
 }): Promise<boolean> {
   const network = input.options.shareNetwork ? new SharedNetwork() : undefined;
   const sessions = new Map<string, RunnerSession>();
@@ -207,7 +229,23 @@ async function connectOnce(input: {
           capabilities: input.capabilities,
         }),
       );
+      let isAnswered = true;
+      ws.addEventListener("message", () => {
+        isAnswered = true;
+      });
       pingTimer = setInterval(() => {
+        if (sessions.size === 0 && input.options.isReplaced?.() === true) {
+          input.onReplaced();
+          finish();
+          return;
+        }
+        if (!isAnswered) {
+          console.log(`[runner:${input.options.runnerId}] the Worker stopped answering`);
+          ws.close();
+          finish();
+          return;
+        }
+        isAnswered = false;
         safeSend(ws, JSON.stringify({ type: "ping", ts: Date.now() }));
       }, PING_INTERVAL_MS);
     });
@@ -223,15 +261,16 @@ async function connectOnce(input: {
       const notifyClosed = (reason: string) => {
         safeSend(ws, JSON.stringify({ type: "close", sessionId, reason }));
       };
+      const folder = (cwd ?? input.options.cwd).replace(/^~(?=$|\/)/, homedir());
       let child: ChildProcess;
       try {
-        child = spawn(input.piEnvBin, ["serve", "--token", token], {
-          cwd: cwd ?? input.options.cwd,
+        child = spawn(resolveLocalPiEnvBinary(), ["serve", "--token", token], {
+          cwd: folder,
           stdio: ["pipe", "pipe", "pipe"],
           env: process.env,
         });
-      } catch {
-        notifyClosed("Could not start pi-env");
+      } catch (error) {
+        notifyClosed(startFailure(error, folder));
         return;
       }
       const spawning: RunnerSession = { kind: "spawning", child, pendingStdin: [] };
@@ -268,8 +307,8 @@ async function connectOnce(input: {
           safeSend(ws, JSON.stringify({ type: "log", sessionId, line: chunk.toString("utf8") }));
         }
       });
-      child.on("close", (code) => end(`pi-env exited (${code ?? "signal"})`));
-      child.on("error", (err) => end(`pi-env error: ${err.message}`));
+      child.on("close", (code, signal) => end(`pi-env exited (${code ?? signal})`));
+      child.on("error", (err) => end(startFailure(err, folder)));
       child.stdin?.on("error", (err) => {
         if (isCurrent()) {
           end(`pi-env input error: ${err.message}`);

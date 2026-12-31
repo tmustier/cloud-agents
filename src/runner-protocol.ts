@@ -114,7 +114,10 @@ export type RunnerRecord = {
   hostname?: string;
   platform?: string;
   capabilities?: Array<string>;
+  /** Whether it can run commands: it is connected and its helper has answered. */
   online: boolean;
+  /** Why a runner that is connected can't run commands. */
+  problem?: string;
   lastSeenAt?: number;
   createdAt: number;
   revokedAt?: number;
@@ -122,6 +125,7 @@ export type RunnerRecord = {
 
 export type RunnerPresenceUpdate = {
   online: boolean;
+  problem?: string;
   hostname?: string;
   platform?: string;
   defaultCwd?: string;
