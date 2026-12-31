@@ -72,6 +72,17 @@ const SUPPRESS_CLICK_MS = 400;
 const AGAIN_MS = 500;
 const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
+export type SendMenuPhase =
+  | { readonly state: "idle" }
+  | { readonly state: "holding"; readonly press: Press }
+  | { readonly state: "menuOpen"; readonly press?: Press }
+  | {
+      readonly state: "clickSpent";
+      readonly menuOpen: boolean;
+      readonly timer: ReturnType<typeof setTimeout>;
+      readonly stop: AbortController;
+    };
+
 export type Sent = {
   text: string;
   key: string;
@@ -308,44 +319,54 @@ export function MessageBox({
   const canQueue = queue !== undefined && !sendDisabled;
   const dropIn = useFileDrop(field, (files) => actionsRef.current?.attach(files));
   useRoomy(field, message, onStop !== undefined, Boolean(voice.buttons));
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [holding, setHolding] = useState(false);
-  const press = useRef<Press>(undefined);
-  const suppressClick = useRef<{
-    timer: ReturnType<typeof setTimeout>;
-    stop: AbortController;
-  }>(undefined);
-  const isMenuOpen = menuOpen && canQueue;
+  const [sendPhase, setSendPhase] = useState<SendMenuPhase>({ state: "idle" });
+  const sendPhaseRef = useRef<SendMenuPhase>(sendPhase);
+  const holding = sendPhase.state === "holding";
+  const isMenuOpen =
+    canQueue &&
+    (sendPhase.state === "menuOpen" || (sendPhase.state === "clickSpent" && sendPhase.menuOpen));
 
-  const clearHold = () => {
-    press.current?.end();
-    setHolding(false);
+  const transitionSendPhase = (next: SendMenuPhase) => {
+    const previous = sendPhaseRef.current;
+    if (previous.state === "clickSpent") {
+      clearTimeout(previous.timer);
+      previous.stop.abort();
+    }
+    if (
+      (previous.state === "holding" || previous.state === "menuOpen") &&
+      previous.press !== undefined &&
+      (next.state === "idle" ||
+        next.state === "clickSpent" ||
+        (next.state === "holding" && next.press !== previous.press) ||
+        (next.state === "menuOpen" && next.press !== previous.press))
+    ) {
+      previous.press.end();
+    }
+    sendPhaseRef.current = next;
+    setSendPhase(next);
   };
-  const clearSuppress = () => {
-    const current = suppressClick.current;
-    if (current !== undefined) {
-      clearTimeout(current.timer);
-      current.stop.abort();
-      suppressClick.current = undefined;
+
+  const clearClickSpent = () => {
+    const current = sendPhaseRef.current;
+    if (current.state === "clickSpent") {
+      transitionSendPhase(current.menuOpen ? { state: "menuOpen" } : { state: "idle" });
     }
   };
-  const armSuppress = () => {
-    clearSuppress();
+
+  const armClickSpent = (menuOpen: boolean) => {
     const stop = new AbortController();
-    window.addEventListener("pointerdown", clearSuppress, {
+    window.addEventListener("pointerdown", clearClickSpent, {
       capture: true,
       once: true,
       signal: stop.signal,
     });
-    suppressClick.current = {
-      timer: setTimeout(clearSuppress, SUPPRESS_CLICK_MS),
-      stop,
-    };
+    const timer = setTimeout(clearClickSpent, SUPPRESS_CLICK_MS);
+    transitionSendPhase({ state: "clickSpent", menuOpen, timer, stop });
   };
+
   useEffect(
     () => () => {
-      clearHold();
-      clearSuppress();
+      transitionSendPhase({ state: "idle" });
     },
     [canQueue],
   );
@@ -354,9 +375,7 @@ export function MessageBox({
     if (text === "" || waiting) {
       return;
     }
-    setMenuOpen(false);
-    clearHold();
-    clearSuppress();
+    transitionSendPhase({ state: "idle" });
     sentAt.current = performance.now();
     const written = message;
     const said = saidIn(written);
@@ -527,9 +546,11 @@ export function MessageBox({
             disabled={sendDisabled}
             title={canQueue ? queueHint : undefined}
             onPointerDown={(event) => {
-              clearSuppress();
-              clearHold();
-              if (!canQueue || event.button !== 0 || isMenuOpen) {
+              clearClickSpent();
+              if (sendPhaseRef.current.state === "holding") {
+                transitionSendPhase({ state: "idle" });
+              }
+              if (!canQueue || event.button !== 0 || sendPhaseRef.current.state === "menuOpen") {
                 return;
               }
               const { clientX: fromX, clientY: fromY } = event;
@@ -538,7 +559,12 @@ export function MessageBox({
               const stopHold = () => {
                 if (!pressed.isHeld()) {
                   pressed.noHold();
-                  setHolding(false);
+                  if (
+                    sendPhaseRef.current.state === "holding" &&
+                    sendPhaseRef.current.press === pressed
+                  ) {
+                    transitionSendPhase({ state: "idle" });
+                  }
                 }
               };
               const resized = () => {
@@ -549,9 +575,8 @@ export function MessageBox({
               const pressed = followPress(event.nativeEvent, {
                 holdMs: HOLD_MS,
                 held: () => {
-                  setHolding(false);
                   navigator.vibrate?.(10);
-                  setMenuOpen(true);
+                  transitionSendPhase({ state: "menuOpen", press: pressed });
                 },
                 moved: ({ x, y }) => {
                   if (Math.hypot(x - fromX, y - fromY) > HOLD_MOVE_PX) {
@@ -559,10 +584,9 @@ export function MessageBox({
                   }
                 },
                 lifted: ({ x, y, isHeld }) => {
-                  setHolding(false);
                   if (!isHeld) {
                     // The click that follows sends.
-                    setMenuOpen(false);
+                    transitionSendPhase({ state: "idle" });
                     return;
                   }
                   const under = document.elementFromPoint(x, y);
@@ -571,37 +595,45 @@ export function MessageBox({
                     under?.closest('[data-send-action="queue"]') !== null &&
                     currentQueue !== undefined
                   ) {
-                    setMenuOpen(false);
                     void currentSubmit(currentQueue);
+                    armClickSpent(false);
+                  } else {
+                    armClickSpent(true);
                   }
-                  armSuppress();
                 },
-                dropped: () => setHolding(false),
+                dropped: () => {
+                  if (
+                    sendPhaseRef.current.state === "holding" &&
+                    sendPhaseRef.current.press === pressed
+                  ) {
+                    transitionSendPhase({ state: "idle" });
+                  }
+                },
               });
               window.visualViewport?.addEventListener("resize", resized, {
                 signal: pressed.signal,
               });
-              press.current = pressed;
-              setHolding(true);
+              transitionSendPhase({ state: "holding", press: pressed });
             }}
             onContextMenu={(event) => {
               if (!canQueue) {
                 return;
               }
               event.preventDefault();
-              clearHold();
-              clearSuppress();
-              setMenuOpen(true);
+              transitionSendPhase({ state: "menuOpen" });
             }}
             onClick={(event) => {
-              if (suppressClick.current !== undefined) {
+              const current = sendPhaseRef.current;
+              if (current.state === "clickSpent") {
                 event.preventDefault();
-                queueMicrotask(clearSuppress);
+                queueMicrotask(clearClickSpent);
                 return;
               }
-              if (press.current?.takeClick() === true) {
-                setHolding(false);
-                setMenuOpen(false);
+              if (
+                (current.state === "holding" || current.state === "menuOpen") &&
+                current.press?.takeClick() === true
+              ) {
+                transitionSendPhase({ state: "idle" });
               }
             }}
           />
@@ -609,17 +641,16 @@ export function MessageBox({
             open={isMenuOpen}
             modal={false}
             onOpenChange={(open, details) => {
+              const current = sendPhaseRef.current;
               if (
                 !open &&
-                (press.current?.isHeld() === true || suppressClick.current !== undefined) &&
+                ((current.state === "menuOpen" && current.press?.isHeld() === true) ||
+                  current.state === "clickSpent") &&
                 details.reason === "outside-press"
               ) {
                 return;
               }
-              if (!open) {
-                clearSuppress();
-              }
-              setMenuOpen(open);
+              transitionSendPhase(open ? { state: "menuOpen" } : { state: "idle" });
             }}
           >
             <Menu.Portal>
@@ -628,10 +659,10 @@ export function MessageBox({
                   <Menu.Item
                     data-send-action="queue"
                     icon={<ScheduleSendIcon />}
-                    onPointerDown={clearSuppress}
+                    onPointerDown={clearClickSpent}
                     onClick={() => {
-                      if (suppressClick.current !== undefined) {
-                        clearSuppress();
+                      if (sendPhaseRef.current.state === "clickSpent") {
+                        clearClickSpent();
                         return;
                       }
                       if (queue !== undefined) {

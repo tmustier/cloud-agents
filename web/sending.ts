@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { TimelineFile } from "../src/timeline.ts";
-import { checkOwner, forOwner, ownerSignal } from "./owner.ts";
+import { checkOwner, forOwner, onDeparture } from "./owner.ts";
 
 /** A message on its way, with the files it brings, by chip id until the Worker has them. */
 export type Sending = {
@@ -9,6 +9,27 @@ export type Sending = {
   brings?: ReadonlyArray<TimelineFile> | undefined;
   /** Why it is not on its way yet. */
   waits?: string;
+};
+
+export type SendPhase =
+  | { readonly state: "queued"; readonly item: Sending }
+  | { readonly state: "delivering"; readonly item: Sending }
+  | { readonly state: "waiting"; readonly item: Sending; readonly why: string }
+  | {
+      readonly state: "delivered";
+      readonly item: Sending;
+      readonly timer: ReturnType<typeof setTimeout>;
+    };
+
+type SendEntry = {
+  readonly key: string;
+  phase: SendPhase;
+};
+
+type ChatQueue = {
+  tail: Promise<void>;
+  entries: Array<SendEntry>;
+  snapshot: ReadonlyArray<Sending>;
 };
 
 // agent-default (not a user rule): 2026-12-26 — how long a delivered message may stay beside the chat's own copy of it.
@@ -22,40 +43,69 @@ export const withoutPictureMarks = (text: string): string =>
     .join("\n\n");
 
 const empty: ReadonlyArray<Sending> = [];
-const inFlight = new Map<string, ReadonlyArray<Sending>>();
-const last = new Map<string, Promise<void>>();
-const pending = new Map<string, Map<string, Sending>>();
-const delivered = new Set<ReturnType<typeof setTimeout>>();
-ownerSignal.addEventListener(
-  "abort",
-  () => {
-    for (const timer of delivered) {
-      clearTimeout(timer);
-    }
-    delivered.clear();
-    inFlight.clear();
-    last.clear();
-    pending.clear();
-  },
-  { once: true },
-);
+const queues = new Map<string, ChatQueue>();
 const changes = new EventTarget();
+
+function itemOf(phase: SendPhase): Sending {
+  return phase.state === "waiting" ? { ...phase.item, waits: phase.why } : phase.item;
+}
+
+function publishQueue(id: string, queue: ChatQueue): void {
+  queue.snapshot = queue.entries.map((entry) => itemOf(entry.phase));
+  if (queue.entries.length === 0 && queue.tail === resolved) {
+    queues.delete(id);
+  }
+  changes.dispatchEvent(new Event("change"));
+}
+
+const resolved: Promise<void> = Promise.resolve();
+
+function queueOf(id: string): ChatQueue {
+  let queue = queues.get(id);
+  if (queue === undefined) {
+    queue = { tail: resolved, entries: [], snapshot: empty };
+    queues.set(id, queue);
+  }
+  return queue;
+}
+
+onDeparture(() => {
+  for (const queue of queues.values()) {
+    for (const entry of queue.entries) {
+      if (entry.phase.state === "delivered") {
+        clearTimeout(entry.phase.timer);
+      }
+    }
+  }
+  queues.clear();
+  changes.dispatchEvent(new Event("change"));
+});
+
 function listen(notify: () => void) {
   changes.addEventListener("change", notify);
   return () => changes.removeEventListener("change", notify);
 }
 
+/** The current per-item send phases for chat `id`. */
+export const sendPhasesOf = (id: string): ReadonlyArray<SendPhase> =>
+  queues.get(id)?.entries.map((entry) => entry.phase) ?? [];
+
 export function afterSends(id: string): Promise<void> {
-  return last.get(id) ?? Promise.resolve();
+  return queues.get(id)?.tail ?? resolved;
 }
 
 function track<T>(id: string, work: Promise<T>): Promise<T> {
-  const settled = Promise.allSettled([afterSends(id), work]).then(() => {
-    if (last.get(id) === settled) {
-      last.delete(id);
+  const queue = queueOf(id);
+  const settled = Promise.allSettled([queue.tail, work]).then(() => {
+    const current = queues.get(id);
+    if (current !== undefined && current.tail === settled) {
+      current.tail = resolved;
+      if (current.entries.length === 0) {
+        queues.delete(id);
+      }
     }
   });
-  last.set(id, settled);
+  queue.tail = settled;
   return work;
 }
 
@@ -66,7 +116,11 @@ export async function stopNow<T>(
   catchUp: (keys: ReadonlyArray<string>) => Promise<void>,
 ): Promise<T> {
   checkOwner();
-  const waiting = [...(pending.get(id)?.keys() ?? [])];
+  const queue = queues.get(id);
+  const waiting =
+    queue === undefined
+      ? []
+      : queue.entries.filter((entry) => entry.phase.state !== "delivered").map(({ key }) => key);
   const earlier = afterSends(id);
   return track(
     id,
@@ -110,35 +164,56 @@ export async function unlessAborted<T>(work: () => Promise<T>, signal: AbortSign
 export async function sendInOrder(id: string, one: Sending, deliver: Deliver, undo?: AbortSignal) {
   const signal = forOwner(undo);
   signal.throwIfAborted();
-  const initial = { ...one };
-  let shown = initial;
-  const keys = pending.get(id) ?? new Map<string, Sending>();
-  pending.set(id, keys);
-  keys.set(one.key, initial);
-  function show(items: ReadonlyArray<Sending>) {
-    if (items.length === 0) {
-      inFlight.delete(id);
-    } else {
-      inFlight.set(id, items);
+  const item: Sending = {
+    key: one.key,
+    text: one.text,
+    ...(one.brings !== undefined && { brings: one.brings }),
+  };
+  const entry: SendEntry = {
+    key: one.key,
+    phase:
+      one.waits === undefined
+        ? { state: "queued", item }
+        : { state: "waiting", item, why: one.waits },
+  };
+  const queue = queueOf(id);
+  const replaced = queue.entries.filter((other) => other.key === one.key);
+  for (const other of replaced) {
+    if (other.phase.state === "delivered") {
+      clearTimeout(other.phase.timer);
     }
-    changes.dispatchEvent(new Event("change"));
   }
-  function wait(waits: string | undefined) {
-    const now = inFlight.get(id);
-    if (signal.aborted || !now?.includes(shown) || shown.waits === waits) {
+  queue.entries = [...queue.entries.filter((other) => other.key !== one.key), entry];
+  publishQueue(id, queue);
+
+  const isLive = () => queues.get(id) === queue && queue.entries.includes(entry);
+  const wait = (why: string | undefined) => {
+    if (signal.aborted || !isLive()) {
       return;
     }
-    const before = shown;
-    shown = { ...one, ...(waits !== undefined && { waits }) };
-    show(now.map((item) => (item === before ? shown : item)));
-  }
-  function remove() {
-    const now = inFlight.get(id);
-    if (now?.includes(shown)) {
-      show(now.filter((item) => item !== shown));
+    if (why === undefined) {
+      if (entry.phase.state !== "delivering") {
+        entry.phase = { state: "delivering", item };
+        publishQueue(id, queue);
+      }
+      return;
     }
-  }
-  show([...(inFlight.get(id) ?? empty).filter((item) => item.key !== one.key), shown]);
+    if (entry.phase.state !== "waiting" || entry.phase.why !== why) {
+      entry.phase = { state: "waiting", item, why };
+      publishQueue(id, queue);
+    }
+  };
+  const remove = () => {
+    if (!isLive()) {
+      return;
+    }
+    if (entry.phase.state === "delivered") {
+      clearTimeout(entry.phase.timer);
+    }
+    queue.entries = queue.entries.filter((other) => other !== entry);
+    publishQueue(id, queue);
+  };
+
   try {
     const earlier = afterSends(id);
     await track(
@@ -146,31 +221,27 @@ export async function sendInOrder(id: string, one: Sending, deliver: Deliver, un
       unlessAborted(async () => {
         await earlier;
         signal.throwIfAborted();
+        if (isLive() && entry.phase.state === "queued") {
+          entry.phase = { state: "delivering", item };
+          publishQueue(id, queue);
+        }
         await deliver(wait);
       }, signal),
     );
     signal.throwIfAborted();
-    wait(undefined);
-    const timer = setTimeout(() => {
-      delivered.delete(timer);
-      remove();
-    }, DELIVERED_MS);
-    delivered.add(timer);
+    if (isLive()) {
+      const timer = setTimeout(remove, DELIVERED_MS);
+      entry.phase = { state: "delivered", item, timer };
+      publishQueue(id, queue);
+    }
   } catch (error) {
     remove();
     throw error;
-  } finally {
-    if (keys.get(one.key) === initial) {
-      keys.delete(one.key);
-      if (keys.size === 0) {
-        pending.delete(id);
-      }
-    }
   }
 }
 
 export function useSending(id: string) {
-  const sending = useSyncExternalStore(listen, () => inFlight.get(id) ?? empty);
+  const sending = useSyncExternalStore(listen, () => queues.get(id)?.snapshot ?? empty);
   const send = (one: Sending, deliver: Deliver, signal?: AbortSignal) =>
     sendInOrder(id, one, deliver, signal);
   return { sending: useMemo(() => withWaits(sending), [sending]), send };

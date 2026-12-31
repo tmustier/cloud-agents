@@ -274,16 +274,37 @@ const SAVE_MS = 700;
 /** Browsers send no more than this with a request that outlives its page. */
 const MOST_AFTER_PAGE = 60_000;
 
+export type DraftSyncPhase =
+  | { readonly state: "local" }
+  | { readonly state: "saving" }
+  | { readonly state: "held"; readonly holds: number }
+  | { readonly state: "synced"; readonly revision: string }
+  | { readonly state: "conflict"; readonly copies: number };
+
+type DraftRuntime = {
+  due?: ReturnType<typeof setTimeout>;
+  saving?: Promise<void>;
+  holds: number;
+  copies: number;
+  reading?: { next: boolean };
+  box?: { take: (message: Message) => void; latest?: Kept | undefined };
+  flying: Set<string>;
+};
+
 const PREFIX = "draft/";
 const UNSENT = "draft/";
 const REVISION = "draft-edit/";
 const competing = new Map<string, { key: string; kept: Kept; saving: boolean }>();
-const flying = new Map<string, Set<string>>();
-const due = new Map<string, ReturnType<typeof setTimeout>>();
-const saving = new Map<string, Promise<void>>();
-const held = new Map<string, number>();
+const runtimes = new Map<string, DraftRuntime>();
 
-const boxes = new Map<string, { take: (message: Message) => void; latest?: Kept | undefined }>();
+function runtimeOf(key: string): DraftRuntime {
+  let runtime = runtimes.get(key);
+  if (runtime === undefined) {
+    runtime = { holds: 0, copies: 0, flying: new Set() };
+    runtimes.set(key, runtime);
+  }
+  return runtime;
+}
 
 const isPending = (value: unknown): value is ReadonlyArray<Pending> =>
   Array.isArray(value) &&
@@ -303,7 +324,7 @@ const isKeptDraft = (value: unknown, key: string): value is Kept =>
   (value.offered === undefined || isPending(value.offered));
 
 function read(key: string): Kept | undefined {
-  const latest = boxes.get(key)?.latest;
+  const latest = runtimes.get(key)?.box?.latest;
   if (latest !== undefined) {
     return latest;
   }
@@ -328,7 +349,7 @@ function write(key: string, kept: Kept | undefined): void {
   }
   const previous = unsavedName(key, read(key));
   const next = unsavedName(key, kept);
-  const box = boxes.get(key);
+  const box = runtimes.get(key)?.box;
   if (box) {
     box.latest = kept;
   }
@@ -376,24 +397,43 @@ export function adoptUnsentDrafts(): void {
   }
 }
 
-const isFlying = (key: string) => flying.has(key);
+const isFlying = (key: string) => (runtimes.get(key)?.flying.size ?? 0) > 0;
 
-const counts = new Map<string, number>();
 const changes = new EventTarget();
-const reads = new Map<string, { next: boolean }>();
 
 export function watchCopies(key: string, notify: () => void) {
   changes.addEventListener(key, notify);
   return () => changes.removeEventListener(key, notify);
 }
 
-export const copiesOf = (key: string) => counts.get(key) ?? 0;
+export const copiesOf = (key: string) => runtimes.get(key)?.copies ?? 0;
 
 function countCopies(key: string, count: number) {
   if (copiesOf(key) !== count) {
-    counts.set(key, count);
+    runtimeOf(key).copies = count;
     changes.dispatchEvent(new Event(key));
   }
+}
+
+/** The explicit sync phase for draft `key`. */
+export function draftSyncPhaseOf(key: string): DraftSyncPhase {
+  const runtime = runtimes.get(key);
+  if (runtime !== undefined && runtime.holds > 0) {
+    return { state: "held", holds: runtime.holds };
+  }
+  if (runtime?.saving !== undefined) {
+    return { state: "saving" };
+  }
+  const kept = read(key);
+  if (kept !== undefined && !kept.isSaved) {
+    return { state: "local" };
+  }
+  const copies = runtime?.copies ?? 0;
+  const threshold = kept === undefined || messageOf(kept).length === 0 ? 0 : 1;
+  if (copies > threshold) {
+    return { state: "conflict", copies };
+  }
+  return { state: "synced", revision: kept?.revision ?? "" };
 }
 
 export const draftRevision = (key: string) => read(key)?.revision ?? "";
@@ -438,21 +478,21 @@ function saveCompetingDrafts(): void {
 
 /** Serialises this tab's saves. Acknowledging a prior edit advances the base, not the current text. */
 function save(key: string): Promise<void> {
-  clearTimeout(due.get(key));
-  due.delete(key);
-  if (ownerSignal.aborted || (held.get(key) ?? 0) > 0) {
+  const runtime = runtimeOf(key);
+  clearTimeout(runtime.due);
+  delete runtime.due;
+  if (ownerSignal.aborted || runtime.holds > 0) {
     return Promise.resolve();
   }
-  const already = saving.get(key);
-  if (already) {
-    return already.then(() => save(key));
+  if (runtime.saving !== undefined) {
+    return runtime.saving.then(() => save(key));
   }
   const kept = read(key);
   if (kept === undefined || kept.isSaved) {
     return Promise.resolve();
   }
   const body = editOf(kept);
-  reads.delete(key);
+  delete runtime.reading;
   const work = sendEdit(key, body)
     .then(
       ({ count }) => {
@@ -469,18 +509,21 @@ function save(key: string): Promise<void> {
       },
       () => {},
     )
-    .finally(() => saving.delete(key));
-  saving.set(key, work);
+    .finally(() => {
+      if (runtime.saving === work) {
+        delete runtime.saving;
+      }
+    });
+  runtime.saving = work;
   return work;
 }
 
 function saveSoon(key: string): void {
-  clearTimeout(due.get(key));
-  if (!ownerSignal.aborted && (held.get(key) ?? 0) === 0) {
-    due.set(
-      key,
-      setTimeout(() => void save(key), SAVE_MS),
-    );
+  const runtime = runtimeOf(key);
+  clearTimeout(runtime.due);
+  delete runtime.due;
+  if (!ownerSignal.aborted && runtime.holds === 0) {
+    runtime.due = setTimeout(() => void save(key), SAVE_MS);
   }
 }
 
@@ -541,13 +584,14 @@ export function placeFile(key: string, id: string, file: TimelineFile): void {
  * when the send has ended.
  */
 export async function holdDraft(key: string): Promise<() => void> {
-  held.set(key, (held.get(key) ?? 0) + 1);
-  clearTimeout(due.get(key));
-  due.delete(key);
-  await saving.get(key);
+  const runtime = runtimeOf(key);
+  runtime.holds += 1;
+  clearTimeout(runtime.due);
+  delete runtime.due;
+  await runtime.saving;
   return () => {
-    held.set(key, (held.get(key) ?? 1) - 1);
-    if (held.get(key) === 0) {
+    runtime.holds = Math.max(0, runtime.holds - 1);
+    if (runtime.holds === 0) {
       void save(key);
     }
   };
@@ -555,9 +599,10 @@ export async function holdDraft(key: string): Promise<() => void> {
 
 /** Whether a message on its way still needs a chip that undo also brought back to the editor. */
 export function isFileSending(key: string, id: string): boolean {
-  const active = flying.get(key);
+  const active = runtimes.get(key)?.flying;
   return (
     active !== undefined &&
+    active.size > 0 &&
     (read(key)?.pending?.some(
       (one) => active.has(one.key) && fileChipsOf(one.message).some((chip) => chip.id === id),
     ) ??
@@ -574,17 +619,13 @@ export const pendingMessage = (key: string, id: string): Message | undefined =>
  * reload nor back in the box of one that only left the chat. Call what it returns when the send has ended.
  */
 export function keepWhileSent(key: string, message: Message, id: string): () => void {
-  const active = flying.get(key) ?? new Set<string>();
-  active.add(id);
-  flying.set(key, active);
+  const runtime = runtimeOf(key);
+  runtime.flying.add(id);
   const { leaving: _, ...kept } = read(key) ?? { message: [], isSaved: true };
   const others = (kept.pending ?? []).filter((one) => one.key !== id);
   write(key, { ...kept, pending: [...others, { key: id, message }] });
   return () => {
-    active.delete(id);
-    if (active.size === 0) {
-      flying.delete(key);
-    }
+    runtime.flying.delete(id);
     const now = read(key);
     if (now?.pending === undefined) {
       return;
@@ -621,7 +662,7 @@ export function recoverDraft(key: string, received: ReadonlySet<string>) {
   if (kept === undefined || (!kept.pending && !kept.offered)) {
     return undefined;
   }
-  const active = flying.get(key);
+  const active = runtimes.get(key)?.flying;
   const pending = kept.pending ?? [];
   const offered = kept.offered ?? [];
   const interrupted = pending.filter((one) => !active?.has(one.key));
@@ -642,7 +683,7 @@ export function offerRetry(key: string, message: Message, id: string, alreadySho
   const kept = read(key) ?? { message: [], isSaved: true };
   offer(key, kept, [{ key: id, message }, ...(kept.offered ?? [])], kept.pending ?? []);
   if (!alreadyShown) {
-    boxes.get(key)?.take(message);
+    runtimes.get(key)?.box?.take(message);
   }
 }
 
@@ -661,10 +702,11 @@ export function storedDraft(key: string): Message {
 
 /** Has `take` called with each message that comes back to the box for `key`. */
 export function takeReturned(key: string, take: (message: Message) => void): () => void {
-  boxes.set(key, { take });
+  const runtime = runtimeOf(key);
+  runtime.box = { take };
   return () => {
-    if (boxes.get(key)?.take === take) {
-      boxes.delete(key);
+    if (runtime.box?.take === take) {
+      delete runtime.box;
     }
   };
 }
@@ -672,7 +714,7 @@ export function takeReturned(key: string, take: (message: Message) => void): () 
 /** Puts a message that could not be sent back before the draft for `key`, and in its box if one is open. */
 export function returnToDraft(key: string, message: Message): void {
   storeDraft(key, before(message, storedDraft(key)));
-  boxes.get(key)?.take(message);
+  runtimes.get(key)?.box?.take(message);
 }
 
 /** An untouched box can take a saved version. Switching explicitly first saves the box it leaves. */
@@ -693,17 +735,18 @@ export async function newerDraft(
     return undefined;
   }
   const revision = kept?.revision ?? "";
-  if (!next && reads.get(key)?.next) {
+  const runtime = runtimeOf(key);
+  if (!next && runtime.reading?.next) {
     return undefined;
   }
   const request = { next };
-  reads.set(key, request);
+  runtime.reading = request;
   try {
     const remote = await api.draft(key, revision, next, signal);
     signal?.throwIfAborted();
     const now = read(key);
     if (
-      reads.get(key) !== request ||
+      runtime.reading !== request ||
       now?.isSaved === false ||
       (now?.revision ?? "") !== revision ||
       isFlying(key) ||
@@ -722,8 +765,8 @@ export async function newerDraft(
     write(key, { message: remote.message, revision: remote.revision, isSaved: true });
     return remote.message;
   } finally {
-    if (reads.get(key) === request) {
-      reads.delete(key);
+    if (runtime.reading === request) {
+      delete runtime.reading;
     }
   }
 }
@@ -738,16 +781,10 @@ let resumed: string | undefined;
 /** What the Worker could not be given stays in this tab, for that writer's next sign-in. */
 export function forgetSavedDrafts(owner?: string, leavesDevice = true): void {
   resumed = undefined;
-  for (const timer of due.values()) {
-    clearTimeout(timer);
+  for (const runtime of runtimes.values()) {
+    clearTimeout(runtime.due);
   }
-  due.clear();
-  counts.clear();
-  reads.clear();
-  boxes.clear();
-  flying.clear();
-  held.clear();
-  saving.clear();
+  runtimes.clear();
   competing.clear();
   for (const key of keysHere()) {
     const kept = read(key);
@@ -774,7 +811,7 @@ export function resumeDrafts(owner?: string): void {
 export function saveDrafts(): void {
   saveCompetingDrafts();
   for (const key of keysHere()) {
-    if ((held.get(key) ?? 0) === 0) {
+    if ((runtimes.get(key)?.holds ?? 0) === 0) {
       void save(key);
     }
   }

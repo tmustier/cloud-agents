@@ -14,29 +14,60 @@ const MAX_SIDE = 2000;
 const MAX_BYTES = 3_700_000;
 const SENT_AS_IS = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-type Picked = { source: File; draft: string; to: string | undefined };
-type Work = { way: AbortController; done: Promise<TimelineFile> };
-type Receipt = { file?: TimelineFile };
-type Upload = { url: string | undefined; receipt: Receipt } & (
+type Upload = { url: string | undefined } & (
   | { state: "going"; share: number | undefined }
   | { state: "failed"; problem: Problem }
 );
 type Uploads = ReadonlyMap<string, Upload>;
 
-// React keeps earlier useSyncExternalStore snapshots, so those have no source files or requests.
-const picked = new Map<string, Picked & { work?: Work }>();
+export type UploadPhase =
+  | {
+      readonly state: "going";
+      readonly id: string;
+      readonly source: File;
+      readonly draft: string;
+      readonly to: string | undefined;
+      readonly url: string | undefined;
+      readonly share: number | undefined;
+      readonly way: AbortController;
+      readonly done: Promise<TimelineFile>;
+    }
+  | {
+      readonly state: "failed";
+      readonly id: string;
+      readonly source: File;
+      readonly draft: string;
+      readonly to: string | undefined;
+      readonly url: string | undefined;
+      readonly problem: Problem;
+    }
+  | {
+      readonly state: "removed";
+      readonly id: string;
+      readonly source: File;
+      readonly draft: string;
+      readonly to: string | undefined;
+      readonly problem: Problem;
+    }
+  | {
+      readonly state: "uploaded";
+      readonly id: string;
+      readonly file: TimelineFile;
+    };
+
+// React keeps earlier useSyncExternalStore snapshots, so `uploads` exposes only `going` and `failed` summaries.
+const records = new Map<string, UploadPhase>();
 let uploads: Uploads = new Map();
-let receipts = new WeakMap<FileChip | TimelineFile, Receipt>();
-let removed = new WeakMap<FileChip, Picked & { problem: Problem }>();
 const changes = new EventTarget();
 
-function tell(id: string, one: Upload | undefined): void {
-  const next = new Map(uploads);
-  if (one === undefined) {
-    picked.delete(id);
-    next.delete(id);
-  } else {
-    next.set(id, one);
+function publish(): void {
+  const next = new Map<string, Upload>();
+  for (const [id, record] of records) {
+    if (record.state === "going") {
+      next.set(id, { state: "going", url: record.url, share: record.share });
+    } else if (record.state === "failed") {
+      next.set(id, { state: "failed", url: record.url, problem: record.problem });
+    }
   }
   uploads = next;
   changes.dispatchEvent(new Event("change"));
@@ -50,29 +81,30 @@ const listen = (notify: () => void) => {
 /** The uploads still running or waiting to be tried again, including those in other chats. */
 export const useUploads = (): Uploads => useSyncExternalStore(listen, () => uploads);
 
+/** The full lifecycle record for an upload by its stable chip id. */
+export const uploadPhaseOf = (id: string): UploadPhase | undefined => records.get(id);
+
 const preview = (source: File) =>
   source.type.startsWith("image/") ? URL.createObjectURL(source) : undefined;
 
-function release({ url }: Upload): void {
+function releaseUrl(url: string | undefined): void {
   if (url !== undefined) {
     URL.revokeObjectURL(url);
   }
 }
 
 onForget(() => {
-  const previous = uploads;
-  const unfinished = [...picked.values()];
-  picked.clear();
-  uploads = new Map();
-  receipts = new WeakMap();
-  removed = new WeakMap();
-  for (const one of previous.values()) {
-    release(one);
+  const previous = [...records.values()];
+  records.clear();
+  publish();
+  for (const one of previous) {
+    if (one.state === "going" || one.state === "failed") {
+      releaseUrl(one.url);
+    }
+    if (one.state === "going") {
+      one.way.abort();
+    }
   }
-  for (const { work } of unfinished) {
-    work?.way.abort();
-  }
-  changes.dispatchEvent(new Event("change"));
 });
 
 /** Where to read a file while it is being sent, then where the Worker has it. */
@@ -80,15 +112,12 @@ export const attachmentUrl = (file: TimelineFile, to?: string): string =>
   uploads.get(file.id)?.url ?? fileUrl(file.id, to);
 
 /** The file for a chip, including the copy the editor kept before the upload finished. */
-export function uploadedFile(chip: FileChip, from: Uploads = uploads): TimelineFile | undefined {
+export function uploadedFile(chip: FileChip, _from: Uploads = uploads): TimelineFile | undefined {
   if (chip.file !== undefined) {
     return chip.file;
   }
-  const pending = from.get(chip.id);
-  if (pending !== undefined) {
-    receipts.set(chip, pending.receipt);
-  }
-  return receipts.get(chip)?.file;
+  const record = records.get(chip.id);
+  return record?.state === "uploaded" ? record.file : undefined;
 }
 
 /** A provisional file for a message sent before the upload finished. */
@@ -97,21 +126,21 @@ export function shownFile(chip: FileChip): TimelineFile {
   if (arrived !== undefined) {
     return arrived;
   }
-  const pending = uploads.get(chip.id);
-  const file = {
+  const record = records.get(chip.id);
+  const size = record !== undefined && record.state !== "uploaded" ? record.source.size : 0;
+  return {
     id: chip.id,
     name: chip.label,
     contentType: chip.type ?? "",
-    size: picked.get(chip.id)?.source.size ?? 0,
+    size,
   };
-  if (pending !== undefined) {
-    receipts.set(file, pending.receipt);
-  }
-  return file;
 }
 
 /** The Worker's file for one that was still uploading when the message was sent. */
-export const arrivedFile = (file: TimelineFile): TimelineFile => receipts.get(file)?.file ?? file;
+export const arrivedFile = (file: TimelineFile): TimelineFile => {
+  const record = records.get(file.id);
+  return record?.state === "uploaded" ? record.file : file;
+};
 
 /** Sends `source` to the server for `chip` in the box for `draft`. */
 export async function startUpload(
@@ -122,11 +151,15 @@ export async function startUpload(
   checkOwner();
   const { id } = chip;
   const way = new AbortController();
-  const previous = uploads.get(id);
-  const receipt = previous?.receipt ?? {};
-  receipts.set(chip, receipt);
-  const url = previous?.url ?? preview(source);
-  const isLatest = () => picked.get(id)?.work?.way === way;
+  const previous = records.get(id);
+  const url =
+    previous !== undefined && (previous.state === "going" || previous.state === "failed")
+      ? previous.url
+      : preview(source);
+  const isLatest = () => {
+    const current = records.get(id);
+    return current?.state === "going" && current.way === way;
+  };
   const send = async (): Promise<TimelineFile> => {
     try {
       way.signal.throwIfAborted();
@@ -137,9 +170,10 @@ export async function startUpload(
         way.signal,
         (sent) => {
           const share = Math.round(sent * 100) / 100;
-          const now = uploads.get(id);
-          if (isLatest() && now?.state === "going" && now.share !== share) {
-            tell(id, { ...now, share });
+          const now = records.get(id);
+          if (now?.state === "going" && now.way === way && now.share !== share) {
+            records.set(id, { ...now, share });
+            publish();
           }
         },
         to,
@@ -162,8 +196,8 @@ export async function startUpload(
           fitted,
         );
       }
-      receipt.file = file;
-      tell(id, undefined);
+      records.set(id, { state: "uploaded", id, file });
+      publish();
       return file;
     } catch (error) {
       if (isLatest()) {
@@ -172,61 +206,71 @@ export async function startUpload(
           text: text.includes(source.name) ? text : `${source.name}: ${text}`,
           signedOut,
         };
-        picked.set(id, { source, draft, to });
-        tell(id, { url, receipt, state: "failed", problem });
+        records.set(id, { state: "failed", id, source, draft, to, url, problem });
+        publish();
       }
       throw error;
     }
   };
   const done = Promise.resolve().then(send);
   done.catch(() => {});
-  picked.set(id, { source, draft, to, work: { way, done } });
-  tell(id, { url, receipt, state: "going", share: undefined });
+  records.set(id, { state: "going", id, source, draft, to, url, share: undefined, way, done });
+  publish();
   return done;
 }
 
 export function retryUpload(chip: FileChip): void {
-  const one = picked.get(chip.id);
-  if (one !== undefined && one.work === undefined) {
-    void startUpload(chip, one.source, one).catch(() => {});
+  const one = records.get(chip.id);
+  if (one?.state === "failed") {
+    void startUpload(chip, one.source, { draft: one.draft, to: one.to }).catch(() => {});
   }
 }
 
 /** Stops a removed chip unless a sent message still needs it. Undo keeps the source for Retry. */
 export function stopUpload(chip: FileChip): void {
-  const one = picked.get(chip.id);
-  const upload = uploads.get(chip.id);
-  if (one === undefined || upload === undefined || isFileSending(one.draft, chip.id)) {
+  const one = records.get(chip.id);
+  if (
+    one === undefined ||
+    (one.state !== "going" && one.state !== "failed") ||
+    isFileSending(one.draft, chip.id)
+  ) {
     return;
   }
-  const { source, draft, to } = one;
+  const { source, draft, to, url } = one;
+  const way = one.state === "going" ? one.way : undefined;
   const problem =
-    upload.state === "failed"
-      ? upload.problem
+    one.state === "failed"
+      ? one.problem
       : { text: `${source.name}: The upload was stopped.`, signedOut: false };
-  removed.set(chip, { source, draft, to, problem });
-  tell(chip.id, undefined);
-  release(upload);
-  one.work?.way.abort();
+  records.set(chip.id, { state: "removed", id: chip.id, source, draft, to, problem });
+  publish();
+  releaseUrl(url);
+  way?.abort();
 }
 
 /** Restores a removed file when its chip comes back, so Retry works across changes of chat too. */
 export function restoreUploads(message: Message): void {
+  let changed = false;
   for (const chip of message) {
     if (typeof chip === "string" || chip.kind !== "file") {
       continue;
     }
-    const one = removed.get(chip);
-    if (one !== undefined && !uploads.has(chip.id)) {
-      removed.delete(chip);
-      picked.set(chip.id, one);
-      tell(chip.id, {
-        url: preview(one.source),
-        receipt: {},
+    const one = records.get(chip.id);
+    if (one?.state === "removed") {
+      records.set(chip.id, {
         state: "failed",
+        id: chip.id,
+        source: one.source,
+        draft: one.draft,
+        to: one.to,
+        url: preview(one.source),
         problem: one.problem,
       });
+      changed = true;
     }
+  }
+  if (changed) {
+    publish();
   }
 }
 
@@ -252,14 +296,13 @@ export async function arrivedIds(message: Message): Promise<Array<string>> {
       if (file !== undefined) {
         return file.id;
       }
-      const work = picked.get(chip.id)?.work;
-      if (work !== undefined) {
-        return (await work.done).id;
+      const record = records.get(chip.id);
+      if (record?.state === "going") {
+        return (await record.done).id;
       }
-      const upload = uploads.get(chip.id);
       throw new Error(
-        upload?.state === "failed"
-          ? upload.problem.text
+        record?.state === "failed"
+          ? record.problem.text
           : `${chip.label} didn’t upload. Remove it, or add it again.`,
       );
     }),

@@ -1484,7 +1484,7 @@ export function AgentLine({
   const isJustSent = isSent && got !== undefined;
   const parts =
     isJustSent && kind === undefined
-      ? [`${got.isNew ? "New: " : ""}“${got.words}”`]
+      ? [`${got.state === "created" ? "New: " : ""}“${got.words}”`]
       : [
           ...(waits === undefined ? [] : [waits.why]),
           ...(news === undefined ? [] : [`New from ${news.name}`]),

@@ -1,4 +1,5 @@
-import type { KeptSaying } from "./say.ts";
+import { normalizeKeptSaying } from "./say.ts";
+import type { KeptSaying, StoredSentPart } from "./say.ts";
 import type { Sql } from "./sql.ts";
 
 // agent-default (not a user rule): 2026-12-29 — for how long what was said can be sent again or elsewhere.
@@ -19,8 +20,14 @@ export class SayingStore {
     const [row] = this.#sql
       .exec<{ saying: string }>("SELECT saying FROM sayings WHERE key = ?", key)
       .toArray();
+    if (row === undefined) {
+      return undefined;
+    }
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `keep` and `change` write it.
-    return row === undefined ? undefined : (JSON.parse(row.saying) as KeptSaying);
+    const parsed = JSON.parse(row.saying) as Omit<KeptSaying, "sent"> & {
+      sent: Array<StoredSentPart>;
+    };
+    return normalizeKeptSaying(parsed);
   }
 
   /** Keeps `saying` unless there is one under its key, and gives the one there is. */

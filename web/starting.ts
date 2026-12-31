@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { withoutMarks } from "../src/image-marks.ts";
+import { onDeparture } from "./owner.ts";
 
 /** `requestId` is what the list will have the agent under, once the page has made it. */
 export type Start = {
@@ -10,14 +11,36 @@ export type Start = {
   readonly waits?: { readonly why: string; readonly key: string };
 };
 
-/** The first ids of agents whose task was spoken to the cloud, which marks their rows from the start. */
-const spoken = new Set<string>();
+export type StartPhase =
+  | {
+      readonly state: "pending";
+      readonly id: string;
+      readonly row: AgentRow;
+      readonly spoken: boolean;
+      readonly requestId?: string;
+      readonly waits?: { readonly why: string; readonly key: string };
+    }
+  | {
+      readonly state: "confirmed";
+      readonly id: string;
+      readonly agentId: string;
+      readonly row: AgentRow;
+      readonly spoken: boolean;
+      readonly requestId?: string;
+      readonly listed: boolean;
+    }
+  | {
+      readonly state: "failed";
+      readonly id: string;
+    };
 
 const PREFIX = "starting-";
 
-let starts: ReadonlyArray<Start> = [];
+/** Provisional start records in newest-first order. */
+let entries = new Map<string, StartPhase>();
 /** By the id the Worker gave an agent, the one its row had before. */
 const firstIds = new Map<string, string>();
+let starts: ReadonlyArray<Start> = [];
 const changes = new EventTarget();
 
 function listen(notify: () => void) {
@@ -25,10 +48,35 @@ function listen(notify: () => void) {
   return () => changes.removeEventListener("change", notify);
 }
 
-function show(next: ReadonlyArray<Start>): void {
-  starts = next;
+function visibleOf(all: ReadonlyMap<string, StartPhase>): ReadonlyArray<Start> {
+  const rows: Array<Start> = [];
+  for (const entry of all.values()) {
+    if (entry.state === "pending") {
+      rows.push({
+        row: entry.row,
+        ...(entry.requestId !== undefined && { requestId: entry.requestId }),
+        ...(entry.waits !== undefined && { waits: entry.waits }),
+      });
+    } else if (entry.state === "confirmed" && !entry.listed) {
+      rows.push({
+        row: entry.row,
+        ...(entry.requestId !== undefined && { requestId: entry.requestId }),
+      });
+    }
+  }
+  return rows;
+}
+
+function publish(): void {
+  starts = visibleOf(entries);
   changes.dispatchEvent(new Event("change"));
 }
+
+onDeparture(() => {
+  entries.clear();
+  firstIds.clear();
+  publish();
+});
 
 /** Whether `id` stands for an agent that the Worker has not confirmed yet. */
 export const isStarting = (id: string): boolean => id.startsWith(PREFIX);
@@ -37,30 +85,54 @@ export const isStarting = (id: string): boolean => id.startsWith(PREFIX);
 export const rowIdOf = (id: string): string => firstIds.get(id) ?? id;
 
 /** Whether the cloud took this agent's task to the list. */
-export const isSpoken = (id: string): boolean => spoken.has(rowIdOf(id));
+export const isSpoken = (id: string): boolean => {
+  const entry = entries.get(rowIdOf(id));
+  return entry !== undefined && entry.state !== "failed" && entry.spoken;
+};
 
-const confirmed = new Map<string, string>();
+/** The current lifecycle phase of a provisional start. */
+export const startPhaseOf = (id: string): StartPhase | undefined => entries.get(id);
+
+function updatePending(
+  id: string,
+  change: (entry: Extract<StartPhase, { state: "pending" }>) => StartPhase,
+): void {
+  const current = entries.get(id);
+  if (current?.state !== "pending") {
+    return;
+  }
+  entries.set(id, change(current));
+  publish();
+}
 
 function confirm(startingId: string, id: string): void {
-  if (confirmed.has(startingId)) {
+  const current = entries.get(startingId);
+  if (current?.state !== "pending") {
     return;
   }
-  confirmed.set(startingId, id);
-  if (firstIds.has(id)) {
-    show(starts.filter((one) => one.row.id !== startingId));
+  const alreadyKnown = firstIds.has(id);
+  if (!alreadyKnown) {
+    firstIds.set(id, startingId);
+  }
+  entries.set(startingId, {
+    state: "confirmed",
+    id: startingId,
+    agentId: id,
+    row: { ...current.row, id },
+    spoken: current.spoken,
+    ...(current.requestId !== undefined && { requestId: current.requestId }),
+    listed: alreadyKnown,
+  });
+  publish();
+}
+
+function fail(startingId: string): void {
+  const current = entries.get(startingId);
+  if (current?.state !== "pending") {
     return;
   }
-  firstIds.set(id, startingId);
-  show(
-    starts.map((one) =>
-      one.row.id === startingId
-        ? {
-            row: { ...one.row, id },
-            requestId: one.requestId,
-          }
-        : one,
-    ),
-  );
+  entries.set(startingId, { state: "failed", id: startingId });
+  publish();
 }
 
 /** Shows an agent in the list before the Worker has answered. */
@@ -81,26 +153,26 @@ export function beginStart(
     createdAt: now,
     updatedAt: now,
   };
-  if (bySpeech) {
-    spoken.add(id);
+  const next = new Map<string, StartPhase>([[id, { state: "pending", id, row, spoken: bySpeech }]]);
+  for (const [key, value] of entries) {
+    next.set(key, value);
   }
-  show([{ row }, ...starts]);
+  entries = next;
+  publish();
   return {
     id,
     say: (words: string) =>
-      show(
-        starts.map((one) =>
-          one.row.id === id ? { ...one, row: { ...one.row, name: words, task: words } } : one,
-        ),
-      ),
-    asked: (requestId: string) =>
-      show(starts.map((one) => (one.row.id === id ? { ...one, requestId } : one))),
+      updatePending(id, (one) => ({ ...one, row: { ...one.row, name: words, task: words } })),
+    asked: (requestId: string) => updatePending(id, (one) => ({ ...one, requestId })),
     waits: (why: string, key: string) =>
-      show(starts.map((one) => (one.row.id === id ? { ...one, waits: { why, key } } : one))),
+      updatePending(id, (one) => ({ ...one, waits: { why, key } })),
     confirm: (agent: string) => confirm(id, agent),
-    fail: () => show(starts.filter((one) => one.row.id !== id)),
+    fail: () => fail(id),
     /** The agent, once the Worker's answer or the list has named it. */
-    agent: () => confirmed.get(id),
+    agent: (): string | undefined => {
+      const current = entries.get(id);
+      return current?.state === "confirmed" ? current.agentId : undefined;
+    },
   };
 }
 
@@ -142,7 +214,16 @@ export function useWithStarting(
       }
     }
     if (arrived.size > 0) {
-      show(starts.filter(({ row }) => !arrived.has(row.id)));
+      let changed = false;
+      for (const [key, entry] of entries) {
+        if (entry.state === "confirmed" && !entry.listed && arrived.has(entry.agentId)) {
+          entries.set(key, { ...entry, listed: true });
+          changed = true;
+        }
+      }
+      if (changed) {
+        publish();
+      }
     }
   }, [listed, starting]);
   return useMemo(
@@ -153,7 +234,10 @@ export function useWithStarting(
 
 /** Why the agent under `id` waits to be started, if it does. */
 export const useStartWaits = (id: string): Start["waits"] =>
-  useSyncExternalStore(listen, () => starts.find(({ row }) => row.id === id)?.waits);
+  useSyncExternalStore(listen, () => {
+    const entry = entries.get(id);
+    return entry?.state === "pending" ? entry.waits : undefined;
+  });
 
 /** Where the address of a chat that was still starting leads by now; undefined while it starts, and for any other chat. */
 export function useStartedPath(id: string | undefined): string | undefined {
@@ -161,10 +245,10 @@ export function useStartedPath(id: string | undefined): string | undefined {
     if (id === undefined || !isStarting(id)) {
       return undefined;
     }
-    const agent = confirmed.get(id);
-    if (agent !== undefined) {
-      return `/a/${agent}`;
+    const entry = entries.get(id);
+    if (entry?.state === "confirmed") {
+      return `/a/${entry.agentId}`;
     }
-    return starts.some(({ row }) => row.id === id) ? undefined : "/";
+    return entry?.state === "pending" ? undefined : "/";
   });
 }
