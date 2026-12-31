@@ -1,3 +1,4 @@
+import { relayedHere } from "./relayed-here";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 import { SAILBOX_NO_KEY } from "./sandbox-provider";
@@ -100,7 +101,7 @@ async function processRequest(
     }
     return result;
   }
-  return new Response(response.body, { status: response.status });
+  return new Response(relayedHere(response.body), { status: response.status });
 }
 
 export async function sailboxRequest(

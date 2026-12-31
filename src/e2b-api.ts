@@ -1,3 +1,4 @@
+import { relayedHere } from "./relayed-here";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { lookupE2bTemplate } from "./e2b-templates";
 import { parseJsonObject } from "./parse";
@@ -67,7 +68,7 @@ export async function e2bRequest(
       await response.body?.cancel();
       return new Response("E2B process request failed", { status: response.status });
     }
-    return new Response(response.body, { status: response.status });
+    return new Response(relayedHere(response.body), { status: response.status });
   }
   const key = await control.e2bKey();
   if (!key) {

@@ -4,6 +4,7 @@ import type { SailboxCall } from "./sailbox-api";
 import { guestRelay } from "./guest-network";
 import type { GuestAddress } from "./sandbox-machine";
 import { e2bRequest } from "./e2b-api";
+import { relayedHere } from "./relayed-here";
 import type { E2bCall } from "./e2b-api";
 import { connect } from "cloudflare:sockets";
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
@@ -1028,26 +1029,6 @@ async function mergedCommit(
 }
 
 /** Cloudflare adds these headers on the way into a container; with both twice, Node refuses the WebSocket. */
-// Cloudflare reports this request as hung when its caller cancels a body it only passed through from another
-// object, as the Agent does each time its machine pauses. Reading the body here lets the cancel finish in our code.
-function relayedHere(body: ReadableStream<Uint8Array> | null): ReadableStream<Uint8Array> | null {
-  if (!body) {
-    return null;
-  }
-  const reader = body.getReader();
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        controller.close();
-      } else {
-        controller.enqueue(value);
-      }
-    },
-    cancel: (reason) => reader.cancel(reason),
-  });
-}
-
 function upgraded(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.delete("connection");
