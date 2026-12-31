@@ -46,7 +46,7 @@ it("sleeps offline without polling, then retries a lost receipt with the same me
   await expect(after.onJob(due("first"))).rejects.toThrow("lost receipt");
   await after.onJob(due("first"));
   await after.onJob(due("first"));
-  const wake = ["ada", "first", "Runner mac is online.\nread"];
+  const wake = ["ada", "first", "Runner mac is online and its helper answers.\nread"];
   expect(heard.mock.calls).toEqual([wake, wake]);
   expect(after.all()).toEqual([]);
 });

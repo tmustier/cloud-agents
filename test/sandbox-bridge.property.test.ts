@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
+import { isJsonObject } from "../src/parse.ts";
 import { encodeRunnerDataFrame } from "../src/runner-protocol.ts";
-import { bridge, hello } from "./runner-bridge-fixture.ts";
+import { arrive, bridge, hello } from "./runner-bridge-fixture.ts";
 import { fc } from "./property.ts";
 
 const action = fc.record({
@@ -19,12 +20,19 @@ const action = fc.record({
   bytes: fc.uint8Array(),
 });
 
+const isCheck = (message: unknown) =>
+  isJsonObject(message) &&
+  typeof message["sessionId"] === "string" &&
+  message["sessionId"].startsWith("check:");
+
 it("reusing the same session names across reconnects and wakes never mixes epochs or repeats an open", async () => {
   await fc.assert(
     fc.asyncProperty(fc.array(action, { minLength: 3, maxLength: 40 }), async (actions) => {
       const { upgrade, wake } = bridge();
+      let runner = wake();
       async function connect() {
         const daemon = await upgrade();
+        await arrive(runner, daemon);
         const session = async (id: string) => ({
           socket: await upgrade(id),
           opened: false,
@@ -33,12 +41,10 @@ it("reusing the same session names across reconnects and wakes never mixes epoch
         return {
           daemon,
           sent: new Array<unknown>(),
-          sharing: false,
           a: await session("a"),
           b: await session("b"),
         };
       }
-      let runner = wake();
       let current = await connect();
       const epochs = [current];
       for (const { event, age, session, bytes } of actions) {
@@ -55,9 +61,6 @@ it("reusing the same session names across reconnects and wakes never mixes epoch
             break;
           case "hello":
             await source.daemon.message(runner, hello);
-            if (live) {
-              current.sharing = true;
-            }
             break;
           case "ready":
           case "upload":
@@ -90,10 +93,10 @@ it("reusing the same session names across reconnects and wakes never mixes epoch
             }
         }
         expect(runner.isOnline()).toBe(true);
-        expect(runner.sharesNetwork(true)).toBe(current.sharing);
+        expect(runner.sharesNetwork(true)).toBe(true);
       }
       for (const epoch of epochs) {
-        expect(epoch.daemon.sent).toEqual(epoch.sent);
+        expect(epoch.daemon.sent.filter((message) => !isCheck(message))).toEqual(epoch.sent);
         for (const { socket, received } of [epoch.a, epoch.b]) {
           expect(socket.sent).toEqual(received);
           expect(socket.readyState === WebSocket.OPEN).toBe(epoch === current);

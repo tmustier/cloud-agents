@@ -145,7 +145,11 @@ function Options({
                   {runner.name || runner.id}
                   <span className="quiet">
                     <span className="runner-state" data-online={runner.online ? "" : undefined}>
-                      {runner.online ? "Online" : "Offline"}
+                      {runner.online
+                        ? "Online"
+                        : runner.problem === undefined
+                          ? "Offline"
+                          : "Not working"}
                     </span>
                     {meta !== "" && ` · ${meta}`}
                   </span>

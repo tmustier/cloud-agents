@@ -26,6 +26,8 @@ import type { ApiClient } from "../src/mcp/remote-tools.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
 import { normalizeRunnerId } from "../src/runner-protocol.ts";
+import { installRunnerCopy, runnerHome } from "./runner-copy.ts";
+import { resolveLocalPiEnvBinary } from "./runner.ts";
 
 export const ALLOWED_ENV_KEYS = new Set([
   "CLOUDFLARE_ACCOUNT_ID",
@@ -1363,7 +1365,7 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
           const shareFlag = args["shareNetwork"] === true ? " --share-network" : "";
           if (process.platform === "darwin") {
             const script = join(ctx.repoDir, "scripts", "install-mac-runner.sh");
-            const res = tryExec("bash", [script, id, cwd], ctx.repoDir, 30_000);
+            const res = tryExec("bash", [script, id, cwd], ctx.repoDir, 120_000);
             if (!res.ok) {
               throw new Error(`install-mac-runner.sh failed: ${res.stderr}`);
             }
@@ -1376,14 +1378,19 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
             });
           }
           const nodeBin = process.execPath;
-          const cliPath = join(ctx.repoDir, "cli", "cloud-agents.ts");
+          const entry = await installRunnerCopy(
+            ctx.repoDir,
+            runnerHome(id),
+            cwd,
+            resolveLocalPiEnvBinary(),
+          );
           const unit = `[Unit]
 Description=cloud-agents local runner (${id})
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${nodeBin} ${cliPath} runner start ${id} --cwd ${cwd}${shareFlag}
+ExecStart=${nodeBin} ${entry} ${id} --cwd ${cwd}${shareFlag}
 Restart=always
 RestartSec=5
 

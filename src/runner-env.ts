@@ -1,14 +1,16 @@
 import { exports } from "cloudflare:workers";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { posix, win32 } from "node:path";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type {
   ConnectionOptions,
+  RemoteInfo,
   Reply,
   RequestOptions,
   Transport,
   TransportEvents,
 } from "@earendil-works/pi-env";
-import { runnerDoName } from "./runner-protocol";
+import { parseRunnerControlMessage, runnerDoName } from "./runner-protocol";
 import { runnerReads } from "./runner-reads";
 
 // agent-default (not a user rule): 2026-12-09 — close idle runner session WebSocket so the Agent DO can hibernate.
@@ -16,14 +18,38 @@ const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 
 type ConnectionPayload = Parameters<Connection["request"]>[1];
 
+/** `folder` as a path on the runner's machine: `~` is its home, and the rest is relative to where the runner works. */
+export function folderOnRunner(folder: string, info: Pick<RemoteInfo, "cwd" | "home" | "os">) {
+  const paths = info.os === "windows" ? win32 : posix;
+  const expanded = /^~(?=$|[\\/])/.test(folder) ? paths.join(info.home, folder.slice(1)) : folder;
+  return paths.resolve(info.cwd, expanded);
+}
+
 class TrackedRunnerConnection extends Connection {
+  readonly #folder: string;
+  readonly #onFolder: (cwd: string) => void;
   readonly #onStart: () => void;
   readonly #onFinish: () => void;
 
-  constructor(options: ConnectionOptions, onStart: () => void, onFinish: () => void) {
+  constructor(
+    options: ConnectionOptions,
+    folder: string,
+    onFolder: (cwd: string) => void,
+    onStart: () => void,
+    onFinish: () => void,
+  ) {
     super(options);
+    this.#folder = folder;
+    this.#onFolder = onFolder;
     this.#onStart = onStart;
     this.#onFinish = onFinish;
+  }
+
+  override async info(signal?: AbortSignal): Promise<RemoteInfo> {
+    const info = await super.info(signal);
+    const cwd = folderOnRunner(this.#folder, info);
+    this.#onFolder(cwd);
+    return { ...info, cwd };
   }
 
   override async request(
@@ -75,6 +101,10 @@ export class RunnerTarget {
       const gen = ++this.#epoch;
       const connection = new TrackedRunnerConnection(
         { transport: (token, events) => this.#open(gen, token, events) },
+        this.#cwd,
+        (cwd) => {
+          env.cwd = cwd;
+        },
         () => {
           if (this.#current?.gen !== gen) {
             return;
@@ -136,9 +166,6 @@ export class RunnerTarget {
       "x-session-id": sessionId,
       "x-pi-env-token": token,
     });
-    if (this.#cwd !== "" && this.#cwd !== ".") {
-      headers.set("x-cwd", this.#cwd);
-    }
     const runner = exports.Runner.getByName(runnerDoName(owner, this.#runnerId));
     const response = await runner.fetch(
       new Request("https://runner.internal/session", { headers }),
@@ -147,7 +174,7 @@ export class RunnerTarget {
     if (response.status !== 101 || ws === null) {
       const detail = await response.text().catch(() => `HTTP ${response.status}`);
       throw new Error(
-        `Could not connect to runner "${this.#runnerId}": ${detail}. ${response.status === 503 ? `To wake once when it connects, call \`runner_watch({"action":"watch","runner":"${this.#runnerId}"})\` and end this turn. ` : ""}Start it with \`cloud-agents runner start ${this.#runnerId}\`.`,
+        `Could not use runner "${this.#runnerId}": ${detail}.${response.status === 503 ? ` To be woken once it can run commands, call \`runner_watch({"action":"watch","runner":"${this.#runnerId}"})\` and end this turn.` : ""}`,
       );
     }
     if (epoch !== this.#epoch) {
@@ -159,7 +186,12 @@ export class RunnerTarget {
     ws.binaryType = "arraybuffer";
     ws.addEventListener("message", (event) => {
       if (typeof event.data === "string") {
-        events.log(event.data);
+        const message = parseRunnerControlMessage(event.data);
+        if (message?.type === "log") {
+          events.log(message.line);
+        } else if (message?.type === "close") {
+          events.end(`runner session closed: ${message.reason ?? "no reason given"}`);
+        }
       } else {
         const bytes = toUint8Array(event.data);
         if (bytes !== undefined) {

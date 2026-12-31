@@ -103,7 +103,7 @@ it("a runner wakes just its current waiters once, with their latest request, acr
             online = action !== "offline";
             lost = action === "lose-receipt";
             const text =
-              `${row.agent}:${row.id}:Runner ${name} is online.\n${row.message}`.trimEnd();
+              `${row.agent}:${row.id}:Runner ${name} is online and its helper answers.\n${row.message}`.trimEnd();
             if (lost) {
               await rejects(book.onJob(due(row.id)), /lost receipt/);
               expected.push(text);
@@ -273,7 +273,9 @@ it("a runner probe in flight respects edits, cancellation and replacement", asyn
         probe.resolve(connected);
         await checking;
         expect(heard).toEqual(
-          change === "edit" && connected ? [["old", `Runner ${name} is online.\nsecond`]] : [],
+          change === "edit" && connected
+            ? [["old", `Runner ${name} is online and its helper answers.\nsecond`]]
+            : [],
         );
         expect(book.all().map(({ id }) => id)).toEqual(
           change === "replace" ? ["new"] : change === "edit" && !connected ? ["old"] : [],

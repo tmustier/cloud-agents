@@ -39,7 +39,7 @@ export function decideRunnerWatchWake(
     id: after.id,
     agentId: after.agent_id,
     runner: after.runner,
-    text: `Runner ${after.runner} is online.\n${after.message}`.trimEnd(),
+    text: `Runner ${after.runner} is online and its helper answers.\n${after.message}`.trimEnd(),
   };
 }
 

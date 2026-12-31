@@ -114,8 +114,18 @@ async function known(
     : { state: "back", number, url };
 }
 
-/** What is known of a case, in a line. */
+/** Whether `title` names no more than a rule of `test:ui`, which different faults can break. */
+const isRule = (title: string): boolean => /^test:ui: \w+$/.test(title);
+
+/** What is known of a case, in a line, and of a rule in two. */
 export function told(title: string, of: Known): string {
+  const line = lineOf(title, of);
+  return isRule(title) && of.state !== "new"
+    ? `${line}\n  Different faults can break this rule. Compare what it found here with the issue; if it is another one, say so there with --note.`
+    : line;
+}
+
+function lineOf(title: string, of: Known): string {
   switch (of.state) {
     case "new":
       return `${title}\n${noIssueYet(title)}`;
@@ -222,7 +232,7 @@ async function report(
     ...(note === undefined ? [] : ["", note]),
   ];
   const now = await known(title, await issues(), testedAt(receipt));
-  if (now.state === "fixed") {
+  if (now.state === "fixed" && !(isRule(title) && note !== undefined)) {
     say(told(title, now));
     return;
   }
@@ -234,9 +244,15 @@ async function report(
     }
     return;
   }
-  if (now.state === "back") {
+  if (now.state !== "new") {
     await github(`issues/${now.number}`, "-X", "PATCH", "-f", "state=open");
-    await comment(now.number, "It fails again, with the fix.", ...seen);
+    await comment(
+      now.number,
+      isRule(title)
+        ? "The rule broke again, with the last fix. It may be another fault."
+        : "It fails again, with the fix.",
+      ...seen,
+    );
     say(brief(title, now.number, now.url, receipt));
     return;
   }

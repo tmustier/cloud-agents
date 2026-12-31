@@ -17,7 +17,7 @@ import type { IncomingMessage } from "node:http";
 import { createServer as createWebServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import { crc32, deflateSync } from "node:zlib";
@@ -34,7 +34,8 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import { openAuthenticatedWebSocket } from "../cli/runner.ts";
+import { installRunnerCopy } from "../cli/runner-copy.ts";
+import { openAuthenticatedWebSocket, resolveLocalPiEnvBinary } from "../cli/runner.ts";
 import { buildOffline } from "../offline/built.ts";
 import { PLAN } from "../offline/gmail.ts";
 import { startOffline } from "../offline/start.ts";
@@ -3761,6 +3762,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await bob("GET", "/workspace")).status).toBe(401);
   });
 
+  const runnerRow = async (name: string) =>
+    (await rows("/runners")).find((row) => row["id"] === name);
+
+  const runnerBecomes = (name: string, expected: JsonObject) =>
+    vi.waitFor(async () => expect(await runnerRow(name)).toMatchObject(expected), WAIT);
+
   /** Pairs this machine as the runner `name`, working in a folder of its own, for as long as `steps` take. */
   const onRunner = async (
     name: string,
@@ -3893,6 +3900,65 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "tool result", "Original 2040x510; preview 2000x500");
       await says(id, "tool result", "Full-resolution 1x1 region");
     });
+  });
+
+  it("says why a runner can't work, and lets agents in again once it can", async () => {
+    const home = mkdtempSync(join(folder, "runner-home-"));
+    mkdirSync(join(home, "work"));
+    const copies = join(home, "copies");
+    const helper = resolveLocalPiEnvBinary();
+    const entry = await installRunnerCopy(ROOT, copies, home, helper);
+    const own = join(dirname(entry), "..", "bin", "pi-env");
+    const { json } = await worker.api("POST", "/runners", { id: "own" });
+    const token = isJsonObject(json) ? String(json["token"]) : "";
+    const run = () =>
+      spawn(process.execPath, [entry, "own", "--cwd", home], {
+        env: {
+          ...process.env,
+          HOME: home,
+          CLOUD_AGENTS_URL: worker.url,
+          CLOUD_AGENTS_RUNNER_TOKEN: token,
+        },
+        stdio: "inherit",
+      });
+    const where = { target: "runner:own", cwd: "~/work" };
+    let runner = run();
+    try {
+      await runnerBecomes("own", { online: true });
+      await says(await start('/bash {"command":"pwd"}', where), "tool result", join(home, "work"));
+
+      rmSync(own);
+      writeFileSync(own, "#!/bin/sh\necho no luck >&2\nexit 3\n", { mode: 0o755 });
+      const failing = await start('/bash {"command":"pwd"}', where);
+      await says(failing, "tool error", "pi-env exited (3)");
+      await runnerBecomes("own", { online: false, problem: expect.stringContaining("no luck") });
+      const refused = await start('/bash {"command":"pwd"}', where);
+      await says(refused, "tool error", "is connected but can't run commands: pi-env exited (3)");
+      const waiting = await start(
+        '/runner_watch {"action":"watch","runner":"own","message":"Go on"}',
+        where,
+      );
+      await says(waiting, "tool result", "no luck");
+      rmSync(own);
+      cpSync(helper, own);
+      await runnerBecomes("own", { online: true });
+      await says(waiting, "message (webhook:Runner)", "Go on");
+
+      runner.kill("SIGSTOP");
+      const asleep = await start('/bash {"command":"pwd"}', where);
+      await says(asleep, "tool error", "stopped answering");
+      expect(await runnerRow("own")).toMatchObject({ online: false });
+      runner.kill("SIGCONT");
+      await runnerBecomes("own", { online: true });
+
+      runner.kill("SIGKILL");
+      await runnerBecomes("own", { online: false });
+      runner = run();
+      await runnerBecomes("own", { online: true });
+      await says(await start('/bash {"command":"pwd"}', where), "tool result", join(home, "work"));
+    } finally {
+      runner.kill("SIGKILL");
+    }
   });
 
   it("works on this machine through a runner", async () => {
