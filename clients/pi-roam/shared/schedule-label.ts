@@ -128,10 +128,11 @@ export function isOwnCheck(
 	agent: { readonly parentId?: string | undefined },
 	{ name, time, isCommand }: Pick<ScheduleRow, "name" | "time" | "isCommand">,
 ): boolean {
-	return isCommand === true || (
-		name === undefined &&
-		agent.parentId !== undefined &&
-		("once" in time || ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES))
+	return (
+		isCommand === true ||
+		(name === undefined &&
+			agent.parentId !== undefined &&
+			("once" in time || ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES)))
 	);
 }
 

@@ -5523,6 +5523,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchEnd");
       await until(`document.querySelector("main").dataset.menu === "open"`);
       await areSizes(0, 1);
+      await until(
+        `getComputedStyle(document.querySelector(".list .cloud-button > i")).visibility === "hidden"`,
+      );
       await page.run(`document.querySelector(".place-shade").click()`);
       await areSizes(1, 0);
     });

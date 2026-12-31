@@ -125,7 +125,6 @@ const ACTION = /^\d+:\d\d\.\d{3} /;
 const recent = [];
 const broken = new Map();
 let count = 0;
-const delays = new Map();
 const details = existsSync(trace) ? await coverage() : undefined;
 const [steps] = said.split("\nTest finished after ");
 for (const block of steps.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
@@ -139,11 +138,8 @@ for (const block of steps.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
   if (rule === undefined) {
     continue;
   }
-  const late = text.includes("was never true before");
-  const found = late
-    ? (delays.get(rule) ?? text)
-    : (/however at [\d:.]+[:,]\s*([\s\S]*)$/.exec(text)?.[1]?.trim() ?? text);
-  const key = late ? rule : `${rule}\n${found}`;
+  const found = /however at [\d:.]+[:,]\s*([\s\S]*)$/.exec(text)?.[1]?.trim() ?? text;
+  const key = `${rule}\n${found}`;
   broken.set(key, broken.get(key) ?? { rule, found, by: recent.slice(-LAST_ACTIONS) });
 }
 if (press.length > 0) {
@@ -221,12 +217,6 @@ async function coverage() {
       continue;
     }
     const cells = Object.fromEntries(metadata.snapshots.map(({ name, value }) => [name, value]));
-    for (const { name } of metadata.violations) {
-      const field = { aDialogLetsGo: "retiring" }[name];
-      if (field !== undefined && typeof cells[field] === "string" && !delays.has(name)) {
-        delays.set(name, cells[field]);
-      }
-    }
     const { visit, press, pressable, abstractLocation, lastAction } = cells;
     if (lastAction) {
       const name =
