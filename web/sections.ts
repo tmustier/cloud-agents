@@ -5,6 +5,7 @@ import {
   currentTrees,
   familyOf,
   lastActive,
+  pinPlace,
   treeOf,
 } from "../clients/pi-roam/shared/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
@@ -235,6 +236,7 @@ export function sectionsOf(
       .map(({ node }) => node)
       .toSorted(
         (a, b) =>
+          (name === "pinned" ? pinPlace(a) - pinPlace(b) || 0 : 0) ||
           (name === "working" ? Number(isAtRest(a)) - Number(isAtRest(b)) : 0) ||
           (byNews ? lastNews(b) - lastNews(a) : lastAsked(b) - lastAsked(a)),
       );

@@ -201,3 +201,15 @@ export function withLive(
 /** Whether Pi shows an agent as a session of its own. */
 export const isSession = ({ archivedAt, target }: AgentRow): boolean =>
 	archivedAt === undefined && target?.startsWith("runner:") !== true;
+
+/** Where its owner put a family among the pinned ones, by the agent at its head first; lower is higher up. */
+export function pinPlace(node: AgentNode): number {
+	const own = node.agent.pinOrder;
+	if (own !== undefined) {
+		return own;
+	}
+	const placed = familyOf(node).flatMap(({ pinned, pinOrder }) =>
+		pinned === true && pinOrder !== undefined ? [pinOrder] : [],
+	);
+	return placed.length === 0 ? -Infinity : Math.min(...placed);
+}

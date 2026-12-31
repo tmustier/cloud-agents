@@ -35,6 +35,11 @@ export function listWrites(changed: (apply?: ListChange) => void) {
       await api.pin(id, pinned);
       update([id], () => ({ pinned }));
     },
+    async orderPins(order: ReadonlyArray<string>) {
+      await api.orderPins(order);
+      const places = new Map(order.map((id, place) => [id, place]));
+      update(order, (row) => ({ pinOrder: places.get(row.id) }));
+    },
     async rename(id: string, name: string) {
       await api.rename(id, name);
       update([id], () => ({ name: name.trim() }));

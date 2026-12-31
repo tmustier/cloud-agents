@@ -33,6 +33,7 @@ function corrupted(value: unknown) {
     "PUT /connectors/gmail": { access: value },
     "PUT /cost-settings": { sleep: { quiet: 1, programs: 2, used: value } },
     "PUT /cost-projects": { source: value, project: null },
+    "PUT /pin-order": { order: ["one", value] },
     "PUT /plan-prices/one": { monthly: value },
     "PUT /sandbox-provider": { provider: value },
     "POST /users": { owner: value },

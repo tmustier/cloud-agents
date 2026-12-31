@@ -1329,6 +1329,23 @@ p.under {
   list-style: none;
 }
 
+.list ul[data-reordering] > li,
+.list ul > li[data-settling] {
+  position: relative;
+  transition: translate var(--semantic-transition-movement-press);
+}
+
+.list ul > li[data-lifted] {
+  z-index: 1;
+  box-shadow: var(--semantic-shadow-popup);
+  transition: none;
+}
+
+.list ul[data-reordering],
+.list ul[data-reordering] * {
+  cursor: grabbing;
+}
+
 .list a {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

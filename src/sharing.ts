@@ -73,6 +73,7 @@ export function forMember(record: AgentRecord, access: SharedAccess): AgentRecor
     replies: _replies,
     asks: _asks,
     pinned: _pinned,
+    pinOrder: _pinOrder,
     later: _later,
     needsAt: _needsAt,
     saidAt: _saidAt,

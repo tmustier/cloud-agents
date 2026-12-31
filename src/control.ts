@@ -378,6 +378,7 @@ const isPlan = ({ provider, subscription, signedIn }: SignInRow): boolean =>
 
 /** Where the models that a provider listed are kept, by its id. */
 const CATALOGUE = "catalogue:";
+const PINS_ORDERED = "pinsOrdered";
 // agent-default (not a user rule): 2026-12-27 — how old a provider's list of models may get before it is asked again.
 const CATALOGUE_STALE_MS = 60 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-27 — how long a provider may take to list its models.
@@ -690,6 +691,15 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "backups_deleted_at", "INTEGER");
       ensureColumn("agents", "backups_thinned_at", "INTEGER");
       ensureColumn("agents", "started_in", "TEXT");
+      ensureColumn("agents", "pin_order", "REAL");
+      if (this.ctx.storage.kv.get(PINS_ORDERED) !== true) {
+        this.ctx.storage.transactionSync(() => {
+          this.ctx.storage.sql.exec(
+            "UPDATE agents SET pin_order = -COALESCE(asked_at, created_at) WHERE pinned = 1 AND pin_order IS NULL",
+          );
+          this.ctx.storage.kv.put(PINS_ORDERED, true);
+        });
+      }
       if (this.ctx.storage.kv.get(PAGE_STARTS_MARKED) !== true) {
         this.ctx.storage.transactionSync(() => {
           markPageStartsByRequestId(this.ctx.storage.sql);
@@ -4063,14 +4073,40 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  /** A newly pinned agent goes to the top of the pinned ones; one pinned already keeps its place. */
   pinAgent(owner: string, id: string, pinned: boolean): void {
-    this.ctx.storage.sql.exec(
-      "UPDATE agents SET pinned = ? WHERE owner = ? AND id = ?",
-      pinned ? 1 : 0,
-      owner,
-      id,
-    );
+    if (pinned) {
+      this.ctx.storage.sql.exec(
+        `UPDATE agents SET pinned = 1, pin_order = COALESCE((SELECT MIN(pin_order) FROM agents WHERE owner = ?1 AND pinned = 1), 0) - 1
+         WHERE owner = ?1 AND id = ?2 AND pinned IS NOT 1`,
+        owner,
+        id,
+      );
+    } else {
+      this.ctx.storage.sql.exec(
+        "UPDATE agents SET pinned = 0, pin_order = NULL WHERE owner = ? AND id = ?",
+        owner,
+        id,
+      );
+    }
     this.#listChanges.change(id);
+  }
+
+  /** The pinned families in the order their owner put them, top first, by the agent at the head of each. */
+  orderPins(owner: string, order: ReadonlyArray<string>): void {
+    this.ctx.storage.transactionSync(() => {
+      order.forEach((id, place) => {
+        this.ctx.storage.sql.exec(
+          "UPDATE agents SET pin_order = ? WHERE owner = ? AND id = ?",
+          place,
+          owner,
+          id,
+        );
+      });
+    });
+    for (const id of order) {
+      this.#listChanges.change(id);
+    }
   }
 
   putOffAgent(owner: string, id: string, later: AgentRecord["later"] | undefined): void {
@@ -5425,6 +5461,7 @@ type AgentSqlRow = {
   plan: string | null;
   retry: string | null;
   pinned: number | null;
+  pin_order: number | null;
   later: string | null;
   needs_at: number | null;
   said_at: number | null;
@@ -5590,6 +5627,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  if (row.pin_order !== null) {
+    record.pinOrder = row.pin_order;
   }
   if (row.later !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `writeLater` alone.

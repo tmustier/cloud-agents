@@ -216,6 +216,8 @@ export type AgentRecord = {
   plan?: Plan;
   retry?: ModelRetry;
   pinned?: boolean;
+  /** Where its owner put it among the pinned ones: the lower, the higher up. */
+  pinOrder?: number;
   /**
    * Its owner put it out of sight `at` this time, `until` that one or until it has something new. With `pin` it stays in
    * sight among the pinned ones instead, and asks for no attention until it has something new.

@@ -718,6 +718,8 @@ export const api = {
   /** The conversation was seen up to entry `through`; 0 marks it as unread. */
   seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
+  /** The pinned families in this order, top first, by the agent at the head of each. */
+  orderPins: (order: ReadonlyArray<string>) => change("/pin-order", { order }, "PUT"),
   /**
    * Out of sight until a time, or `news` for when it has some; null takes it back. With `pin` it goes to the top of the
    * list instead, and out of Focus until it has news. It was asked `heldFor` ms ago.
