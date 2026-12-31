@@ -207,6 +207,7 @@ async function setup() {
       }),
       models: { getModel: () => undefined },
       retainedOutput: () => ({ text: "", truncated: false }),
+      diagnostic: () => {},
     });
     return tool.execute(args, api, fake({}));
   };

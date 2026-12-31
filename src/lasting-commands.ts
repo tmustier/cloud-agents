@@ -207,7 +207,8 @@ export function withWakeParameter(tool: ToolRegistration): ToolRegistration {
 
 /** Whether it ends a line with `&` and never waits for that. */
 const leavesJob = (command: string): boolean =>
-  /(?<![&<>\\])&[ \t]*(?:#.*|echo\s+"?\$!.*)?$/m.test(command) && !/^\s*wait\b|[;&]\s*wait\b/m.test(command);
+  /(?<![&<>\\])&[ \t]*(?:#.*|echo\s+"?\$!.*)?$/m.test(command) &&
+  !/^\s*wait\b|[;&]\s*wait\b/m.test(command);
 
 /** `extension`, its `bash` following the same run of a command again after a restart. */
 export function withLastingCommands(
@@ -237,11 +238,16 @@ export function withLastingCommands(
             Number.isNaN(new Date(Date.now() + seconds * 1000).getTime()) ||
             seconds <= 0
           ) {
-            throw new Error("Expected a bash command and a positive timeout in seconds.");
+            throw new Error(
+              "Invalid timeout: wake needs a command and a positive number of seconds.",
+            );
           }
           await start({ id, command, seconds, ...(typeof doing === "string" && { doing }) });
           const text = `Started ${id} (time limit: ${seconds} seconds). One message will wake you when it ends with the exit code, duration and end of the output. To stop it, use schedule with action=stop and id=${id}.`;
-          return { output: [{ type: "text", text }] };
+          return {
+            output: [{ type: "text", text }],
+            structuredOutput: { output: text, truncated: false, exitCode: 0 },
+          };
         }
         const env = envFor({ id, isRestarted: id !== candidate });
         let failed = true;

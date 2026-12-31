@@ -4443,7 +4443,7 @@ export class Agent extends DurableObject<Env> {
           const id = typeof args["id"] === "string" ? args["id"].trim() : "";
           const isStop = args["action"] === "stop";
           const found = isStop
-            ? await this.schedules.remove(id === "" ? undefined : id)
+            ? await this.schedules.remove(id === "" ? undefined : id, true)
             : this.schedules.list();
           const list = found.map(describeSchedule).join("\n");
           const text = isStop ? `Stopped:\n${list || "nothing"}` : list || "No schedules.";

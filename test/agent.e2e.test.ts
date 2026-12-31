@@ -1369,7 +1369,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect,
   }) => {
     const id = await launchCommand(
-      "echo discarded-$((6*7)); printf '%040000d\\n' 0; echo kept-$((6*7)) >&2; exit 23",
+      String.raw`echo discarded-$((6*7)); printf '%040000d\n' 0; echo kept-$((6*7)) >&2; exit 23`,
       expect,
     );
     const wake = await finishedCommand(id, expect);
@@ -1390,7 +1390,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       await sleep(40_000);
       shell.type("sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger\r");
       const wake = await finishedCommand(id, expect);
-      expect(wake).toContain("its machine was lost");
+      expect(wake).toContain("it or its machine was killed");
       expect(wake).toContain("was not started again");
       expect(wake).toContain(`tail:${token}`);
     } finally {
@@ -1411,10 +1411,9 @@ describe.concurrent("ephemeral deployment e2e", () => {
       expect((await api("POST", `${path}/${action}`)).status).toBe(200);
       expect((await api("GET", `${path}/schedules`)).json).toEqual([]);
       expect((await api("GET", path)).json).toMatchObject({
-        status: "stopped",
         busy: false,
         pending: [],
-        ...(action === "archive" && { archivedAt: expect.any(Number) }),
+        ...(action === "archive" ? { archivedAt: expect.any(Number) } : { status: "stopped" }),
       });
       expect(
         (

@@ -171,12 +171,12 @@ export class Schedules extends LifecycleCapability {
     return schedule?.command !== undefined && schedule.run.kind === "delivering";
   }
 
-  /** Ends one schedule, or all of them, and a script it is running. */
-  async remove(id?: string): Promise<Array<Schedule>> {
+  /** Ends one schedule, or all of them, and a script it is running. The agent hears of a command that others ended. */
+  async remove(id?: string, byAgent = false): Promise<Array<Schedule>> {
     const ended = this.#all().filter((one) => id === undefined || one.id === id);
     for (const schedule of ended) {
       this.#sql.exec("DELETE FROM schedules WHERE id = ?", schedule.id);
-      if (schedule.command) {
+      if (schedule.command && !byAgent) {
         this.#commands?.cancelled(
           `The background command "${schedule.message}" (${schedule.id}) was cancelled before it ended.`,
         );

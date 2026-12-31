@@ -374,6 +374,21 @@ describe("a schedule", () => {
   });
 });
 
+/** Runs what is due until nothing is, as the platform would. */
+const run = async (schedules: Schedules) => {
+  for (let at = jobs.get("one"); at !== undefined; at = jobs.get("one")) {
+    vi.setSystemTime(Math.max(at, Date.now()));
+    const outcome = await schedules
+      .onJob(due("one"))
+      .catch((error: unknown) => schedules.onJobError(due("one"), error));
+    if (typeof outcome === "object" && "rescheduleAt" in outcome) {
+      jobs.set("one", outcome.rescheduleAt);
+    } else {
+      jobs.delete("one");
+    }
+  }
+};
+
 describe("a command in the background", () => {
   type Probe =
     | { running: true; output: string }
@@ -382,7 +397,7 @@ describe("a command in the background", () => {
   const asked = { id: "one", command: "npm test", seconds: 600, doing: "Running the tests" };
 
   function background(...seen: Array<Probe | Error>) {
-    const { options, work, told } = setUp();
+    const { options } = setUp();
     const cancelled = new Array<string>();
     const commands = {
       probe: vi.fn(async (_id: string): Promise<Probe> => {
@@ -397,25 +412,11 @@ describe("a command in the background", () => {
     };
     const open = () => new Schedules({ ...options, commands });
     const texts = () => options.wake.mock.calls.map(([, text]) => text);
-    /** As `setUp`'s, for the schedules at hand. */
-    const run = async (schedules: Schedules) => {
-      for (let at = jobs.get("one"); at !== undefined; at = jobs.get("one")) {
-        vi.setSystemTime(Math.max(at, Date.now()));
-        const outcome = await schedules
-          .onJob(due("one"))
-          .catch((error: unknown) => schedules.onJobError(due("one"), error));
-        if (typeof outcome === "object" && "rescheduleAt" in outcome) {
-          jobs.set("one", outcome.rescheduleAt);
-        } else {
-          jobs.delete("one");
-        }
-      }
-    };
-    return { open, run, work, told, texts, cancelled, commands, options };
+    return { open, texts, cancelled, commands, options };
   }
 
   it("starts at once, waits until its limit at the latest, and wakes once, also when it prints nothing", async () => {
-    const { open, run, texts, options, commands } = background(
+    const { open, texts, options, commands } = background(
       { running: true, output: "" },
       { running: false, exitCode: 0, output: "", durationMs: 61_000 },
     );
@@ -440,7 +441,7 @@ describe("a command in the background", () => {
   });
 
   it("tells of a lost machine with the output kept until then, and starts nothing again, also after a restart", async () => {
-    const { open, run, texts, options } = background(
+    const { open, texts, options } = background(
       { running: true, output: "step 3" },
       new Error("503"),
       "gone",
@@ -470,7 +471,7 @@ describe("a command in the background", () => {
   ] satisfies Array<[string, Probe, string]>)(
     "looks for a command whose start failed: it %s",
     async (_what, seen, said) => {
-      const { open, run, texts, options } = background(seen);
+      const { open, texts, options } = background(seen);
       options.machine.start.mockRejectedValue(new Error("no machine"));
       const schedules = open();
       await schedules.command(asked);
@@ -484,17 +485,17 @@ describe("a command in the background", () => {
     const ended = background({ running: false, exitCode: 124, output: "…", durationMs: 600_020 });
     const schedules = ended.open();
     await schedules.command(asked);
-    await ended.run(schedules);
+    await run(schedules);
     expect(ended.texts()).toEqual([expect.stringContaining("at its time limit")]);
     const silent = background(new Error("unreachable"));
     const others = silent.open();
     await others.command(asked);
-    await silent.run(others);
+    await run(others);
     expect(silent.texts()).toEqual([expect.stringContaining("unreachable")]);
   });
 
   it("is cancelled with its agent: killed, noted once, and no wake", async () => {
-    const { open, run, texts, cancelled, options } = background({ running: true, output: "" });
+    const { open, texts, cancelled, options } = background({ running: true, output: "" });
     const schedules = open();
     await schedules.command(asked);
     await schedules.onJob(due("one"));
@@ -506,7 +507,7 @@ describe("a command in the background", () => {
   });
 
   it("tells again after a delivery that failed, under the same id", async () => {
-    const { open, run, options } = background({
+    const { open, options } = background({
       running: false,
       exitCode: 0,
       output: "ok",
