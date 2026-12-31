@@ -29,6 +29,7 @@ A task or a reply can lead the agent to set up a watch, schedule or portal. The 
 - **Runner.** Wakes the agent once when a named paired runner connects, or straight away if already online.
 - **Worker.** The link is to the Worker’s issues. It needs reporting enabled upstream. Absence of a wake is not evidence the failing path was visited again.
 - **Schedule.** Press the time to see the message, any script, next time and latest result. “Every minute”, “Every 90 min”, “Every 2 h”, “Weekdays at 09:00” and “Mon, Thu at 09:00” are different schedules. Named-clock repetitions show the place when the reader’s time zone differs. A one-off uses the reader’s clock. A time that occurs twice runs at the first occurrence. A time skipped by the clock moves forward by the gap. A date is not necessarily a deadline for a response.
+- **Command.** A long command that the agent left running, such as a test run, reads like a one-off schedule: “Waiting until” its time limit. The agent goes on as soon as it ends. The cross ends the command.
 - **Portal.** Its name opens [the live app](portal-and-desktop.md); its cross closes the portal. An app is not an attachment saved in the conversation.
 
 ### Ending at once

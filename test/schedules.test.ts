@@ -456,7 +456,7 @@ describe("a command in the background", () => {
     expect(options.machine.start).toHaveBeenCalledOnce();
     expect(texts()).toHaveLength(1);
     expect(texts()[0]).toMatch(
-      /was lost after \d+ s: its machine was lost\.[^]*not started again[^]*step 3/,
+      /was lost after \d+ s: it or its machine was killed\.[^]*not started again[^]*step 3/,
     );
   });
 

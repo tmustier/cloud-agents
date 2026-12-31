@@ -21,6 +21,11 @@ it("names a missing live log and reads a custom one, even if the signed-in line 
     const request = "Waiting for a model sign-in. Use test_copy_login";
     writeFileSync(join(cwd, log), request + "\n");
     expect(run(log).stdout.trim()).toBe(request);
+    writeFileSync(join(cwd, log), request + "\n[e2e 28.2s] signed in\n");
+    expect(run(log, "--until-signed-in")).toMatchObject({
+      status: 0,
+      stdout: "Signed in. The run goes on.\n",
+    });
     writeFileSync(
       join(cwd, log),
       request + "\n Test Files 1 passed\n Tests 2 passed\n Duration 1s\n",

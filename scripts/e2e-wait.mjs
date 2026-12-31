@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // Waits on the log of a live run (`npm run test:e2e > .wrangler/e2e.log 2>&1 &`) until it needs something or ends:
 // it prints the sign-in the run asks for, or its result. Usage: node scripts/e2e-wait.mjs [log] [--after-login]
+// With --until-signed-in it also returns once the run needs none, for a run that wakes its agent by itself at the end.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 
 const args = process.argv.slice(2);
 const afterLogin = args.includes("--after-login");
-const log = args.find((arg) => arg !== "--after-login") ?? ".wrangler/e2e.log";
+const untilSignedIn = args.includes("--until-signed-in");
+const log = args.find((arg) => !arg.startsWith("--")) ?? ".wrangler/e2e.log";
 // agent-default (not a user rule): 2026-12-29 — a run writes something at least every few minutes.
 const STALL_MS = 10 * 60_000;
 
@@ -23,8 +25,17 @@ if (!existsSync(log)) {
   }
 }
 
+const read = () => stripVTControlCharacters(readFileSync(log, "utf8"));
+const hasEnded = (text) => / Test Files [^]*\n\s+Duration /.test(text);
+
+if (untilSignedIn) {
+  // agent-default (not a user rule): 2026-12-31 — how long the log of the run before may stand until the new one starts.
+  for (let tries = 0; tries < 20 && hasEnded(read()); tries++) {
+    await sleep(500);
+  }
+}
+
 for (;;) {
-  const read = () => stripVTControlCharacters(readFileSync(log, "utf8"));
   const text = read();
   const asked = text.lastIndexOf("Waiting for a model sign-in.");
   const summary = text.lastIndexOf(" Test Files ");
@@ -32,7 +43,11 @@ for (;;) {
     console.log(text.slice(asked).split("\n")[0]);
     process.exit(0);
   }
-  if (summary !== -1 && /\n\s+Duration /.test(text.slice(summary))) {
+  if (untilSignedIn && summary === -1 && text.includes("] signed in")) {
+    console.log("Signed in. The run goes on.");
+    process.exit(0);
+  }
+  if (summary !== -1 && hasEnded(text.slice(summary))) {
     await sleep(1000);
     const ended = read();
     const failed = ended.lastIndexOf("Failed Tests");

@@ -206,6 +206,10 @@ export function withWakeParameter(tool: ToolRegistration): ToolRegistration {
   };
 }
 
+/** Whether it ends a line with `&` and never waits for that. */
+const leavesJob = (command: string): boolean =>
+  /(?<![&<>\\])&[ \t]*(?:#.*)?$/m.test(command) && !/^\s*wait\b|[;&]\s*wait\b/m.test(command);
+
 /** `extension`, its `bash` following the same run of a command again after a restart. */
 export function withLastingCommands(
   extension: Extension<ToolRegistration>,
@@ -231,7 +235,7 @@ export function withLastingCommands(
           if (
             typeof command !== "string" ||
             typeof seconds !== "number" ||
-            !Number.isFinite(seconds) ||
+            Number.isNaN(new Date(Date.now() + seconds * 1000).getTime()) ||
             seconds <= 0
           ) {
             throw new Error("Expected a bash command and a positive timeout in seconds.");
@@ -245,7 +249,7 @@ export function withLastingCommands(
         try {
           const result = await tool.execute(args, { ...api, env }, context);
           failed = result.isError === true;
-          if (typeof command === "string" && /(?<![&<>\\])&[ \t]*(?:#.*)?$/m.test(command)) {
+          if (typeof command === "string" && leavesJob(command)) {
             api.diagnostic({
               severity: "info",
               code: "untracked_background",

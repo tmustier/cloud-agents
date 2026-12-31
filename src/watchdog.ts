@@ -640,5 +640,5 @@ function nudge(reason: string): string {
 }
 
 function stoppedNote(calls: ReadonlyArray<string>, blockedMs: number, reason: string): string {
-  return `The watchdog interrupted you: you had been blocked for ${Math.round(blockedMs / 60_000)} min on:\n${calls.join("\n")}\nObserver: "${reason}"\nThe call was stopped. Check the state it left behind, then choose a new approach: retry with a timeout, run it in the background, or change course toward the owner's goal.`;
+  return `The watchdog interrupted you: you had been blocked for ${Math.round(blockedMs / 60_000)} min on:\n${calls.join("\n")}\nObserver: "${reason}"\nThe call was stopped. Check the state it left behind, then choose a new approach: retry with a timeout, run it in the background (in a cloud sandbox, bash with wake:true), or change course toward the owner's goal.`;
 }

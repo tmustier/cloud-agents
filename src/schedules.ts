@@ -26,11 +26,10 @@ import type {
   ScheduleRunState,
   ScriptEnd,
 } from "./schedule";
+import type { WakeCommand } from "./lasting-commands";
 import type { Sql } from "./sql";
 
 export type RunScheduleResult = "started" | "restarted" | "ended" | "running";
-
-export type CommandRequest = { id: string; command: string; seconds: number; doing?: string };
 
 type CommandProbe =
   | { running: true; output: string }
@@ -141,7 +140,7 @@ export class Schedules extends LifecycleCapability {
   }
 
   /** Queues one immediate run. The tool memo supplies the same id on replay, even after delivery or cancellation. */
-  async command({ id, command, seconds, doing }: CommandRequest): Promise<void> {
+  async command({ id, command, seconds, doing }: WakeCommand): Promise<void> {
     if (!this.#commands) {
       throw new Error("No support for background commands");
     }
@@ -363,7 +362,7 @@ export class Schedules extends LifecycleCapability {
         return undefined;
       }
       if (status === "gone") {
-        return this.#lose(schedule, notStarted ?? "its machine was lost");
+        return this.#lose(schedule, notStarted ?? "it or its machine was killed");
       }
       if (!status.running) {
         return this.#finish(schedule, {

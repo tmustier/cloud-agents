@@ -376,7 +376,7 @@ import { saidIn } from "./said";
 import { bookJudgeSpent, historyCounts, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
-import { withLastingCommands } from "./lasting-commands";
+import { withLastingCommands, withWakeParameter } from "./lasting-commands";
 import { isDaemonToken, isDesktopBookkeeping, isDaemonBookkeeping, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
@@ -584,7 +584,7 @@ GitHub: after opening a pull request, or pushing work whose checks matter, call 
 
 Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, use worker_watch and end your turn. When one does, read its details with worker_failures, find the cause in its code and do what your owner asked for. After a fix is deployed, use worker_failures again, at once and later with schedule: it fails still if the new version is among the latest occurrences. No new ones prove little when nobody has used that part since.${hasVisits ? " site_visits tells you that for your owner's knowledge base sites; for others, say that you can't see it." : ""}
 
-Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. ${target.kind === "sandbox" ? "For anything code can check, such as a site, a feed or a number, a scheduled script can run without waking you. Its output or a failure wakes you." : "A schedule sends a message to this agent. It does not run a script on the paired machine."}
+Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. ${target.kind === "sandbox" ? "For anything code can check, such as a site, a feed or a number, a scheduled script can run without waking you. Its output or a failure wakes you. For a command of your own that takes minutes, such as a test run or a build, bash with wake:true keeps the machine up until it ends and then wakes you once." : "A schedule sends a message to this agent. It does not run a script on the paired machine."}
 
 Going ahead: judge for yourself when to act and when to ask first. Say in your last message what you chose for your owner, so that they can overturn it.
 
@@ -3331,7 +3331,7 @@ export class Agent extends DurableObject<Env> {
     });
     const tools = [
       ...(images.tools ?? []),
-      ...(codingExtension().tools ?? []),
+      ...(codingExtension().tools ?? []).map(withWakeParameter),
       ...this.#agentTools("choice", "sandbox", "UTC"),
       ...featureExtensions(FEATURES, (name) =>
         this.#featureHost(name, { id: "choice", owner: "river" }, "sandbox"),
