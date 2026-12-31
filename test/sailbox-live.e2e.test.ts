@@ -13,7 +13,7 @@ import type { MachineNetwork, GuestAddress } from "../src/sandbox-machine.ts";
 import type { RemoteLease } from "../src/remote-machine.ts";
 import { fake } from "./node-worker.ts";
 
-it("runs a network-isolated Devbox, resumes processes and proxy, then grows from a clean image", async () => {
+it("runs a network-isolated Devbox, resumes processes and proxy, and grows without losing them", async () => {
   const key = process.env["SAIL_API_KEY"];
   if (!key) {
     throw new Error("Set SAIL_API_KEY to run a billable Sailbox test");
@@ -101,9 +101,13 @@ cat /proc/sys/kernel/random/boot_id; gh api user --jq .login`);
       ),
     ).toBe(first);
     await machine.pause();
-    expect(await machine.start("small")).toBe("fresh");
-    expect(machine.memoryTier.memoryMib).toBe(3072);
-    expect(await run("test ! -e /tmp/witness; echo hi | zstd | zstd -dc")).toBe("hi\n");
+    expect(await machine.start("large")).toBe("resumed");
+    expect(machine.memoryTier).toMatchObject({ memoryMib: 8192, vcpu: 4 });
+    expect(await machine.grow("huge")).toBe(true);
+    expect(machine.memoryTier).toMatchObject({ memoryMib: 16_384, vcpu: 8 });
+    expect(await run('kill -0 "$(cat /tmp/witness)"; nproc; echo hi | zstd | zstd -dc')).toBe(
+      "8\nhi\n",
+    );
   } finally {
     await machine.destroy();
   }

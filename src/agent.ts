@@ -883,26 +883,28 @@ export class Agent extends DurableObject<Env> {
           preferred: async () => {
             const { size: own, measured } = rememberedSize(ctx.storage.kv);
             const project = ctx.storage.kv.get<Project>("project");
-            const chosen = await this.#pickedSize();
-            if (chosen !== undefined) {
-              return { chosen, own, measured };
-            }
+            const picking = this.#pickedSize().then((chosen) => chosen !== undefined && { chosen });
             if (!project) {
-              return { own, measured };
+              return { own, measured, ...(await picking) };
             }
             try {
               const hint = await (
                 await this.#control()
               ).sandboxSize(project.repo, of?.parentId !== undefined, "all sizes");
               // A busy Control on the previous Worker returns just the size during rollout.
-              return { own, measured, ...(typeof hint === "string" ? { project: hint } : hint) };
+              return {
+                own,
+                measured,
+                ...(typeof hint === "string" ? { project: hint } : hint),
+                ...(await picking),
+              };
             } catch (error) {
               // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
               console.log(
                 JSON.stringify({ event: "sandbox_size_failed", error: formatError(error) }),
               );
               // agent-default (not a user rule): 2026-12-30 — keep room for a build if the project history is unavailable.
-              return { own, measured, project: "big" };
+              return { own, measured, project: "big", ...(await picking) };
             }
           },
           remember: async (sample) => {

@@ -550,6 +550,13 @@ function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
   );
 }
 
+function startSize(minimum: string, preferred: PreferredSize | undefined): string {
+  if (preferred?.chosen !== undefined) {
+    return preferredSize(preferred);
+  }
+  return preferred && adaptive(minimum) ? larger(minimum, preferredSize(preferred)) : minimum;
+}
+
 type SizeMemory = {
   preferred: () => Promise<PreferredSize>;
   remember: (sample: SizeSample) => Promise<void>;
@@ -2383,13 +2390,10 @@ CHECK`);
             target = within(preferredSize(preferred), this.#machine.sizes);
           }
           this.#running = minimum;
-        } else if (this.managedNetwork && adaptive(minimum)) {
-          preferred = await this.#size.preferred();
-          const size = preferredSize(preferred);
-          this.#running = preferred.chosen === undefined ? larger(minimum, size) : size;
-          target = this.#running;
         } else {
-          this.#running = minimum;
+          preferred = this.managedNetwork ? await this.#size.preferred() : undefined;
+          this.#running = startSize(minimum, preferred);
+          target = this.#running;
         }
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
