@@ -1001,8 +1001,10 @@ main > .place {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  --under-last: 4px;
+
   min-block-size: 0;
-  padding: 0 18px 4px;
+  padding: 0 18px var(--under-last);
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -1122,8 +1124,8 @@ main > .place {
 .focus-card .approval:not([data-full]) .approval-rest > .buttons {
   position: sticky;
   z-index: 1;
-  inset-block-end: 0;
-  padding-block: 20px 4px;
+  inset-block-end: calc(-1 * var(--under-last));
+  padding-block: 20px calc(4px + var(--under-last));
   margin-block-start: -12px;
   background: linear-gradient(transparent, var(--card) 16px);
 }

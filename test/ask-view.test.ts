@@ -61,6 +61,14 @@ describe("what an approval shows", () => {
     expect(view.fields.map(({ name }) => name)).toEqual(["To", "Subject"]);
     expect(askLines(view)).not.toContain("To book it.");
     expect(askView("linear__create_issue", { title: "Rain", reason: "" }).why).toBeUndefined();
+    const keep = { site: "console.example", label: "Key", name: "API_KEY", reason: "For the map." };
+    expect(askView("keep_secret", keep)).toMatchObject({
+      title: "Keep secret API_KEY from console.example?",
+      why: "For the map.",
+    });
+    const gone = askView("claude_artifact", { action: "delete", url: "a1", reason: "A copy." });
+    expect(gone.why).toBe("A copy.");
+    expect(gone.fields.map(({ name }) => name)).toEqual(["Action", "Url"]);
     expect(
       askView("type_secret", { secret: "CARD", site: "shop.example", reason: "£9" }).body,
     ).toBe("£9");

@@ -303,6 +303,11 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
           description:
             "Claude artifact URL (https://claude.ai/artifact/[slug-]<id> or /code/artifact/<uuid>) or id. Required for read, list_files, pin, unpin, delete, and updating an artifact this conversation did not publish.",
         },
+        reason: {
+          type: "string",
+          description:
+            "delete only: what your owner reads on the card that asks for their yes, away from this conversation and maybe hours later, on why the artifact is to go.",
+        },
         type_url: {
           type: "string",
           description:
