@@ -1,7 +1,24 @@
 import { spawn } from "node:child_process";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { sanitizeSessionLabel } from "../src/pairing.ts";
 import { renderQrTerminal } from "./qr.ts";
+
+const ANSI_ESCAPE =
+  // oxlint-disable-next-line no-control-regex -- intentionally stripping terminal escape sequences.
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+// oxlint-disable-next-line no-control-regex -- intentionally stripping ASCII control characters.
+const ASCII_CONTROL = /[\u0000-\u001f\u007f]+/g;
+
+function sanitizeSessionLabel(raw: string | undefined, fallback = "browser"): string {
+  if (raw === undefined) {
+    return fallback;
+  }
+  const cleaned = raw
+    .replaceAll(ANSI_ESCAPE, "")
+    .replaceAll(ASCII_CONTROL, "")
+    .trim()
+    .slice(0, 120);
+  return cleaned === "" ? fallback : cleaned;
+}
 
 export type ApiHelpers = {
   apiObject: (method: string, path: string, body?: unknown) => Promise<JsonObject>;
