@@ -31,7 +31,8 @@ import type { Known } from "../clients/pi-roam/shared/chat-model.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry, TimelineGap } from "../src/timeline.ts";
 import { Clipped } from "./clipped.tsx";
-import { ChatCover, Loading, BusyCloud, PosingCloud } from "./cloud.tsx";
+import { ChatCover, Loading, BusyCloud, PosingCloud, ReconnectingCloud } from "./cloud.tsx";
+import type { Pose } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useListWrites } from "./list-writes.ts";
 import { useEndings } from "./endings.ts";
@@ -1699,8 +1700,8 @@ export function Chat({
             {isCovered &&
               (!listPending || narrow) &&
               (seeksEarlier ? (
-                <div className="cover" role="status" aria-label="Finding the linked message">
-                  <BusyCloud />
+                <div className="cover" role="status">
+                  <Loading says="Finding the linked message…" />
                 </div>
               ) : (
                 <ChatCover name={agent?.name} line={move && moveLine(move)} />
@@ -1843,7 +1844,7 @@ export function Chat({
             {!isCovered && (
               <Working
                 label={workingLabel}
-                compacting={isCompacting}
+                pose={isCompacting ? "compacting" : waitsForOwner ? "waiting" : undefined}
                 isReplaced={lastKind === "event"}
               />
             )}
@@ -1921,7 +1922,14 @@ export function Chat({
         <div className="dock">
           {(savingInDock || isBehind) && (
             <p className="updating" role="status">
-              {savingInDock ? "Saving model settings…" : "Reconnecting…"}
+              {savingInDock ? (
+                "Saving model settings…"
+              ) : (
+                <>
+                  <ReconnectingCloud />
+                  Reconnecting…
+                </>
+              )}
             </p>
           )}
           {roomForArrow && toEndPresence.mounted && (
@@ -2256,19 +2264,17 @@ export function Chat({
 
 function Working({
   label,
-  compacting,
+  pose,
   isReplaced,
 }: {
   label: string | undefined;
-  compacting: boolean;
+  /** Undefined while the agent is at work. */
+  pose: Pose | undefined;
   /** The line that says who stopped it takes its place, just as high. */
   isReplaced: boolean;
 }) {
   const { mounted, shown } = usePresence(label !== undefined, WORKING_EXIT_MS);
-  const message = useMemo(
-    () => (label === undefined ? undefined : { label, compacting }),
-    [label, compacting],
-  );
+  const message = useMemo(() => (label === undefined ? undefined : { label, pose }), [label, pose]);
   const line = useRetained(message, mounted);
   if (!mounted || line === undefined || (label === undefined && isReplaced)) {
     return null;
@@ -2276,9 +2282,9 @@ function Working({
   return (
     <div className="reveal" data-open={shown ? "" : undefined}>
       <div className="reveal-inner">
-        <p className="aside" role={line.compacting ? "status" : undefined}>
+        <p className="aside" role={line.pose === "compacting" ? "status" : undefined}>
           <span className="sign">
-            {line.compacting ? <PosingCloud pose="compacting" /> : <BusyCloud />}
+            {line.pose === undefined ? <BusyCloud /> : <PosingCloud pose={line.pose} />}
           </span>
           {line.label}
         </p>

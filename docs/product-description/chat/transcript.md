@@ -115,7 +115,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening an agent can paint a saved chat or an initial page snapshot. A saved chat still awaiting a current feed after two seconds says “Reconnecting…”. With no saved chat, the agent’s name and state stand in for it under a cloud that looks at the pointer and hops when poked; the message box works meanwhile. The initial view usually goes to the end. On an unread long answer the page tries to show its beginning, with some preceding context. A question or approval can take priority. A specific message link takes precedence over both. An unknown agent address shows “no such agent” instead of a usable composer once the refusal arrives.
+Opening an agent can paint a saved chat or an initial page snapshot. A saved chat still awaiting a current feed after two seconds says “Reconnecting…”, beside a small cloud that gets shocks from two bolts. With no saved chat, the agent’s name and state stand in for it under a cloud that looks at the pointer and hops when poked; the message box works meanwhile. The initial view usually goes to the end. On an unread long answer the page tries to show its beginning, with some preceding context. A question or approval can take priority. A specific message link takes precedence over both. An unknown agent address shows “no such agent” instead of a usable composer once the refusal arrives.
 
 ### Ending at once
 

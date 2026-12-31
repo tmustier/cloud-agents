@@ -109,6 +109,7 @@
   --asks: light-dark(#d9980f, #dba33a);
   --cloud-paws: #dba48c;
   --cloud-toys: light-dark(#2b2f55, #9aa0d6);
+  --cloud-sparks: light-dark(#e39a1c, #f0c04e);
   --cloud-asks: light-dark(#e9a632, #e2ad48);
   --cloud-failed: light-dark(#e0705c, #e67e6c);
   --cloud-asleep: light-dark(#c3cbdc, #9295b8);
@@ -1560,7 +1561,7 @@ p.under {
   animation-name: none !important;
 }
 
-:is(.sign, .loading) .small-cloud {
+:is(.sign, .loading, .updating) .small-cloud {
   margin-inline-end: 0;
 }
 
@@ -1672,6 +1673,13 @@ p.under {
   translate: -55%;
 }
 
+.bolt path {
+  fill: var(--cloud-sparks);
+  stroke: var(--cloud-sparks);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
 /* It holds a ball up in each paw and has one on its head: where `juggling.ts` begins and ends. */
 .busy > .paws > :first-child {
   translate: -22% -72%;
@@ -1708,6 +1716,18 @@ p.under {
     animation: look-about 4s step-end infinite var(--loops, running);
   }
 
+  .shocked {
+    animation: shock 1.4s linear infinite var(--loops, running);
+  }
+
+  .bolt {
+    animation: strike 1.4s linear infinite var(--loops, running);
+  }
+
+  .bolt + .bolt {
+    animation-delay: -700ms;
+  }
+
   /* `cloud-acts.ts` marks them while all clouds move, and nothing of these exists in between. */
   [data-acting] > .squeezed {
     animation: squeeze 2s ease-in-out 2;
@@ -1731,6 +1751,44 @@ p.under {
 
   .small-cloud[data-acting][data-pose="retrying"] {
     animation: breathe 1.6s ease-in-out 2;
+  }
+}
+
+@keyframes strike {
+  0%,
+  8%,
+  16%,
+  30% {
+    opacity: 1;
+  }
+
+  12%,
+  38%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* At each strike of the two bolts. */
+@keyframes shock {
+  0%,
+  18%,
+  50%,
+  68%,
+  100% {
+    translate: 0;
+  }
+
+  3%,
+  11%,
+  57% {
+    translate: 5%;
+  }
+
+  7%,
+  53%,
+  61% {
+    translate: -5%;
   }
 }
 
@@ -6263,6 +6321,9 @@ img[data-awaited] {
   inset: auto 0 calc(100% + 8px) auto;
   padding: 4px 10px;
   border-radius: var(--round-full);
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: var(--glass);
   color: var(--quiet);
   backdrop-filter: blur(12px);

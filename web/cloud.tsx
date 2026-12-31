@@ -127,6 +127,24 @@ export function PosingCloud({ pose }: { pose: Pose }) {
   );
 }
 
+/** The cloud while the page has lost its line to the agent: it gets shocks from a bolt on either side. */
+export function ReconnectingCloud() {
+  return (
+    <span ref={seenWhileInSight} className="small-cloud" aria-hidden="true">
+      <Layer of="shocked">
+        <SmallFluff />
+        <path className="face" d="M35 43l9 6l-9 6M66 43l-9 6l9 6" />
+      </Layer>
+      <Layer of="bolt">
+        <path d="M12 22L2 38H9L5 51L18 33H11Z" />
+      </Layer>
+      <Layer of="bolt">
+        <path d="M95 18L84 34H91L86 47L100 29H92Z" />
+      </Layer>
+    </span>
+  );
+}
+
 export function Loading({
   what,
   says = what === undefined ? "Loading…" : `Loading ${what}…`,
