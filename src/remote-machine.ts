@@ -12,12 +12,185 @@ import type {
   SandboxMachine,
 } from "./sandbox-machine";
 
-export type RemoteLease = {
-  id: string;
-  until: number | null;
-  cpu: number;
-  memory: number;
+export type LegacyRemoteLease = {
+  readonly id: string;
+  readonly until: number | null;
+  readonly cpu: number;
+  readonly memory: number;
+  readonly phase?: undefined;
 };
+
+export type RemoteLeaseState =
+  | {
+      readonly phase: "starting";
+      readonly id: string;
+      readonly cpu: number;
+      readonly memory: number;
+      readonly until: number | null;
+    }
+  | {
+      readonly phase: "running";
+      readonly id: string;
+      readonly cpu: number;
+      readonly memory: number;
+      readonly until: number | null;
+    }
+  | {
+      readonly phase: "paused";
+      readonly id: string;
+      readonly cpu: number;
+      readonly memory: number;
+    }
+  | {
+      readonly phase: "dead";
+      readonly id: string;
+      readonly cpu: number;
+      readonly memory: number;
+    };
+
+export type RemoteLease = RemoteLeaseState | LegacyRemoteLease;
+
+export type RemoteLeaseEvent =
+  | {
+      readonly kind: "created";
+      readonly id: string;
+      readonly cpu: number;
+      readonly memory: number;
+      readonly until: number | null;
+    }
+  | { readonly kind: "installed" }
+  | {
+      readonly kind: "resumed";
+      readonly id: string;
+      readonly cpu: number;
+      readonly memory: number;
+      readonly until: number | null;
+    }
+  | { readonly kind: "renewed"; readonly until: number }
+  | { readonly kind: "renewFailed"; readonly status: number }
+  | { readonly kind: "paused" }
+  | { readonly kind: "died" };
+
+/** Lazily migrates a stored legacy `{ id, cpu, memory, until }` record into an explicit lease phase. */
+export function normalizeRemoteLease(
+  raw: RemoteLease | undefined,
+  now = Date.now(),
+): RemoteLeaseState | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (raw.phase !== undefined) {
+    return raw;
+  }
+  if (raw.until === null || raw.until > now) {
+    return {
+      phase: "running",
+      id: raw.id,
+      cpu: raw.cpu,
+      memory: raw.memory,
+      until: raw.until,
+    };
+  }
+  return {
+    phase: "paused",
+    id: raw.id,
+    cpu: raw.cpu,
+    memory: raw.memory,
+  };
+}
+
+export function isRemoteLeaseRunning(
+  lease: RemoteLeaseState | undefined,
+  now = Date.now(),
+): boolean {
+  return lease?.phase === "running" && (lease.until === null || lease.until > now);
+}
+
+export function isRemoteLeasePaused(
+  lease: RemoteLeaseState | undefined,
+  now = Date.now(),
+): boolean {
+  return (
+    lease?.phase === "paused" ||
+    (lease?.phase === "running" && lease.until !== null && lease.until <= now)
+  );
+}
+
+export function remoteLeaseRenewAt(
+  lease: RemoteLeaseState | undefined,
+  renewalSeconds: number | undefined,
+  now = Date.now(),
+): number | undefined {
+  return lease?.phase === "running" &&
+    lease.until !== null &&
+    lease.until > now &&
+    renewalSeconds !== undefined
+    ? lease.until - renewalSeconds * 500
+    : undefined;
+}
+
+/** Pure transition function for remote VM lease phases (`starting | running | paused | dead`). */
+export function transitionRemoteLease(
+  lease: RemoteLeaseState | undefined,
+  event: RemoteLeaseEvent,
+): RemoteLeaseState | undefined {
+  switch (event.kind) {
+    case "created":
+      return {
+        phase: "starting",
+        id: event.id,
+        cpu: event.cpu,
+        memory: event.memory,
+        until: event.until,
+      };
+    case "installed":
+      if (lease?.phase !== "starting") {
+        return lease;
+      }
+      return {
+        phase: "running",
+        id: lease.id,
+        cpu: lease.cpu,
+        memory: lease.memory,
+        until: lease.until,
+      };
+    case "resumed":
+      return {
+        phase: "running",
+        id: event.id,
+        cpu: event.cpu,
+        memory: event.memory,
+        until: event.until,
+      };
+    case "renewed":
+      if (lease?.phase !== "running") {
+        return lease;
+      }
+      return { ...lease, until: event.until };
+    case "renewFailed":
+      if (lease?.phase !== "running") {
+        return lease;
+      }
+      if (event.status === 404) {
+        return { phase: "dead", id: lease.id, cpu: lease.cpu, memory: lease.memory };
+      }
+      if (event.status === 409) {
+        return { phase: "paused", id: lease.id, cpu: lease.cpu, memory: lease.memory };
+      }
+      return lease;
+    case "paused":
+      if (lease === undefined || lease.phase === "dead") {
+        return lease;
+      }
+      return { phase: "paused", id: lease.id, cpu: lease.cpu, memory: lease.memory };
+    case "died":
+      if (lease === undefined) {
+        return undefined;
+      }
+      return { phase: "dead", id: lease.id, cpu: lease.cpu, memory: lease.memory };
+  }
+}
+
 export type RemoteOptions = {
   load: () => RemoteLease | undefined;
   save: (lease: RemoteLease | undefined) => void;
@@ -70,34 +243,51 @@ export abstract class RemoteMachine implements SandboxMachine {
   }
   protected readonly options: RemoteOptions;
   lastStart?: { from: "memory" | "image"; machineId?: string };
-  protected lease: RemoteLease | undefined;
-  protected last: RemoteLease | undefined;
+  protected lease: RemoteLeaseState | undefined;
+  protected last: RemoteLeaseState | undefined;
   constructor(options: RemoteOptions) {
     this.options = options;
     this.network = options.proxy ? "proxy" : "offline";
-    this.lease = this.last = options.load();
+    const initial = normalizeRemoteLease(options.load());
+    this.last = initial;
+    this.lease = initial?.phase === "dead" ? undefined : initial;
   }
   get memoryTier() {
     const memoryMib = this.lease?.memory ?? 2048;
     return { size: memoryTier(memoryMib), memoryMib, vcpu: this.lease?.cpu ?? 2 };
   }
   get running() {
-    return this.lease !== undefined && (this.lease.until === null || this.lease.until > Date.now());
+    return isRemoteLeaseRunning(this.lease);
   }
   get renewAt() {
-    return this.running && this.lease?.until && this.options.renewal
-      ? this.lease.until - this.options.renewal.seconds * 500
-      : undefined;
+    return remoteLeaseRenewAt(this.lease, this.options.renewal?.seconds);
   }
   get paused() {
-    return this.lease !== undefined && !this.running;
+    return isRemoteLeasePaused(this.lease);
   }
-  #keep(lease: RemoteLease | undefined) {
-    this.lease = lease;
-    if (lease) {
-      this.last = lease;
+  protected get execLease():
+    | Extract<RemoteLeaseState, { phase: "starting" | "running" }>
+    | undefined {
+    const lease = this.lease;
+    if (lease === undefined) {
+      return undefined;
     }
-    this.options.save(lease);
+    if (lease.phase === "starting" || (lease.phase === "running" && isRemoteLeaseRunning(lease))) {
+      return lease;
+    }
+    return undefined;
+  }
+  #keep(next: RemoteLeaseState | undefined) {
+    if (next !== undefined) {
+      this.last = next;
+    }
+    if (next === undefined || next.phase === "dead") {
+      this.lease = undefined;
+      this.options.save(undefined);
+    } else {
+      this.lease = next;
+      this.options.save(next);
+    }
   }
   async configure({ egress, routed, allowedDomains }: MachineNetwork) {
     if (routed || (this.network === "offline" && allowedDomains !== undefined)) {
@@ -117,7 +307,7 @@ export abstract class RemoteMachine implements SandboxMachine {
     return this.#proxy?.failure;
   }
   async ensureNetwork() {
-    if (this.lease && this.running && this.network === "proxy") {
+    if (this.lease?.phase === "running" && this.running && this.network === "proxy") {
       if (!this.#proxy) {
         throw new Error("Guest network not configured");
       }
@@ -129,7 +319,7 @@ export abstract class RemoteMachine implements SandboxMachine {
           const result = await this.options.call({ action: "connect", id: lease.id });
           await result.body?.cancel();
           if (result.status === 404 && this.lease === lease) {
-            this.#keep(undefined);
+            this.#keep(transitionRemoteLease(lease, { kind: "died" }));
           }
         }
         throw error;
@@ -137,6 +327,9 @@ export abstract class RemoteMachine implements SandboxMachine {
     }
   }
   async start(instance = "compact"): Promise<"fresh" | "resumed"> {
+    if (this.lease?.phase === "starting") {
+      await this.destroy();
+    }
     this.lastStart = this.lease ? { from: "memory", machineId: this.lease.id } : { from: "image" };
     const memoryMib = allocation(adaptive(instance) ? instance : "compact").memoryMib;
     if (this.lease && adaptive(instance) && this.lease.memory < memoryMib) {
@@ -145,6 +338,9 @@ export abstract class RemoteMachine implements SandboxMachine {
     const prior = this.lease;
     const until = this.options.renewal ? Date.now() + 1000 * this.options.renewal.seconds : null;
     const resumed = prior && (await this.options.call({ action: "connect", id: prior.id }));
+    if (resumed?.status === 404) {
+      this.#keep(transitionRemoteLease(prior, { kind: "died" }));
+    }
     if (!resumed || resumed.status === 404) {
       this.lastStart = { from: "image" };
     }
@@ -161,15 +357,11 @@ export abstract class RemoteMachine implements SandboxMachine {
       throw new Error(`${this.label} did not report its machine size`);
     }
     this.lastStart.machineId = id;
-    this.#keep({
-      id,
-      cpu,
-      memory,
-      until,
-    });
     if (resumed?.ok) {
+      this.#keep(transitionRemoteLease(this.lease, { kind: "resumed", id, cpu, memory, until }));
       return "resumed";
     }
+    this.#keep(transitionRemoteLease(this.lease, { kind: "created", id, cpu, memory, until }));
     try {
       if (cpu !== 2 || memory !== memoryMib) {
         throw new Error(
@@ -177,6 +369,7 @@ export abstract class RemoteMachine implements SandboxMachine {
         );
       }
       await this.install();
+      this.#keep(transitionRemoteLease(this.lease, { kind: "installed" }));
       return "fresh";
     } catch (error) {
       await this.destroy();
@@ -203,14 +396,17 @@ touch ${READY}
 ${SAMPLE_MEMORY}`;
   }
   async exec(argv: Array<string>, options?: ProcessOptions) {
+    if (!this.running) {
+      throw new Error(`The ${this.label} sandbox is asleep`);
+    }
     return this.process(
       argv,
       this.network === "proxy" ? { ...options, env: { ...proxyEnv, ...options?.env } } : options,
     );
   }
   protected async process(argv: Array<string>, options?: ProcessOptions) {
-    const lease = this.lease;
-    if (!lease || !this.running) {
+    const lease = this.execLease;
+    if (!lease) {
       throw new Error(`The ${this.label} sandbox is asleep`);
     }
     return this.run(
@@ -234,7 +430,12 @@ ${SAMPLE_MEMORY}`;
     const until = Date.now() + renewal.seconds * 1000;
     const response = await renewal.renew(lease.id);
     if (this.lease === lease) {
-      this.#keep({ ...lease, until: response.ok ? until : 0 });
+      const next = response.ok
+        ? transitionRemoteLease(lease, { kind: "renewed", until })
+        : transitionRemoteLease(lease, { kind: "renewFailed", status: response.status });
+      if (next !== lease) {
+        this.#keep(next);
+      }
     }
   }
   async pause() {
@@ -245,14 +446,16 @@ ${SAMPLE_MEMORY}`;
       if (!response.ok && response.status !== 404) {
         throw new Error(`${this.label} pause failed (HTTP ${response.status})`);
       }
-      this.#keep(response.status === 404 ? undefined : { ...lease, until: 0 });
+      this.#keep(
+        transitionRemoteLease(lease, { kind: response.status === 404 ? "died" : "paused" }),
+      );
     }
   }
   async destroy() {
     await this.#proxy?.disconnect();
     if (this.lease) {
       await this.options.call({ action: "remove", id: this.lease.id });
-      this.#keep(undefined);
+      this.#keep(transitionRemoteLease(this.lease, { kind: "died" }));
     }
   }
 }

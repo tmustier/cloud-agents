@@ -10,16 +10,23 @@ const ID = "sandbox-rest";
 // agent-default (not a user rule): 2026-12-31 — how long a check runs inside its alarm before it goes on by itself.
 export const REST_INLINE_MS = 20_000;
 
+export type SandboxRestPhase = "idle" | "armed" | "running";
+
 /** Keeps a durable idle check for as long as a machine runs. */
 export class SandboxRest extends LifecycleCapability {
   readonly #rest: () => Promise<number | undefined>;
   readonly #isAwake: () => boolean;
   #pending: { since: number; done: Promise<void> } | undefined;
+  #phase: SandboxRestPhase = "idle";
 
   constructor(rest: () => Promise<number | undefined>, isAwake: () => boolean) {
     super("cloud-agent-sandbox-rest");
     this.#rest = rest;
     this.#isAwake = isAwake;
+  }
+
+  get phase(): SandboxRestPhase {
+    return this.#phase;
   }
 
   async arm(): Promise<void> {
@@ -28,6 +35,9 @@ export class SandboxRest extends LifecycleCapability {
       throw new Error("Sandbox idle checks are not installed");
     }
     await jobs.push({ id: ID, fn: "rest", time: Date.now(), singleflight: true });
+    if (this.#phase !== "running") {
+      this.#phase = "armed";
+    }
   }
 
   async recover(): Promise<void> {
@@ -37,12 +47,18 @@ export class SandboxRest extends LifecycleCapability {
       if (services && (await services.storage.getAlarm()) === null) {
         await services.jobs.rearm();
       }
+    } else if (this.#phase !== "running") {
+      this.#phase = "idle";
     }
   }
 
   async repair(): Promise<void> {
     if (this.#isAwake() && !this.lifecycleServices?.jobs.get(ID)) {
       await this.arm();
+    } else if (this.#isAwake() && this.#phase === "idle") {
+      this.#phase = "armed";
+    } else if (!this.#isAwake() && this.#phase !== "running") {
+      this.#phase = "idle";
     }
   }
 
@@ -51,6 +67,7 @@ export class SandboxRest extends LifecycleCapability {
       this.#logSlow(this.#pending.since);
       return { rescheduleAt: Date.now() + BUSY_LOOK_MS };
     }
+    this.#phase = "running";
     const since = Date.now();
     const work = this.#rest();
     const settled = work.then(
@@ -63,14 +80,19 @@ export class SandboxRest extends LifecycleCapability {
     clearTimeout(timer);
     if (first !== "late") {
       if ("error" in first) {
+        this.#phase = this.#isAwake() ? "armed" : "idle";
         throw first.error;
       }
+      this.#phase = first.again === undefined ? "idle" : "armed";
       return first.again === undefined ? undefined : { rescheduleAt: first.again };
     }
     const done = settled.then((result) => {
       this.#pending = undefined;
       if ("error" in result) {
+        this.#phase = this.#isAwake() ? "armed" : "idle";
         this.#logFailed(result.error);
+      } else {
+        this.#phase = result.again === undefined ? "idle" : "armed";
       }
     });
     this.#pending = { since, done };
@@ -81,7 +103,9 @@ export class SandboxRest extends LifecycleCapability {
 
   onJobError(_context: LifecycleJobContext, error: unknown): LifecycleJobOutcome {
     this.#logFailed(error);
-    return this.#isAwake() ? { rescheduleAt: Date.now() + BUSY_LOOK_MS } : undefined;
+    const awake = this.#isAwake();
+    this.#phase = awake ? "armed" : "idle";
+    return awake ? { rescheduleAt: Date.now() + BUSY_LOOK_MS } : undefined;
   }
 
   #logFailed(error: unknown): void {

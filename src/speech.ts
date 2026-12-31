@@ -40,10 +40,85 @@ function randomToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export type SpeechPhase =
+  | { readonly kind: "stopped" }
+  | { readonly kind: "starting"; readonly token: string; readonly startedAt: number }
+  | {
+      readonly kind: "polling";
+      readonly token: string;
+      readonly startedAt: number;
+      readonly deadline: number;
+    }
+  | { readonly kind: "ready"; readonly token: string; readonly lastTouch: number }
+  | { readonly kind: "failed"; readonly error: string };
+
+export type SpeechEvent =
+  | { readonly kind: "beginStart"; readonly token: string; readonly now: number }
+  | { readonly kind: "containerStarted"; readonly now: number; readonly timeoutMs: number }
+  | { readonly kind: "healthPassed"; readonly now: number }
+  | { readonly kind: "startFailed"; readonly error: string }
+  | { readonly kind: "touched"; readonly now: number }
+  | { readonly kind: "reconcile"; readonly running: boolean; readonly persistedToken?: string };
+
+export const INITIAL_SPEECH_PHASE: SpeechPhase = { kind: "stopped" };
+
+/** Reconstructs the speech container phase after a DO restart from live container state and KV. */
+export function recoverSpeechPhase(
+  running: boolean,
+  persistedToken: string | undefined,
+): SpeechPhase {
+  return running && persistedToken !== undefined
+    ? { kind: "ready", token: persistedToken, lastTouch: 0 }
+    : INITIAL_SPEECH_PHASE;
+}
+
+/** Pure transition function for Speech container startup, health polling, readiness, and failure. */
+export function transitionSpeech(state: SpeechPhase, event: SpeechEvent): SpeechPhase {
+  switch (event.kind) {
+    case "beginStart":
+      return { kind: "starting", token: event.token, startedAt: event.now };
+    case "containerStarted":
+      if (state.kind !== "starting") {
+        return state;
+      }
+      return {
+        kind: "polling",
+        token: state.token,
+        startedAt: state.startedAt,
+        deadline: event.now + event.timeoutMs,
+      };
+    case "healthPassed":
+      if (state.kind !== "polling") {
+        return state;
+      }
+      return { kind: "ready", token: state.token, lastTouch: event.now };
+    case "startFailed":
+      if (state.kind !== "starting" && state.kind !== "polling") {
+        return state;
+      }
+      return { kind: "failed", error: event.error };
+    case "touched":
+      if (state.kind !== "ready") {
+        return state;
+      }
+      return { ...state, lastTouch: event.now };
+    case "reconcile":
+      if (state.kind === "starting" || state.kind === "polling") {
+        return state;
+      }
+      if (event.running && event.persistedToken !== undefined) {
+        return state.kind === "ready" && state.token === event.persistedToken
+          ? state
+          : { kind: "ready", token: event.persistedToken, lastTouch: 0 };
+      }
+      return state.kind === "failed" ? state : INITIAL_SPEECH_PHASE;
+  }
+}
+
 /** Shared pi-speech container DO: serves STT/TTS rooms, voice list and voice samples. */
 export class Speech extends DurableObject<Env> {
+  #phase: SpeechPhase = INITIAL_SPEECH_PHASE;
   #starting?: Promise<string>;
-  #lastTouch = 0;
 
   /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
   revision(): string {
@@ -66,11 +141,14 @@ export class Speech extends DurableObject<Env> {
   }
 
   #touch(): void {
-    const now = Date.now();
-    if (now - this.#lastTouch < 60_000) {
+    if (this.#phase.kind !== "ready") {
       return;
     }
-    this.#lastTouch = now;
+    const now = Date.now();
+    if (now - this.#phase.lastTouch < 60_000) {
+      return;
+    }
+    this.#phase = transitionSpeech(this.#phase, { kind: "touched", now });
     const { container } = this.ctx;
     if (container?.running === true) {
       void container.setInactivityTimeout(this.env.SPEECH_IDLE_MS).catch(() => {});
@@ -83,9 +161,14 @@ export class Speech extends DurableObject<Env> {
     }
     const container = this.#container();
     const existingToken = this.ctx.storage.kv.get<string>("token");
-    if (container.running && existingToken !== undefined) {
+    this.#phase = transitionSpeech(this.#phase, {
+      kind: "reconcile",
+      running: container.running,
+      ...(existingToken !== undefined && { persistedToken: existingToken }),
+    });
+    if (this.#phase.kind === "ready") {
       this.#touch();
-      return existingToken;
+      return this.#phase.token;
     }
     this.#starting = this.#startContainer(container).finally(() => {
       this.#starting = undefined;
@@ -94,6 +177,7 @@ export class Speech extends DurableObject<Env> {
   }
 
   async #startContainer(container: Container): Promise<string> {
+    this.ctx.storage.kv.delete("token");
     if (container.running) {
       await container.destroy("restarting speech server with fresh token");
     }
@@ -102,34 +186,58 @@ export class Speech extends DurableObject<Env> {
       throw new Error("The speech image is not bound");
     }
     const token = randomToken();
-    this.ctx.storage.kv.put("token", token);
-    container.start({
-      instance: INSTANCE,
-      image,
-      enableInternet: false,
-      env: {
-        HOST: "0.0.0.0",
-        PORT: String(PORT),
-        VOICE_TOKEN: token,
-      },
+    this.#phase = transitionSpeech(this.#phase, {
+      kind: "beginStart",
+      token,
+      now: Date.now(),
     });
-    await container.setInactivityTimeout(this.env.SPEECH_IDLE_MS);
-    this.#lastTouch = Date.now();
-    const deadline = Date.now() + READY_TIMEOUT_MS;
-    while (Date.now() < deadline) {
-      try {
-        const res = await container.getTcpPort(PORT).fetch(`http://127.0.0.1:${PORT}/health`);
-        if (res.ok) {
-          return token;
-        }
-      } catch {
-        // Container is still booting its HTTP listener.
-      }
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, READY_POLL_MS);
+    try {
+      container.start({
+        instance: INSTANCE,
+        image,
+        enableInternet: false,
+        env: {
+          HOST: "0.0.0.0",
+          PORT: String(PORT),
+          VOICE_TOKEN: token,
+        },
       });
+      await container.setInactivityTimeout(this.env.SPEECH_IDLE_MS);
+      this.#phase = transitionSpeech(this.#phase, {
+        kind: "containerStarted",
+        now: Date.now(),
+        timeoutMs: READY_TIMEOUT_MS,
+      });
+      while (this.#phase.kind === "polling" && Date.now() < this.#phase.deadline) {
+        try {
+          const res = await container.getTcpPort(PORT).fetch(`http://127.0.0.1:${PORT}/health`);
+          if (res.ok) {
+            this.ctx.storage.kv.put("token", token);
+            this.#phase = transitionSpeech(this.#phase, {
+              kind: "healthPassed",
+              now: Date.now(),
+            });
+            return token;
+          }
+        } catch {
+          // Container is still booting its HTTP listener.
+        }
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, READY_POLL_MS);
+        });
+      }
+      throw new Error("Speech server did not start in time.");
+    } catch (error) {
+      this.ctx.storage.kv.delete("token");
+      this.#phase = transitionSpeech(this.#phase, {
+        kind: "startFailed",
+        error: formatError(error),
+      });
+      if (container.running) {
+        await container.destroy("speech server failed to start").catch(() => {});
+      }
+      throw error;
     }
-    throw new Error("Speech server did not start in time.");
   }
 
   async #isWebSessionActive(sessionId: string): Promise<boolean> {

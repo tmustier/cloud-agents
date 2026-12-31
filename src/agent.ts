@@ -7,7 +7,7 @@ import { finishRetry, prepareRetry } from "./agent-retry-now.ts";
 import { RunControl } from "./run-control.ts";
 import type { Admission, ApprovalAddress } from "./run-control.ts";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
-import type { TrialFeature } from "./sandbox-trial";
+import type { PendingTrialHandoff, TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
 import type { RemoteLease } from "./remote-machine";
 import { E2bMachine } from "./e2b-machine";
@@ -1055,7 +1055,7 @@ export class Agent extends DurableObject<Env> {
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
         const trial = record?.sandboxTrial !== undefined;
-        const pending = ctx.storage.kv.get<{ at: number; feature: TrialFeature }>("trialHandoff");
+        const pending = ctx.storage.kv.get<PendingTrialHandoff>("trialHandoff");
         if (record && pending) {
           await this.#finishHandoff(record, pending.at, pending.feature);
         }
@@ -5845,22 +5845,47 @@ export class Agent extends DurableObject<Env> {
   async #requireCloudflare(feature: TrialFeature): Promise<void> {
     const { kv } = this.ctx.storage;
     const record = kv.get<AgentRecord>("record");
-    if (!record?.sandboxTrial || record.sandboxProvider === "cloudflare") {
+    if (!record?.sandboxTrial) {
+      return;
+    }
+    const pending = kv.get<PendingTrialHandoff>("trialHandoff");
+    if (record.sandboxProvider === "cloudflare") {
+      if (pending) {
+        await this.#handoff.move(async () => {
+          const latest = kv.get<AgentRecord>("record") ?? record;
+          const stillPending = kv.get<PendingTrialHandoff>("trialHandoff");
+          if (stillPending) {
+            await this.#finishHandoff(latest, stillPending.at, stillPending.feature);
+          }
+        });
+      }
       return;
     }
     await this.#handoff.move(async () => {
+      const latest = kv.get<AgentRecord>("record") ?? record;
+      if (!latest.sandboxTrial) {
+        return;
+      }
+      if (latest.sandboxProvider === "cloudflare") {
+        const stillPending = kv.get<PendingTrialHandoff>("trialHandoff");
+        if (stillPending) {
+          await this.#finishHandoff(latest, stillPending.at, stillPending.feature);
+        }
+        return;
+      }
       await this.sandbox.retireForHandoff();
       const at = Date.now();
-      const latest = kv.get<AgentRecord>("record") ?? record;
-      delete latest.sandboxEgress;
-      latest.sandboxProvider = "cloudflare";
-      kv.put("record", latest);
-      kv.put("trialHandoff", { at, feature });
-      this.#sandbox = this.#makeSandbox(latest);
+      const switched: AgentRecord = { ...latest, sandboxProvider: "cloudflare" };
+      delete switched.sandboxEgress;
+      this.ctx.storage.transactionSync(() => {
+        kv.put("record", switched);
+        kv.put("trialHandoff", { at, feature } satisfies PendingTrialHandoff);
+      });
+      this.#sandbox = this.#makeSandbox(switched);
       this.#sandboxNotice(
         `Moved to Cloudflare for ${feature}. The workspace came along; running programs did not.`,
       );
-      await this.#finishHandoff(latest, at, feature);
+      await this.#finishHandoff(switched, at, feature);
     });
   }
 

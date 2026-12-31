@@ -104,7 +104,8 @@ ${this.daemonScript()}`,
     }
   }
   async #upload(path: string, body: BodyInit, length?: number) {
-    if (!this.lease || !this.running) {
+    const lease = this.execLease;
+    if (!lease) {
       throw new Error("The Sailbox sandbox is asleep");
     }
     const init = {
@@ -115,7 +116,7 @@ ${this.daemonScript()}`,
     };
     const response = await this.options.call({
       action: "process",
-      id: this.lease.id,
+      id: lease.id,
       request: new Request(
         `https://guest.internal/files?path=${encodeURIComponent(path)}&mode=384`,
         init,

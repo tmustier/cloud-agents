@@ -75,6 +75,21 @@ import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, SandboxStart, StartStage, WakeReason } from "./sandbox-usage";
 import { adaptive, allocation, larger, needs, preferredSize } from "./sandbox-size";
 import type { PreferredSize, SizeSample } from "./sandbox-size";
+import {
+  beginWorkspaceRestore,
+  canKeepSetupSnapshot,
+  canSnapshotSetup,
+  completeWorkspaceSave,
+  finishWorkspaceRestore,
+  INITIAL_SANDBOX_HOST_STATE,
+  INITIAL_SETUP_SHARING_PHASE,
+  marksOfWorkspaceSync,
+  markWorkspaceDirty,
+  transitionSandboxHost,
+  transitionSetupSharing,
+  workspaceSyncPhaseOf,
+} from "./sandbox-state";
+import type { SandboxHostState, SetupSharingPhase, WorkspaceSyncPhase } from "./sandbox-state";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
 import type { MachineNetwork, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
@@ -526,14 +541,13 @@ export class Sandbox {
   readonly #restored: (problem: string | undefined) => Promise<void>;
   readonly #project: ProjectOptions;
   readonly #keepAlive: () => Promise<void>;
-  #isPrepared = false;
+  #host: SandboxHostState = INITIAL_SANDBOX_HOST_STATE;
   #loadingKb: Promise<boolean> | undefined;
   readonly #secrets: () => Promise<string>;
   /** Which secrets the running machine has loaded; undefined when that failed or is not known. */
   #loadedSecrets: string | undefined;
   #loading: Promise<void> | undefined;
-  /** Names the machine for as long as nobody could have left something of their own on it. */
-  #untouched: symbol | undefined;
+  #setupSharing: SetupSharingPhase = INITIAL_SETUP_SHARING_PHASE;
   #projectInterrupted = false;
   #projectLaunch: "started" | "reused" | undefined;
   #launching: Promise<void> | undefined;
@@ -542,11 +556,9 @@ export class Sandbox {
   #routingEnabled = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
-  #epoch = 0;
   /** The machine whose end would come as a surprise. */
   #watched: symbol | undefined;
   #transition: Promise<void> | undefined;
-  #retired = false;
   #saving:
     | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
     | undefined;
@@ -651,6 +663,10 @@ export class Sandbox {
     this.#folder = options.folder;
     this.#nextFolder = options.nextFolder;
     this.#machine = options.machine;
+    this.#host = transitionSandboxHost(INITIAL_SANDBOX_HOST_STATE, {
+      kind: "reconcile",
+      running: options.machine.running,
+    });
     this.#profile = new SandboxProfile(options.machine, options.profile, options.tellAgent);
     this.#kb = options.kb;
     this.#files = options.files;
@@ -677,7 +693,7 @@ export class Sandbox {
     this.terminal = new SandboxTerminal({
       open: async (size, resume) => {
         await this.#enter("terminal");
-        this.#untouched = undefined;
+        this.#taintSetup();
         return openShell(connect, scope, resume, {
           ...size,
           cwd: this.#folder(),
@@ -722,7 +738,7 @@ export class Sandbox {
         await this.#machine.setInactivityTimeout(this.#inactivityMs);
       }
       this.#watch();
-      if (!this.#restoring.get()) {
+      if (!this.#isRestoring()) {
         this.terminal.recover(this.#shellUntil);
         if (!this.#workedAt) {
           this.noteActivity();
@@ -752,27 +768,68 @@ export class Sandbox {
   }
 
   get canChooseProfile(): boolean {
-    return this.#machine.desktop && !this.#machine.running && this.#transition === undefined;
+    return (
+      this.#machine.desktop &&
+      !this.#machine.running &&
+      this.#transition === undefined &&
+      this.#host.phase !== "retired"
+    );
+  }
+
+  #syncHost(): SandboxHostState {
+    this.#host = transitionSandboxHost(this.#host, {
+      kind: "reconcile",
+      running: this.#machine.running,
+    });
+    return this.#host;
+  }
+
+  #workspaceSyncPhase(): WorkspaceSyncPhase {
+    return workspaceSyncPhaseOf(this.#machine, {
+      unsaved: this.#unsaved.get(),
+      restoring: this.#restoring.get(),
+    });
+  }
+
+  #writeWorkspaceSync(phase: WorkspaceSyncPhase): void {
+    const marks = marksOfWorkspaceSync(phase);
+    if (this.#unsaved.get() !== marks.unsaved) {
+      this.#unsaved.set(marks.unsaved);
+    }
+    if (this.#restoring.get() !== marks.restoring) {
+      this.#restoring.set(marks.restoring);
+    }
+  }
+
+  #isRestoring(): boolean {
+    return this.#workspaceSyncPhase().kind === "restoring";
+  }
+
+  #taintSetup(): void {
+    this.#setupSharing = transitionSetupSharing(this.#setupSharing, { kind: "taint" });
   }
 
   async checkpoint() {
-    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(false);
+    const warning = this.#isRestoring() ? undefined : await this.#profile.saveWithWarning(false);
     return { workspace: (await this.saveWorkspace()) ?? null, warning };
   }
 
   get dirty(): boolean {
-    return this.#unsaved.get();
+    const phase = this.#workspaceSyncPhase();
+    return (
+      phase.kind === "dirty" ||
+      phase.kind === "lostWork" ||
+      (phase.kind === "restoring" && phase.hadUnsaved)
+    );
   }
 
   #markUnsaved(): void {
-    // Until a new container has its files, the mark says whether the last one lost any.
-    if (!this.#machine.running || this.#restoring.get()) {
+    const { next, marked } = markWorkspaceDirty(this.#workspaceSyncPhase(), this.#machine.running);
+    if (!marked) {
       return;
     }
     this.#marks++;
-    if (!this.#unsaved.get()) {
-      this.#unsaved.set(true);
-    }
+    this.#writeWorkspaceSync(next);
     if (this.#routine === undefined) {
       this.#routine = setTimeout(() => {
         this.#routine = undefined;
@@ -802,7 +859,7 @@ export class Sandbox {
   async openDaemon(token: string): Promise<DaemonProcess> {
     await this.#enter("daemon");
     await this.#linkNextFolder();
-    this.#untouched = undefined;
+    this.#taintSetup();
     this.#markUnsaved();
     return this.#machine.exec(
       [
@@ -835,7 +892,7 @@ export class Sandbox {
       );
     }
     await this.#enter("desktop");
-    this.#untouched = undefined;
+    this.#taintSetup();
     this.#markUnsaved();
     return this.#desktopToken();
   }
@@ -1049,7 +1106,7 @@ export class Sandbox {
 
   /** What a server in the sandbox answers; undefined when it sleeps or nothing listens on `port`. */
   async visit(port: number, request: Request): Promise<Response | undefined> {
-    if (!this.#machine.running || this.#restoring.get()) {
+    if (!this.#machine.running || this.#isRestoring()) {
       return undefined;
     }
     this.#lastScript = undefined;
@@ -1069,6 +1126,7 @@ export class Sandbox {
   /** Runs bash in the workspace once the project is set up, waking the sandbox; what it printed. */
   async run(script: string, env: Record<string, string>): Promise<string> {
     await this.ready();
+    this.#taintSetup();
     this.#markUnsaved();
     const proc = await this.#machine.exec(["bash", "-c", `${AWAIT_READY}\n${script}`], {
       cwd: this.#folder(),
@@ -1079,7 +1137,7 @@ export class Sandbox {
 
   /** Saves what servers wrote while no agent worked: all of the machine once `isQuiet`, until then its files. */
   async saveVisits(isQuiet: boolean): Promise<void> {
-    if (!this.#machine.running || this.#restoring.get() || this.#active > 0) {
+    if (!this.#machine.running || this.#isRestoring() || this.#active > 0) {
       return;
     }
     const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key, true);
@@ -1103,7 +1161,7 @@ export class Sandbox {
   /** Starts a script that goes on by itself, waking the sandbox. */
   async startScript(id: string, script: string, seconds: number): Promise<void> {
     await this.#enter("script");
-    this.#untouched = undefined;
+    this.#taintSetup();
     const folder = scriptFolder(id);
     const schedule = scriptFolder(id.split(".", 1)[0] ?? id);
     const prune = `for old in ${schedule} ${schedule}.*; do if [ -e "$old/exit" ]; then rm -rf "$old"; fi; done`;
@@ -1232,7 +1290,7 @@ export class Sandbox {
   #connect(): { connection: Connection; env: ExecutionEnv } {
     if (this.#current === undefined) {
       const gen = Symbol();
-      const epoch = this.#epoch;
+      const epoch = this.#host.epoch;
       const connection = new TrackedConnection(
         { transport: (token, events) => this.#open(epoch, token, events) },
         () => {
@@ -1294,7 +1352,7 @@ export class Sandbox {
       const reason = formatError(error);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "save_failed", agentId: this.#agentId, error: reason }));
-      if (this.#machine.running && !this.#restoring.get()) {
+      if (this.#machine.running && !this.#isRestoring()) {
         const last = await this.#loadWorkspace().catch(() => null);
         const age =
           last === null
@@ -1317,7 +1375,7 @@ export class Sandbox {
   /** What the agent changed in `/workspace`, from the running container; never starts one. */
   /** The workspace's files by path, without those git ignores. Wakes the sandbox. */
   async listFiles(): Promise<Array<string>> {
-    await this.#start(this.#epoch, "files");
+    await this.#start(this.#host.epoch, "files");
     const list = `${AWAIT_READY}; ${AWAIT_CODE}; if command -v rg >/dev/null; then rg --files --hidden --glob '!.git' --sort path; else find . -name .git -prune -o -type f -printf '%P\\n' | sort; fi | head -n ${MAX_LISTED}`;
     const proc = await this.#machine.exec(["sh", "-c", list], { cwd: this.#folder() });
     if (proc.stdout === null) {
@@ -1371,7 +1429,7 @@ export class Sandbox {
       await this.ready();
     }
     await this.stop();
-    this.#retired = true;
+    this.#host = transitionSandboxHost(this.#host, { kind: "retire" });
   }
 
   async stopForAgent(): Promise<string | undefined> {
@@ -1405,7 +1463,7 @@ export class Sandbox {
     if (this.#machine.paused && this.dirty && !options?.force) {
       await this.ready();
     }
-    let warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
+    let warning = this.#isRestoring() ? undefined : await this.#profile.saveWithWarning(true);
     try {
       await this.saveWorkspace();
     } catch (error) {
@@ -1452,7 +1510,7 @@ export class Sandbox {
   }
 
   async checkMemory(): Promise<void> {
-    if (this.running && !this.#restoring.get()) {
+    if (this.running && !this.#isRestoring()) {
       await this.#logUsage(true);
     }
   }
@@ -1521,7 +1579,7 @@ export class Sandbox {
   }
 
   async #doSaveWorkspace(isRoutine: boolean): Promise<WorkspaceSnapshotRecord | undefined> {
-    if (this.#restoring.get()) {
+    if (this.#isRestoring()) {
       throw new Error("The sandbox does not have its files yet");
     }
     const begun = Date.now();
@@ -1580,8 +1638,14 @@ export class Sandbox {
     await this.#saveWorkspaceRecord(record);
     if (record.changedWhilePacked) {
       this.#markUnsaved();
-    } else if (marks === this.#marks && !wasBusy) {
-      this.#unsaved.set(false);
+    } else {
+      this.#writeWorkspaceSync(
+        completeWorkspaceSave(this.#workspaceSyncPhase(), {
+          changedWhilePacked: false,
+          marksUnchanged: marks === this.#marks,
+          wasBusy,
+        }),
+      );
     }
     if (!reuse) {
       await this.#deleteLoose(retired);
@@ -1866,9 +1930,11 @@ CHECK`);
   }
 
   async #whileStopped<T>(change: () => Promise<T>): Promise<T | false> {
+    this.#syncHost();
     if (this.#machine.running || this.#transition !== undefined || this.#saving !== undefined) {
       return false;
     }
+    this.#host = transitionSandboxHost(this.#host, { kind: "beginMaintenance" });
     const changing = change();
     const settled = changing.then(
       () => {},
@@ -1881,6 +1947,7 @@ CHECK`);
       if (this.#transition === settled) {
         this.#transition = undefined;
       }
+      this.#host = transitionSandboxHost(this.#host, { kind: "finishMaintenance" });
     }
   }
 
@@ -1918,7 +1985,7 @@ CHECK`);
       } while (cursor !== undefined);
     }
     await this.#saveWorkspaceRecord(undefined);
-    this.#unsaved.set(false);
+    this.#writeWorkspaceSync({ kind: "clean" });
     const loose = this.#loose.get();
     await this.#deleteLoose([
       ...loose.filter(({ key }) => !keys.has(key)),
@@ -2003,21 +2070,22 @@ CHECK`);
     while (this.#transition !== undefined) {
       await this.#transition;
     }
-    if (this.#retired || epoch !== this.#epoch) {
+    if (this.#host.phase === "retired" || epoch !== this.#host.epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
     if (!isForScript) {
       this.#lastScript = undefined;
-    } else if (this.#lastScript !== undefined || !this.#machine.running || this.#restoring.get()) {
+    } else if (this.#lastScript !== undefined || !this.#machine.running || this.#isRestoring()) {
       this.#lastScript = Symbol("script");
     }
     // A container still marked as being restored was cut off at it, for example by a deploy.
-    if (!this.#machine.running || this.#restoring.get()) {
+    if (!this.#machine.running || this.#isRestoring()) {
       const begun = Date.now();
       const startedAt = Math.max(begun, this.#lastAttempt + 1);
       this.#lastAttempt = startedAt;
       let stage: StartStage = "prepare";
       let from: SandboxStart["from"] | undefined;
+      this.#host = transitionSandboxHost(this.#host, { kind: "beginStart" });
       this.#record({
         event: "sandbox_starting",
         startedAt,
@@ -2025,17 +2093,20 @@ CHECK`);
         instance: this.#machine.instance,
       });
       const startMachine = async (isReplacement: boolean): Promise<void> => {
-        this.#isPrepared = false;
         this.#projectInterrupted = false;
         this.#projectLaunch = undefined;
         this.#checkout = undefined;
         this.#setup = undefined;
         this.#loadedSecrets = undefined;
-        const hasLostWork = this.#unsaved.get();
+        const restoringPhase = beginWorkspaceRestore(this.#workspaceSyncPhase());
+        const hasLostWork = restoringPhase.hadUnsaved;
         const machine = Symbol("machine");
-        // Before anyone waiting for this start can use the machine; each of them takes the name off just before.
-        this.#untouched = machine;
-        if (this.#machine.running || (this.#restoring.get() && this.#machine.paused)) {
+        // Before anyone waiting for this start can use the machine; each of them taints it just before.
+        this.#setupSharing = transitionSetupSharing(this.#setupSharing, {
+          kind: "machineStarted",
+          machine,
+        });
+        if (this.#machine.running || (this.#isRestoring() && this.#machine.paused)) {
           await this.#machine.destroy("its files were not restored");
         }
         const settings =
@@ -2053,7 +2124,7 @@ CHECK`);
         const allowedDomains = await this.#loadAllowedDomains();
         this.#routingEnabled ||= settings !== undefined && settings.route !== "off";
         await this.#intercept(owner, allowedDomains, this.#routingEnabled);
-        if (epoch !== this.#epoch) {
+        if (epoch !== this.#host.epoch) {
           return;
         }
         const image = this.#machine.image;
@@ -2076,7 +2147,7 @@ CHECK`);
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
         await this.#awake();
-        if (epoch !== this.#epoch) {
+        if (epoch !== this.#host.epoch) {
           return;
         }
         this.#cpu = undefined;
@@ -2084,7 +2155,7 @@ CHECK`);
         this.#allocatedAt = Date.now();
         this.#oomKills = 0;
         this.noteActivity();
-        this.#restoring.set(true);
+        this.#writeWorkspaceSync(restoringPhase);
         // A snapshot has the workspace where it was.
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
         const startFrom = async (id: string, check: () => Promise<number>) => {
@@ -2197,13 +2268,14 @@ CHECK`);
           await this.#machine.destroy("its Chrome profile could not be restored");
           throw error;
         }
-        this.#restoring.set(false);
+        const { next: restoredSync, lostWork } = finishWorkspaceRestore(restoringPhase, resumed);
+        this.#writeWorkspaceSync(restoredSync);
         await this.#restored(undefined);
         if (this.#project.get() !== undefined) {
           // The last machine may not have had it; only this one's clone knows about this one.
           await this.#project.checkedOut(true);
         }
-        if (hasLostWork && !resumed) {
+        if (lostWork) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
         // A profile's sign-ins are the owner's, so the machine that has one is for its agent alone.
@@ -2266,20 +2338,25 @@ CHECK`);
           this.#markUnsaved();
         }
       };
-      const run = startMachine(false).catch((error: unknown) => {
-        const remote = stage === "prepare" ? undefined : this.#machine.lastStart;
-        this.#record({
-          event: "sandbox_failed",
-          startedAt,
-          reason,
-          instance: this.#running,
-          stage,
-          from: from ?? remote?.from ?? (stage === "start" ? "image" : undefined),
-          machineId: remote?.machineId,
-          totalMs: Date.now() - begun,
+      const run = startMachine(false)
+        .then(() => {
+          this.#host = transitionSandboxHost(this.#host, { kind: "finishStart" });
+        })
+        .catch((error: unknown) => {
+          this.#host = transitionSandboxHost(this.#host, { kind: "failStart" });
+          const remote = stage === "prepare" ? undefined : this.#machine.lastStart;
+          this.#record({
+            event: "sandbox_failed",
+            startedAt,
+            reason,
+            instance: this.#running,
+            stage,
+            from: from ?? remote?.from ?? (stage === "start" ? "image" : undefined),
+            machineId: remote?.machineId,
+            totalMs: Date.now() - begun,
+          });
+          throw error;
         });
-        throw error;
-      });
       this.#transition = run;
       try {
         await run;
@@ -2289,7 +2366,7 @@ CHECK`);
         }
       }
     }
-    if (epoch !== this.#epoch) {
+    if (epoch !== this.#host.epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
     // The object may have restarted, or failed, between the container's start and this.
@@ -2435,7 +2512,7 @@ CHECK`);
     if (!this.#machine.running) {
       return undefined;
     }
-    if (this.#restoring.get()) {
+    if (this.#isRestoring()) {
       return this.#destroy("its files were not restored", "idle");
     }
     if (this.#active > 0 || this.#waiting > 0) {
@@ -2548,8 +2625,12 @@ CHECK`);
   }
 
   async #destroy(reason: string, why: "idle" | "scripts" | "asked"): Promise<undefined> {
+    this.#host = transitionSandboxHost(this.#host, {
+      kind: "beginDestroy",
+      bumpEpoch: why !== "scripts",
+    });
+    this.#setupSharing = transitionSetupSharing(this.#setupSharing, { kind: "reset" });
     if (why !== "scripts") {
-      this.#epoch++;
       this.terminal.end();
       this.#disconnect();
     }
@@ -2559,7 +2640,7 @@ CHECK`);
       }
       if (this.#machine.running) {
         this.#watched = undefined;
-        if (why !== "asked" && !this.#restoring.get() && this.#machine.pause) {
+        if (why !== "asked" && !this.#isRestoring() && this.#machine.pause) {
           await this.#machine.pause();
         } else {
           await this.#machine.destroy(reason);
@@ -2586,13 +2667,14 @@ CHECK`);
       if (this.#transition === going) {
         this.#transition = undefined;
       }
+      this.#host = transitionSandboxHost(this.#host, { kind: "finishDestroy" });
     }
     return undefined;
   }
 
   /** Starts the machine ahead of the agent's first command, as its project may take a while to set up. */
   async prepare(): Promise<void> {
-    await this.#start(this.#epoch, "prepare");
+    await this.#start(this.#host.epoch, "prepare");
   }
 
   #launch(isShared = false): Promise<void> {
@@ -2607,7 +2689,7 @@ CHECK`);
 
   /** Starts the machine, if need be, for something that may use the agent's code and secrets as they are now. */
   async #enter(reason: WakeReason): Promise<void> {
-    await this.#start(this.#epoch, reason);
+    await this.#start(this.#host.epoch, reason);
     if (this.#project.get() !== undefined) {
       if (!this.#checkout) {
         const checkout = this.#readProject(READ_CHECKOUT).then((result) =>
@@ -2711,11 +2793,12 @@ CHECK`);
   async ready(): Promise<void> {
     this.#waiting++;
     try {
+      const host = this.#syncHost();
       if (
         this.#transition === undefined &&
-        this.#isPrepared &&
-        this.#machine.running &&
-        !this.#restoring.get()
+        host.phase === "running" &&
+        host.prepared &&
+        !this.#isRestoring()
       ) {
         await this.#refreshSecrets();
         this.noteActivity();
@@ -2726,14 +2809,15 @@ CHECK`);
         const result = await this.#awaitProject();
         const problem =
           result && this.#projectLaunch === "reused" ? `Earlier attempt: ${result}` : result;
-        if (!this.#isPrepared) {
+        if (!this.#host.prepared) {
           this.#project.prepared(problem);
         }
-        if (problem && !this.#isPrepared) {
+        if (problem && !this.#host.prepared) {
           this.#tellAgent(`Project preparation: ${problem}. See /run/project/log.`);
         }
       }
-      this.#isPrepared = true;
+      this.#syncHost();
+      this.#host = transitionSandboxHost(this.#host, { kind: "markPrepared" });
     } finally {
       this.#waiting--;
       this.#touch();
@@ -2759,11 +2843,15 @@ CHECK`);
         return;
       }
       const heldAt = Date.now();
-      if (this.#untouched !== machine || !this.#machine.snapshot) {
+      if (!canSnapshotSetup(this.#setupSharing, machine) || !this.#machine.snapshot) {
         return;
       }
+      this.#setupSharing = transitionSetupSharing(this.#setupSharing, {
+        kind: "beginSnapshot",
+        machine,
+      });
       const { id, size } = await this.#machine.snapshot(`setup-${begunAt}`);
-      const isUntouched = this.#untouched === machine;
+      const isUntouched = canKeepSetupSnapshot(this.#setupSharing, machine);
       const wasHeld = (await this.#read(RELEASE)).trim() === "held";
       const snapshot: ProjectSnapshot = {
         repo: project.repo,
@@ -2791,6 +2879,10 @@ CHECK`);
       console.log(JSON.stringify({ event: "setup_snapshot_failed", error: formatError(error) }));
     } finally {
       clearInterval(awake);
+      this.#setupSharing = transitionSetupSharing(this.#setupSharing, {
+        kind: "finishSnapshot",
+        machine,
+      });
       await this.#read(RELEASE).catch(() => {});
     }
   }
@@ -3018,7 +3110,7 @@ CHECK`);
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
     await this.#start(epoch, "tools");
-    this.#untouched = undefined;
+    this.#taintSetup();
     return this.#daemon(token, events);
   }
 

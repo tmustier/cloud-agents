@@ -113,6 +113,10 @@ export async function e2bRequest(
       await control.e2bAccess(agentId, null);
       return new Response(null, { status: 404 });
     }
+    if (call.action === "renew" && response.status === 409) {
+      await control.e2bAccess(agentId, null);
+      return new Response(null, { status: 409 });
+    }
     throw new Error(`E2B ${call.action} failed (HTTP ${response.status})`);
   }
   if (call.action === "create" || call.action === "connect") {
