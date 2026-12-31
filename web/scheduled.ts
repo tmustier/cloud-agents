@@ -1,7 +1,12 @@
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { familyOf, treeOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { isPutOff } from "../clients/pi-roam/shared/later.ts";
-import { isMissed, isOwnCheck as isHelperCheck } from "../clients/pi-roam/shared/schedule-label.ts";
+import {
+  clockOf,
+  isMissed,
+  isOwnCheck as isHelperCheck,
+  runningScript,
+} from "../clients/pi-roam/shared/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import { isWorkerWatch, watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { dueWords } from "./later.ts";
@@ -400,6 +405,22 @@ export function nextWords(row: ScheduleRow, now: number): string {
   }
   const minutes = Math.max(1, Math.round((nextAt - now) / 60_000));
   return minutes < 60 ? `in ${minutes} min` : dueWords(nextAt, now);
+}
+
+// agent-default (not a user rule): 2026-12-31 — a script that is done sooner is only a look, which a list would flash up.
+const LONG_SCRIPT_MS = 60_000;
+
+/** What an agent at rest does about work it is in the middle of: runs a script, or looks again at some time. */
+export function lookWords(rows: ReadonlyArray<ScheduleRow>, now: number): string | undefined {
+  const script = runningScript(rows);
+  if (script !== undefined && now - script.startedAt >= LONG_SCRIPT_MS) {
+    return `Running a script since ${clockOf(script.startedAt, now)}`;
+  }
+  const next = rows.toSorted((a, b) => a.nextAt - b.nextAt)[0];
+  if (next === undefined) {
+    return undefined;
+  }
+  return next.nextAt <= now ? "Looks again now" : `Looks again ${nextWords(next, now)}`;
 }
 
 function dayWords(at: number, now: number): string {

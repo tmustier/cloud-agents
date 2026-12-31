@@ -2945,6 +2945,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }),
       WAIT,
     );
+
+    const plan = `/plan ${JSON.stringify({ steps: ["Fix it", "Release it"], done: 1 })}`;
+    const failing = `/read_file_ref ${JSON.stringify({ fileId: crypto.randomUUID() })}`;
+    const undone = await start(`${plan}\n${failing}\n/quiet`);
+    await vi.waitFor(
+      async () =>
+        expect(await agent(undone)).toMatchObject({
+          status: "idle",
+          activity: "Stopped after a failed step, 1 of 2 done: Release it",
+          needsYou: "question",
+        }),
+      WAIT,
+    );
+    const waits = `/schedule ${JSON.stringify({ action: "add", in_minutes: 60, message: "Look again" })}`;
+    const waiting = await start(`${plan}\n${waits}\n${failing}\n/quiet`);
+    await says(waiting, "assistant", "NO_REPLY");
+    await vi.waitFor(async () => expect((await agent(waiting))?.["status"]).toBe("idle"), WAIT);
+    expect((await agent(waiting))?.["needsYou"]).toBeUndefined();
   });
 
   it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {

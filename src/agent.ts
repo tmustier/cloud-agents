@@ -102,7 +102,7 @@ import {
   unshowable,
 } from "./asks";
 import type { Ask, Shown } from "./asks";
-import { planText, readPlan } from "./plan";
+import { leftUndone, planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
 import { readTopics, topicsText, TOPIC_LIMITS } from "./topics";
 import type { Topics } from "./topics";
@@ -350,7 +350,7 @@ import type {
   RunFailure,
 } from "./protocol";
 import { EntryView } from "./entry-view";
-import { lastSaid, previousAnswer } from "./last-said";
+import { endedOnFailedStep, lastSaid, previousAnswer } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
 import { earlierContext } from "./earlier-context";
@@ -7556,6 +7556,21 @@ export class Agent extends DurableObject<Env> {
       isQuiet(answer.text) &&
       !isNewlyAsked
     ) {
+      const undone =
+        answer.text === NO_REPLY && !hadAsksAtEnd && carry?.unjudged === undefined
+          ? leftUndone(kv.get<Plan>("plan"))
+          : undefined;
+      if (undone !== undefined) {
+        const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
+        if (
+          endedOnFailedStep(items, answer.entry) &&
+          !(await this.#controlFor(record.owner).mayWake(record.owner, record.id))
+        ) {
+          const verdict = { needsAnswer: true, replies: ["Continue"], line: undone };
+          await commitVerdict(verdict, undefined, undefined, undefined, answer.text, run.at);
+          return;
+        }
+      }
       const shouldRecover =
         carry?.unjudged !== undefined ||
         (carry?.before === undefined && answer.text === NO_REPLY && run.source !== "user");

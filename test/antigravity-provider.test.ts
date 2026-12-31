@@ -379,6 +379,36 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect((await seen()).slice(-2)).toEqual([example, actual]);
   });
 
+  it("keeps the answer after NO_REPLY to the CLI's own wake-ups, of one message each", async () => {
+    const { say, seen } = await agent();
+    const wake: Array<JsonObject> = [
+      { message: "step-3" },
+      { text: "\n\nNO_REPLY" },
+      { usage: { inputTokens: 2, outputTokens: 4 } },
+      { message: "step-5" },
+      { text: "\n\nNO_" },
+      { text: "REPLY" },
+    ];
+    const answered: Array<JsonObject> = [{ message: "step-7" }, { text: "The tests pass." }];
+    await say([...wake, ...answered]);
+    expect(await seen()).toEqual(["The tests pass."]);
+    await say([{ message: "step-9" }, { text: "Waiting for the tests." }, ...wake]);
+    expect((await seen()).at(-1)).toBe("Waiting for the tests.");
+    await say(wake);
+    expect((await seen()).at(-1)?.trim()).toBe("NO_REPLY");
+  });
+
+  it("has the CLI go on when it closes its turn while one of its commands still runs", async () => {
+    const { say, seen, prompts } = await agent();
+    const ended = await say([shell("t1", "npm test"), { text: "NO_REPLY" }]);
+    expect(ended.status).toBe("done");
+    expect(prompts()).toHaveLength(2);
+    expect(prompts().at(-1)?.[0]).toMatch(/still running in the background[\s\S]*- npm test\n/);
+    expect((await seen()).at(-1)).toContain("You said: This is automatic");
+    await say([shell("t2", "npm test", "passed"), { text: "It passed." }]);
+    expect(prompts()).toHaveLength(3);
+  });
+
   it("shows a whole turn, runs our tools once and the CLI's own never", async () => {
     const { say, seen, ran, dir, pi, windows, entries, offered, openTurn } = await agent();
     const result = await say([
@@ -562,6 +592,7 @@ describe("the Antigravity CLI as an agent's model", () => {
       shell("t1", "sleep 9"),
       { text: "Meanwhile. " },
       call("send", "hello"),
+      shell("t1", "sleep 9", "slept"),
       { text: "Bye." },
     ]);
     expect(result.status).toBe("done");
@@ -624,7 +655,12 @@ describe("the Antigravity CLI as an agent's model", () => {
     }
     await first.crash();
     const second = await first.restart();
-    await first.bridge()?.turn("poke", [{ text: "poked" }]);
+    await first
+      .bridge()
+      ?.turn("poke", [
+        ...(begun === "tool" ? [shell("t1", "make", "made")] : []),
+        { text: "poked" },
+      ]);
     await vi.waitFor(async () => expect((await second.seen()).at(-1)).toBe(last), 10_000);
     expect(second.prompts()).toHaveLength(2);
     expect(second.ran).toEqual([]);

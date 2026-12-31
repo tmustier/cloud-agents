@@ -49,6 +49,20 @@ export function lastSaid(items: ReadonlyArray<Entry>) {
   };
 }
 
+/** Entries are newest first. Whether the run's last step before `beforeEntry` failed, so that its end left something undone. */
+export function endedOnFailedStep(items: ReadonlyArray<Entry>, beforeEntry: number): boolean {
+  for (const item of items) {
+    const message = item.id < beforeEntry ? item.model?.at(-1) : undefined;
+    if (message?.role === "toolResult") {
+      return message.isError;
+    }
+    if (message?.role === "user") {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** Entries are newest first. The last non-quiet answer strictly before `beforeEntry`, with the message it answered. */
 export function previousAnswer(items: ReadonlyArray<Entry>, beforeEntry: number) {
   let found: { entry: number; message: AssistantMessage; text: string } | undefined;

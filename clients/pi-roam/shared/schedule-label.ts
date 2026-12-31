@@ -178,6 +178,19 @@ export function clockOf(at: number, now: number, timeZone?: string): string {
 	return moment(now, "en", timeZone).includes(`${day},`) && time !== undefined ? time : when;
 }
 
+/** The script of a schedule that is running now, the one that began first. A command left running is not one. */
+export function runningScript(
+	rows: readonly ScheduleRow[],
+): (ScheduleRow & { readonly startedAt: number }) | undefined {
+	return rows
+		.flatMap((row) =>
+			row.startedAt === undefined || row.script === undefined || row.isCommand === true
+				? []
+				: [{ ...row, startedAt: row.startedAt }],
+		)
+		.toSorted((a, b) => a.startedAt - b.startedAt)[0];
+}
+
 /** What became of the last run, or that one was missed; undefined while there is nothing to say of it. */
 export function receiptOf(row: ScheduleRow, now: number, timeZone?: string): string | undefined {
 	const { last, nextAt } = row;

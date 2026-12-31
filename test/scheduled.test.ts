@@ -8,6 +8,7 @@ import {
   gistOf,
   lineAfter,
   lineOf,
+  lookWords,
   nextWords,
   scheduledCount,
   oftenWords,
@@ -291,4 +292,23 @@ it("says a day and time alike where the browser puts a word between them, as Saf
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("says that a script runs, rather than that its agent looks again now", () => {
+  const script = {
+    time: { once: NOW - 19 * 60_000 },
+    nextAt: NOW - 19 * 60_000,
+    script: "npm run release",
+    maxMinutes: 120,
+  };
+  const release = row("release", { ...script, startedAt: NOW - 18 * 60_000 });
+  const check = row("check", { time: { everyMinutes: 2 }, script: "tail log", nextAt: NOW - 1 });
+  expect(lookWords([check, release], NOW)).toBe("Running a script since 11:42");
+  // One that only just began may be a look of a second, and one that has not begun is due.
+  expect(lookWords([{ ...check, startedAt: NOW - 1000 }], NOW)).toBe("Looks again now");
+  expect(lookWords([row("late", script)], NOW)).toBe("Looks again now");
+  expect(lookWords([row("later", { nextAt: NOW + 5 * 60_000 }), row("next")], NOW)).toBe(
+    "Looks again in 5 min",
+  );
+  expect(lookWords([], NOW)).toBeUndefined();
 });

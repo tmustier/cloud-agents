@@ -29,6 +29,14 @@ export function readPlan(args: unknown, before: Plan | undefined): Plan | Error 
     : { steps, done };
 }
 
+/** What the list says of an agent that went quiet after a failed step, before its plan was done; undefined once it is. */
+export function leftUndone(plan: Plan | undefined): string | undefined {
+  const step = plan?.steps[plan.done];
+  return plan === undefined || step === undefined
+    ? undefined
+    : `Stopped after a failed step, ${plan.done} of ${plan.steps.length} done: ${step}`;
+}
+
 export function planText({ steps, done }: Plan): string {
   if (steps.length === 0) {
     return "Your owner sees no plan.";

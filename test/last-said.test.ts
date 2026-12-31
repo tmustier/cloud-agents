@@ -2,7 +2,8 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vite-plus/test";
 import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move";
 import { rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model";
-import { lastSaid, previousAnswer } from "../src/last-said";
+import { endedOnFailedStep, lastSaid, previousAnswer } from "../src/last-said";
+import { leftUndone } from "../src/plan";
 import { judge, outcomeAlert } from "../src/outcome";
 import { IDLE } from "../src/timeline";
 import { toTimelineEntries } from "../src/timeline-view";
@@ -116,4 +117,32 @@ it("finds the prior non-quiet answer and what it answered when a later wake ends
     asked: "Upgrade the library",
   });
   expect(previousAnswer([quiet, webhook], 5)).toBeUndefined();
+});
+
+const result = (id: number, isError: boolean) => ({
+  id,
+  kind: "pi.tool_result",
+  model: [
+    {
+      role: "toolResult" as const,
+      toolCallId: `call-${id}`,
+      toolName: "bash",
+      content: [],
+      isError,
+      timestamp: id,
+    },
+  ],
+});
+
+it("tells a silence after a failed step from one with nothing left to do", () => {
+  const quiet = entry(9, said("NO_REPLY"));
+  expect(endedOnFailedStep([quiet, result(8, true), progress, asked], 9)).toBe(true);
+  expect(endedOnFailedStep([quiet, result(8, false), result(7, true), asked], 9)).toBe(false);
+  expect(endedOnFailedStep([quiet, { ...asked, id: 8 }, result(7, true)], 9)).toBe(false);
+  const steps = ["Fix it", "Release it"];
+  expect(leftUndone({ steps, done: 1 })).toBe(
+    "Stopped after a failed step, 1 of 2 done: Release it",
+  );
+  expect(leftUndone({ steps, done: 2 })).toBeUndefined();
+  expect(leftUndone(undefined)).toBeUndefined();
 });

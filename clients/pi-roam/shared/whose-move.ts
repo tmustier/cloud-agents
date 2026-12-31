@@ -1,6 +1,6 @@
 import type { AgentAsk, AgentRow } from "./agent-row.ts";
 import { awaitedBy } from "./awaited.ts";
-import { momentFrom, scheduleLabel } from "./schedule-label.ts";
+import { moment, momentFrom, runningScript, scheduleLabel } from "./schedule-label.ts";
 import { isRunnerWatch, watchLabel } from "./watch-label.ts";
 
 /**
@@ -56,6 +56,11 @@ export function moveOf(agent: Moving, timeZone?: string, now: number = Date.now(
 		if (news !== undefined) return { state: "waiting", words: "Waiting", about: `for ${awaitedNews(news)}` };
 		const command = awaited.schedules.find(({ isCommand }) => isCommand);
 		if (command !== undefined) return { state: "waiting", words: "Waiting", about: command.doing ?? "for a command" };
+		const script = runningScript(awaited.schedules);
+		if (script !== undefined) {
+			const since = moment(script.startedAt, "en", timeZone);
+			return { state: "waiting", words: "Waiting", about: `for its script, running since ${since}` };
+		}
 		if (next !== undefined) {
 			return { state: "waiting", words: "Waiting", about: `until ${momentFrom(next.nextAt, now, "en", timeZone)}` };
 		}

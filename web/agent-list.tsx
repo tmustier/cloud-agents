@@ -70,7 +70,7 @@ import { NotificationsOffer } from "./notifications.tsx";
 import { AppLinks, CloudButton, MenuMoodContext, PlaceLinks } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
-import { isOwnWork, nextWords } from "./scheduled.ts";
+import { isOwnWork, lookWords } from "./scheduled.ts";
 import { glidesUnderFinger } from "./row-glide.ts";
 import type { RowGlide } from "./row-glide.ts";
 import {
@@ -1542,17 +1542,13 @@ function goesOnWith(node: AgentNode, now: number): string | undefined {
   if (agent === undefined || markIn(node, now) !== "waiting") {
     return undefined;
   }
-  const move = moveOf(agent);
-  const row = agent.schedules?.find((one) => isOwnWork(agent, one));
+  const own = (agent.schedules ?? []).filter((one) => isOwnWork(agent, one));
   const line =
-    (agent.watches ?? []).length > 0 ||
-    row === undefined ||
-    agent.schedules?.some(({ isCommand }) => isCommand)
-      ? moveLine(move)
-      : row.nextAt <= now
-        ? "Looks again now"
-        : `Looks again ${nextWords(row, now)}`;
-  return agent.id === node.agent.id ? line : `${agent.name}: ${line}`;
+    (agent.watches ?? []).length > 0 || agent.schedules?.some(({ isCommand }) => isCommand)
+      ? undefined
+      : lookWords(own, now);
+  const said = line ?? moveLine(moveOf(agent));
+  return agent.id === node.agent.id ? said : `${agent.name}: ${said}`;
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

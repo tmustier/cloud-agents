@@ -7,6 +7,7 @@ import {
   moment,
   momentFrom,
   RESULTS,
+  runningScript,
   scheduleLabel,
 } from "../clients/pi-roam/shared/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
@@ -133,6 +134,7 @@ export function Waits({
         }
         const when =
           "once" in row.time ? momentFrom(row.time.once, now, "en") : scheduleLabel(row, "en");
+        const script = runningScript([row]);
         return (
           <Line
             key={row.id}
@@ -141,9 +143,11 @@ export function Waits({
             disabled={disabled}
             onEnd={() => onEnd(row.id)}
           >
-            {isAtRest(row.id) ? "Waiting until" : "Set for"}{" "}
+            {script === undefined ? (isAtRest(row.id) ? "Waiting until" : "Set for") : "Running"}{" "}
             <Popover.Root>
-              <Popover.Trigger className="name">{when}</Popover.Trigger>
+              <Popover.Trigger className="name">
+                {script === undefined ? when : `a script since ${moment(script.startedAt, "en")}`}
+              </Popover.Trigger>
               <ScheduleDetails row={row} when={when} />
             </Popover.Root>
           </Line>

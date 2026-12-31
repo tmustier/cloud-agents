@@ -58,6 +58,12 @@ describe("whose move it is", () => {
         "Waiting · Running the live tests",
       );
     }
+    if (command !== undefined) {
+      const startedAt = Date.UTC(2026, 11, 28, 9, 1);
+      expect(line({ schedules: [{ ...command, script: "npm run release", startedAt }] })).toBe(
+        "Waiting for its script, running since Mon 28 Dec, 09:01",
+      );
+    }
     expect(line({ schedules: schedule({ everyMinutes: 120 }) })).toBe("Scheduled · Every 2 h");
     expect(line({ status: "failed", activity: "Overloaded" })).toBe("Failed · Overloaded");
     expect(line({ status: "stopped" })).toBe("Stopped");

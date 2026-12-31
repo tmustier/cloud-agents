@@ -4665,6 +4665,12 @@ export class Control extends DurableObject<Env> {
     return { members, ends: archiveEnds(family), waiting };
   }
 
+  /** Whether a watch, a schedule or an agent below it that is at work may still wake `id`. */
+  mayWake(owner: string, id: string): boolean {
+    const { members, waiting } = this.archivePlan(owner, id);
+    return waiting.length > 0 || members.some((member) => member.id !== id && member.busy);
+  }
+
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
   archiveAgentTree(owner: string, rootId: string, expected?: ReadonlyArray<string>): ArchiveResult {
     return this.#applyArchive(owner, this.archivePlan(owner, rootId), expected);

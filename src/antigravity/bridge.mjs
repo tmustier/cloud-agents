@@ -672,6 +672,8 @@ function startTurn(turn, request) {
     sent: 0,
     hasActivity: false,
     possibleSilence: "",
+    message: undefined,
+    hasSaid: false,
     rebuildSession: false,
     cancelled: false,
     last: { stop: "end" },
@@ -683,6 +685,7 @@ function startTurn(turn, request) {
     tools: new Map(),
     calls: new Map(),
     ready: null,
+    askedAt: undefined,
   };
   run.ended = new Promise((resolve) => {
     run.end = resolve;
@@ -726,15 +729,52 @@ function addPrompt(run, blocksFor) {
     .then((outcome) => {
       run.last = outcome;
       run.open -= 1;
-      if (run.open === 0) {
+      if (run.open > 0) {
+        return;
+      }
+      const left = commandsLeft(run);
+      if (left.length > 0) {
+        waitFor(run, left);
+      } else {
         finish(run);
       }
     });
 }
 
+// agent-default (not a user rule): 2026-12-31 — an agy that closes the turn again sooner than this is not waiting.
+const WAITS_MS = Number(process.env["BRIDGE_WAITS_MS"] ?? 60_000);
+
+/**
+ * The commands still running in the background although agy closed the turn, so that nothing would wake the model when
+ * they end. agy normally keeps the turn open for them, but 1.6.7 once closed it as a wake-up it had promised was due.
+ */
+function commandsLeft(run) {
+  const isWaiting = run.askedAt === undefined || Date.now() - run.askedAt >= WAITS_MS;
+  return run.cancelled || run.last.stop !== "end" || !isWaiting
+    ? []
+    : [...run.tools.values()].filter(
+        ({ kind, status }) => kind === "execute" && status === "running",
+      );
+}
+
+function waitFor(run, commands) {
+  endMessage(run);
+  run.askedAt = Date.now();
+  const list = commands.map(({ title }) => `- ${title}`).join("\n");
+  const text = `This is automatic, not from your owner. Your turn was closed while these commands of yours were still running in the background, so nothing would have woken you when they end:\n\n${list}\n\nYour turn is open again. Wait for them if your work needs them, or stop those it no longer needs.`;
+  log(
+    `agy closed turn ${run.turn} with ${commands.length} commands running, so it is asked to go on`,
+  );
+  addPrompt(run, () => [{ type: "text", text }]);
+}
+
 // agy can keep generating its next user prompt as assistant text after NO_REPLY, even across ACP chunks,
 // and reports regional eligibility blocks as a lone "⚠ This feature is not available in your location." text chunk.
-function say(run, chunk) {
+function say(run, chunk, message) {
+  if (message !== run.message) {
+    endMessage(run);
+    run.message = message;
+  }
   if (run.possibleSilence !== undefined) {
     run.possibleSilence += chunk;
     const start = run.possibleSilence.trimStart();
@@ -749,7 +789,21 @@ function say(run, chunk) {
     run.possibleSilence = undefined;
   }
   run.hasActivity = true;
+  run.hasSaid = true;
   emit(run.turn, "text", { text: chunk });
+}
+
+/**
+ * Ends one of the messages of a turn that goes on. agy wakes the model in a turn about its commands in the background,
+ * and a message that is only NO_REPLY answers that, not the prompt.
+ */
+function endMessage(run) {
+  if (run.possibleSilence?.trim() === "NO_REPLY") {
+    run.possibleSilence = "";
+    run.hasActivity = true;
+  } else {
+    finishText(run);
+  }
 }
 
 function finishText(run) {
@@ -759,6 +813,7 @@ function finishText(run) {
     return;
   }
   run.hasActivity = true;
+  run.hasSaid = true;
   if (/^\s*NO_REPLY\s+user\s+<USER_REQUEST>\s*\[source=/.test(text)) {
     appendFileSync(join(DIR, "quarantined.jsonl"), `${JSON.stringify({ turn: run.turn, text })}\n`);
     run.rebuildSession = true;
@@ -766,6 +821,12 @@ function finishText(run) {
   } else {
     emit(run.turn, "text", { text });
   }
+}
+
+/** Ends what was said before a step, after which the turn may still have nothing to say. */
+function beginStep(run) {
+  endMessage(run);
+  run.hasSaid = false;
 }
 
 function finish(run) {
@@ -786,7 +847,11 @@ function finish(run) {
       unheard: true,
     };
   }
-  finishText(run);
+  if (run.hasSaid) {
+    endMessage(run);
+  } else {
+    finishText(run);
+  }
   if (run.rebuildSession) {
     liveSession = null;
     state.session = null;
@@ -1112,7 +1177,7 @@ function onUpdate(params) {
     ) {
       const chunk = String(update.content.text);
       if (kind === "agent_message_chunk") {
-        say(run, chunk);
+        say(run, chunk, update.messageId);
       } else {
         run.hasActivity = true;
         emit(run.turn, "thought", { text: chunk });
@@ -1122,7 +1187,7 @@ function onUpdate(params) {
   }
   if (kind === "tool_call" || kind === "tool_call_update") {
     if (kind === "tool_call") {
-      finishText(run);
+      beginStep(run);
     }
     onToolUpdate(run, update);
   }
@@ -1139,7 +1204,7 @@ function callTool(params) {
       isError: true,
     });
   }
-  finishText(run);
+  beginStep(run);
   const args = isObject(params.arguments) ? params.arguments : {};
   const id = `call-${events.length + 1}`;
   return new Promise((resolve) => {

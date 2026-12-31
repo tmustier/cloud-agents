@@ -100,7 +100,12 @@ const STEPS = {
     update(run.sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text },
+      ...(run.message !== undefined && { messageId: run.message }),
     });
+  },
+  // As the real one names each message of a turn, "step-3" and so on.
+  message: (run, name) => {
+    run.message = name;
   },
   thought: (run, text) => {
     update(run.sessionId, {
