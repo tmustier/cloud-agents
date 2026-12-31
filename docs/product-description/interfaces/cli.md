@@ -23,7 +23,7 @@ The synopsis below groups related flags. `cloud-agents help` gives the full spel
 
 | Usage line | Help text | What it prints |
 | --- | --- | --- |
-| `start [options] [--wait] <task...>` | Start in a project or repository, a sandbox (`--sandbox-provider cloudflare\|e2b\|sailbox`) or a runner; choose a model, speed (`standard\|fast\|ultrafast`), thinking (`level\|persistent`), profile, network and allowed domains. | Agent id, name and model separated by tabs; with `--wait`, then the answer. |
+| `start [options] [--wait] <task...>` | Start in a project or repository, a sandbox (`--sandbox-provider cloudflare\|e2b\|sailbox`, `--sandbox-size auto\|2gb\|…\|16gb`) or a runner; choose a model, speed (`standard\|fast\|ultrafast`), thinking (`level\|persistent`), profile, network and allowed domains. | Agent id, name and model separated by tabs; with `--wait`, then the answer. |
 | `send [--queue] [--wait] [--request-id ID] <id> <text...>` | Steer by default. `-` reads stdin. | Operation id, then the answer if waiting. |
 | `wait <id> <operationId>` | Wait for one operation. | Answer on stdout (0), or “unanswered: …” on stderr (1). |
 | `abort <id>` | “Interrupt this run; keep schedules, watches and sandbox” | `{"aborted":true}` always, also when nothing was running. |
@@ -77,8 +77,8 @@ The synopsis below groups related flags. `cloud-agents help` gives the full spel
 | Usage line | Help text | What it prints |
 | --- | --- | --- |
 | `projects` | “List your projects: named groups of agents, with or without a repository” | `<name>⇥<repo or ->⇥<sharing or "as the workspace">⇥<n> agents`; `1 agent` for one. Counts unarchived top-level agents. Nothing when none. |
-| `projects add <name> [--repo owner/name] [--sharing private\|view\|prompt]` | “Make a project. Agents started in it start in its repository” | The same line without the count. A duplicate returns `400 There is a project <name> already.` |
-| `projects set <name> [--name N] [--repo owner/name\|none] [--sharing private\|view\|prompt\|default]` | “Change one. A sharing also shares the agents in it now; default lets new ones follow the workspace again” | The line, plus `⇥N agents shared so now` when agents changed. |
+| `projects add <name> [--repo owner/name] [--sharing private\|view\|prompt] [--sandbox-size 8gb]` | “Make a project. Agents started in it start in its repository” | The same line without the count. A duplicate returns `400 There is a project <name> already.` |
+| `projects set <name> [--name N] [--repo owner/name\|none] [--sharing private\|view\|prompt\|default] [--sandbox-size auto\|2gb\|3gb\|4gb\|6gb\|8gb\|16gb]` | “Change one. A sharing also shares the agents in it now; default lets new ones follow the workspace again” | The line, plus `⇥N agents shared so now` when agents changed. |
 | `projects rm <name>` | “Remove one. Its agents stay as they are, in no project” | “removed *name*”. |
 | `mv <agent> <project\|none>` | Move this agent and descendants. | Number moved, saved project name and sharing. Project listings and family moves count different sets. |
 | `share <id> private\|view\|prompt` | “Share an agent and those it started with the workspace: to read it, or to send it messages too, which it then works on as you and at your cost” | “view: 1 agent”. Missing or wrong word: “Say how to share: private, view or prompt”. |

@@ -28,7 +28,7 @@ The move does not restart a run. The next list read can change the project shown
 
 ### When it ends
 
-Settings lists projects by name, including empty ones. “3 agents” counts the same rows as the list’s project filter. Pinned and resting rows count. Children grouped under a visible parent, archived rows, shared rows and quiet standing jobs outside the list do not. A live child whose parent is archived has its own row. The CLI counts unarchived top-level agents. “Repository” changes only the default checkout.
+Settings lists projects by name, including empty ones. “3 agents” counts the same rows as the list’s project filter. Pinned and resting rows count. Children grouped under a visible parent, archived rows, shared rows and quiet standing jobs outside the list do not. A live child whose parent is archived has its own row. The CLI counts unarchived top-level agents. “Repository” changes only the default checkout. “Sandbox size” is Automatic unless someone picks 2 to 16 GB; a pick applies from the next start of each agent in the project, unless the agent has its own.
 
 An explicit sharing change applies to current agents too. “Workspace default” applies to future starts while leaving existing grants alone. Before saving an explicit change, check the full number of agents affected, including children and archived agents. “Show them” lists the first ten names, then the number remaining, for example “and 14 more”.
 

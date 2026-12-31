@@ -59,7 +59,7 @@ flowchart LR
 
 ### Persistence, backups & Fast Starts
 
-- **Portable R2 backups:** While an agent works, `Sandbox` packs `/workspace` every 10 minutes (and before shutdown) into rotating `tar+zstd` archives in R2. Rebuildable caches (`__pycache__`, `.turbo`, `.pytest_cache`, and locked `node_modules` in repos with `.agents/setup`) are excluded, large files are split into separate packs, and if files change mid-pack the previous clean archive is preserved alongside the newer one.
+- **Portable R2 backups:** While an agent works, `Sandbox` packs `/workspace` every 10 minutes (and before shutdown) into rotating `tar+zstd` archives in R2. Rebuildable caches (`__pycache__`, `.turbo`, `.pytest_cache`, and locked `node_modules` in repos with `.agents/setup`) are excluded, as are folders over 1 GB marked with `CACHEDIR.TAG`, such as a large Rust `target/`, unless Git tracks something in them or they are Python environments. File times are kept to the nanosecond, so Cargo does not rebuild after a restore. Large files are split into separate packs, and if files change mid-pack the previous clean archive is preserved alongside the newer one.
 - **Image snapshots:** On Cloudflare, a container snapshot provides a fast resume path when the image digest still matches; if the image was updated or the snapshot expired, startup falls back transparently to R2.
 - **Fast Starts (`FAST_STARTS=on`):** After `.agents/setup` succeeds on a clean machine for a `(repo, branch)` pair, `Control` stores a `ProjectSnapshot` (valid for 72 hours or until reset). Subsequent agents on that branch skip cold dependency installation and run `.agents/resume`.
 - **Saved Chrome profiles:** Created under **Settings → Chrome profiles**, encrypted with `PROFILE_KEY` (HKDF-SHA256 + 1 MiB chunked AES-256-GCM) in R2, saved every 2 minutes while active and gracefully flushed on Chrome shutdown. Available on Cloudflare sandboxes only.
@@ -67,12 +67,15 @@ flowchart LR
 
 ### Adaptive sizing
 
-Cloudflare sandboxes automatically scale across 16 resource shapes (4 vCPU, **2 / 3 / 4 / 6 GiB RAM** × **9 / 10 / 12 / 14 GB disk**, from `compact` to `big-14`):
+Cloudflare sandboxes scale automatically from 2 to 16 GiB RAM and 9 to 30 GB disk (`src/sandbox-size.ts`). **2 / 3 / 4 / 6 GiB** have 4 vCPU, for light work. **8 GiB** with 4 vCPU and **16 GiB** with 8 vCPU are for real builds, such as Rust:
 
 - Usage samples at each backup track peak anonymous memory, disk usage, and OOM kills.
 - Crossing a memory/disk threshold or hitting an OOM kill records the larger requirement for both the agent and its repository cohort for 7 days, so the next start allocates the larger tier.
 - After quieter runs (3 consecutive quieter runs for an agent, or 24 for a project cohort), memory steps back down one tier to avoid paying for idle headroom.
-- E2B and Sailbox use the same **2 / 3 / 4 / 6 GiB** memory tiers with 2 vCPUs.
+- What one agent needed raises its repository's other agents to at most 6 GiB, or 8 GiB for a day after repeated OOM kills. An agent keeps 8 or 16 GiB for a day after it last needed them (agent defaults, not requested).
+- When commands keep every CPU busy for 10 minutes of one run, in spells of a minute or more, the agent's next start has more CPUs: 8 instead of 4 (agent default, not requested). On Sailbox 2 minutes are enough, from 2 to 4 to 8.
+- A picked size wins over all of this: for a project in **Settings → Projects** or `cloud-agents projects set <name> --sandbox-size 16gb`, for one agent with `sandboxSize` in `agent_start`, `cloud-agents start --sandbox-size 8gb` or, by the agent itself, `size` in `sandbox_stop`. `auto` for an agent also overrides its project's.
+- Sailbox has the same sizes, with 2 vCPUs up to 6 GiB, and grows while it runs, keeping its processes. E2B has 2 vCPUs and at most 6 GiB.
 
 ### Idle sleep & background work
 
