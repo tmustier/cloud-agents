@@ -9,7 +9,6 @@ import type {
 } from "@earendil-works/pi-durable/env";
 import { RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
-
 import { isJsonObject } from "./parse";
 
 const COMMANDS = "/run/commands";
@@ -194,7 +193,7 @@ export function withWakeParameter(tool: ToolRegistration): ToolRegistration {
         ...known,
         timeout: {
           type: "number",
-          description: "Timeout in seconds (default 1800 with wake:true, otherwise none).",
+          description: `Timeout in seconds (default ${WAKE_SECONDS} with wake:true, otherwise none).`,
         },
         wake: {
           type: "boolean",
@@ -245,7 +244,10 @@ export function withLastingCommands(
         try {
           const result = await tool.execute(args, { ...api, env }, context);
           failed = result.isError === true;
-          if (typeof command === "string" && /(?<![&<>\\])&[ \t]*(?:#.*)?$/m.test(command)) {
+          if (
+            typeof command === "string" &&
+            /(?<![&<>\\])&[ \t]*(?:#.*|echo\s+"?\$!.*)?$/m.test(command)
+          ) {
             api.diagnostic({
               severity: "info",
               code: "untracked_background",
