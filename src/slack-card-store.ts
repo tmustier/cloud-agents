@@ -12,7 +12,8 @@ import type { Sql } from "./sql";
 export type SlackCall = AskingCall & { key: string };
 
 // agent-default (not a user rule): 2026-12-28 — retry Slack edits a minute apart.
-export const SLACK_CARD_RETRY_MS = 60_000;
+const RETRY_MS = 60_000;
+export const SLACK_CARD_RETRY_MS = RETRY_MS;
 
 export type SlackCardRow = {
   readonly shown: number;
