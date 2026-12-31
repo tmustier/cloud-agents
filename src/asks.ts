@@ -560,7 +560,9 @@ export function writeAskSet(kv: AskSetKv, state: AskSetState): void {
     kv.put(ASK_SET_KEY, state);
   }
   for (const key of LEGACY_ASK_KEYS) {
-    kv.delete(key);
+    if (kv.get(key) !== undefined) {
+      kv.delete(key);
+    }
   }
 }
 

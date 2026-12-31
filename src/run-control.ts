@@ -70,7 +70,9 @@ export function readRunControlStorage(kv: Pick<SyncKvStorage, "get">): RunContro
 export function writeRunControlStorage(kv: RunControlKv, state: RunControlStorage): void {
   kv.put(RUN_CONTROL_KEY, state);
   for (const key of LEGACY_KEYS) {
-    kv.delete(key);
+    if (kv.get(key) !== undefined) {
+      kv.delete(key);
+    }
   }
 }
 

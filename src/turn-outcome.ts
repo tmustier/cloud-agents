@@ -701,6 +701,8 @@ export function readTurnState(kv: Pick<SyncKvStorage, "get">): TurnState {
 export function writeTurnState(kv: TurnKv, state: TurnState): void {
   kv.put(TURN_KEY, state);
   for (const key of LEGACY_KEYS) {
-    kv.delete(key);
+    if (kv.get(key) !== undefined) {
+      kv.delete(key);
+    }
   }
 }
