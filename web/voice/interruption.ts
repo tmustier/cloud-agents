@@ -4,7 +4,9 @@
 
 import { isStopCommand } from "./speech-text.ts";
 
-export type InterruptionState = {
+export type InterruptionState = "idle" | "listening" | "candidate" | "confirming" | "held";
+
+export type InterruptionContext = {
   busy: boolean;
   speaking: boolean;
   echoing?: boolean;
@@ -12,7 +14,7 @@ export type InterruptionState = {
 };
 
 export type InterruptionDeps = {
-  state: () => InterruptionState;
+  state: () => InterruptionContext;
   cutSpeech: () => void;
   stopRun: () => void;
   dropStream: () => void;
@@ -21,6 +23,12 @@ export type InterruptionDeps = {
 
 export const CANDIDATE_START_MS = 1500;
 export const ECHO_TAIL_MS = 3000;
+// agent-default (not a user rule): 2026-12-31 — settle pending utterances if the server never sends a final.
+export const UTTERANCE_TIMEOUT_MS = 10_000;
+// agent-default (not a user rule): 2026-12-31 — shorter settle deadline after speech_end when awaiting final.
+export const FINAL_SETTLE_MS = 5000;
+// agent-default (not a user rule): 2026-12-31 — cap concurrent unresolved utterances so a missing final cannot grow unboundedly.
+export const MAX_PENDING_UTTERANCES = 2;
 const ECHO_SHARE = 0.7;
 
 const FILLERS = new Set([
@@ -77,7 +85,16 @@ export function isEcho(text: string, said: ReadonlyArray<string>): boolean {
 
 export type FinalResult = { text: string | undefined; stopped: boolean };
 
-type Utterance = { candidate: boolean; cut: boolean; stopped: boolean; overlapped: boolean };
+type Utterance = {
+  candidate: boolean;
+  cut: boolean;
+  stopped: boolean;
+  overlapped: boolean;
+  lastActivityAt: number;
+  endedAt: number | undefined;
+};
+
+const EMPTY_RESULT: FinalResult = { text: undefined, stopped: false };
 
 export class Interruption {
   readonly #deps: InterruptionDeps;
@@ -90,8 +107,28 @@ export class Interruption {
     this.#deps = deps;
   }
 
+  get state(): InterruptionState {
+    if (this.#held.length > 0) {
+      return "held";
+    }
+    const active = this.#utterances.at(-1);
+    if (active !== undefined) {
+      return (active.candidate || active.overlapped) && !active.cut && !active.stopped
+        ? "confirming"
+        : "listening";
+    }
+    if (this.#candidate !== undefined) {
+      return "candidate";
+    }
+    return "idle";
+  }
+
   get pending(): boolean {
     return this.#candidate !== undefined;
+  }
+
+  get pendingUtterances(): number {
+    return this.#utterances.length;
   }
 
   trigger(): void {
@@ -102,23 +139,49 @@ export class Interruption {
   }
 
   speechStart(): void {
-    const state = this.#deps.state();
+    const now = this.#now();
+    this.#pruneStale(now);
+    const context = this.#deps.state();
+    while (this.#utterances.length >= MAX_PENDING_UTTERANCES) {
+      this.#utterances.shift();
+    }
     this.#utterances.push({
       candidate: this.#candidate !== undefined,
       cut: false,
       stopped: false,
-      overlapped: state.speaking || state.echoing === true,
+      overlapped: context.speaking || context.echoing === true,
+      lastActivityAt: now,
+      endedAt: undefined,
     });
     this.#candidate = undefined;
   }
 
-  tick(): void {
-    const candidate = this.#candidate;
-    if (!candidate || this.#now() - candidate.at < CANDIDATE_START_MS) {
-      return;
+  speechEnd(): void {
+    const current = this.#utterances.at(-1);
+    if (current !== undefined && current.endedAt === undefined) {
+      const now = this.#now();
+      current.endedAt = now;
+      current.lastActivityAt = now;
     }
-    this.#candidate = undefined;
-    this.#drop();
+  }
+
+  tick(): FinalResult {
+    const now = this.#now();
+    const candidate = this.#candidate;
+    if (candidate && now - candidate.at >= CANDIDATE_START_MS) {
+      this.#candidate = undefined;
+      this.#drop();
+    }
+    const prunedCandidate = this.#pruneStale(now);
+    if (this.#utterances.length === 0) {
+      if (prunedCandidate) {
+        this.#drop();
+      }
+      if (this.#held.length > 0) {
+        return this.#release();
+      }
+    }
+    return EMPTY_RESULT;
   }
 
   interim(text: string): void {
@@ -126,17 +189,22 @@ export class Interruption {
     if (current === undefined) {
       return;
     }
-    const state = this.#deps.state();
-    current.overlapped ||= state.speaking || state.echoing === true;
+    current.lastActivityAt = this.#now();
+    const context = this.#deps.state();
+    current.overlapped ||= context.speaking || context.echoing === true;
     this.#consider(text, current);
   }
 
   final(text: string): FinalResult {
+    const now = this.#now();
+    this.#pruneStale(now);
     const utterance = this.#utterances.shift() ?? {
       candidate: false,
       cut: false,
       stopped: false,
       overlapped: false,
+      lastActivityAt: now,
+      endedAt: undefined,
     };
     const words =
       meaningful(text) && (utterance.cut || utterance.stopped || !this.#echo(text, utterance));
@@ -150,7 +218,7 @@ export class Interruption {
       this.#heldStopped ||= utterance.stopped;
     }
     if (this.#utterances.length > 0) {
-      return { text: undefined, stopped: false };
+      return EMPTY_RESULT;
     }
     return this.#release();
   }
@@ -159,6 +227,26 @@ export class Interruption {
     this.#candidate = undefined;
     this.#utterances.length = 0;
     return this.#release();
+  }
+
+  #pruneStale(now: number): boolean {
+    let droppedCandidate = false;
+    while (this.#utterances.length > 0) {
+      const head = this.#utterances[0];
+      if (!head) {
+        break;
+      }
+      const expired =
+        head.endedAt !== undefined
+          ? now - head.endedAt >= FINAL_SETTLE_MS
+          : now - head.lastActivityAt >= UTTERANCE_TIMEOUT_MS;
+      if (!expired) {
+        break;
+      }
+      this.#utterances.shift();
+      droppedCandidate ||= head.candidate && !head.cut && !head.stopped;
+    }
+    return droppedCandidate;
   }
 
   #release(): FinalResult {
@@ -175,9 +263,9 @@ export class Interruption {
     ) {
       return;
     }
-    const state = this.#deps.state();
-    const cut = state.speaking && !utterance.cut;
-    const stop = state.busy && !utterance.stopped && !this.#heldStopped;
+    const context = this.#deps.state();
+    const cut = context.speaking && !utterance.cut;
+    const stop = context.busy && !utterance.stopped && !this.#heldStopped;
     if (!cut && !stop && !isStopCommand(text)) {
       return;
     }
@@ -192,10 +280,10 @@ export class Interruption {
   }
 
   #echo(text: string, utterance: Utterance): boolean {
-    const state = this.#deps.state();
+    const context = this.#deps.state();
     const near =
-      state.speaking || state.echoing === true || utterance.candidate || utterance.overlapped;
-    return near && isEcho(text, state.said());
+      context.speaking || context.echoing === true || utterance.candidate || utterance.overlapped;
+    return near && isEcho(text, context.said());
   }
 
   #drop(): void {

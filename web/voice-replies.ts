@@ -3,12 +3,21 @@ import type { TimelineEntry } from "../src/timeline.ts";
 type Reply = (text: string, kind: "progress" | "answer") => void;
 export type VoiceTask = (text: string, reply: Reply, signal: AbortSignal) => Promise<void>;
 
+export type VoiceReplyPhase = "idle" | "waiting" | "active";
+
 /** Follows committed agent speech for this call's messages, including steers answered together. */
 export class VoiceReplies {
   #pending = new Map<string, Reply>();
-  #active: Reply | undefined;
+  #active: { key: string; reply: Reply } | undefined;
   #through = 0;
   #call: AbortSignal | undefined;
+
+  get phase(): VoiceReplyPhase {
+    if (this.#active !== undefined) {
+      return "active";
+    }
+    return this.#pending.size > 0 ? "waiting" : "idle";
+  }
 
   watch(key: string, reply: Reply, signal: AbortSignal) {
     if (this.#call !== signal) {
@@ -28,7 +37,7 @@ export class VoiceReplies {
     this.#pending.set(key, reply);
     return () => {
       this.#pending.delete(key);
-      if (this.#active === reply) {
+      if (this.#active?.key === key && this.#active.reply === reply) {
         this.#active = undefined;
       }
     };
@@ -48,10 +57,21 @@ export class VoiceReplies {
           continue;
         }
         const key = entry.messageId;
-        this.#active =
-          key === undefined || entry.source === "withdrawn" ? undefined : this.#pending.get(key);
-        if (key) {
-          this.#pending.delete(key);
+        if (entry.source === "withdrawn") {
+          if (key !== undefined) {
+            this.#pending.delete(key);
+            if (this.#active?.key === key) {
+              this.#active = undefined;
+            }
+          }
+          continue;
+        }
+        if (key !== undefined) {
+          const watched = this.#pending.get(key);
+          if (watched !== undefined) {
+            this.#pending.delete(key);
+            this.#active = { key, reply: watched };
+          }
         }
       } else if (entry.role === "assistant" && this.#active && entry.error === undefined) {
         const text = entry.parts
@@ -60,7 +80,7 @@ export class VoiceReplies {
           .trim();
         const progress = entry.parts.some((part) => part.type === "tool_call");
         if (text && text !== "NO_REPLY") {
-          this.#active(text, progress ? "progress" : "answer");
+          this.#active.reply(text, progress ? "progress" : "answer");
         }
         if (!progress) {
           this.#active = undefined;

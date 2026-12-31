@@ -137,33 +137,46 @@ export function CallButton({
   onHold: () => void;
   disabled?: boolean;
 }) {
-  const press = useRef<Press>(undefined);
+  const activePress = useRef<{ pointerId: number; press: Press }>(undefined);
   const [pressing, setPressing] = useState<"holding" | "held">();
 
-  useEffect(() => () => press.current?.end(), []);
+  useEffect(() => () => activePress.current?.press.end(), []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (disabled || (event.pointerType === "mouse" && event.button !== 0)) {
       return;
     }
-    const { clientX: fromX, clientY: fromY } = event;
+    const existing = activePress.current;
+    if (existing?.press.isDown()) {
+      if (!event.isPrimary) {
+        return;
+      }
+      existing.press.end();
+    }
+    const { pointerId, clientX: fromX, clientY: fromY } = event;
     const box = event.currentTarget.getBoundingClientRect();
-    press.current?.end();
     const pressed = followPress(event.nativeEvent, {
       holdMs: CODEX_HOLD_MS,
       held: () => {
-        setPressing("held");
-        navigator.vibrate?.(15);
+        if (activePress.current?.pointerId === pointerId) {
+          setPressing("held");
+          navigator.vibrate?.(15);
+        }
       },
       moved: ({ x, y }) => {
         if (!pressed.isHeld() && Math.hypot(x - fromX, y - fromY) > HOLD_MOVE_SLOP_PX) {
           pressed.noHold();
-          setPressing(undefined);
+          if (activePress.current?.pointerId === pointerId) {
+            setPressing(undefined);
+          }
         }
       },
       // A call can't be taken back, so it waits for the lift, which tells a hold from a tap.
       lifted: ({ x, y, isHeld }) => {
-        setPressing(undefined);
+        if (activePress.current?.pointerId === pointerId) {
+          activePress.current = undefined;
+          setPressing(undefined);
+        }
         if (isHeld) {
           spendClick();
           if (isNear(box, x, y)) {
@@ -171,14 +184,20 @@ export function CallButton({
           }
         }
       },
-      dropped: () => setPressing(undefined),
+      dropped: () => {
+        if (activePress.current?.pointerId === pointerId) {
+          activePress.current = undefined;
+          setPressing(undefined);
+        }
+      },
     });
-    press.current = pressed;
+    activePress.current = { pointerId, press: pressed };
     setPressing("holding");
   };
 
   const onClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    press.current?.takeClick();
+    activePress.current?.press.takeClick();
+    activePress.current = undefined;
     setPressing(undefined);
     if (event.shiftKey) {
       onHold();
