@@ -560,6 +560,21 @@ describe("Bug #5: SlippyMap explicit phase, lostpointercapture & inline 2-finger
     });
     expect(map.hasAttribute("data-dragging")).toBe(true);
 
+    // Bubbled lostpointercapture from a child element must not cancel map dragging.
+    const tiles = map.querySelector<HTMLDivElement>(".slippy-tiles")!;
+    flushSync(() => {
+      tiles.dispatchEvent(
+        makePointerEvent("lostpointercapture", {
+          pointerId: 1,
+          pointerType: "touch",
+          isPrimary: true,
+          clientX: 110,
+          clientY: 100,
+        }),
+      );
+    });
+    expect(map.hasAttribute("data-dragging")).toBe(true);
+
     flushSync(() => {
       map.dispatchEvent(
         makePointerEvent("lostpointercapture", {
@@ -742,15 +757,18 @@ describe("Supporting gesture & motion hygiene", () => {
     stop();
   });
 
-  it("SkyMotion releases held flyer on window blur and stop()", () => {
+  it("SkyMotion releases held flyer on window blur and stop() and ignores child lostpointercapture", () => {
     const sky = document.createElement("div");
     const flyer = document.createElement("div");
     flyer.className = "flyer";
+    const busy = document.createElement("div");
+    busy.className = "busy";
+    flyer.append(busy);
     sky.append(flyer);
     document.body.append(sky);
 
     const motion = new SkyMotion(sky, () => null, vi.fn());
-    flyer.dispatchEvent(
+    busy.dispatchEvent(
       makePointerEvent("pointerdown", {
         button: 0,
         pointerId: 1,
@@ -767,6 +785,31 @@ describe("Supporting gesture & motion hygiene", () => {
     );
     expect(flyer.dataset["held"]).toBe("");
 
+    // Implicit touch capture transferring from child .busy to .flyer bubbles lostpointercapture.
+    busy.dispatchEvent(makePointerEvent("lostpointercapture", { pointerId: 1 }));
+    expect(flyer.dataset["held"]).toBe("");
+
+    // Losing capture on .flyer itself releases the held flyer.
+    flyer.dispatchEvent(makePointerEvent("lostpointercapture", { pointerId: 1 }));
+    expect(flyer.dataset["held"]).toBeUndefined();
+
+    // Window blur also releases a held flyer.
+    busy.dispatchEvent(
+      makePointerEvent("pointerdown", {
+        button: 0,
+        pointerId: 2,
+        clientX: 50,
+        clientY: 50,
+      }),
+    );
+    window.dispatchEvent(
+      makePointerEvent("pointermove", {
+        pointerId: 2,
+        clientX: 80,
+        clientY: 50,
+      }),
+    );
+    expect(flyer.dataset["held"]).toBe("");
     window.dispatchEvent(new Event("blur"));
     expect(flyer.dataset["held"]).toBeUndefined();
 

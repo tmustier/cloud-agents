@@ -832,9 +832,8 @@ export function transitionTimelinePhase(
         return { phase: "connecting", hasCache: true };
       case "connecting":
       case "reconnecting":
-        return state;
       case "live":
-        return { phase: "reconnecting", hasCache: false };
+        return state;
       case "failed":
         return { phase: "reconnecting", hasCache: state.hasCache };
     }

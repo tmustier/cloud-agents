@@ -195,6 +195,10 @@ it("never represents fresh && isFromBefore and ignores cold cache_loaded after l
         state = transitionTimelinePhase(state, event);
         const flags = timelineFlags(state);
         expect(flags.fresh && flags.isFromBefore).toBe(false);
+        if (before.phase === "live" && event.type === "connect") {
+          expect(state).toEqual({ phase: "live" });
+          expect(flags.fresh).toBe(true);
+        }
         if (before.phase === "live" && event.type === "cache_loaded") {
           expect(state).toEqual({ phase: "live" });
           expect(flags.isFromBefore).toBe(false);

@@ -619,7 +619,11 @@ export function SlippyMap({
       onPointerMove={onPointerMove}
       onPointerUp={(event) => endPointer(event, false)}
       onPointerCancel={(event) => endPointer(event, true)}
-      onLostPointerCapture={(event) => endPointer(event, true)}
+      onLostPointerCapture={(event) => {
+        if (event.target === event.currentTarget) {
+          endPointer(event, true);
+        }
+      }}
       onWheel={onWheel}
       onDoubleClick={(event) => {
         if (isInside(event.target, "button")) {

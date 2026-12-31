@@ -174,6 +174,10 @@ export class SkyMotion {
     if (press === undefined || event.pointerId !== press.pointer) {
       return;
     }
+    // Transferring implicit touch capture from a child (e.g. .busy) onto .flyer bubbles lostpointercapture to sky.
+    if (event.type === "lostpointercapture" && event.target !== press.flyer.element) {
+      return;
+    }
     this.#press = undefined;
     delete press.flyer.element.dataset["held"];
     if (this.#wasDragged) {
