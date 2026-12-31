@@ -114,6 +114,12 @@ function inspect(raw: string) {
       cases.add(`test:writes: ${visit}`);
     }
   }
+  if (check === "test:loads") {
+    const screen = /^✗ (.+), (?:phone|wide)$/.exec(line)?.[1];
+    if (screen) {
+      cases.add(`test:loads: ${screen}`);
+    }
+  }
   seed ??= /^Order (\d+): /.exec(line)?.[1];
   const failed = /^FAIL\s+(test\/[\w./-]+\.test\.ts)(?: > (.+))?$/.exec(line);
   if (failed?.[1] !== undefined) {

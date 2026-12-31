@@ -79,7 +79,10 @@ async function check(screen: Screen, device: keyof typeof DEVICES): Promise<numb
       }
       if (loaders > 1) {
         found.add(`${visit}: ${loaders} loading at once (${texts.join(", ")})`);
-      } else if (visit !== "first" && loaders > 0) {
+      } else if (
+        loaders > 0 &&
+        (visit === "again" || (visit === "reopened" && !screen.isReadAgain))
+      ) {
         found.add(`${visit}: loads again what it showed before (${texts.join(", ")})`);
       }
     }

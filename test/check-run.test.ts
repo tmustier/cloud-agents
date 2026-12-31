@@ -166,6 +166,22 @@ it("keeps replayable layout and write cases without paths, browser errors or dup
       "test:writes: Send message → Send, saved",
     ]);
     expect(writes).not.toMatch(/private|another error/);
+    const loads = run(
+      "test:loads",
+      "node -e",
+      `
+      console.log("✓ Threads, phone");
+      console.log("✗ Chat with an older message link, phone\\n    reopened: loads again what it showed before (private@example.com)");
+      console.log("✗ Chat with an older message link, wide\\n    first: p.quiet moved 58 px");
+      console.log("✗ Focus, wide\\n    again: 2 loading at once");
+      process.exitCode = 1;
+    `,
+    );
+    expect(casesIn(loads)).toEqual([
+      "test:loads: Chat with an older message link",
+      "test:loads: Focus",
+    ]);
+    expect(loads).not.toMatch(/private/);
     writeFileSync(
       join(cwd, "fake.mjs"),
       `

@@ -7,6 +7,8 @@ export type Screen = {
   open?: string;
   /** What must actually be in view once it has settled. */
   shows?: string;
+  /** The device doesn't keep it, so a page opened again reads it from the server and may say that it loads. */
+  isReadAgain?: true;
 };
 
 /** Presses, one after the other, what says one of these words. */
@@ -61,7 +63,12 @@ export const SCREENS: ReadonlyArray<Screen> = [
     shows: "#m4-0[data-linked]",
   },
   { name: "Chat with a long history", path: "/a/long", shows: "#m600-0" },
-  { name: "Chat with an older message link", path: "/a/long#m301", shows: "#m301[data-linked]" },
+  {
+    name: "Chat with an older message link",
+    path: "/a/long#m301",
+    shows: "#m301[data-linked]",
+    isReadAgain: true,
+  },
   { name: "Another member's chat", path: "/a/theirs-read" },
   { name: "Files of an agent", path: "/a/works/changes" },
   { name: "Agents an agent started", path: "/a/works/agents" },
