@@ -280,13 +280,24 @@ export function Menu({
   );
 }
 
-/** The one cloud while the menu opens: it leaves its place on the screen that moves aside for the top of the menu. */
+/**
+ * The one cloud while the menu opens: it leaves its place on the screen that moves aside for the top of the menu. Its dot
+ * goes to Focus and becomes the count there.
+ */
 export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => void }) {
   return (
-    <button type="button" className="menu-cloud" aria-hidden="true" tabIndex={-1} onClick={onPress}>
-      <Cloud mood={use(MenuMoodContext)} />
-      {needs > 0 && <i />}
-    </button>
+    <>
+      <button
+        type="button"
+        className="menu-cloud"
+        aria-hidden="true"
+        tabIndex={-1}
+        onClick={onPress}
+      >
+        <Cloud mood={use(MenuMoodContext)} />
+      </button>
+      {needs > 0 && <i className="menu-dot" aria-hidden="true" />}
+    </>
   );
 }
 
@@ -624,17 +635,19 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     let width = 1;
     let menu: HTMLElement | null = null;
     let cloud: HTMLElement | null = null;
+    let dot: HTMLElement | null = null;
     let sliding: HTMLElement | undefined;
     const endPeek = () => {
       delete element.dataset["menuPeek"];
       sliding?.style.removeProperty("transition");
       sliding?.style.removeProperty("translate");
       sliding = undefined;
-      for (const one of [menu, cloud]) {
+      for (const one of [menu, cloud, dot]) {
         one?.style.removeProperty("--menu-out");
       }
       menu = null;
       cloud = null;
+      dot = null;
     };
     const engagePicking = (swipe: Swipe, y: number) => {
       clearHold(swipe);
@@ -675,6 +688,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           menu = element.querySelector<HTMLElement>(":scope > .place-menu");
           width = menu?.offsetWidth ?? 1;
           cloud = element.querySelector<HTMLElement>(":scope > .menu-cloud");
+          dot = element.querySelector<HTMLElement>(":scope > .menu-dot");
           cancelScreenSlide(element);
           element.dataset["menuPeek"] = "";
           letCloudOut(element);
@@ -684,7 +698,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         const from = swipe.wasOpen ? width : 0;
         const out = Math.min(Math.max(from + by, 0), width);
         swipe.screen.style.translate = `${out}px 0`;
-        for (const one of [menu, cloud]) {
+        for (const one of [menu, cloud, dot]) {
           one?.style.setProperty("--menu-out", String(out / width));
         }
         if (!swipe.wasOpen) {

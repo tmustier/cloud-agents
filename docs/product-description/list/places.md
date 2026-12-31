@@ -25,7 +25,7 @@ Below 860 px the menu lies under the place on screen.
 
 A chosen place replaces the previous one in the browser’s history. The cloud shows an amber dot while Focus has cards, and naps while no agent works.
 
-A phone has one cloud. As the menu opens it stays where it is and grows while the place on screen moves out from under it, then flies to its spot in the place chosen next: the bar, the middle of a clear Focus, the present time in Scheduled, or behind a Focus card. Pressing it closes the menu. Its amber dot shrinks into it in the first third of the way, and the count beside Focus pops in as the screen uncovers it; closing does the reverse.
+A phone has one cloud. As the menu opens it stays where it is and grows while the place on screen moves out from under it, then flies to its spot in the place chosen next: the bar, the middle of a clear Focus, the present time in Scheduled, or behind a Focus card. Pressing it closes the menu. Its amber dot leaves the menu button for Focus and becomes the count there as the screen uncovers it; closing sends it back.
 
 In a browser that can put the page on a home screen or among a computer’s apps, the menu and Settings → Notifications offer “Add to home screen” or “Install as an app”: one press in Chrome and its relatives, short steps on an iPhone or iPad, where a page cannot prompt directly. An iPhone keeps the icon and name from when the app was added; to pick up a new icon, delete the app and add it again. The picture for an iPhone is in the page itself, as the sheet that adds an app on iOS 27 can fail to load one and then shows a letter.
 

@@ -29,6 +29,8 @@ const isFiniteAnimation = (animation: Animation): boolean =>
 
 const cloudOf = (main: HTMLElement) => main.querySelector<HTMLElement>(":scope > .menu-cloud");
 
+const dotOf = (main: HTMLElement) => main.querySelector<HTMLElement>(":scope > .menu-dot");
+
 const screenOf = (main: HTMLElement) =>
   main.querySelector<HTMLElement>(":scope > .place:not([data-under])") ??
   main.querySelector<HTMLElement>(":scope > .list");
@@ -63,6 +65,29 @@ export function slideScreenIn(main: HTMLElement): void {
   });
 }
 
+/** Tells the menu's dot where it leaves the menu button of the screen on top, and where the count of Focus waits. */
+function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
+  const dot = dotOf(main);
+  const from = screen?.querySelector("[data-menu-button] > :is(i, .dot)");
+  const count = main.querySelector<HTMLElement>(":scope > .place-menu .count[data-asks]");
+  const menu = count?.closest<HTMLElement>(".place-menu");
+  if (dot === null || !screen || !from || !count || !menu) {
+    return;
+  }
+  const spot = spotOf(from);
+  if (spot.width === 0) {
+    return;
+  }
+  const toX = menu.offsetLeft + count.offsetLeft + count.offsetWidth / 2;
+  const toY = menu.offsetTop - menu.scrollTop + count.offsetTop + count.offsetHeight / 2;
+  dot.style.setProperty("--dot-from-x", `${screen.offsetLeft + spot.x + spot.width / 2}px`);
+  dot.style.setProperty("--dot-from-y", `${screen.offsetTop + spot.y + spot.width / 2}px`);
+  dot.style.setProperty("--dot-from-size", String(spot.width));
+  dot.style.setProperty("--dot-to-x", `${toX}px`);
+  dot.style.setProperty("--dot-to-y", `${toY}px`);
+  dot.style.setProperty("--dot-to-size", String(count.offsetHeight));
+}
+
 /**
  * Tells the menu's cloud where the screen on top has its own. One that looks over a card stays there: the menu's then
  * waits under the screen.
@@ -70,6 +95,7 @@ export function slideScreenIn(main: HTMLElement): void {
 function findHome(main: HTMLElement): void {
   const cloud = cloudOf(main);
   const screen = screenOf(main);
+  placeDot(main, screen);
   const home = screen?.querySelector("[data-cloud-home]");
   const spot = home ? spotOf(home) : undefined;
   if (cloud === null || screen === null || spot === undefined || spot.width === 0) {
@@ -172,13 +198,18 @@ export function letCloudOut(main: HTMLElement): void {
     return;
   }
   nextGeneration(main);
-  cloud.style.transition = "none";
-  cloud.style.setProperty("--menu-out", "0");
+  const both = [cloud, dotOf(main)].filter((one) => one !== null);
+  for (const one of both) {
+    one.style.transition = "none";
+    one.style.setProperty("--menu-out", "0");
+  }
   findHome(main);
-  // Read, so that the browser has it start from there.
-  void getComputedStyle(cloud).translate;
-  cloud.style.removeProperty("--menu-out");
-  cloud.style.removeProperty("transition");
+  for (const one of both) {
+    // Read, so that the browser has it start from there.
+    void getComputedStyle(one).translate;
+    one.style.removeProperty("--menu-out");
+    one.style.removeProperty("transition");
+  }
 }
 
 /** Has it go to where the screen now on top has its cloud, which is itself again once it is there. */
@@ -188,7 +219,7 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   }
   const generation = nextGeneration(main);
   findHome(main);
-  const moves = [cloudOf(main), screenOf(main)]
+  const moves = [cloudOf(main), dotOf(main), screenOf(main)]
     .flatMap((one) => one?.getAnimations() ?? [])
     .filter(isFiniteAnimation);
   await Promise.allSettled(moves.map(({ finished }) => finished));

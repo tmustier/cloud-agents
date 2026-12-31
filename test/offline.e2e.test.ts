@@ -5574,18 +5574,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("tucks the dot into the cloud under a finger that opens the menu, and has the count of Focus pop in at the end", async () => {
+  it("sends the dot to Focus under a finger that opens the menu, where it becomes the count", async () => {
     const id = await start(ask({ question: "Proceed?" }));
     await vi.waitFor(async () => expect((await agent(id))?.["needsYou"]).toBe("question"), WAIT);
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     const sizes = async () => {
       const { value } = await page.run(
-        `[".menu-cloud > i", ".place-menu .count[data-asks]"].map((one) => Math.round(getComputedStyle(document.querySelector(one)).scale * 100) / 100 + 0)`,
+        `[".menu-dot", ".place-menu .count[data-asks]"].map((one) => Math.round(getComputedStyle(document.querySelector(one)).scale * 100) / 100 + 0)`,
       );
       return value;
     };
     const areSizes = (dot: number, count: number) =>
       vi.waitFor(async () => expect(await sizes()).toEqual([dot, count]), WAIT);
+    const listDotShows = (isShown: boolean) =>
+      until(
+        `getComputedStyle(document.querySelector(".list .cloud-button > i")).visibility === "${isShown ? "visible" : "hidden"}"`,
+      );
     await during(async () => {
       await page.enableTouch();
       await until(`document.querySelector(".place-menu .count[data-asks]") !== null`);
@@ -5593,29 +5597,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `document.querySelector(".list .cloud-button > i") !== null && document.querySelector("main").dataset.cloudOut === undefined`,
       );
-      await areSizes(1, 0);
+      await listDotShows(true);
+      await until(`getComputedStyle(document.querySelector(".menu-dot")).visibility === "hidden"`);
+      await page.run(
+        `(() => { const box = document.querySelector(".list .cloud-button > i").getBoundingClientRect(); window.dotFrom = [box.x + box.width / 2, box.y + box.height / 2]; })()`,
+      );
       await page.touch("touchStart", 40, 600);
-      for (const x of [80, 110]) {
+      for (const x of [80, 160]) {
         await page.touch("touchMove", x, 600);
       }
       await until(`document.querySelector("main").hasAttribute("data-menu-peek")`);
+      await listDotShows(false);
       await until(`(() => {
-        const [dot, count] = [".menu-cloud > i", ".place-menu .count[data-asks]"].map((one) =>
-          Number(getComputedStyle(document.querySelector(one)).scale));
-        return dot > 0.05 && dot < 0.95 && Math.abs(count) < 0.01;
+        const dot = document.querySelector(".menu-dot");
+        const count = document.querySelector(".place-menu .count[data-asks]");
+        const box = dot.getBoundingClientRect();
+        const to = count.getBoundingClientRect();
+        const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+        return getComputedStyle(dot).visibility === "visible" && Number(getComputedStyle(dot).scale) > 0.9 &&
+          Math.abs(Number(getComputedStyle(count).scale)) < 0.01 &&
+          x > window.dotFrom[0] + 10 && x < to.x && y > window.dotFrom[1] + 10;
       })()`);
-      for (const x of [200, 380]) {
+      for (const x of [260, 380]) {
         await page.touch("touchMove", x, 600);
       }
       await areSizes(0, 1);
       await page.touch("touchEnd");
       await until(`document.querySelector("main").dataset.menu === "open"`);
       await areSizes(0, 1);
-      await until(
-        `getComputedStyle(document.querySelector(".list .cloud-button > i")).visibility === "hidden"`,
-      );
       await page.run(`document.querySelector(".place-shade").click()`);
       await areSizes(1, 0);
+      await listDotShows(true);
     });
   });
 

@@ -1407,11 +1407,6 @@ main > .place {
       clip-path 70ms linear 170ms;
   }
 
-  /* The big cloud of Focus has no dot. */
-  .menu-cloud[data-behind] > i {
-    display: none;
-  }
-
   main:where([data-menu]) > .menu-cloud:where([data-behind]) {
     transition:
       translate 240ms var(--slide-ease, ease-out),
@@ -1442,14 +1437,12 @@ main > .place {
     z-index: 0;
   }
 
-  /* Safari on an iPhone left the dot showing when it was picked out as the sibling of the cloud. */
   main[data-cloud-out="over"] > :is(.list, .place) [data-cloud-home],
-  main[data-cloud-out="over"] > :is(.list, .place) .cloud-button > i {
+  main[data-cloud-out] > :is(.list, .place) [data-menu-button] > :is(i, .dot) {
     visibility: hidden;
   }
 
-  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud,
-  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud > i,
+  main:is([data-menu-peek], [data-menu-cut]) > :is(.menu-cloud, .menu-dot),
   main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud .look {
     transition: none;
   }
@@ -1459,27 +1452,51 @@ main > .place {
     overflow: visible;
   }
 
-  .menu-cloud > i {
+  /* From the menu button of the screen that moves aside to Focus, where it becomes the count. */
+  main > .menu-dot {
+    --menu-out: 0;
+    /* agent-default (not a user rule): 2026-12-31 — the dot reaches Focus as the screen that moves aside uncovers it. */
+    --way: clamp(0, var(--menu-out) / 0.78, 1);
+    --landed: clamp(0, (var(--menu-out) - 0.78) / 0.22, 1);
+    --from-size: var(--dot-from-size, 14);
+
     position: absolute;
-    inset: -14px auto auto 120px;
-    inline-size: 46px;
-    block-size: 46px;
-    border: 9px solid var(--semantic-color-background-canvas);
+    z-index: 2;
+    inset: 0 auto auto 0;
+    display: block;
+    inline-size: calc(var(--from-size) * 1px);
+    block-size: calc(var(--from-size) * 1px);
+    border: 2px solid var(--semantic-color-background-canvas);
     border-radius: var(--round-full);
     background: var(--asks);
-    box-sizing: content-box;
-    /* agent-default (not a user rule): 2026-12-31 — the dot is in the cloud after a third of the way, and out again in the last third. */
-    --tucked: clamp(0, var(--menu-out) / 0.35, 1);
-
-    translate: calc(-26px * var(--tucked)) calc(22px * var(--tucked));
-    scale: calc(1 - var(--tucked));
+    box-sizing: border-box;
+    visibility: hidden;
+    translate: calc(
+        var(--dot-from-x, 0px) + (var(--dot-to-x, 0px) - var(--dot-from-x, 0px)) * var(--way) - 50%
+      )
+      calc(
+        var(--dot-from-y, 0px) + (var(--dot-to-y, 0px) - var(--dot-from-y, 0px)) * var(--way) - 50%
+      );
+    scale: calc(
+      (var(--from-size) + (var(--dot-to-size, 14) - var(--from-size)) * var(--way)) /
+        var(--from-size) * (1 - var(--landed))
+    );
     transition:
-      translate 90ms ease-out 150ms,
-      scale 90ms ease-out 150ms;
+      translate 220ms ease-in-out 60ms,
+      scale 90ms ease-out;
+    pointer-events: none;
   }
 
-  main[data-menu] > .menu-cloud > i {
-    transition-delay: 0s;
+  main[data-cloud-out] > .menu-dot {
+    visibility: visible;
+  }
+
+  main[data-menu] > .menu-dot {
+    --menu-out: 1;
+
+    transition:
+      translate 220ms ease-in-out,
+      scale 90ms ease-in 200ms;
   }
 
   /* agent-default (not a user rule): 2026-12-31 — what waits in Focus pops as the screen that moves aside uncovers it. */
@@ -1495,7 +1512,7 @@ main > .place {
   }
 
   main[data-menu] > .place-menu .count[data-asks] {
-    transition: scale 220ms cubic-bezier(0.34, 1.56, 0.64, 1) 110ms;
+    transition: scale 220ms cubic-bezier(0.34, 1.56, 0.64, 1) 190ms;
   }
 
   main:is([data-menu-peek], [data-menu-cut]) > .place-menu .count[data-asks] {
@@ -1503,7 +1520,7 @@ main > .place {
   }
 
   @media (prefers-reduced-motion: reduce) {
-    main > .menu-cloud > i,
+    main > .menu-dot,
     main > .menu-cloud .look,
     main > .place-menu .count[data-asks] {
       transition: none;
