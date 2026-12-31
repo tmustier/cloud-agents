@@ -21,8 +21,8 @@ export type Ladder = {
   fullCpuSeconds: number;
 };
 // agent-default (not a user rule): 2026-12-30 — small sizes keep four CPUs, as Cloudflare bills CPU by use.
-// agent-default (not a user rule): 2026-12-31 — ten minutes: 16 GiB costs 9 cents an hour more than 6, also while idle,
-// and saved a Rust build a third of its time.
+// agent-default (not a user rule): 2026-12-31 — ten minutes: 16 GiB costs 9 cents an hour more than 6, also while idle.
+// Its 8 CPUs built Rust in half the time on some of Cloudflare's processors and no faster on others.
 export const CLOUDFLARE: Ladder = {
   cpus: { 2: 4, 3: 4, 4: 4, 6: 4, 8: 4, 16: 8 },
   largest: 16,
