@@ -4,6 +4,8 @@ export type Seen = {
   /** The most that said at once that they load. */
   loaders: number;
   texts: Array<string>;
+  /** Whether an answer took so long that the parts below its own went ahead (`InOrder`), and so may move when it comes. */
+  isLate: boolean;
 };
 
 // agent-default (not a user rule): 2026-12-30 — a move this small is not seen.
@@ -46,6 +48,7 @@ export const WATCH = `(() => {
   let moved = [];
   let loaders = 0;
   let texts = [];
+  let isLate = false;
   const nameOf = (node) => {
     const element = node instanceof Element ? node : node?.parentElement;
     if (!element) return "something gone";
@@ -79,9 +82,12 @@ export const WATCH = `(() => {
     const was = frames[index - 1]?.rows.get(row);
     return is?.glides === true && was !== undefined && Math.abs(is.top - was.top) < by - ${SEEN_PX};
   };
+  new MutationObserver(() => {
+    isLate ||= document.querySelector("[data-late]") !== null;
+  }).observe(document, { subtree: true, childList: true, attributeFilter: ["data-late"] });
   new PerformanceObserver((list) => {
     for (const { sources, hadRecentInput, startTime } of list.getEntries()) {
-      for (const { node, previousRect: was, currentRect: is } of hadRecentInput || isOpening() ? [] : sources) {
+      for (const { node, previousRect: was, currentRect: is } of hadRecentInput || isLate || isOpening() ? [] : sources) {
         const by = Math.round(Math.max(Math.abs(is.top - was.top), Math.abs(is.left - was.left)));
         const element = node instanceof Element ? node : node?.parentElement;
         if (by >= ${SEEN_PX} && !isStandIn(node) && was.width > 0 && is.width > 0 && !isGliding(element, by, startTime)) {
@@ -112,7 +118,7 @@ export const WATCH = `(() => {
   };
   requestAnimationFrame(look);
   window.watching = {
-    begin: () => { moved = []; loaders = 0; texts = []; lastAt = performance.now(); },
+    begin: () => { moved = []; loaders = 0; texts = []; isLate = false; lastAt = performance.now(); },
     settled: async (expected) => {
       const shown = () => expected === undefined || [...document.querySelectorAll(expected)].some(isSeen);
       const sizing = () => document.querySelector(".chat .rows[data-sizing]") !== null;
@@ -127,7 +133,7 @@ export const WATCH = `(() => {
       }
       if (!mounted) throw new Error("The app has not started");
       if (!shown()) throw new Error("Not visible on " + location.pathname + location.hash + ": " + expected);
-      return { moved, loaders, texts };
+      return { moved, loaders, texts, isLate };
     },
   };
 })()`;

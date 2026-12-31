@@ -68,12 +68,16 @@ const DEVICES = { phone: PHONE, wide: WIDE };
 
 async function check(screen: Screen, device: keyof typeof DEVICES): Promise<number> {
   const found = new Set<string>();
+  const late = new Set<Visit>();
   for (const order of [1, 2]) {
     const seen = await visits(screen, DEVICES[device], order).catch((error: unknown) => {
       found.add(`could not be opened: ${String(error).slice(0, 400)}`);
       return [];
     });
-    for (const [visit, { moved, loaders, texts }] of seen) {
+    for (const [visit, { moved, loaders, texts, isLate }] of seen) {
+      if (isLate) {
+        late.add(visit);
+      }
       for (const { what, by } of moved) {
         found.add(`${visit}: ${what} moved ${by} px`);
       }
@@ -87,7 +91,15 @@ async function check(screen: Screen, device: keyof typeof DEVICES): Promise<numb
       }
     }
   }
-  say([`${found.size === 0 ? "✓" : "✗"} ${screen.name}, ${device}`, ...found].join("\n    "));
+  const unjudged =
+    late.size === 0
+      ? ""
+      : ` (${[...late].join(", ")}: an answer took too long, so what moved after that isn't judged)`;
+  say(
+    [`${found.size === 0 ? "✓" : "✗"} ${screen.name}, ${device}${unjudged}`, ...found].join(
+      "\n    ",
+    ),
+  );
   return found.size;
 }
 

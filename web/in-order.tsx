@@ -49,7 +49,7 @@ export function InOrder({
         ),
       )}
       {waiting !== -1 && (
-        <p className="sr-only" role="status">
+        <p className="sr-only" role="status" data-late={isLate ? "" : undefined}>
           {says}
         </p>
       )}
