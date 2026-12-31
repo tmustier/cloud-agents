@@ -322,6 +322,8 @@ it("follows SandboxLifecycle for pausable sandboxes without background-program g
           observe("Alarm", [probe], delay);
         }
       };
+      await machine.ready();
+      observe("Start");
       for (const step of events) {
         if (step === "stop") {
           if (state.paused && !machine.running) {
