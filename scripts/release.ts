@@ -26,9 +26,11 @@ const RUN = process.env["RELEASE_RUN"] ?? "npm run";
 const SETUP = process.env["RELEASE_SETUP"] ?? ".agents/setup";
 const root = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
 const worktree = resolve(root, process.env["RELEASE_WORKTREE"] ?? ".wrangler/release");
+const AGENT = /^[\da-f]{8}-[\da-f-]{27}$/;
+// Every E2B machine has the same hostname, and every agent there works in /workspace.
 const holder =
   process.env["RELEASE_HOLDER"] ??
-  /^[\da-f]{8}-[\da-f-]{27}$/.exec(basename(root))?.[0] ??
+  [process.env["CLOUD_AGENTS_AGENT_ID"], basename(root)].find((id) => AGENT.test(id ?? "")) ??
   `${hostname()}:${basename(root)}`;
 const runId = `${hostname()}/${process.pid}`;
 

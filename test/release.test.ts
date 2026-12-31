@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -44,7 +44,7 @@ function commit(cwd: string, file: string): string {
 type Run = { status: Promise<number>; output: () => string; pid: number };
 
 /** Starts `npm run release` in a clone; its suites are a script that notes each run in `suiteLog`. */
-function release(cwd: string, holder: string, env: Record<string, string> = {}): Run {
+function release(cwd: string, holder: string, env: NodeJS.ProcessEnv = {}): Run {
   let output = "";
   const proc = spawn(process.execPath, [SCRIPT], {
     cwd,
@@ -73,6 +73,14 @@ function release(cwd: string, holder: string, env: Record<string, string> = {}):
     throw new Error("release did not start");
   }
   return { status, output: () => output, pid: proc.pid };
+}
+
+/** Starts a release as the agent `id`, in a folder called `workspace` like every agent's on E2B. */
+function releaseAs(id: string, folder: string, env: NodeJS.ProcessEnv = {}): Run {
+  mkdirSync(join(dir, folder));
+  const cwd = clone(`${folder}/workspace`);
+  commit(cwd, `${folder}.ts`);
+  return release(cwd, id, { RELEASE_HOLDER: undefined, CLOUD_AGENTS_AGENT_ID: id, ...env });
 }
 
 type SuiteRun = { phase: string; suite: string; sha: string; holder: string; at: number };
@@ -206,6 +214,17 @@ describe("npm run release", () => {
     expect(Date.now() - startedAt).toBeGreaterThan(2000);
     git(b, "fetch", "--quiet", "origin");
     expect(git(b, "show", `${remote(b, "refs/heads/release")}:b.ts`)).toContain("b.ts");
+  });
+
+  it("tells agents apart on machines and in folders of the same name", async () => {
+    const [first = "", second = ""] = [crypto.randomUUID(), crypto.randomUUID()];
+    const holding = releaseAs(first, "one", { SUITE_SLEEP: "1" });
+    await until(() => holding.output().includes("running check"));
+    const waiting = releaseAs(second, "two");
+    await until(() => waiting.output().includes(`the turn is held by ${first}`));
+    expect(await holding.status).toBe(0);
+    expect(await waiting.status).toBe(0);
+    expect(waiting.output()).not.toContain("an earlier run of ours");
   });
 
   it("gives the turn back and stops its suite when it is stopped", async () => {
