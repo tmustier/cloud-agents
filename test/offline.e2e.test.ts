@@ -5228,6 +5228,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run(`document.querySelectorAll(".focus .flyer").length`)).value).toBe(0);
       expect((await page.run(`${card}.dataset.came ?? null`)).value).toBe(null);
 
+      await page.run(`(() => {
+        window.onTheWay = { frames: 0, dots: 0, over: 0 };
+        const look = () => {
+          if (${main}.dataset.cloudOut === "over") {
+            const seen = window.onTheWay;
+            const box = ${cloud}.getBoundingClientRect();
+            const inset = parseFloat(getComputedStyle(${cloud}).clipPath.split(" ")[2] ?? "-60");
+            const bottom = box.bottom - Math.max(0, inset) * (box.width / ${cloud}.offsetWidth);
+            const isLeaving = ${main}.dataset.menu === undefined;
+            seen.frames += isLeaving ? 1 : 0;
+            seen.over = Math.max(seen.over, bottom - document.querySelector(".deck").getBoundingClientRect().top - ${card}.offsetTop);
+            const dot = document.querySelector(".menu-dot");
+            seen.dots += dot !== null && getComputedStyle(dot).visibility === "visible" ? 1 : 0;
+          }
+          requestAnimationFrame(look);
+        };
+        look();
+      })()`);
       await page.run(`document.querySelector(".focus .bar button").click()`);
       await until(`${main}.dataset.menu === "open" && ${main}.dataset.cloudOut === "over"`);
       const { value: out } = await page.run(`(() => {
@@ -5250,6 +5268,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `${main}.dataset.cloudOut === undefined && getComputedStyle(${hero}).visibility === "visible"`,
       );
       expect((await page.run(`${cloud}.dataset.puffed ?? null`)).value).toBe(null);
+      const { value: onTheWay } = await page.run(`window.onTheWay`);
+      if (!isJsonObject(onTheWay)) {
+        throw new Error("Nothing seen of the cloud's way");
+      }
+      expect(Number(onTheWay["frames"])).toBeGreaterThan(0);
+      expect(onTheWay["dots"], "Focus has no dot on its menu button").toBe(0);
+      expect(Number(onTheWay["over"]), "px of the cloud over the card").toBeLessThan(2);
 
       const { value: first } = await page.run(`${card}.querySelector(".who")?.textContent ?? ""`);
       await page.run(

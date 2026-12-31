@@ -65,27 +65,33 @@ export function slideScreenIn(main: HTMLElement): void {
   });
 }
 
-/** Tells the menu's dot where it leaves the menu button of the screen on top, and where the count of Focus waits. */
+/**
+ * Tells the menu's dot where the count of Focus waits, and where it leaves the menu button of the screen on top. Focus
+ * has none on its button, so there the count comes and goes without it.
+ */
 function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
   const dot = dotOf(main);
-  const from = screen?.querySelector("[data-menu-button] > :is(i, .dot)");
+  if (dot === null) {
+    return;
+  }
   const count = main.querySelector<HTMLElement>(":scope > .place-menu .count[data-asks]");
   const menu = count?.closest<HTMLElement>(".place-menu");
-  if (dot === null || !screen || !from || !count || !menu) {
-    return;
+  if (count && menu) {
+    const toX = menu.offsetLeft + count.offsetLeft + count.offsetWidth / 2;
+    const toY = menu.offsetTop - menu.scrollTop + count.offsetTop + count.offsetHeight / 2;
+    dot.style.setProperty("--dot-to-x", `${toX}px`);
+    dot.style.setProperty("--dot-to-y", `${toY}px`);
+    dot.style.setProperty("--dot-to-size", String(count.offsetHeight));
   }
-  const spot = spotOf(from);
-  if (spot.width === 0) {
-    return;
+  const from = screen?.querySelector("[data-menu-button] > :is(i, .dot)");
+  const spot = from ? spotOf(from) : undefined;
+  const leaves = screen !== null && spot !== undefined && spot.width > 0;
+  dot.toggleAttribute("data-leaves", leaves);
+  if (leaves) {
+    dot.style.setProperty("--dot-from-x", `${screen.offsetLeft + spot.x + spot.width / 2}px`);
+    dot.style.setProperty("--dot-from-y", `${screen.offsetTop + spot.y + spot.width / 2}px`);
+    dot.style.setProperty("--dot-from-size", String(spot.width));
   }
-  const toX = menu.offsetLeft + count.offsetLeft + count.offsetWidth / 2;
-  const toY = menu.offsetTop - menu.scrollTop + count.offsetTop + count.offsetHeight / 2;
-  dot.style.setProperty("--dot-from-x", `${screen.offsetLeft + spot.x + spot.width / 2}px`);
-  dot.style.setProperty("--dot-from-y", `${screen.offsetTop + spot.y + spot.width / 2}px`);
-  dot.style.setProperty("--dot-from-size", String(spot.width));
-  dot.style.setProperty("--dot-to-x", `${toX}px`);
-  dot.style.setProperty("--dot-to-y", `${toY}px`);
-  dot.style.setProperty("--dot-to-size", String(count.offsetHeight));
 }
 
 /**

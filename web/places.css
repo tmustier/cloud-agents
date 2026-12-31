@@ -1,5 +1,11 @@
 /* The places the menu leads to, the menu, and Focus. */
 
+@property --cloud-way {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 main > :is(.place-menu, .place-shade) {
   display: none;
 }
@@ -1371,6 +1377,7 @@ main > .place {
     --width: 176;
     --menu-out: 0;
     --home: calc(1 - var(--menu-out));
+    --cloud-way: var(--menu-out);
 
     position: absolute;
     z-index: 2;
@@ -1385,7 +1392,8 @@ main > .place {
     scale: calc((var(--home-width, 38) * var(--home) + 66 * var(--menu-out)) / var(--width));
     transition:
       translate 240ms var(--slide-ease, ease-out),
-      scale 240ms var(--slide-ease, ease-out);
+      scale 240ms var(--slide-ease, ease-out),
+      --cloud-way 240ms var(--slide-ease, ease-out);
     pointer-events: none;
   }
 
@@ -1397,35 +1405,27 @@ main > .place {
     transition:
       translate 240ms var(--slide-ease, ease-out),
       scale 240ms var(--slide-ease, ease-out),
+      --cloud-way 240ms var(--slide-ease, ease-out),
       pointer-events 0s 240ms allow-discrete;
   }
 
-  /* The big cloud of Focus looks over a card: what the card hides of it stays hidden until it has risen past the card's edge, which it has after less than a third of the way. */
+  /* The big cloud of Focus looks over a card: what the card hides of it stays hidden, in each frame of its way, until it has risen past the card's edge. */
   main > .menu-cloud:where([data-behind]) {
-    --size: calc((var(--home-width, 38) * var(--home) + 66 * var(--menu-out)) / var(--width));
+    --size: calc(
+      (var(--home-width, 38) * (1 - var(--cloud-way)) + 66 * var(--cloud-way)) / var(--width)
+    );
     --risen: calc(
       (
           var(--home-y, 14px) - 20px - env(safe-area-inset-top) + (var(--home-width, 38) - 66) *
             60px / 71
         ) *
-        var(--menu-out)
+        var(--cloud-way)
     );
     --hidden: max(0px, var(--home-behind, 0px) - var(--risen));
 
     clip-path: inset(
       -60px -60px min(var(--hidden) / var(--size), var(--hidden) * 1000 - 60px) -60px
     );
-    transition:
-      translate 240ms var(--slide-ease, ease-out),
-      scale 240ms var(--slide-ease, ease-out),
-      clip-path 70ms linear 170ms;
-  }
-
-  main:where([data-menu]) > .menu-cloud:where([data-behind]) {
-    transition:
-      translate 240ms var(--slide-ease, ease-out),
-      scale 240ms var(--slide-ease, ease-out),
-      clip-path 70ms linear;
   }
 
   /* agent-default (not a user rule): 2026-12-31 — its eyes go after the screen that leaves and are back as it is there, and turn to the entry a finger is on. */
@@ -1501,7 +1501,7 @@ main > .place {
     pointer-events: none;
   }
 
-  main[data-cloud-out] > .menu-dot {
+  main[data-cloud-out] > .menu-dot[data-leaves] {
     visibility: visible;
   }
 
