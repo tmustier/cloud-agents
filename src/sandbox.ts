@@ -298,20 +298,27 @@ folder = Path("${folder}")
 lock = (folder / "command").open("w")
 fcntl.flock(lock, fcntl.LOCK_EX)
 os.set_inheritable(lock.fileno(), True)
+if not folder.exists() or (folder / "stop").exists():
+    sys.exit(1)
 started = time.monotonic()
 deadline = started + ${seconds} if ${seconds} > 0 else float("inf")
 child = subprocess.Popen(["bash", "-c", os.environ.pop("SCHEDULED_SCRIPT")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-print("ready", flush=True)
+try:
+    print("ready", flush=True)
+except BrokenPipeError:
+    pass
 os.dup2(2, 1)
 output = child.stdout.fileno()
 remaining = [output]
-tail = b""
+tail = published = b""
 publish = started
 while True:
     now = time.monotonic()
     if now >= publish:
-        (folder / "out.tmp").write_bytes(tail)
-        (folder / "out.tmp").replace(folder / "out")
+        if tail != published:
+            (folder / "out.tmp").write_bytes(tail)
+            (folder / "out.tmp").replace(folder / "out")
+            published = tail
         publish = now + ${COMMAND_TICK_SECONDS}
     stopped = (folder / "stop").exists()
     code = child.poll()
