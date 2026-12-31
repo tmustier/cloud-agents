@@ -3414,7 +3414,7 @@ export class Agent extends DurableObject<Env> {
             type: "string",
             enum: [...SANDBOX_SIZES],
             description:
-              "Memory of your machines from now on. 8gb has 4 CPUs and 16gb has 8, for large builds such as Rust; E2B ends at 6gb with 2 CPUs. auto follows what your commands needed. Omit to keep what holds now.",
+              "Memory of your machines from now on. 8gb has 4 CPUs and 16gb has 8, for large builds such as Rust; E2B ends at 6gb with 2 CPUs. A running Sailbox machine gets more without stopping. auto follows what your commands needed. Omit to keep what holds now.",
           },
         },
       },
@@ -3423,6 +3423,12 @@ export class Agent extends DurableObject<Env> {
         const size = isJsonObject(args) ? args["size"] : undefined;
         if (size !== undefined && !isSandboxSize(size)) {
           return toolSays(NO_SUCH_SIZE, true);
+        }
+        const grown =
+          size === undefined || size === "auto" ? undefined : await this.sandbox.growForAgent(size);
+        if (size !== undefined && grown !== undefined) {
+          this.ctx.storage.kv.put("sandboxSize", size);
+          return toolSays(`Nothing was stopped: this machine now has ${grown}.`);
         }
         const warning = await this.sandbox.stopForAgent();
         if (size !== undefined) {

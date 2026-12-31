@@ -74,7 +74,7 @@ import { longestSleep, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, SandboxStart, StartStage, WakeReason } from "./sandbox-usage";
 import { adaptive, allocation, larger, needs, preferredSize, within } from "./sandbox-size";
-import type { PreferredSize, SizeSample } from "./sandbox-size";
+import type { PreferredSize, SizeChoice, SizeSample } from "./sandbox-size";
 import {
   beginWorkspaceRestore,
   canKeepSetupSnapshot,
@@ -1610,6 +1610,19 @@ fi`,
     }
     await this.stop();
     this.#host = transitionSandboxHost(this.#host, { kind: "retire" });
+  }
+
+  /** Gives the running machine the size its agent picked, if it can take more while it runs; what it has then. */
+  async growForAgent(chosen: SizeChoice): Promise<string | undefined> {
+    const size = within(
+      preferredSize({ ...(await this.#size.preferred()), chosen }),
+      this.#machine.sizes,
+    );
+    if (!this.running || this.#transition !== undefined || !(await this.#machine.grow?.(size))) {
+      return undefined;
+    }
+    const { vcpu, memoryMib } = allocation(size, this.#machine.sizes);
+    return `${vcpu} CPUs and ${memoryMib / 1024} GiB`;
   }
 
   async stopForAgent(): Promise<string | undefined> {

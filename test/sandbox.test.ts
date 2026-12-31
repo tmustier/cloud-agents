@@ -1017,6 +1017,18 @@ describe("workspace backups", () => {
     expect(state.running).toBe(true);
   });
 
+  it("gives a machine that can grow the size its agent picks without stopping it", async () => {
+    const { sandbox, state, machine } = setUp();
+    expect(await sandbox.growForAgent("16gb")).toBeUndefined();
+    await sandbox.ready();
+    expect(await sandbox.growForAgent("16gb")).toBeUndefined();
+    const sizes: Array<Size> = [];
+    Object.assign(machine, { grow: async (size: Size) => sizes.push(size) > 0 });
+    expect(await sandbox.growForAgent("16gb")).toBe("8 CPUs and 16 GiB");
+    expect(sizes).toEqual(["huge"]);
+    expect(state.running).toBe(true);
+  });
+
   it("stops for its agent although the backup outlasts the idle time", async () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();
