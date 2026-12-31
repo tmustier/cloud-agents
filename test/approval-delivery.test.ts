@@ -12,11 +12,14 @@ import {
   Harness,
   MemoryStorage,
 } from "@earendil-works/pi-durable";
-import { obj } from "@earendil-works/pi-schema";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { obj, opt, str } from "@earendil-works/pi-schema";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { worker, Agent, Control, Directory, objects, fake, nodeState } from "./node-worker.ts";
 import { approvalExtension, approvalReceipts, UNANSWERED } from "../src/approvals.ts";
 import type { ApprovalRecord } from "../src/approvals.ts";
+import { reasonIn } from "../src/call-reason.ts";
+import { digest, viewOf } from "../src/approvals.ts";
 
 let control: Control;
 let agent: Agent;
@@ -44,7 +47,12 @@ function post(
   return worker.fetch(request, env, fake<ExecutionContext>({}));
 }
 
-async function parked() {
+async function withoutReason(tool: string, args: JsonObject) {
+  const { reason, rest } = reasonIn(args);
+  return reason === undefined ? true : { tool, args: rest, reason };
+}
+
+async function parked(said: Record<string, string> = {}) {
   const durable = nodeState(agentId);
   const start = () => {
     agent = new Agent(durable, env);
@@ -84,13 +92,18 @@ async function parked() {
     defineExtension({
       name: "mail",
       tools: [
-        defineTool({ name: "send", description: "Send", parameters: obj({}), execute: send }),
+        defineTool({
+          name: "send",
+          description: "Send",
+          parameters: obj({ to: opt(str()), reason: opt(str()) }),
+          execute: send,
+        }),
       ],
     }),
   );
   registry.install(
     approvalExtension(
-      () => true,
+      withoutReason,
       async () => identity,
       (ask) => control.requestApproval(agentId, ask),
       receipts.remember,
@@ -119,7 +132,7 @@ async function parked() {
   const ask = async () => {
     asleep = Promise.withResolvers<void>();
     faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("send", {}), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("send", said), { stopReason: "toolUse" }),
       fauxAssistantMessage("Done."),
     ]);
     await root.submit({ type: "input", content: "Send." }, context);
@@ -172,6 +185,19 @@ it.each([true, false])(
     expect(control.approvals(false)[0]?.withdrawnAt).toBeUndefined();
   },
 );
+
+it("shows its owner why a call is made, and decides on the call without the reason", async () => {
+  const { call, send } = await parked({ to: "venue@example.com", reason: "To book the terrace." });
+  expect(JSON.parse(call.argumentsJson)).toEqual({
+    to: "venue@example.com",
+    reason: "To book the terrace.",
+  });
+  expect(viewOf(call).why).toBe("To book the terrace.");
+  expect(call.key).toBe(await digest("send", JSON.stringify({ to: "venue@example.com" })));
+  expect((await post(call, true)).status).toBe(200);
+  await pi.waitForIdle(context);
+  expect(send).toHaveBeenCalledTimes(1);
+});
 
 it("recovers a committed decision on reopen before the signal arrives", async () => {
   const { call, send, restart } = await parked();

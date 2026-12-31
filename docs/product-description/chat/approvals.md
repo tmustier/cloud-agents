@@ -8,7 +8,7 @@ Source: `src/approvals.ts`, `src/agent.ts` (`approvalExtension`, `#callConnector
 
 ## The simple case
 
-The agent has written an email. A step in the conversation shows the call, and immediately after the work comes “Send this email?” with “To”, the address, the body, “Approve”, “Don’t” and “Until Tue 29 Dec, 18:58” in local time. On the list this sits in Needs you, introduced by the agent’s name (a link) and, if there is one, its project. Open that chat and the card moves there. No duplicate in the list beside it. The chat opens at the card, however much waits below it: the messages queued until the decision, the schedules and the agents it started.
+The agent has written an email. A step in the conversation shows the call, and immediately after the work comes “Send this email?” with why the agent sends it, “To”, the address, the body, “Approve”, “Don’t” and “Until Tue 29 Dec, 18:58” in local time. On the list this sits in Needs you, introduced by the agent’s name (a link) and, if there is one, its project. On a phone the row says which email it is, “Send to venue@example.com? Saturday”: the first of those it goes to, how many more, and its subject. Open that chat and the card moves there. No duplicate in the list beside it. The chat opens at the card, however much waits below it: the messages queued until the decision, the schedules and the agents it started.
 
 Press Approve. The letter folds to “Approved · Send this email” with “Undo 10” counting down and a shrinking line. This is a local choice, **not** a delivery receipt. After the countdown the card goes away, the tool runs and its result appears in the conversation. The service can still say no. “Don’t” gives “Refused” and five seconds to undo instead. “Send back with this change” is a message like any other: it goes to the agent at once, with nothing to undo.
 
@@ -37,7 +37,7 @@ stateDiagram-v2
 
 ### Starting
 
-The call itself is the request for permission; a preliminary Yes/No question is not needed. A gated call pauses before running. A connector can also pause by asking its own question. If it wants more than a yes the agent can supply, the call returns an explanation rather than a blank form. When an approval first opens, the owner is alerted; returning from a restart does not generate a second alert for the same call. The list has the pending count and the calls in one read. A fresh chat also requests the list when its set of parked calls changes. Ordinary polling is every five seconds while visible.
+The call itself is the request for permission; a preliminary Yes/No question is not needed. Its owner comes to the card away from the conversation, on a phone or in Slack and maybe hours later, so a call that shows one says why it is made, in an argument `reason` that it can’t leave out: every tool of a connection that waits for approval has it, and so do the tools that send an email, which Gmail asks about itself. The card shows the reason under its question, as do Slack, the alert and the command line; the service is called without it. A tool with an argument of that name of its own keeps it, and gets none from here. `type_secret` has always had one. A call that already waited at its gate when a release brought this is refused once after its approval, for the reason it lacks, and the agent makes it again. A gated call pauses before running. A connector can also pause by asking its own question. If it wants more than a yes the agent can supply, the call returns an explanation rather than a blank form. When an approval first opens, the owner is alerted; returning from a restart does not generate a second alert for the same call. The list has the pending count and the calls in one read. A fresh chat also requests the list when its set of parked calls changes. Ordinary polling is every five seconds while visible.
 
 When a workspace member has written to the shared agent, “Asked by” links to their first message in the run. If several people contributed, each name is a separate link. It shows which prompts the agent had taken up, not which person intended that particular action. A later queued message is not one of those prompts. An owner’s ordinary task, another agent or a schedule alone adds no such line. The owner’s Slack notification and the `!approvals` copy use the same “Asked by” attribution.
 
@@ -47,7 +47,7 @@ For a letter the card shows From, To, Cc, Bcc, Subject, Attached, other argument
 
 A request to type a secret (`type_secret`) shows the target site and the agent's stated reason, never the secret value itself. A list card shortens a body over 400 characters or eight lines; “Read all of it” expands it and “Show less” folds it. The deadline stays visible. In chat on a wide screen the whole body starts open.
 
-Source: `src/ask-view.ts`, `src/mail.ts` (`mailSnapshot`), `src/agent.ts` (`#callConnector`), `src/control.ts` (`requestApproval`, `#notify`), `web/hooks.ts` (`useAgents`), `web/chat.tsx`, `web/approvals.tsx`.
+Source: `src/ask-view.ts`, `src/call-reason.ts`, `src/connector-policy.ts` (`takesReason`), `src/mail.ts` (`mailSnapshot`), `src/agent.ts` (`#callConnector`), `src/control.ts` (`requestApproval`, `#notify`), `web/hooks.ts` (`useAgents`), `web/chat.tsx`, `web/approvals.tsx`.
 
 ### Ending at once
 
@@ -75,7 +75,7 @@ Source: `src/index.ts` (`deliverDecision`, approvals route, Slack interaction), 
 
 ### While the agent works
 
-The tool stays parked until a decision, a stop or the deadline. Another tool can be working or waiting too. A message that its owner sends meanwhile puts the call aside: it is not run, its card goes, and the agent reads the message at once and can call again, which shows a new card. A yes that could still be taken back is sent first. A message queued on purpose, an answer to a question and what anyone else writes wait for the decision, as “Queued until you approve or decline”. A shared chat says which owner is being waited on instead. A decision is not a new message and does not itself settle an open question.
+The tool stays parked until a decision, a stop or the deadline. Another tool can be working or waiting too. A message that its owner sends meanwhile puts the call aside: it is not run, its card goes, and the agent reads the message at once and can call again, which shows a new card. A yes that could still be taken back is sent first. A message queued on purpose, an answer to a question and what anyone else writes wait for the decision, as “Queued until you approve or decline”. Two or more of them are one line under the card, “3 wait for your decision · 2 results, 1 schedule”, which opens to them. A shared chat says which owner is being waited on instead. A decision is not a new message and does not itself settle an open question.
 
 ### When it ends
 

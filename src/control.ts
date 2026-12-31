@@ -2920,7 +2920,11 @@ export class Control extends DurableObject<Env> {
         blocks,
         active,
         words: pushedWords(
-          [view.title, ...view.fields.map(({ name, value }) => `${name}: ${value}`)].join("\n"),
+          [
+            view.title,
+            ...(view.why === undefined ? [] : [view.why]),
+            ...view.fields.map(({ name, value }) => `${name}: ${value}`),
+          ].join("\n"),
         ),
       },
       (posted) => {

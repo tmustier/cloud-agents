@@ -103,6 +103,8 @@ import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { LiveDesktopContext, newestDesktop } from "./live-desktop.ts";
 import { Arc, lowOf, PlanLine, PlanRing, usePlan } from "./plan-limits.tsx";
 import { Figures } from "./figures.tsx";
+import { Fold } from "./fold.tsx";
+import { kindsOf } from "./waits-behind.ts";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
 
@@ -450,6 +452,14 @@ export function Chat({
             ];
       }),
     [live?.queued, names, me, agent?.owner],
+  );
+  /** What the agent takes once its owner has decided on the call it waits with. */
+  const behind = useMemo(
+    () =>
+      busy && waitingForApproval
+        ? waiting.filter(({ steer, isByOwner }) => !(steer && isByOwner))
+        : [],
+    [busy, waitingForApproval, waiting],
   );
   const { sending, send } = useSending(id);
   const received = useMemo(
@@ -1857,29 +1867,54 @@ export function Chat({
               </AgentsContext>
             )}
             <AgentsContext value={agents}>
-              {waiting.map(({ row, steer, isByOwner }) => (
-                <ChatRow
-                  key={row.key}
-                  row={row}
-                  agent={id}
-                  reader={reader}
-                  onQuote={undefined}
-                  going={false}
-                  whole={whole}
-                  target={undefined}
-                  waits={
-                    !busy
-                      ? "Waiting for the next message"
-                      : waitingForApproval && !(steer && isByOwner)
-                        ? isMine
-                          ? "Queued until you approve or decline"
-                          : "Queued until the owner decides"
-                        : steer
-                          ? "Sending to the running agent"
-                          : "Queued"
+              {behind.length > 1 && (
+                <Fold
+                  title={
+                    <>
+                      {behind.length} wait for {isMine ? "your" : "the owner’s"} decision
+                      <span className="waits"> · {kindsOf(behind.map(({ row }) => row))}</span>
+                    </>
                   }
-                />
-              ))}
+                >
+                  {behind.map(({ row }) => (
+                    <ChatRow
+                      key={row.key}
+                      row={row}
+                      agent={id}
+                      reader={reader}
+                      onQuote={undefined}
+                      going={false}
+                      whole={whole}
+                      target={undefined}
+                    />
+                  ))}
+                </Fold>
+              )}
+              {waiting
+                .filter((one) => behind.length <= 1 || !behind.includes(one))
+                .map(({ row, steer, isByOwner }) => (
+                  <ChatRow
+                    key={row.key}
+                    row={row}
+                    agent={id}
+                    reader={reader}
+                    onQuote={undefined}
+                    going={false}
+                    whole={whole}
+                    target={undefined}
+                    waits={
+                      !busy
+                        ? "Waiting for the next message"
+                        : waitingForApproval && !(steer && isByOwner)
+                          ? isMine
+                            ? "Queued until you approve or decline"
+                            : "Queued until the owner decides"
+                          : steer
+                            ? "Sending to the running agent"
+                            : "Queued"
+                    }
+                  />
+                ))}
             </AgentsContext>
             {onTheirWay.map((one) => (
               <Leaving key={`sending-${one.key}`} agent={id} one={one} />

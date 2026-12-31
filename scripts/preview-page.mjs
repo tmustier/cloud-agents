@@ -1033,6 +1033,8 @@ let approvals = [
       to: ["search@students.example.org"],
       subject: "Finding two files in the reading room — volumes 1984 and 2041",
       body: ARCHIVE_LETTER,
+      reason:
+        "The national library named this students’ society for the search in volumes 1984 and 2041. Their service is closed for now, so this asks if they’d take one search, and what it costs.",
     },
     draft: { mail: "gmail", isOwnSend: true, from: "ada@example.com" },
     until: now + 15 * HOUR,

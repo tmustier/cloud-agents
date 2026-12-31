@@ -3,6 +3,7 @@ import type { EntryRecord, HookApi, JsonObject, TaskId } from "@earendil-works/p
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 import { askView } from "./ask-view.ts";
 import type { AskView } from "./ask-view.ts";
+import { withReasonSaid } from "./call-reason.ts";
 import { mailChanges } from "./mail-edit.ts";
 import type { MailEdit } from "./mail-edit.ts";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
@@ -417,7 +418,7 @@ export function approvalExtension(
     args: JsonObject,
     api: HookApi,
     context: Parameters<HookApi["memo"]>[2],
-  ) => boolean | Promise<boolean | { tool: string; args: JsonObject }>,
+  ) => boolean | Promise<boolean | { tool: string; args: JsonObject; reason?: string }>,
   identity: (
     task: TaskId,
   ) => Promise<Pick<ApprovalAsk, "owner" | "requester" | "prompts" | "resultTaskId">>,
@@ -435,8 +436,9 @@ export function approvalExtension(
           if (!needed) {
             return undefined;
           }
-          const { tool, args } = needed === true ? { tool: call.name, args: input } : needed;
-          const argumentsJson = JSON.stringify(args);
+          const { tool, args, reason } =
+            needed === true ? { tool: call.name, args: input, reason: undefined } : needed;
+          const argumentsJson = JSON.stringify(withReasonSaid(args, reason));
           const version = await approvalVersion(api, context, tool, args, preview);
           const { key } = version;
           const until = await api.memo(`approvals.until.${key}`, api.now() + WAIT_MS, context);

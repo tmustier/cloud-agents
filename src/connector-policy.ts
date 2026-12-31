@@ -1,4 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { ownsReason } from "./call-reason.ts";
 import { SERVICES } from "./connector-directory";
 import type { APPS } from "./connector-directory";
 import { problemText } from "./connection-problems.ts";
@@ -423,6 +424,17 @@ export type CatalogTool = {
   /** Only reads replay after a restart so writes cannot execute twice. */
   read: boolean;
 };
+
+/**
+ * Whether a call of `tool` says why, for the card it shows its owner: one that waits for their approval, or that sends
+ * an email, which Gmail asks them about itself.
+ */
+export const takesReason = (
+  tool: Pick<CatalogTool, "gate" | "mail" | "isOwn" | "inputSchemaJson">,
+): boolean =>
+  (tool.gate === "approve" || tool.mail !== undefined) &&
+  tool.isOwn !== true &&
+  !ownsReason(parseJsonObject(tool.inputSchemaJson));
 
 /** The tools that open an email name the one that saves its files, which comes with them. */
 function besideGmail(tool: CatalogTool): Array<CatalogTool> {

@@ -16,6 +16,10 @@ export const WHEN_TO_ARCHIVE =
 export const CARD_IS_THE_APPROVAL =
   "When a call waits for your owner's yes, the call itself asks them: they get a card with all it would do, for an email the recipients, subject, full text and attachments, and it runs only once they approve that exact version. That is all the approval a call needs, an email too, so make it without asking first, in ask_owner or in prose: a question before it makes them approve twice. They can also answer on the card with what to change: change that and call again. Or they edit an email there themselves, and the result says what went out instead. You wait while a card is open, so do first what doesn't hang on it; if they write to you meanwhile, that puts the card aside, and calling again shows a new one. A tool shows a card when its description says that it needs owner approval, and so far Gmail's tools that send have for every email to somebody else; in a connection that lets you change things without asking, Gmail itself decides whether to ask, and an email only to the connected address went out at once both times it was tried, which Google doesn't document. Anything sent in another way shows none.";
 
+// agent-rule (not a user rule): 2026-12-31 — he opened the card of an email hours later and nothing on it said why it was sent; of the ways to say so he picked "Asked with the call".
+export const CARD_SAYS_WHY =
+  "They come to the card away from this conversation, on a phone or in Slack and maybe hours later. Above what the call would do it shows them your `reason`: what it is for and what their yes sets off.";
+
 // agent-rule (not a user rule): 2026-12-30 — do not assume new deployers pre-authorized clicking OAuth Allow on their behalf.
 export const WHO_ALLOWS =
   "When the service asks to grant account access (Allow), let your owner confirm or take over in the desktop unless they explicitly asked you to approve it.";

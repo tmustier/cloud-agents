@@ -107,8 +107,11 @@ const DOT = Buffer.from(
   "base64",
 );
 
+/** Why an agent here sends what it sends, as its owner reads it on the card. */
+const WHY = "Ada asked for it.";
+
 function mail(to: string): string {
-  return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
+  return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello","reason":"${WHY}"}`;
 }
 
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
@@ -1047,7 +1050,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
 
     const id = await start(
-      '/tool_search {"query":"post send email"}\n/post__list_threads {}\n/post__send_email {"to":"added@example.com","body":"Hello"}',
+      '/tool_search {"query":"post send email"}\n/post__list_threads {}\n/post__send_email {"to":"added@example.com","body":"Hello","reason":"Asked to."}',
     );
     await worker.api("POST", `/approvals/${String(await approval(id))}`, { allow: true });
     await says(id, "assistant", "to added@example.com");
@@ -1081,7 +1084,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/approvals/${String(key)}`, { agentId, taskId, ...decision });
   };
   const gmailCall = (tool: string, args: JsonObject) =>
-    start(`/tool_search {"query":"gmail ${tool}"}\n/gmail__${tool} ${JSON.stringify(args)}`);
+    start(
+      `/tool_search {"query":"gmail ${tool}"}\n/gmail__${tool} ${JSON.stringify(
+        /^(?:send_|reply$|forward$)/.test(tool) ? { ...args, reason: WHY } : args,
+      )}`,
+    );
 
   it("signs in to Gmail for each account, sends only the version approved, and with full access asks only when Gmail does", async () => {
     expect(await setUpGmail("gmail", {}, {})).toMatchObject({
@@ -1113,7 +1120,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
     await worker.api("PUT", "/connectors/gmail", { access: "write" });
     const send =
-      '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1"}';
+      '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1","reason":"Asked to."}';
     const [sent, kept] = [await start(send), await start(send)];
     const once = await start(send.replaceAll(/gmail(?= |__)/g, "gmail-work"));
     expect(await asked(sent)).toMatchObject({
@@ -1161,7 +1168,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       attachments: [{ filename: "details.txt", content: "YWJj" }],
     };
     const keptBack = await gmailCall("send_message", original);
-    expect((await asked(keptBack))["arguments"]).toEqual(original);
+    expect((await asked(keptBack))["arguments"]).toEqual({ ...original, reason: WHY });
     if (PICTURES !== undefined) {
       const { page, until } = await openPage(`/a/${keptBack}`, { width: 390, height: 844 });
       await until(`document.querySelector(".chat .approval") !== null`);
@@ -1176,7 +1183,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(keptBack, "assistant", "Make it Sunday");
     const corrected = { ...original, body: "Come Sunday" };
     const changed = await gmailCall("send_message", corrected);
-    expect((await asked(changed))["arguments"]).toEqual(corrected);
+    expect((await asked(changed))["arguments"]).toEqual({ ...corrected, reason: WHY });
     expect(await gmailCalls()).toHaveLength(4);
     await decideGmail(changed, { allow: true });
     await says(changed, "assistant", "Gmail did send_message");
@@ -2285,10 +2292,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const drafts = (await gmailCalls()).slice(before);
       if (prepared === undefined) {
         expect(drafts).toEqual([]);
-        expect(card["arguments"]).toEqual(args);
+        expect(card["arguments"]).toEqual({ ...args, reason: WHY });
       } else {
         expect(drafts).toMatchObject([{ action: "draft", args: prepared }]);
-        expect(card["arguments"]).toEqual({ draftId: drafts[0]?.["draftId"] });
+        expect(card["arguments"]).toEqual({ draftId: drafts[0]?.["draftId"], reason: WHY });
       }
       if (PICTURES !== undefined && args["subject"] === "Saturday" && prepared !== undefined) {
         const phone = await openPage(`/a/${agent}`, { width: 390, height: 844 });
@@ -2304,11 +2311,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await decideGmail(agent, { allow: true });
       await says(agent, "assistant", `Gmail did ${name}`);
       const calls = (await gmailCalls()).slice(before + drafts.length);
+      expect(JSON.stringify(await gmailCalls())).not.toContain(WHY);
       expect(calls).toMatchObject([
         { action: "ask", name, requestState: expect.any(String) },
         { action: "sent", name, requestState: calls[0]?.["requestState"] },
       ]);
-      expect(calls[1]?.["args"]).toEqual(prepared === undefined ? delivered : card["arguments"]);
+      expect(calls[1]?.["args"]).toEqual(
+        prepared === undefined ? delivered : { draftId: drafts[0]?.["draftId"] },
+      );
       if (prepared !== undefined) {
         expect(calls[1]?.["mail"]).toMatchObject(delivered);
       }
@@ -2448,7 +2458,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `/superhuman__create_or_update_draft ${JSON.stringify({ ...draft, body })}`;
     const search = '/tool_search {"query":"superhuman email draft"}';
     const id = await start(
-      [search, update(draft.body), '/superhuman__send_draft {"draft_id":"party"}'].join("\n"),
+      [
+        search,
+        update(draft.body),
+        '/superhuman__send_draft {"draft_id":"party","reason":"Asked to."}',
+      ].join("\n"),
     );
     const first = await asked(id);
     expect(first["draft"]).toMatchObject(draft);
@@ -2472,7 +2486,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "Sent party");
     expect(await sent()).toEqual([{ ...draft, body: "Sunday" }]);
 
-    const again = await start([search, '/superhuman__send_draft {"draft_id":"party"}'].join("\n"));
+    const again = await start(
+      [search, '/superhuman__send_draft {"draft_id":"party","reason":"Asked to."}'].join("\n"),
+    );
     const last = await asked(again);
     await worker.api("POST", `/approvals/${String(last["key"])}`, {
       agentId: again,
@@ -2534,7 +2550,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(JSON.stringify(openTools)).not.toContain("add_account");
 
       const id = await start(
-        '/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"open-mode@example.com","body":"No card"}',
+        '/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"open-mode@example.com","body":"No card","reason":"Asked to."}',
       );
       await says(id, "assistant", "open-mode@example.com");
       expect((await rows("/approvals")).filter((row) => row["agentId"] === id)).toEqual([]);
@@ -7101,7 +7117,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const task = [
       '/tool_search {"query":"superhuman draft email"}',
       '/superhuman__create_or_update_draft {"to":"venue@example.com","subject":"Saturday","body":"<p>40 of us &amp; a dog</p>"}',
-      '/superhuman__send_draft {"draft_id":"draft1"}',
+      '/superhuman__send_draft {"draft_id":"draft1","reason":"Asked to."}',
     ];
     const id = await start(task.join("\n"));
     await approval(id);
@@ -7143,7 +7159,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const task = [
       '/tool_search {"query":"superhuman draft email"}',
       '/superhuman__create_or_update_draft {"to":"venue@example.com","subject":"Saturday","body":"<p>40 of us &amp; a dog</p>"}',
-      '/superhuman__send_draft {"draft_id":"draft1"}',
+      '/superhuman__send_draft {"draft_id":"draft1","reason":"Asked to."}',
     ];
     const id = await start(task.join("\n"));
     await approval(id);

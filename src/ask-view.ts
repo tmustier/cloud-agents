@@ -1,5 +1,6 @@
 import { HEAD, plain, words } from "../clients/pi-roam/shared/letter.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { reasonIn } from "./call-reason.ts";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
 import { siteOf } from "./typed-secrets.ts";
 
@@ -7,6 +8,8 @@ import { siteOf } from "./typed-secrets.ts";
 export type AskView = {
   /** The question a yes answers. */
   title: string;
+  /** Why the agent makes the call, in its words. */
+  why?: string;
   fields: ReadonlyArray<{ name: string; value: string }>;
   /** What would be sent, as plain text. */
   body?: string;
@@ -146,10 +149,16 @@ const completeBody = (letter: JsonObject): string =>
  * `args` is all the call says; `draft` is the saved draft it names, as the service last returned it. Every argument is
  * shown, known or not.
  */
-export function askView(tool: string, args: JsonObject, draft?: JsonObject): AskView {
+export function askView(tool: string, said: JsonObject, draft?: JsonObject): AskView {
   if (tool === "type_secret") {
-    return typing(args);
+    return typing(said);
   }
+  const { reason, rest: args } = reasonIn(said);
+  const view = viewOfCall(tool, args, draft);
+  return reason === undefined ? view : { ...view, why: reason };
+}
+
+function viewOfCall(tool: string, args: JsonObject, draft?: JsonObject): AskView {
   if (tool === "keep_secret") {
     return keeping(args);
   }
@@ -323,6 +332,33 @@ export function addedTo(message: string, args: JsonObject, draft?: JsonObject): 
     added.push(note);
   }
   return added.join("\n").trim();
+}
+
+const TO_WHOM = new Map([
+  ["Send this email?", "Send"],
+  ["Send this message?", "Send"],
+  ["Send this reply?", "Reply"],
+  ["Forward this email?", "Forward"],
+]);
+
+/** A name or an address of each of the people in a list of them, as `words` wrote it. */
+const peopleIn = (list: string): Array<string> =>
+  (list.match(/(?:"[^"]*"|[^,])+/g) ?? []).flatMap((one) => {
+    const name = /^\s*"?([^"<]*?)"?\s*<[^>]*>\s*$/.exec(one)?.[1] ?? "";
+    const shown = name === "" ? one.replaceAll(/[<>\s]/g, "") : name;
+    return shown === "" ? [] : [shown];
+  });
+
+/** `view` in a line that tells it from others like it: an email by whom it goes to and its subject. */
+export function askLine({ title, fields }: AskView): string {
+  const valueOf = (label: string) => fields.find(({ name }) => name === label)?.value;
+  const verb = TO_WHOM.get(title);
+  const [first, ...others] = peopleIn(valueOf("To") ?? "");
+  if (verb === undefined || first === undefined) {
+    return title;
+  }
+  const whom = others.length === 0 ? first : `${first} and ${others.length} more`;
+  return [`${verb} to ${whom}?`, valueOf("Subject") ?? ""].join(" ").trim();
 }
 
 /** `view` as plain lines, for where there is no page. */

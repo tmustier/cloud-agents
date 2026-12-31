@@ -38,7 +38,7 @@ import { isBack } from "../clients/pi-roam/shared/later.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import { missedIn, needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/shared/schedule-label.ts";
-import { askView } from "../src/ask-view.ts";
+import { askLine, askView } from "../src/ask-view.ts";
 import { useListWrites } from "./list-writes.ts";
 import type { Models } from "./api.ts";
 import { NappingCloud, BusyCloud, PosingCloud, SunnyCloud, useAllClear } from "./cloud.tsx";
@@ -288,17 +288,21 @@ function List({
   }
   const { presses } = useHeld();
   const calls = useMemo(() => {
-    const all = approvals.waiting.map((one) => ({
-      agentId: one.agentId,
-      title: askView(one.tool, one.arguments, one.draft).title,
-      said: presses.get(callOf(one))?.said,
-    }));
+    const all = approvals.waiting.map((one) => {
+      const view = askView(one.tool, one.arguments, one.draft);
+      return {
+        agentId: one.agentId,
+        title: view.title,
+        line: askLine(view),
+        said: presses.get(callOf(one))?.said,
+      };
+    });
     return new Map([
       ...all.flatMap(({ agentId, title, said }) =>
         said === undefined ? [] : [[agentId, `${said} · ${title.replace(/\?$/, "")}`] as const],
       ),
-      ...all.flatMap(({ agentId, title, said }) =>
-        said === undefined ? [[agentId, title] as const] : [],
+      ...all.flatMap(({ agentId, line, said }) =>
+        said === undefined ? [[agentId, line] as const] : [],
       ),
     ]);
   }, [approvals.waiting, presses]);

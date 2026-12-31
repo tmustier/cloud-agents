@@ -106,6 +106,7 @@ import type { Plan } from "./plan";
 import { readTopics, topicsText, TOPIC_LIMITS } from "./topics";
 import type { Topics } from "./topics";
 import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
+import { ownsReason, reasonIn, withReasonSaid } from "./call-reason.ts";
 import { contentTypeOf, isHeaderValue } from "./content-type";
 import { isLivePage } from "./live-page";
 import { sameFileId } from "./file-id";
@@ -247,6 +248,7 @@ import type { SignInNews } from "./sign-in-view";
 import { secretsText } from "./secrets";
 import {
   CARD_IS_THE_APPROVAL,
+  CARD_SAYS_WHY,
   OUTSIDE_TEXT,
   SHOW_IT,
   WHEN_TO_ALERT,
@@ -577,7 +579,7 @@ Connectors: you can access any MCP connectors your owner has connected (such as 
 
 Artifacts: call tool_search for "claude artifact" or "radius artifact" to publish, read, update, list, pin, or delete hosted Claude artifacts (including shared ArtifactData databases and comments) and Radius artifacts directly using your owner's existing Claude or Radius login.
 
-Approvals: ${CARD_IS_THE_APPROVAL}
+Approvals: ${CARD_IS_THE_APPROVAL} ${CARD_SAYS_WHY}
 
 When something gets in your way, report it once with feedback and carry on: a snag you worked past, a blocker that stopped part of the work, or something missing that you would have used, and what for. A blocker goes in your answer too, as nobody replies to feedback.
 
@@ -1134,13 +1136,13 @@ export class Agent extends DurableObject<Env> {
           const extensions = connectorExtensions(
             connectors,
             catalog,
-            async (tool, args, api, context) => {
+            async (tool, args, api, context, reason) => {
               const call = await signedGmail(tool, args, catalog, api, context);
               try {
                 if (tool.isOwn === true) {
                   return await this.#saveAttachments(tool.connector, args, context);
                 }
-                return await this.#callConnector(call.tool, call.args, api, context);
+                return await this.#callConnector(call.tool, call.args, api, context, reason);
               } catch (error) {
                 if (formatError(error).includes(notSignedIn(call.tool.connector))) {
                   await this.#connectAgain?.();
@@ -1302,15 +1304,22 @@ export class Agent extends DurableObject<Env> {
                 if (liveGate !== "approve") {
                   return false;
                 }
+                const { reason, rest } = ownsReason(parseJsonObject(catalogTool.inputSchemaJson))
+                  ? { rest: args }
+                  : reasonIn(args);
                 const call = await signedGmail(
                   { ...catalogTool, gate: "approve" },
-                  args,
+                  rest,
                   connections.catalog,
                   api,
                   context,
                   this.connectors,
                 );
-                return { tool: toolName(call.tool), args: call.args };
+                return {
+                  tool: toolName(call.tool),
+                  args: call.args,
+                  ...(reason !== undefined && { reason }),
+                };
               }
               if (tool === TYPE_SECRET) {
                 const typing = await this.#typing(args);
@@ -7137,6 +7146,7 @@ export class Agent extends DurableObject<Env> {
     asked: JsonObject,
     api: ToolExecutionApi,
     context: Parameters<ToolRegistration["execute"]>[2],
+    reason?: string,
   ): Promise<ToolExecutionResult | ToolPark> {
     const taskId = String(api.taskId);
     const wakeDecision =
@@ -7189,7 +7199,7 @@ export class Agent extends DurableObject<Env> {
         taskId,
         key,
         tool: name,
-        argumentsJson,
+        argumentsJson: JSON.stringify(withReasonSaid(args, reason)),
         draftJson: JSON.stringify(card),
         until,
       });

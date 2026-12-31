@@ -15,6 +15,7 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 import { DurableObjectOAuthClientProvider } from "agents";
 import { MCPClientManager } from "agents/mcp/client";
+import { reasonIn, withReason } from "./call-reason";
 import {
   connectionFailure,
   connectorById,
@@ -23,6 +24,7 @@ import {
   isRead,
   normalizeCallResult,
   offeredTools,
+  takesReason,
   toolName,
 } from "./connector-policy";
 import type { KeptTools } from "./connector-policy";
@@ -642,6 +644,7 @@ export function connectorExtensions(
     args: JsonObject,
     api: ToolExecutionApi,
     context: Parameters<ToolRegistration["execute"]>[2],
+    reason: string | undefined,
   ) => Promise<ToolExecutionResult | ToolPark>,
 ): Array<Extension> {
   return connectors.map((connector) => ({
@@ -651,6 +654,8 @@ export function connectorExtensions(
       if (tool.connector !== connector.id) {
         return [];
       }
+      const schema = parseJsonObject(tool.inputSchemaJson);
+      const saysWhy = takesReason(tool);
       return [
         {
           name: toolName(tool),
@@ -659,7 +664,7 @@ export function connectorExtensions(
               0,
               1024,
             ),
-          parameters: parseJsonObject(tool.inputSchemaJson),
+          parameters: saysWhy ? withReason(schema) : schema,
           deferred: true,
           replay: tool.read ? "safe" : "unsafe",
           async execute(args, api, context) {
@@ -669,7 +674,8 @@ export function connectorExtensions(
                 isError: true,
               };
             }
-            return call(tool, args, api, context);
+            const { reason, rest } = saysWhy ? reasonIn(args) : { rest: args };
+            return call(tool, rest, api, context, reason);
           },
         },
       ];

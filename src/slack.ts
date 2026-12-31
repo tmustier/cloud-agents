@@ -596,8 +596,14 @@ function cardName(text: string): string {
   return escaped.length <= MAX_NAME ? escaped : `${slackHead(escaped, MAX_NAME - 1)}…`;
 }
 
+// agent-default (not a user rule): 2026-12-31 — a reason is a sentence or two; a longer one leaves the call itself its room in Slack's 3000 characters.
+const MAX_WHY = 600;
+
 function approvalText({ agentName, view, writers }: SlackApproval): string {
-  const title = `*${cardName(view.title)}*\nfrom ${cardName(agentName)}\n`;
+  const why = view.why === undefined ? "" : slackEscape(view.why.replaceAll(/\s+/g, " "));
+  const title = `*${cardName(view.title)}*\nfrom ${cardName(agentName)}\n${
+    why === "" ? "" : `${why.length <= MAX_WHY ? why : `${slackHead(why, MAX_WHY - 1)}…`}\n`
+  }`;
   const foot = "\n```";
   let by = "";
   if (writers?.length) {

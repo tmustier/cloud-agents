@@ -100,6 +100,22 @@ describe("slack helpers", () => {
     expect(shown).not.toMatch(/<[!@h]/);
   });
 
+  it("says why the agent makes the call above what the call would do", () => {
+    const card = {
+      agentName: "Letters",
+      agentId: "a1",
+      taskId: "5",
+      key: "abcd",
+      view: askView("send", { to: "ada", reason: "To book\nthe <terrace>." }),
+    };
+    const shown = sectionText(buildApprovalBlocks(card)[0]);
+    expect(shown).toContain("from Letters\nTo book the &lt;terrace&gt;.\n```\nTo: ada\n```");
+    const long = { ...card, view: askView("send", { to: "ada", reason: "why ".repeat(900) }) };
+    const cut = sectionText(buildApprovalBlocks(long)[0]);
+    expect(cut.length).toBeLessThan(900);
+    expect(cut).toContain("…\n```\nTo: ada");
+  });
+
   it("credits the shared request on a pending or settled card without letting names format Slack", () => {
     const card = {
       agentName: "Calendar",

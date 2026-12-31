@@ -97,6 +97,7 @@ const send = (date: string) =>
         to: ["ren.lake@example.test"],
         subject: "Lantern walk",
         body: `Hi Ren, would you join us for the lantern walk on ${date}?`,
+        reason: "River asked me to invite Ren to the lantern walk.",
       }),
     ],
     { stopReason: "toolUse" },

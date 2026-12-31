@@ -351,7 +351,7 @@ export function ApprovalCard({
   /** Whether the card goes once it is pressed, so that a line on the page offers to take the press back. */
   leaves?: boolean;
 }) {
-  const { title, fields, body, quoted, says, warning, url } = askView(
+  const { title, why, fields, body, quoted, says, warning, url } = askView(
     approval.tool,
     approval.arguments,
     approval.draft,
@@ -521,6 +521,7 @@ export function ApprovalCard({
                 )}
           </header>
           <div className="approval-rest">
+            {why !== undefined && !isFull && <p className="approval-why">{why}</p>}
             {isFull && notice}
             {(shownFields.length > 0 || approval.prompts !== undefined) && (
               <dl>

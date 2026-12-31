@@ -700,7 +700,8 @@ export async function main(argv: Array<string>): Promise<void> {
                 ? "expired"
                 : `waiting until ${until}`;
         const call = `${String(a["key"]).slice(0, 8)}/${String(a["agentId"])}/${String(a["taskId"])}`;
-        console.log(`${call}\t${view.title}\t${state}\n${askLines(view)}\n`);
+        const why = view.why === undefined ? "" : `${view.why}\n`;
+        console.log(`${call}\t${view.title}\t${state}\n${why}${askLines(view)}\n`);
       }
       return;
     }
