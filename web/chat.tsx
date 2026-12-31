@@ -31,7 +31,14 @@ import type { Known } from "../clients/pi-roam/shared/chat-model.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry, TimelineGap } from "../src/timeline.ts";
 import { Clipped } from "./clipped.tsx";
-import { ChatCover, Loading, BusyCloud, PosingCloud, ReconnectingCloud } from "./cloud.tsx";
+import {
+  ChatCover,
+  Loading,
+  LookingCloud,
+  BusyCloud,
+  PosingCloud,
+  ReconnectingCloud,
+} from "./cloud.tsx";
 import type { Pose } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useListWrites } from "./list-writes.ts";
@@ -1700,8 +1707,8 @@ export function Chat({
             {isCovered &&
               (!listPending || narrow) &&
               (seeksEarlier ? (
-                <div className="cover" role="status">
-                  <Loading says="Finding the linked message…" />
+                <div className="cover" role="status" aria-label="Finding the linked message">
+                  <LookingCloud />
                 </div>
               ) : (
                 <ChatCover name={agent?.name} line={move && moveLine(move)} />

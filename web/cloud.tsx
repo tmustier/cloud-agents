@@ -145,6 +145,20 @@ export function ReconnectingCloud() {
   );
 }
 
+/** The cloud while something loads or is searched for: it bobs, and looks about. */
+export function LookingCloud() {
+  return (
+    <span ref={seenWhileInSight} className="small-cloud" aria-hidden="true">
+      <Layer>
+        <SmallFluff />
+      </Layer>
+      <Layer of="eyes blink">
+        <SmallEyes />
+      </Layer>
+    </span>
+  );
+}
+
 export function Loading({
   what,
   says = what === undefined ? "Loading…" : `Loading ${what}…`,
@@ -154,14 +168,7 @@ export function Loading({
 }) {
   return (
     <p className="quiet loading">
-      <span ref={seenWhileInSight} className="small-cloud" aria-hidden="true">
-        <Layer>
-          <SmallFluff />
-        </Layer>
-        <Layer of="eyes blink">
-          <SmallEyes />
-        </Layer>
-      </span>
+      <LookingCloud />
       {says}
     </p>
   );
