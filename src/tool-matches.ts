@@ -95,13 +95,15 @@ export function matchTools<T extends Tool>(
   }
   const words = new Set(all);
   const telling = all.filter((word) => !VERBS.has(word));
+  const verbs = all.filter((word) => VERBS.has(word));
   const scored = among
     .map((tool) => {
       const name = wordsOf(tool.name);
       const text = wordsOf(`${tool.name} ${tool.description}`);
       return {
         tool,
-        score: 2 * count(all, name) + count(all, text),
+        score: 3 * count(telling, name) + count(telling, text) + count(verbs, name),
+        isAbout: telling.length === 0 || count(telling, text) > 0,
         isFor: isNamed || count(telling, name) > 0,
         hasMost:
           isNamed ||
@@ -110,7 +112,7 @@ export function matchTools<T extends Tool>(
         spare: name.size,
       };
     })
-    .filter(({ score, hasMost }) => score > 0 && hasMost)
+    .filter(({ score, isAbout, hasMost }) => score > 0 && isAbout && hasMost)
     .toSorted((a, b) => b.score - a.score || a.spare - b.spare);
   const best = scored.filter(({ isFor }) => isFor);
   const enough = (best[0]?.score ?? 0) / 2;
@@ -138,7 +140,10 @@ export function withinBudget<T extends Tool>(
 }
 
 export const lineOf = ({ name, description }: Tool): string => {
-  const [first = ""] = description.trim().split(/\r?\n|(?<=\.)\s/);
+  const [first = ""] = description
+    .trim()
+    .replace(/\]\s+/, "] ")
+    .split(/\r?\n|(?<=\.)\s/);
   return `- ${name}: ${first.length > 160 ? `${first.slice(0, 159)}…` : first}`;
 };
 

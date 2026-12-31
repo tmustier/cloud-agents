@@ -55,6 +55,10 @@ describe("what a search for tools loads", () => {
     expect(names("gmail search threads", "gmail")[0]).toBe("gmail__search_threads");
     expect(names("gmail search threads", "gmail").join()).not.toContain("alt");
     expect(names("linear issues", "linear")).toEqual(["linear__CreateIssue", "linear__EditIssue"]);
+    expect(matchTools("linear automations list", tools, new Set(["linear"]))).toMatchObject({
+      best: [{ name: "linear__ListAutomations" }, { name: "linear__CreateAutomation" }],
+      mentions: [],
+    });
     expect(names("gmail-alt", "gmail-alt")).toHaveLength(2);
   });
 
