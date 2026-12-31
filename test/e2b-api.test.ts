@@ -263,3 +263,46 @@ it("uses the actual end of a running connect and keeps sandbox details in Egress
   );
   expect(await response.json()).toEqual({ id: "vm", cpu: 2, memory: 2048, until });
 });
+
+it.each([404, 409])(
+  "resumes the same machine after a renewal finds it paused (%i)",
+  async (status) => {
+    vi.useFakeTimers();
+    try {
+      let lease: E2bLease | undefined = {
+        phase: "running",
+        id: "vm",
+        cpu: 2,
+        memory: 2048,
+        until: Date.now() + 100_000,
+      };
+      const control = authority();
+      const requests: Array<string> = [];
+      const machine = new E2bMachine({
+        load: () => lease,
+        save: (next) => {
+          lease = next;
+        },
+        call: (call) =>
+          e2bRequest("test", call, control, async (url, init) => {
+            const { method, url: address } = new Request(url, init);
+            const { pathname } = new URL(address);
+            requests.push(`${method} ${pathname}`);
+            return pathname.endsWith("/timeout")
+              ? new Response(null, { status })
+              : Response.json(session, { status: 201 });
+          }),
+        daemon: async () => {
+          throw new Error("unexpected install");
+        },
+      });
+      await machine.setInactivityTimeout();
+      expect([machine.running, machine.paused]).toEqual([false, true]);
+      expect(await machine.start()).toBe("resumed");
+      expect(machine.lastStart).toEqual({ from: "memory", machineId: "vm" });
+      expect(requests).toEqual(["POST /sandboxes/vm/timeout", "POST /v2/sandboxes/vm/connect"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

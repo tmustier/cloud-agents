@@ -128,13 +128,15 @@ export async function e2bRequest(
   });
   if (!response.ok && !(call.action === "pause" && response.status === 409)) {
     await response.body?.cancel();
+    // E2B also answers 404 to a renewal of a paused machine; only connect can tell whether it is gone.
+    // https://github.com/e2b-dev/infra/blob/main/packages/api/internal/orchestrator/keep_alive.go
+    if (call.action === "renew" && (response.status === 404 || response.status === 409)) {
+      await control.e2bAccess(agentId, null);
+      return new Response(null, { status: 409 });
+    }
     if (response.status === 404 && call.action !== "create") {
       await control.e2bAccess(agentId, null);
       return new Response(null, { status: 404 });
-    }
-    if (call.action === "renew" && response.status === 409) {
-      await control.e2bAccess(agentId, null);
-      return new Response(null, { status: 409 });
     }
     throw new Error(`E2B ${call.action} failed (HTTP ${response.status})`);
   }
