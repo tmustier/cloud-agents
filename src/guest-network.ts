@@ -46,7 +46,42 @@ export function spread(
   };
 }
 
-type Tunnel = { readonly closed: Promise<unknown>; stop(): void };
+/**
+ * How a machine's tunnel ended: its error, or the proxy's exit code, and the last the proxy wrote to stderr.
+ * `stopped` tells one that `stop` ended, as before a pause, from one that ended by itself.
+ */
+export type GuestNetworkEnd = {
+  ms: number;
+  stopped: boolean;
+  error?: unknown;
+  exitCode?: number;
+  stderr?: string;
+};
+
+type Tunnel = { readonly closed: Promise<number>; stop(): void; readonly stderr: () => string };
+
+// agent-default (not a user rule): 2026-12-31 — room for a Python traceback.
+const STDERR_TAIL = 4000;
+
+const endsWithItsProcess = () => undefined;
+
+function tailOf(stream: ReadableStream<Uint8Array> | null): () => string {
+  let tail = "";
+  const decoder = new TextDecoder();
+  async function read(reader: ReadableStreamDefaultReader<Uint8Array>) {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return;
+      }
+      tail = (tail + decoder.decode(value, { stream: true })).slice(-STDERR_TAIL);
+    }
+  }
+  if (stream) {
+    void read(stream.getReader()).catch(endsWithItsProcess);
+  }
+  return () => tail;
+}
 
 async function startGuestNetwork(
   process: MachineProcess,
@@ -58,8 +93,9 @@ async function startGuestNetwork(
     process.kill();
     throw new Error("No streams for the guest proxy");
   }
+  const stderr = tailOf(process.stderr);
   const tunnel = guestTunnel(stdout, stdin, send, budget);
-  const closed = Promise.all([tunnel.closed, exitCode]);
+  const closed = Promise.all([tunnel.closed, exitCode]).then(([, code]) => code);
   try {
     await Promise.race([
       tunnel.ready,
@@ -72,7 +108,7 @@ async function startGuestNetwork(
     throw error;
   }
   void closed.catch(() => process.kill());
-  return { closed, stop: () => process.kill() };
+  return { closed, stop: () => process.kill(), stderr };
 }
 
 function lifetime(closed: Promise<unknown>, cancel?: () => void): Response {
@@ -120,8 +156,8 @@ export async function serveGuestNetwork(
  */
 export class KeptGuestNetwork {
   #kept?: { readonly key: string; readonly tunnel: Promise<Tunnel> };
-  readonly #ended: (key: string, ms: number, error: unknown) => void;
-  constructor(ended: (key: string, ms: number, error: unknown) => void) {
+  readonly #ended: (key: string, end: GuestNetworkEnd) => void;
+  constructor(ended: (key: string, end: GuestNetworkEnd) => void) {
     this.#ended = ended;
   }
   get key() {
@@ -137,13 +173,21 @@ export class KeptGuestNetwork {
       const tunnel = start().then((parts) => startGuestNetwork(...parts));
       const kept = { key, tunnel };
       this.#kept = kept;
-      const forget = (error?: unknown) => {
-        if (this.#kept === kept) {
+      const forget = (end: Omit<GuestNetworkEnd, "ms" | "stopped">) => {
+        const stopped = this.#kept !== kept;
+        if (!stopped) {
           this.#kept = undefined;
         }
-        this.#ended(key, Date.now() - since, error);
+        this.#ended(key, { ms: Date.now() - since, stopped, ...end });
       };
-      void tunnel.then(({ closed }) => closed.then(() => forget(), forget), forget);
+      void tunnel.then(
+        ({ closed, stderr }) =>
+          closed.then(
+            (exitCode) => forget({ exitCode, stderr: stderr() }),
+            (error: unknown) => forget({ error, stderr: stderr() }),
+          ),
+        (error: unknown) => forget({ error }),
+      );
     }
     return lifetime((await this.#kept.tunnel).closed);
   }

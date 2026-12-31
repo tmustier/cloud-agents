@@ -81,6 +81,13 @@ def context(host):
         return tls
 
 
+def close_once(writer):
+    # A second close() of asyncio's TLS transport drops its protocol, and the next write() raises AttributeError:
+    # https://github.com/python/cpython/blob/v3.11.6/Lib/asyncio/sslproto.py#L98-L112
+    if not writer.is_closing():
+        writer.close()
+
+
 async def send(number, kind, data=b''):
     output.write(struct.pack('!IIc', 5 + len(data), number, kind) + data)
     await output.drain()
@@ -254,7 +261,7 @@ async def proxy(reader, writer, *, browser=False):
         if number not in requests and not writer.is_closing():
             writer.write(b'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
     finally:
-        writer.close()
+        close_once(writer)
         if requests.pop(number, None):
             await send(number, b'X')
 
@@ -272,10 +279,10 @@ async def replies(reader):
                 response.receive(kind, data)
                 await response.writer.drain()
             except (OSError, UnicodeError):
-                response.writer.close()
+                close_once(response.writer)
             if kind in (b'E', b'X'):
                 requests.pop(number, None)
-                response.writer.close()
+                close_once(response.writer)
 
 
 async def main():

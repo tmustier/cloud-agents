@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import socket
+import ssl
+import threading
 from urllib.parse import urlsplit
 
 
@@ -29,11 +31,23 @@ def run(*args, data=None, env=None):
 
 
 def send(number, kind, data=b''):
-    process.stdin.write(struct.pack('!IIc', len(data) + 5, number, kind) + data)
-    process.stdin.flush()
+    with sending:
+        process.stdin.write(struct.pack('!IIc', len(data) + 5, number, kind) + data)
+        process.stdin.flush()
+
+
+def pour(number):
+    """A body that keeps coming after its client has gone, as an upstream's does until the relay hears of it."""
+    gone.wait()
+    burst = struct.pack('!IIc', 1005, number, b'D') + b'x' * 1000
+    for _ in range(200):
+        with sending:
+            process.stdin.write(burst)
+            process.stdin.flush()
 
 
 def worker():
+    global endless
     pending = {}
     while header := process.stdout.read(9):
         length, number, kind = struct.unpack('!IIc', header)
@@ -55,6 +69,8 @@ def worker():
             pending[number][1].extend(payload)
         elif kind == b'X':
             pending.pop(number, None)
+            if number == endless:
+                stopped.set()
         else:
             assert kind == b'E'
             request, body = pending.pop(number)
@@ -86,6 +102,11 @@ def worker():
                 assert request['body'] and int(dict(request['headers'])['Content-Length']) == len(body)
             elif target.path == '/fail':
                 send(number, b'X')
+                continue
+            elif target.path == '/endless':
+                endless = number
+                send(number, b'H', json.dumps(dict(status=200, headers=[])).encode())
+                threading.Thread(target=pour, args=(number,)).start()
                 continue
             else:
                 assert not request['body'] and not body
@@ -132,6 +153,10 @@ def browser_smoke(runtime):
 
 
 running_browser = False
+endless = None
+sending = threading.Lock()
+gone = threading.Event()
+stopped = threading.Event()
 with tempfile.TemporaryDirectory() as root:
     ca = Path(root) / 'certs/ca.crt'
     with socket.socket() as sock, socket.socket() as browser_sock:
@@ -198,6 +223,19 @@ with tempfile.TemporaryDirectory() as root:
                 'https://git.test/repo.git', 'HEAD:refs/heads/test')
             run('git', 'clone', '-qb', 'test', 'https://git.test/repo.git', 'copy')
             assert (Path(root) / 'copy/file').read_bytes() == data
+            dropped = socket.create_connection(('127.0.0.1', urlsplit(proxy).port))
+            dropped.sendall(b'CONNECT two.test:443 HTTP/1.1\r\nHost: two.test:443\r\n\r\n')
+            assert dropped.recv(4096).startswith(b'HTTP/1.1 200')
+            trust = ssl.create_default_context(cafile=str(ca))
+            trust.verify_flags &= ~ssl.VERIFY_X509_STRICT
+            download = trust.wrap_socket(dropped, server_hostname='two.test')
+            download.sendall(b'GET /endless HTTP/1.1\r\nHost: two.test\r\n\r\n')
+            assert download.recv(4096).startswith(b'HTTP/1.1 200')
+            download.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+            download.close()
+            gone.set()
+            stopped.wait(timeout=20)
+            assert run('curl', '-fsS', 'http://one.test/after') == b'http://one.test/after'
             if len(sys.argv) > 1:
                 running_browser = True
                 browser_smoke(Path(sys.argv[1]).resolve())

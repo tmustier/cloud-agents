@@ -148,7 +148,12 @@ it("keeps a working tunnel when it is opened again, and for a caller that stoppe
   expect(first.kill).toHaveBeenCalledOnce();
   await first.guest.close();
   expect(await reader?.read()).toEqual({ done: true, value: undefined });
-  expect(ended).toHaveBeenCalledWith("machine", expect.any(Number), undefined);
+  expect(ended).toHaveBeenCalledWith("machine", {
+    ms: expect.any(Number),
+    stopped: true,
+    exitCode: 137,
+    stderr: "",
+  });
 });
 
 it("starts a tunnel anew once the kept one ended, or for another machine", async () => {
@@ -168,7 +173,12 @@ it("starts a tunnel anew once the kept one ended, or for another machine", async
   await processes[0]?.guest.abort(new Error("provider closed the stream"));
   await expect(lost?.read()).rejects.toThrow("Guest proxy disconnected");
   expect(processes[0]?.kill).toHaveBeenCalledOnce();
-  expect(ended).toHaveBeenCalledWith("a", expect.any(Number), expect.any(Error));
+  expect(ended).toHaveBeenCalledWith("a", {
+    ms: expect.any(Number),
+    stopped: false,
+    error: expect.any(Error),
+    stderr: "",
+  });
 
   await kept.watch("a", start);
   expect(start).toHaveBeenCalledTimes(2);
@@ -214,4 +224,28 @@ it("opens at most six requests in one helper, and gives a freed place away again
   await Promise.resolve();
   await request(new Request("https://example.com"), new Promise(() => {}));
   expect(helpers.at(-1)).toBe(1);
+});
+
+it("says with what exit code a proxy that ended by itself went, and the last it wrote to stderr", async () => {
+  vi.useRealTimers();
+  const ended = vi.fn();
+  const kept = new KeptGuestNetwork(ended);
+  const crashed = guestProcess();
+  const stderr = new TransformStream<Uint8Array, Uint8Array>();
+  const watching = await kept.watch("machine", async () => [
+    { ...crashed.process, stderr: stderr.readable },
+    async () => new Response(),
+  ]);
+  const said = stderr.writable.getWriter();
+  await said.write(new TextEncoder().encode(`${"x".repeat(5000)}\nAttributeError: 'NoneType'`));
+  await said.close();
+  await crashed.guest.close();
+  crashed.exit.resolve(1);
+  await watching.body?.getReader().read();
+  expect(ended).toHaveBeenCalledWith("machine", {
+    ms: expect.any(Number),
+    stopped: false,
+    exitCode: 1,
+    stderr: expect.stringMatching(/^x{3973}\nAttributeError: 'NoneType'$/),
+  });
 });

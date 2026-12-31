@@ -60,7 +60,7 @@ export class GuestRelay extends DurableObject<Env> {
       .fetch(new Request(request, { headers }));
   }
 
-  readonly #network = new KeptGuestNetwork((key, ms, error) => {
+  readonly #network = new KeptGuestNetwork((key, { ms, stopped, error, exitCode, stderr }) => {
     const { agentId, provider } = parseJsonObject(key);
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(
@@ -69,7 +69,10 @@ export class GuestRelay extends DurableObject<Env> {
         agentId,
         provider,
         ms,
+        stopped,
         error: error === undefined ? undefined : formatError(error),
+        exitCode,
+        stderr: stderr || undefined,
       }),
     );
   });
@@ -122,7 +125,7 @@ export class GuestRelay extends DurableObject<Env> {
     const run = provider === "sailbox" ? sailboxExec : e2bExec;
     await ensureGuestRuntime((argv, options) => run(request, argv, options));
     const argv = ["python3", "-I", "-c", guestProxy];
-    const options = { cwd: "/", stdin: "pipe", stderr: "ignore" } as const;
+    const options = { cwd: "/", stdin: "pipe" } as const;
     const process =
       provider === "sailbox"
         ? await sailboxExec(request, argv, options, async (exec) => {
