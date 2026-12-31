@@ -971,6 +971,23 @@ describe("workspace backups", () => {
     expect(state.running).toBe(true);
   });
 
+  it("wakes a paused machine to back it up and stop it when an agent asks", async () => {
+    const { sandbox, state, machine } = setUp();
+    await sandbox.ready();
+    let isPaused = true;
+    state.running = false;
+    Object.defineProperty(machine, "paused", { get: () => isPaused && !state.running });
+    const destroy = machine.destroy.bind(machine);
+    machine.destroy = async (...args) => {
+      isPaused = false;
+      return destroy(...args);
+    };
+    expect(await sandbox.stopForAgent()).toBeUndefined();
+    expect(isPaused).toBe(false);
+    expect(state.running).toBe(false);
+    expect(await sandbox.stopForAgent()).toBe("The machine is not running.");
+  });
+
   it("moves up only at a fresh start, keeping the active size and cost across object restarts", async () => {
     let preferred: Size = "compact";
     const { sandbox, state, restart } = setUp({

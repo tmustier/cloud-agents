@@ -1603,7 +1603,10 @@ fi`,
 
   async stopForAgent(): Promise<string | undefined> {
     if (!this.running) {
-      return "The machine is not running.";
+      if (!this.#machine.paused) {
+        return "The machine is not running.";
+      }
+      await this.ready();
     }
     const marks = this.#marks;
     const seen = this.#seenAt;
