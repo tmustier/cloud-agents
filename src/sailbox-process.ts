@@ -70,6 +70,7 @@ export async function sailboxExec(
   const err = options.stderr === "ignore" ? undefined : outputPipe();
   type ProcessPhase = "running" | "killing" | "finished";
   let phase: ProcessPhase = "running";
+  const inputStop = new AbortController();
   function fail(error: unknown) {
     if (phase === "finished" || abort.signal.aborted) {
       return;
@@ -95,6 +96,7 @@ export async function sailboxExec(
       return;
     }
     phase = "killing";
+    inputStop.abort();
     stream?.close();
     void cancel().catch(fail);
   }
@@ -150,11 +152,67 @@ export async function sailboxExec(
       throw abort.signal.reason ?? error;
     } finally {
       phase = "finished";
+      inputStop.abort();
       stream?.close();
       signal?.removeEventListener("abort", kill);
       if (stdin !== "pipe") {
         abort.abort();
       }
+    }
+  }
+  async function waitForInput(ms: number) {
+    const { signal } = inputStop;
+    signal.throwIfAborted();
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(done, ms);
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      }
+      signal.addEventListener("abort", done, { once: true });
+    });
+    signal.throwIfAborted();
+  }
+  async function putInput(body: Uint8Array, start: number, eof: boolean) {
+    const path = `/exec/${id}/stdin?offset=${start}&eof=${eof}`;
+    // agent-default (not a user rule): 2026-12-31 — eight seconds of backoff per unacknowledged PUT.
+    let remaining = 8000;
+    for (let backoff = 125; ; backoff *= 2) {
+      inputStop.signal.throwIfAborted();
+      let response: Response;
+      try {
+        response = await request(path, {
+          method: "PUT",
+          headers: { "Content-Type": "application/octet-stream" },
+          body,
+          signal: abort.signal,
+        });
+        if (response.ok) {
+          return await response.text();
+        }
+      } catch (error) {
+        if (backoff > remaining || (error instanceof Error && error.name === "AbortError")) {
+          throw error;
+        }
+        remaining -= backoff;
+        await waitForInput(backoff);
+        continue;
+      }
+      await response.body?.cancel();
+      // https://docs.sailresearch.com/sailboxes-http-api#errors
+      const { status } = response;
+      const after = response.headers.get("Retry-After");
+      const seconds = after !== null && /^\d+$/.test(after) ? Number(after) : undefined;
+      const delay = Math.max(backoff, (seconds ?? 0) * 1000);
+      if (
+        delay > remaining ||
+        !([500, 502, 503, 504].includes(status) || (status === 429 && seconds !== undefined))
+      ) {
+        throw new Error(`Sailbox stdin (${status})`);
+      }
+      remaining -= delay;
+      await waitForInput(delay);
     }
   }
   let offset = 0;
@@ -172,16 +230,7 @@ export async function sailboxExec(
         throw new Error("Sailbox stdin closed");
       }
       const body = bytes.subarray(offset - start, offset - start + WRITE_BYTES);
-      const result = await request(`/exec/${id}/stdin?offset=${offset}&eof=${eof}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/octet-stream" },
-        body,
-        signal: abort.signal,
-      });
-      if (!result.ok) {
-        throw new Error(`Sailbox stdin (${result.status}): ${await result.text()}`);
-      }
-      const { accepted_through: next } = parseJsonObject(await result.text());
+      const { accepted_through: next } = parseJsonObject(await putInput(body, offset, eof));
       if (
         typeof next !== "number" ||
         !Number.isSafeInteger(next) ||
@@ -192,9 +241,7 @@ export async function sailboxExec(
       }
       if (next === offset && !eof) {
         // agent-default (not a user rule): 2026-12-30 — Sail asks for a short wait when its input buffer is full.
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 10);
-        });
+        await waitForInput(10);
       }
       offset = next;
     } while (offset < end);
@@ -213,6 +260,11 @@ export async function sailboxExec(
   let buffered = 0;
   const input = stdin
     ? new WritableStream<Uint8Array>({
+        start(controller) {
+          if (stdin === "pipe") {
+            controller.signal.addEventListener("abort", kill, { once: true });
+          }
+        },
         async write(bytes: Uint8Array) {
           if (!pending) {
             if (bytes.length) {
@@ -249,7 +301,11 @@ export async function sailboxExec(
   }
   const exitCode = readOutput();
   if (input && stdin && stdin !== "pipe") {
-    void stdin.pipeTo(input, { signal: abort.signal }).catch(fail);
+    void stdin.pipeTo(input, { signal: abort.signal }).catch((error: unknown) => {
+      if (!inputStop.signal.aborted || error !== inputStop.signal.reason) {
+        fail(error);
+      }
+    });
   }
   return {
     stdin: stdin === "pipe" ? input : null,
