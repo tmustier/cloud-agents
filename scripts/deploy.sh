@@ -3,6 +3,10 @@
 # cf keeps its own credentials, which may be signed in to a different account than Wrangler.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [ "${CLOUD_AGENTS_OFFLINE:-}" = "1" ]; then
+  echo "Not deploying: CLOUD_AGENTS_OFFLINE=1 is set. Unset CLOUD_AGENTS_OFFLINE before deploying." >&2
+  exit 1
+fi
 if [ -f .env ]; then
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git ls-files --error-unmatch .env >/dev/null 2>&1; then
     echo "Not deploying: .env is tracked by git. Remove it from git (git rm --cached .env) before deploying." >&2
@@ -20,7 +24,15 @@ if [ -f .env ]; then
   ')"
   eval "$dotenv_exports"
 fi
+if [ "${CLOUD_AGENTS_OFFLINE:-}" = "1" ]; then
+  echo "Not deploying: CLOUD_AGENTS_OFFLINE=1 is set (in env or .env). Unset CLOUD_AGENTS_OFFLINE before deploying." >&2
+  exit 1
+fi
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in .env (see .env.example)}"
+if ! [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[A-Fa-f0-9]{32}$ ]]; then
+  echo "Not deploying: CLOUDFLARE_ACCOUNT_ID must be a 32-character hex string." >&2
+  exit 1
+fi
 export CLOUDFLARE_ACCOUNT_ID
 if [ "${CLOUD_AGENTS_WORKER:-cloud-agents}" != cloud-agents ]; then
   # Workers Builds has these replace the name of any Worker deployed there by its own, which is the live one's.

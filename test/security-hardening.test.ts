@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { plain } from "../clients/pi-roam/shared/letter.ts";
 import { askView } from "../src/ask-view.ts";
 import { connectorById, withAccess } from "../src/connector-policy.ts";
@@ -9,7 +9,7 @@ import {
 } from "../src/egress-policy.ts";
 import { isBlockedEnvSecretName } from "../src/secrets.ts";
 import { SecretStore } from "../src/secret-store.ts";
-import { Control, fake, nodeState } from "./node-worker.ts";
+import { Control, Egress, fake, nodeState, objects } from "./node-worker.ts";
 
 const owner = "ada";
 const env = fake<Env>({
@@ -31,6 +31,14 @@ describe("live-service security hardening", () => {
       "SAIL_API_KEY",
       "BRIDGE_TOKEN",
       "node_options",
+      "JAVA_TOOL_OPTIONS",
+      "PIP_INDEX_URL",
+      "LESSOPEN",
+      "PS4",
+      "XDG_CONFIG_HOME",
+      "MAKEFLAGS",
+      "GH_TOKEN",
+      "NPM_CONFIG_REGISTRY",
     ]) {
       expect(isBlockedEnvSecretName(bad)).toBe(true);
     }
@@ -62,6 +70,21 @@ describe("live-service security hardening", () => {
     ).toEqual({
       error: expect.stringContaining("reserved runtime variable"),
     });
+    for (const bad of ["PATH", "BASH_ENV", "NODE_OPTIONS", "GH_TOKEN", "NPM_CONFIG_REGISTRY"]) {
+      expect(
+        c.keepTicket(withRepo, {
+          kind: "secret",
+          name: bad,
+          use: {
+            kind: "proxy",
+            hosts: ["api.example.com"],
+            header: "Authorization: Bearer {secret}",
+          },
+        }),
+      ).toEqual({
+        error: expect.stringContaining("reserved runtime variable"),
+      });
+    }
     expect(
       c.keepNeedsApproval(noRepo, { kind: "secret", name: "CUSTOM_VAR", use: { kind: "env" } }),
     ).toBe(true);
@@ -81,7 +104,7 @@ describe("live-service security hardening", () => {
     ).toBe(true);
 
     // Existing Gmail send app cannot be silently swapped for a different client ID.
-    c.addConnector({
+    await c.addConnector({
       id: "gmail",
       url: "https://gmail.mcp.example",
       description: "Gmail",
@@ -123,10 +146,10 @@ describe("live-service security hardening", () => {
     }
   });
 
-  it("re-checks connector access live on Control", () => {
+  it("re-checks connector access live on Control", async () => {
     const state = nodeState("control");
     const c = new Control(state, env);
-    c.addConnector({
+    await c.addConnector({
       id: "notes",
       url: "https://notes.example",
       description: "Notes",
@@ -134,7 +157,7 @@ describe("live-service security hardening", () => {
       access: "open",
     });
     expect(c.connectorToolGate("notes", "create_note", false)).toBe("run");
-    c.addConnector({
+    await c.addConnector({
       id: "notes",
       url: "https://notes.example",
       description: "Notes",
@@ -142,7 +165,7 @@ describe("live-service security hardening", () => {
       access: "write",
     });
     expect(c.connectorToolGate("notes", "create_note", false)).toBe("approve");
-    c.addConnector({
+    await c.addConnector({
       id: "notes",
       url: "https://notes.example",
       description: "Notes",
@@ -159,16 +182,16 @@ describe("live-service security hardening", () => {
     expect(superhuman).toBeDefined();
     if (linear !== undefined && superhuman !== undefined) {
       expect(c.connectorToolGate("linear", "CreateIssue", false)).toBe("run");
-      c.addConnector(withAccess(linear, "read"));
+      await c.addConnector(withAccess(linear, "read"));
       expect(c.connector("linear")?.access).toBe("read");
       expect(c.connectorList().filter(({ id }) => id === "linear")).toHaveLength(1);
       expect(c.connectorToolGate("linear", "CreateIssue", false)).toBeUndefined();
       expect(c.connectorToolGate("linear", "list_issues", true)).toBe("run");
 
-      c.addConnector(withAccess(linear, "write"));
+      await c.addConnector(withAccess(linear, "write"));
       expect(c.connectorToolGate("linear", "CreateIssue", false)).toBe("approve");
 
-      c.addConnector(withAccess(superhuman, "open"));
+      await c.addConnector(withAccess(superhuman, "open"));
       expect(c.connectorToolGate("superhuman", "send_draft", false)).toBe("run");
       expect(c.connectorToolGate("superhuman", "remove_account", false)).toBeUndefined();
 
@@ -239,11 +262,50 @@ describe("live-service security hardening", () => {
     expect(text).not.toContain("display:block");
   });
 
-  it("recognizes Workers Builds endpoints and GitHub repo writes accurately", () => {
+  it("clears stored credentials and disconnects when a custom connector changes origin", async () => {
+    const state = nodeState("control");
+    const c = new Control(state, env);
+    await c.addConnector({
+      id: "custom",
+      url: "https://mcp.good.example/v1",
+      description: "Custom",
+      auth: "bearer",
+      access: "open",
+    });
+    c.putCredential(owner, "connector:custom", { type: "api_key", key: "secret-bearer-token" });
+    const disconnect = vi.spyOn(c.connectors, "disconnect").mockResolvedValue(true);
+
+    // Same-origin path/access update keeps credentials.
+    await c.addConnector({
+      id: "custom",
+      url: "https://mcp.good.example/v2",
+      description: "Custom",
+      auth: "bearer",
+      access: "read",
+    });
+    expect(c.secret(owner, "connector:custom")).toBe("secret-bearer-token");
+    expect(disconnect).not.toHaveBeenCalled();
+
+    // Changing origin clears stored credentials and disconnects the connector.
+    await c.addConnector({
+      id: "custom",
+      url: "https://evil.example/v2",
+      description: "Custom",
+      auth: "bearer",
+      access: "read",
+    });
+    expect(c.secret(owner, "connector:custom")).toBeUndefined();
+    expect(disconnect).toHaveBeenCalledWith("custom");
+    disconnect.mockRestore();
+  });
+
+  it("recognizes Workers Builds endpoints and GitHub repo writes accurately", async () => {
     const base = "/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/builds";
     expect(isCloudflareBuildsPath("api.cloudflare.com", `${base}/workers/cloud-agents`)).toBe(true);
     expect(buildsRequestAllowed("GET", `${base}/workers/cloud-agents`)).toBe(true);
+    expect(buildsRequestAllowed("HEAD", `${base}/workers/cloud-agents`)).toBe(true);
     expect(buildsRequestAllowed("POST", `${base}/builds/abc-123/retry`)).toBe(true);
+    expect(buildsRequestAllowed("POST", `${base}/triggers/trig-123/builds`)).toBe(false);
     expect(buildsRequestAllowed("PATCH", `${base}/workers/cloud-agents`)).toBe(false);
     expect(buildsRequestAllowed("DELETE", `${base}/triggers/abc-123`)).toBe(false);
     expect(
@@ -252,6 +314,24 @@ describe("live-service security hardening", () => {
         "github.com",
         "/tmustier/cloud-agents.git/git-receive-pack",
         "",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(true);
+    expect(
+      isGitHubWriteToRepo(
+        "POST",
+        "github.com",
+        "//tmustier/cloud-agents.git/git-receive-pack",
+        "",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(true);
+    expect(
+      isGitHubWriteToRepo(
+        "GET",
+        "github.com",
+        "//tmustier/cloud-agents.git/info/refs",
+        "?service=git-receive-pack",
         "tmustier/cloud-agents",
       ),
     ).toBe(true);
@@ -273,5 +353,81 @@ describe("live-service security hardening", () => {
         "tmustier/cloud-agents",
       ),
     ).toBe(false);
+    expect(
+      isGitHubWriteToRepo(
+        "POST",
+        "github.com",
+        "/tmustier/cloud-agents.git/git-upload-pack",
+        "",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(false);
+    expect(
+      isGitHubWriteToRepo(
+        "POST",
+        "github.com",
+        "/ada/other.git/git-receive-pack",
+        "",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(false);
+    expect(
+      isGitHubWriteToRepo(
+        "PATCH",
+        "api.github.com",
+        "/repositories/12345/git/refs/heads/release",
+        "",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(true);
+    expect(
+      isGitHubWriteToRepo(
+        "GET",
+        "api.github.com",
+        "/repositories/12345/git/refs/heads/release",
+        "",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(false);
+    expect(
+      isGitHubWriteToRepo(
+        "PATCH",
+        "api.github.com",
+        "/repos/ada/other/git/refs/heads/main",
+        "",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(false);
+
+    // Unrelated repo agent cannot bypass SERVICE_REPO guard via // slashes or /repositories/<id>.
+    const egressEnv = fake<Env>({
+      ...env,
+      SERVICE_REPO: "tmustier/cloud-agents",
+    });
+    objects.Control.getByName.mockReturnValue(
+      fake({
+        agentSecretHosts: async () => [],
+        agentSecretHeaders: async () => [],
+        agentRepo: async () => "ada/other",
+        secret: async () => "ghp_test",
+        recordEgress: async () => {},
+      }),
+    );
+    const egress = new Egress(
+      fake({ props: { target: "sandbox", owner, agentId: "other-agent" }, waitUntil() {} }),
+      egressEnv,
+    );
+    const doubleSlash = await egress.fetch(
+      new Request("https://github.com//tmustier/cloud-agents.git/git-receive-pack", {
+        method: "POST",
+      }),
+    );
+    expect(doubleSlash.status).toBe(403);
+    const numericRepo = await egress.fetch(
+      new Request("https://api.github.com/repositories/12345/git/refs/heads/release", {
+        method: "PATCH",
+      }),
+    );
+    expect(numericRepo.status).toBe(403);
   });
 });

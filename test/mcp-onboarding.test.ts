@@ -51,7 +51,7 @@ function createTestOnboardingServer(repoDir: string, configDir: string) {
     isLocal: true,
     local: {
       readLocalFile: async () => ({ bytes: new Uint8Array(), name: "test" }),
-      writeLocalFile: async (outPath) => outPath,
+      writeDownloadFile: async (filename) => filename,
       readValueFromCmd: async (command) => {
         if (command === "fake-token-cmd") {
           return "ca_1234567890abcdef1234567890abcdef1234567890abcdef";
@@ -131,37 +131,63 @@ describe("MCP local onboarding tools", () => {
     expect(badPortal.isError).toBe(true);
     expect(badPortal.text).toContain("domain of their own");
 
+    const acct1 = "a".repeat(32);
+    const acct2 = "b".repeat(32);
+
+    const badAccount = await callTool(server, "onboarding_env", {
+      action: "set",
+      values: { CLOUDFLARE_ACCOUNT_ID: "not-hex-account" },
+    });
+    expect(badAccount.isError).toBe(true);
+
+    const injectionReject = await callTool(server, "onboarding_env", {
+      action: "set",
+      values: { MAP_TILE_ATTRIBUTION: "$(touch /tmp/pwn)" },
+    });
+    expect(injectionReject.isError).toBe(true);
+
+    const newlineReject = await callTool(server, "onboarding_env", {
+      action: "set",
+      values: { MAP_TILE_ATTRIBUTION: "ok\nCLOUDFLARE_ACCOUNT_ID=bad" },
+    });
+    expect(newlineReject.isError).toBe(true);
+
     const validSet = await callTool(server, "onboarding_env", {
       action: "set",
       values: {
-        CLOUDFLARE_ACCOUNT_ID: "acct-111",
+        CLOUDFLARE_ACCOUNT_ID: acct1,
         CLOUD_AGENTS_OWNER: "alice",
         CLOUD_AGENTS_DOMAIN: "agents.example.com",
         PORTAL_DOMAIN: "alice-portals.dev",
+        MAP_TILE_ATTRIBUTION: "OpenStreetMap's contributors",
       },
     });
     expect(validSet.isError).toBe(false);
     const written = readFileSync(join(repoDir, ".env"), "utf8");
     expect(written).toContain("# Existing comment");
-    expect(written).toContain("CLOUDFLARE_ACCOUNT_ID=acct-111");
+    expect(written).toContain(`CLOUDFLARE_ACCOUNT_ID=${acct1}`);
     expect(written).toContain("CLOUD_AGENTS_OWNER=alice");
+    expect(written).toContain(String.raw`MAP_TILE_ATTRIBUTION='OpenStreetMap'\''s contributors'`);
+    expect(parseEnvContent(written).get("MAP_TILE_ATTRIBUTION")).toBe(
+      "OpenStreetMap's contributors",
+    );
 
     const accountGuard = await callTool(server, "onboarding_env", {
       action: "set",
-      values: { CLOUDFLARE_ACCOUNT_ID: "acct-222" },
+      values: { CLOUDFLARE_ACCOUNT_ID: acct2 },
     });
     expect(accountGuard.isError).toBe(true);
     expect(accountGuard.text).toContain("confirmAccountChange: true");
 
     const accountConfirmed = await callTool(server, "onboarding_env", {
       action: "set",
-      values: { CLOUDFLARE_ACCOUNT_ID: "acct-222" },
+      values: { CLOUDFLARE_ACCOUNT_ID: acct2 },
       confirmAccountChange: true,
     });
     expect(accountConfirmed.isError).toBe(false);
     expect(
       parseEnvContent(readFileSync(join(repoDir, ".env"), "utf8")).get("CLOUDFLARE_ACCOUNT_ID"),
-    ).toBe("acct-222");
+    ).toBe(acct2);
   });
 
   it("generates 0600 bootstrap secrets outside git without leaking raw bytes", async () => {
@@ -241,6 +267,82 @@ describe("MCP local onboarding tools", () => {
       url: "http://localhost:8788",
       token: "offline",
     });
+
+    const httpReject = await callTool(server, "onboarding_configure_cli", {
+      target: "worker",
+      url: "http://cloud-agents.demo.workers.dev",
+      fromSecretsFile: true,
+    });
+    expect(httpReject.isError).toBe(true);
+    expect(httpReject.text).toContain("https://");
+
+    const evilHostReject = await callTool(server, "onboarding_configure_cli", {
+      target: "worker",
+      url: "https://attacker.example.com",
+      fromSecretsFile: true,
+    });
+    expect(evilHostReject.isError).toBe(true);
+    expect(evilHostReject.text).toContain("Refusing to pair bootstrap API_TOKEN");
+  });
+
+  it("removes repoDir from onboarding_doctor, validates install_service cwd, and sets destructive annotations", async () => {
+    const repoDir = makeTempDir("mcp-repo-");
+    const configDir = makeTempDir("mcp-cfg-");
+    const server = createTestOnboardingServer(repoDir, configDir);
+
+    const listReply = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+    });
+    const tools =
+      isJsonObject(listReply) &&
+      isJsonObject(listReply["result"]) &&
+      Array.isArray(listReply["result"]["tools"])
+        ? listReply["result"]["tools"].filter(isJsonObject)
+        : [];
+
+    const doctor = tools.find((t) => t["name"] === "onboarding_doctor");
+    const doctorProps =
+      isJsonObject(doctor?.["inputSchema"]) && isJsonObject(doctor["inputSchema"]["properties"])
+        ? doctor["inputSchema"]["properties"]
+        : {};
+    expect(Object.hasOwn(doctorProps, "repoDir")).toBe(false);
+
+    const deploy = tools.find((t) => t["name"] === "onboarding_deploy");
+    expect(isJsonObject(deploy?.["annotations"]) && deploy["annotations"]["destructiveHint"]).toBe(
+      true,
+    );
+    expect(isJsonObject(deploy?.["annotations"]) && deploy["annotations"]["openWorldHint"]).toBe(
+      true,
+    );
+
+    const cfgCli = tools.find((t) => t["name"] === "onboarding_configure_cli");
+    expect(isJsonObject(cfgCli?.["annotations"]) && cfgCli["annotations"]["destructiveHint"]).toBe(
+      true,
+    );
+    expect(isJsonObject(cfgCli?.["annotations"]) && cfgCli["annotations"]["openWorldHint"]).toBe(
+      true,
+    );
+
+    const prepSecrets = tools.find((t) => t["name"] === "onboarding_prepare_secrets");
+    expect(
+      isJsonObject(prepSecrets?.["annotations"]) && prepSecrets["annotations"]["destructiveHint"],
+    ).toBe(true);
+
+    const badCwdNewline = await callTool(server, "local_runner_manage", {
+      action: "install_service",
+      id: "laptop",
+      cwd: "/tmp/ok\nExecStartPost=/bin/evil",
+    });
+    expect(badCwdNewline.isError).toBe(true);
+
+    const badCwdMissing = await callTool(server, "local_runner_manage", {
+      action: "install_service",
+      id: "laptop",
+      cwd: "/nonexistent/path/for/runner",
+    });
+    expect(badCwdMissing.isError).toBe(true);
   });
 
   it("renders deployment-specific setup guides with substituted Slack manifest URLs", async () => {
@@ -313,11 +415,11 @@ describe("MCP client installer (zero tokens in editor configs)", () => {
     expect(codexToml).toContain("[mcp_servers.cloud-agents]");
 
     const updatedToml = upsertCodexToml(codexToml, "node", [
-      "/new/path/cli/cloud-agents.ts",
+      "/new/$&/path/cli/cloud-agents.ts",
       "mcp",
     ]);
     expect(updatedToml.match(/\[mcp_servers\.cloud-agents\]/g)).toHaveLength(1);
-    expect(updatedToml).toContain("/new/path/cli/cloud-agents.ts");
+    expect(updatedToml).toContain("/new/$&/path/cli/cloud-agents.ts");
     expect(updatedToml).toContain("[mcp_servers.other]");
 
     const detected = detectClients({ homeDir, cwd, checkPath: false });

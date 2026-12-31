@@ -8,7 +8,7 @@
 
 | Client | How it connects | Best for |
 | --- | --- | --- |
-| **Web PWA** (`web/`, `src/web.ts`) | Custom domain behind Cloudflare Access (with strict CSP and SSR boot data). | Mobile triage (Focus), structured questions, visual views, live desktop takeover, a terminal in each sandbox, Portals, and voice. |
+| **Web PWA** (`web/`, `src/web.ts`) | One-time browser/phone pairing (`cloud-agents pair`) for immediate access without a custom domain, or a custom domain behind Cloudflare Access as an optional hardening gate (with strict CSP and SSR boot data). | Mobile triage (Focus), structured questions, visual views, live desktop takeover, a terminal in each sandbox, Portals, and voice. |
 | **CLI** (`cli/cloud-agents.ts`) | Bearer token against `workers.dev`. | Scripting, starting tasks from a terminal, SQL queries (`cloud-agents sql`), managing users/tokens/jobs/runners. |
 | **Slack** (`src/slack.ts`) | Signed webhooks (`HMAC-SHA256`, 5-minute replay window). | One agent per thread, quick commands (`!ls`, `!approvals`, `!status`, `!stop`, `!steer`), approval buttons, and fallback alerts. |
 | **Pi Roam plugin** (`clients/pi-roam/`) | Bearer token + `/sessions/:id/connect` (`src/pi-session/`). | Running **Cloud** sessions inside Pi alongside local machines, with synced session list, Files/Changes/Terminals/Desktop panes, approval cards, and agent-callable fleet tools. |

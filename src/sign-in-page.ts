@@ -341,12 +341,19 @@ const PAIR_CSP = [
 const PAIR_CLOUD = `<svg viewBox="15 19 71 60" aria-hidden="true"><path class="fluff" d="${fluffOf(EDGE)}" stroke-width="${EDGE}"/><g class="face"><g class="blink" fill="var(--cloud-eyes)"><ellipse cx="37" cy="46" rx="5.6" ry="6.8"/><ellipse cx="57" cy="46" rx="5.6" ry="6.8"/><g fill="var(--cloud)"><circle cx="35.4" cy="43.2" r="2"/><circle cx="55.4" cy="43.2" r="2"/></g></g><path d="M43 57q4 4.5 8 0" stroke-width="2.8"/></g></svg>`;
 
 /** Self-contained sign-in & device-pairing page shown when Cloudflare Access is not configured. */
-export function pairingPage(mode: "pair" | "sign-in", status = 200, error?: string): Response {
+export function pairingPage(
+  mode: "pair" | "sign-in",
+  status = 200,
+  error?: string,
+  owner?: string,
+): Response {
+  const cleanOwner = owner?.trim() ?? "";
   const title = mode === "pair" ? "Pair this device" : "Sign in to cloud-agents";
+  const target = cleanOwner === "" ? "" : ` to ${cleanOwner}`;
   const subtitle =
     mode === "pair"
-      ? "Confirm once to sign this browser in for 30 days."
-      : "Enter a one-time pairing code to sign this browser in.";
+      ? `Confirm once to sign this browser in${target} for 30 days.`
+      : `Enter a one-time pairing code to sign this browser in${target}.`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${PAIR_STYLE}</style></head><body><main>${PAIR_CLOUD}<h1>${escapeHtml(title)}</h1><p>${escapeHtml(subtitle)}</p><div class="card"><div id="token-box" hidden><button type="button" id="confirm-btn" class="primary">Sign in to cloud-agents</button><div style="text-align:center;margin-top:10px"><button type="button" id="switch-code" class="plain">Enter an 8-character code instead</button></div></div><form id="code-form" method="post" action="/auth/session"><label><span>Pairing code</span><input id="code-input" name="backupCode" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" maxlength="9" required></label><button type="submit" id="submit-btn" class="primary" style="margin-top:12px">Sign in</button></form><p id="err" class="error" role="alert">${error === undefined ? "" : escapeHtml(error)}</p><p class="hint">Run <code>node cli/cloud-agents.ts pair</code> on your computer to get a code.</p></div></main><script>${PAIR_SCRIPT}</script></body></html>`;
   return new Response(html, {
     status,

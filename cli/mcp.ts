@@ -1,5 +1,17 @@
 import { execFileSync, execSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -63,6 +75,83 @@ function tryBaseUrl(configDir: string): string | undefined {
   }
 }
 
+function writeAtomicSecretFile(targetPath: string, content: string): void {
+  const dir = dirname(targetPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (existsSync(targetPath) && lstatSync(targetPath).isSymbolicLink()) {
+    throw new Error(`Refusing to write secret through symlink: ${targetPath}`);
+  }
+  const tmpPath = join(
+    dir,
+    `.${basename(targetPath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+  );
+  const flags =
+    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmpPath, flags, 0o600);
+    writeFileSync(fd, content, "utf8");
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmpPath, targetPath);
+  } catch (error: unknown) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Best-effort close on error.
+      }
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw error;
+  }
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function writeConfinedDownload(downloadsDir: string, filename: string, bytes: Uint8Array): string {
+  if (
+    filename === "" ||
+    filename === "." ||
+    filename === ".." ||
+    filename.includes("/") ||
+    filename.includes("\\") ||
+    hasControlChars(filename)
+  ) {
+    throw new Error(`Invalid download filename: ${JSON.stringify(filename)}`);
+  }
+  const baseDir = resolve(downloadsDir);
+  mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+  if (lstatSync(baseDir).isSymbolicLink()) {
+    throw new Error(`Refusing to write into symlinked downloads directory: ${baseDir}`);
+  }
+  const target = join(baseDir, filename);
+  if (dirname(target) !== baseDir || basename(target) !== filename) {
+    throw new Error(`Invalid download filename: ${JSON.stringify(filename)}`);
+  }
+  const flags =
+    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  const fd = openSync(target, flags, 0o600);
+  try {
+    writeFileSync(fd, bytes);
+  } finally {
+    closeSync(fd);
+  }
+  return target;
+}
+
 export function createStdioServer(options: StdioMcpOptions): McpServer {
   const seenSecrets = new Set<string>();
   const rememberSecret = (value: string) => {
@@ -110,11 +199,9 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
       const bytes = new Uint8Array(readFileSync(abs));
       return { bytes, name: basename(abs) };
     },
-    writeLocalFile: async (outPath, bytes) => {
-      const abs = resolve(outPath);
-      mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, bytes);
-      return abs;
+    writeDownloadFile: async (filename, bytes) => {
+      const downloadsDir = join(options.repoDir, ".cloud-agents-downloads");
+      return writeConfinedDownload(downloadsDir, filename, bytes);
     },
     readValueFromCmd: async (command) => {
       const raw = execSync(command, {
@@ -166,9 +253,7 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
         outPath !== undefined
           ? resolve(outPath)
           : join(options.configDir, "tokens", `${tokenId}.token`);
-      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      writeFileSync(target, `${rawToken}\n`, { mode: 0o600 });
-      chmodSync(target, 0o600);
+      writeAtomicSecretFile(target, `${rawToken}\n`);
       return target;
     },
   };
@@ -178,7 +263,19 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
     isLocal: true,
     local: localHooks,
     request: async (method, path, reqOptions): Promise<ApiResponse> => {
+      if (!path.startsWith("/") || path.startsWith("//")) {
+        throw new Error(`Invalid API path: ${path}`);
+      }
+      const pathname = path.split(/[?#]/, 1)[0] ?? "";
+      if (pathname.split("/").some((segment) => segment === "." || segment === "..")) {
+        throw new Error(`Path traversal segment is not allowed in API path: ${path}`);
+      }
       const config = loadLocalConfig(options.configDir);
+      const baseOrigin = new URL(config.url).origin;
+      const targetUrl = new URL(path, config.url);
+      if (targetUrl.origin !== baseOrigin) {
+        throw new Error(`API path resolved outside Worker origin: ${path}`);
+      }
       rememberSecret(config.token);
       const headers = new Headers(reqOptions?.headers);
       headers.set("authorization", `Bearer ${config.token}`);
@@ -193,7 +290,7 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
         headers.set("content-length", String(reqOptions.body.byteLength));
         body = new Uint8Array(reqOptions.body);
       }
-      const response = await fetch(`${config.url}${path}`, {
+      const response = await fetch(targetUrl.toString(), {
         method,
         headers,
         signal: AbortSignal.timeout(reqOptions?.timeoutMs ?? 60_000),
@@ -204,7 +301,7 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
     },
   };
 
-  const remote = createRemoteSurface(api);
+  const remote = createRemoteSurface(api, { allowApprovals: !options.noApprovals });
   const onboarding = createOnboardingSurface({
     repoDir: options.repoDir,
     configDir: options.configDir,

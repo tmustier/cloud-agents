@@ -5,20 +5,20 @@
 
 `cloud-agents` is a self-hosted control plane for durable Linux-sandbox agents on Cloudflare Workers, Durable Objects, and Containers. Most new users in late 2026 will not hand-edit twelve config files from a manual — they will clone the repository, open their local coding agent (Claude Code, Codex, Pi, Cursor, or Antigravity), and ask it to get them from zero to chatting with their first cloud agent on their phone.
 
-This document audits the current onboarding friction on `origin/main` and `origin/open-source-prep`, designs a 3-tier progressive onboarding experience built around local-agent automation and secret safety, specifies the minimum auth and first-run UI changes needed to make phone access work in minutes, and ranks the concrete engineering work for pre-OSS launch vs. post-OSS follow-ups.
+This document audits the pre-release onboarding friction, designs a 3-tier progressive onboarding experience built around local-agent automation and secret safety, specifies the minimum auth and first-run UI changes needed to make phone access work in minutes, and ranks the concrete engineering work for pre-OSS launch vs. post-OSS follow-ups.
 
 ---
 
-## 1. Fresh-User Friction Audit (Current State)
+## 1. Fresh-User Friction Audit (Baseline)
 
-Audited across `origin/main` and `origin/open-source-prep` from `git clone` to a working cloud agent on desktop and iPhone.
+Audited from `git clone` to a working cloud agent on desktop and iPhone prior to onboarding improvements.
 
 ### Summary of Top Friction Points
 
 | # | Stage | Finding | Where | Severity |
 | --- | --- | --- | --- | --- |
-| 1 | Web / Phone Access | Opening `https://cloud-agents.<subdomain>.workers.dev` in any browser returns `401 {"error":"unauthorised"}`. There is no web sign-in screen, session cookie, or QR pairing flow; opening the UI on a phone requires owning a custom domain + configuring Cloudflare Zero Trust Access first. | `src/index.ts:385-398`, `src/access.ts:23-39`, `origin/open-source-prep:README.md` | **Blocker** |
-| 2 | First-Deploy Secrets | The `open-source-prep` README snippet generates `API_TOKEN` and `PROFILE_KEY` into `.secrets.local`, runs `deploy`, and deletes `.secrets.local` without ever saving or printing either value — then immediately asks for `<API_TOKEN>`. `.secrets.local` is not in `.gitignore`, so a failed deploy leaves raw root secrets untracked in the repo. | `origin/open-source-prep:README.md`, `.gitignore` | **Blocker** + **Secret Risk** |
+| 1 | Web / Phone Access | Opening `https://cloud-agents.<subdomain>.workers.dev` in any browser returns `401 {"error":"unauthorised"}`. There is no web sign-in screen, session cookie, or QR pairing flow; opening the UI on a phone requires owning a custom domain + configuring Cloudflare Zero Trust Access first. | `src/index.ts:385-398`, `src/access.ts:23-39`, `README.md` | **Blocker** |
+| 2 | First-Deploy Secrets | The original README snippet generated `API_TOKEN` and `PROFILE_KEY` into `.secrets.local`, ran `deploy`, and deleted `.secrets.local` without ever saving or printing either value — then immediately asked for `<API_TOKEN>`. `.secrets.local` was not in `.gitignore`, so a failed deploy left raw root secrets untracked in the repo. | `README.md`, `.gitignore` | **Blocker** + **Secret Risk** |
 | 3 | Account Preflight | No upfront check for Workers Paid, Containers entitlement, R2 activation, or a registered `workers.dev` subdomain. On a fresh Cloudflare account, `GET /workers/subdomain` (404) and unactivated R2 (error `10042`) fail *after* 15–45 minutes of Docker builds and pushes. | `scripts/deploy.sh:56-66`, `scripts/images.mjs:53-58`, `cloudflare.config.ts:71-85` | **Blocker** |
 | 4 | Deploy Ancestry Guard | `scripts/deploy.sh` fetches `origin/main` and refuses to deploy if `HEAD` is not a descendant. Blocks release tags, feature branches, diverged forks, and non-git tarballs on first deploy. | `scripts/deploy.sh:21-39` | **Blocker** |
 | 5 | 3-Container First Build | `sandbox`, `jobs`, and `speech` containers are all unconditionally built sequentially for `linux/amd64` on first deploy (`wlroots`/`labwc` compiled from C, Chrome + LibreOffice, plus ~650+ MB HuggingFace speech models), even when the user does not use voice or scheduled jobs. | `cloudflare.config.ts:30-55, 92`, `scripts/images.mjs:18-22`, `container/Dockerfile`, `container-speech/models.txt` | **Blocker** / **High Friction** |
@@ -36,11 +36,11 @@ Audited across `origin/main` and `origin/open-source-prep` from `git clone` to a
 #### Stage 2 — Local Offline Tryout (`npm run dev:offline`)
 - **`.env` interferes with offline mode:** `cloudflare.config.ts:7-24` unconditionally loads `.env` and validates `PORTAL_DOMAIN` before `offline/config.ts` strips containers. A half-edited `.env` breaks `npm run dev:offline`.
 - **Misleading auth parity:** `offline/sign-in.ts:10-26` synthetically injects `Authorization: Bearer offline` for same-origin browser requests, and `offline/start.ts:61-74` auto-seeds a fake `anthropic` key and `superhuman` connector. Users see a seamless browser UI on `localhost:8788`, creating a sharp surprise when deployed `workers.dev` returns `401`.
-- **Config clobbering:** `origin/open-source-prep:README.md` suggests `node cli/cloud-agents.ts config http://localhost:8788 offline`, overwriting `~/.config/cloud-agents/config.json`, whereas `offline/start.ts:163` recommends scoped env vars (`CLOUD_AGENTS_URL=... CLOUD_AGENTS_TOKEN=offline`).
+- **Config clobbering:** The original README suggested `node cli/cloud-agents.ts config http://localhost:8788 offline`, overwriting `~/.config/cloud-agents/config.json`, whereas `offline/start.ts:163` recommends scoped env vars (`CLOUD_AGENTS_URL=... CLOUD_AGENTS_TOKEN=offline`).
 - **Stale `.dev.vars.example`:** Contains only `API_TOKEN=change-me` (9 chars, no `PROFILE_KEY`) and is unused by `--mode offline` (which reads `.dev.vars.offline`).
 
 #### Stage 3 — Cloudflare Account & Config Setup
-- **`CLOUD_AGENTS_OWNER` validation mismatch:** `src/auth.ts:33-42` enforces `/^[a-z0-9][a-z0-9._-]{0,31}$/` and forbids `control`, `directory`, `admin`, `system`, `owner`, `default`. `scripts/deploy.sh` on `open-source-prep` only rejects `owner` and `admin`, letting `default` or `Alice` deploy and fail later at runtime. `cloudflare.config.ts:25` falls back to `"owner"` if run outside `deploy.sh`.
+- **`CLOUD_AGENTS_OWNER` validation mismatch:** `src/auth.ts:33-42` enforces `/^[a-z0-9][a-z0-9._-]{0,31}$/` and forbids `control`, `directory`, `admin`, `system`, `owner`, `default`. `scripts/deploy.sh` originally only rejected `owner` and `admin`, letting `default` or `Alice` deploy and fail later at runtime. `cloudflare.config.ts:25` falls back to `"owner"` if run outside `deploy.sh`.
 - **Unregistered `workers.dev` subdomain & unactivated R2:** Fresh dedicated Cloudflare accounts have neither a `workers.dev` subdomain (`GET /workers/subdomain` → 404) nor R2 enabled (error `10042` during `cf deploy` auto-provisioning of `cloud-agents-kb` and `cloud-agents-files`). Both fail only *after* container builds finish.
 - **Wrangler vs. `cf` auth & token expiry:** `scripts/deploy.sh` reads Wrangler's OAuth token (`wrangler auth token --json`) once at startup unless `CLOUDFLARE_API_TOKEN` is already set. Running `npx cf login` instead of `npx wrangler login` fails; a stray `CLOUDFLARE_API_TOKEN` from another project silently overrides Wrangler; and a 25-minute first Docker build can outlive Wrangler's short-lived OAuth access token, causing `cf deploy` to fail with `401`/`403` at the finish line.
 
@@ -72,7 +72,7 @@ Audited across `origin/main` and `origin/open-source-prep` from `git clone` to a
 - **Portals (`PORTAL_DOMAIN`):** Requires a second distinct root domain, `CLOUD_AGENTS_DOMAIN` already configured, manual `AAAA * 100::` proxied DNS, and Cloudflare Advanced Certificate Manager ($10/mo) for wildcard subdomains.
 - **Slack:** Requires hand-editing two `YOUR-SUBDOMAIN` placeholders in `slack-app-manifest.yaml`, passes tokens as CLI args in `slack-config`, and requires a separate `cloud-agents users add <owner> --slack U...` step that is easy to miss.
 - **Paired Mac Runner (`scripts/install-mac-runner.sh`):** Hardcodes `NODE_BIN` at install time and omits `nvm`/`fnm`/`mise` shims from the LaunchAgent `PATH`.
-- **Fresh-install defaults:** `KNOWLEDGE_BASE` is unset by default, so agents are told about `kb` even when `cloud-agents-kb` is empty (setting `KNOWLEDGE_BASE=off` cleanly omits it on `open-source-prep`). When deploying without `.env` from a non-fork clone, `scripts/live-settings.mjs:53-65` auto-infers `SERVICE_REPO=tmustier/cloud-agents` from `origin`.
+- **Fresh-install defaults:** `KNOWLEDGE_BASE` is unset by default, so agents are told about `kb` even when `cloud-agents-kb` is empty (setting `KNOWLEDGE_BASE=off` cleanly omits it). When deploying without `.env` from a non-fork clone, `scripts/live-settings.mjs:53-65` auto-infers `SERVICE_REPO=tmustier/cloud-agents` from `origin`.
 
 ---
 
@@ -162,7 +162,7 @@ docs/onboarding-design.md          # This document: friction audit, architecture
 
 **Design principle (matching `AGENTS.md`):** The onboarding skill and guide state **facts, mechanics, and tradeoffs** ("`cloud-agents init` writes secrets to `0600` files without printing them so they stay out of transcripts"), rather than inventing arbitrary rules ("never do X", "always stop at Y").
 
-### Ready-to-Drop `README.md` Onboarding Section (for Workstream 1)
+### `README.md` Onboarding Section
 
 ```markdown
 ## Quick start
@@ -177,7 +177,7 @@ Your agent handles preflight checks, secret-safe initialization, deployment, and
 
 ### Try locally in 30 seconds (no Cloudflare account or Docker)
 
-Requires Node `26.15.1` (see [`.node-version`](.node-version)).
+Requires Node `26.15.1` (see `.node-version`).
 
 ```sh
 npm ci --ignore-scripts
@@ -186,7 +186,7 @@ npm run dev:offline
 
 Open `http://localhost:8788` to explore the UI, approvals, schedules, and CLI (`CLOUD_AGENTS_URL=http://localhost:8788 CLOUD_AGENTS_TOKEN=offline node cli/cloud-agents.ts ls`) with a stand-in echo model.
 
-When you are ready to deploy to Cloudflare, follow [docs/onboarding.md](docs/onboarding.md) (or ask your coding agent to run it for you).
+When you are ready to deploy to Cloudflare, follow `docs/onboarding.md` (or ask your coding agent to run it for you).
 ```
 
 ---
@@ -313,9 +313,9 @@ Once ≥1 model is connected and `agents.length === 0`:
 
 ---
 
-## 7. Integration with Workstream 3 (Local Agent MCP Server)
+## 7. Integration with the Local Agent MCP Server
 
-Workstream 3 adds an MCP server (`cloud-agents mcp` over local stdio, plus optional remote Streamable HTTP `/mcp`) so a developer's local coding agent can control their `cloud-agents` fleet natively. Onboarding integrates with Workstream 3 at two points:
+The built-in MCP server (`cloud-agents mcp` over local stdio, plus optional remote Streamable HTTP `/mcp`) lets a developer's local coding agent control their `cloud-agents` fleet natively. Onboarding integrates with the MCP server at two points:
 
 1. **Pre-deploy (before the Worker exists):**
    - A user who connects the local stdio MCP server *before* deploying can invoke onboarding tools (`doctor`, `init`, `deploy`) directly over MCP, which delegate to the exact same secret-safe CLI primitives (zero raw secrets in MCP tool inputs or outputs).
@@ -345,14 +345,14 @@ Workstream 3 adds an MCP server (`cloud-agents mcp` over local stdio, plus optio
 | **P0** | **First-deploy fixes in `scripts/deploy.sh` & validation parity** (skip `origin/main` ancestry check when Worker doesn't exist yet; enforce full `VALID_OWNER` + `RESERVED_OWNERS` check; normalize `https://` in `ACCESS_TEAM_DOMAIN`; add `package.json` `"engines": { "node": ">=26.15.1" }` + `.nvmrc`) | `scripts/deploy.sh`, `src/access.ts`, `package.json`, `.nvmrc` | **High** — stops immediate crashes on fresh accounts, forks, tags, and older Node | Small (~2 hrs) |
 | **P1** | **Close CLI secret-leak vectors** (`config --token-file`/`--token-cmd`/TTY prompt; `slack-config` via `readSecretValue`; default `runners add` to `--save`; validate provider IDs in `creds key`; add `cloud-agents models`) | `cli/cloud-agents.ts`, `cli/secrets.ts` | **High** — eliminates accidental token leakage into agent transcripts and shell history | Small (~2–3 hrs) |
 | **P1** | **Isolate `dev:offline` from `.env`** (skip `.env` domain/portal validation in `offline/config.ts`; use env vars in README offline CLI snippet; update `.dev.vars.example`) | `cloudflare.config.ts`, `offline/config.ts`, `offline/start.ts`, `.dev.vars.example` | **Medium** — prevents partial `.env` from breaking Tier 0 tryout | Small (~1 hr) |
-| **P1** | **Ship onboarding docs & skill** (finalize `docs/onboarding.md`, `.agents/skills/onboard/SKILL.md`, `.claude/skills/onboard` symlink, and Workstream 1 `README.md` Quick Start snippet) | `docs/onboarding.md`, `.agents/skills/onboard/SKILL.md`, `.claude/skills/onboard`, `README.md` | **High** — makes repo immediately agent-onboardable on Day 1 | Small (drafted here) |
+| **P1** | **Ship onboarding docs & skill** (finalize `docs/onboarding.md`, `.agents/skills/onboard/SKILL.md`, `.claude/skills/onboard` symlink, and `README.md` Quick Start snippet) | `docs/onboarding.md`, `.agents/skills/onboard/SKILL.md`, `.claude/skills/onboard`, `README.md` | **High** — makes repo immediately agent-onboardable on Day 1 | Small (drafted here) |
 
 ### Post-OSS High-Value Fast-Follows
 
 | Priority | Item | Files Touched | Impact | Effort |
 | --- | --- | --- | --- | --- |
 | **P2** | **Optional / deferred `speech` & `jobs` containers on Tier 1** (`SKIP_OPTIONAL_CONTAINERS=1` or opt-in voice/jobs bindings so first deploy builds only `sandbox`) | `cloudflare.config.ts`, `scripts/images.mjs`, `src/index.ts` | **High** — cuts first-deploy build time & multi-GB push substantially | Medium (~1 day) |
-| **P2** | **`cloud-agents mcp install [--detect]`** (auto-register zero-secret local stdio MCP across Claude Code, Codex, Cursor, Antigravity, Pi once Workstream 3 ships) | `cli/mcp-install.ts`, `cli/cloud-agents.ts` | **High** — seamless handoff from onboarding to daily local-agent orchestration | Small–Medium (~0.5 day) |
+| **P2** | **`cloud-agents mcp install [--detect]`** (auto-register zero-secret local stdio MCP across Claude Code, Codex, Cursor, Antigravity, Pi) | `cli/mcp-install.ts`, `cli/cloud-agents.ts` | **High** — seamless handoff from onboarding to daily local-agent orchestration | Small–Medium (~0.5 day) |
 | **P2** | **Day-0 starter prompts, dismissible setup checklist & generalized `SetUpByAgent`** (one-tap "Help me finish setting up" cloud agent; Cloudflare Access / Slack / Mac Runner presets; active sessions UI in Settings) | `web/onboarding.tsx` (new), `web/set-up-by-agent.tsx`, `web/agent-list.tsx`, `web/new-agent.tsx`, `web/settings.tsx` | **Medium–High** — turns first login into a guided Day-2 setup experience | Medium (~1 day) |
 | **P2** | **Stop unnecessary build-time churn & downloads** (pin Chrome version instead of auto-busting `container/chrome-version` every deploy; stop mutating tracked `src/skills.json`; skip 43 MB Sailbox/E2B binary downloads when unused; support `ACCESS=off` in `check-settings.mjs`) | `scripts/prepare-container.mjs`, `scripts/prepare-skills.mjs`, `vite.config.ts`, `scripts/check-settings.mjs` | **Medium** — faster, more reliable repeat deploys | Medium (~1 day) |
 | **P3** | **Polish & ergonomics** (`creds github` scope check for `admin:repo_hook`; `install-mac-runner.sh` version-manager PATH support; `slack-app-manifest.yaml` generator command; neutral `FIRST` connectors in `web/connector-directory.tsx`; `dev:offline` deploy banner) | `cli/cloud-agents.ts`, `scripts/install-mac-runner.sh`, `web/connector-directory.tsx`, `web/settings-secrets.tsx`, `offline/start.ts` | **Medium** — removes Day-2 paper cuts | Small (~0.5 day) |

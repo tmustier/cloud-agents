@@ -12,6 +12,7 @@ import { PART_SIZE } from "../upload-parts.ts";
 import { createPrompts, SECURITY_DOC_SUMMARY } from "./prompts.ts";
 import { imageResult, jsonResult, textResult } from "./protocol.ts";
 import type {
+  McpCallContext,
   McpPromptDefinition,
   McpResourceDefinition,
   McpResourceTemplateDefinition,
@@ -27,7 +28,7 @@ export type ApiResponse = {
 
 export type LocalApiHooks = {
   readLocalFile(localPath: string): Promise<{ bytes: Uint8Array; name: string }>;
-  writeLocalFile(outPath: string, bytes: Uint8Array): Promise<string>;
+  writeDownloadFile(filename: string, bytes: Uint8Array): Promise<string>;
   readValueFromCmd(command: string): Promise<string>;
   readGithubToken(): Promise<string>;
   readAuthJson(provider: string, authPath?: string): Promise<JsonObject>;
@@ -50,6 +51,10 @@ export type ApiClient = {
     },
   ): Promise<ApiResponse>;
   local?: LocalApiHooks;
+};
+
+export type RemoteSurfaceOptions = {
+  allowApprovals?: boolean;
 };
 
 export type RemoteSurface = {
@@ -98,6 +103,30 @@ const FORBIDDEN_RAW_SECRET_ARGS = [
   "accessToken",
   "refreshToken",
 ];
+
+function encodePathSegment(value: string, label = "identifier"): string {
+  if (
+    value === "" ||
+    value === "." ||
+    value === ".." ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    value.includes("\0")
+  ) {
+    throw new Error(`Invalid ${label}: path traversal or separator characters are not allowed`);
+  }
+  return encodeURIComponent(value);
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function str(args: JsonObject, key: string): string | undefined {
   const value = args[key];
@@ -405,7 +434,7 @@ async function waitForOperation(
     const { status, data } = await apiJson(
       api,
       "GET",
-      `/agents/${encodeURIComponent(agentId)}/wait/${encodeURIComponent(operationId)}?timeout=${chunk}`,
+      `/agents/${encodePathSegment(agentId, "agentId")}/wait/${encodePathSegment(operationId, "operationId")}?timeout=${chunk}`,
       undefined,
       chunk + 10_000,
     );
@@ -418,9 +447,11 @@ async function waitForOperation(
         result: body,
       };
     }
-    const agentStatus = await apiObject(api, "GET", `/agents/${encodeURIComponent(agentId)}`).catch(
-      () => undefined,
-    );
+    const agentStatus = await apiObject(
+      api,
+      "GET",
+      `/agents/${encodePathSegment(agentId, "agentId")}`,
+    ).catch(() => undefined);
     const needsYou =
       typeof agentStatus?.["needsYou"] === "string" ? agentStatus["needsYou"] : undefined;
     if (needsYou === "approval") {
@@ -521,8 +552,14 @@ function encodeReposQuery(repos: ReadonlyArray<string> | undefined): string {
   return `?${params.toString()}`;
 }
 
-/** Creates the 25 Worker-backed tools, 8 remote resources, and 6 prompts shared by stdio and Worker HTTP MCP. */
-export function createRemoteSurface(api: ApiClient): RemoteSurface {
+/** Creates the Worker-backed tools, 8 remote resources, and 6 prompts shared by stdio and Worker HTTP MCP. */
+export function createRemoteSurface(
+  api: ApiClient,
+  options: RemoteSurfaceOptions = {},
+): RemoteSurface {
+  const approvalsDisabled = (ctx?: McpCallContext): boolean =>
+    options.allowApprovals === false || ctx?.noApprovals === true;
+
   const tools: Array<McpToolDefinition> = [
     {
       name: "agents_list",
@@ -705,7 +742,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       },
       handler: async (args) => {
         const agentId = needStr(args, "agentId");
-        const encodedId = encodeURIComponent(agentId);
+        const encodedId = encodePathSegment(agentId, "agentId");
         const sections = strArray(args, "include") ?? ["status", "usage"];
         const transcriptTail = int(args, "transcriptTail") ?? DEFAULT_TRANSCRIPT_TAIL;
         const throughEntry = int(args, "throughEntry");
@@ -954,7 +991,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       },
       handler: async (args, ctx) => {
         const agentId = needStr(args, "agentId");
-        const encodedId = encodeURIComponent(agentId);
+        const encodedId = encodePathSegment(agentId, "agentId");
         const action = str(args, "action") ?? "message";
 
         if (action === "skip_asks") {
@@ -1094,7 +1131,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       },
       handler: async (args) => {
         const agentId = needStr(args, "agentId");
-        const encodedId = encodeURIComponent(agentId);
+        const encodedId = encodePathSegment(agentId, "agentId");
         const action = needStr(args, "action");
         switch (action) {
           case "abort":
@@ -1168,7 +1205,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       },
       handler: async (args) => {
         const agentId = needStr(args, "agentId");
-        const encodedId = encodeURIComponent(agentId);
+        const encodedId = encodePathSegment(agentId, "agentId");
         const results: JsonObject = { agentId };
 
         const name = str(args, "name");
@@ -1272,7 +1309,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       },
       handler: async (args) => {
         const agentId = needStr(args, "agentId");
-        const encodedId = encodeURIComponent(agentId);
+        const encodedId = encodePathSegment(agentId, "agentId");
         const kind = needStr(args, "kind");
         const action = needStr(args, "action");
         const target = args["target"];
@@ -1320,7 +1357,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       name: "files_read",
       title: "Read stored files",
       description:
-        "List R2 files, download/read one file (bounded text, image block, or save to outPath on local stdio), or fetch an embedded transcript entry image.",
+        "List R2 files, read one file (bounded text or inline image block), or fetch an embedded transcript entry image. Never writes to disk; use files_download on local stdio to save bytes.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1329,15 +1366,11 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           fileId: { type: "string" },
           entryId: { type: "integer", minimum: 1 },
           imageIndex: { type: "integer", minimum: 0 },
-          outPath: {
-            type: "string",
-            description: "Local file path to save downloaded bytes (stdio only).",
-          },
           maxBytes: {
             type: "integer",
             minimum: 1024,
             maximum: 2_000_000,
-            description: "Max inline bytes to return when not saving to disk (default 100000).",
+            description: "Max inline bytes to return (default 100000).",
           },
         },
         required: ["action"],
@@ -1361,13 +1394,12 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           1024,
           Math.min(int(args, "maxBytes") ?? DEFAULT_FILE_BYTES, MAX_INLINE_IMAGE_BYTES),
         );
-        const outPath = str(args, "outPath");
         let path: string;
         const provenance: Record<string, string | number> = {};
         if (action === "get") {
           const fileId = needStr(args, "fileId");
           const agentId = str(args, "agentId");
-          path = `/files/${encodeURIComponent(fileId)}${agentId ? `?agent=${encodeURIComponent(agentId)}` : ""}`;
+          path = `/files/${encodePathSegment(fileId, "fileId")}${agentId ? `?agent=${encodeURIComponent(agentId)}` : ""}`;
           provenance["fileId"] = fileId;
         } else if (action === "entry_image") {
           const agentId = needStr(args, "agentId");
@@ -1376,7 +1408,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           if (entryId === undefined) {
             throw new Error("entryId is required for entry_image");
           }
-          path = `/agents/${encodeURIComponent(agentId)}/entries/${entryId}/images/${imageIndex}`;
+          path = `/agents/${encodePathSegment(agentId, "agentId")}/entries/${entryId}/images/${imageIndex}`;
           provenance["agentId"] = agentId;
           provenance["entryId"] = entryId;
           provenance["imageIndex"] = imageIndex;
@@ -1391,17 +1423,6 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           );
         }
         const contentType = response.headers.get("content-type") ?? "application/octet-stream";
-        if (outPath !== undefined) {
-          if (api.local === undefined) {
-            throw new Error("outPath is only available on the local stdio MCP server.");
-          }
-          const saved = await api.local.writeLocalFile(outPath, response.body);
-          return jsonResult({
-            savedTo: saved,
-            bytes: response.body.byteLength,
-            contentType,
-          });
-        }
         if (
           contentType.startsWith("image/") &&
           response.body.byteLength <= MAX_INLINE_IMAGE_BYTES
@@ -1435,6 +1456,87 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
         );
       },
     },
+    ...(api.isLocal
+      ? ([
+          {
+            name: "files_download",
+            title: "Download stored file locally",
+            description:
+              "Download an R2 file or embedded transcript entry image into the confined .cloud-agents-downloads directory on local stdio. Never overwrites existing files or follows symlinks.",
+            inputSchema: {
+              type: "object",
+              properties: {
+                action: { type: "string", enum: ["get", "entry_image"] },
+                filename: {
+                  type: "string",
+                  description:
+                    "Target filename inside .cloud-agents-downloads (no path separators or '..').",
+                },
+                agentId: { type: "string" },
+                fileId: { type: "string" },
+                entryId: { type: "integer", minimum: 1 },
+                imageIndex: { type: "integer", minimum: 0 },
+              },
+              required: ["action", "filename"],
+              additionalProperties: false,
+            },
+            annotations: {
+              title: "Download stored file locally",
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: false,
+              openWorldHint: false,
+            },
+            handler: async (args) => {
+              if (api.local === undefined) {
+                throw new Error("files_download is only available on the local stdio MCP server.");
+              }
+              const action = needStr(args, "action");
+              const filename = needStr(args, "filename");
+              if (
+                filename === "." ||
+                filename === ".." ||
+                filename.includes("/") ||
+                filename.includes("\\") ||
+                hasControlChars(filename)
+              ) {
+                throw new Error(`Invalid download filename: ${JSON.stringify(filename)}`);
+              }
+              let path: string;
+              if (action === "get") {
+                const fileId = needStr(args, "fileId");
+                const agentId = str(args, "agentId");
+                path = `/files/${encodePathSegment(fileId, "fileId")}${agentId ? `?agent=${encodeURIComponent(agentId)}` : ""}`;
+              } else if (action === "entry_image") {
+                const agentId = needStr(args, "agentId");
+                const entryId = int(args, "entryId");
+                const imageIndex = int(args, "imageIndex") ?? 0;
+                if (entryId === undefined) {
+                  throw new Error("entryId is required for entry_image");
+                }
+                path = `/agents/${encodePathSegment(agentId, "agentId")}/entries/${entryId}/images/${imageIndex}`;
+              } else {
+                throw new Error(`Unknown files_download action: ${action}`);
+              }
+
+              const response = await api.request("GET", path);
+              if (response.status >= 400) {
+                throw new Error(
+                  `GET ${path}: ${response.status} ${shortened(TEXT_DECODER.decode(response.body), 300)}`,
+                );
+              }
+              const contentType =
+                response.headers.get("content-type") ?? "application/octet-stream";
+              const saved = await api.local.writeDownloadFile(filename, response.body);
+              return jsonResult({
+                savedTo: saved,
+                bytes: response.body.byteLength,
+                contentType,
+              });
+            },
+          },
+        ] satisfies Array<McpToolDefinition>)
+      : []),
     {
       name: "files_write",
       title: "Upload or delete files",
@@ -1472,7 +1574,9 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
         const action = needStr(args, "action");
         if (action === "delete") {
           const fileId = needStr(args, "fileId");
-          return jsonResult(await apiObject(api, "DELETE", `/files/${encodeURIComponent(fileId)}`));
+          return jsonResult(
+            await apiObject(api, "DELETE", `/files/${encodePathSegment(fileId, "fileId")}`),
+          );
         }
         if (action !== "upload") {
           throw new Error(`Unknown files_write action: ${action}`);
@@ -1541,7 +1645,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           const chunk = bytes.subarray(offset, Math.min(offset + partSize, bytes.byteLength));
           const partRes = await api.request(
             "PUT",
-            `/files/${encodeURIComponent(id)}/parts/${partNum}?upload=${encodeURIComponent(upload)}${agentParam}`,
+            `/files/${encodePathSegment(id, "fileId")}/parts/${partNum}?upload=${encodeURIComponent(upload)}${agentParam}`,
             {
               body: chunk,
               contentType: "application/octet-stream",
@@ -1562,7 +1666,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           await apiObject(
             api,
             "POST",
-            `/files/${encodeURIComponent(id)}/whole?upload=${encodeURIComponent(upload)}${agentParam}`,
+            `/files/${encodePathSegment(id, "fileId")}/whole?upload=${encodeURIComponent(upload)}${agentParam}`,
             { parts },
           ),
         );
@@ -1690,7 +1794,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
             throw new Error("at (part index) is required for action 'move'");
           }
           return jsonResult(
-            await apiObject(api, "POST", `/said/${encodeURIComponent(key)}/${at}`, {
+            await apiObject(api, "POST", `/said/${encodePathSegment(key, "key")}/${at}`, {
               to,
               ...(str(args, "from") !== undefined && { from: str(args, "from") }),
             }),
@@ -1936,13 +2040,15 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
             payload["sharing"] = args["sharing"];
           }
           return jsonResult(
-            await apiObject(api, "PUT", `/projects/${encodeURIComponent(id)}`, payload),
+            await apiObject(api, "PUT", `/projects/${encodePathSegment(id, "projectId")}`, payload),
           );
         }
         if (action === "delete") {
           const lookup = str(args, "id") ?? needStr(args, "name");
           const id = await resolveProjectId(api, lookup);
-          return jsonResult(await apiObject(api, "DELETE", `/projects/${encodeURIComponent(id)}`));
+          return jsonResult(
+            await apiObject(api, "DELETE", `/projects/${encodePathSegment(id, "projectId")}`),
+          );
         }
         if (action === "forget_setup") {
           const repo = needStr(args, "repo");
@@ -1954,7 +2060,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
             await apiObject(
               api,
               "DELETE",
-              `/setups/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`,
+              `/setups/${encodePathSegment(owner, "repo owner")}/${encodePathSegment(repoName, "repo name")}`,
             ),
           );
         }
@@ -2064,7 +2170,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
         idempotentHint: false,
         openWorldHint: true,
       },
-      handler: async (args) => {
+      handler: async (args, ctx) => {
         assertNoRawSecretArgs(args, FORBIDDEN_RAW_SECRET_ARGS);
         const action = needStr(args, "action");
 
@@ -2082,20 +2188,22 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           case "poll_login": {
             const loginId = needStr(args, "loginId");
             return jsonResult(
-              await apiObject(api, "GET", `/logins/${encodeURIComponent(loginId)}`),
+              await apiObject(api, "GET", `/logins/${encodePathSegment(loginId, "loginId")}`),
             );
           }
           case "answer_login": {
             const loginId = needStr(args, "loginId");
             const answer = needStr(args, "answer");
             return jsonResult(
-              await apiObject(api, "POST", `/logins/${encodeURIComponent(loginId)}`, { answer }),
+              await apiObject(api, "POST", `/logins/${encodePathSegment(loginId, "loginId")}`, {
+                answer,
+              }),
             );
           }
           case "cancel_login": {
             const loginId = needStr(args, "loginId");
             return jsonResult(
-              await apiObject(api, "DELETE", `/logins/${encodeURIComponent(loginId)}`),
+              await apiObject(api, "DELETE", `/logins/${encodePathSegment(loginId, "loginId")}`),
             );
           }
           case "handoff_url":
@@ -2106,13 +2214,17 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           case "delete_credential": {
             const provider = needStr(args, "provider");
             return jsonResult(
-              await apiObject(api, "DELETE", `/credentials/${encodeURIComponent(provider)}`),
+              await apiObject(
+                api,
+                "DELETE",
+                `/credentials/${encodePathSegment(provider, "provider")}`,
+              ),
             );
           }
           case "remove_custom_provider": {
             const id = str(args, "name") ?? needStr(args, "provider");
             return jsonResult(
-              await apiObject(api, "DELETE", `/providers/${encodeURIComponent(id)}`),
+              await apiObject(api, "DELETE", `/providers/${encodePathSegment(id, "provider")}`),
             );
           }
           case "delete_secret": {
@@ -2122,11 +2234,20 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
               await apiObject(
                 api,
                 "DELETE",
-                `/secrets/${encodeURIComponent(name)}${encodeReposQuery(repos)}`,
+                `/secrets/${encodePathSegment(name, "name")}${encodeReposQuery(repos)}`,
               ),
             );
           }
           case "update_secret_metadata": {
+            if (
+              approvalsDisabled(ctx) &&
+              Object.hasOwn(args, "approve") &&
+              args["approve"] !== undefined
+            ) {
+              throw new Error(
+                "Changing secret approval settings is disabled when --no-approvals is active.",
+              );
+            }
             const name = needStr(args, "name");
             const repos = strArray(args, "repos");
             const use = buildSecretUse(args);
@@ -2134,7 +2255,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
               await apiObject(
                 api,
                 "PUT",
-                `/secrets/${encodeURIComponent(name)}${encodeReposQuery(repos)}`,
+                `/secrets/${encodePathSegment(name, "name")}${encodeReposQuery(repos)}`,
                 { use },
               ),
             );
@@ -2162,7 +2283,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
               await apiObject(
                 api,
                 "PUT",
-                `/credentials/${encodeURIComponent(provider)}`,
+                `/credentials/${encodePathSegment(provider, "provider")}`,
                 credential,
               ),
             );
@@ -2177,16 +2298,26 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
             const valueCmd = needStr(args, "valueCmd");
             const key = await api.local.readValueFromCmd(valueCmd);
             return jsonResult(
-              await apiObject(api, "PUT", `/credentials/${encodeURIComponent(provider)}`, {
-                type: "api_key",
-                key,
-              }),
+              await apiObject(
+                api,
+                "PUT",
+                `/credentials/${encodePathSegment(provider, "provider")}`,
+                {
+                  type: "api_key",
+                  key,
+                },
+              ),
             );
           }
           case "upload_secret_via_cmd": {
             if (api.local === undefined) {
               throw new Error(
                 "upload_secret_via_cmd requires the local stdio MCP server. Use handoff_url instead.",
+              );
+            }
+            if (approvalsDisabled(ctx) && bool(args, "approve") === false) {
+              throw new Error(
+                "Disabling secret approval is disabled when --no-approvals is active.",
               );
             }
             const name = needStr(args, "name");
@@ -2198,7 +2329,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
               await apiObject(
                 api,
                 "PUT",
-                `/secrets/${encodeURIComponent(name)}${encodeReposQuery(repos)}`,
+                `/secrets/${encodePathSegment(name, "name")}${encodeReposQuery(repos)}`,
                 { value, ...(use !== undefined && { use }) },
               ),
             );
@@ -2274,8 +2405,13 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           case "accounts": {
             const connectorId = needStr(args, "connectorId");
             return jsonResult(
-              (await apiJson(api, "GET", `/connectors/${encodeURIComponent(connectorId)}/accounts`))
-                .data,
+              (
+                await apiJson(
+                  api,
+                  "GET",
+                  `/connectors/${encodePathSegment(connectorId, "connectorId")}/accounts`,
+                )
+              ).data,
             );
           }
           default:
@@ -2336,14 +2472,19 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
         idempotentHint: false,
         openWorldHint: true,
       },
-      handler: async (args) => {
+      handler: async (args, ctx) => {
         assertNoRawSecretArgs(args, FORBIDDEN_RAW_SECRET_ARGS);
         const action = needStr(args, "action");
         const id = needStr(args, "id");
-        const encodedId = encodeURIComponent(id);
+        const encodedId = encodePathSegment(id, "connectorId");
 
         switch (action) {
           case "add": {
+            if (approvalsDisabled(ctx) && str(args, "access") === "open") {
+              throw new Error(
+                "Adding a connector with open access is disabled when --no-approvals is active.",
+              );
+            }
             const payload: JsonObject = {};
             for (const field of ["service", "account", "url", "auth", "access", "description"]) {
               const val = str(args, field);
@@ -2354,6 +2495,11 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
             return jsonResult(await apiObject(api, "PUT", `/connectors/${encodedId}`, payload));
           }
           case "set_access": {
+            if (approvalsDisabled(ctx)) {
+              throw new Error(
+                "connectors_manage set_access is disabled when --no-approvals is active.",
+              );
+            }
             const access = needStr(args, "access");
             return jsonResult(await apiObject(api, "PUT", `/connectors/${encodedId}`, { access }));
           }
@@ -2473,7 +2619,10 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
         openWorldHint: true,
       },
       isApprovalDecision: true,
-      handler: async (args) => {
+      handler: async (args, ctx) => {
+        if (approvalsDisabled(ctx)) {
+          throw new Error("approvals_decide is disabled when --no-approvals is active.");
+        }
         const key = needStr(args, "key");
         const agentId = needStr(args, "agentId");
         const taskId = needStr(args, "taskId");
@@ -2484,7 +2633,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
         const reason = str(args, "reason");
         const edit = obj(args, "edit");
         return jsonResult(
-          await apiObject(api, "POST", `/approvals/${encodeURIComponent(key)}`, {
+          await apiObject(api, "POST", `/approvals/${encodePathSegment(key, "key")}`, {
             allow,
             agentId,
             taskId,
@@ -2531,13 +2680,15 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
             return jsonResult((await apiJson(api, "GET", "/job-watches")).data);
           case "show": {
             const name = needStr(args, "name");
-            return jsonResult(await apiObject(api, "GET", `/jobs/${encodeURIComponent(name)}`));
+            return jsonResult(
+              await apiObject(api, "GET", `/jobs/${encodePathSegment(name, "job name")}`),
+            );
           }
           case "log": {
             const name = needStr(args, "name");
             const runId = str(args, "runId");
             const qs = runId ? `?run=${encodeURIComponent(runId)}` : "";
-            const path = `/jobs/${encodeURIComponent(name)}/log${qs}`;
+            const path = `/jobs/${encodePathSegment(name, "job name")}/log${qs}`;
             const response = await api.request("GET", path);
             if (response.status >= 400) {
               throw new Error(
@@ -2597,7 +2748,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       handler: async (args) => {
         const action = needStr(args, "action");
         const name = needStr(args, "name");
-        const encoded = encodeURIComponent(name);
+        const encoded = encodePathSegment(name, "job name");
         switch (action) {
           case "upsert": {
             const spec = obj(args, "spec");
@@ -2707,7 +2858,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           case "delete_profile": {
             const name = needStr(args, "profileName");
             return jsonResult(
-              await apiObject(api, "DELETE", `/profiles/${encodeURIComponent(name)}`),
+              await apiObject(api, "DELETE", `/profiles/${encodePathSegment(name, "profileName")}`),
             );
           }
           case "set_workspace_sharing": {
@@ -2738,7 +2889,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
               throw new Error("monthly (number or null) is required");
             }
             return jsonResult(
-              await apiObject(api, "PUT", `/plan-prices/${encodeURIComponent(planId)}`, {
+              await apiObject(api, "PUT", `/plan-prices/${encodePathSegment(planId, "planId")}`, {
                 monthly: args["monthly"],
               }),
             );
@@ -2822,13 +2973,13 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           case "disable_user": {
             const owner = needStr(args, "owner");
             return jsonResult(
-              await apiObject(api, "DELETE", `/users/${encodeURIComponent(owner)}`),
+              await apiObject(api, "DELETE", `/users/${encodePathSegment(owner, "owner")}`),
             );
           }
           case "revoke_runner": {
             const runnerId = needStr(args, "runnerId");
             return jsonResult(
-              await apiObject(api, "DELETE", `/runners/${encodeURIComponent(runnerId)}`),
+              await apiObject(api, "DELETE", `/runners/${encodePathSegment(runnerId, "runnerId")}`),
             );
           }
           case "list_tokens": {
@@ -2839,7 +2990,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
           case "revoke_token": {
             const tokenId = needStr(args, "tokenId");
             return jsonResult(
-              await apiObject(api, "DELETE", `/tokens/${encodeURIComponent(tokenId)}`),
+              await apiObject(api, "DELETE", `/tokens/${encodePathSegment(tokenId, "tokenId")}`),
             );
           }
           case "create_token": {
@@ -2972,7 +3123,7 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       mimeType: "application/json",
       match: matchAgentResource("status"),
       read: async ({ id = "" }) => {
-        const encoded = encodeURIComponent(id);
+        const encoded = encodePathSegment(id, "agentId");
         const [status, usage] = await Promise.all([
           apiObject(api, "GET", `/agents/${encoded}`),
           apiJson(api, "GET", `/agents/${encoded}/usage`).then((r) => r.data),
@@ -2991,7 +3142,11 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       mimeType: "text/plain",
       match: matchAgentResource("diff"),
       read: async ({ id = "" }) => {
-        const raw = await apiObject(api, "GET", `/agents/${encodeURIComponent(id)}/changes`);
+        const raw = await apiObject(
+          api,
+          "GET",
+          `/agents/${encodePathSegment(id, "agentId")}/changes`,
+        );
         const summary = summarizeChanges(raw, DEFAULT_DIFF_CHARS);
         return {
           uri: `cloud-agents://agent/${id}/diff`,
@@ -3007,7 +3162,11 @@ export function createRemoteSurface(api: ApiClient): RemoteSurface {
       mimeType: "text/plain",
       match: matchAgentResource("transcript"),
       read: async ({ id = "" }) => {
-        const { data } = await apiJson(api, "GET", `/agents/${encodeURIComponent(id)}/transcript`);
+        const { data } = await apiJson(
+          api,
+          "GET",
+          `/agents/${encodePathSegment(id, "agentId")}/transcript`,
+        );
         const summary = summarizeTranscript(data, DEFAULT_TRANSCRIPT_TAIL);
         return {
           uri: `cloud-agents://agent/${id}/transcript`,

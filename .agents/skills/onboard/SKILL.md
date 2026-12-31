@@ -66,7 +66,7 @@ Combine the second human handoff into one short step:
    ```sh
    node cli/cloud-agents.ts start --wait "Check your sandbox environment and reply in one sentence."
    ```
-3. If the user wants their local coding agent to control `cloud-agents` directly in future sessions (and Workstream 3's MCP server is installed), run `node cli/cloud-agents.ts mcp install --detect` (writes zero tokens; reads `~/.config/cloud-agents/config.json`).
+3. If the user wants their local coding agent to control `cloud-agents` directly in future sessions, run `node cli/cloud-agents.ts mcp install --detect` (writes zero tokens; reads `~/.config/cloud-agents/config.json`).
 4. Offer optional Day-2 upgrades:
    - **GitHub (safe to run locally):** `node cli/cloud-agents.ts creds github` (suggest `gh auth refresh -s repo,workflow,read:org,admin:repo_hook` first if they want `github_watch`).
    - **Connectors & secrets (great for their first cloud agent):** suggest opening the web/phone app and asking their first cloud agent to help connect apps like Gmail, Calendar, Linear, or Notion.

@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TB
   subgraph Clients["Entry Surfaces"]
-    Web["Web PWA<br/>Cloudflare Access"]
+    Web["Web PWA<br/>One-Time Pairing or<br/>Cloudflare Access"]
     API["CLI & Pi Roam<br/>Bearer Token on workers.dev"]
     Slack["Slack App<br/>HMAC-SHA256 Webhooks"]
     Webhooks["GitHub & Cloudflare<br/>Event Webhooks"]
@@ -138,7 +138,7 @@ Each Durable Object uses SQLite storage (`cloudflare.config.ts`) and updates laz
 | Surface | URL | Auth mechanism | Scope |
 | --- | --- | --- | --- |
 | **API / CLI / Pi Roam** | `https://<worker>.workers.dev` | `API_TOKEN` (admin) or per-user `ca_…` bearer token | Full API for that owner (bypasses Cloudflare Access by design). |
-| **Web PWA** | `https://<CLOUD_AGENTS_DOMAIN>` | Cloudflare Access JWT (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCESS_EMAILS`) | Restricted `/api/*` subset (`src/web.ts`): chats, approvals, settings, desktop, sandbox terminals, voice — cannot manage tokens, jobs, or runners. |
+| **Web PWA** | `https://<worker>.workers.dev` or `https://<CLOUD_AGENTS_DOMAIN>` | One-time pairing (`cloud-agents pair` → revocable `__Host-ca_session` cookie) for immediate web & phone PWA access without a custom domain; or Cloudflare Access JWT (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCESS_EMAILS`) as the optional hardening gate (automatically disables pairing once configured) | Restricted `/api/*` subset (`src/web.ts`): chats, approvals, settings, desktop, sandbox terminals, voice — cannot manage tokens, jobs, or runners. |
 | **Portals** | `https://<agent>-<port>.<PORTAL_DOMAIN>` | Separate root domain; 60s HS256 ticket → 24h partitioned `HttpOnly` cookie | Proxies only that sandbox's port; no shared cookies with the control plane. |
 | **Paired Runners** | `wss://<worker>.workers.dev/runners/<id>/connect` | Hashed `rnr_…` token verified in `Directory` + `Control` | Binds one local daemon to `<owner>:<runnerId>`. |
 

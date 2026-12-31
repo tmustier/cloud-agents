@@ -1,6 +1,6 @@
 # Raw: interrupts (the hands-on, cross-cutting pass)
 
-From driving the page with `agent-browser` in the offline Worker (`npm run dev:offline`, real Worker, stand-in model at 30 ms a word) and the preview (`node scripts/preview-page.mjs`, also with `PREVIEW_SLOW_MS=800`), at 1440×900 and 390×844. The rows are in the long form of `cross-cutting/interrupts.md` on the `product-description` branch; row numbers below ("row 4.4") point there. What became of each entry is in [verdicts/interrupts.md](../verdicts/interrupts.md). The phone-and-desktop half of this cluster is in [raw/phone-and-desktop.md](phone-and-desktop.md) (PD-1 to PD-31, PD-M1 to PD-M8).
+From driving the page with `agent-browser` in the offline Worker (`npm run dev:offline`, real Worker, stand-in model at 30 ms a word) and the preview (`node scripts/preview-page.mjs`, also with `PREVIEW_SLOW_MS=800`), at 1440×900 and 390×844. The rows are in the long form of `cross-cutting/interrupts.md` on the `product-description` branch; row numbers below ("row 4.4") point there. What became of each entry is in [verdicts/interrupts.md](../verdicts/interrupts.md). The phone-and-desktop half of this cluster was recorded in `raw/phone-and-desktop.md` (PD-1 to PD-31, PD-M1 to PD-M8).
 
 Where another cluster already filed the same thing, the entry says so and gives only what this pass adds. Entries marked **new** were not found in any other raw file when this was written.
 

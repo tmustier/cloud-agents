@@ -1,6 +1,6 @@
 # Third-party notices
 
-The plugin and its speech server are under the [MIT licence](LICENSE). It covers none of what follows, which keeps its own
+The plugin and its speech server are under the [MIT licence](../LICENSE). It covers none of what follows, which keeps its own
 licences.
 
 The plugin's own speech server (`bin/pi-speech-*`, source in `speech/`) uses the models and software below. The two

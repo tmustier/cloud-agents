@@ -12,13 +12,19 @@ const isOffline =
       arg === "--mode=offline" || (arg === "--mode" && process.argv[index + 1] === "offline"),
   );
 
+if (isOffline && process.argv.includes("deploy")) {
+  throw new Error(
+    "Refusing to deploy with CLOUD_AGENTS_OFFLINE=1 (or --mode offline). Unset CLOUD_AGENTS_OFFLINE before deploying.",
+  );
+}
+
 // Deployment settings live in an untracked .env file; see .env.example.
 if (!isOffline && existsSync(".env")) {
   process.loadEnvFile(".env");
 }
 
 const workerName = isOffline
-  ? "cloud-agents"
+  ? "cloud-agents-offline"
   : process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
 const live = !isOffline && workerName === "cloud-agents";
 const e2e =

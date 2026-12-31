@@ -74,7 +74,7 @@ it("every JSON command rejects a wrong-shaped field before acting, even when tha
   );
   const directory = new Directory(nodeState("directory"), env);
   const control = new Control(nodeState("control"), env);
-  control.addConnector(parseAddedConnector("gmail", { service: "gmail" }));
+  await control.addConnector(parseAddedConnector("gmail", { service: "gmail" }));
   control.spawnAgent({
     id: "one",
     owner: env.OWNER,

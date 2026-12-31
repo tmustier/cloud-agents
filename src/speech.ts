@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, exports } from "cloudflare:workers";
 import { joinSockets } from "./join-sockets";
+import { isAccessConfigured } from "./pairing";
 import { formatError } from "./parse";
+import { missingMethod } from "./session-queries";
 import { filterRoomCommand, parseSampleRequest, parseSilence } from "./speech-protocol";
 import { REVISION } from "./revision";
 
@@ -19,6 +21,7 @@ export {
 
 const PORT = 8000;
 const MAX_CLIENT_BYTES = 64 * 1024;
+const SESSION_POLL_MS = 15_000;
 // agent-default (not a user rule): 2026-12-28 — container start and HTTP server bind timeout.
 const READY_TIMEOUT_MS = 30_000;
 const READY_POLL_MS = 250;
@@ -129,6 +132,20 @@ export class Speech extends DurableObject<Env> {
     throw new Error("Speech server did not start in time.");
   }
 
+  async #isWebSessionActive(sessionId: string): Promise<boolean> {
+    if (isAccessConfigured(this.env)) {
+      return false;
+    }
+    try {
+      return await exports.Directory.getByName("directory").isWebSessionActive(sessionId);
+    } catch (error: unknown) {
+      if (missingMethod(error, "isWebSessionActive")) {
+        return true;
+      }
+      return false;
+    }
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const isSample = url.pathname === "/sample" && request.method === "POST";
@@ -189,8 +206,12 @@ export class Speech extends DurableObject<Env> {
       const participantName =
         request.headers.get("x-participant-name-encoded") ??
         encodeURIComponent(request.headers.get("x-participant-name") ?? participantId);
+      const sessionId = request.headers.get("x-web-session-id") ?? undefined;
       if (!/^p2-[A-Za-z0-9_-]{3,160}$/.test(room) || participantId === "") {
         return Response.json({ error: "Invalid voice room parameters." }, { status: 400 });
+      }
+      if (sessionId !== undefined && !(await this.#isWebSessionActive(sessionId))) {
+        return Response.json({ error: "session revoked" }, { status: 401 });
       }
       const silence = parseSilence(url.searchParams.get("silence"));
       const upstreamUrl =
@@ -215,14 +236,50 @@ export class Speech extends DurableObject<Env> {
         );
       }
       const { 0: client, 1: server } = new WebSocketPair();
+      let lastSessionCheck = Date.now();
+      let sessionPoll: ReturnType<typeof setInterval> | undefined;
+      const stopPoll = () => {
+        if (sessionPoll !== undefined) {
+          clearInterval(sessionPoll);
+          sessionPoll = undefined;
+        }
+      };
+      const closeIfRevoked = async () => {
+        if (sessionId === undefined) {
+          return;
+        }
+        if (!(await this.#isWebSessionActive(sessionId))) {
+          stopPoll();
+          try {
+            server.close(1008, "session revoked");
+          } catch {
+            // Ignore already-closed socket.
+          }
+          try {
+            upstream.close(1000, "session revoked");
+          } catch {
+            // Ignore already-closed socket.
+          }
+        }
+      };
+      if (sessionId !== undefined) {
+        sessionPoll = setInterval(() => {
+          lastSessionCheck = Date.now();
+          void closeIfRevoked();
+        }, SESSION_POLL_MS);
+      }
       this.ctx.waitUntil(
         joinSockets(server, upstream, (frame) => {
           this.#touch();
+          if (sessionId !== undefined && Date.now() - lastSessionCheck >= 3000) {
+            lastSessionCheck = Date.now();
+            void closeIfRevoked();
+          }
           if (typeof frame === "string") {
             return filterRoomCommand(frame);
           }
           return frame.byteLength <= MAX_CLIENT_BYTES ? frame : undefined;
-        }),
+        }).finally(stopPoll),
       );
       return new Response(null, { status: 101, webSocket: client });
     }

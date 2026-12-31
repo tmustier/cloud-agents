@@ -1,16 +1,21 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  chmodSync,
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { portalDomainProblem } from "../scripts/portal-domain.ts";
 import { normalizeOwnerId } from "../src/auth.ts";
@@ -96,6 +101,22 @@ export function sha256Prefix(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 12);
 }
 
+const ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
 /** Parses simple KEY=VALUE lines from an env file (ignoring comments and blank lines). */
 export function parseEnvContent(text: string): Map<string, string> {
   const map = new Map<string, string>();
@@ -110,10 +131,9 @@ export function parseEnvContent(text: string): Map<string, string> {
     }
     const key = line.slice(0, eq).trim();
     let value = line.slice(eq + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
+    if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
+      value = value.slice(1, -1).replaceAll(String.raw`'\''`, "'");
+    } else if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
       value = value.slice(1, -1);
     }
     map.set(key, value);
@@ -122,7 +142,12 @@ export function parseEnvContent(text: string): Map<string, string> {
 }
 
 function formatEnvValue(value: string): string {
-  return /[\s#"']/.test(value) ? JSON.stringify(value) : value;
+  if (value === "") {
+    return "";
+  }
+  return /^[A-Za-z0-9._:/@-]+$/.test(value)
+    ? value
+    : `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
 
 /** Updates keys in an existing .env file while preserving comments and untouched lines. */
@@ -188,10 +213,39 @@ function readEnvFile(repoDir: string): EnvFileState {
 }
 
 function writeSecureFile(filePath: string, content: string): void {
-  const dir = resolve(filePath, "..");
+  const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(filePath, content, { mode: 0o600 });
-  chmodSync(filePath, 0o600);
+  if (existsSync(filePath) && lstatSync(filePath).isSymbolicLink()) {
+    throw new Error(`Refusing to write secret file through symlink: ${filePath}`);
+  }
+  const tmpPath = join(
+    dir,
+    `.${basename(filePath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+  );
+  const flags =
+    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmpPath, flags, 0o600);
+    writeFileSync(fd, content, "utf8");
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmpPath, filePath);
+  } catch (error: unknown) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Best-effort close on error.
+      }
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw error;
+  }
 }
 
 function tryExec(
@@ -246,6 +300,8 @@ function validateEnvMap(envMap: ReadonlyMap<string, string>): EnvValidation {
   const accountId = envMap.get("CLOUDFLARE_ACCOUNT_ID")?.trim() ?? "";
   if (accountId === "") {
     problems.push("CLOUDFLARE_ACCOUNT_ID is not set in .env.");
+  } else if (!ACCOUNT_ID_PATTERN.test(accountId)) {
+    problems.push("CLOUDFLARE_ACCOUNT_ID must be a 32-character hex string.");
   }
 
   const owner = envMap.get("CLOUD_AGENTS_OWNER")?.trim() ?? "";
@@ -412,7 +468,6 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
       inputSchema: {
         type: "object",
         properties: {
-          repoDir: { type: "string", description: "Override cloud-agents repository path." },
           includeLive: {
             type: "boolean",
             description:
@@ -433,10 +488,7 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
         openWorldHint: true,
       },
       handler: async (args) => {
-        const repoDir =
-          typeof args["repoDir"] === "string" && args["repoDir"].trim() !== ""
-            ? resolve(args["repoDir"])
-            : ctx.repoDir;
+        const repoDir = ctx.repoDir;
         const includeLive = args["includeLive"] !== false;
         const skipDocker = args["skipDocker"] === true;
 
@@ -593,7 +645,20 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
             if (typeof raw !== "string") {
               throw new Error(`Value for ${key} must be a string`);
             }
-            updates.set(key, raw.trim());
+            if (/[\r\n$`\0]/.test(raw)) {
+              throw new Error(
+                `Value for ${key} must not contain newlines, '$', backticks, or null bytes.`,
+              );
+            }
+            const trimmed = raw.trim();
+            if (
+              key === "CLOUDFLARE_ACCOUNT_ID" &&
+              trimmed !== "" &&
+              !ACCOUNT_ID_PATTERN.test(trimmed)
+            ) {
+              throw new Error("CLOUDFLARE_ACCOUNT_ID must be a 32-character hex string.");
+            }
+            updates.set(key, trimmed);
           }
 
           const existingAccount = current.map.get("CLOUDFLARE_ACCOUNT_ID")?.trim() ?? "";
@@ -696,7 +761,7 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
       annotations: {
         title: "Generate bootstrap secrets safely",
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: false,
         openWorldHint: false,
       },
@@ -809,7 +874,7 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
       annotations: {
         title: "Validate, deploy, or verify cloud-agents",
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: true,
       },
@@ -874,15 +939,16 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
         }
 
         const childEnv: NodeJS.ProcessEnv = { ...process.env };
-        for (const [k, v] of secrets) {
-          childEnv[k] = v;
-        }
         if (args["allowOutdated"] === true) {
           childEnv["ALLOW_OUTDATED_DEPLOY"] = "1";
         }
 
+        const secPath = bootstrapSecretsPath(ctx.configDir);
         const deployScript = join(ctx.repoDir, "scripts", "deploy.sh");
-        const result = await runSubprocess("bash", [deployScript], {
+        const deployArgs = existsSync(secPath)
+          ? [deployScript, "--secrets-file", secPath]
+          : [deployScript];
+        const result = await runSubprocess("bash", deployArgs, {
           cwd: ctx.repoDir,
           env: childEnv,
           timeoutMs: 10 * 60 * 1000,
@@ -902,10 +968,16 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
           );
         }
 
-        const urlMatch = /https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev/i.exec(
-          `${cleanStdout}\n${cleanStderr}`,
+        const configuredDomain = envFile.map.get("CLOUD_AGENTS_DOMAIN")?.trim() ?? "";
+        const workerName = process.env["CLOUD_AGENTS_WORKER"]?.trim() || "cloud-agents";
+        const workerOriginRe = new RegExp(
+          `https://${escapeRegExp(workerName)}\\.[a-z0-9-]+\\.workers\\.dev`,
+          "i",
         );
-        const workerOrigin = urlMatch?.[0];
+        const workerOrigin =
+          configuredDomain !== ""
+            ? `https://${configuredDomain}`
+            : workerOriginRe.exec(`${cleanStdout}\n${cleanStderr}`)?.[0];
         const apiToken = secrets.get("API_TOKEN");
 
         let cliConfigured = false;
@@ -918,7 +990,6 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
         }
 
         let cleanedSecretsFile = false;
-        const secPath = bootstrapSecretsPath(ctx.configDir);
         if (existsSync(secPath)) {
           unlinkSync(secPath);
           cleanedSecretsFile = true;
@@ -957,9 +1028,9 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
       annotations: {
         title: "Configure local CLI credentials safely",
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
-        openWorldHint: false,
+        openWorldHint: true,
       },
       handler: async (args) => {
         assertNoRawSecretArgs(args, ["token", "apiToken", "secret", "key"]);
@@ -979,8 +1050,34 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
           if (rawUrl === "") {
             throw new Error('url is required when target is "worker"');
           }
-          url = rawUrl.replace(/\/$/, "");
+          let parsedUrl: URL;
+          try {
+            parsedUrl = new URL(rawUrl);
+          } catch {
+            throw new Error(`Invalid Worker URL: ${rawUrl}`);
+          }
+          if (parsedUrl.protocol !== "https:") {
+            throw new Error('Worker URL must use https:// (got "' + parsedUrl.protocol + '").');
+          }
+          if (parsedUrl.username !== "" || parsedUrl.password !== "") {
+            throw new Error("Worker URL must not contain embedded credentials.");
+          }
+          url = parsedUrl.origin;
           if (args["fromSecretsFile"] === true) {
+            const envFile = readEnvFile(ctx.repoDir);
+            const configuredDomain = envFile.map.get("CLOUD_AGENTS_DOMAIN")?.trim().toLowerCase();
+            const host = parsedUrl.hostname.toLowerCase();
+            const isWorkersDev =
+              host.endsWith(".workers.dev") && host.length > ".workers.dev".length;
+            const isConfiguredDomain =
+              configuredDomain !== undefined &&
+              configuredDomain !== "" &&
+              host === configuredDomain;
+            if (!isWorkersDev && !isConfiguredDomain) {
+              throw new Error(
+                `Refusing to pair bootstrap API_TOKEN with host "${host}": expected *.workers.dev or CLOUD_AGENTS_DOMAIN from .env.`,
+              );
+            }
             const secrets = readLocalBootstrapSecrets(ctx.configDir);
             const found = secrets.get("API_TOKEN");
             if (!found) {
@@ -1257,6 +1354,12 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
             typeof args["cwd"] === "string" && args["cwd"].trim() !== ""
               ? args["cwd"].trim()
               : join(homedir(), "projects");
+          if (hasControlChars(cwd)) {
+            throw new Error("cwd must not contain newlines or control characters.");
+          }
+          if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
+            throw new Error(`cwd must be an existing absolute directory: ${cwd}`);
+          }
           const shareFlag = args["shareNetwork"] === true ? " --share-network" : "";
           if (process.platform === "darwin") {
             const script = join(ctx.repoDir, "scripts", "install-mac-runner.sh");

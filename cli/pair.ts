@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { sanitizeSessionLabel } from "../src/pairing.ts";
 import { renderQrTerminal } from "./qr.ts";
 
 export type ApiHelpers = {
@@ -152,8 +153,11 @@ export async function runSessions(rawArgs: Array<string>, helpers: ApiHelpers): 
       typeof s["lastUsedAt"] === "number"
         ? new Date(s["lastUsedAt"]).toISOString().slice(0, 16)
         : "never";
+    const safeLabel = sanitizeSessionLabel(
+      typeof s["label"] === "string" ? s["label"] : String(s["label"]),
+    );
     console.log(
-      `${String(s["id"])}\t[${state}]\towner=${String(s["owner"])}\tlabel=${String(s["label"])}\tlastUsed=${lastUsed}`,
+      `${String(s["id"])}\t[${state}]\towner=${String(s["owner"])}\tlabel=${safeLabel}\tlastUsed=${lastUsed}`,
     );
   }
 }

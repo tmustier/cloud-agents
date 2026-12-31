@@ -33,16 +33,24 @@ it("only borrows a global E2B request key for the provider host and header", () 
   const secrets = new SecretStore(state.storage.sql);
   const name = "E2B_API_KEY";
   const use = { kind: "proxy" as const, hosts: ["api.e2b.dev"], header: "X-API-Key: {secret}" };
-  const change = { name, value: "request-key", use };
-  secrets.set({ ...change, repos: ["one/two"] });
+  const seed = (repo: string, how: unknown, value = "request-key") => {
+    state.storage.sql.exec(
+      "INSERT OR REPLACE INTO secrets (repo, name, how, value, updated_at, shared) VALUES (?, ?, ?, ?, 1, NULL)",
+      repo,
+      name,
+      JSON.stringify(how),
+      value,
+    );
+  };
+  seed("one/two", use);
   expect(c.e2bKey()).toBeUndefined();
-  secrets.set({ ...change, use: { kind: "env" } });
+  seed("", { kind: "env" });
   expect(c.e2bKey()).toBeUndefined();
-  secrets.set({ ...change, use: { ...use, hosts: ["api.e2b.dev/sandboxes/"] } });
+  seed("", { ...use, hosts: ["api.e2b.dev/sandboxes/"] });
   expect(c.e2bKey()).toBeUndefined();
-  secrets.set({ ...change, use: { ...use, header: "Authorization: Bearer {secret}" } });
+  seed("", { ...use, header: "Authorization: Bearer {secret}" });
   expect(c.e2bKey()).toBeUndefined();
-  secrets.set(change);
+  seed("", use);
   expect(c.e2bKey()).toBe("request-key");
   // Migrating moves the key into the platform credential store and removes the sandbox request secret.
   expect(secrets.globalSecret("E2B_API_KEY")).toBeUndefined();

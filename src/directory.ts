@@ -11,6 +11,7 @@ import {
   normalizeBackupCode,
   PAIR_MAX_ATTEMPTS,
   PAIR_TTL_MS,
+  sanitizeSessionLabel,
   sha256Hex,
   WEB_SESSION_TTL_MS,
 } from "./pairing";
@@ -89,10 +90,16 @@ export class Directory extends DurableObject<Env> {
 				label TEXT NOT NULL,
 				token_hash TEXT NOT NULL UNIQUE,
 				code_hash TEXT NOT NULL UNIQUE,
+				code_prefix TEXT,
 				created_at INTEGER NOT NULL,
 				expires_at INTEGER NOT NULL,
 				used_at INTEGER,
 				attempts INTEGER NOT NULL DEFAULT 0)`);
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE pairing_codes ADD COLUMN code_prefix TEXT");
+      } catch {
+        // Column already exists.
+      }
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS web_sessions (
 				id TEXT PRIMARY KEY,
 				owner TEXT NOT NULL,
@@ -426,16 +433,17 @@ export class Directory extends DurableObject<Env> {
     if (normalized === undefined) {
       throw new Error("Failed to generate backup code");
     }
-    const cleanLabel = label.trim().slice(0, 120) || "browser";
+    const cleanLabel = sanitizeSessionLabel(label);
     const expiresAt = now + PAIR_TTL_MS;
     this.ctx.storage.sql.exec(
-      `INSERT INTO pairing_codes (id, owner, label, token_hash, code_hash, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO pairing_codes (id, owner, label, token_hash, code_hash, code_prefix, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       owner,
       cleanLabel,
       sha256Hex(token),
       sha256Hex(normalized),
+      normalized.slice(0, 2),
       now,
       expiresAt,
     );
@@ -461,21 +469,26 @@ export class Directory extends DurableObject<Env> {
     } else if (input.backupCode !== undefined && input.backupCode !== "") {
       byCode = true;
       const normalized = normalizeBackupCode(input.backupCode);
-      if (normalized !== undefined) {
-        row = this.ctx.storage.sql
-          .exec<PairingSqlRow>(
-            `SELECT id, owner, label, expires_at, used_at, attempts
-             FROM pairing_codes WHERE code_hash = ?`,
-            sha256Hex(normalized),
-          )
-          .toArray()[0];
+      if (normalized === undefined) {
+        return {
+          ok: false,
+          error: "That pairing code wasn’t recognized. Run `cloud-agents pair` for a fresh one.",
+        };
       }
+      row = this.ctx.storage.sql
+        .exec<PairingSqlRow>(
+          `SELECT id, owner, label, expires_at, used_at, attempts
+           FROM pairing_codes WHERE code_hash = ?`,
+          sha256Hex(normalized),
+        )
+        .toArray()[0];
       if (row === undefined) {
         this.ctx.storage.sql.exec(
           `UPDATE pairing_codes
            SET attempts = attempts + 1
-           WHERE used_at IS NULL AND expires_at > ?`,
+           WHERE used_at IS NULL AND expires_at > ? AND code_prefix = ?`,
           now,
+          normalized.slice(0, 2),
         );
         return {
           ok: false,
@@ -514,7 +527,7 @@ export class Directory extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE pairing_codes SET used_at = ? WHERE id = ?", now, row.id);
     const sessionId = crypto.randomUUID().slice(0, 12);
     const sessionToken = generateSessionToken();
-    const sessionLabel = (input.label?.trim() || row.label || "browser").slice(0, 120);
+    const sessionLabel = sanitizeSessionLabel(input.label?.trim() ? input.label : row.label);
     const expiresAt = now + WEB_SESSION_TTL_MS;
     this.ctx.storage.sql.exec(
       `INSERT INTO web_sessions (id, owner, label, token_hash, created_at, expires_at, last_used_at)

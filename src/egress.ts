@@ -717,16 +717,15 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const added = secrets.map(({ secret }) => secret);
     if (CREDENTIAL_HOST_SET.has(host) && !secrets.some(({ name }) => name === "authorization")) {
       const protectedRepos = this.#protectedRepos();
-      if (
-        protectedRepos.some((repo) =>
-          isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, repo),
-        )
-      ) {
-        const agentRepo = await this.#agentRepo(agentId);
+      const matchedProtected = protectedRepos.filter((repo) =>
+        isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, repo),
+      );
+      if (matchedProtected.length > 0) {
+        const agentRepo = (await this.#agentRepo(agentId))?.trim().toLowerCase();
         // agent-rule (not a user rule): 2026-12-30 — block unrelated sandboxes from pushing to the live service repository with the general GitHub login.
         if (
           agentRepo === undefined ||
-          !isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, agentRepo)
+          !matchedProtected.every((repo) => repo.trim().toLowerCase() === agentRepo)
         ) {
           return new Response(
             "Refused: only an agent started on this repository may write to it with the general GitHub login.",

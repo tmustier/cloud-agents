@@ -25,6 +25,7 @@ export type McpToolResult = {
 export type McpCallContext = {
   sendProgress?: (progress: number, total?: number, message?: string) => Promise<void>;
   signal?: AbortSignal;
+  noApprovals?: boolean;
 };
 
 export type McpToolDefinition = {
@@ -180,12 +181,14 @@ export class McpServer {
   private readonly resourceTemplates: ReadonlyArray<McpResourceTemplateDefinition>;
   private readonly prompts: ReadonlyArray<McpPromptDefinition>;
   private readonly promptMap: ReadonlyMap<string, McpPromptDefinition>;
+  private readonly noApprovals: boolean;
   private readonly extraSecrets: () => ReadonlyArray<string>;
 
   constructor(options: McpServerOptions) {
     this.name = options.name ?? "cloud-agents";
     this.version = options.version ?? "0.1.0";
     this.instructions = options.instructions;
+    this.noApprovals = options.noApprovals === true;
     this.tools = options.tools.filter((tool) => {
       if (options.readOnly === true && tool.annotations.readOnlyHint !== true) {
         return false;
@@ -348,7 +351,10 @@ export class McpServer {
                 }
               : undefined;
           try {
-            const result = await tool.handler(rawArgs ?? {}, { sendProgress });
+            const result = await tool.handler(rawArgs ?? {}, {
+              sendProgress,
+              noApprovals: this.noApprovals,
+            });
             return {
               jsonrpc: "2.0",
               id,

@@ -71,7 +71,16 @@ export function VoiceSettings() {
       <Notice problem={problem} />
       <Group
         label="Voice"
-        note="Tap the phone in a chat to talk, or hold it for Codex Live. Built-in voice uses Supertonic 3 (AI-generated speech; Open RAIL-M terms apply — see THIRD-PARTY-NOTICES.md)."
+        note={
+          <>
+            Tap the phone in a chat to talk, or hold it for Codex Live. Built-in voice uses
+            Supertonic 3 (AI-generated speech; Open RAIL-M terms apply — see{" "}
+            <a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noreferrer">
+              THIRD-PARTY-NOTICES.txt
+            </a>
+            ).
+          </>
+        }
       >
         <label className="item-head">
           <span className="what">Voice</span>
