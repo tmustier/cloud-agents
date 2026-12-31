@@ -340,17 +340,23 @@ export function useVoice(options: Voice) {
       update("Waiting for microphone…");
       const attach = options.model === AUDIO_MODEL;
       const live = liveDictation(signal, api.transcribe, setWords);
-      const tap = attach ? undefined : await microphone(signal, live.feed);
+      const recording = new AbortController();
+      let tap: Awaited<ReturnType<typeof microphone>>;
       let streaming = false;
       try {
-        signal.throwIfAborted();
         audio = await record(
           signal,
           (finish) => setActive({ status: "Recording", finish }),
           (stream) => tap?.connect(stream),
+          async () => {
+            tap = attach
+              ? undefined
+              : await microphone(AbortSignal.any([signal, recording.signal]), live.feed);
+          },
         );
       } finally {
         streaming = tap?.close() ?? false;
+        recording.abort();
       }
       signal.throwIfAborted();
       update(attach ? "Preparing audio…" : "Transcribing…");

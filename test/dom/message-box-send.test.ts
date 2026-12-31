@@ -556,8 +556,11 @@ it("takes a second tap where Send was for Send, not for the microphone that took
     await act(() => {
       vi.advanceTimersByTime(500);
     });
-    await act(() => microphone().click());
-    expect(getUserMedia).toHaveBeenCalledOnce();
+    await act(() => {
+      microphone().click();
+      // WebKit asks the person again only within the press itself.
+      expect(getUserMedia).toHaveBeenCalledOnce();
+    });
     expect(box.host.querySelector(".notice")?.textContent).toContain(
       "Your browser didn’t let this page use the microphone.",
     );

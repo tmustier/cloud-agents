@@ -4,6 +4,7 @@ import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { elementOf, SLOP, spendClick } from "./swipe.ts";
+import { whenRested } from "./rest-timer.ts";
 import { Stillness } from "./still.ts";
 
 // agent-default (not a user rule): 2026-12-31 — how long a finger rests on a pinned row before it picks it up, as iOS has it for its lists.
@@ -184,7 +185,7 @@ export function useRowOrder(
         }
       };
       const finish = (drops: boolean) => {
-        clearTimeout(timer);
+        stopResting?.();
         still.over();
         over.abort();
         if (!isLifted || dragged === null) {
@@ -208,7 +209,7 @@ export function useRowOrder(
           easing: "cubic-bezier(0.2, 0, 0, 1)",
         });
       };
-      const timer = isMouse ? undefined : setTimeout(lift, PICK_UP_MS);
+      const stopResting = isMouse ? undefined : whenRested(PICK_UP_MS, lift);
 
       window.addEventListener(
         "pointermove",

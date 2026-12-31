@@ -51,6 +51,12 @@ const MIC_CONSTRAINTS_BASE: MediaTrackConstraints = {
   channelCount: 1,
 };
 
+function letGo(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
+    track.stop();
+  }
+}
+
 function textOfParts(parts: ReadonlyArray<TimelinePart>): string {
   return parts
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
@@ -146,6 +152,22 @@ export class SpeechSession {
     });
   }
 
+  /** The microphone, unless the session has stopped by then. */
+  async #openMicrophone(): Promise<MediaStream | undefined> {
+    // Asked for first: what comes after an `await` is no longer part of the press.
+    let stream = await openMicrophone({ ...MIC_CONSTRAINTS_BASE, echoCancellation: true });
+    const devices = await navigator.mediaDevices.enumerateDevices?.().catch(() => []);
+    if (!this.#stopped && !echoCancellationFor(devices ?? [])) {
+      letGo(stream);
+      stream = await openMicrophone({ ...MIC_CONSTRAINTS_BASE, echoCancellation: false });
+    }
+    if (this.#stopped) {
+      letGo(stream);
+      return undefined;
+    }
+    return stream;
+  }
+
   /** Must be called synchronously inside the user's tap gesture so iOS Safari unlocks playback. */
   async start(): Promise<void> {
     try {
@@ -155,18 +177,8 @@ export class SpeechSession {
         this.#fail("Live voice needs a browser with microphone support.");
         return;
       }
-      const devices = navigator.mediaDevices.enumerateDevices
-        ? await navigator.mediaDevices.enumerateDevices().catch(() => [])
-        : [];
-      if (this.#stopped) {
-        return;
-      }
-      const echoCancellation = echoCancellationFor(devices);
-      const stream = await openMicrophone({ ...MIC_CONSTRAINTS_BASE, echoCancellation });
-      if (this.#stopped) {
-        for (const track of stream.getTracks()) {
-          track.stop();
-        }
+      const stream = await this.#openMicrophone();
+      if (stream === undefined) {
         return;
       }
       this.#micStream = stream;

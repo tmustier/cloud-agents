@@ -111,6 +111,20 @@
   // A field removed by its own blur handler no longer sends focusout to the document in Chrome.
   document.addEventListener("blur", follow, { capture: true });
 
+  // A one-shot timer that begins as a finger lands holds the click back until it has run: `web/rest-timer.ts`.
+  const HOLDS_MS = 400;
+  // agent-default (not a user rule): 2026-12-31 — a click that waits less than this is not felt.
+  const FELT_MS = 50;
+  const startTimer = window.setTimeout.bind(window);
+  window.heldClicks = new Set();
+  window.setTimeout = (run, ms = 0, ...args) => {
+    const { type, target } = window.event ?? {};
+    if ((type === "touchstart" || type === "pointerdown") && ms > FELT_MS && ms <= HOLDS_MS) {
+      window.heldClicks.add(`${ms} ms after a press on ${target.className || target.nodeName}`);
+    }
+    return startTimer(run, ms, ...args);
+  };
+
   let finger;
   let glide = 0;
   let isPressLost = false;

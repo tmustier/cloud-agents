@@ -62,6 +62,8 @@ beforeEach(() => {
     toFake: [
       "setTimeout",
       "clearTimeout",
+      "setInterval",
+      "clearInterval",
       "requestAnimationFrame",
       "cancelAnimationFrame",
       "performance",
@@ -119,13 +121,33 @@ const heard: fc.Arbitrary<Heard> = fc.record({
   isSwitch: fc.boolean(),
 });
 
+/** The one-shot timers begun by `landing` for which WebKit has the click wait: `web/rest-timer.ts`. */
+function timersOf(landing: () => void): Array<number> {
+  const waits: Array<number> = [];
+  const begun = vi.spyOn(globalThis, "setTimeout");
+  try {
+    landing();
+    for (const [, ms = 0] of begun.mock.calls) {
+      if (ms > 0 && ms <= 400) {
+        waits.push(ms);
+      }
+    }
+  } finally {
+    begun.mockRestore();
+  }
+  return waits;
+}
+
 function press(button: HTMLElement, ms: number, { lift, late, gap, isSwitch }: Heard) {
   button.getBoundingClientRect = () => new DOMRect(0, 0, 44, 44);
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => button });
   fingers += 1;
   const finger = { ...FINGER, pointerId: fingers };
   if (lift !== "nothing but the click") {
-    hear(button, new PointerEvent("pointerdown", finger));
+    expect(
+      timersOf(() => hear(button, new PointerEvent("pointerdown", finger))),
+      "one-shot timers that would hold back the click of a lost lift",
+    ).toEqual([]);
     wait(ms);
     if (lift !== "on time") {
       wait(late);

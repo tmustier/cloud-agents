@@ -17,6 +17,8 @@ declare global {
     lastPress?: Press;
     lastPointerId?: number;
     shaking?: Set<string>;
+    /** Of `iphone.js`. */
+    heldClicks?: Set<string>;
     wrongSince?: Map<string, { path: string; at: number }>;
   }
 }
@@ -902,3 +904,12 @@ const shaking = extract(({ window }) => {
 
 /** Thomas, 30 December 2026, of a page that shook as he swiped it above the keyboard: "weird jitter". */
 export const nothingShakes = always(() => shaking.current.length === 0);
+
+const heldClicks = extract(({ window }) => {
+  const seen = [...(window.heldClicks ?? [])];
+  window.heldClicks?.clear();
+  return seen;
+});
+
+/** Thomas, 30 December 2026, whose second tap on Send hit the microphone: the first had waited 413 ms for a timer. */
+export const noTimerHoldsATap = always(() => heldClicks.current.length === 0);

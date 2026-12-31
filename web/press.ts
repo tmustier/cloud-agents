@@ -1,4 +1,5 @@
 import { note } from "./note.ts";
+import { whenRested } from "./rest-timer.ts";
 
 /** Where a finger lifted, and whether it had rested long enough by its own clock to be a hold. */
 export type Lift = { readonly x: number; readonly y: number; readonly isHeld: boolean };
@@ -43,9 +44,9 @@ export function followPress(
   const ended = new AbortController();
   const { signal } = ended;
   let isShown = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopResting: (() => void) | undefined;
   const end = () => {
-    clearTimeout(timer);
+    stopResting?.();
     ended.abort();
   };
   const drop = (why: "taken" | "lost") => {
@@ -64,10 +65,10 @@ export function followPress(
     lifted({ x, y, isHeld });
   };
   if (holdMs !== undefined) {
-    timer = setTimeout(() => {
+    stopResting = whenRested(holdMs, () => {
       isShown = true;
       held?.();
-    }, holdMs);
+    });
   }
   const options = { capture: true, signal };
   window.addEventListener(
@@ -136,7 +137,7 @@ export function followPress(
     signal,
     isDown: () => !signal.aborted,
     isHeld: () => isShown && !signal.aborted,
-    noHold: () => clearTimeout(timer),
+    noHold: () => stopResting?.(),
     takeClick: () => {
       if (signal.aborted) {
         return false;

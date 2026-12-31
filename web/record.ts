@@ -80,11 +80,16 @@ export async function record(
   signal: AbortSignal,
   ready: (finish: () => void) => void,
   listen?: (stream: MediaStream) => void,
+  /** Runs while the microphone is asked for, and is waited for before the recording begins. */
+  prepare?: () => Promise<void>,
 ): Promise<Blob> {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     throw new Error("This browser can’t record audio here.");
   }
-  const stream = await openMicrophone({ channelCount: 1 });
+  // Asked for first: what comes after an `await` is no longer part of the press.
+  const asked = openMicrophone({ channelCount: 1 });
+  const prepared = prepare?.();
+  const stream = await asked;
   const ending = new AbortController();
   const release = () => {
     ending.abort();
@@ -93,6 +98,7 @@ export async function record(
     }
   };
   try {
+    await prepared;
     signal.throwIfAborted();
     const [track] = stream.getAudioTracks();
     if (!track || track.readyState === "ended") {
