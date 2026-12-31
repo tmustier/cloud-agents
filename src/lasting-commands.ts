@@ -9,7 +9,6 @@ import type {
 } from "@earendil-works/pi-durable/env";
 import { RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
-
 import { isJsonObject } from "./parse";
 
 const COMMANDS = "/run/commands";
@@ -194,7 +193,7 @@ export function withWakeParameter(tool: ToolRegistration): ToolRegistration {
         ...known,
         timeout: {
           type: "number",
-          description: "Timeout in seconds (default 1800 with wake:true, otherwise none).",
+          description: `Timeout in seconds (default ${WAKE_SECONDS} with wake:true, otherwise none).`,
         },
         wake: {
           type: "boolean",
@@ -208,7 +207,7 @@ export function withWakeParameter(tool: ToolRegistration): ToolRegistration {
 
 /** Whether it ends a line with `&` and never waits for that. */
 const leavesJob = (command: string): boolean =>
-  /(?<![&<>\\])&[ \t]*(?:#.*)?$/m.test(command) && !/^\s*wait\b|[;&]\s*wait\b/m.test(command);
+  /(?<![&<>\\])&[ \t]*(?:#.*|echo\s+"?\$!.*)?$/m.test(command) && !/^\s*wait\b|[;&]\s*wait\b/m.test(command);
 
 /** `extension`, its `bash` following the same run of a command again after a restart. */
 export function withLastingCommands(
