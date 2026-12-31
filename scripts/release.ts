@@ -10,7 +10,7 @@ import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { casesIn, ownedIssues } from "./failing.ts";
-import { covers, retryArgs, suitesFor } from "./release-plan.ts";
+import { covers, isLive, retryArgs, suitesFor } from "./release-plan.ts";
 
 const REMOTE = process.env["RELEASE_REMOTE"] ?? "origin";
 const TURN = "refs/heads/release-turn";
@@ -396,7 +396,16 @@ function changesTo(commit: string): string {
   return [head === commit ? "" : `it is at ${short(head)}`, changed].filter(Boolean).join("\n");
 }
 
-let child: ReturnType<typeof spawn> | undefined;
+/** The suites running now, each in a process group of its own. */
+const children = new Set<ReturnType<typeof spawn>>();
+
+function stopChildren(): void {
+  for (const one of children) {
+    if (one.pid !== undefined) {
+      process.kill(-one.pid, "SIGTERM");
+    }
+  }
+}
 
 type Outcome = { ok: boolean; cases: Array<string>; minutes: number };
 
@@ -416,11 +425,12 @@ async function runSuite(suite: string, commit: string, args: Array<string> = [])
     {
       cwd: worktree,
       detached: true,
-      env: { ...process.env, CHECK_REVISION: commit },
+      // The live suite mostly waits on its test copy, so it needn't wait for the lock that keeps local suites apart.
+      env: { ...process.env, CHECK_REVISION: commit, ...(isLive(suite) && { CHECK_LOCKED: "1" }) },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  child = proc;
+  children.add(proc);
   for (const stream of [proc.stdout, proc.stderr]) {
     stream.pipe(out, { end: false });
     createInterface({ input: stream }).on("line", (line) => {
@@ -436,7 +446,7 @@ async function runSuite(suite: string, commit: string, args: Array<string> = [])
     proc.on("close", (code, signal) => done(code ?? (signal ? 128 : 1)));
   });
   clearInterval(progress);
-  child = undefined;
+  children.delete(proc);
   out.end();
   const minutes = Math.round((Date.now() - started) / 6000) / 10;
   if (status !== 0) {
@@ -449,13 +459,6 @@ async function runSuite(suite: string, commit: string, args: Array<string> = [])
       `${suite} failed (${status}) on ${short(commit)} after ${minutes} min. The end of ${log}:\n${text.slice(-3000)}`,
     );
     return { ok: false, cases: last.includes(commit) ? casesIn(last) : [], minutes };
-  }
-  const changes = changesTo(commit);
-  if (changes !== "") {
-    say(
-      `${suite} passed, but the release checkout is no longer exactly ${short(commit)}:\n${changes}`,
-    );
-    return { ok: false, cases: [], minutes };
   }
   say(`${suite} passed on ${short(commit)} in ${minutes} min`);
   return { ok: true, cases: [], minutes };
@@ -542,15 +545,11 @@ async function release(full: boolean): Promise<number> {
   const giveBack = keepTurn(turn.sha, turn.since, () => {
     lostTurn = true;
     say("not released: someone took the turn over while this run had it");
-    if (child?.pid !== undefined) {
-      process.kill(-child.pid, "SIGTERM");
-    }
+    stopChildren();
   });
   const stop = (signal: NodeJS.Signals) => {
     say(`not released: stopped by ${signal}`);
-    if (child?.pid !== undefined) {
-      process.kill(-child.pid, "SIGTERM");
-    }
+    stopChildren();
     void giveBack().finally(() => process.exit(130));
   };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -584,29 +583,50 @@ async function release(full: boolean): Promise<number> {
     if (due.length > 0) {
       prepareWorktree(commit);
     }
-    for (const suite of due) {
-      if (lostTurn) {
-        return 1;
-      }
-      const outcome = await runSuite(suite, commit);
-      const retried =
-        outcome.ok || lostTurn || outcome.cases.length === 0
-          ? undefined
-          : await retryKnown(suite, commit, outcome.cases);
-      if (!outcome.ok && retried === undefined) {
-        if (!lostTurn) {
-          addReceipt(
-            commit,
-            `${when(Date.now())} ${suite} failed on ${commit} by ${holder} after ${outcome.minutes} min`,
-          );
-          say(`not released: ${suite} didn't pass on ${short(commit)}`);
+    const passes: Array<string> = [];
+    let failed: string | undefined;
+    // The live suite runs beside the others, which take their turns on this machine.
+    const lane = async (suites: Array<string>) => {
+      for (const suite of suites) {
+        if (lostTurn || failed !== undefined) {
+          return;
         }
-        return 1;
+        const outcome = await runSuite(suite, commit);
+        if (failed !== undefined) {
+          return;
+        }
+        const retried =
+          outcome.ok || lostTurn || outcome.cases.length === 0
+            ? undefined
+            : await retryKnown(suite, commit, outcome.cases);
+        if (!outcome.ok && retried === undefined) {
+          failed ??= suite;
+          stopChildren();
+          if (!lostTurn) {
+            addReceipt(
+              commit,
+              `${when(Date.now())} ${suite} failed on ${commit} by ${holder} after ${outcome.minutes} min`,
+            );
+          }
+          return;
+        }
+        passes.push(
+          `${when(Date.now())} ${suite} passed on ${commit} by ${holder} in ${outcome.minutes} min${retried === undefined ? "" : `; ${retried}`}`,
+        );
       }
-      addReceipt(
-        commit,
-        `${when(Date.now())} ${suite} passed on ${commit} by ${holder} in ${outcome.minutes} min${retried === undefined ? "" : `; ${retried}`}`,
-      );
+    };
+    await Promise.all([lane(due.filter((one) => !isLive(one))), lane(due.filter(isLive))]);
+    const changes = due.length === 0 ? "" : changesTo(commit);
+    if (changes !== "") {
+      say(`not released: the release checkout is no longer exactly ${short(commit)}:\n${changes}`);
+      return 1;
+    }
+    for (const line of passes) {
+      addReceipt(commit, line);
+    }
+    if (failed !== undefined && !lostTurn) {
+      say(`not released: ${failed} didn't pass on ${short(commit)}`);
+      return 1;
     }
     if (lostTurn) {
       return 1;

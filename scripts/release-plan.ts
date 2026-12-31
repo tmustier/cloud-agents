@@ -38,3 +38,6 @@ export function retryArgs(suite: string, cases: ReadonlyArray<string>): Array<st
     .join("|");
   return [...files, "-t", pattern];
 }
+
+/** Whether the suite runs real agents on a test copy, mostly waiting on it. */
+export const isLive = (suite: string): boolean => suite.startsWith("test:e2e");

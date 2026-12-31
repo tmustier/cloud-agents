@@ -180,11 +180,21 @@ describe("npm run release", () => {
       "test:e2e",
       "test:offline",
     ]);
-    const runs = suiteRuns();
-    for (const [at, run] of runs.entries()) {
-      const next = runs[at + 1];
+    // One holder at a time; the live suite beside the others, which run one after another.
+    let running: Array<SuiteRun> = [];
+    for (const run of suiteRuns()) {
       if (run.phase === "start") {
-        expect(next).toMatchObject({ phase: "end", suite: run.suite, holder: run.holder });
+        expect(running.every((other) => other.holder === run.holder)).toBe(true);
+        expect(
+          running.filter(
+            (other) => !other.suite.startsWith("test:e2e") && !run.suite.startsWith("test:e2e"),
+          ),
+        ).toEqual([]);
+        running.push(run);
+      } else {
+        running = running.filter(
+          (other) => !(other.suite === run.suite && other.holder === run.holder),
+        );
       }
     }
     expect(remote(a, "refs/heads/release-turn")).toBe("");
