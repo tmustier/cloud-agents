@@ -10211,7 +10211,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
     const swipe = async (from: number, to: number) => {
       const { value: y } = await page.run(
-        `document.querySelector(".focus-card .who").getBoundingClientRect().top + 10`,
+        `document.querySelector(".focus-card:not([inert]) .who").getBoundingClientRect().top + 10`,
       );
       await page.touch("touchStart", from, Number(y));
       for (const part of [0.25, 0.5, 0.75, 1]) {
@@ -10235,7 +10235,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const pressCard = () =>
         page.run(
-          `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+          `document.querySelector(".focus-card:not([inert]) .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
         );
       await press(".reply-line");
       await until(`document.querySelector(".reply-box") !== null`);
@@ -10281,7 +10281,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const caret = `getSelection().focusOffset`;
       const isWriting = `document.activeElement?.matches(".reply-box [role=textbox]") === true`;
       expect((await page.run(isWriting)).value).toBe(false);
-      await page.pressAt(".reply-box [role=textbox]", 14);
+      await page.pressAt(".focus-card:not([inert]) .reply-box [role=textbox]", 14);
       await until(`${isWriting} && document.querySelector(".focus-card[data-replying]") !== null`);
       expect((await page.run(caret)).value).toBeLessThan("And the plums".length);
       await page.run(
