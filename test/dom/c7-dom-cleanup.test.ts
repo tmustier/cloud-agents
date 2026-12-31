@@ -6,6 +6,7 @@ import { fc } from "../property.ts";
 import { timelineFlags, transitionTimelinePhase } from "../../web/hooks.ts";
 import type { TimelineStreamEvent, TimelineStreamPhase } from "../../web/hooks.ts";
 import { Sizing, useSizing, ViewCover } from "../../web/view-cover.tsx";
+import { CHANNEL } from "../../src/live-page.ts";
 import { LivePage } from "../../web/live-page.tsx";
 import { accountAddLink } from "../../web/settings-connections.tsx";
 import type { AccountAddPhase } from "../../web/settings-connections.tsx";
@@ -85,6 +86,47 @@ it("cancels LivePage's onLoad animation frame on unmount and stops on second loa
   act(() => {
     root2.unmount();
   });
+
+  // A ready + height message arriving after onLoad's RAF recovers from failed to ready.
+  const frames: Array<FrameRequestCallback> = [];
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    frames.push(cb);
+    return frames.length;
+  });
+  const host3 = document.createElement("div");
+  document.body.append(host3);
+  const root3 = createRoot(host3);
+  act(() => {
+    root3.render(createElement(LivePage, { id: "p3", src: "about:blank", name: "Demo 3" }));
+  });
+  const iframe3 = host3.querySelector("iframe")!;
+  act(() => {
+    iframe3.dispatchEvent(new Event("load", { bubbles: true }));
+    for (const cb of frames.splice(0)) {
+      cb(16);
+    }
+  });
+  expect(iframe3.getAttribute("data-drawn")).toBe("false");
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: iframe3.contentWindow,
+        data: { channel: CHANNEL, kind: "ready" },
+      }),
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: iframe3.contentWindow,
+        data: { channel: CHANNEL, kind: "height", height: 240 },
+      }),
+    );
+  });
+  expect(iframe3.getAttribute("data-drawn")).toBe("true");
+  expect(iframe3.style.blockSize).toBe("240px");
+  act(() => {
+    root3.unmount();
+  });
+  host3.remove();
 });
 
 it("aborts scheduled notification renew timer and hides offer on onDeparture sign-out", async () => {

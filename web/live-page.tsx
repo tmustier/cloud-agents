@@ -104,7 +104,7 @@ export function LivePage({
         }
         answers?.offer(id, message.answer);
       } else if (message?.kind === "ready") {
-        if (phaseRef.current.phase === "loading") {
+        if (phaseRef.current.phase === "loading" || phaseRef.current.phase === "failed") {
           const next: LivePagePhase = { phase: "ready", height: undefined };
           phaseRef.current = next;
           setPage(next);
