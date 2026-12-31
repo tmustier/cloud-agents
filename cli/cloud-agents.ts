@@ -1,8 +1,19 @@
 #!/usr/bin/env node
-import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { ADDRESS_PARTS } from "../src/addresses.ts";
 import { askLines, askView } from "../src/ask-view.ts";
@@ -33,6 +44,42 @@ import {
 import { runPair, runSessions } from "./pair.ts";
 import { readCard, readSecretFromStdin, readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
+
+function writeAtomicSecretFile(targetPath: string, content: string): void {
+  const dir = dirname(targetPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (existsSync(targetPath) && lstatSync(targetPath).isSymbolicLink()) {
+    throw new Error(`Refusing to write secret file through symlink: ${targetPath}`);
+  }
+  const tmpPath = join(
+    dir,
+    `.${basename(targetPath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+  );
+  const flags =
+    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmpPath, flags, 0o600);
+    writeFileSync(fd, content, "utf8");
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmpPath, targetPath);
+  } catch (error: unknown) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Best-effort close on error.
+      }
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw error;
+  }
+}
 
 const configDir = () =>
   process.env["CLOUD_AGENTS_CONFIG_DIR"] || join(homedir(), ".config", "cloud-agents");
@@ -302,13 +349,8 @@ export async function main(argv: Array<string>): Promise<void> {
       if (!token) {
         throw new Error("No API token provided.");
       }
-      const dir = configDir();
       const file = configFile();
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(file, JSON.stringify({ url: url.replace(/\/$/, ""), token }, null, 2), {
-        mode: 0o600,
-      });
-      chmodSync(file, 0o600);
+      writeAtomicSecretFile(file, JSON.stringify({ url: url.replace(/\/$/, ""), token }, null, 2));
       console.log(`Saved ${file}`);
       return;
     }
@@ -879,14 +921,11 @@ export async function main(argv: Array<string>): Promise<void> {
           );
         } else {
           const runners = runnersDir();
-          mkdirSync(runners, { recursive: true, mode: 0o700 });
           const runnerFile = join(runners, `${id}.json`);
-          writeFileSync(
+          writeAtomicSecretFile(
             runnerFile,
             JSON.stringify({ url: cfg.url, id, token, cwd: cwd ?? process.cwd() }, null, 2),
-            { mode: 0o600 },
           );
-          chmodSync(runnerFile, 0o600);
           console.log(`Registered runner ${id} and saved credentials to ${runnerFile}`);
         }
         return;

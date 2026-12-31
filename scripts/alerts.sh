@@ -2,10 +2,18 @@
 # Usage: scripts/alerts.sh [--job-watch] <email>...
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a
-# shellcheck source=/dev/null
-. ./.env
-set +a
+if [ -f .env ]; then
+  dotenv_exports="$(node -e '
+    const fs = require("node:fs");
+    const util = require("node:util");
+    const parsed = util.parseEnv(fs.readFileSync(".env", "utf8"));
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      process.stdout.write(`export ${key}=\x27${String(value).replaceAll("\x27", "\x27\\\x27\x27")}\x27\n`);
+    }
+  ')"
+  eval "$dotenv_exports"
+fi
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in .env (see .env.example)}"
 [ $# -gt 0 ] || { echo "usage: $0 <email>..." >&2; exit 1; }
 

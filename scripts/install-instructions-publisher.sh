@@ -9,9 +9,16 @@ fi
 file="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -f "$repo_dir/.env" ]; then
-  set -a
-  . "$repo_dir/.env"
-  set +a
+  dotenv_exports="$(node -e '
+    const fs = require("node:fs");
+    const util = require("node:util");
+    const parsed = util.parseEnv(fs.readFileSync(process.argv[1], "utf8"));
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      process.stdout.write(`export ${key}=\x27${String(value).replaceAll("\x27", "\x27\\\x27\x27")}\x27\n`);
+    }
+  ' "$repo_dir/.env")"
+  eval "$dotenv_exports"
 fi
 label="${LAUNCHD_LABEL_PREFIX:-dev.cloud-agents}.cloud-agents-publish-instructions"
 node_bin="$(command -v node)"

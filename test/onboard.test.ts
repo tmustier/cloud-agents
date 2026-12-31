@@ -351,6 +351,68 @@ describe("cloud-agents init", () => {
     expect(readFileSync(secretsPath, "utf8")).toContain(expectedApiToken);
   });
 
+  it("preserves deployed config.json token when re-running init after deploy deletes .secrets.local unless --force is passed", async () => {
+    const cwd = makeTempDir("init-redeploy-cwd-");
+    const configDir = makeTempDir("init-redeploy-cfg-");
+    let seq = 0;
+    const out: Array<string> = [];
+    const deps: OnboardDeps = {
+      cwd,
+      configDir,
+      env: {},
+      stdout: (line) => out.push(line),
+      randomBytes: (size) => {
+        seq++;
+        return new Uint8Array(size).fill(seq);
+      },
+    };
+
+    await runInit(["--account", "acct123", "--owner", "alice", "--subdomain", "demo"], deps);
+    const secretsPath = join(cwd, ".secrets.local");
+    const configPath = join(configDir, "config.json");
+    const originalConfig: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+    expect(existsSync(secretsPath)).toBe(true);
+
+    // Simulate successful deploy removing .secrets.local.
+    rmSync(secretsPath);
+    expect(existsSync(secretsPath)).toBe(false);
+
+    // Re-running init without --force updates .env but does NOT rotate secrets or overwrite config.json.
+    const second = await runInit(
+      ["--account", "acct123", "--owner", "bob", "--subdomain", "demo"],
+      deps,
+    );
+    expect(second.reusedSecrets).toBe(true);
+    expect(existsSync(secretsPath)).toBe(false);
+    expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual(originalConfig);
+    expect(readFileSync(join(cwd, ".env"), "utf8")).toContain("CLOUD_AGENTS_OWNER=bob");
+
+    // Passing --force intentionally rotates API_TOKEN and PROFILE_KEY.
+    const rotated = await runInit(
+      ["--account", "acct123", "--owner", "bob", "--subdomain", "demo", "--force"],
+      deps,
+    );
+    expect(rotated.reusedSecrets).toBe(false);
+    expect(existsSync(secretsPath)).toBe(true);
+    expect(JSON.parse(readFileSync(configPath, "utf8"))).not.toEqual(originalConfig);
+  });
+
+  it("refuses deploy.sh and check-settings.mjs when CLOUD_AGENTS_OFFLINE=1", () => {
+    const deployRes = spawnSync("bash", ["scripts/deploy.sh"], {
+      encoding: "utf8",
+      env: { ...process.env, CLOUD_AGENTS_OFFLINE: "1" },
+    });
+    expect(deployRes.status).toBe(1);
+    expect(deployRes.stderr).toContain("CLOUD_AGENTS_OFFLINE=1");
+
+    const checkRes = spawnSync(process.execPath, ["scripts/check-settings.mjs"], {
+      encoding: "utf8",
+      env: { ...process.env, CLOUD_AGENTS_OFFLINE: "1" },
+    });
+    expect(checkRes.status).toBe(1);
+    expect(checkRes.stderr).toContain("CLOUD_AGENTS_OFFLINE=1");
+  });
+
   it("rejects reserved or invalid owner handles before writing any files", async () => {
     const cwd = makeTempDir("init-bad-");
     const configDir = makeTempDir("init-bad-cfg-");
@@ -555,10 +617,15 @@ function setupDeployFixture(): string {
   return dir;
 }
 
+const VALID_HEX_ACCOUNT = "0123456789abcdef0123456789abcdef";
+
 /** Deploys with a cf that fails that many times before it succeeds. */
 function deployFailing(failures: number, says: string) {
   const dir = setupDeployFixture();
-  writeFileSync(join(dir, ".env"), "CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=alice\n");
+  writeFileSync(
+    join(dir, ".env"),
+    `CLOUDFLARE_ACCOUNT_ID=${VALID_HEX_ACCOUNT}\nCLOUD_AGENTS_OWNER=alice\n`,
+  );
   writeFileSync(join(dir, "says"), `${says}\n`);
   writeFileSync(
     join(dir, "node_modules/.bin/cf"),
@@ -591,7 +658,7 @@ describe("scripts/deploy.sh hardening", () => {
     writeFileSync(
       join(dir, ".env"),
       [
-        "CLOUDFLARE_ACCOUNT_ID=acct123",
+        `CLOUDFLARE_ACCOUNT_ID=${VALID_HEX_ACCOUNT}`,
         "CLOUD_AGENTS_OWNER=alice",
         "ACCESS_TEAM_DOMAIN=https://myteam.cloudflareaccess.com/",
       ].join("\n"),
@@ -644,7 +711,10 @@ describe("scripts/deploy.sh hardening", () => {
     runGit(dir, "push", "origin", "main");
     runGit(dir, "checkout", "-b", "my-fork", "HEAD~1");
 
-    writeFileSync(join(dir, ".env"), "CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=alice\n");
+    writeFileSync(
+      join(dir, ".env"),
+      `CLOUDFLARE_ACCOUNT_ID=${VALID_HEX_ACCOUNT}\nCLOUD_AGENTS_OWNER=alice\n`,
+    );
     const run = (existingStatus: string) =>
       spawnSync("bash", ["scripts/deploy.sh"], {
         cwd: dir,
@@ -681,20 +751,25 @@ describe("scripts/deploy.sh hardening", () => {
       });
     };
 
+    const badAcct = run("CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=alice\n");
+    expect(badAcct.status).not.toBe(0);
+    expect(badAcct.stderr).toContain("32-character hex string");
+    expect(existsSync(join(dir, "trace.log"))).toBe(false);
+
     for (const badOwner of ["default", "control", "directory", "system", "Alice"]) {
-      const r = run(`CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=${badOwner}\n`);
+      const r = run(`CLOUDFLARE_ACCOUNT_ID=${VALID_HEX_ACCOUNT}\nCLOUD_AGENTS_OWNER=${badOwner}\n`);
       expect(r.status).not.toBe(0);
       expect(existsSync(join(dir, "trace.log"))).toBe(false);
     }
 
-    const noSub = run("CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=alice\n", {
+    const noSub = run(`CLOUDFLARE_ACCOUNT_ID=${VALID_HEX_ACCOUNT}\nCLOUD_AGENTS_OWNER=alice\n`, {
       MOCK_SUBDOMAIN_STATUS: "404",
     });
     expect(noSub.status).not.toBe(0);
     expect(noSub.stderr).toContain("workers.dev subdomain");
     expect(existsSync(join(dir, "trace.log"))).toBe(false);
 
-    const noR2 = run("CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=alice\n", {
+    const noR2 = run(`CLOUDFLARE_ACCOUNT_ID=${VALID_HEX_ACCOUNT}\nCLOUD_AGENTS_OWNER=alice\n`, {
       MOCK_R2_STATUS: "403",
     });
     expect(noR2.status).not.toBe(0);
@@ -702,10 +777,11 @@ describe("scripts/deploy.sh hardening", () => {
     expect(existsSync(join(dir, "trace.log"))).toBe(false);
 
     writeFileSync(join(dir, ".secrets.local"), "API_TOKEN=too-short\n");
-    const shortSecret = run("CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=alice\n", {}, [
-      "--secrets-file",
-      ".secrets.local",
-    ]);
+    const shortSecret = run(
+      `CLOUDFLARE_ACCOUNT_ID=${VALID_HEX_ACCOUNT}\nCLOUD_AGENTS_OWNER=alice\n`,
+      {},
+      ["--secrets-file", ".secrets.local"],
+    );
     expect(shortSecret.status).not.toBe(0);
     expect(shortSecret.stderr).toContain("at least 32 characters");
     expect(existsSync(join(dir, "trace.log"))).toBe(false);

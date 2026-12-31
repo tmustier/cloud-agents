@@ -1,6 +1,5 @@
 // Prints, as shell exports, the settings the live Worker has and this shell lacks, so a deploy without an .env
 // uses the settings already in use. Test copies take them too.
-import { execFileSync } from "node:child_process";
 
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
 const worker = "cloud-agents";
@@ -55,20 +54,6 @@ if (typeof visitsBinding?.database_name === "string" && visitsBinding.database_n
 }
 if (typeof settings.placement?.region === "string" && settings.placement.region !== "") {
   found.push(["CLOUDFLARE_PLACEMENT", settings.placement.region]);
-}
-if (!seen.has("SERVICE_REPO")) {
-  try {
-    const remote = execFileSync("git", ["remote", "get-url", "origin"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const match = remote.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/i);
-    if (match?.[1]) {
-      found.push(["SERVICE_REPO", match[1]]);
-    }
-  } catch {
-    // Not a git checkout or no origin remote.
-  }
 }
 const [domain] = await read(`workers/domains?service=${worker}`);
 if (domain !== undefined) {

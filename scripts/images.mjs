@@ -16,6 +16,9 @@ import {
 import { join } from "node:path";
 
 const account = process.env["CLOUDFLARE_ACCOUNT_ID"];
+if (!account || !/^[a-f0-9]{32}$/i.test(account)) {
+  throw new Error("CLOUDFLARE_ACCOUNT_ID must be a 32-character hex string (set it in .env).");
+}
 const IMAGES = [
   { variable: "SANDBOX_IMAGE", name: "cloud-agents-sandbox", context: "container" },
   { variable: "JOBS_IMAGE", name: "cloud-agents-jobs", context: "container-jobs" },
@@ -154,5 +157,6 @@ for (const { variable, name, context } of IMAGES) {
   } else {
     console.error(`${name}:${tag} is already built`);
   }
-  console.log(`export ${variable}='${REGISTRY}/${account}/${name}@${digest}'`);
+  const ref = `${REGISTRY}/${account}/${name}@${digest}`;
+  console.log(`export ${variable}='${ref.replaceAll("'", String.raw`'\''`)}'`);
 }

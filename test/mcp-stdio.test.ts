@@ -122,6 +122,11 @@ function startMockWorker() {
         });
         return;
       }
+      if (method === "GET" && url === "/files/file-1") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("hello download");
+        return;
+      }
       if (method === "GET" && url === "/whoami") {
         sendJson(res, 200, { owner: "alice", role: "admin", displayName: "Alice" });
         return;
@@ -187,7 +192,7 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
       await client.connect(transport);
 
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(33);
       const approvalsDecide = tools.find((t) => t.name === "approvals_decide");
       expect(approvalsDecide).toBeDefined();
       expect(approvalsDecide?.annotations?.destructiveHint).toBe(true);
@@ -308,6 +313,26 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
       expect(existsSync(tokenSavePath)).toBe(true);
       expect(statSync(tokenSavePath).mode & 0o777).toBe(0o600);
       expect(readFileSync(tokenSavePath, "utf8").trim()).toBe(mock.issuedToken);
+
+      const dlOk = await client.callTool({
+        name: "files_download",
+        arguments: { action: "get", fileId: "file-1", filename: "note.txt" },
+      });
+      expect(dlOk.isError).not.toBe(true);
+      const downloadedPath = join(repoDir, ".cloud-agents-downloads", "note.txt");
+      expect(readFileSync(downloadedPath, "utf8")).toBe("hello download");
+
+      const dlOverwrite = await client.callTool({
+        name: "files_download",
+        arguments: { action: "get", fileId: "file-1", filename: "note.txt" },
+      });
+      expect(dlOverwrite.isError).toBe(true);
+
+      const dlTraversal = await client.callTool({
+        name: "files_download",
+        arguments: { action: "get", fileId: "file-1", filename: "../escape.txt" },
+      });
+      expect(dlTraversal.isError).toBe(true);
     } finally {
       await client.close();
       await mock.close();
@@ -327,7 +352,7 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
     try {
       await noAppClient.connect(noAppTransport);
       const { tools } = await noAppClient.listTools();
-      expect(tools).toHaveLength(31);
+      expect(tools).toHaveLength(32);
       expect(tools.some((t) => t.name === "approvals_decide")).toBe(false);
     } finally {
       await noAppClient.close();
@@ -344,6 +369,7 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
       const { tools } = await roClient.listTools();
       expect(tools.length).toBeGreaterThan(0);
       expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+      expect(tools.some((t) => t.name === "files_download")).toBe(false);
     } finally {
       await roClient.close();
     }

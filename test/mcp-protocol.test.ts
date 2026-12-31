@@ -218,6 +218,164 @@ describe("MCP protocol core", () => {
     ).toBe(true);
   });
 
+  it("enforces --no-approvals across approvals_decide, connectors_manage, and update_secret_metadata", async () => {
+    const seenPaths: Array<string> = [];
+    const api: ApiClient = {
+      baseUrl: () => "https://cloud-agents.example.workers.dev",
+      isLocal: false,
+      request: async (method, path) => {
+        seenPaths.push(`${method} ${path}`);
+        return {
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          body: new TextEncoder().encode("{}"),
+        };
+      },
+    };
+    const surface = createRemoteSurface(api, { allowApprovals: false });
+    const server = new McpServer({
+      tools: surface.tools,
+      resources: surface.resources,
+      resourceTemplates: surface.resourceTemplates,
+      prompts: surface.prompts,
+      noApprovals: true,
+    });
+
+    const decideRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "approvals_decide",
+        arguments: { key: "0".repeat(64), agentId: "a1", taskId: "t1", allow: true },
+      },
+    });
+    expect(isJsonObject(decideRes) && isJsonObject(decideRes["error"])).toBe(true);
+
+    const setAccessRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "connectors_manage",
+        arguments: { action: "set_access", id: "gmail", access: "open" },
+      },
+    });
+    expect(
+      isJsonObject(setAccessRes) &&
+        isJsonObject(setAccessRes["result"]) &&
+        setAccessRes["result"]["isError"],
+    ).toBe(true);
+
+    const addOpenRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "connectors_manage",
+        arguments: { action: "add", id: "gmail", service: "gmail", access: "open" },
+      },
+    });
+    expect(
+      isJsonObject(addOpenRes) &&
+        isJsonObject(addOpenRes["result"]) &&
+        addOpenRes["result"]["isError"],
+    ).toBe(true);
+
+    const secretApproveRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "credentials_and_secrets_manage",
+        arguments: {
+          action: "update_secret_metadata",
+          name: "MY_CARD",
+          kind: "card",
+          approve: false,
+        },
+      },
+    });
+    expect(
+      isJsonObject(secretApproveRes) &&
+        isJsonObject(secretApproveRes["result"]) &&
+        secretApproveRes["result"]["isError"],
+    ).toBe(true);
+
+    expect(seenPaths).toEqual([]);
+  });
+
+  it("rejects dot-segment path traversal in projects_manage forget_setup and other tools", async () => {
+    const seenPaths: Array<string> = [];
+    const api: ApiClient = {
+      baseUrl: () => "https://cloud-agents.example.workers.dev",
+      isLocal: false,
+      request: async (method, path) => {
+        seenPaths.push(`${method} ${path}`);
+        return {
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          body: new TextEncoder().encode("{}"),
+        };
+      },
+    };
+    const surface = createRemoteSurface(api);
+    const server = new McpServer({
+      tools: surface.tools,
+      resources: surface.resources,
+      resourceTemplates: surface.resourceTemplates,
+      prompts: surface.prompts,
+    });
+
+    const forgetRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "projects_manage",
+        arguments: { action: "forget_setup", repo: "../sessions" },
+      },
+    });
+    expect(
+      isJsonObject(forgetRes) &&
+        isJsonObject(forgetRes["result"]) &&
+        forgetRes["result"]["isError"],
+    ).toBe(true);
+
+    const inspectRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "agent_inspect",
+        arguments: { agentId: ".." },
+      },
+    });
+    expect(
+      isJsonObject(inspectRes) &&
+        isJsonObject(inspectRes["result"]) &&
+        inspectRes["result"]["isError"],
+    ).toBe(true);
+
+    expect(seenPaths).toEqual([]);
+  });
+
+  it("removes outPath from read-only files_read and keeps files_download stdio-only", () => {
+    const remoteSurface = createRemoteSurface(fakeApi());
+    const filesRead = remoteSurface.tools.find((t) => t.name === "files_read");
+    expect(filesRead?.annotations.readOnlyHint).toBe(true);
+    const props = isJsonObject(filesRead?.inputSchema["properties"])
+      ? filesRead.inputSchema["properties"]
+      : {};
+    expect(Object.hasOwn(props, "outPath")).toBe(false);
+    expect(remoteSurface.tools.some((t) => t.name === "files_download")).toBe(false);
+
+    const localSurface = createRemoteSurface({ ...fakeApi(), isLocal: true });
+    const filesDownload = localSurface.tools.find((t) => t.name === "files_download");
+    expect(filesDownload).toBeDefined();
+    expect(filesDownload?.annotations.readOnlyHint).toBe(false);
+  });
+
   it("scrubs secrets from tool results and thrown errors", async () => {
     const leaked = `ca_${"99".repeat(24)}`;
     const server = new McpServer({

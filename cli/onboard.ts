@@ -1,16 +1,20 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
-  chmodSync,
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -1023,6 +1027,42 @@ export type InitResult = {
   reusedSecrets: boolean;
 };
 
+function writeAtomicSecretFile(targetPath: string, content: string): void {
+  const dir = dirname(targetPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (existsSync(targetPath) && lstatSync(targetPath).isSymbolicLink()) {
+    throw new Error(`Refusing to write secret file through symlink: ${targetPath}`);
+  }
+  const tmpPath = join(
+    dir,
+    `.${basename(targetPath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+  );
+  const flags =
+    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmpPath, flags, 0o600);
+    writeFileSync(fd, content, "utf8");
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmpPath, targetPath);
+  } catch (error: unknown) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Best-effort close on error.
+      }
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw error;
+  }
+}
+
 /** Secret-safe initialization: writes `.env`, `0600` `.secrets.local`, and `0600` CLI config without printing any secret bytes. */
 export async function runInit(args: Array<string>, rawDeps?: OnboardDeps): Promise<InitResult> {
   const rest = [...args];
@@ -1030,10 +1070,10 @@ export async function runInit(args: Array<string>, rawDeps?: OnboardDeps): Promi
   const rawOwner = takeOption(rest, "--owner");
   const backupProfileKey = takeOption(rest, "--backup-profile-key");
   const givenSubdomain = takeOption(rest, "--subdomain");
-  const force = takeFlag(rest, "--force");
+  const force = takeFlag(rest, "--force") || takeFlag(rest, "--rotate-secrets");
   rejectExtra(
     rest,
-    "usage: cloud-agents init --account <id> --owner <handle> [--backup-profile-key <path>] [--subdomain <sub>] [--force]",
+    "usage: cloud-agents init --account <id> --owner <handle> [--backup-profile-key <path>] [--subdomain <sub>] [--force|--rotate-secrets]",
   );
 
   if (!accountId || !ACCOUNT_ID_PATTERN.test(accountId)) {
@@ -1080,8 +1120,13 @@ export async function runInit(args: Array<string>, rawDeps?: OnboardDeps): Promi
   const workerUrl = `https://${workerName}.${subdomain}.workers.dev`;
 
   const envPath = join(deps.cwd, ".env");
+  const envExisted = existsSync(envPath);
+  const existingEnv = envExisted ? readDotEnv(envPath) : {};
+  const envAlreadyInitialized =
+    Boolean(existingEnv["CLOUDFLARE_ACCOUNT_ID"]?.trim()) &&
+    Boolean(existingEnv["CLOUD_AGENTS_OWNER"]?.trim());
   const updatedEnv = upsertDotEnv(
-    existsSync(envPath) ? readFileSync(envPath, "utf8") : "",
+    envExisted ? readFileSync(envPath, "utf8") : "",
     {
       CLOUDFLARE_ACCOUNT_ID: accountId,
       CLOUD_AGENTS_OWNER: owner,
@@ -1090,12 +1135,33 @@ export async function runInit(args: Array<string>, rawDeps?: OnboardDeps): Promi
       KNOWLEDGE_BASE: "off",
     },
   );
-  writeFileSync(envPath, updatedEnv, { mode: 0o600 });
+  writeAtomicSecretFile(envPath, updatedEnv);
 
   const secretsPath = join(deps.cwd, ".secrets.local");
+  const configPath = join(deps.configDir, "config.json");
+
+  let existingConfigToken: string | undefined;
+  if (existsSync(configPath)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+      if (
+        isJsonObject(parsed) &&
+        typeof parsed["url"] === "string" &&
+        parsed["url"].replace(/\/$/, "") === workerUrl &&
+        typeof parsed["token"] === "string" &&
+        parsed["token"].length >= 32
+      ) {
+        existingConfigToken = parsed["token"];
+      }
+    } catch {
+      // Ignore malformed config.json.
+    }
+  }
+
   let apiToken: string | undefined;
   let profileKey: string | undefined;
   let reusedSecrets = false;
+  let preservedDeployedCredentials = false;
 
   if (!force && existsSync(secretsPath)) {
     const existing = readDotEnv(secretsPath);
@@ -1111,43 +1177,57 @@ export async function runInit(args: Array<string>, rawDeps?: OnboardDeps): Promi
       profileKey = existingProfileKey;
       reusedSecrets = true;
     }
+  } else if (
+    !force &&
+    !existsSync(secretsPath) &&
+    (existingConfigToken !== undefined || envAlreadyInitialized)
+  ) {
+    reusedSecrets = true;
+    preservedDeployedCredentials = true;
   }
-
-  if (apiToken === undefined || profileKey === undefined) {
-    apiToken = toHex(deps.randomBytes(32));
-    profileKey = toHex(deps.randomBytes(32));
-    writeFileSync(secretsPath, `API_TOKEN=${apiToken}\nPROFILE_KEY=${profileKey}\n`, {
-      mode: 0o600,
-    });
-  }
-  chmodSync(secretsPath, 0o600);
 
   let backupProfileKeyPath: string | undefined;
-  if (backupProfileKey !== undefined) {
-    backupProfileKeyPath = resolve(deps.cwd, backupProfileKey);
-    mkdirSync(dirname(backupProfileKeyPath), { recursive: true, mode: 0o700 });
-    writeFileSync(backupProfileKeyPath, `${profileKey}\n`, { mode: 0o600 });
-    chmodSync(backupProfileKeyPath, 0o600);
-  }
+  if (preservedDeployedCredentials) {
+    deps.stdout(
+      `Wrote ${envPath} (CLOUDFLARE_ACCOUNT_ID=${accountId}, CLOUD_AGENTS_OWNER=${owner}, KNOWLEDGE_BASE=off)`,
+    );
+    deps.stdout(
+      `Kept existing deployment credentials (did not rotate API_TOKEN/PROFILE_KEY or overwrite ${configPath}; pass --force or --rotate-secrets to rotate).`,
+    );
+    if (backupProfileKey !== undefined) {
+      deps.stdout(
+        "Skipped --backup-profile-key because .secrets.local is no longer present (PROFILE_KEY is already deployed).",
+      );
+    }
+  } else {
+    if (apiToken === undefined || profileKey === undefined) {
+      apiToken = toHex(deps.randomBytes(32));
+      profileKey = toHex(deps.randomBytes(32));
+      writeAtomicSecretFile(secretsPath, `API_TOKEN=${apiToken}\nPROFILE_KEY=${profileKey}\n`);
+    }
 
-  mkdirSync(deps.configDir, { recursive: true, mode: 0o700 });
-  const configPath = join(deps.configDir, "config.json");
-  writeFileSync(configPath, `${JSON.stringify({ url: workerUrl, token: apiToken }, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  chmodSync(configPath, 0o600);
+    if (backupProfileKey !== undefined) {
+      backupProfileKeyPath = resolve(deps.cwd, backupProfileKey);
+      writeAtomicSecretFile(backupProfileKeyPath, `${profileKey}\n`);
+    }
 
-  deps.stdout(
-    `Wrote ${envPath} (CLOUDFLARE_ACCOUNT_ID=${accountId}, CLOUD_AGENTS_OWNER=${owner}, KNOWLEDGE_BASE=off)`,
-  );
-  deps.stdout(
-    `${reusedSecrets ? "Kept existing" : "Generated"} ${secretsPath} (0600): API_TOKEN (${apiToken.length} chars), PROFILE_KEY (${profileKey.length} hex chars)`,
-  );
-  if (backupProfileKeyPath !== undefined) {
-    deps.stdout(`Backed up PROFILE_KEY to ${backupProfileKeyPath} (0600)`);
+    writeAtomicSecretFile(
+      configPath,
+      `${JSON.stringify({ url: workerUrl, token: apiToken }, null, 2)}\n`,
+    );
+
+    deps.stdout(
+      `Wrote ${envPath} (CLOUDFLARE_ACCOUNT_ID=${accountId}, CLOUD_AGENTS_OWNER=${owner}, KNOWLEDGE_BASE=off)`,
+    );
+    deps.stdout(
+      `${reusedSecrets ? "Kept existing" : "Generated"} ${secretsPath} (0600): API_TOKEN (${apiToken.length} chars), PROFILE_KEY (${profileKey.length} hex chars)`,
+    );
+    if (backupProfileKeyPath !== undefined) {
+      deps.stdout(`Backed up PROFILE_KEY to ${backupProfileKeyPath} (0600)`);
+    }
+    deps.stdout(`Saved ${configPath} (0600) for ${workerUrl}`);
+    deps.stdout("Next: run `node cli/cloud-agents.ts deploy` to deploy and remove .secrets.local.");
   }
-  deps.stdout(`Saved ${configPath} (0600) for ${workerUrl}`);
-  deps.stdout("Next: run `node cli/cloud-agents.ts deploy` to deploy and remove .secrets.local.");
 
   return {
     accountId,

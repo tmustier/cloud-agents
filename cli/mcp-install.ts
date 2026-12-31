@@ -1,7 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "../src/parse.ts";
 
@@ -115,7 +126,7 @@ export function upsertCodexToml(
 
   const sectionRe = /^\[mcp_servers\.cloud-agents\][^\n]*\n(?:(?!\[)[^\n]*\n?)*/m;
   if (sectionRe.test(existing)) {
-    const replaced = existing.replace(sectionRe, `${block}\n`);
+    const replaced = existing.replace(sectionRe, () => `${block}\n`);
     return replaced.endsWith("\n") ? replaced : `${replaced}\n`;
   }
   const trimmed = existing.trimEnd();
@@ -159,8 +170,35 @@ export function installMcpClient(client: McpClientName, options: InstallOptions)
       : upsertJsonConfig(existing, command, args);
 
   if (!dryRun) {
-    mkdirSync(dirname(configPath), { recursive: true });
-    writeFileSync(configPath, nextContent, "utf8");
+    const dir = dirname(configPath);
+    mkdirSync(dir, { recursive: true });
+    const tmpPath = join(
+      dir,
+      `.${basename(configPath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+    );
+    const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY;
+    let fd: number | undefined;
+    try {
+      fd = openSync(tmpPath, flags, 0o644);
+      writeFileSync(fd, nextContent, "utf8");
+      closeSync(fd);
+      fd = undefined;
+      renameSync(tmpPath, configPath);
+    } catch (error: unknown) {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // Best-effort close on error.
+        }
+      }
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // Best-effort cleanup of temp file.
+      }
+      throw error;
+    }
   }
 
   return {

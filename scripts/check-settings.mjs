@@ -1,5 +1,11 @@
 // Refuses a deploy that would clear a setting the live Worker has: a build without its settings would otherwise
 // deploy a Worker nobody can sign in to.
+if (process.env["CLOUD_AGENTS_OFFLINE"] === "1") {
+  console.error(
+    "Not deploying: CLOUD_AGENTS_OFFLINE=1 is set. Unset CLOUD_AGENTS_OFFLINE before deploying.",
+  );
+  process.exit(1);
+}
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
 const worker = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
 /** Those that cloudflare.config.ts gives a value when none is set. */

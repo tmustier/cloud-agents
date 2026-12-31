@@ -110,7 +110,17 @@ export async function handleMcpHttp(
     baseUrl: () => publicBase,
     isLocal: false,
     request: async (method, path, options): Promise<ApiResponse> => {
+      if (!path.startsWith("/") || path.startsWith("//")) {
+        throw new Error(`Invalid API path: ${path}`);
+      }
+      const pathname = path.split(/[?#]/, 1)[0] ?? "";
+      if (pathname.split("/").some((segment) => segment === "." || segment === "..")) {
+        throw new Error(`Path traversal segment is not allowed in API path: ${path}`);
+      }
       const targetUrl = new URL(path, url.origin);
+      if (targetUrl.origin !== url.origin) {
+        throw new Error(`API path resolved outside Worker origin: ${path}`);
+      }
       const headers = new Headers(options?.headers);
       let body: BodyInit | undefined;
       if (options?.json !== undefined) {
