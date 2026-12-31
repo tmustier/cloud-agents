@@ -297,6 +297,7 @@ import {
   WHOLE_TABLES,
 } from "./session-archive";
 import { exportLines, LOADER } from "./session-export";
+import { isAccessConfigured } from "./pairing";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import { toolTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
@@ -5721,6 +5722,7 @@ export class Agent extends DurableObject<Env> {
       return this.portals.serve(request);
     }
     const { pathname, searchParams } = url;
+    const sessionId = request.headers.get("x-web-session-id") ?? undefined;
     switch (pathname) {
       case "/pi":
         return this.#connectPi(
@@ -5728,23 +5730,15 @@ export class Agent extends DurableObject<Env> {
           Number(searchParams.get("idle") ?? PI_IDLE_MS),
         );
       case "/machine":
-        return this.#openMachine(searchParams.get("token") ?? "");
+        return this.#openMachine(searchParams.get("token") ?? "", sessionId);
       case "/desktop/stream":
-        return this.#openDesktop(
-          "stream",
-          searchParams.get("resume") === "1",
-          request.headers.get("x-web-session-id") ?? undefined,
-        );
+        return this.#openDesktop("stream", searchParams.get("resume") === "1", sessionId);
       case "/desktop/control":
-        return this.#openDesktop(
-          "control",
-          searchParams.get("resume") === "1",
-          request.headers.get("x-web-session-id") ?? undefined,
-        );
+        return this.#openDesktop("control", searchParams.get("resume") === "1", sessionId);
       case "/antigravity-tunnel":
         return this.#openAntigravityTunnel(request);
       default:
-        return this.#openTerminal(searchParams);
+        return this.#openTerminal(searchParams, sessionId);
     }
   }
 
@@ -5960,13 +5954,16 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Opens a terminal in this agent's sandbox, waking it. */
-  async #openTerminal(searchParams: URLSearchParams): Promise<Response> {
+  async #openTerminal(searchParams: URLSearchParams, sessionId?: string): Promise<Response> {
     const size = parseTerminalSize(
       Number(searchParams.get("cols")),
       Number(searchParams.get("rows")),
     );
     if (size === undefined) {
       return Response.json({ error: "cols and rows are required" }, { status: 400 });
+    }
+    if (sessionId !== undefined && !(await this.#isWebSessionActive(sessionId))) {
+      return Response.json({ error: "session revoked" }, { status: 401 });
     }
     const target = this.#configureTarget(await this.ctx.storage.get<AgentRecord>("record"));
     if (target.kind === "runner") {
@@ -5979,20 +5976,59 @@ export class Agent extends DurableObject<Env> {
     server.binaryType = "arraybuffer";
     server.accept();
     const { shown, receive, leave } = this.sandbox.terminal.attach(server, size);
+    let lastSessionCheck = Date.now();
+    let sessionPoll: ReturnType<typeof setInterval> | undefined;
+    const stopPoll = () => {
+      if (sessionPoll !== undefined) {
+        clearInterval(sessionPoll);
+        sessionPoll = undefined;
+      }
+    };
+    const closeIfRevoked = async () => {
+      if (sessionId === undefined) {
+        return;
+      }
+      if (!(await this.#isWebSessionActive(sessionId))) {
+        stopPoll();
+        try {
+          server.close(1008, "session revoked");
+        } catch {
+          // Ignore already-closed socket.
+        }
+        leave();
+      }
+    };
+    if (sessionId !== undefined) {
+      sessionPoll = setInterval(() => {
+        lastSessionCheck = Date.now();
+        void closeIfRevoked();
+      }, STREAM_PING_MS);
+    }
+    const onLeave = () => {
+      stopPoll();
+      leave();
+    };
     server.addEventListener("message", (event) => {
+      if (sessionId !== undefined && Date.now() - lastSessionCheck >= 3000) {
+        lastSessionCheck = Date.now();
+        void closeIfRevoked();
+      }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
       receive(event.data as string | ArrayBuffer);
     });
-    server.addEventListener("close", leave);
-    server.addEventListener("error", leave);
-    this.ctx.waitUntil(shown);
+    server.addEventListener("close", onLeave);
+    server.addEventListener("error", onLeave);
+    this.ctx.waitUntil(shown.finally(stopPoll));
     return new Response(null, { status: 101, webSocket: client });
   }
 
   /** Gives Pi the files, commands and terminals of this agent's sandbox, waking it. */
-  async #openMachine(token: string): Promise<Response> {
+  async #openMachine(token: string, sessionId?: string): Promise<Response> {
     if (!isDaemonToken(token)) {
       return Response.json({ error: "a daemon token is required" }, { status: 400 });
+    }
+    if (sessionId !== undefined && !(await this.#isWebSessionActive(sessionId))) {
+      return Response.json({ error: "session revoked" }, { status: 401 });
     }
     const target = this.#configureTarget(await this.ctx.storage.get<AgentRecord>("record"));
     if (target.kind === "runner") {
@@ -6002,17 +6038,53 @@ export class Agent extends DurableObject<Env> {
     server.binaryType = "arraybuffer";
     server.accept();
     const { ended, receive, leave } = relayDaemon(server, () => this.sandbox.openDaemon(token));
+    let lastSessionCheck = Date.now();
+    let sessionPoll: ReturnType<typeof setInterval> | undefined;
+    const stopPoll = () => {
+      if (sessionPoll !== undefined) {
+        clearInterval(sessionPoll);
+        sessionPoll = undefined;
+      }
+    };
+    const closeIfRevoked = async () => {
+      if (sessionId === undefined) {
+        return;
+      }
+      if (!(await this.#isWebSessionActive(sessionId))) {
+        stopPoll();
+        try {
+          server.close(1008, "session revoked");
+        } catch {
+          // Ignore already-closed socket.
+        }
+        leave();
+      }
+    };
+    if (sessionId !== undefined) {
+      sessionPoll = setInterval(() => {
+        lastSessionCheck = Date.now();
+        void closeIfRevoked();
+      }, STREAM_PING_MS);
+    }
+    const onLeave = () => {
+      stopPoll();
+      leave();
+    };
     server.addEventListener("message", (event) => {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
       const data = event.data as string | ArrayBuffer;
       if (typeof data !== "string" && !isDaemonBookkeeping(data)) {
         this.sandbox.noteActivity();
+        if (sessionId !== undefined && Date.now() - lastSessionCheck >= 3000) {
+          lastSessionCheck = Date.now();
+          void closeIfRevoked();
+        }
       }
       receive(data);
     });
-    server.addEventListener("close", leave);
-    server.addEventListener("error", leave);
-    this.ctx.waitUntil(ended.then(() => this.sandbox.clientLeft()));
+    server.addEventListener("close", onLeave);
+    server.addEventListener("error", onLeave);
+    this.ctx.waitUntil(ended.finally(stopPoll).then(() => this.sandbox.clientLeft()));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -6080,6 +6152,9 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #isWebSessionActive(sessionId: string): Promise<boolean> {
+    if (isAccessConfigured(this.env)) {
+      return false;
+    }
     try {
       return await exports.Directory.getByName("directory").isWebSessionActive(sessionId);
     } catch (error: unknown) {

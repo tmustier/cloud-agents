@@ -346,6 +346,19 @@ export default {
             ? user?.disabledAt === undefined
             : user !== undefined && user.disabledAt === undefined;
         },
+        async (sessionId) => {
+          if (isAccessConfigured(env)) {
+            return false;
+          }
+          try {
+            return await getDirectory().isWebSessionActive(sessionId);
+          } catch (error: unknown) {
+            if (missingMethod(error, "isWebSessionActive")) {
+              return true;
+            }
+            return false;
+          }
+        },
       );
     }
     // OAuth providers redirect here; Directory routes the state parameter to the initiating owner's Control DO.
@@ -435,7 +448,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     (await signedInBySessionCookie(request, env, getDirectory()));
   if (principal === undefined) {
     if (web.kind === "page" && !isAccessConfigured(env) && wantsHtml(request)) {
-      return pairingPage("sign-in", 401);
+      return pairingPage("sign-in", 401, undefined, env.OWNER);
     }
     return json({ error: "unauthorised" }, 401);
   }
@@ -455,7 +468,8 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
   if (web.kind === "portal") {
     const { owner } = principal;
     const agent = await controlForOwner(owner, env.OWNER).agent(owner, web.place.agent);
-    const opened = await portalEntrance(agent, web.place.port, web.path, env, owner);
+    const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
+    const opened = await portalEntrance(agent, web.place.port, web.path, env, owner, sessionId);
     return opened === undefined
       ? notePage(
           404,
@@ -761,8 +775,23 @@ async function answerApi(
         ...(mapTileAttribution !== "" && { mapTileAttribution }),
       });
     }
-    const pairingApi = await answerPairingApi(request, url, parts, principal, env, directory, () =>
-      readJsonObject(request, "optional"),
+    const pairingApi = await answerPairingApi(
+      request,
+      url,
+      parts,
+      principal,
+      env,
+      directory,
+      () => readJsonObject(request, "optional"),
+      async (targetOwner, sessionId) => {
+        try {
+          await controlForOwner(targetOwner, env.OWNER).removePushDevicesForSession(sessionId);
+        } catch (error: unknown) {
+          if (!missingMethod(error, "removePushDevicesForSession")) {
+            throw error;
+          }
+        }
+      },
     );
     if (pairingApi !== undefined) {
       return pairingApi;
@@ -1293,6 +1322,7 @@ async function answerApi(
           device,
           principal.sessionExpiresAt ?? signedInUntil(request),
           body["isQuiet"] !== true,
+          principal.authMode === "session" ? principal.sessionId : undefined,
         );
         return told.kind === "delivered"
           ? json({ ok: true })
@@ -2124,9 +2154,13 @@ async function answerApi(
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
           return json({ error: "websocket upgrade required" }, 426);
         }
+        const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
         return await agent.fetch(
           new Request(`https://agent.internal/${action}${url.search}`, {
-            headers: { upgrade: "websocket" },
+            headers: {
+              upgrade: "websocket",
+              ...(sessionId !== undefined && { "x-web-session-id": sessionId }),
+            },
           }),
         );
       }
@@ -2146,6 +2180,7 @@ async function answerApi(
           }
           const user = await directory.user(owner);
           const displayName = user?.displayName ?? owner;
+          const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
           return await exports.Speech.getByName("default").fetch(
             new Request(`https://speech.internal/room${url.search}`, {
               headers: {
@@ -2153,6 +2188,7 @@ async function answerApi(
                 "x-room": roomName(agentRecord.owner, id),
                 "x-participant-id": owner,
                 "x-participant-name-encoded": encodeURIComponent(displayName.toWellFormed()),
+                ...(sessionId !== undefined && { "x-web-session-id": sessionId }),
               },
             }),
           );
@@ -2476,7 +2512,8 @@ async function answerApi(
         const { open, close } = await readJsonObject(request);
         if (typeof open === "number" && isPort(open)) {
           const record = await control.agent(owner, id);
-          const opened = await portalEntrance(record, open, undefined, env, owner);
+          const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
+          const opened = await portalEntrance(record, open, undefined, env, owner, sessionId);
           return opened === undefined
             ? json({ error: "This portal is closed." }, 404)
             : json(opened);

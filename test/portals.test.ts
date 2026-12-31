@@ -199,6 +199,68 @@ describe("signing in to a portal", () => {
     expect(off.status).toBe(404);
     expect((await ask("https://portals.example/")).response.status).toBe(404);
   });
+
+  it("checks web session validity when a portal ticket or cookie carries a sessionId", async () => {
+    let active = true;
+    const isSessionActive = async () => active;
+    const ticketUrl = await entrance(PLACE, "/", settings, "ada", "sess-123");
+    const traded = await answerPortal(
+      new Request(ticketUrl),
+      settings,
+      async () => new Response("the app"),
+      async () => true,
+      isSessionActive,
+    );
+    expect(traded.status).toBe(303);
+    const cookie = (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const allowed = await answerPortal(
+      new Request(`https://${HOST}/`, { headers: { cookie } }),
+      settings,
+      async () => new Response("the app"),
+      async () => true,
+      isSessionActive,
+    );
+    expect(allowed.status).toBe(200);
+
+    active = false;
+    const revokedCookie = await answerPortal(
+      new Request(`https://${HOST}/`, { headers: { cookie } }),
+      settings,
+      async () => new Response("the app"),
+      async () => true,
+      isSessionActive,
+    );
+    expect(revokedCookie.status).toBe(401);
+
+    const revokedTicket = await answerPortal(
+      new Request(ticketUrl),
+      settings,
+      async () => new Response("the app"),
+      async () => true,
+      isSessionActive,
+    );
+    expect(revokedTicket.status).toBe(403);
+
+    // Cookie without sessionId (Bearer/Access) still works even when session check returns false.
+    const bearerTicket = await entrance(PLACE, "/", settings, "ada");
+    const bearerTraded = await answerPortal(
+      new Request(bearerTicket),
+      settings,
+      async () => new Response("the app"),
+      async () => true,
+      isSessionActive,
+    );
+    const bearerCookie = (bearerTraded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const bearerAllowed = await answerPortal(
+      new Request(`https://${HOST}/`, { headers: { cookie: bearerCookie } }),
+      settings,
+      async () => new Response("the app"),
+      async () => true,
+      isSessionActive,
+    );
+    expect(bearerAllowed.status).toBe(200);
+  });
 });
 
 describe("what passes between the owner and the app", () => {

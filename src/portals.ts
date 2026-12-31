@@ -101,8 +101,16 @@ function sign(
   seconds: number,
   key: Uint8Array,
   owner?: string,
+  sessionId?: string,
 ): Promise<string> {
-  return new SignJWT(owner === undefined ? {} : { owner })
+  const claims: Record<string, string> = {};
+  if (owner !== undefined) {
+    claims["owner"] = owner;
+  }
+  if (sessionId !== undefined) {
+    claims["sessionId"] = sessionId;
+  }
+  return new SignJWT(claims)
     .setProtectedHeader({ alg: "HS256" })
     .setAudience(host)
     .setSubject(pass)
@@ -117,6 +125,7 @@ async function enter(
   url: URL,
   { domain, key }: PortalSettings,
   isOwnerActive?: (owner: string) => Promise<boolean>,
+  isSessionActive?: (sessionId: string) => Promise<boolean>,
 ): Promise<Response> {
   const ticket = url.searchParams.get("ticket") ?? undefined;
   const asked = url.searchParams.get("to") ?? "";
@@ -135,7 +144,21 @@ async function enter(
   ) {
     return notePage(403, "This account no longer has access to this portal.");
   }
-  const session = await sign(to.hostname, "session", SESSION_SECONDS, key, verified.owner);
+  if (
+    verified.sessionId !== undefined &&
+    isSessionActive !== undefined &&
+    !(await isSessionActive(verified.sessionId))
+  ) {
+    return notePage(403, "This session is no longer active.");
+  }
+  const session = await sign(
+    to.hostname,
+    "session",
+    SESSION_SECONDS,
+    key,
+    verified.owner,
+    verified.sessionId,
+  );
   return leadTo(
     to.href,
     `${cookieOf(place)}=${session}; Domain=${domain}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${SESSION_SECONDS}`,
@@ -147,7 +170,7 @@ async function verifyPortalToken(
   host: string,
   pass: Pass,
   key: Uint8Array,
-): Promise<{ owner: string | undefined } | undefined> {
+): Promise<{ owner: string | undefined; sessionId: string | undefined } | undefined> {
   if (token === undefined) {
     return undefined;
   }
@@ -160,7 +183,10 @@ async function verifyPortalToken(
     });
     const rawOwner = payload["owner"];
     const owner = typeof rawOwner === "string" && rawOwner !== "" ? rawOwner : undefined;
-    return { owner };
+    const rawSessionId = payload["sessionId"];
+    const sessionId =
+      typeof rawSessionId === "string" && rawSessionId !== "" ? rawSessionId : undefined;
+    return { owner, sessionId };
   } catch {
     return undefined;
   }
@@ -172,11 +198,15 @@ export async function entrance(
   path: string,
   { domain, key }: PortalSettings,
   owner?: string,
+  sessionId?: string,
 ): Promise<string> {
   const origin = portalOrigin(place, domain);
   const to = within(origin, path);
   const url = new URL(`https://${SIGN_IN}.${domain}/`);
-  url.searchParams.set("ticket", await sign(to.hostname, "ticket", TICKET_SECONDS, key, owner));
+  url.searchParams.set(
+    "ticket",
+    await sign(to.hostname, "ticket", TICKET_SECONDS, key, owner, sessionId),
+  );
   url.searchParams.set("to", to.href);
   return url.href;
 }
@@ -188,6 +218,7 @@ export async function portalEntrance(
   path: string | undefined,
   env: Parameters<typeof portalSettings>[0],
   owner?: string,
+  sessionId?: string,
 ): Promise<{ url: string; address: string } | undefined> {
   const settings = await portalSettings(env);
   const portal = agent?.portals?.find((one) => one.port === port);
@@ -196,7 +227,7 @@ export async function portalEntrance(
   }
   const place: PortalPlace = { agent: agent.id, port };
   return {
-    url: await entrance(place, path ?? portal.path, settings, owner),
+    url: await entrance(place, path ?? portal.path, settings, owner, sessionId),
     address: `${portalOrigin(place, settings.domain)}${portal.path}`,
   };
 }
@@ -243,10 +274,11 @@ export async function answerPortal(
   settings: PortalSettings | undefined,
   ask: (place: PortalPlace, request: Request) => Promise<Response>,
   isOwnerActive?: (owner: string) => Promise<boolean>,
+  isSessionActive?: (sessionId: string) => Promise<boolean>,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (settings !== undefined && url.origin === `https://${SIGN_IN}.${settings.domain}`) {
-    return enter(url, settings, isOwnerActive);
+    return enter(url, settings, isOwnerActive, isSessionActive);
   }
   const place = settings === undefined ? undefined : portalPlace(url.hostname, settings.domain);
   if (settings === undefined || place === undefined) {
@@ -265,14 +297,23 @@ export async function answerPortal(
         verifyPortalToken(cookie.slice(start.length), url.hostname, "session", settings.key),
       ),
     )
-  ).filter((item): item is { owner: string | undefined } => item !== undefined);
+  ).filter(
+    (item): item is { owner: string | undefined; sessionId: string | undefined } =>
+      item !== undefined,
+  );
   let authorized = false;
   for (const item of verified) {
-    if (isOwnerActive === undefined) {
-      authorized = true;
-      break;
+    const ownerOk =
+      isOwnerActive === undefined ||
+      (item.owner !== undefined && (await isOwnerActive(item.owner)));
+    if (!ownerOk) {
+      continue;
     }
-    if (item.owner !== undefined && (await isOwnerActive(item.owner))) {
+    const sessionOk =
+      item.sessionId === undefined ||
+      isSessionActive === undefined ||
+      (await isSessionActive(item.sessionId));
+    if (sessionOk) {
       authorized = true;
       break;
     }

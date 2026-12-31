@@ -6,9 +6,13 @@ import { defaultModelOf, modelOptions, NO_MODELS_CONFIGURED } from "../src/model
 import {
   normalizeBackupCode,
   PAIR_MAX_ATTEMPTS,
+  PAIR_RATE_LIMIT_MAX,
   PAIR_TTL_MS,
+  resetPairingRateLimit,
+  sanitizeSessionLabel,
   WEB_SESSION_TTL_MS,
 } from "../src/pairing.ts";
+import type { Speech } from "../src/speech.ts";
 import { Control, Directory, fake, nodeState, objects, worker } from "./node-worker.ts";
 import type { Agent } from "./node-worker.ts";
 
@@ -65,6 +69,7 @@ function extractCookieValue(setCookie: string | null, expectedName: string): str
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  resetPairingRateLimit();
 });
 
 describe("browser & phone pairing cookie auth", () => {
@@ -271,7 +276,7 @@ describe("browser & phone pairing cookie auth", () => {
     expect(expired.status).toBe(401);
     expect((await expired.json<{ error: string }>()).error).toContain("expired");
 
-    // Test brute-force lockout on backup code.
+    // Test brute-force lockout on backup code (same 2-char prefix).
     const second = await (
       await worker.fetch(
         new Request(`${ORIGIN}/pair`, {
@@ -282,12 +287,14 @@ describe("browser & phone pairing cookie auth", () => {
         ctx,
       )
     ).json<{ backupCode: string; pairUrl: string }>();
+    const prefix = second.backupCode.slice(0, 2);
+    const wrongSamePrefix = `${prefix}00-${second.backupCode.endsWith("0") ? "0001" : "0000"}`;
     for (let i = 0; i < PAIR_MAX_ATTEMPTS; i++) {
       const wrong = await worker.fetch(
         new Request(`${ORIGIN}/auth/session`, {
           method: "POST",
           headers: { origin: ORIGIN, "content-type": "application/json" },
-          body: JSON.stringify({ backupCode: "0000-0000" }),
+          body: JSON.stringify({ backupCode: wrongSamePrefix }),
         }),
         env,
         ctx,
@@ -542,12 +549,381 @@ describe("browser & phone pairing cookie auth", () => {
 
     const pairGet = await worker.fetch(new Request(`${ORIGIN}/pair`), env, ctx);
     expect(pairGet.status).toBe(200);
-    expect(await pairGet.text()).toContain("Pair this device");
+    const pairHtml = await pairGet.text();
+    expect(pairHtml).toContain("Pair this device");
+    expect(pairHtml).toContain("ada");
 
     const apiGet = await worker.fetch(new Request(`${ORIGIN}/`), env, ctx);
     expect(apiGet.status).toBe(401);
     expect(apiGet.headers.get("content-type")).toContain("application/json");
     expect(await apiGet.json()).toEqual({ error: "unauthorised" });
+  });
+
+  it("M7: scopes backup-code lockout to 2-char prefix, ignores malformed codes, and rate-limits bursts per IP", async () => {
+    const { env, directory, dirState } = setup();
+    directory.upsertUser({ owner: "bob", role: "member", displayName: "Bob" });
+
+    const adaCode = directory.createPairingCode("ada", "Ada Phone");
+    const bobCode = directory.createPairingCode("bob", "Bob Phone");
+    expect(adaCode).toBeDefined();
+    expect(bobCode).toBeDefined();
+    const adaPrefix = adaCode!.backupCode.slice(0, 2);
+    const bobPrefix = bobCode!.backupCode.slice(0, 2);
+
+    // (a) Malformed codes do not increment attempts on any active code.
+    for (let i = 0; i < PAIR_MAX_ATTEMPTS + 2; i++) {
+      const res = await worker.fetch(
+        new Request(`${ORIGIN}/auth/session`, {
+          method: "POST",
+          headers: {
+            origin: ORIGIN,
+            "content-type": "application/json",
+            "cf-connecting-ip": "198.51.100.1",
+          },
+          body: JSON.stringify({ backupCode: "x" }),
+        }),
+        env,
+        ctx,
+      );
+      expect(res.status).toBe(401);
+    }
+    const attemptsAfterMalformed = dirState.storage.sql
+      .exec<{ attempts: number }>("SELECT attempts FROM pairing_codes")
+      .toArray();
+    expect(attemptsAfterMalformed.every((r) => r.attempts === 0)).toBe(true);
+
+    // (b) 5 wrong well-formed codes with a different prefix do NOT lock Ada's or Bob's codes.
+    const otherPrefix =
+      adaPrefix !== "ZZ" && bobPrefix !== "ZZ"
+        ? "ZZ"
+        : adaPrefix !== "YY" && bobPrefix !== "YY"
+          ? "YY"
+          : "XX";
+    for (let i = 0; i < PAIR_MAX_ATTEMPTS; i++) {
+      const res = await worker.fetch(
+        new Request(`${ORIGIN}/auth/session`, {
+          method: "POST",
+          headers: {
+            origin: ORIGIN,
+            "content-type": "application/json",
+            "cf-connecting-ip": "198.51.100.2",
+          },
+          body: JSON.stringify({ backupCode: `${otherPrefix}00-0000` }),
+        }),
+        env,
+        ctx,
+      );
+      expect(res.status).toBe(401);
+    }
+
+    // Legacy row with code_prefix IS NULL is not locked by unrelated guesses and still redeems.
+    dirState.storage.sql.exec(
+      "UPDATE pairing_codes SET code_prefix = NULL WHERE id = ?",
+      bobCode!.id,
+    );
+    const bobRedeem = await worker.fetch(
+      new Request(`${ORIGIN}/auth/session`, {
+        method: "POST",
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          "cf-connecting-ip": "198.51.100.3",
+        },
+        body: JSON.stringify({ backupCode: bobCode!.backupCode }),
+      }),
+      env,
+      ctx,
+    );
+    expect(bobRedeem.status).toBe(200);
+
+    // Ada's code is still un-locked too, and 5 wrong guesses sharing Ada's prefix DO lock it.
+    const wrongAdaPrefix = `${adaPrefix}00-${adaCode!.backupCode.endsWith("0") ? "0001" : "0000"}`;
+    for (let i = 0; i < PAIR_MAX_ATTEMPTS; i++) {
+      const res = await worker.fetch(
+        new Request(`${ORIGIN}/auth/session`, {
+          method: "POST",
+          headers: {
+            origin: ORIGIN,
+            "content-type": "application/json",
+            "cf-connecting-ip": "198.51.100.4",
+          },
+          body: JSON.stringify({ backupCode: wrongAdaPrefix }),
+        }),
+        env,
+        ctx,
+      );
+      expect(res.status).toBe(401);
+    }
+    const adaLocked = await worker.fetch(
+      new Request(`${ORIGIN}/auth/session`, {
+        method: "POST",
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          "cf-connecting-ip": "198.51.100.5",
+        },
+        body: JSON.stringify({ backupCode: adaCode!.backupCode }),
+      }),
+      env,
+      ctx,
+    );
+    expect(adaLocked.status).toBe(401);
+    expect((await adaLocked.json<{ error: string }>()).error).toContain("Too many");
+
+    // (d) Per-IP rate limit returns 429 with Retry-After on burst attempts.
+    for (let i = 0; i < PAIR_RATE_LIMIT_MAX; i++) {
+      const res = await worker.fetch(
+        new Request(`${ORIGIN}/auth/session`, {
+          method: "POST",
+          headers: {
+            origin: ORIGIN,
+            "content-type": "application/json",
+            "cf-connecting-ip": "203.0.113.9",
+          },
+          body: JSON.stringify({ backupCode: "x" }),
+        }),
+        env,
+        ctx,
+      );
+      expect(res.status).toBe(401);
+    }
+    const rateLimited = await worker.fetch(
+      new Request(`${ORIGIN}/auth/session`, {
+        method: "POST",
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.9",
+        },
+        body: JSON.stringify({ backupCode: "x" }),
+      }),
+      env,
+      ctx,
+    );
+    expect(rateLimited.status).toBe(429);
+    expect(Number(rateLimited.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+  });
+
+  it("L5 & L7: requires same-origin Origin or Sec-Fetch-Site on POST /auth/session and sanitizes session labels", async () => {
+    const { env, directory } = setup();
+    const created = directory.createPairingCode("ada", "\u001b[31mRed\u001b[0m\r\nPhone\u0007");
+    expect(created).toBeDefined();
+
+    // Missing both Origin and Sec-Fetch-Site is rejected.
+    const noHeaders = await worker.fetch(
+      new Request(`${ORIGIN}/auth/session`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: created!.token }),
+      }),
+      env,
+      ctx,
+    );
+    expect(noHeaders.status).toBe(403);
+
+    // Cross-site Sec-Fetch-Site is rejected.
+    const crossSite = await worker.fetch(
+      new Request(`${ORIGIN}/auth/session`, {
+        method: "POST",
+        headers: {
+          "sec-fetch-site": "cross-site",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ token: created!.token }),
+      }),
+      env,
+      ctx,
+    );
+    expect(crossSite.status).toBe(403);
+
+    // Sec-Fetch-Site: same-origin (without Origin) is allowed and label is sanitized.
+    const sameOrigin = await worker.fetch(
+      new Request(`${ORIGIN}/auth/session`, {
+        method: "POST",
+        headers: {
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          token: created!.token,
+          label: "\u001b[2J\u001b[HMy\tClean\nDevice\u007f",
+        }),
+      }),
+      env,
+      ctx,
+    );
+    expect(sameOrigin.status).toBe(200);
+    const sessions = directory.listWebSessions("ada");
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.label).toBe("MyCleanDevice");
+    expect(sanitizeSessionLabel("\u001b]0;title\u0007Safe\r\n")).toBe("Safe");
+  });
+
+  it("M1: passes x-web-session-id to terminal/machine/voice sockets, deletes session push devices on revoke, and invalidates portal cookies", async () => {
+    const portalEnv = makeEnv({
+      DOMAIN: "cloud-agents.demo.workers.dev",
+      PORTAL_DOMAIN: "portals.demo.workers.dev",
+    });
+    const { directory, control, controlState } = setup(portalEnv);
+    control.putCredential("ada", "xai", { type: "api_key", key: "xai-test" });
+
+    const agentFetch = vi.fn(async (_req: Request) => new Response("ok", { status: 200 }));
+    const speechFetch = vi.fn(async (_req: Request) => new Response("ok", { status: 200 }));
+    objects.Agent.getByName.mockReturnValue(
+      fake<Agent>({
+        start: vi.fn(async () => ({ operationId: "op1" })),
+        fetch: agentFetch,
+      }),
+    );
+    objects.Speech.getByName.mockReturnValue(
+      fake<Speech>({
+        fetch: speechFetch,
+      }),
+    );
+
+    const createdAgent = await (
+      await worker.fetch(
+        new Request(`${ORIGIN}/agents`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${portalEnv.API_TOKEN}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ task: "test" }),
+        }),
+        portalEnv,
+        ctx,
+      )
+    ).json<{ id: string }>();
+    const agentId = createdAgent.id;
+    control.setPortals("ada", agentId, [{ port: 3000, title: "App", path: "/" }]);
+
+    const c1 = directory.createPairingCode("ada", "Session 1");
+    const r1 = directory.redeemPairingCode({ token: c1!.token });
+    expect(r1.ok).toBe(true);
+    const s1 = r1.ok ? r1 : undefined;
+    const c2 = directory.createPairingCode("ada", "Session 2");
+    const r2 = directory.redeemPairingCode({ token: c2!.token });
+    expect(r2.ok).toBe(true);
+    const s2 = r2.ok ? r2 : undefined;
+
+    // Terminal & voice room upgrades pass x-web-session-id for web session auth, not for Bearer auth.
+    await worker.fetch(
+      new Request(`${ORIGIN}/api/agents/${agentId}/terminal?cols=80&rows=24`, {
+        headers: {
+          origin: ORIGIN,
+          upgrade: "websocket",
+          cookie: `__Host-ca_session=${s1!.token}`,
+        },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(agentFetch).toHaveBeenCalledTimes(1);
+    expect(agentFetch.mock.calls[0]?.[0].headers.get("x-web-session-id")).toBe(s1!.session.id);
+
+    await worker.fetch(
+      new Request(`${ORIGIN}/api/agents/${agentId}/voice/room`, {
+        headers: {
+          origin: ORIGIN,
+          upgrade: "websocket",
+          cookie: `__Host-ca_session=${s1!.token}`,
+        },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(speechFetch).toHaveBeenCalledTimes(1);
+    expect(speechFetch.mock.calls[0]?.[0].headers.get("x-web-session-id")).toBe(s1!.session.id);
+
+    // Bearer auth does NOT attach x-web-session-id.
+    await worker.fetch(
+      new Request(`${ORIGIN}/agents/${agentId}/voice/room`, {
+        headers: {
+          upgrade: "websocket",
+          authorization: `Bearer ${portalEnv.API_TOKEN}`,
+        },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(speechFetch.mock.calls[1]?.[0].headers.get("x-web-session-id")).toBeNull();
+
+    // Portal cookie issued from web session works while active, fails immediately when revoked.
+    const portalRedirect = await worker.fetch(
+      new Request(`${ORIGIN}/portal/${agentId}/3000?to=/`, {
+        headers: { cookie: `__Host-ca_session=${s1!.token}` },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(portalRedirect.status).toBe(303);
+    const ticketUrl = portalRedirect.headers.get("location") ?? "";
+    expect(ticketUrl).toContain("signin.portals.demo.workers.dev");
+
+    const traded = await worker.fetch(new Request(ticketUrl), portalEnv, ctx);
+    expect(traded.status).toBe(303);
+    const portalCookie = (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(portalCookie).toContain(`__Secure-portal-${agentId}-3000=`);
+
+    const portalOk = await worker.fetch(
+      new Request(`https://${agentId}-3000.portals.demo.workers.dev/`, {
+        headers: { cookie: portalCookie },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(portalOk.status).toBe(200);
+
+    // Seed push subscriptions: one for s1, one for s2, one unbound (Bearer/Access).
+    controlState.storage.sql.exec(
+      `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at, until, session_id)
+       VALUES ('ada', 'https://push.example/s1', 'k1', 'a1', 1, NULL, ?),
+              ('ada', 'https://push.example/s2', 'k2', 'a2', 1, NULL, ?),
+              ('ada', 'https://push.example/bearer', 'k3', 'a3', 1, NULL, NULL)`,
+      s1!.session.id,
+      s2!.session.id,
+    );
+
+    // Revoke s1 -> s1's push device is deleted, s2 and bearer remain; s1's portal cookie is rejected.
+    const delOne = await worker.fetch(
+      new Request(`${ORIGIN}/sessions/${s1!.session.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${portalEnv.API_TOKEN}` },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(delOne.status).toBe(200);
+    expect(control.hasPushDevice("https://push.example/s1")).toBe(false);
+    expect(control.hasPushDevice("https://push.example/s2")).toBe(true);
+    expect(control.hasPushDevice("https://push.example/bearer")).toBe(true);
+
+    const portalAfterRevoke = await worker.fetch(
+      new Request(`https://${agentId}-3000.portals.demo.workers.dev/`, {
+        headers: { cookie: portalCookie },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(portalAfterRevoke.status).toBe(401);
+
+    // Ticket minted for s1 also fails once s1 is revoked.
+    const ticketAfterRevoke = await worker.fetch(new Request(ticketUrl), portalEnv, ctx);
+    expect(ticketAfterRevoke.status).toBe(403);
+
+    // Revoke-all removes s2's push device while preserving the Bearer/Access push device.
+    const delAll = await worker.fetch(
+      new Request(`${ORIGIN}/sessions`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${portalEnv.API_TOKEN}` },
+      }),
+      portalEnv,
+      ctx,
+    );
+    expect(delAll.status).toBe(200);
+    expect(control.hasPushDevice("https://push.example/s2")).toBe(false);
+    expect(control.hasPushDevice("https://push.example/bearer")).toBe(true);
   });
 });
 
@@ -711,8 +1087,26 @@ describe("QR encoder and pair CLI", () => {
     );
 
     log.mockClear();
-    await runSessions(["ls"], { apiObject, apiArray });
-    expect(log.mock.calls.map((a) => a.join(" ")).join("\n")).toContain("iPhone Safari");
+    await runSessions(["ls"], {
+      apiObject,
+      apiArray: async (method, path) => {
+        const rows = await apiArray(method, path);
+        return [
+          ...rows,
+          {
+            id: "s2",
+            owner: "ada",
+            label: "\u001b[31mEvil\u001b[0m\r\nLabel\u0007",
+            createdAt: Date.now() - 1000,
+            expiresAt: Date.now() + 10_000,
+          },
+        ];
+      },
+    });
+    const sessionLines = log.mock.calls.map((a) => a.join(" ")).join("\n");
+    expect(sessionLines).toContain("iPhone Safari");
+    expect(sessionLines).toContain("EvilLabel");
+    expect(sessionLines).not.toContain("\u001b");
     log.mockRestore();
   });
 });

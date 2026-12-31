@@ -12900,6 +12900,98 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(afterRevoke.status).toBe(401);
   });
 
+  it("enforces pairing hardening (Origin/Sec-Fetch-Site, prefix-scoped lockout, label sanitization) and session revocation across routes", async () => {
+    const { json: me } = await worker.api("GET", "/whoami");
+    const owner = isJsonObject(me) ? String(me["owner"]) : "";
+    expect(owner).not.toBe("");
+
+    // /pair displays the deployment owner handle.
+    const pairPageRes = await fetch(`${worker.url}/pair`);
+    expect(pairPageRes.status).toBe(200);
+    expect(await pairPageRes.text()).toContain(owner);
+
+    const { json: minted } = await worker.api("POST", "/pair", {
+      label: "\u001b[31mPhone\u001b[0m\r\n",
+    });
+    if (!isJsonObject(minted)) {
+      throw new Error("expected pairing object");
+    }
+    const backupCode = String(minted["backupCode"]);
+
+    // POST /auth/session without Origin or Sec-Fetch-Site is rejected with 403.
+    const noOrigin = await fetch(`${worker.url}/auth/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ backupCode }),
+    });
+    expect(noOrigin.status).toBe(403);
+
+    // 5 malformed guesses and 5 unrelated-prefix guesses do NOT lock the valid backup code.
+    const prefix = backupCode.slice(0, 2);
+    const otherPrefix = prefix === "ZZ" ? "YY" : "ZZ";
+    for (let i = 0; i < 5; i++) {
+      const bad = await fetch(`${worker.url}/auth/session`, {
+        method: "POST",
+        headers: {
+          origin: worker.url,
+          "content-type": "application/json",
+          "cf-connecting-ip": `198.51.100.${i + 10}`,
+        },
+        body: JSON.stringify({ backupCode: "x" }),
+      });
+      expect(bad.status).toBe(401);
+      const wrongPrefix = await fetch(`${worker.url}/auth/session`, {
+        method: "POST",
+        headers: {
+          origin: worker.url,
+          "content-type": "application/json",
+          "cf-connecting-ip": `198.51.100.${i + 20}`,
+        },
+        body: JSON.stringify({ backupCode: `${otherPrefix}00-0000` }),
+      });
+      expect(wrongPrefix.status).toBe(401);
+    }
+
+    // Valid backup code still redeems with Sec-Fetch-Site: same-origin and sanitized label.
+    const redeemed = await fetch(`${worker.url}/auth/session`, {
+      method: "POST",
+      headers: {
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+        "cf-connecting-ip": "198.51.100.99",
+      },
+      body: JSON.stringify({ backupCode, label: "\u001b[32mSafe\u001b[0m\tDevice\u0007" }),
+    });
+    expect(redeemed.status).toBe(200);
+    const cookie = (redeemed.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const sessionBody: unknown = await redeemed.json();
+    const sessionId = isJsonObject(sessionBody) ? String(sessionBody["id"]) : "";
+
+    const { json: sessions } = await worker.api("GET", "/sessions");
+    if (!Array.isArray(sessions)) {
+      throw new Error("expected sessions array");
+    }
+    const found = sessions.find((s): s is JsonObject => isJsonObject(s) && s["id"] === sessionId);
+    expect(found?.["label"]).toBe("SafeDevice");
+
+    // Before revocation, the session cookie reaches API routes; after revocation, all routes return 401.
+    const beforeRevoke = await fetch(`${worker.url}/api/whoami`, {
+      headers: { origin: worker.url, cookie },
+    });
+    expect(beforeRevoke.status).toBe(200);
+
+    await worker.api("DELETE", `/sessions/${sessionId}`);
+    const terminalAfterRevoke = await fetch(
+      `${worker.url}/api/agents/nonexistent/terminal?cols=80&rows=24`,
+      { headers: { origin: worker.url, cookie } },
+    );
+    expect(terminalAfterRevoke.status).toBe(401);
+    const voiceAfterRevoke = await fetch(`${worker.url}/api/agents/nonexistent/voice/room`, {
+      headers: { origin: worker.url, cookie },
+    });
+    expect(voiceAfterRevoke.status).toBe(401);
+  });
+
   it("shows Day-0 Connect a model UX with 0 providers and falls back to configured provider default", async () => {
     await worker.api("DELETE", "/credentials/anthropic");
     try {

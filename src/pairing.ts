@@ -12,6 +12,62 @@ export const PAIR_MAX_ATTEMPTS = 5;
 // agent-default (not a user rule): 2026-12-30 — paired browser session cookie lifetime.
 export const WEB_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const WEB_SESSION_TTL_SECONDS = Math.floor(WEB_SESSION_TTL_MS / 1000);
+// agent-default (not a user rule): 2026-12-31 — per-IP burst cap on POST /auth/session.
+export const PAIR_RATE_LIMIT_MAX = 10;
+// agent-default (not a user rule): 2026-12-31 — rolling window for POST /auth/session per-IP rate limit.
+export const PAIR_RATE_LIMIT_WINDOW_MS = 60_000;
+
+const pairAttemptsByIp = new Map<string, Array<number>>();
+
+/** Clears the in-memory pairing rate-limit table (for tests). */
+export function resetPairingRateLimit(): void {
+  pairAttemptsByIp.clear();
+}
+
+function checkPairingRateLimit(request: Request, now = Date.now()): number | undefined {
+  const ip =
+    request.headers.get("cf-connecting-ip")?.trim() ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown";
+  const cutoff = now - PAIR_RATE_LIMIT_WINDOW_MS;
+  if (pairAttemptsByIp.size > 1000) {
+    for (const [key, times] of pairAttemptsByIp) {
+      const latest = times.at(-1);
+      if (latest === undefined || latest <= cutoff) {
+        pairAttemptsByIp.delete(key);
+      }
+    }
+  }
+  const existing = pairAttemptsByIp.get(ip) ?? [];
+  const recent = existing.filter((t) => t > cutoff);
+  if (recent.length >= PAIR_RATE_LIMIT_MAX) {
+    pairAttemptsByIp.set(ip, recent);
+    const oldest = recent[0] ?? now;
+    return Math.max(1, Math.ceil((oldest + PAIR_RATE_LIMIT_WINDOW_MS - now) / 1000));
+  }
+  recent.push(now);
+  pairAttemptsByIp.set(ip, recent);
+  return undefined;
+}
+
+const ANSI_ESCAPE =
+  // oxlint-disable-next-line no-control-regex -- intentionally stripping terminal escape sequences.
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+// oxlint-disable-next-line no-control-regex -- intentionally stripping ASCII control characters.
+const ASCII_CONTROL = /[\u0000-\u001f\u007f]+/g;
+
+/** Strips ANSI escape sequences and ASCII control characters from a session label. */
+export function sanitizeSessionLabel(raw: string | undefined, fallback = "browser"): string {
+  if (raw === undefined) {
+    return fallback;
+  }
+  const cleaned = raw
+    .replaceAll(ANSI_ESCAPE, "")
+    .replaceAll(ASCII_CONTROL, "")
+    .trim()
+    .slice(0, 120);
+  return cleaned === "" ? fallback : cleaned;
+}
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const VALID_BACKUP_CODE = /^[0-9A-HJKMNP-TV-Z]{8}$/;
@@ -245,7 +301,7 @@ export async function answerPublicPairing(
     if (isAccessConfigured(env)) {
       return noStoreJson({ error: ACCESS_DISABLED_ERROR }, 403);
     }
-    return pairingPage("pair", 200);
+    return pairingPage("pair", 200, undefined, env.OWNER);
   }
   if (url.pathname !== "/auth/session") {
     return undefined;
@@ -257,8 +313,21 @@ export async function answerPublicPairing(
     return noStoreJson({ error: ACCESS_DISABLED_ERROR }, 403);
   }
   const origin = request.headers.get("origin");
-  if (origin !== null && origin !== url.origin) {
+  const fetchSite = request.headers.get("sec-fetch-site");
+  const hasValidOrigin = origin === url.origin;
+  const hasSameOriginFetchSite = fetchSite === "same-origin";
+  if (
+    (origin !== null && !hasValidOrigin) ||
+    (fetchSite !== null && !hasSameOriginFetchSite) ||
+    (!hasValidOrigin && !hasSameOriginFetchSite)
+  ) {
     return noStoreJson({ error: "sent from another site" }, 403);
+  }
+  const retryAfter = checkPairingRateLimit(request);
+  if (retryAfter !== undefined) {
+    return noStoreJson({ error: "Too many sign-in attempts. Wait a moment and try again." }, 429, {
+      "retry-after": String(retryAfter),
+    });
   }
   const contentType = request.headers.get("content-type") ?? "";
   let token: string | undefined;
@@ -285,19 +354,20 @@ export async function answerPublicPairing(
     (backupCode === undefined || backupCode.trim() === "")
   ) {
     return isForm
-      ? pairingPage("sign-in", 400, "Enter your 8-character pairing code.")
+      ? pairingPage("sign-in", 400, "Enter your 8-character pairing code.", env.OWNER)
       : noStoreJson({ error: "Enter a pairing token or 8-character backup code." }, 400);
   }
   try {
+    const cleanLabel = sanitizeSessionLabel(label, sessionLabelFromRequest(request));
     const redeemed = await getDirectory().redeemPairingCode({
       ...(token !== undefined && token.trim() !== "" && { token: token.trim() }),
       ...(backupCode !== undefined &&
         backupCode.trim() !== "" && { backupCode: backupCode.trim() }),
-      label: label?.trim() || sessionLabelFromRequest(request),
+      label: cleanLabel,
     });
     if (!redeemed.ok) {
       return isForm
-        ? pairingPage("sign-in", 401, redeemed.error)
+        ? pairingPage("sign-in", 401, redeemed.error, env.OWNER)
         : noStoreJson({ error: redeemed.error }, 401);
     }
     const cookie = setSessionCookieHeader(url, redeemed.token);
@@ -335,6 +405,7 @@ export async function answerPairingApi(
   env: Env,
   directory: PairingDirectory,
   readOptionalJson: () => Promise<JsonObject>,
+  onRevokeSession?: (owner: string, sessionId?: string) => Promise<void>,
 ): Promise<Response | undefined> {
   const { owner } = principal;
   const isAdmin = principal.role === "admin";
@@ -353,7 +424,7 @@ export async function answerPairingApi(
     if (targetOwner !== owner && !isAdmin) {
       return noStoreJson({ error: "admin role required to pair another user" }, 403);
     }
-    const created = await directory.createPairingCode(targetOwner, label);
+    const created = await directory.createPairingCode(targetOwner, sanitizeSessionLabel(label));
     if (created === undefined) {
       return noStoreJson({ error: "no such active user" }, 404);
     }
@@ -373,6 +444,7 @@ export async function answerPairingApi(
   if (parts[0] === "logout" && parts.length === 1 && request.method === "POST") {
     if (principal.sessionId !== undefined) {
       await directory.revokeWebSession(principal.sessionId, owner, isAdmin);
+      await onRevokeSession?.(owner, principal.sessionId);
     }
     return noStoreJson({ ok: true }, 200, { "set-cookie": clearSessionCookieHeader(url) });
   }
@@ -391,14 +463,17 @@ export async function answerPairingApi(
         return noStoreJson({ error: "admin role required to revoke another user's sessions" }, 403);
       }
       const revoked = await directory.revokeAllWebSessions(requestedOwner);
+      await onRevokeSession?.(requestedOwner);
       return noStoreJson({ owner: requestedOwner, revoked });
     }
     const sessionId = parts[1];
     if (request.method === "DELETE" && parts.length === 2 && sessionId !== undefined) {
       const revoked = await directory.revokeWebSession(sessionId, owner, isAdmin);
-      return revoked === undefined
-        ? noStoreJson({ error: "no such session" }, 404)
-        : noStoreJson(revoked);
+      if (revoked === undefined) {
+        return noStoreJson({ error: "no such session" }, 404);
+      }
+      await onRevokeSession?.(revoked.owner, revoked.id);
+      return noStoreJson(revoked);
     }
   }
 

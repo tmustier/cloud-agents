@@ -747,8 +747,9 @@ export class Control extends DurableObject<Env> {
         ON draft_versions (owner, key, revision) WHERE message <> '[]'`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
 				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
-				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
+				created_at INTEGER NOT NULL, until INTEGER, session_id TEXT, PRIMARY KEY (owner, endpoint))`);
       ensureColumn("push_devices", "until", "INTEGER");
+      ensureColumn("push_devices", "session_id", "TEXT");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS files (
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
@@ -2650,19 +2651,21 @@ export class Control extends DurableObject<Env> {
     device: PushDevice,
     until: number | undefined,
     tellsIt: boolean,
+    sessionId?: string,
   ): Promise<Delivery> {
     if (!tellsIt && !this.hasPushDevice(device.endpoint)) {
       return { kind: "unavailable", why: "Notifications are off for this device" };
     }
     this.ctx.storage.sql.exec(
-      `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at, until) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, until = excluded.until`,
+      `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at, until, session_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, until = excluded.until, session_id = excluded.session_id`,
       this.#owner(),
       device.endpoint,
       device.p256dh,
       device.auth,
       Date.now(),
       until ?? null,
+      sessionId ?? null,
     );
     if (!tellsIt) {
       return { kind: "delivered" };
@@ -2684,6 +2687,22 @@ export class Control extends DurableObject<Env> {
       "DELETE FROM push_devices WHERE owner = ? AND endpoint = ?",
       this.#owner(),
       endpoint,
+    );
+  }
+
+  /** Removes Web Push subscriptions bound to a revoked browser session, or all session-bound ones when omitted. */
+  removePushDevicesForSession(sessionId?: string): void {
+    if (sessionId === undefined) {
+      this.ctx.storage.sql.exec(
+        "DELETE FROM push_devices WHERE owner = ? AND session_id IS NOT NULL",
+        this.#owner(),
+      );
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      "DELETE FROM push_devices WHERE owner = ? AND session_id = ?",
+      this.#owner(),
+      sessionId,
     );
   }
 
