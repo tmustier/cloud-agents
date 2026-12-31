@@ -64,12 +64,16 @@ async function page(change?: "hooks.ts" | "page.css") {
     expect(index).toBeLessThan(script);
   }
   const picture = /src="(data:image\/svg\+xml,[^"]+)"/.exec(html.slice(cloud, script))?.[1];
-  const colours = ["cloud", "cloud-edge"].flatMap(
-    (name) => new RegExp(`--${name}:([^;}]+)`).exec(html)?.[1]?.match(/#[\da-f]{3,6}/gi) ?? [],
+  const atDusk = ["cloud", "cloud-edge"].flatMap(
+    (name) =>
+      new RegExp(`--${name}:([^;}]+)`)
+        .exec(html)?.[1]
+        ?.match(/#[\da-f]{3,6}/gi)
+        ?.slice(-1) ?? [],
   );
-  expect(colours).toHaveLength(4);
+  expect(atDusk).toHaveLength(2);
   const drawn = decodeURIComponent(picture ?? "").match(/#[\da-f]{3,6}/gi) ?? [];
-  expect(drawn.map(long)).toEqual(colours.map(long));
+  expect(drawn.map(long)).toEqual(atDusk.map(long));
   const files = /<meta name="files" content="([^"]+)"/.exec(html)?.[1]?.split(" ") ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.toSorted()).toEqual(

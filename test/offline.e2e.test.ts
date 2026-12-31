@@ -5533,6 +5533,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const { value } = await page.run(`(() => {
           const answer = document.querySelector(${JSON.stringify(place)});
           const texts = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+          const probe = answer.appendChild(document.createElement("i"));
+          probe.style.fontWeight = "var(--strong)";
+          const heavy = getComputedStyle(probe).fontWeight;
+          probe.remove();
           const wrong = [];
           let seen = 0;
           while (texts.nextNode()) {
@@ -5547,16 +5551,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
             const face = getComputedStyle(document.documentElement).getPropertyValue(isCode ? "--mono" : "--face");
             if (
               parseFloat(fontSize) !== size ||
-              (!isCode && (fontWeight === "600") !== isBold) ||
+              (!isCode && (fontWeight === heavy) !== isBold) ||
               (fontStyle === "italic") !== (one.closest("em") !== null) ||
               fontFamily.split(",")[0] !== face.trim().split(",")[0]
             ) {
               wrong.push([one.tagName, words, fontSize, fontWeight, fontStyle, fontFamily].join(" "));
             }
           }
-          return { wrong, sawAll: seen > 20 };
+          return { wrong, sawAll: seen > 20, heavy };
         })()`);
-        expect(value, place).toEqual({ wrong: [], sawAll: true });
+        expect(value, place).toEqual({ wrong: [], sawAll: true, heavy: "550" });
       }
     });
   });
@@ -8085,7 +8089,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         '{"speed":1.2}',
       );
       await pick("Light");
-      await background("rgb(248, 250, 254)");
+      await background("rgb(255, 255, 255)");
       await open(`/a/${id}`);
       await saysScheme("light");
       await open("/settings/appearance");

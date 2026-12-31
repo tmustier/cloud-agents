@@ -44,7 +44,7 @@ main > .place {
 
 .place-link[aria-current] {
   background: var(--fill);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .place-link[aria-current] svg {
@@ -65,7 +65,7 @@ main > .place {
   border-radius: var(--round-full);
   background: var(--asks);
   color: #1c1300;
-  font-weight: 600;
+  font-weight: var(--strong);
   text-align: center;
 }
 
@@ -108,6 +108,8 @@ main > .place {
 }
 
 .cloud-button {
+  --cloud-edge: var(--cloud);
+
   position: relative;
   display: grid;
   flex: none;
@@ -118,6 +120,15 @@ main > .place {
   transition: var(--press);
 }
 
+/* By day the cloud brings a patch of its sky to the paper. */
+.cloud-button::before {
+  position: absolute;
+  inset: 2px;
+  border-radius: var(--round-full);
+  background: light-dark(#2b2f55, transparent);
+  content: "";
+}
+
 .cloud-button:active {
   scale: 0.94;
 }
@@ -125,7 +136,7 @@ main > .place {
 .cloud-button > span {
   position: relative;
   display: block;
-  inline-size: 38px;
+  inline-size: calc(38px - 8px * var(--by-day));
 }
 
 .cloud-button svg {
@@ -135,7 +146,7 @@ main > .place {
 
 .cloud-button > i {
   position: absolute;
-  inset: 5px 3px auto auto;
+  inset: calc(5px - 5px * var(--by-day)) calc(3px - 3px * var(--by-day)) auto auto;
   inline-size: 10px;
   block-size: 10px;
   border: 2px solid var(--semantic-color-background-canvas);
@@ -151,7 +162,7 @@ main > .place {
 .archive h2 {
   color: var(--quiet);
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .archive ul {
@@ -247,7 +258,7 @@ main > .place {
   margin-block-end: 4px;
   color: var(--quiet);
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .scheduled h2 span {
@@ -430,7 +441,7 @@ main > .place {
 }
 
 .now > time {
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .now > :last-child {
@@ -498,7 +509,7 @@ main > .place {
 
 .nothing-scheduled h2 {
   font-size: var(--text-title);
-  font-weight: 650;
+  font-weight: var(--stronger);
 }
 
 /* Focus */
@@ -507,7 +518,7 @@ main > .place {
   position: relative;
   overflow: hidden;
   isolation: isolate;
-  background: linear-gradient(var(--semantic-color-background-canvas) 20%, var(--horizon) 105%);
+  background: linear-gradient(var(--dusk) 20%, var(--horizon) 105%);
 }
 
 .sky {
@@ -545,8 +556,8 @@ main > .place {
 
 /* To be told from the big one that it passes. */
 .flyer[data-flying] > .busy {
-  --cloud: light-dark(#dfebfb, #fff1e8);
-  --cloud-edge: light-dark(#8fb1de, #fff1e8);
+  --cloud: #fff1e8;
+  --cloud-edge: #fff1e8;
 }
 
 .flyer[data-flying] > .flyer-name {
@@ -766,7 +777,7 @@ main > .place {
 
 .all-clear h2 {
   font-size: var(--text-title);
-  font-weight: 650;
+  font-weight: var(--stronger);
 }
 
 .all-clear button {
@@ -839,7 +850,7 @@ main > .place {
 }
 
 .who > b {
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .who > time {
@@ -874,7 +885,7 @@ main > .place {
 .focus-card h2,
 .focus-card :is(.approval:not([data-full]), .question) h3 {
   font-size: var(--text-title);
-  font-weight: 650;
+  font-weight: var(--stronger);
   line-height: 1.25;
   text-wrap: balance;
 }
@@ -1190,6 +1201,7 @@ main > .place {
 
   /* From its place on the screen that moves aside to the top of the menu. As large as it ever gets, and scaled down from that, so that it stays sharp. */
   main > .menu-cloud {
+    --cloud-edge: var(--cloud);
     --width: 176;
     --menu-out: 0;
     --home: calc(1 - var(--menu-out));

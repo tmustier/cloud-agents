@@ -25,12 +25,12 @@ const STYLE = `
 :where(:root[data-color-scheme="light"]) { color-scheme: light; }
 :where(:root[data-color-scheme="dark"]) { color-scheme: dark; }
 :root {
-  --text: light-dark(#0d0f22, #fff4ec);
-  --quiet: light-dark(#545b76, #a9abb6);
-  --canvas: light-dark(#f8fafe, #171930);
+  --text: light-dark(#15162a, #fff4ec);
+  --quiet: light-dark(#5a5b70, #a9abb6);
+  --canvas: light-dark(#ffffff, #171930);
   --surface: light-dark(#ffffff, #1f2139);
-  --fill: light-dark(#ebf0f8, #292c45);
-  --line: light-dark(#dbe3ef, #40435e);
+  --fill: light-dark(#f3f3f5, #292c45);
+  --line: light-dark(#e7e7eb, #40435e);
   --accent: light-dark(#2b2d58, #f6d9c8);
   --on-accent: light-dark(#ffffff, #2b2d58);
   --accent-text: light-dark(oklch(44% 0.085 231.5), oklch(78% 0.085 231.5));

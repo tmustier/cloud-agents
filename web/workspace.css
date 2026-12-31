@@ -46,7 +46,7 @@ dialog.share form {
 
 dialog.share h2 {
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 24px;
 }
 
@@ -62,7 +62,7 @@ dialog.share .quiet {
 
 .share-acts .plain {
   color: inherit;
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .warning {

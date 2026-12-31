@@ -23,7 +23,7 @@ import { AgentList, useSections } from "./agent-list.tsx";
 import { callOf } from "./call-key.ts";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
-import { followAppearance } from "./color-scheme.ts";
+import { followAppearance, useSkyAtTop } from "./color-scheme.ts";
 import { tidyDevice } from "./device.ts";
 import { awaitingWriter } from "./draft.ts";
 import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
@@ -106,9 +106,17 @@ const first = {
   cost: loadCost,
 }[pageAt(location.pathname)?.screen ?? "threads"]();
 
-function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
+function LoadingView({
+  title,
+  isSky = false,
+  children,
+}: {
+  title: string;
+  isSky?: boolean;
+  children?: ReactNode;
+}) {
   return (
-    <section className="chat" aria-label={title}>
+    <section className={isSky ? "chat focus" : "chat"} aria-label={title}>
       <header className="bar">
         <button
           type="button"
@@ -422,6 +430,7 @@ function Page() {
     route.fresh ? newKey : route.path,
   );
   const menu = useMenu(main, narrow && !isOver, under);
+  useSkyAtTop(narrow && (menu.isOpen || (under === "focus" && !isOver)));
   const hasLinks = !narrow || menu.isOpen;
   useEffect(() => {
     if (!hasLinks) {
@@ -540,7 +549,10 @@ function Page() {
             <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
               <MediaShown value={!isOver}>
                 {/* React keeps the last screen of a Suspense, hidden with its open dialog, while the next one loads. */}
-                <Suspense key={under} fallback={<LoadingView title={title} />}>
+                <Suspense
+                  key={under}
+                  fallback={<LoadingView title={title} isSky={under === "focus"} />}
+                >
                   {placeShown()}
                 </Suspense>
               </MediaShown>

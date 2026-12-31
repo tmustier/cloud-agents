@@ -10,31 +10,74 @@
   --semantic-font-family-code: var(--mono);
 }
 
-/* The sky around the cloud of the icon: by day or at dusk. Thrice, to win over the dark tokens. */
+/* Paper to read on by day, the sky of the icon at dusk. Thrice, to win over the dark tokens. */
 :root:root:root {
   --semantic-color-background-surface: light-dark(#ffffff, #12132a);
-  --semantic-color-background-fill-secondary: light-dark(#ebf0f8, #292c45);
-  --semantic-color-background-fill-secondary-hover: light-dark(#e2e9f3, #30334c);
-  --semantic-color-background-fill-secondary-active: light-dark(#d8e1ee, #373a54);
+  --semantic-color-background-fill-secondary: light-dark(#f3f3f5, #292c45);
+  --semantic-color-background-fill-secondary-hover: light-dark(#ebebee, #30334c);
+  --semantic-color-background-fill-secondary-active: light-dark(#e2e2e6, #373a54);
   --semantic-color-background-fill-ghost-neutral-hover: light-dark(
-    rgb(38 62 120 / 0.09),
+    rgb(21 22 42 / 0.06),
     oklch(97.31% 0 0 / 0.08)
   );
   --semantic-color-background-fill-ghost-neutral-active: light-dark(
-    rgb(38 62 120 / 0.15),
+    rgb(21 22 42 / 0.11),
     oklch(97.31% 0 0 / 0.14)
   );
-  --semantic-color-background-skeleton: light-dark(#dce4ef, oklch(39.29% 0 0));
-  --semantic-color-border-secondary: light-dark(#dbe3ef, #40435e);
-  --semantic-color-border-primary: light-dark(#6f7893, #8a8fad);
-  --semantic-color-text-secondary: light-dark(#545b76, #a9abb6);
-  --semantic-color-text-primary: light-dark(#0d0f22, #fff4ec);
-  --semantic-color-icon-primary: light-dark(#0d0f22, #fff4ec);
-  --semantic-color-icon-secondary: light-dark(#545b76, #a9abb6);
+  --semantic-color-background-skeleton: light-dark(#e8e8ec, oklch(39.29% 0 0));
+  --semantic-color-border-secondary: light-dark(#e7e7eb, #40435e);
+  --semantic-color-border-primary: light-dark(#85869a, #8a8fad);
+  --semantic-color-text-secondary: light-dark(#5a5b70, #a9abb6);
+  --semantic-color-text-primary: light-dark(#15162a, #fff4ec);
+  --semantic-color-icon-primary: light-dark(#15162a, #fff4ec);
+  --semantic-color-icon-secondary: light-dark(#5a5b70, #a9abb6);
   --semantic-color-background-fill-inverse: light-dark(#2b2d58, #f6d9c8);
   --semantic-color-background-fill-inverse-hover: light-dark(#383b67, #efccb8);
   --semantic-color-background-fill-inverse-active: light-dark(#444875, #e5bea7);
   --semantic-color-text-on-inverse-fill: light-dark(#ffffff, #2b2d58);
+}
+
+/* Whether what is read on is white: 1 by day, 0 at dusk. */
+:root {
+  --paper-by-day: 0;
+  --by-day: var(--paper-by-day);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-color-scheme="dark"]) {
+    --paper-by-day: 1;
+  }
+}
+
+:root[data-color-scheme="light"] {
+  --paper-by-day: 1;
+}
+
+/* The sky of the icon stays dusk by day, and what is read on it is paper again. */
+.chat.focus,
+.place-menu {
+  --by-day: 0;
+
+  color: var(--semantic-color-text-primary);
+  color-scheme: dark;
+}
+
+.focus-card {
+  --by-day: var(--paper-by-day);
+
+  color: var(--semantic-color-text-primary);
+  color-scheme: var(--paper);
+}
+
+/* Dark on white reads heavier than light on dusk, so heavy type is lighter by day. */
+:root:root:root,
+.chat.focus,
+.place-menu,
+.focus-card {
+  --strong: calc(600 - 50 * var(--by-day));
+  --stronger: calc(650 - 50 * var(--by-day));
+  --semantic-font-weight-emphasis: var(--strong);
+  --semantic-font-weight-ui-emphasis: var(--strong);
 }
 
 /* What is pressed first stands out most. */
@@ -59,11 +102,12 @@
   --pressed: var(--semantic-color-background-fill-ghost-neutral-hover);
   --accent: var(--semantic-color-background-fill-primary);
   --card: light-dark(#ffffff, #212440);
-  --horizon: light-dark(#c4dcf4, #3a3560);
-  --under-menu: light-dark(#e3ebf6, #0e0f22);
+  --dusk: #171930;
+  --horizon: #3a3560;
+  --under-menu: #0e0f22;
   --news: light-dark(#6fb2d6, #6db3da);
   --asks: light-dark(#d9980f, #dba33a);
-  --cloud-paws: light-dark(#98b8e2, #dba48c);
+  --cloud-paws: #dba48c;
   --cloud-toys: light-dark(#2b2f55, #9aa0d6);
   --cloud-asks: light-dark(#e9a632, #e2ad48);
   --cloud-failed: light-dark(#e0705c, #e67e6c);
@@ -87,7 +131,10 @@
 
   /* What floats over a conversation. */
   --glass: color-mix(in srgb, var(--fill) 70%, transparent);
-  --glass-edge: color-mix(in srgb, var(--semantic-color-text-primary) 14%, transparent);
+  --glass-edge: light-dark(
+    color-mix(in srgb, var(--semantic-color-text-primary) 9%, transparent),
+    color-mix(in srgb, var(--semantic-color-text-primary) 14%, transparent)
+  );
 
   --press:
     scale var(--semantic-transition-movement-press),
@@ -269,7 +316,7 @@ button {
 .bar h1 {
   overflow: hidden;
   font-size: var(--text-body);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -411,7 +458,7 @@ p.under {
 .ring {
   position: relative;
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
   font-variant-numeric: tabular-nums;
 }
 
@@ -505,7 +552,7 @@ p.under {
 .usage section > h3 {
   margin: 0 0 8px;
   font-size: var(--text-body);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .add-steps p > svg {
@@ -726,12 +773,12 @@ p.under {
 .found mark {
   background: none;
   color: var(--semantic-color-text-primary);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .total strong {
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .total .quiet {
@@ -1062,7 +1109,7 @@ p.under {
 .group h2 {
   padding-block-start: 16px;
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .group h2 button {
@@ -1093,7 +1140,7 @@ p.under {
   padding: 16px 20px 2px;
   color: var(--quiet);
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .group .head + h3 {
@@ -1498,8 +1545,6 @@ p.under {
 }
 
 .small-cloud {
-  --cloud-edge: light-dark(#98b8e2, #f6d9c9);
-
   flex: none;
   inline-size: 18px;
   position: relative;
@@ -1877,7 +1922,7 @@ p.under {
   padding-inline: 12px;
   border-radius: var(--round-full);
   background: color-mix(in srgb, var(--tone) 16%, transparent);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 /* Reaches as far as a finger needs. */
@@ -2078,7 +2123,7 @@ p.under {
 
 .cover h2 {
   font-size: var(--text-head);
-  font-weight: 650;
+  font-weight: var(--stronger);
   text-wrap: balance;
 }
 
@@ -2443,7 +2488,7 @@ a.sub:active {
 }
 
 .sub .name[data-unread="true"] {
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .sub .line,
@@ -2502,7 +2547,7 @@ a.sub:active {
   padding-block: 16px 4px;
   color: var(--quiet);
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .started-page ul {
@@ -3045,7 +3090,7 @@ img[data-awaited] {
   margin: 0;
   overflow: hidden;
   font-size: var(--text-body);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3609,7 +3654,7 @@ img[data-awaited] {
 .place-name {
   margin: 0;
   font-size: var(--text-body);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 1.25;
 }
 
@@ -3633,7 +3678,7 @@ img[data-awaited] {
 
 .place-slot {
   color: var(--semantic-color-text-primary);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .place-booked {
@@ -3643,7 +3688,7 @@ img[data-awaited] {
   background: var(--semantic-color-background-fill-ghost-positive-hover);
   color: var(--semantic-color-text-positive);
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .place-open-btn {
@@ -3726,7 +3771,7 @@ img[data-awaited] {
   background: rgb(0 0 0 / 0.65);
   color: #fff;
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -3935,7 +3980,7 @@ img[data-awaited] {
   min-inline-size: 0;
   overflow: hidden;
   font-size: var(--text-dense);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4144,13 +4189,13 @@ img[data-awaited] {
 
 .place-detail-titles h2 {
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 1.2;
 }
 
 .place-detail-slot {
   font-size: var(--text-dense);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .place-detail-status {
@@ -4646,7 +4691,7 @@ img[data-awaited] {
 .approval h3 {
   margin: 0;
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .approval .warning {
@@ -4850,7 +4895,7 @@ img[data-awaited] {
   text-align: start;
 
   > strong {
-    font-weight: 600;
+    font-weight: var(--strong);
   }
 
   .letter {
@@ -4876,7 +4921,7 @@ img[data-awaited] {
 .letter-more {
   color: var(--accent-text);
   font-size: var(--text-dense);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .letter-opener {
@@ -5138,9 +5183,13 @@ img[data-awaited] {
   color: var(--quiet);
 }
 
+.question p a {
+  color: var(--semantic-color-text-primary);
+}
+
 .question h3 {
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .option {
@@ -5514,7 +5563,7 @@ img[data-awaited] {
 
 .says b {
   display: block;
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .says .pick {
@@ -5554,7 +5603,7 @@ img[data-awaited] {
   border-radius: var(--round-full);
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
+  font-weight: var(--strong);
   transition: var(--press);
 }
 
@@ -5691,7 +5740,7 @@ img[data-awaited] {
   flex: 1;
   min-inline-size: 0;
   overflow: hidden;
-  font-weight: 600;
+  font-weight: var(--strong);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5783,7 +5832,7 @@ img[data-awaited] {
 
 .question .fields b {
   color: var(--semantic-color-text-primary);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .question .fields .inline {
@@ -5865,7 +5914,7 @@ img[data-awaited] {
 
 .topics-line b {
   flex: none;
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .topics-line .gist {
@@ -5942,7 +5991,7 @@ img[data-awaited] {
 .topic h3 {
   margin: 0;
   font-size: var(--text-body);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .topic[data-state="done"] h3 {
@@ -5992,7 +6041,7 @@ img[data-awaited] {
   gap: 12px;
   margin: 0 0 4px;
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .hand-back .inside {
@@ -6085,7 +6134,7 @@ img[data-awaited] {
 
 .answer :is(h1, h2, h3, h4, h5, h6) {
   font-size: var(--answer-text);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 1.35;
 }
 
@@ -6893,7 +6942,7 @@ button.chip-picture {
   color: var(--semantic-color-text-negative);
   font: inherit;
   font-size: var(--text-dense);
-  font-weight: 600;
+  font-weight: var(--strong);
   cursor: pointer;
 }
 
@@ -6920,7 +6969,7 @@ button.chip-picture {
   border: 2px dashed var(--accent);
   border-radius: var(--round-card);
   background: color-mix(in srgb, var(--semantic-color-background-canvas) 80%, transparent);
-  font-weight: 600;
+  font-weight: var(--strong);
   pointer-events: none;
 }
 
@@ -7081,7 +7130,7 @@ button.chip-picture {
 .models-page > h2 {
   margin: 16px 0 0;
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .bar-left {
@@ -7218,7 +7267,7 @@ dialog.later {
 
 dialog.later h2 {
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 @media (hover: hover) {
@@ -7401,7 +7450,7 @@ dialog.later h2 {
   inset: -2px -6px auto auto;
   color: var(--quiet);
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 1;
 }
 
@@ -7872,7 +7921,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 .levels > [data-pressed] {
   background: var(--semantic-color-background-fill-secondary-active);
   color: var(--semantic-color-text-primary);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .levels:has(> :nth-child(7)) > * {
@@ -8163,7 +8212,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 .picker .name {
   margin: 0;
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 22px;
 }
 
@@ -8301,7 +8350,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   padding-block: 6px 2px;
   padding-inline-start: 44px;
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--strong);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -8720,7 +8769,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 .file-text[data-look="sheets"] h2 {
   padding: 16px 16px 8px;
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .file-table [data-row]::before,
@@ -8832,7 +8881,7 @@ form.file-dock > q {
 }
 
 .file-other > .name {
-  font-weight: 600;
+  font-weight: var(--strong);
   overflow-wrap: anywhere;
 }
 
@@ -9452,7 +9501,7 @@ button.number {
   margin: 0;
   min-block-size: 32px;
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 1.3;
   transition: opacity 160ms;
 }
@@ -9700,7 +9749,7 @@ button.number {
   margin: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-head);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 22px;
   white-space: normal;
 }
@@ -9827,7 +9876,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
   .settings-index .item-head[aria-current] {
     background: var(--fill);
-    font-weight: 600;
+    font-weight: var(--strong);
   }
 
   .settings-index .item-head > svg:first-child {
@@ -10156,7 +10205,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   gap: 10px;
   padding-inline: 4px;
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 28px;
 }
 
@@ -10196,7 +10245,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 .settings-strip a[aria-current] {
   background: var(--fill);
   color: var(--semantic-color-text-primary);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .settings-part > button {
@@ -10221,7 +10270,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   padding-inline: 16px;
   color: var(--quiet);
   font-size: var(--text-dense);
-  font-weight: 600;
+  font-weight: var(--strong);
   line-height: 20px;
 }
 
@@ -10351,7 +10400,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 .item-head > .value:not(.quiet) {
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .item-head > .value + svg,
@@ -10443,7 +10492,7 @@ fieldset.does {
 
 .does .plain {
   color: inherit;
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .does .plain[data-risky] {
@@ -10541,7 +10590,7 @@ fieldset.does {
 .fields .typed code {
   font-family: var(--mono);
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: var(--strong);
   letter-spacing: 0.06em;
   user-select: all;
   -webkit-user-select: all;
@@ -10586,7 +10635,7 @@ fieldset.does {
   block-size: 32px;
   border-radius: var(--round-small);
   background: light-dark(#fff, var(--fill));
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .directory ul {
@@ -10636,7 +10685,7 @@ fieldset.does {
 .how-to .plain {
   margin: 0 0 -8px -10px;
   color: inherit;
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .link {
@@ -10703,7 +10752,7 @@ fieldset.does {
 }
 
 .list .name[data-unread="true"] {
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 /* A long name takes the room of its owner's. */
@@ -10976,7 +11025,7 @@ fieldset.does {
   min-block-size: 40px;
   padding-inline: 12px;
   color: var(--semantic-color-text-link);
-  font-weight: 600;
+  font-weight: var(--strong);
 }
 
 .toast button[aria-label],

@@ -52,7 +52,7 @@ const cacheOf = (path: string): string =>
       : "no-store";
 
 /** Of the script in `index.html` that sets the page's colours and lets the opening cloud squish before the bundle loads. */
-export const FIRST_SCRIPT = "sha256-ir6CmGNPgz4UIyY4ZdOPK7eWGunekKWydJnOQGrRtBk=";
+export const FIRST_SCRIPT = "sha256-UOVfaDsYiAlIBvYYj2aFQOxRdqMTJo+8+JOm28Wmqj4=";
 
 const PAGE_HEADERS = {
   "content-security-policy": [

@@ -31,19 +31,19 @@ const escapeHtml = (text: string): string =>
  */
 const STYLE = `
 :root {
-  color-scheme: light dark;
-  --text: light-dark(#0d0f22, #fff4ec);
-  --quiet: light-dark(#545b76, #a9abb6);
-  --canvas: light-dark(#f8fafe, #171930);
-  --accent: light-dark(#2b2d58, #f6d9c8);
-  --on-accent: light-dark(#ffffff, #2b2d58);
-  --cloud: light-dark(#ffffff, #f6d9c9);
-  --cloud-edge: light-dark(#b3cbea, #f6d9c9);
-  --cloud-paws: light-dark(#98b8e2, #dba48c);
+  color-scheme: dark;
+  --text: #fff4ec;
+  --quiet: #a9abb6;
+  --canvas: #171930;
+  --accent: #f6d9c8;
+  --on-accent: #2b2d58;
+  --cloud: #f6d9c9;
+  --cloud-edge: #f6d9c9;
+  --cloud-paws: #dba48c;
   --cloud-eyes: #2b2f55;
   --bar: 0px;
 }
-:root[data-look="failed"] { --cloud: light-dark(#e0705c, #e67e6c); --cloud-edge: var(--cloud); --cloud-paws: light-dark(#b9503d, #c25e4d); }
+:root[data-look="failed"] { --cloud: #e67e6c; --cloud-edge: var(--cloud); --cloud-paws: #c25e4d; }
 * { box-sizing: border-box; }
 html { background: var(--canvas); -webkit-text-size-adjust: 100%; }
 body {
@@ -200,17 +200,17 @@ export const settingsPage = (domain: string): string | undefined =>
 
 const PAIR_STYLE = `
 :root {
-  color-scheme: light dark;
-  --text: light-dark(#0d0f22, #fff4ec);
-  --quiet: light-dark(#545b76, #a9abb6);
-  --canvas: light-dark(#f8fafe, #171930);
-  --surface: light-dark(#ffffff, #20233d);
-  --line: light-dark(rgba(13, 15, 34, 0.12), rgba(255, 244, 236, 0.14));
-  --accent: light-dark(#2b2d58, #f6d9c8);
-  --on-accent: light-dark(#ffffff, #2b2d58);
-  --error: light-dark(#b9382c, #ff8f82);
-  --cloud: light-dark(#ffffff, #f6d9c9);
-  --cloud-edge: light-dark(#b3cbea, #f6d9c9);
+  color-scheme: dark;
+  --text: #fff4ec;
+  --quiet: #a9abb6;
+  --canvas: #171930;
+  --surface: #20233d;
+  --line: rgba(255, 244, 236, 0.14);
+  --accent: #f6d9c8;
+  --on-accent: #2b2d58;
+  --error: #ff8f82;
+  --cloud: #f6d9c9;
+  --cloud-edge: #f6d9c9;
   --cloud-eyes: #2b2f55;
 }
 * { box-sizing: border-box; }

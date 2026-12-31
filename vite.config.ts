@@ -188,11 +188,18 @@ const namedFiles: Plugin = {
   },
 };
 
+// The first browsers with `light-dark()`, which the page's sky needs unrewritten: rewritten, a colour is settled at the
+// root and no part of the page can be dusk by day.
+const LIGHT_DARK_BROWSERS = ["chrome123", "edge123", "firefox120", "safari17.5", "ios17.5"];
+
 export default defineConfig((run) => ({
   publicDir: "web/public",
   environments: {
     client: {
-      build: { rolldownOptions: { output: { codeSplitting: { groups: pageChunks } } } },
+      build: {
+        cssTarget: LIGHT_DARK_BROWSERS,
+        rolldownOptions: { output: { codeSplitting: { groups: pageChunks } } },
+      },
     },
   },
   define: {

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 export type ColorScheme = "light" | "dark";
 export type Appearance = ColorScheme | "system";
@@ -18,6 +18,13 @@ function colorSchemeNow(): ColorScheme {
   return appearance === "system" ? (darkDevice.matches ? "dark" : "light") : appearance;
 }
 
+const PAPER = "#ffffff";
+const DUSK = "#171930";
+let isSkyAtTop = false;
+let isOpening =
+  document.getElementById("opening") !== null &&
+  window.matchMedia("(display-mode: standalone)").matches;
+
 function apply(): void {
   const appearance = appearanceNow();
   const root = document.documentElement;
@@ -35,6 +42,9 @@ function apply(): void {
         : appearance === scheme
           ? "all"
           : "not all";
+    if (scheme === "light") {
+      meta.content = isSkyAtTop || isOpening ? DUSK : PAPER;
+    }
   }
   for (const listener of listeners) {
     listener();
@@ -59,6 +69,22 @@ export function followAppearance(): void {
       apply();
     }
   });
+  document.addEventListener(
+    "opening-off",
+    () => {
+      isOpening = false;
+      apply();
+    },
+    { once: true },
+  );
+}
+
+/** By day the phone's bars are paper, and dusk while the sky is at the top of the page: on Focus and over the menu. */
+export function useSkyAtTop(isAtTop: boolean): void {
+  useEffect(() => {
+    isSkyAtTop = isAtTop;
+    apply();
+  }, [isAtTop]);
 }
 
 function subscribe(listener: () => void): () => void {
