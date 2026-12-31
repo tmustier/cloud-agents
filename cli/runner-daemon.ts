@@ -63,4 +63,6 @@ if (values.try) {
     ),
     isReplaced: () => isReplaced(copy),
   });
+  // The socket of a dead connection would keep the process.
+  process.exit();
 }

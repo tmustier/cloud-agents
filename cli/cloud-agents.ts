@@ -1863,6 +1863,10 @@ async function printed(shellCommand: string): Promise<string> {
 if (import.meta.main) {
   try {
     await main(process.argv.slice(2));
+    if (process.argv[2] === "runner") {
+      // The socket of a dead connection would keep the process.
+      process.exit();
+    }
   } catch (error: unknown) {
     console.error(formatError(error));
     process.exit(1);

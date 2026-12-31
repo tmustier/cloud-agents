@@ -11,7 +11,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { once } from "node:events";
 import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -34,6 +36,28 @@ function helper(name: string, script: string): string {
   chmodSync(path, 0o755);
   return path;
 }
+
+it("ends when told to, also over a connection that no longer answers", async () => {
+  const server = createTcpServer((socket) => socket.on("error", () => {}));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("The server has no port");
+  }
+  const runner = spawn(process.execPath, [join(ROOT, "cli", "runner-daemon.ts"), "mac"], {
+    env: {
+      ...process.env,
+      CLOUD_AGENTS_URL: `http://127.0.0.1:${address.port}`,
+      CLOUD_AGENTS_RUNNER_TOKEN: "test",
+    },
+  });
+  const ended = once(runner, "exit");
+  await once(server, "connection");
+  runner.kill();
+  expect(await ended).toEqual([0, null]);
+  server.close();
+}, 20_000);
 
 describe("the runner's own copy", () => {
   it("works without the checkout it came from, and gives way to a newer one as a whole", async () => {
@@ -178,7 +202,7 @@ it("installs over an older runner, keeps its Node and folder, and updates withou
     });
     expect(connections).toBe(1);
   } finally {
-    spawn(join(bin, "launchctl"), ["bootout"], { env });
+    await once(spawn(join(bin, "launchctl"), ["bootout"], { env }), "close");
     sockets.close();
     server.close();
     server.closeAllConnections();

@@ -17,6 +17,8 @@ import {
 const PING_INTERVAL_MS = 25_000;
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
+// agent-default (not a user rule): 2026-12-31 — for the Worker to answer a goodbye; over a dead connection none comes.
+const GOODBYE_MS = 2000;
 
 export type StartRunnerOptions = {
   shareNetwork?: boolean;
@@ -88,7 +90,7 @@ function toWebSocketUrl(httpUrl: string, runnerId: string): string {
 }
 
 /**
- * Runs a long-lived outbound runner daemon that connects to the Worker's `Runner` Durable Object,
+ * Runs, until told to stop, an outbound runner daemon that connects to the Worker's `Runner` Durable Object,
  * multiplexes `pi-env serve` child processes per session, and reconnects automatically with backoff.
  */
 export async function runOutboundRunner(options: StartRunnerOptions): Promise<void> {
@@ -99,13 +101,13 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
   const wsUrl = toWebSocketUrl(options.workerUrl, options.runnerId);
   let stopping = false;
   let cancelBackoff: (() => void) | undefined;
-  let activeWs: WebSocket | undefined;
+  let leave: (() => void) | undefined;
   let backoffMs = INITIAL_BACKOFF_MS;
 
   const stop = () => {
     stopping = true;
     cancelBackoff?.();
-    activeWs?.close(1000, "runner shutting down");
+    leave?.();
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -124,11 +126,11 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
           console.log(`[runner:${options.runnerId}] a newer copy is in place; ending to start it`);
           stop();
         },
-        onSocket: (ws) => {
-          activeWs = ws;
+        onLeave: (leaving) => {
+          leave = leaving;
         },
       });
-      activeWs = undefined;
+      leave = undefined;
       if (stopping) {
         return;
       }
@@ -178,7 +180,7 @@ async function connectOnce(input: {
   wsUrl: string;
   capabilities: Array<string>;
   options: StartRunnerOptions;
-  onSocket: (ws: WebSocket) => void;
+  onLeave: (leave: () => void) => void;
   onReplaced: () => void;
 }): Promise<boolean> {
   const network = input.options.shareNetwork ? new SharedNetwork() : undefined;
@@ -196,9 +198,8 @@ async function connectOnce(input: {
   return new Promise<boolean>((resolve) => {
     const ws = openAuthenticatedWebSocket(input.wsUrl, input.options.token);
     ws.binaryType = "arraybuffer";
-    input.onSocket(ws);
-
     let pingTimer: ReturnType<typeof setInterval> | undefined;
+    let goodbyeTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (phase === "closed") {
         return;
@@ -207,10 +208,17 @@ async function connectOnce(input: {
       if (pingTimer !== undefined) {
         clearInterval(pingTimer);
       }
+      clearTimeout(goodbyeTimer);
       network?.disconnect();
       cleanupSessions();
       resolve(wasOpen);
     };
+    input.onLeave(() => {
+      ws.close(1000, "runner shutting down");
+      if (phase !== "closed") {
+        goodbyeTimer ??= setTimeout(finish, GOODBYE_MS);
+      }
+    });
 
     ws.addEventListener("open", () => {
       if (phase !== "connecting") {
@@ -236,7 +244,6 @@ async function connectOnce(input: {
       pingTimer = setInterval(() => {
         if (sessions.size === 0 && input.options.isReplaced?.() === true) {
           input.onReplaced();
-          finish();
           return;
         }
         if (!isAnswered) {

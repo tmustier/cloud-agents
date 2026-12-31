@@ -20,6 +20,12 @@ const names = { cloudflare: "Cloudflare", e2b: "E2B", sailbox: "Sailbox" };
 const name = (provider: SandboxProvider | "random" | undefined) =>
   provider === undefined ? "Default" : provider === "random" ? "Automatic" : names[provider];
 
+const OFF = { offline: "Offline", "not working": "Not working" } as const;
+
+function notOnline(runner: RunnerRecord): "offline" | "not working" {
+  return runner.problem === undefined ? "offline" : "not working";
+}
+
 function runnerMeta(runner: RunnerRecord): string {
   const parts = [
     runner.hostname !== undefined && runner.hostname !== runner.name ? runner.hostname : undefined,
@@ -145,11 +151,7 @@ function Options({
                   {runner.name || runner.id}
                   <span className="quiet">
                     <span className="runner-state" data-online={runner.online ? "" : undefined}>
-                      {runner.online
-                        ? "Online"
-                        : runner.problem === undefined
-                          ? "Offline"
-                          : "Not working"}
+                      {runner.online ? "Online" : OFF[notOnline(runner)]}
                     </span>
                     {meta !== "" && ` · ${meta}`}
                   </span>
@@ -241,7 +243,7 @@ export function SandboxPicker({
             <DesktopIcon />
             <span className="gist">{pickedRunner?.name || runnerIdOf(value)}</span>
             <span className="from">
-              {pickedRunner?.online === false ? "Runner · offline" : "Runner"}
+              {pickedRunner?.online === false ? `Runner · ${notOnline(pickedRunner)}` : "Runner"}
             </span>
             <UnfoldMoreIcon />
           </>
