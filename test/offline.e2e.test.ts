@@ -5735,6 +5735,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`document.querySelector(".place-shade").click()`);
       await areSizes(1, 0);
       await listDotShows(true);
+
+      await until(`document.querySelector("main").dataset.cloudOut === undefined`);
+      await page.run(`document.querySelector('.place-menu a[href="/settings"]').click()`);
+      await until(`document.querySelector("main").dataset.over === ""`);
+      await page.run(`history.back()`);
+      await until(`document.querySelector("main").dataset.over === undefined`);
+      await page.run(`document.querySelector(".list [data-menu-button]").click()`);
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+      await areSizes(0, 1);
+      const { value: opened } = await page.run(`(async () => {
+        const main = document.querySelector("main");
+        const flies = () =>
+          [".menu-cloud", ".menu-dot"].filter((one) => getComputedStyle(document.querySelector(one)).visibility === "visible");
+        document.querySelector('.place-menu a[href="/archive"]').click();
+        while (main.dataset.menu !== undefined || document.querySelector(".place [data-menu-button]") === null) {
+          await new Promise(requestAnimationFrame);
+        }
+        const before = flies();
+        const over = new Promise((resolve) => {
+          new MutationObserver(() => resolve(flies())).observe(main, { attributeFilter: ["data-over"] });
+        });
+        history.forward();
+        return { before, over: await over, path: location.pathname };
+      })()`);
+      expect(opened, "what still flies as Settings opens over the place").toEqual({
+        before: [".menu-cloud", ".menu-dot"],
+        over: [],
+        path: "/settings",
+      });
     });
   });
 

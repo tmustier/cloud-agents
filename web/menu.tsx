@@ -34,6 +34,7 @@ import {
   letCloudOut,
   lookAt,
   puffUp,
+  putCloudBack,
   slideScreenIn,
   takeCloudBack,
 } from "./menu-cloud.ts";
@@ -604,9 +605,13 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       ) {
         slideScreenIn(main.current);
       }
-      void takeCloudBack(main.current);
+      if (isOn) {
+        void takeCloudBack(main.current);
+      } else {
+        putCloudBack(main.current);
+      }
     }
-  }, [main, isOpen, place, wants.isAtOnce]);
+  }, [main, isOn, isOpen, place, wants.isAtOnce]);
   useEffect(() => {
     const element = main.current;
     if (element === null || !isOn || picker === undefined) {

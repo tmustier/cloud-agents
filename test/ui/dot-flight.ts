@@ -11,8 +11,9 @@ const centreOf = (one: Element) => {
 };
 
 /**
- * Notes when the dot flies over a screen that has none on its menu button, or leaves or lands beside the one it has.
- * It looks as the menu says that it begins and ends, before the next frame is drawn.
+ * Notes when the dot flies over a screen that has none on its menu button or that opened over the places, or leaves or
+ * lands beside the one it has. It looks as the menu says that it begins and ends and as a screen opens, before the next
+ * frame is drawn.
  */
 export function watchDotFlights(window: Window): Set<string> {
   const { document } = window;
@@ -26,7 +27,10 @@ export function watchDotFlights(window: Window): Set<string> {
     const isFlying = isOut && dot !== null && dot.checkVisibility({ visibilityProperty: true });
     const begins = isOut && !wasOut && main?.dataset["menuPeek"] === undefined;
     const ends = !isOut && wasOut && wasFlying;
-    if (main !== null && dot !== null && (isFlying || ends)) {
+    const isOver = main?.dataset["over"] !== undefined;
+    if (isOver && isFlying) {
+      found.add(`${document.location.pathname}: the dot flies over the screen that opened`);
+    } else if (main !== null && dot !== null && !isOver && (isFlying || ends)) {
       const screen =
         main.querySelector(":scope > .place:not([data-under])") ??
         main.querySelector(":scope > .list");
@@ -50,7 +54,7 @@ export function watchDotFlights(window: Window): Set<string> {
   };
   new MutationObserver(look).observe(document, {
     subtree: true,
-    attributeFilter: ["data-menu", "data-menu-peek", "data-cloud-out"],
+    attributeFilter: ["data-menu", "data-menu-peek", "data-cloud-out", "data-over"],
   });
   return found;
 }

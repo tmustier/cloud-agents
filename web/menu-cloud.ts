@@ -251,3 +251,10 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
     }
   }
 }
+
+/** Has it be in its place without a flight there, as another screen lies over the one it was flying to. */
+export function putCloudBack(main: HTMLElement): void {
+  nextGeneration(main);
+  delete main.dataset["cloudOut"];
+  delete cloudOf(main)?.dataset["puffed"];
+}
