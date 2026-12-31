@@ -48,6 +48,8 @@ type Kept = Omit<Schedule, "startedAt"> & {
   command?: { seconds: number; output: string; doing?: string };
   /** Whether the agent knows that its script fails. */
   isFailing?: boolean;
+  /** Came due while the agent couldn't act, and hasn't run since. */
+  isResting?: boolean;
 };
 
 function inProgress(schedule: Kept): boolean {
@@ -84,7 +86,10 @@ export class Schedules extends LifecycleCapability {
   readonly #wake: (id: string, text: string) => Promise<void>;
   readonly #unanswered: () => Promise<Array<string>>;
   readonly #changed: (schedules: Array<Schedule>) => Promise<void>;
+  readonly #canAct: () => Promise<boolean>;
+  readonly #rested: ((schedule: Schedule) => Promise<void>) | undefined;
   #revision = 0;
+  #published: string | undefined;
 
   constructor(options: {
     sql: Sql;
@@ -95,6 +100,13 @@ export class Schedules extends LifecycleCapability {
     /** The ids of messages the agent has not finished with. */
     unanswered: () => Promise<Array<string>>;
     changed: (schedules: Array<Schedule>) => Promise<void>;
+    /**
+     * Whether the agent can act on what a schedule brings. While it can't, as when its last run failed, a schedule that
+     * comes due rests instead of running, until `resume`.
+     */
+    canAct?: () => Promise<boolean>;
+    /** Hears of a schedule that began to rest. */
+    rested?: (schedule: Schedule) => Promise<void>;
   }) {
     super("cloud-agent-schedules");
     this.#sql = options.sql;
@@ -103,12 +115,19 @@ export class Schedules extends LifecycleCapability {
     this.#wake = options.wake;
     this.#unanswered = options.unanswered;
     this.#changed = options.changed;
+    this.#canAct = options.canAct ?? (async () => true);
+    this.#rested = options.rested;
     this.#sql.exec(
       "CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, schedule TEXT NOT NULL)",
     );
   }
 
   override async onStart(): Promise<void> {
+    await this.resume();
+  }
+
+  /** Has each schedule that rests without being paused come due again at its time, as when the agent runs again. */
+  async resume(): Promise<void> {
     for (const schedule of this.#all()) {
       if (
         (schedule.isPaused !== true || inProgress(schedule)) &&
@@ -263,6 +282,15 @@ export class Schedules extends LifecycleCapability {
       (!inProgress(schedule) && (schedule.nextAt > Date.now() || schedule.isPaused === true))
     ) {
       return this.#publish(job.id);
+    }
+    if (!inProgress(schedule) && schedule.command === undefined) {
+      if (!(await this.#canAct())) {
+        return this.#holdOff(schedule);
+      }
+      if (schedule.isResting === true) {
+        const { isResting: _isResting, ...awake } = schedule;
+        this.#write(awake);
+      }
     }
     if (schedule.run.kind === "delivering") {
       return this.#finish(schedule, schedule.run.end);
@@ -499,12 +527,30 @@ export class Schedules extends LifecycleCapability {
     let sent: number;
     do {
       sent = this.#revision;
-      await this.#changed(this.list());
+      const list = this.list();
+      const listed = JSON.stringify(list);
+      if (listed !== this.#published) {
+        await this.#changed(list);
+        this.#published = listed;
+      }
     } while (sent !== this.#revision);
     const current = id === undefined ? undefined : this.#get(id);
     return current === undefined || current.isPaused === true
       ? undefined
       : { rescheduleAt: current.nextAt };
+  }
+
+  async #holdOff(schedule: Kept): Promise<LifecycleJobOutcome> {
+    if (schedule.isResting !== true) {
+      this.#write({ ...schedule, isResting: true });
+      await this.#rested?.(publicPart(schedule)).catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({ event: "schedule_rest_notice_failed", error: formatError(error) }),
+        );
+      });
+    }
+    return undefined;
   }
 
   async #killQuietly(id: string, scriptId: string): Promise<void> {

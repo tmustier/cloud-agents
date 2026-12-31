@@ -117,6 +117,71 @@ describe("a schedule", () => {
     expect(jobs.get(id)).toBe(NOON + 6 * HOUR);
   });
 
+  it("rests while its agent can't act, and comes due again once the agent runs", async () => {
+    const { schedules, hourly, work, one, told, options } = setUp(() => ({
+      exitCode: 0,
+      output: "same news",
+      errors: "",
+    }));
+    let canAct = false;
+    const rested = vi.fn(async (_schedule: Schedule) => {});
+    const held = new Schedules({ ...options, canAct: async () => canAct, rested });
+    const { id } = await hourly("echo same news");
+    vi.setSystemTime(NOON + HOUR);
+    expect(await held.onJob(due(id))).toBeUndefined();
+    jobs.delete(id);
+    expect(rested).toHaveBeenCalledOnce();
+    expect(rested).toHaveBeenCalledWith(expect.objectContaining({ id, message: "Look" }));
+    await new Schedules({ ...options, canAct: async () => false, rested }).onStart();
+    expect(await held.onJob(due(id))).toBeUndefined();
+    jobs.delete(id);
+    expect(rested).toHaveBeenCalledOnce();
+    vi.setSystemTime(NOON + 5 * HOUR);
+    expect(jobs.has(id)).toBe(false);
+    expect(options.machine.start).not.toHaveBeenCalled();
+    expect(told).toEqual([]);
+    expect(one()).toMatchObject({ nextAt: NOON + HOUR });
+    expect(one()).not.toHaveProperty("last");
+
+    await held.resume();
+    expect(jobs.get(id)).toBe(NOON + HOUR);
+    expect(await held.onJob(due(id))).toBeUndefined();
+    jobs.delete(id);
+    canAct = true;
+    await held.resume();
+    await work(id);
+    expect(options.machine.start).toHaveBeenCalledOnce();
+    expect(told).toHaveLength(1);
+    expect(one()).toMatchObject({ nextAt: NOON + 6 * HOUR, runs: { all: 1, woke: 1 } });
+    canAct = false;
+    vi.setSystemTime(NOON + 6 * HOUR);
+    expect(await held.onJob(due(id))).toBeUndefined();
+    expect(rested).toHaveBeenCalledTimes(2);
+    expect(await schedules.run(id)).toBe("started");
+  });
+
+  it("runs when it is told to, also while its agent can't act", async () => {
+    const { hourly, told, options } = setUp();
+    const held = new Schedules({ ...options, canAct: async () => false });
+    const { id } = await hourly();
+    vi.setSystemTime(NOON + 10 * 60_000);
+    expect(await held.run(id)).toBe("started");
+    await held.onJob(due(id));
+    expect(told).toHaveLength(1);
+  });
+
+  it("doesn't send the list again when nothing in it changed", async () => {
+    const { schedules, hourly, options } = setUp();
+    const { id } = await hourly();
+    options.changed.mockClear();
+    vi.setSystemTime(NOON + HOUR / 2);
+    expect(await schedules.onJob(due(id))).toEqual({ rescheduleAt: NOON + HOUR });
+    expect(await schedules.onJob(due(id))).toEqual({ rescheduleAt: NOON + HOUR });
+    expect(options.changed).not.toHaveBeenCalled();
+    await schedules.pause(id, true);
+    expect(options.changed).toHaveBeenCalledOnce();
+  });
+
   it("is paused once the run that has begun is over", async () => {
     const { schedules, hourly, one } = setUp();
     const { id } = await hourly("true");

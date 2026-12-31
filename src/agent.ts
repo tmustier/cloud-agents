@@ -1,4 +1,4 @@
-import { head, shortened } from "./clip.ts";
+import { head, onOneLine, shortened } from "./clip.ts";
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { automaticName } from "./agent-name.ts";
@@ -630,6 +630,9 @@ Reaching your owner: they see what you write here only when they open this conve
 Write plain English.`;
 }
 
+// agent-default (not a user rule): 2026-12-31 — how much of a resting schedule's message its agent's parent is told.
+const RESTING_LABEL = 120;
+
 export type AgentStatus = {
   id: string;
   owner?: string;
@@ -787,6 +790,7 @@ export class Agent extends DurableObject<Env> {
   readonly portals: Portals;
   readonly lifecycle: Lifecycle<Env>;
   readonly #wakeListeners = new Set<(wake: Wake) => void>();
+  #wasActive = false;
   readonly #models = createModels({ credentials: this.#credentials() });
   #compaction: CompactionSettings = {};
   /** Has a provider of models heed what is this conversation's. */
@@ -1638,6 +1642,15 @@ export class Agent extends DurableObject<Env> {
             onWake: (wake: Wake) => {
               baseOnWake?.(wake);
               this.#watchdog.watch(wake.active);
+              if (wake.active && !this.#wasActive) {
+                this.schedules.resume().catch((error: unknown) => {
+                  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+                  console.log(
+                    JSON.stringify({ event: "schedules_resume_failed", error: formatError(error) }),
+                  );
+                });
+              }
+              this.#wasActive = wake.active;
               for (const listener of this.#wakeListeners) {
                 listener(wake);
               }
@@ -1771,6 +1784,25 @@ export class Agent extends DurableObject<Env> {
       unanswered: async () => (await this.harness.pending()).map((op) => op.operationId),
       changed: async (schedules) => {
         await (await this.#control()).setSchedules(await this.#owner(), this.#selfId(), schedules);
+      },
+      canAct: async () => {
+        const { stopped, failure } = await this.#state();
+        return !stopped && failure === undefined;
+      },
+      rested: async (schedule) => {
+        const record = this.ctx.storage.kv.get<AgentRecord>("record");
+        if (record?.parentId === undefined) {
+          return;
+        }
+        await exports.Agent.getByName(record.parentId).deliver({
+          id: `schedule-rests:${record.id}:${schedule.id}:${schedule.nextAt}`,
+          owner: record.owner,
+          requester: record.id,
+          author: record.name,
+          source: "agent",
+          text: `My last run failed, so my schedule ${schedule.id} ("${shortened(onOneLine(schedule.message), RESTING_LABEL)}") rests: it runs no script and wakes nobody until I run again, which a message to me (${record.id}) starts.`,
+          keepOnAbort: true,
+        });
       },
     });
     const portalJobs = new PortalJobs({
