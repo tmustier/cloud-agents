@@ -31,7 +31,7 @@ merged='exec 2>&1; exec "$@"'
 if [ -n "$3" ]; then
   begun=$(date +%s%3N)
   timeout -s KILL "$3" sh -c "$merged" sh bash -c "$2" 9>&-; code=$?
-  if [ "$code" = 137 ] && [ $(($(date +%s%3N) - begun)) -ge "$4" ]; then touch "$1/timed-out"; fi
+  if { [ "$code" = 124 ] || [ "$code" = 137 ]; } && [ $(($(date +%s%3N) - begun)) -ge "$4" ]; then touch "$1/timed-out"; fi
 else
   sh -c "$merged" sh bash -c "$2" 9>&-; code=$?
 fi
@@ -160,7 +160,7 @@ export class LastingEnv extends RemoteExecutionEnv {
       await this.#kill(id);
       return result;
     }
-    if (result.value.exitCode === 137 && timeout !== undefined) {
+    if ((result.value.exitCode === 124 || result.value.exitCode === 137) && timeout !== undefined) {
       const isTimedOut = await this.exists(`${folder}/timed-out`, context);
       if (isTimedOut.ok && isTimedOut.value) {
         const error = new ExecutionError("timeout", `timeout:${timeout}`);

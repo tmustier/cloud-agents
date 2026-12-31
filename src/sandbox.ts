@@ -242,7 +242,7 @@ const ACTIVITY_LAG_MS = 15_000;
 
 const UNPACK = `
 set -o pipefail
-mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD}`;
+mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD} -p`;
 
 const RUN_ON_STAGED = 'exec < "$0"; rm -f -- "$0"; exec "$@"';
 

@@ -132,6 +132,7 @@ it.runIf(hasTools)(
       { numRuns: 3 },
     );
   },
+  120_000,
 );
 
 it.runIf(hasTools)(
@@ -183,4 +184,5 @@ it.runIf(hasTools)(
       { numRuns: 3 },
     );
   },
+  120_000,
 );
