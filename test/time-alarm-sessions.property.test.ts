@@ -97,3 +97,59 @@ it("one alarm answers every overlapping copy, including on failure; the next bat
     }),
   );
 });
+
+it("recovers a pending copy/trim/archive pass after DO eviction between setAlarm and alarm", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  using database = new DatabaseSync(":memory:");
+  const ctx = nodeState("sessions", nodeSql(database));
+  ctx.storage.setAlarm = vi.fn(async () => {});
+  const listed = Promise.withResolvers<void>();
+  const sessionsAgents = vi.fn(async () => {
+    await listed.promise;
+    return {
+      agents: [
+        {
+          id: "a",
+          name: "Example",
+          task: "Count",
+          model: "m",
+          status: "idle",
+          createdAt: 1,
+          updatedAt: 1,
+          usageCost: 0,
+          sandbox: true,
+        },
+      ],
+      full: true,
+    };
+  });
+  const sessionRows = vi.fn(async () => ({
+    messages: [],
+    toolCalls: [],
+    through: 5,
+    complete: true,
+  }));
+  objects.Control.getByName.mockClear().mockReturnValue(fake<Control>({ sessionsAgents }));
+  objects.Agent.getByName.mockClear().mockReturnValue(fake<Agent>({ sessionRows }));
+
+  const env = fake<Env>({ OWNER: "ada" });
+  const beforeEviction = new Sessions(ctx, env);
+  // Arm the alarm, then simulate DO eviction before alarm() fires.
+  void beforeEviction.copy("ada");
+  await Promise.resolve();
+  expect(sessionsAgents).not.toHaveBeenCalled();
+
+  const afterEviction = new Sessions(ctx, env);
+  const alarmWork = afterEviction.alarm();
+  // A caller arriving while the recovered alarm is running joins the in-flight pass.
+  const joined = afterEviction.copy("ada");
+  listed.resolve();
+  await alarmWork;
+  expect(await joined).toEqual([]);
+  expect(sessionsAgents).toHaveBeenCalledTimes(1);
+  expect(sessionRows).toHaveBeenCalledTimes(1);
+
+  // Subsequent spurious alarm is a no-op because durable pending state was cleared.
+  await afterEviction.alarm();
+  expect(sessionsAgents).toHaveBeenCalledTimes(1);
+});

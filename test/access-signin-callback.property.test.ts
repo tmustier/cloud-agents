@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { GmailSenders } from "../src/gmail-senders.ts";
+import { GmailSenders, SENDER_ASK_TTL_MS } from "../src/gmail-senders.ts";
 import { Directory, fake, temporaryState, objects, worker } from "./node-worker.ts";
 import type { Control } from "./node-worker.ts";
 import { fc } from "./property.ts";
@@ -176,4 +176,75 @@ it("sender sign-ins supersede only the same connector and notify just the reques
       },
     ),
   );
+});
+
+it("persists GmailSenders invalid_grant revocation and enforces senderAsk TTL", async () => {
+  let now = 1_800_000_000_000;
+  let stored: string | undefined = JSON.stringify({
+    app: { id: "app-id", secret: "app-secret" },
+    address: "me@example.org",
+    renewal: "refresh-1",
+    token: "expired-token",
+    until: now - 1000,
+  });
+  using state = temporaryState("control");
+  const senders = new GmailSenders({
+    kv: state.storage.kv,
+    read: () => stored,
+    write: (_id, value) => {
+      stored = value;
+    },
+    forget: () => {
+      stored = undefined;
+    },
+    apps: { read: () => undefined, forget: () => {} },
+    accountOf: async () => "me@example.org",
+    tell: () => {},
+    callbackUrl,
+    settings: undefined,
+    locked: async (_, work) => work(),
+    now: () => now,
+  });
+
+  let tokenRequests = 0;
+  vi.stubGlobal("fetch", async () => {
+    tokenRequests += 1;
+    return Response.json({ error: "invalid_grant" }, { status: 400 });
+  });
+  try {
+    expect(senders.stateOf("gmail")).toBe("active");
+    const first = await senders.token("gmail");
+    expect(first).toEqual({ problem: expect.stringContaining("Google ended") });
+    expect(tokenRequests).toBe(1);
+    expect(senders.hasEnded("gmail")).toBe(true);
+    expect(senders.stateOf("gmail")).toBe("revoked");
+
+    // Subsequent calls short-circuit on the persisted revocation without hitting Google again.
+    const second = await senders.token("gmail");
+    expect(second).toEqual({ problem: expect.stringContaining("Google ended") });
+    expect(tokenRequests).toBe(1);
+
+    // Expired senderAsk callbacks are rejected after SENDER_ASK_TTL_MS.
+    const started = await senders.connect("gmail", {
+      app: { id: "app-id", secret: "app-secret" },
+    });
+    if (!("authUrl" in started)) {
+      throw new Error("expected authUrl");
+    }
+    const oauthState = new URL(started.authUrl).searchParams.get("state") ?? "";
+    now += SENDER_ASK_TTL_MS + 1;
+    const expired = await senders.onRequest(
+      fake({ request: new Request(`${callbackUrl()}?state=${oauthState}&code=late`) }),
+    );
+    expect(expired?.status).toBe(400);
+    expect(await expired?.text()).toContain("expired");
+    expect(tokenRequests).toBe(1);
+
+    // Disconnect clears persisted revocation.
+    await senders.disconnect("gmail");
+    expect(senders.hasEnded("gmail")).toBe(false);
+    expect(senders.stateOf("gmail")).toBe("none");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

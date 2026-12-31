@@ -86,15 +86,33 @@ async function versionOf(code: string): Promise<string> {
   return Buffer.from(digest).toString("hex").slice(0, 16);
 }
 
+export type BridgeMachinePhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "booting" }
+  | { readonly kind: "open"; readonly turn: string }
+  | { readonly kind: "stopping" };
+
+type BootState = { ticket: string | undefined };
+
 /** The bridge on an agent's machine: started when it is not there, with a token only the agent's object knows. */
 export class BridgeMachine {
   readonly #host: BridgeHost;
-  #signInTicket: string | undefined;
-  #starting: Promise<Bridge> | undefined;
-  #stopping: Promise<void> = Promise.resolve();
+  #boot: { readonly state: BootState; readonly ready: Promise<Bridge> } | undefined;
+  #stop: Promise<void> | undefined;
 
   constructor(host: BridgeHost) {
     this.#host = host;
+  }
+
+  get phase(): BridgeMachinePhase {
+    if (this.#stop !== undefined) {
+      return { kind: "stopping" };
+    }
+    if (this.#boot !== undefined) {
+      return { kind: "booting" };
+    }
+    const open = this.openTurn;
+    return open === undefined ? { kind: "idle" } : { kind: "open", turn: open };
   }
 
   #bridgeOf({ token, epoch }: KeptBridge): Bridge {
@@ -125,9 +143,23 @@ export class BridgeMachine {
     return kept?.epoch === epoch ? this.#bridgeOf(kept) : undefined;
   }
 
+  async #waitForStop(): Promise<void> {
+    while (this.#stop !== undefined) {
+      await this.#stop;
+    }
+  }
+
+  #inFlightBoot(): Promise<Bridge> | undefined {
+    return this.#boot?.ready;
+  }
+
   /** The bridge for the next turn, once a stop that is under way is over: started if it does not run as it should. */
   async bridge(): Promise<Bridge> {
-    await this.#stopping;
+    await this.#waitForStop();
+    const firstBoot = this.#inFlightBoot();
+    if (firstBoot !== undefined) {
+      return firstBoot;
+    }
     const version = await versionOf(source);
     const kept = this.#host.kept.get();
     if (kept !== undefined && kept.isStale !== true) {
@@ -137,21 +169,34 @@ export class BridgeMachine {
         return bridge;
       }
     }
-    this.#starting ??= this.#start(kept, version).finally(() => {
-      this.#starting = undefined;
-    });
-    return this.#starting;
+    await this.#waitForStop();
+    const secondBoot = this.#inFlightBoot();
+    if (secondBoot !== undefined) {
+      return secondBoot;
+    }
+    const boot: BootState = { ticket: crypto.randomUUID() };
+    const deferred = Promise.withResolvers<Bridge>();
+    this.#boot = { state: boot, ready: deferred.promise };
+    void this.#start(kept, version, boot)
+      .then(deferred.resolve, deferred.reject)
+      .finally(() => {
+        boot.ticket = undefined;
+        if (this.#boot?.state === boot) {
+          this.#boot = undefined;
+        }
+      });
+    return deferred.promise;
   }
 
   consumeSignInTicket(ticket: string): boolean {
-    if (this.#signInTicket === undefined || ticket !== this.#signInTicket) {
+    if (this.#boot?.state.ticket === undefined || ticket !== this.#boot.state.ticket) {
       return false;
     }
-    this.#signInTicket = undefined;
+    this.#boot.state.ticket = undefined;
     return true;
   }
 
-  async #start(before: KeptBridge | undefined, version: string): Promise<Bridge> {
+  async #start(before: KeptBridge | undefined, version: string, boot: BootState): Promise<Bridge> {
     const next: KeptBridge = {
       token: randomHex(24),
       epoch: randomHex(4),
@@ -159,19 +204,13 @@ export class BridgeMachine {
       ...(before?.failure !== undefined && { failure: before.failure }),
     };
     const isReplaced = before?.isStale === true || before?.version !== version;
-    this.#signInTicket = crypto.randomUUID();
-    let said: string;
-    try {
-      said = await this.#host.run(START_BRIDGE, {
-        AGY_START: this.#signInTicket,
-        BRIDGE_TOKEN: next.token,
-        BRIDGE_EPOCH: next.epoch,
-        BRIDGE_KEPT: isReplaced ? "" : before.token,
-        BRIDGE_SOURCE: source,
-      });
-    } finally {
-      this.#signInTicket = undefined;
-    }
+    const said = await this.#host.run(START_BRIDGE, {
+      AGY_START: boot.ticket ?? "",
+      BRIDGE_TOKEN: next.token,
+      BRIDGE_EPOCH: next.epoch,
+      BRIDGE_KEPT: isReplaced ? "" : before.token,
+      BRIDGE_SOURCE: source,
+    });
     if (before !== undefined && /^RUNNING$/m.test(said)) {
       return this.#bridgeOf(before);
     }
@@ -236,9 +275,17 @@ export class BridgeMachine {
 
   /** Stops the CLI's turn beside the agent's own run, which `abort` ends. The next turn waits for the CLI's. */
   async stopWith<T>(abort: Promise<T>): Promise<T> {
-    this.#signInTicket = undefined;
-    this.#stopping = this.stopTurn();
-    const [ended] = await Promise.all([abort, this.#stopping]);
+    const prev = this.#stop ?? Promise.resolve();
+    const stopping = prev.then(() => this.stopTurn());
+    this.#stop = stopping;
+    const [ended] = await Promise.all([
+      abort,
+      stopping.finally(() => {
+        if (this.#stop === stopping) {
+          this.#stop = undefined;
+        }
+      }),
+    ]);
     return ended;
   }
 }

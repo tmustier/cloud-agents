@@ -91,7 +91,11 @@ describe("the workspace's members", () => {
       disabledAt: 5,
       displayName: "Robert",
     });
-    expect(all.upsert({ owner: "bob" }).disabledAt).toBeUndefined();
+    expect(all.upsert({ owner: "bob", displayName: "Rob", status: "preserve" })).toMatchObject({
+      disabledAt: 5,
+      displayName: "Rob",
+    });
+    expect(all.upsert({ owner: "bob", status: "enable" }).disabledAt).toBeUndefined();
   });
 
   it("name who shares agents to the others, while they are active", () => {

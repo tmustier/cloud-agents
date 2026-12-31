@@ -25,18 +25,36 @@ const ARCHIVE = "/run/desktop-profile.tar.gz";
 // agent-default (not a user rule): 2026-12-26 — Amp's interval for full profile saves.
 const EVERY_MS = 2 * 60_000;
 
+export type ProfileSavePhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "saving"; readonly stopping: boolean };
+
+type ActiveSave = {
+  readonly stopping: boolean;
+  readonly done: Promise<void>;
+};
+
+type ProfileMachine = Pick<SandboxMachine, "running" | "exec">;
+
 export class SandboxProfile {
-  readonly #machine: SandboxMachine;
+  readonly #machine: ProfileMachine;
   readonly #access: ProfileAccess;
   readonly #tell: (notice: string) => void;
   #timer?: ReturnType<typeof setTimeout>;
-  #saving?: Promise<void>;
+  #active?: ActiveSave;
+  #queuedStop?: Promise<void>;
   #until = 0;
 
-  constructor(machine: SandboxMachine, access: ProfileAccess, tell: (notice: string) => void) {
+  constructor(machine: ProfileMachine, access: ProfileAccess, tell: (notice: string) => void) {
     this.#machine = machine;
     this.#access = access;
     this.#tell = tell;
+  }
+
+  get phase(): ProfileSavePhase {
+    return this.#active === undefined
+      ? { kind: "idle" }
+      : { kind: "saving", stopping: this.#active.stopping };
   }
 
   get selected() {
@@ -103,17 +121,47 @@ export class SandboxProfile {
       clearTimeout(this.#timer);
       this.#timer = undefined;
       this.#until = 0;
-      await this.#saving?.catch(() => undefined);
+      if (this.#active?.stopping === true) {
+        return this.#active.done;
+      }
+      if (this.#queuedStop !== undefined) {
+        return this.#queuedStop;
+      }
+      if (this.#active !== undefined) {
+        const prior = this.#active.done;
+        const queued = prior
+          .catch(() => undefined)
+          .then(() => {
+            const latest = this.selected;
+            if (!latest || !this.#machine.running) {
+              return;
+            }
+            return this.#runSave(latest, true);
+          })
+          .finally(() => {
+            if (this.#queuedStop === queued) {
+              this.#queuedStop = undefined;
+            }
+          });
+        this.#queuedStop = queued;
+        return queued;
+      }
+      return this.#runSave(profile, true);
     }
-    if (this.#saving) {
-      return this.#saving;
+    if (this.#active !== undefined) {
+      return this.#active.done;
     }
-    this.#saving = this.#upload(profile, stopping);
-    try {
-      await this.#saving;
-    } finally {
-      this.#saving = undefined;
-    }
+    return this.#runSave(profile, false);
+  }
+
+  #runSave(profile: ChromeProfile, stopping: boolean): Promise<void> {
+    const done = this.#upload(profile, stopping).finally(() => {
+      if (this.#active?.done === done) {
+        this.#active = undefined;
+      }
+    });
+    this.#active = { stopping, done };
+    return done;
   }
 
   async #upload(profile: ChromeProfile, stopping: boolean): Promise<void> {

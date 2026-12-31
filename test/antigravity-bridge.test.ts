@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { scheduler } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { bridge, folder, freePort, memoryStore, received } from "./antigravity/run-bridge.ts";
@@ -691,5 +692,53 @@ describe("the Antigravity bridge", () => {
       { type: "text", text: "⚠ Disk almost full." },
       { type: "end", stop: "end", size: 100 },
     ]);
+  });
+
+  it("serializes POST /turns after an in-flight POST /compact and rejects concurrent compactions", async () => {
+    const dir = folder();
+    const { turn, untilEnd, call } = await bridge(dir, { STAND_IN_COMPACT_MS: "250" });
+    await turn("seed", "hello");
+    const seeded = await untilEnd();
+
+    // Start compaction, then race a second /compact and a POST /turns against it.
+    const compacting = call("POST", "/compact");
+    await scheduler.wait(40);
+    const overlapCompact = await call("POST", "/compact");
+    expect(overlapCompact).toEqual({
+      status: 409,
+      json: { error: "Compaction is already running" },
+    });
+
+    let compactDone = false;
+    const trackedCompact = compacting.then((res) => {
+      compactDone = true;
+      return res;
+    });
+    const afterCompact = turn("after", "serialized").then((entry) => ({
+      entry,
+      sawCompactDone: compactDone,
+    }));
+
+    const [compactResult, turnResult] = await Promise.all([trackedCompact, afterCompact]);
+    expect(compactResult).toEqual({
+      status: 200,
+      json: { compacted: true, used: 500, size: 1_048_576 },
+    });
+    expect(turnResult.sawCompactDone).toBe(true);
+    expect(turnResult.entry).toEqual({ turn: "after", from: seeded.length });
+    expect(without(await untilEnd(seeded.length))).toEqual([
+      { type: "text", text: "You said: serialized" },
+      { type: "end", stop: "end", size: 1_048_576 },
+    ]);
+
+    // Compaction while a turn is running is still rejected with 409.
+    await turn("busy", [{ text: "working" }, { hold: true }]);
+    await scheduler.wait(40);
+    expect(await call("POST", "/compact")).toEqual({
+      status: 409,
+      json: { error: "A turn is running" },
+    });
+    await call("POST", "/cancel");
+    await untilEnd(seeded.length + 2);
   });
 });

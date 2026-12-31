@@ -183,6 +183,11 @@ const STEPS = {
       run.release = resolve;
     });
   },
+  delay: async (_run, ms) => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  },
   usage: (run, given) => {
     const hasEnvelope =
       given &&
@@ -216,7 +221,12 @@ function stepsOf(prompt) {
   const texts = prompt.filter((block) => block.type === "text").map((block) => block.text);
   const last = texts.at(-1) ?? "";
   if (last === "/compact") {
-    return [{ usage: { used: 500, size: 1_048_576 } }, { text: "Compacted." }];
+    const compactMs = Number(process.env["STAND_IN_COMPACT_MS"] ?? 0);
+    return [
+      ...(compactMs > 0 ? [{ delay: compactMs }] : []),
+      { usage: { used: 500, size: 1_048_576 } },
+      { text: "Compacted." },
+    ];
   }
   if (last.startsWith("[")) {
     return JSON.parse(last);

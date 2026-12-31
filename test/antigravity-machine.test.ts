@@ -168,14 +168,53 @@ describe("the bridge on an agent's machine", () => {
 
   it("cancels only a turn that is open", async () => {
     const { bridge, asked, answers } = machine(["OK"]);
+    expect(bridge.phase).toEqual({ kind: "idle" });
     await bridge.bridge();
     answers({});
     await bridge.stopTurn();
     expect(asked).toEqual([]);
     bridge.opened("one");
+    expect(bridge.phase).toEqual({ kind: "open", turn: "one" });
     await bridge.stopWith(Promise.resolve());
     expect(asked).toEqual(["POST /cancel"]);
     expect(bridge.openTurn).toBeUndefined();
+    expect(bridge.phase).toEqual({ kind: "idle" });
+  });
+
+  it("does not invalidate an in-flight boot's sign-in ticket when stopWith runs concurrently", async () => {
+    let kept: KeptBridge | undefined;
+    const started = Promise.withResolvers<void>();
+    const finishBoot = Promise.withResolvers<string>();
+    let issuedTicket = "";
+    const machineUnderTest = new BridgeMachine({
+      visit: async () => undefined,
+      run: async (_script, env) => {
+        issuedTicket = env["AGY_START"] ?? "";
+        started.resolve();
+        return finishBoot.promise;
+      },
+      used: () => {},
+      kept: {
+        get: () => kept,
+        put: (next) => {
+          kept = next;
+        },
+      },
+    });
+
+    const booting = machineUnderTest.bridge();
+    await started.promise;
+    expect(machineUnderTest.phase).toEqual({ kind: "booting" });
+    expect(issuedTicket).not.toBe("");
+
+    await machineUnderTest.stopWith(Promise.resolve());
+    expect(machineUnderTest.phase).toEqual({ kind: "booting" });
+    expect(machineUnderTest.consumeSignInTicket(issuedTicket)).toBe(true);
+    expect(machineUnderTest.consumeSignInTicket(issuedTicket)).toBe(false);
+
+    finishBoot.resolve("OK");
+    await booting;
+    expect(machineUnderTest.phase).toEqual({ kind: "idle" });
   });
 });
 

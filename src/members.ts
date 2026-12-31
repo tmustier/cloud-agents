@@ -32,8 +32,12 @@ export function visibleMembers(
   }));
 }
 
+export type MemberStatusIntent = "preserve" | "enable";
+
 export type UpsertUserInput = {
-  keepDisabled?: true;
+  /** Explicit status transition intent; defaults to `"enable"` when omitted unless `keepDisabled` is true. */
+  status?: MemberStatusIntent;
+  keepDisabled?: boolean;
   owner: string;
   displayName?: string;
   /** Empty to remove it. */
@@ -41,6 +45,22 @@ export type UpsertUserInput = {
   slackUserId?: string;
   role?: UserRole;
 };
+
+export function memberStatusIntentOf(
+  input: Pick<UpsertUserInput, "status" | "keepDisabled">,
+): MemberStatusIntent {
+  if (input.status !== undefined) {
+    return input.status;
+  }
+  return input.keepDisabled === true ? "preserve" : "enable";
+}
+
+export function nextDisabledAt(
+  existingDisabledAt: number | undefined,
+  intent: MemberStatusIntent,
+): number | null {
+  return intent === "preserve" ? (existingDisabledAt ?? null) : null;
+}
 
 /** The workspace's members, in the `users` table of `Directory`. `primary` is the deployment's owner, always an admin. */
 export class Members {
@@ -121,6 +141,7 @@ export class Members {
     if (holder !== undefined && holder.owner !== owner) {
       throw new Error(`${holder.owner} already has the email ${email}`);
     }
+    const disabledAt = nextDisabledAt(existing?.disabledAt, memberStatusIntentOf(input));
     this.#sql.exec(
       `INSERT INTO users (owner, display_name, slack_user_id, role, created_at, disabled_at, email)
        VALUES (?, ?, ?, ?, ?, NULL, ?)
@@ -136,7 +157,7 @@ export class Members {
       role,
       existing?.createdAt ?? Date.now(),
       email,
-      input.keepDisabled ? (existing?.disabledAt ?? null) : null,
+      disabledAt,
     );
     const saved = this.user(owner);
     if (saved === undefined) {

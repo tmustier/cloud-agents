@@ -232,7 +232,7 @@ function keepMemory() {
       }
     });
 }
-setInterval(() => running !== null && keepMemory(), KEEP_EVERY_MS).unref();
+setInterval(() => currentRun() !== null && keepMemory(), KEEP_EVERY_MS).unref();
 
 function emit(turn, type, fields) {
   const event = { seq: events.length + 1, turn, type, ...fields };
@@ -405,7 +405,11 @@ let lastInstructions = undefined;
 let lastUsed = null;
 let lastSize = null;
 let options = null;
-let running = null;
+let activity = { kind: "idle" };
+
+function currentRun() {
+  return activity.kind === "starting" || activity.kind === "turn" ? activity.run : null;
+}
 
 function startAgy() {
   agyStarting ??= (async () => {
@@ -680,11 +684,16 @@ function startTurn(turn, request) {
     calls: new Map(),
     ready: null,
   };
-  running = run;
   run.ended = new Promise((resolve) => {
     run.end = resolve;
   });
-  run.ready = prepare(request);
+  activity = { kind: "starting", run, done: run.ended };
+  run.ready = prepare(request).then((isNew) => {
+    if (activity.kind === "starting" && activity.run === run) {
+      activity = { kind: "turn", run, done: run.ended };
+    }
+    return isNew;
+  });
   addPrompt(run, (isNew) => withEarlier(request.prompt, isNew, request));
 }
 
@@ -811,7 +820,9 @@ function finish(run) {
     ...(run.used !== undefined && { used: run.used }),
     ...(size !== undefined && { size }),
   });
-  running = null;
+  if ((activity.kind === "starting" || activity.kind === "turn") && activity.run === run) {
+    activity = { kind: "idle" };
+  }
   run.end();
   keepMemory();
 }
@@ -820,7 +831,7 @@ function finish(run) {
 const CANCEL_MS = 10_000;
 
 function cancel() {
-  const run = running;
+  const run = currentRun();
   if (!run || run.cancelled) {
     return;
   }
@@ -1050,7 +1061,7 @@ function onUpdate(params) {
       lastSize = update.size;
     }
   }
-  const run = running;
+  const run = currentRun();
   if (!run || run.sent === 0 || params.sessionId !== liveSession) {
     return;
   }
@@ -1121,7 +1132,7 @@ const STILL_WAITING =
   "This call is still waiting, maybe for your owner's yes on a card. It is not over, and calling it again would do it twice. Its result comes to you as a message once it is there, also after your turn has ended.";
 
 function callTool(params) {
-  const run = running;
+  const run = currentRun();
   if (!run) {
     return Promise.resolve({
       text: "No turn is running, so nothing can answer this.",
@@ -1254,24 +1265,31 @@ function isUnheard(turn) {
 
 async function postTurn(body) {
   const request = turnRequest(body);
-  while (running?.cancelled) {
-    await running.ended;
+  while (
+    activity.kind === "compacting" ||
+    ((activity.kind === "starting" || activity.kind === "turn") && activity.run.cancelled)
+  ) {
+    await activity.done;
   }
+  if (activity.kind === "closing") {
+    return { status: 503, json: { error: "The bridge is closing" } };
+  }
+  const active = currentRun();
   const known = state.turns[request.id];
   if (known && !isUnheard(known.turn)) {
-    return known;
+    return { status: 200, json: known };
   }
   const own = known ? `${request.id}~${events.length}` : request.id;
-  const entry = { turn: running ? running.turn : own, from: events.length };
+  const entry = { turn: active ? active.turn : own, from: events.length };
   state.turns[request.id] = entry;
   state.tools = request.tools;
   saveState();
-  if (running) {
-    addPrompt(running, () => request.prompt);
+  if (active) {
+    addPrompt(active, () => request.prompt);
   } else {
     startTurn(entry.turn, request);
   }
-  return entry;
+  return { status: 200, json: entry };
 }
 
 function parseResultContent(value) {
@@ -1308,9 +1326,10 @@ function postResult(body) {
     return { status: 404, json: { error: `No call has the id ${body.id}` } };
   }
   const content = parseResultContent(body.content);
-  const answer = running?.calls.get(body.id);
+  const run = currentRun();
+  const answer = run?.calls.get(body.id);
   if (answer) {
-    emit(running.turn, "result", { id: body.id });
+    emit(run.turn, "result", { id: body.id });
     answer({
       text: typeof body.text === "string" ? body.text : "",
       content,
@@ -1322,26 +1341,45 @@ function postResult(body) {
 }
 
 async function postCompact() {
-  if (running !== null) {
+  if (activity.kind === "starting" || activity.kind === "turn") {
     return { status: 409, json: { error: "A turn is running" } };
+  }
+  if (activity.kind === "compacting") {
+    return { status: 409, json: { error: "Compaction is already running" } };
+  }
+  if (activity.kind === "closing") {
+    return { status: 503, json: { error: "The bridge is closing" } };
   }
   if (state.session === null) {
     return { status: 200, json: { compacted: false } };
   }
-  await ensureSession(lastInstructions, state.tools);
-  await agy.request("session/prompt", {
-    sessionId: liveSession,
-    prompt: [{ type: "text", text: "/compact" }],
+  let finish;
+  const done = new Promise((resolve) => {
+    finish = resolve;
   });
-  keepMemory();
-  return {
-    status: 200,
-    json: {
-      compacted: true,
-      ...(lastUsed !== null && { used: lastUsed }),
-      ...(lastSize !== null && { size: lastSize }),
-    },
-  };
+  const compacting = { kind: "compacting", done, finish };
+  activity = compacting;
+  try {
+    await ensureSession(lastInstructions, state.tools);
+    await agy.request("session/prompt", {
+      sessionId: liveSession,
+      prompt: [{ type: "text", text: "/compact" }],
+    });
+    keepMemory();
+    return {
+      status: 200,
+      json: {
+        compacted: true,
+        ...(lastUsed !== null && { used: lastUsed }),
+        ...(lastSize !== null && { size: lastSize }),
+      },
+    };
+  } finally {
+    if (activity === compacting) {
+      activity = { kind: "idle" };
+    }
+    finish();
+  }
 }
 
 function count(url, name) {
@@ -1414,7 +1452,7 @@ async function route(request) {
         json: {
           agy: agy?.version ?? null,
           session: state.session,
-          turn: running?.turn ?? null,
+          turn: currentRun()?.turn ?? null,
           options,
           ...(lastSize !== null && { contextWindow: lastSize }),
           ...(known !== null && { known }),
@@ -1423,7 +1461,7 @@ async function route(request) {
     case "GET /events":
       return getEvents(url, request);
     case "POST /turns":
-      return { status: 200, json: await postTurn(await readJson(request)) };
+      return postTurn(await readJson(request));
     case "POST /results":
       return postResult(await readJson(request));
     case "POST /compact":
@@ -1459,6 +1497,7 @@ const server = createServer((request, response) => {
 });
 
 function shutDown() {
+  activity = { kind: "closing" };
   agy?.stop();
   process.exit(0);
 }

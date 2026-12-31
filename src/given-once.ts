@@ -84,7 +84,7 @@ export class GivenOnce extends LifecycleCapability {
   redeem(agentId: string, ticket: string, now = Date.now()): ToType | undefined {
     const [row] = this.#sql
       .exec<{ value: string }>(
-        "UPDATE given_once SET is_used = 1, ticket = NULL WHERE ticket = ? AND agent_id = ? AND until > ? RETURNING value",
+        "UPDATE given_once SET is_used = 1, ticket = NULL WHERE ticket = ? AND agent_id = ? AND is_used = 0 AND until > ? RETURNING value",
         ticket,
         agentId,
         now,

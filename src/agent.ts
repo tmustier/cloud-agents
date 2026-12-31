@@ -1682,6 +1682,7 @@ export class Agent extends DurableObject<Env> {
     const portalJobs = new PortalJobs({
       save: (isQuiet) => this.sandbox.saveVisits(isQuiet),
       publish: () => this.portals.publish(),
+      kv: ctx.storage.kv,
     });
     this.portals = new Portals({
       interaction: () => this.sandbox.noteInteraction(),

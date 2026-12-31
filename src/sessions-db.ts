@@ -42,19 +42,25 @@ const fetchTextsFor =
       });
   };
 
-type Copying = {
-  owner: string;
-  done: Promise<Array<string>>;
-  finish: (notCopied: Array<string>) => void;
-  fail: (error: unknown) => void;
-};
+const COPY_PASS_KEY = "copyPass";
+
+export type CopyPassStorage =
+  | { readonly kind: "idle" }
+  | { readonly kind: "pending"; readonly owner: string };
+
+type CopyWaiter = PromiseWithResolvers<Array<string>>;
+
+type CopyPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "armed"; readonly owner: string; readonly waiter: CopyWaiter }
+  | { readonly kind: "running"; readonly owner: string; waiter?: CopyWaiter };
 
 /**
  * Each owner's queryable copy of their agents' transcripts. Reads run in a transaction that is always rolled back.
  */
 export class Sessions extends DurableObject<Env> {
   readonly #store: SessionStore;
-  #copying: Copying | undefined;
+  #phase: CopyPhase = { kind: "idle" };
   #cursor: string | undefined;
 
   /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
@@ -109,43 +115,75 @@ export class Sessions extends DurableObject<Env> {
     return { ...page, rows, notFetched };
   }
 
+  #readPendingCopy(): CopyPassStorage {
+    return this.ctx.storage.kv.get<CopyPassStorage>(COPY_PASS_KEY) ?? { kind: "idle" };
+  }
+
+  #writePendingCopy(state: CopyPassStorage): void {
+    if (state.kind === "idle") {
+      this.ctx.storage.kv.delete(COPY_PASS_KEY);
+    } else {
+      this.ctx.storage.kv.put(COPY_PASS_KEY, state);
+    }
+  }
+
   // Cloudflare ends a chain of calls between Workers and Durable Objects at 16, and work an object goes on with after
   // answering continues the chain of whichever call reached it last. A copy made for the asking agent would put every
   // busy agent two calls further along that agent's chain, and their queries further again. An alarm starts a new one.
   async copy(owner: string): Promise<Array<string>> {
-    if (this.#copying === undefined) {
-      const {
-        promise: done,
-        resolve: finish,
-        reject: fail,
-      } = Promise.withResolvers<Array<string>>();
-      const copying = { owner, done, finish, fail };
-      this.#copying = copying;
-      try {
-        await this.ctx.storage.setAlarm(Date.now());
-      } catch (error) {
-        this.#copying = undefined;
-        copying.fail(error);
-      }
-      return copying.done;
+    if (this.#phase.kind === "armed") {
+      return this.#phase.waiter.promise;
     }
-    return this.#copying.done;
+    if (this.#phase.kind === "running") {
+      this.#phase.waiter ??= Promise.withResolvers<Array<string>>();
+      return this.#phase.waiter.promise;
+    }
+    const waiter = Promise.withResolvers<Array<string>>();
+    const armed: CopyPhase = { kind: "armed", owner, waiter };
+    this.#phase = armed;
+    this.#writePendingCopy({ kind: "pending", owner });
+    try {
+      await this.ctx.storage.setAlarm(Date.now());
+    } catch (error) {
+      if (this.#phase === armed) {
+        this.#phase = { kind: "idle" };
+        this.#writePendingCopy({ kind: "idle" });
+      }
+      waiter.reject(error);
+    }
+    return waiter.promise;
   }
 
   override async alarm(): Promise<void> {
-    const copying = this.#copying;
-    if (copying === undefined) {
+    if (this.#phase.kind === "running") {
       return;
     }
+    let owner: string;
+    let waiter: CopyWaiter | undefined;
+    if (this.#phase.kind === "armed") {
+      ({ owner, waiter } = this.#phase);
+    } else {
+      const pending = this.#readPendingCopy();
+      if (pending.kind !== "pending") {
+        return;
+      }
+      ({ owner } = pending);
+    }
+    const running: CopyPhase = { kind: "running", owner, ...(waiter !== undefined && { waiter }) };
+    this.#phase = running;
     try {
-      copying.finish(await this.#copy(copying.owner));
+      const notCopied = await this.#copy(owner);
+      running.waiter?.resolve(notCopied);
     } catch (error) {
-      copying.fail(error);
+      running.waiter?.reject(error);
     } finally {
-      this.#copying = undefined;
+      if (this.#phase === running) {
+        this.#phase = { kind: "idle" };
+        this.#writePendingCopy({ kind: "idle" });
+      }
     }
     this.#trim();
-    await this.#archive(copying.owner).catch((error: unknown) => {
+    await this.#archive(owner).catch((error: unknown) => {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "sessions_archive_failed", error: formatError(error) }));
     });

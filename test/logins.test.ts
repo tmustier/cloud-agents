@@ -48,20 +48,31 @@ describe("a sign-in on the page", () => {
     expect(logins.step(first.id)).toEqual(first);
     const last = await logins.answer(first.id, "right");
     expect(last).toMatchObject({ state: "done", note: "Exchanging" });
-    expect(last?.row?.signedIn).toEqual({ provider: "anthropic", type: "oauth", updatedAt: 123 });
-    expect(logins.step(first.id)?.row).toEqual(last?.row);
-    expect(last?.ask).toBeUndefined();
+    expect(last?.state).toBe("done");
+    if (last?.state === "done") {
+      expect(last.row?.signedIn).toEqual({ provider: "anthropic", type: "oauth", updatedAt: 123 });
+      const stored = logins.step(first.id);
+      expect(stored).toEqual(last);
+      expect("ask" in last).toBe(false);
+      expect("open" in last).toBe(false);
+    }
     expect(kept).toEqual(["anthropic"]);
   });
 
   it("takes another way when asked, and says why a sign-in failed", async () => {
     const logins = new Logins((_provider, interaction) => byCode(interaction));
     const first = await logins.start("anthropic", "browser");
-    expect(first.open?.url).toBe("https://provider.example/browser");
-    expect(await logins.answer(first.id, "wrong")).toMatchObject({
+    expect(first.state).toBe("waiting");
+    if (first.state === "waiting") {
+      expect(first.open?.url).toBe("https://provider.example/browser");
+    }
+    const failed = await logins.answer(first.id, "wrong");
+    expect(failed).toMatchObject({
       state: "failed",
       error: "The provider refused the code",
     });
+    expect(failed !== undefined && "open" in failed).toBe(false);
+    expect(failed !== undefined && "ask" in failed).toBe(false);
   });
 
   it("says that a code is the only way where the provider offers no other", async () => {
@@ -75,8 +86,11 @@ describe("a sign-in on the page", () => {
       await new Promise(() => {});
     });
     const first = await logins.start("xai");
-    expect(first.code).toEqual({ url: "https://p.example/d?code=AB-12", text: "AB-12" });
-    expect(first.takesLink).toBeUndefined();
+    expect(first.state).toBe("waiting");
+    if (first.state === "waiting") {
+      expect(first.code).toEqual({ url: "https://p.example/d?code=AB-12", text: "AB-12" });
+      expect(first.takesLink).toBeUndefined();
+    }
     logins.cancel(first.id);
   });
 
@@ -88,13 +102,19 @@ describe("a sign-in on the page", () => {
       kept.push({ type, key, where });
     });
     const first = await logins.start("gateway", "api_key");
-    expect(first.ask).toEqual({ message: "Enter the key", secret: true });
+    expect(first.state).toBe("waiting");
+    if (first.state === "waiting") {
+      expect(first.ask).toEqual({ message: "Enter the key", secret: true });
+    }
     const second = await logins.answer(first.id, "k-1");
-    expect(second?.ask).toEqual({
-      message: "Domain (blank for example.com)",
-      secret: false,
-      isOptional: true,
-    });
+    expect(second?.state).toBe("waiting");
+    if (second?.state === "waiting") {
+      expect(second.ask).toEqual({
+        message: "Domain (blank for example.com)",
+        secret: false,
+        isOptional: true,
+      });
+    }
     expect(await logins.answer(first.id, "")).toMatchObject({ state: "done" });
     expect(kept).toEqual([{ type: "api_key", key: "k-1", where: "" }]);
   });
@@ -121,7 +141,9 @@ describe("a sign-in on the page", () => {
       state: "waiting",
       code: { url: "https://p.example/d", text: "AB-12" },
     });
-    expect(first.ask).toBeUndefined();
+    if (first.state === "waiting") {
+      expect(first.ask).toBeUndefined();
+    }
     approved.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -143,10 +165,13 @@ describe("a sign-in on the page", () => {
       );
     });
     const first = await logins.start("other");
-    expect(first.ask?.options).toEqual([
-      { id: "work", label: "Work" },
-      { id: "home", label: "Home" },
-    ]);
+    expect(first.state).toBe("waiting");
+    if (first.state === "waiting") {
+      expect(first.ask?.options).toEqual([
+        { id: "work", label: "Work" },
+        { id: "home", label: "Home" },
+      ]);
+    }
     expect((await logins.answer(first.id, "home"))?.state).toBe("done");
     expect(chosen).toEqual(["home"]);
   });
@@ -172,5 +197,26 @@ describe("a sign-in on the page", () => {
     now = 21 * 60 * 1000;
     expect(logins.step(third.id)).toBeUndefined();
     expect(ended).toEqual(["anthropic", "openrouter", "openrouter"]);
+  });
+
+  it("ignores late waiting notifications after reaching a terminal state", async () => {
+    let lateNotify: AuthInteraction["notify"] | undefined;
+    const logins = new Logins(async (_provider, interaction) => {
+      lateNotify = interaction.notify;
+      interaction.notify({ type: "auth_url", url: "https://provider.example/auth" });
+      return {
+        provider: "anthropic",
+        name: "Anthropic",
+        signsIn: true,
+        takesKey: true,
+        signedIn: { provider: "anthropic", type: "oauth", updatedAt: 1 },
+      };
+    });
+    const done = await logins.start("anthropic");
+    expect(done.state).toBe("done");
+    expect("open" in done).toBe(false);
+    lateNotify?.({ type: "auth_url", url: "https://late.example/auth" });
+    lateNotify?.({ type: "progress", message: "late note" });
+    expect(logins.step(done.id)).toEqual(done);
   });
 });

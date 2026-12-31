@@ -43,6 +43,15 @@ describe("what an owner gives for one use", () => {
     expect(store.problem("a", "once:password", SITE, NOW)).toContain("typed already");
   });
 
+  it("refuses to redeem a row already marked is_used = 1 even if a ticket is present", async () => {
+    const sql = nodeSql();
+    const store = new GivenOnce(sql);
+    await store.give("a", given("secret-val"), NOW);
+    const ticket = ticketOf(store.ticket("a", "once:password", SITE, NOW));
+    sql.exec("UPDATE given_once SET is_used = 1 WHERE ticket = ?", ticket);
+    expect(store.redeem("a", ticket, NOW)).toBeUndefined();
+  });
+
   it("is replaced by what is given next, and struck out until its time is up", async () => {
     const store = new GivenOnce(nodeSql());
     await store.give("a", given("first-one"), NOW);

@@ -3,31 +3,50 @@ import type { AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-a
 import type { SignInRow } from "./models";
 import { formatError } from "./parse";
 
-/** What a sign-in waits for, as the page shows it (`GET /logins/:id`). */
-export type LoginStep = {
+/** What the person has to answer. With `options`, one of their ids. */
+export type LoginAsk = {
+  message: string;
+  placeholder?: string;
+  secret: boolean;
+  /** Whether no answer is one too. */
+  isOptional?: true;
+  options?: Array<{ id: string; label: string }>;
+};
+
+export type WaitingLoginStep = {
   id: string;
   provider: string;
-  state: "waiting" | "done" | "failed";
-  /** The saved sign-in once this flow is done. */
-  row?: SignInRow;
+  state: "waiting";
   /** A page of the provider to open. */
   open?: { url: string; instructions?: string };
   /** A code to type on the page at `url`. */
   code?: { url: string; text: string };
   /** Whether the provider also signs in by a link whose last page is pasted here. */
   takesLink?: true;
-  /** What the person has to answer. With `options`, one of their ids. */
-  ask?: {
-    message: string;
-    placeholder?: string;
-    secret: boolean;
-    /** Whether no answer is one too. */
-    isOptional?: true;
-    options?: Array<{ id: string; label: string }>;
-  };
+  ask?: LoginAsk;
   note?: string;
-  error?: string;
 };
+
+export type DoneLoginStep = {
+  id: string;
+  provider: string;
+  state: "done";
+  /** The saved sign-in once this flow is done. */
+  row?: SignInRow;
+  note?: string;
+};
+
+export type FailedLoginStep = {
+  id: string;
+  provider: string;
+  state: "failed";
+  error: string;
+  /** Whether the provider also signs in by a link whose last page is pasted here. */
+  takesLink?: true;
+};
+
+/** What a sign-in waits for, as the page shows it (`GET /logins/:id`). */
+export type LoginStep = WaitingLoginStep | DoneLoginStep | FailedLoginStep;
 
 /** Runs a provider's sign-in with `interaction`, or asks for its key, and keeps what it ends with. */
 export type RunLogin = (
@@ -71,8 +90,8 @@ export function whyOf(error: unknown): string {
 }
 
 /** Whether the sign-in can only go on once the person has done something. */
-const isSettled = ({ state, ask, code }: LoginStep): boolean =>
-  state !== "waiting" || ask !== undefined || code !== undefined;
+const isSettled = (step: LoginStep): boolean =>
+  step.state !== "waiting" || step.ask !== undefined || step.code !== undefined;
 
 /**
  * Sign-ins in progress, each a provider's own flow whose questions and links go to the page. They live in memory: one
@@ -105,12 +124,18 @@ export class Logins {
     };
     this.#sessions.set(session.step.id, session);
     const change = (next: (step: LoginStep) => LoginStep) => {
-      session.step = next(session.step);
+      const updated = next(session.step);
+      if (updated === session.step) {
+        return;
+      }
+      session.step = updated;
       const { changed } = session;
       session.changed = Promise.withResolvers();
       changed.resolve();
       this.#stayWhileWaiting();
     };
+    const changeWaiting = (next: (step: WaitingLoginStep) => WaitingLoginStep) =>
+      change((step) => (step.state === "waiting" ? next(step) : step));
     const answers = new Set<string>();
     const withoutAnswers = (text: string) => {
       for (const answer of answers) {
@@ -120,7 +145,7 @@ export class Logins {
     };
     const ask = (prompt: AuthPrompt, options?: Array<{ id: string; label: string }>) =>
       new Promise<string>((resolve, reject) => {
-        const asked: NonNullable<LoginStep["ask"]> = {
+        const asked: LoginAsk = {
           message: withoutAnswers(prompt.message),
           secret: prompt.type === "secret",
           // Pi says it in words alone: "GitHub Enterprise URL/domain (blank for github.com)".
@@ -134,7 +159,7 @@ export class Logins {
         const over = () => {
           prompt.signal?.removeEventListener("abort", withdrawn);
           delete session.answer;
-          change(({ ask: _, ...rest }) => rest);
+          changeWaiting(({ ask: _, ...rest }) => rest);
         };
         session.answer = (text) => {
           if ((prompt.type === "secret" || prompt.type === "manual_code") && text !== "") {
@@ -152,7 +177,7 @@ export class Logins {
           return;
         }
         prompt.signal?.addEventListener("abort", withdrawn, { once: true });
-        change((step) => ({ ...step, ask: asked }));
+        changeWaiting((step) => ({ ...step, ask: asked }));
       });
     const interaction: AuthInteraction = {
       signal: session.abort.signal,
@@ -165,7 +190,7 @@ export class Logins {
           label: withoutAnswers(label),
         }));
         if (options.some(({ id }) => id === "browser")) {
-          change((step) => ({ ...step, takesLink: true }));
+          changeWaiting((step) => ({ ...step, takesLink: true }));
         }
         const chosen =
           options.find(({ id }) => id === method) ??
@@ -180,26 +205,36 @@ export class Logins {
               instructions: withoutAnswers(event.instructions),
             }),
           };
-          change((step) => ({ ...step, open }));
+          changeWaiting((step) => ({ ...step, open }));
         } else if (event.type === "device_code") {
           const code = {
             url: event.verificationUriComplete ?? event.verificationUri,
             text: event.userCode,
           };
-          change((step) => ({ ...step, code }));
+          changeWaiting((step) => ({ ...step, code }));
         } else {
-          change((step) => ({ ...step, note: withoutAnswers(event.message) }));
+          changeWaiting((step) => ({ ...step, note: withoutAnswers(event.message) }));
         }
       },
     };
     this.#stayWhileWaiting();
     void this.#run(provider, interaction, method === BY_KEY ? "api_key" : "oauth").then(
-      (row) => change((step) => ({ ...step, state: "done", ...(row !== undefined && { row }) })),
+      (row) =>
+        change((step): DoneLoginStep => ({
+          id: step.id,
+          provider: step.provider,
+          state: "done",
+          ...(row !== undefined && { row }),
+          ...(step.state === "waiting" && step.note !== undefined && { note: step.note }),
+        })),
       (error: unknown) =>
-        change((step) => ({
-          ...step,
+        change((step): FailedLoginStep => ({
+          id: step.id,
+          provider: step.provider,
           state: "failed",
           error: whyOf(withoutAnswers(formatError(error))),
+          ...((step.state === "waiting" || step.state === "failed") &&
+            step.takesLink && { takesLink: true }),
         })),
     );
     return this.#settled(session);

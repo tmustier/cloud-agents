@@ -11,8 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { describe, it, expect } from "vite-plus/test";
-import { profileName, profileKey } from "../src/chrome-profile";
+import { scheduler } from "node:timers/promises";
+import { describe, it, expect, vi } from "vite-plus/test";
+import { profileName, profileKey, SandboxProfile } from "../src/chrome-profile";
+import type { MachineProcess } from "../src/sandbox-machine";
 
 const script = join(import.meta.dirname, "..", "src", "chrome-profile.py");
 
@@ -77,5 +79,87 @@ with sqlite3.connect(sys.argv[1]) as locked:
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("serializes and coalesces concurrent save(true) calls without racing uploads", async () => {
+    const firstGate = Promise.withResolvers<void>();
+    const secondGate = Promise.withResolvers<void>();
+    let saves = 0;
+    const notices: Array<string> = [];
+    const empty = new ArrayBuffer(0);
+    const makeProc = (
+      stdoutBytes: ArrayBuffer = empty,
+      stdoutStream: ReadableStream<Uint8Array> | null = null,
+    ): MachineProcess => ({
+      stdin: null,
+      stdout: stdoutStream,
+      stderr: null,
+      exitCode: Promise.resolve(0),
+      output: async () => ({ stdout: stdoutBytes, stderr: empty, exitCode: 0 }),
+      kill: () => {},
+    });
+    const machine = {
+      running: true,
+      exec: vi.fn(async (args: Array<string>): Promise<MachineProcess> => {
+        if (args[0] === "python3") {
+          return makeProc(new TextEncoder().encode("42").buffer);
+        }
+        if (args[0] === "cat") {
+          return makeProc(
+            empty,
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array([1, 2, 3]));
+                controller.close();
+              },
+            }),
+          );
+        }
+        return makeProc();
+      }),
+    };
+
+    const selected = { name: "work", id: "p1" };
+    const profile = new SandboxProfile(
+      machine,
+      {
+        selected: () => selected,
+        load: async () => null,
+        select: () => {},
+        save: async () => {
+          saves += 1;
+          if (saves === 1) {
+            await firstGate.promise;
+          } else {
+            await secondGate.promise;
+          }
+          return true;
+        },
+      },
+      (notice) => notices.push(notice),
+    );
+
+    // Start a periodic save, then issue two concurrent stopping saves.
+    const periodic = profile.save(false);
+    expect(profile.phase).toEqual({ kind: "saving", stopping: false });
+    const stopA = profile.save(true);
+    const stopB = profile.save(true);
+
+    firstGate.resolve();
+    await periodic;
+    expect(saves).toBe(1);
+
+    // Wait a tick for the queued stopping save to enter upload.
+    await scheduler.wait(10);
+    expect(profile.phase).toEqual({ kind: "saving", stopping: true });
+    expect(saves).toBe(2);
+
+    // Another stopping save while stopping is already in flight joins it instead of running a third upload.
+    const stopC = profile.save(true);
+    secondGate.resolve();
+    await Promise.all([stopA, stopB, stopC]);
+    expect(saves).toBe(2);
+    expect(profile.phase).toEqual({ kind: "idle" });
+    expect(notices).toEqual([]);
   });
 });

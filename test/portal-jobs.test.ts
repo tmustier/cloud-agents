@@ -62,3 +62,62 @@ it("tries a save that failed again", async () => {
   isFailing = false;
   expect(await jobs.onJob(due("save"))).toBeUndefined();
 });
+
+function makeKv() {
+  const store = new Map<string, unknown>();
+  return {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stands in for the object's storage.
+    get: <T>(key: string) => store.get(key) as T | undefined,
+    put: (key: string, value: unknown) => void store.set(key, value),
+    delete: (key: string) => store.delete(key),
+  };
+}
+
+it("does not treat an active portal as immediately quiet after a DO restart", async () => {
+  const kv = makeKv();
+  const saves = new Array<boolean>();
+  const make = () =>
+    new PortalJobs({
+      save: async (isQuiet) => void saves.push(isQuiet),
+      publish: async () => {},
+      kv,
+    });
+
+  const begun = Date.now();
+  const beforeRestart = make();
+  await beforeRestart.used();
+  vi.setSystemTime(begun + 80_000);
+  await beforeRestart.used();
+
+  // Simulate DO eviction and restart before the scheduled save job fires at begun + 90_000.
+  const afterRestart = make();
+  vi.setSystemTime(begun + 90_000);
+  expect(await afterRestart.onJob(due("save"))).toEqual({ rescheduleAt: begun + 180_000 });
+  expect(saves).toEqual([false]);
+  expect(afterRestart.state).toEqual({ kind: "active", usedAt: begun + 80_000 });
+
+  // Once quiet for 90s, the next save reports quiet and transitions back to idle.
+  vi.setSystemTime(begun + 180_000);
+  expect(await afterRestart.onJob(due("save"))).toBeUndefined();
+  expect(saves).toEqual([false, true]);
+  expect(afterRestart.state).toEqual({ kind: "idle" });
+});
+
+it("reschedules if activity arrives while a quiet save is in flight", async () => {
+  const kv = makeKv();
+  const gate = Promise.withResolvers<void>();
+  const jobs = new PortalJobs({
+    save: async () => gate.promise,
+    publish: async () => {},
+    kv,
+  });
+  const begun = Date.now();
+  await jobs.used();
+  vi.setSystemTime(begun + 90_000);
+  const running = jobs.onJob(due("save"));
+  vi.setSystemTime(begun + 91_000);
+  await jobs.used();
+  gate.resolve();
+  expect(await running).toEqual({ rescheduleAt: begun + 181_000 });
+  expect(jobs.state).toEqual({ kind: "active", usedAt: begun + 91_000 });
+});

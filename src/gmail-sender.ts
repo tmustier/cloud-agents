@@ -22,6 +22,7 @@ export type SenderAsk = {
   returnsTo?: string;
   /** The agent that asked for it. */
   by?: AskedBy;
+  createdAt?: number;
 };
 
 /** What an owner has to do before they can sign in, as for `NeededApp`. */

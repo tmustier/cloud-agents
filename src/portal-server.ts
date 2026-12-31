@@ -82,6 +82,21 @@ function startProblem(state: string, port: number): string | undefined {
 
 type Problem = { text: string; log: string };
 
+export type PortalLifecycleKind = "idle" | "opening" | "lazyStarting" | "failed";
+
+type PortalLifecycle =
+  | {
+      readonly kind: "opening";
+      token: symbol | undefined;
+      readonly settled: Promise<void>;
+    }
+  | {
+      readonly kind: "lazyStarting";
+      token: symbol | undefined;
+      readonly settled: Promise<void>;
+    }
+  | { readonly kind: "failed"; readonly problem: Problem };
+
 type Machine = {
   /** The app's answer; undefined when the sandbox sleeps or nothing listens. */
   visit: (port: number, request: Request) => Promise<Response | undefined>;
@@ -99,10 +114,8 @@ export class Portals {
   readonly address: (port: number) => string;
   readonly #changed: (portals: Array<PortalRow>) => Promise<boolean>;
   readonly #publishLater: () => Promise<void>;
-  readonly #starting = new Set<number>();
-  /** Per port the latest opening, without a name once nobody wants it. */
-  readonly #opening = new Map<number, { name: symbol | undefined; ended: Promise<void> }>();
-  readonly #problems = new Map<number, Problem>();
+  /** Per-port lifecycle phase serializing `open()`, `serve()` lazy-restarts, `close()`, and start failures. */
+  readonly #ports = new Map<number, PortalLifecycle>();
   readonly #used: () => Promise<void>;
   readonly #interaction: () => void;
   readonly #assets = new Map<number, Set<string>>();
@@ -138,6 +151,10 @@ export class Portals {
     return this.#isOn ? this.#kept() : [];
   }
 
+  phase(port: number): PortalLifecycleKind {
+    return this.#ports.get(port)?.kind ?? "idle";
+  }
+
   #kept(): Array<Portal> {
     return this.#kv.get<Array<Portal>>("portals") ?? [];
   }
@@ -145,9 +162,14 @@ export class Portals {
   /** Starts the server afresh and keeps the portal if that works and nobody closed it meanwhile; otherwise says why. */
   async open(portal: Portal): Promise<Problem | undefined> {
     const { port } = portal;
-    const opening = Symbol("opening");
-    const isWanted = () => this.#opening.get(port)?.name === opening;
-    const earlier = this.#opening.get(port)?.ended;
+    const token = Symbol("opening");
+    const isWanted = () => {
+      const current = this.#ports.get(port);
+      return current?.kind === "opening" && current.token === token;
+    };
+    const prior = this.#ports.get(port);
+    const earlier =
+      prior?.kind === "opening" || prior?.kind === "lazyStarting" ? prior.settled : undefined;
     const ended = (async () => {
       await this.#stop(port);
       await earlier;
@@ -167,7 +189,8 @@ export class Portals {
       () => {},
       () => {},
     );
-    this.#opening.set(port, { name: opening, ended: settled });
+    const entry: PortalLifecycle = { kind: "opening", token, settled };
+    this.#ports.set(port, entry);
     try {
       const problem = await ended;
       if (problem === undefined) {
@@ -175,8 +198,8 @@ export class Portals {
       }
       return problem;
     } finally {
-      if (this.#opening.get(port)?.ended === settled) {
-        this.#opening.delete(port);
+      if (this.#ports.get(port) === entry) {
+        this.#ports.delete(port);
       }
     }
   }
@@ -188,9 +211,19 @@ export class Portals {
   async close(port?: number): Promise<Array<Portal>> {
     const kept = this.#kept();
     const closed = kept.filter((portal) => port === undefined || portal.port === port);
-    const opening = [...this.#opening.keys()].filter((one) => port === undefined || one === port);
-    const gone = new Set([...opening, ...closed.map((portal) => portal.port)]);
+    const inFlight = [...this.#ports.entries()].flatMap(([one, state]) =>
+      (port === undefined || one === port) &&
+      (state.kind === "opening" || state.kind === "lazyStarting")
+        ? [one]
+        : [],
+    );
+    const gone = new Set([...inFlight, ...closed.map((portal) => portal.port)]);
     if (gone.size === 0) {
+      if (port === undefined) {
+        this.#ports.clear();
+      } else if (this.#ports.get(port)?.kind === "failed") {
+        this.#ports.delete(port);
+      }
       if (this.#kv.get("portals") !== undefined) {
         await this.publish();
       }
@@ -201,15 +234,16 @@ export class Portals {
       kept.filter((portal) => !closed.includes(portal)),
     );
     for (const one of gone) {
-      // What waits for the last opening to end still has to, so that only its name goes.
-      const unwanted = this.#opening.get(one);
-      if (unwanted !== undefined) {
-        this.#opening.set(one, { ...unwanted, name: undefined });
+      // What waits for the last start/opening to end still has to, so that only its token goes.
+      const state = this.#ports.get(one);
+      if (state?.kind === "opening" || state?.kind === "lazyStarting") {
+        state.token = undefined;
+      } else if (state?.kind === "failed") {
+        this.#ports.delete(one);
       }
       this.#open.get(one)?.abort();
       this.#open.delete(one);
       this.#assets.delete(one);
-      this.#problems.delete(one);
     }
     if (this.#isOn) {
       const ended = await Promise.allSettled([...gone].map((one) => this.#stop(one)));
@@ -282,23 +316,39 @@ export class Portals {
     if (!opens) {
       return new Response("The app isn't running. Reload the page to start it.", { status: 503 });
     }
-    const problem = this.#problems.get(port);
-    if (problem !== undefined) {
-      this.#problems.delete(port);
-      return notePage(500, `${problem.text} Reload to try again.`, { log: problem.log });
+    const state = this.#ports.get(port);
+    if (state?.kind === "failed") {
+      this.#ports.delete(port);
+      return notePage(500, `${state.problem.text} Reload to try again.`, {
+        log: state.problem.log,
+      });
     }
-    if (!this.#starting.has(port)) {
-      this.#starting.add(port);
+    if (state === undefined) {
+      const token = Symbol("lazyStarting");
+      const { promise: settled, resolve: done } = Promise.withResolvers<void>();
+      const entry: PortalLifecycle = { kind: "lazyStarting", token, settled };
+      this.#ports.set(port, entry);
       void this.#start(portal)
         .then(async (failed) => {
-          if (!this.list().some((one) => one.port === port)) {
+          if (this.#ports.get(port) !== entry) {
+            return;
+          }
+          if (entry.token === undefined || !this.list().some((one) => one.port === port)) {
+            this.#ports.delete(port);
             await this.#stop(port);
           } else if (failed !== undefined) {
-            this.#problems.set(port, failed);
+            this.#ports.set(port, { kind: "failed", problem: failed });
+          } else {
+            this.#ports.delete(port);
           }
         })
-        .catch((error: unknown) => logFailure("portal_server_not_ended", error))
-        .finally(() => this.#starting.delete(port));
+        .catch((error: unknown) => {
+          if (this.#ports.get(port) === entry) {
+            this.#ports.delete(port);
+          }
+          logFailure("portal_server_not_ended", error);
+        })
+        .finally(done);
     }
     return notePage(503, `Starting ${title}…`, { again: true });
   }

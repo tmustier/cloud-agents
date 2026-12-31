@@ -3,7 +3,7 @@ import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { LoginStep } from "../src/logins.ts";
+import type { LoginAsk, LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import type { CustomApi } from "../src/own-providers.ts";
 import { mayHavePlan } from "../src/plan-limits.ts";
@@ -563,14 +563,17 @@ function SignIn({
     setAttempt((count) => count + 1);
   };
   if (problem !== undefined || step?.state === "failed") {
+    const errorText = step?.state === "failed" ? step.error : "The sign-in failed.";
+    const takesLink =
+      step !== undefined &&
+      (step.state === "waiting" || step.state === "failed") &&
+      step.takesLink === true;
     return (
       <div className="fields">
-        <Notice
-          problem={problem ?? { text: step?.error ?? "The sign-in failed.", signedOut: false }}
-        />
+        <Notice problem={problem ?? { text: errorText, signedOut: false }} />
         <div className="does">
           <Button onClick={() => again(method)}>Try again</Button>
-          <OtherWay method={method} takesLink={step?.takesLink === true} onPick={again} />
+          <OtherWay method={method} takesLink={takesLink} onPick={again} />
           {beside}
         </div>
       </div>
@@ -673,7 +676,7 @@ function Answer({
   onStep,
 }: {
   id: string;
-  ask: NonNullable<LoginStep["ask"]>;
+  ask: LoginAsk;
   initial: string;
   onStep: (step: LoginStep, answer: string) => void;
 }) {

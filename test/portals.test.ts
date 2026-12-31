@@ -661,6 +661,43 @@ describe("an agent's portals", () => {
     state.answers = new Response("the app");
     expect(await (await portals.serve(visit())).text()).toBe("the app");
   });
+
+  it("serializes open() after an in-flight serve() lazy-restart and drops stale lazy errors", async () => {
+    const { portals, state } = setUp();
+    await portals.open(APP);
+    state.ran = [];
+
+    const lazy = Promise.withResolvers<string>();
+    state.start = () => lazy.promise;
+    const waiting = await portals.serve(visit());
+    expect(waiting.status).toBe(503);
+    expect(portals.phase(3000)).toBe("lazyStarting");
+    expect(state.ran).toEqual(["start 3000"]);
+
+    state.start = async () => "started\n";
+    const reopening = portals.open({ ...APP, title: "Replacement" });
+    await settled();
+    expect(portals.phase(3000)).toBe("opening");
+    // open() stopped the lazy start and is waiting for it to settle before starting Replacement.
+    expect(state.ran.filter((one) => one === "start 3000")).toHaveLength(1);
+
+    // While open() is in flight, another visitor navigation does not kick off a duplicate start.
+    expect((await portals.serve(visit())).status).toBe(503);
+    expect(state.ran.filter((one) => one === "start 3000")).toHaveLength(1);
+
+    // The interrupted lazy start fails, but must not poison Replacement with a stale error.
+    lazy.resolve("ended\nstale lazy error");
+    expect(await reopening).toBeUndefined();
+    expect(portals.phase(3000)).toBe("idle");
+    expect(portals.list()).toMatchObject([{ title: "Replacement" }]);
+    expect(state.ran.at(-1)).toBe("start 3000");
+
+    // Next navigation sees a fresh starting state, not the stale lazy error.
+    state.start = () => new Promise<string>(() => {});
+    const afterReopen = await portals.serve(visit());
+    expect(afterReopen.status).toBe(503);
+    expect(await afterReopen.text()).not.toContain("stale lazy error");
+  });
 });
 
 const PORT = "38417";

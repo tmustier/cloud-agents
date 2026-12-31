@@ -81,10 +81,16 @@ it("a provider can explain a refusal without repeating keys and codes in sign-in
       const { id } = await logins.start("service");
       try {
         const next = await logins.answer(id, key);
-        expect(next?.ask?.message).toContain("Code for");
+        expect(next?.state).toBe("waiting");
+        if (next?.state === "waiting") {
+          expect(next.ask?.message).toContain("Code for");
+        }
         expect(JSON.stringify(next)).not.toContain(key);
         const failed = await logins.answer(id, code);
-        expect(failed?.error).toContain("Not accepted");
+        expect(failed?.state).toBe("failed");
+        if (failed?.state === "failed") {
+          expect(failed.error).toContain("Not accepted");
+        }
         expect(logins.step(id)).toEqual(failed);
         expect(JSON.stringify(failed)).not.toContain(key);
         expect(JSON.stringify(failed)).not.toContain(code);
@@ -117,7 +123,11 @@ it("ending an earlier prompt cannot withdraw a later question", async () => {
             if (i > 0) {
               prompts[at % i]?.abort();
             }
-            expect(logins.step(id)?.ask?.message).toBe(`Step ${i}`);
+            const current = logins.step(id);
+            expect(current?.state).toBe("waiting");
+            if (current?.state === "waiting") {
+              expect(current.ask?.message).toBe(`Step ${i}`);
+            }
             await logins.answer(id, answer);
           }
           expect(seen).toEqual(answers);
