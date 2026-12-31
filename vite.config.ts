@@ -87,6 +87,8 @@ const pageChunks: Array<CodeSplittingGroup> = [
   { name: "markdown", test: "/elanor-markdown/dist/core/" },
   { name: "waymote", test: "/vendor/waymote/" },
   { name: "sheets", test: /\/node_modules\/(?:fflate|ssf)\// },
+  { name: "protocol", test: /\/(?:src|clients\/pi-roam\/shared)\//, tags: ["$initial"] },
+  { name: "icons", test: /\/web\/(?:icons\.tsx|maker-logos\.ts)$/, tags: ["$initial"] },
   {
     name: "shared",
     // Vite's helper for dynamic imports would otherwise make lazy screens import the entry, which names every screen.
