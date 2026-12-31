@@ -993,6 +993,15 @@ main > .place {
     overflow: visible;
     overscroll-behavior: auto;
   }
+
+  .focus-card > .reply-box {
+    position: sticky;
+    z-index: 3;
+    inset-block-end: 0;
+    margin-block-start: 0;
+    padding-block-start: 8px;
+    background: var(--under-card);
+  }
 }
 
 .focus-card h2,

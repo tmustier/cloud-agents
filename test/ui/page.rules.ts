@@ -574,6 +574,37 @@ const covered = extract(({ document, window }) => {
 /** 28 December 2026: headings lay over the +, a map's buttons over the ring, and an invisible one over a whole chat. */
 export const nothingCoversTheControls = always(() => covered.current.length === 0);
 
+/** The message box being written in, once the page is laid out above the keyboard, where it is cut off or scrolled away. */
+const lostBox = extract(({ document }) => {
+  const { activeElement: box, documentElement: root } = document;
+  if (
+    box === null ||
+    !box.matches(":is(.dock, .reply-box) [role='textbox']") ||
+    root.style.getPropertyValue("--page-height") === ""
+  ) {
+    return null;
+  }
+  const { top, bottom } = box.getBoundingClientRect();
+  let shownFrom = 0;
+  let shownTo = Infinity;
+  for (let up: Element | null = box; up !== null && up !== document.body; up = up.parentElement) {
+    if (up.getAnimations().some(({ playState }) => playState === "running")) {
+      return null;
+    }
+    if (up.matches("main") || (up !== box && getComputedStyle(up).overflowY !== "visible")) {
+      const rect = up.getBoundingClientRect();
+      shownFrom = Math.max(shownFrom, rect.top);
+      shownTo = Math.min(shownTo, rect.bottom);
+    }
+  }
+  return Math.min(bottom, shownTo) - Math.max(top, shownFrom) < Math.min(bottom - top, 16)
+    ? `${document.location.pathname}: ${Math.round(top)} to ${Math.round(bottom)}, shown from ${Math.round(shownFrom)} to ${Math.round(shownTo)}`
+    : null;
+});
+
+/** 31 December 2026: Reply on a long Focus card put the box under the end of the card, out of sight. */
+export const theBoxWrittenInIsSeen = always(() => lostBox.current === null);
+
 /** What sticks out of what scrolls, except in rows made to be pushed sideways. */
 const sticksOut = extract(({ document }) =>
   [...document.querySelectorAll(".chat > .scroll, .list > .scroll, .sheet, .plan")].flatMap(
