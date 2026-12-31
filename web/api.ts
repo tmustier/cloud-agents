@@ -749,7 +749,10 @@ export const api = {
       keepalive: true,
     });
     if (response.status === 409) {
-      const body: unknown = await response.json().catch(() => undefined);
+      const body: unknown = await response
+        .clone()
+        .json()
+        .catch(() => undefined);
       const reason =
         body !== null && typeof body === "object" && "reason" in body ? body.reason : undefined;
       if (reason === "ended" || reason === "running") {
