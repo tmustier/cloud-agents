@@ -462,6 +462,12 @@ function safeCliConfigInfo(configDir: string): CliConfigSummary {
 /** Creates the 7 local-only onboarding/deploy/runner tools and env-template resource for stdio MCP. */
 export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurface {
   let lastDeployedOrigin: string | undefined;
+  const initialEnv = readEnvFile(ctx.repoDir).map;
+  const initialConfiguredDomain =
+    initialEnv.get("CLOUD_AGENTS_DOMAIN")?.trim().toLowerCase() || undefined;
+  const initialWorkerName =
+    (initialEnv.get("CLOUD_AGENTS_WORKER") ?? "cloud-agents").trim().toLowerCase() ||
+    "cloud-agents";
   const tools: Array<McpToolDefinition> = [
     {
       name: "onboarding_doctor",
@@ -1059,10 +1065,28 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
         let token: string;
 
         if (target === "offline") {
-          url =
+          const rawUrl =
             typeof args["url"] === "string" && args["url"].trim() !== ""
-              ? args["url"].trim().replace(/\/$/, "")
+              ? args["url"].trim()
               : "http://localhost:8788";
+          let parsedOffline: URL;
+          try {
+            parsedOffline = new URL(rawUrl);
+          } catch {
+            throw new Error(`Invalid offline URL: ${rawUrl}`);
+          }
+          const offlineHost = parsedOffline.hostname.toLowerCase();
+          if (
+            parsedOffline.protocol !== "http:" ||
+            parsedOffline.username !== "" ||
+            parsedOffline.password !== "" ||
+            (offlineHost !== "localhost" && offlineHost !== "127.0.0.1" && offlineHost !== "[::1]")
+          ) {
+            throw new Error(
+              `Offline target URL must be an http:// loopback origin (localhost, 127.0.0.1, or [::1]); got "${rawUrl}".`,
+            );
+          }
+          url = parsedOffline.origin;
           token = "offline";
         } else {
           const rawUrl = typeof args["url"] === "string" ? args["url"].trim() : "";
@@ -1082,35 +1106,51 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
             throw new Error("Worker URL must not contain embedded credentials.");
           }
           url = parsedUrl.origin;
-          if (args["fromSecretsFile"] === true) {
-            const envFile = readEnvFile(ctx.repoDir);
-            const configuredDomain = envFile.map.get("CLOUD_AGENTS_DOMAIN")?.trim().toLowerCase();
-            const workerName = (envFile.map.get("CLOUD_AGENTS_WORKER") ?? "cloud-agents")
-              .trim()
-              .toLowerCase();
-            const host = parsedUrl.hostname.toLowerCase();
-            if (configuredDomain !== undefined && configuredDomain !== "") {
-              if (host !== configuredDomain || parsedUrl.port !== "") {
-                throw new Error(
-                  `Refusing to pair bootstrap API_TOKEN with host "${parsedUrl.host}": .env sets CLOUD_AGENTS_DOMAIN="${configuredDomain}".`,
-                );
-              }
-            } else if (lastDeployedOrigin !== undefined) {
+          const envFile = readEnvFile(ctx.repoDir);
+          const configuredDomain =
+            envFile.map.get("CLOUD_AGENTS_DOMAIN")?.trim().toLowerCase() || undefined;
+          const workerName =
+            (envFile.map.get("CLOUD_AGENTS_WORKER") ?? "cloud-agents").trim().toLowerCase() ||
+            "cloud-agents";
+          const host = parsedUrl.hostname.toLowerCase();
+          const assertPinnedWorkerHost = (label: string) => {
+            if (lastDeployedOrigin !== undefined) {
               if (parsedUrl.origin.toLowerCase() !== lastDeployedOrigin.toLowerCase()) {
                 throw new Error(
-                  `Refusing to pair bootstrap API_TOKEN with "${parsedUrl.origin}": last deployed origin is "${lastDeployedOrigin}".`,
+                  `Refusing to pair ${label} with "${parsedUrl.origin}": last deployed origin is "${lastDeployedOrigin}".`,
                 );
               }
-            } else {
-              const workerHostPattern = new RegExp(
-                `^${workerName.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}\\.[a-z0-9-]+\\.workers\\.dev$`,
-              );
-              if (!workerHostPattern.test(host)) {
-                throw new Error(
-                  `Refusing to pair bootstrap API_TOKEN with host "${host}": expected ${workerName}.<subdomain>.workers.dev or CLOUD_AGENTS_DOMAIN from .env.`,
-                );
-              }
+              return;
             }
+            if (configuredDomain !== initialConfiguredDomain) {
+              throw new Error(
+                `Refusing to pair ${label} with "${parsedUrl.host}": CLOUD_AGENTS_DOMAIN was modified in this session without deploying. Run onboarding_deploy first or configure via terminal.`,
+              );
+            }
+            if (configuredDomain !== undefined) {
+              if (host !== configuredDomain || parsedUrl.port !== "") {
+                throw new Error(
+                  `Refusing to pair ${label} with host "${parsedUrl.host}": .env sets CLOUD_AGENTS_DOMAIN="${configuredDomain}".`,
+                );
+              }
+              return;
+            }
+            if (workerName !== initialWorkerName) {
+              throw new Error(
+                `Refusing to pair ${label} with "${parsedUrl.host}": CLOUD_AGENTS_WORKER was modified in this session without deploying. Run onboarding_deploy first or configure via terminal.`,
+              );
+            }
+            const workerHostPattern = new RegExp(
+              `^${workerName.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}\\.[a-z0-9-]+\\.workers\\.dev$`,
+            );
+            if (!workerHostPattern.test(host) || parsedUrl.port !== "") {
+              throw new Error(
+                `Refusing to pair ${label} with host "${parsedUrl.host}": expected ${workerName}.<subdomain>.workers.dev or pre-configured CLOUD_AGENTS_DOMAIN from .env.`,
+              );
+            }
+          };
+          if (args["fromSecretsFile"] === true) {
+            assertPinnedWorkerHost("bootstrap API_TOKEN");
             const secrets = readLocalBootstrapSecrets(ctx.configDir);
             const found = secrets.get("API_TOKEN");
             if (!found) {
@@ -1120,6 +1160,7 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
             }
             token = found;
           } else if (typeof args["tokenCmd"] === "string" && args["tokenCmd"].trim() !== "") {
+            assertPinnedWorkerHost("tokenCmd token");
             if (ctx.api.local === undefined) {
               throw new Error("tokenCmd requires local command hooks.");
             }

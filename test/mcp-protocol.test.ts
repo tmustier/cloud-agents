@@ -74,6 +74,57 @@ describe("MCP redaction and untrusted framing", () => {
     );
     expect(() => assertNoRawSecretArgs({ provider: "anthropic" }, ["key", "token"])).not.toThrow();
   });
+
+  it("redacts PEM private keys and base64-encoded secret payloads in tool results", async () => {
+    const pemKey = [
+      "-----BEGIN OPENSSH PRIVATE KEY-----",
+      "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=",
+      "-----END OPENSSH PRIVATE KEY-----",
+    ].join("\n");
+    expect(redactText(pemKey)).toBe("[REDACTED]");
+
+    const secretPayload = Buffer.from(`{"token":"ca_${"e1".repeat(24)}"}`, "utf8").toString(
+      "base64",
+    );
+    const benignPayload = Buffer.from("hello harmless binary payload", "utf8").toString("base64");
+
+    const server = new McpServer({
+      tools: [
+        {
+          name: "echo_binary",
+          description: "Test tool returning base64",
+          inputSchema: { type: "object", properties: { b64: { type: "string" } } },
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+          handler: async (args) => jsonResult({ encoding: "base64", base64: args["b64"] }),
+        },
+      ],
+      resources: [],
+      prompts: [],
+    });
+
+    const secretRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: { name: "echo_binary", arguments: { b64: secretPayload } },
+    });
+    const secretText = JSON.stringify(secretRes);
+    expect(secretText).not.toContain(secretPayload);
+    expect(secretText).toContain("[REDACTED: binary payload contains secret material]");
+
+    const benignRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: { name: "echo_binary", arguments: { b64: benignPayload } },
+    });
+    expect(JSON.stringify(benignRes)).toContain(benignPayload);
+  });
 });
 
 describe("MCP protocol core", () => {

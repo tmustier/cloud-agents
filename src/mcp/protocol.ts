@@ -157,6 +157,29 @@ function errorResponse(
   };
 }
 
+function scrubBase64Payloads(text: string, extraSecrets?: ReadonlyArray<string>): string {
+  if (!text.includes('"base64"')) {
+    return text;
+  }
+  const decoder = new TextDecoder();
+  return text.replaceAll(/"base64"\s*:\s*"([A-Za-z0-9+/=]{16,})"/g, (match, b64: string) => {
+    try {
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const decoded = decoder.decode(bytes);
+      if (redactText(decoded, extraSecrets) !== decoded) {
+        return '"base64": "[REDACTED: binary payload contains secret material]"';
+      }
+    } catch {
+      return match;
+    }
+    return match;
+  });
+}
+
 function scrubToolResult(
   result: McpToolResult,
   extraSecrets?: ReadonlyArray<string>,
@@ -164,7 +187,12 @@ function scrubToolResult(
   return {
     ...(result.isError === true && { isError: true }),
     content: result.content.map((block) =>
-      block.type === "text" ? { type: "text", text: redactText(block.text, extraSecrets) } : block,
+      block.type === "text"
+        ? {
+            type: "text",
+            text: redactText(scrubBase64Payloads(block.text, extraSecrets), extraSecrets),
+          }
+        : block,
     ),
   };
 }

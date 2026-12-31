@@ -7,10 +7,11 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { McpServer } from "../src/mcp/protocol.ts";
@@ -113,6 +114,59 @@ function writeConfinedDownload(downloadsDir: string, filename: string, bytes: Ui
   return target;
 }
 
+function isInsideDir(targetPath: string, dirPath: string): boolean {
+  const realDir = existsSync(dirPath) ? realpathSync(dirPath) : resolve(dirPath);
+  return targetPath === realDir || targetPath.startsWith(`${realDir}${sep}`);
+}
+
+function isSensitiveLocalPath(realPath: string, configDir: string): boolean {
+  const home = homedir();
+  for (const blockedDir of [
+    configDir,
+    DEFAULT_CONFIG_DIR,
+    join(home, ".ssh"),
+    join(home, ".aws"),
+    join(home, ".gnupg"),
+    join(home, ".kube"),
+    join(home, ".config", "gh"),
+    join(home, ".config", ".wrangler"),
+    join(home, ".wrangler"),
+    join(home, "Library", "Preferences", ".wrangler"),
+    join(home, ".pi"),
+    join(home, ".claude"),
+    join(home, ".codex"),
+    join(home, ".docker"),
+  ]) {
+    if (isInsideDir(realPath, blockedDir)) {
+      return true;
+    }
+  }
+  const name = basename(realPath).toLowerCase();
+  if (
+    name === ".env" ||
+    (name.startsWith(".env.") && name !== ".env.example") ||
+    name === ".dev.vars" ||
+    (name.startsWith(".dev.vars.") &&
+      name !== ".dev.vars.example" &&
+      name !== ".dev.vars.offline") ||
+    name === ".secrets.local" ||
+    name === "bootstrap-secrets.env" ||
+    name === "auth.json" ||
+    name === ".netrc" ||
+    name === ".npmrc" ||
+    name === ".pypirc" ||
+    name === ".git-credentials" ||
+    name === "id_rsa" ||
+    name === "id_ed25519" ||
+    name === "id_ecdsa" ||
+    name === "id_dsa" ||
+    (name.startsWith(".test-copy-") && name.endsWith(".env"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function createStdioServer(options: StdioMcpOptions): McpServer {
   const seenSecrets = new Set<string>();
   const rememberSecret = (value: string) => {
@@ -156,7 +210,12 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
   const localHooks: LocalApiHooks = {
     repoDir: options.repoDir,
     readLocalFile: async (localPath) => {
-      const abs = resolve(localPath);
+      const abs = realpathSync(resolve(localPath));
+      if (isSensitiveLocalPath(abs, options.configDir)) {
+        throw new Error(
+          `Refusing to read sensitive local credential/config file via MCP: ${localPath}`,
+        );
+      }
       const bytes = new Uint8Array(readFileSync(abs));
       return { bytes, name: basename(abs) };
     },

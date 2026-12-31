@@ -14,6 +14,10 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
   { pattern: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{20,}\b/gi, replacement: `$1${REDACTED}` },
   { pattern: /\b(Basic\s+)[A-Za-z0-9+/=]{16,}\b/gi, replacement: `$1${REDACTED}` },
   {
+    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    replacement: REDACTED,
+  },
+  {
     pattern:
       /\b((?:API_TOKEN|PROFILE_KEY|CLOUDFLARE_API_TOKEN|CLOUD_AGENTS_TOKEN|SLACK_BOT_TOKEN|SLACK_SIGNING_SECRET|ANTHROPIC_API_KEY|OPENAI_API_KEY)\s*=\s*)["']?[^\s"']{8,}["']?/g,
     replacement: `$1${REDACTED}`,

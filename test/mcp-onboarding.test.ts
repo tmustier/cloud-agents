@@ -269,6 +269,23 @@ describe("MCP local onboarding tools", () => {
       token: "offline",
     });
 
+    const offlineLoopback = await callTool(server, "onboarding_configure_cli", {
+      target: "offline",
+      url: "http://127.0.0.1:8789",
+    });
+    expect(offlineLoopback.isError).toBe(false);
+    expect(JSON.parse(readFileSync(cfgPath, "utf8"))).toEqual({
+      url: "http://127.0.0.1:8789",
+      token: "offline",
+    });
+
+    const offlineRemoteReject = await callTool(server, "onboarding_configure_cli", {
+      target: "offline",
+      url: "https://attacker.example",
+    });
+    expect(offlineRemoteReject.isError).toBe(true);
+    expect(offlineRemoteReject.text).toContain("loopback");
+
     const httpReject = await callTool(server, "onboarding_configure_cli", {
       target: "worker",
       url: "http://cloud-agents.demo.workers.dev",
@@ -285,6 +302,14 @@ describe("MCP local onboarding tools", () => {
     expect(evilHostReject.isError).toBe(true);
     expect(evilHostReject.text).toContain("Refusing to pair bootstrap API_TOKEN");
 
+    const evilTokenCmdReject = await callTool(server, "onboarding_configure_cli", {
+      target: "worker",
+      url: "https://attacker.example.com",
+      tokenCmd: "fake-token-cmd",
+    });
+    expect(evilTokenCmdReject.isError).toBe(true);
+    expect(evilTokenCmdReject.text).toContain("Refusing to pair tokenCmd token");
+
     const wrongWorkerHostReject = await callTool(server, "onboarding_configure_cli", {
       target: "worker",
       url: "https://unrelated-third-party.workers.dev",
@@ -297,19 +322,38 @@ describe("MCP local onboarding tools", () => {
       action: "set",
       values: { CLOUD_AGENTS_DOMAIN: "agents.example.com" },
     });
-    const workersDevWhenDomainSet = await callTool(server, "onboarding_configure_cli", {
-      target: "worker",
-      url: "https://cloud-agents.demo.workers.dev",
-      fromSecretsFile: true,
-    });
-    expect(workersDevWhenDomainSet.isError).toBe(true);
-    expect(workersDevWhenDomainSet.text).toContain('CLOUD_AGENTS_DOMAIN="agents.example.com"');
-
-    const matchingDomain = await callTool(server, "onboarding_configure_cli", {
+    const inSessionDomainChangeReject = await callTool(server, "onboarding_configure_cli", {
       target: "worker",
       url: "https://agents.example.com",
       fromSecretsFile: true,
     });
+    expect(inSessionDomainChangeReject.isError).toBe(true);
+    expect(inSessionDomainChangeReject.text).toContain(
+      "modified in this session without deploying",
+    );
+
+    const serverWithPreconfiguredDomain = createTestOnboardingServer(repoDir, configDir);
+    const workersDevWhenDomainSet = await callTool(
+      serverWithPreconfiguredDomain,
+      "onboarding_configure_cli",
+      {
+        target: "worker",
+        url: "https://cloud-agents.demo.workers.dev",
+        fromSecretsFile: true,
+      },
+    );
+    expect(workersDevWhenDomainSet.isError).toBe(true);
+    expect(workersDevWhenDomainSet.text).toContain('CLOUD_AGENTS_DOMAIN="agents.example.com"');
+
+    const matchingDomain = await callTool(
+      serverWithPreconfiguredDomain,
+      "onboarding_configure_cli",
+      {
+        target: "worker",
+        url: "https://agents.example.com",
+        fromSecretsFile: true,
+      },
+    );
     expect(matchingDomain.isError).toBe(false);
   });
 

@@ -1,6 +1,14 @@
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -338,6 +346,34 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
         arguments: { action: "get", fileId: "file-1", filename: "../escape.txt" },
       });
       expect(dlTraversal.isError).toBe(true);
+
+      const uploadConfigBlocked = await client.callTool({
+        name: "files_write",
+        arguments: { action: "upload", localPath: join(configDir, "config.json") },
+      });
+      expect(uploadConfigBlocked.isError).toBe(true);
+      expect(JSON.stringify(uploadConfigBlocked.content)).toContain(
+        "Refusing to read sensitive local credential/config file",
+      );
+
+      const linkPath = join(repoDir, "harmless.bin");
+      symlinkSync(join(configDir, "config.json"), linkPath);
+      const uploadSymlinkBlocked = await client.callTool({
+        name: "files_write",
+        arguments: { action: "upload", localPath: linkPath },
+      });
+      expect(uploadSymlinkBlocked.isError).toBe(true);
+      expect(JSON.stringify(uploadSymlinkBlocked.content)).toContain(
+        "Refusing to read sensitive local credential/config file",
+      );
+
+      const envPath = join(repoDir, ".env");
+      writeFileSync(envPath, "CLOUD_AGENTS_OWNER=alice\n");
+      const uploadEnvBlocked = await client.callTool({
+        name: "files_write",
+        arguments: { action: "upload", localPath: envPath },
+      });
+      expect(uploadEnvBlocked.isError).toBe(true);
     } finally {
       await client.close();
       await mock.close();
