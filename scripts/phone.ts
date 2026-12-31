@@ -21,7 +21,7 @@ Places are in points on a screen of 402 by 874, as in a picture.`;
 const STATE = ".wrangler/phone.json";
 const LIM = "lim@0.89.0";
 // agent-default (not a user rule): 2026-12-30 — how long an iPhone that nobody uses, or that was forgotten, goes on costing.
-const IDLE = "8m";
+const IDLE = "4m";
 const LONGEST = "45m";
 // agent-default (not a user rule): 2026-12-30 — how long the page and iOS may take to show what comes next.
 const WAIT_MS = 20_000;
@@ -121,14 +121,35 @@ async function openFromHomeScreen(): Promise<void> {
   tap(340, 222);
 }
 
+/** Which build the page there is, if it says so: two previews that should differ but are one show up by it. */
+export async function pageAt(address: string): Promise<string | undefined> {
+  try {
+    const answer = await fetch(address);
+    await answer.body?.cancel();
+    return answer.headers.get("x-preview-build") ?? undefined;
+  } catch (error) {
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
+    throw new Error(
+      cause === "bad port"
+        ? `Browsers refuse the port of ${address}. Serve the page at another, such as 4173.`
+        : `Nothing answers at ${address}`,
+      { cause: error },
+    );
+  }
+}
+
+export const noneLeft = (port: string) =>
+  `No iPhone: Limrun's free minutes are used up for every agent, so another try or a report changes nothing. Look at the page in Chrome at 402 by 874 instead, served with PREVIEW_IPHONE=1 node scripts/preview-page.mjs ${port}, and say in your answer that it was Chrome and not an iPhone.`;
+
 async function start(port: string, isBrowser: boolean, isLight: boolean): Promise<void> {
   if (existsSync(STATE)) {
     throw new Error("There is an iPhone already. Give it back first with: end");
   }
   const address = `http://localhost:${port}/`;
-  await fetch(address).catch(() => {
-    throw new Error(`Nothing answers at ${address}`);
-  });
+  const build = await pageAt(address);
+  if ((await creditsLeft()) === 0) {
+    throw new Error(noneLeft(port));
+  }
   const made: unknown = JSON.parse(
     lim(
       "create",
@@ -158,17 +179,30 @@ async function start(port: string, isBrowser: boolean, isLight: boolean): Promis
     await openFromHomeScreen();
     await mustShow("Menu");
   }
-  process.stdout.write(`The iPhone shows ${address}. It ends by itself after ${IDLE} unused.\n`);
+  process.stdout.write(
+    `The iPhone shows ${address}${build === undefined ? "" : `, build ${build}`}. It ends by itself after ${IDLE} unused.\n`,
+  );
 }
 
-/** What is left of the minutes that every agent shares. Limrun takes off those of an iPhone once it has ended. */
-async function minutesLeft(): Promise<string> {
+/** Limrun counts in credits, of which its iPhones took two a minute when measured on 30 December 2026. */
+const CREDITS_A_MINUTE = 2;
+
+export function creditsIn(metrics: string): number | undefined {
+  const left = /^limrun_credit_balance (\S+)$/m.exec(metrics)?.[1];
+  return left === undefined ? undefined : Number(left);
+}
+
+/** What every agent shares, or undefined when Limrun doesn't say. It takes off those of an iPhone once it has ended. */
+async function creditsLeft(): Promise<number | undefined> {
   const key = process.env["LIMRUN_API_KEY"] ?? "set-by-cloud-agents";
-  const answer = await fetch("https://api.limrun.com/v1/metrics", {
-    headers: { Authorization: `Bearer ${key}` },
-  });
-  const left = /^limrun_credit_balance (\S+)$/m.exec(await answer.text())?.[1];
-  return left === undefined ? "Limrun did not say how many are left." : `${left} are left.`;
+  try {
+    const answer = await fetch("https://api.limrun.com/v1/metrics", {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    return creditsIn(await answer.text());
+  } catch {
+    return undefined;
+  }
 }
 
 async function end(): Promise<void> {
@@ -187,7 +221,12 @@ async function end(): Promise<void> {
     process.stdout.write(`It had ended by itself, or could not be ended: ${String(error)}\n`);
   }
   const minutes = Math.ceil((Date.now() - Number(kept["at"])) / 60_000);
-  process.stdout.write(`Given back after ${minutes} min. ${await minutesLeft()}\n`);
+  const credits = await creditsLeft();
+  const left =
+    credits === undefined
+      ? "Limrun did not say how many are left."
+      : `${Math.floor(credits / CREDITS_A_MINUTE)} are left for all agents.`;
+  process.stdout.write(`Given back after ${minutes} min. ${left}\n`);
 }
 
 async function main(args: ReadonlyArray<string>): Promise<void> {
