@@ -3,6 +3,8 @@ import { NoContainer } from "./no-container.ts";
 import { outside } from "./outside.ts";
 import { gmailCalls } from "./gmail.ts";
 import { superhumanOutbox } from "./superhuman.ts";
+import { release } from "./model.ts";
+import { parseJsonObject } from "../src/parse.ts";
 import { slackCalls } from "./slack.ts";
 import { answerOffline } from "./sign-in.ts";
 
@@ -64,6 +66,11 @@ export default {
           return ctx.exports
             .Egress({ props: { owner: env.OWNER, agentId: "trial", target: "sandbox" } })
             .fetch(new Request("https://environment.cloud-agents.internal/choice"));
+        case "/offline/release": {
+          const { name } = parseJsonObject(await request.text());
+          release(String(name));
+          return Response.json({ ok: true });
+        }
         case "/offline/slack":
           return Response.json(slackCalls);
         case "/offline/gmail":

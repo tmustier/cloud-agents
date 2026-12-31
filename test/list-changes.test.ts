@@ -309,3 +309,32 @@ it("does not publish an uncommitted revision or accept a different owner's curso
   expect(next.agents).toMatchObject([{ id: "a", name: "updated" }]);
   expect((await new Control(state, env).pageList(owner, true, next.cursor)).agents).toEqual([]);
 });
+
+it("puts a newly pinned agent at the top, keeps the order its owner gives, and forgets it on unpinning", async () => {
+  const { control } = open();
+  for (const id of ["a", "b", "c"]) {
+    spawn(control, id);
+  }
+  control.pinAgent(owner, "a", true);
+  control.pinAgent(owner, "b", true);
+  control.pinAgent(owner, "b", true);
+  const placeOf = async () =>
+    Object.fromEntries(
+      (await get()).agents.map((row) => [
+        row.id,
+        "pinOrder" in row && typeof row.pinOrder === "number" ? row.pinOrder : undefined,
+      ]),
+    );
+  const pinned = await placeOf();
+  expect(pinned["b"]).toBeLessThan(pinned["a"] ?? -Infinity);
+  expect(pinned["c"]).toBeUndefined();
+  const first = await get();
+  control.orderPins(owner, ["a", "b"]);
+  const changed = await get(first.cursor);
+  expect(changed.agents.toSorted((x, y) => x.id.localeCompare(y.id))).toMatchObject([
+    { id: "a", pinOrder: 0 },
+    { id: "b", pinOrder: 1 },
+  ]);
+  control.pinAgent(owner, "a", false);
+  expect(await placeOf()).toEqual({ a: undefined, b: 1, c: undefined });
+});

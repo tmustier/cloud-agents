@@ -21,7 +21,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CSSProperties, RefObject } from "react";
+import type { CSSProperties, Ref, RefObject } from "react";
 import { isAwaiting, signOf } from "../clients/pi-roam/shared/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/shared/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/shared/agent-landing.ts";
@@ -50,6 +50,7 @@ import { useChatsAhead } from "./chats-ahead.ts";
 import { markOf } from "./device.ts";
 import { ticks } from "./haptics.ts";
 import { HoldNew } from "./hold-new.tsx";
+import { PICK_UP_MS, picksUp, useRowOrder } from "./pin-drag.ts";
 import { useJustSent, useWordsSent } from "./just-sent.ts";
 import type { Saying } from "./just-sent.ts";
 import { Answers, ChangeSent } from "./just-sent-view.tsx";
@@ -691,6 +692,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
     return followSwipes<HTMLElement>(element, {
       edge: EDGE,
       sideways: SIDEWAYS,
+      within: (target) => (picksUp(target) ? PICK_UP_MS : Infinity),
       start: (target) =>
         target.closest(".behind") === null
           ? (target.closest(".row")?.querySelector<HTMLElement>("a[data-agent]") ?? undefined)
@@ -915,6 +917,12 @@ function Group({
 }) {
   const Listed = id === "done" ? RowsByDay : Rows;
   const last = nodes.at(-1);
+  const writes = useListWrites();
+  const orderPins = useCallback(
+    (order: ReadonlyArray<string>) => writes.orderPins(order),
+    [writes],
+  );
+  const pins = useRowOrder(nodes, id === "pinned" && !folded, orderPins);
   return (
     <div className="group" data-section={id}>
       <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
@@ -940,16 +948,28 @@ function Group({
         )}
         {id === "done" && <Sweep agents={agents} nodes={[...nodes, ...resting]} />}
       </div>
-      {!folded && (
-        <Listed
-          section={id}
-          nodes={nodes}
-          selected={selected}
-          now={now}
-          onLayoutChange={onLayoutChange}
-          refresh={refresh}
-        />
-      )}
+      {!folded &&
+        (id === "pinned" ? (
+          <Rows
+            section={id}
+            nodes={pins.nodes}
+            selected={selected}
+            now={now}
+            onLayoutChange={onLayoutChange}
+            refresh={refresh}
+            listRef={pins.ref}
+          />
+        ) : (
+          <Listed
+            section={id}
+            nodes={nodes}
+            selected={selected}
+            now={now}
+            onLayoutChange={onLayoutChange}
+            refresh={refresh}
+          />
+        ))}
+      {!folded && <Notice problem={pins.problem} />}
       {!folded && resting.length > 0 && (
         <Resting
           id={id}
@@ -1241,10 +1261,18 @@ type RowsOf = {
   isBelow?: boolean;
 };
 
-function Rows({ nodes, ...of }: RowsOf & { nodes: ReadonlyArray<AgentNode> }) {
+function Rows({
+  nodes,
+  listRef,
+  ...of
+}: RowsOf & {
+  nodes: ReadonlyArray<AgentNode>;
+  /** A list whose rows can be put in another order. */
+  listRef?: Ref<HTMLUListElement>;
+}) {
   const { swiped, actsOf, changes } = useContext(SwipedContext);
   return (
-    <ul>
+    <ul ref={listRef} data-reorder={listRef === undefined ? undefined : ""}>
       {nodes.map((node) => (
         <Item
           key={rowIdOf(node.agent.id)}

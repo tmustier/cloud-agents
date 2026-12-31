@@ -109,6 +109,7 @@ export const AgentRow = obj({
 	/** What its conversation is about, as of `at`. */
 	topics: opt(obj({ list: arr(TopicRow), at: num() })),
 	pinned: opt(bool()),
+	pinOrder: opt(num()),
 	/** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
 	later: opt(obj({ at: num(), until: opt(num()) })),
 	needsAt: opt(num()),

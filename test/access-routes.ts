@@ -104,6 +104,7 @@ export const routes: ReadonlyArray<Route> = [
       "/connectors/gmail",
       "/cost-settings",
       "/cost-projects",
+      "/pin-order",
       "/plan-prices/one",
       "/sandbox-provider",
     ],

@@ -189,6 +189,7 @@ function toAgent(value: unknown): AgentRow | undefined {
 		...toPlan(record(r.plan)),
 		...toTopics(record(r.topics)),
 		...(typeof r.pinned === "boolean" ? { pinned: r.pinned } : {}),
+		...(typeof r.pinOrder === "number" ? { pinOrder: r.pinOrder } : {}),
 		...toLater(record(r.later)),
 		...(typeof r.needsAt === "number" ? { needsAt: r.needsAt } : {}),
 		...(typeof r.saidAt === "number" ? { saidAt: r.saidAt } : {}),

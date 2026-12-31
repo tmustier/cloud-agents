@@ -280,6 +280,18 @@ describe("the list's sections", () => {
     expect(sectionOf({ later: { at: NOW, until: NOW + DAY } })).toBeUndefined();
   });
 
+  it("puts pinned families in the order their owner gave them, by the head first, and unplaced ones above", () => {
+    const agents = [
+      agent("second", { pinned: true, pinOrder: 2, askedAt: 9 }),
+      agent("first", { pinned: true, pinOrder: 1, askedAt: 1 }),
+      agent("head", { pinOrder: 0 }),
+      agent("child", { parentId: "head", pinned: true, pinOrder: 5 }),
+      agent("loose", { pinned: true, askedAt: 3 }),
+      agent("looser", { pinned: true, askedAt: 4 }),
+    ];
+    expect(namesOf(agents)["pinned"]).toEqual(["looser", "loose", "head", "first", "second"]);
+  });
+
   it("counts the same rows for the list and Settings, even when a parent is archived", () => {
     const project = { id: "1", name: "app" };
     const agents = [

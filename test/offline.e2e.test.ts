@@ -12256,7 +12256,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("reports a late manual compaction failure across a restart and clears it on success", async () => {
     const id = await start(
-      `Weather\n/refuse {"summary":true,"times":1,"status":400,"delay":3000}\n${longWord(120_000)}`,
+      `Weather\n/refuse {"summary":true,"times":1,"status":400,"until":"compacting is seen"}\n${longWord(120_000)}`,
     );
     const compact = () => worker.api("POST", `/agents/${id}/compact`);
     const snapshot = async () => (await worker.api("GET", `/agents/${id}/snapshot`)).json;
@@ -12265,6 +12265,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "You said: And tomorrow?");
     expect((await compact()).json).toEqual({ ok: true });
     expect(await snapshot()).toMatchObject({ live: { compacting: true } });
+    await worker.api("POST", "/offline/release", { name: "compacting is seen" });
     await vi.waitFor(
       async () => expect(await snapshot()).toMatchObject({ live: { compacting: false } }),
       WAIT,
@@ -12298,7 +12299,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("says in the list that an agent waits for its summary, not the step before it", async () => {
     // The smallest window, which one long message fills.
     const id = await start(
-      'Weather\n/refuse {"summary":true,"times":1,"status":429,"delay":3000}\n/bash {"command":"true","doing":"Looking at the sky"}',
+      'Weather\n/refuse {"summary":true,"times":1,"status":429,"until":"the wait is listed"}\n/bash {"command":"true","doing":"Looking at the sky"}',
       { model: "anthropic/claude-haiku-4-5" },
     );
     await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
@@ -12311,6 +12312,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }),
       WAIT,
     );
+    await worker.api("POST", "/offline/release", { name: "the wait is listed" });
     await vi.waitFor(async () => {
       const row = await listing(id);
       expect(row).toMatchObject({ status: "idle" });

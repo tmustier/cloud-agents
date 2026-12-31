@@ -142,6 +142,8 @@ export type AgentRow = {
 	/** Its model turned it away, and it asks again at `at` by itself. */
 	readonly retry?: { readonly at: number; readonly why: string } | undefined;
 	readonly pinned?: boolean | undefined;
+	/** Where its owner put it among the pinned ones: the lower, the higher up. */
+	readonly pinOrder?: number | undefined;
 	/** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
 	readonly later?:
 		| { readonly at: number; readonly until?: number | undefined; readonly pin?: boolean | undefined }

@@ -13,7 +13,8 @@ const SLOW_WORD_MS = 30;
  * Stands in for Anthropic's Messages API. A message's lines such as `/bash {"command":"ls"}` are the tools the model
  * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message. The line
  * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit, which
- * `"after":90` says lasts that many seconds more. `"summary":true` targets the summarizer, `"delay"` delays the refusal in milliseconds.
+ * `"after":90` says lasts that many seconds more. `"summary":true` targets the summarizer, `"until":"rain"` holds the refusal until
+ * `POST /offline/release` with `{"name":"rain"}`.
  * After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
  */
 export async function answerModel(request: Request): Promise<Response> {
@@ -52,6 +53,13 @@ export async function answerModel(request: Request): Promise<Response> {
 }
 
 const refused = new Map<string, number>();
+// agent-default (not a user rule): 2026-12-31 — how often a held refusal looks whether it may go.
+const HELD_LOOK_MS = 20;
+const released = new Set<string>();
+
+export function release(name: string): void {
+  released.add(name);
+}
 
 async function refusalOf(messages: ReadonlyArray<unknown>): Promise<Response | undefined> {
   const asked =
@@ -63,7 +71,7 @@ async function refusalOf(messages: ReadonlyArray<unknown>): Promise<Response | u
   if (line === undefined) {
     return undefined;
   }
-  const { times, status, after, summary, delay } = parseJsonObject(line);
+  const { times, status, after, summary, until } = parseJsonObject(line);
   if (summary === true && !asked.includes("<conversation>")) {
     return undefined;
   }
@@ -72,8 +80,9 @@ async function refusalOf(messages: ReadonlyArray<unknown>): Promise<Response | u
     return undefined;
   }
   refused.set(asked, before + 1);
-  if (typeof delay === "number") {
-    await scheduler.wait(delay);
+  while (typeof until === "string" && !released.has(until)) {
+    // A promise that another request resolves can't be awaited in workerd.
+    await scheduler.wait(HELD_LOOK_MS);
   }
   const error =
     status === 429

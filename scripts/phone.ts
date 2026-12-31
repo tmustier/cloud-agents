@@ -10,7 +10,7 @@ const HELP = `npm run phone -- <command>
 
   start <port>     an iPhone with the page of localhost:<port> open from its Home Screen, without Safari's bars.
                    --browser stays in Safari, --light leaves dark mode off
-  drag <x> <y> <to x> <to y>   a finger that moves there in --ms 400, stays for --hold 0 ms and lets go
+  drag <x> <y> <to x> <to y>   a finger that rests for --rest 0 ms, moves there in --ms 400, stays for --hold 0 ms and lets go
   shot <file.jpg>  a picture
   record           starts a recording, which shows each touch as a dot; stop <file.mp4> ends and saves it
   end              gives the iPhone back and says how long it was used and how many minutes are left
@@ -36,12 +36,13 @@ export function drag(
   [fromX, fromY, toX, toY]: readonly [number, number, number, number],
   ms: number,
   hold: number,
+  rest = 0,
 ): Array<Action> {
   const steps = Math.max(1, Math.round(ms / FRAME_MS));
   const wait = { type: "wait", durationMs: FRAME_MS };
   return [
     { type: "touchDown", x: fromX, y: fromY },
-    wait,
+    rest > 0 ? { type: "wait", durationMs: rest } : wait,
     ...Array.from({ length: steps }, (_, step) => {
       const way = (step + 1) / steps;
       return [
@@ -211,7 +212,7 @@ async function main(args: ReadonlyArray<string>): Promise<void> {
       const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { ms: { type: "string" }, hold: { type: "string" } },
+        options: { ms: { type: "string" }, hold: { type: "string" }, rest: { type: "string" } },
       });
       const [fromX, fromY, toX, toY] = positionals.map(Number);
       const places = [
@@ -223,7 +224,9 @@ async function main(args: ReadonlyArray<string>): Promise<void> {
       if (!places.every(Number.isFinite)) {
         throw new Error("Say from where to where, as in: drag 200 440 200 720");
       }
-      perform(drag(places, Number(values.ms ?? 400), Number(values.hold ?? 0)));
+      perform(
+        drag(places, Number(values.ms ?? 400), Number(values.hold ?? 0), Number(values.rest ?? 0)),
+      );
       return;
     }
     case "shot":

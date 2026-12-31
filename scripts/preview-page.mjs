@@ -420,7 +420,18 @@ const agents = [
   }),
   agent("notes", "Notes on the launch", 3 * DAY, {
     pinned: true,
+    pinOrder: 0,
     activity: "Added the two dates you gave",
+  }),
+  agent("reading", "Reading list for the trip", 4 * DAY, {
+    pinned: true,
+    pinOrder: 1,
+    activity: "Kept the three you starred",
+  }),
+  agent("budget", "Household budget", 6 * DAY, {
+    pinned: true,
+    pinOrder: 2,
+    activity: "Brought December in",
   }),
   agent("parish", "Find the parish records", 5 * MINUTE, {
     project: inProject("p-app"),
@@ -2691,7 +2702,13 @@ const WRITES = {
     Object.assign(one, { status: "running", needsYou: undefined, activity: undefined });
     tell(one.id, { type: "update", entries: [], live: live(one.id) });
   },
-  pin: (one, { pinned }) => Object.assign(one, { pinned }),
+  pin: (one, { pinned }) =>
+    Object.assign(one, {
+      pinned,
+      pinOrder: pinned
+        ? Math.min(0, ...agents.flatMap((other) => (other.pinned ? [other.pinOrder ?? 0] : []))) - 1
+        : undefined,
+    }),
   later: (one, { until, pin }) =>
     Object.assign(one, {
       later:
@@ -3267,6 +3284,15 @@ async function answer(method, path, body, query) {
   }
   if (kind === "cost-settings") {
     Object.assign(costSettings, body);
+    return { ok: true };
+  }
+  if (kind === "pin-order") {
+    body.order.forEach((id, place) => {
+      const one = agents.find((agent) => agent.id === id);
+      if (one !== undefined) {
+        one.pinOrder = place;
+      }
+    });
     return { ok: true };
   }
   if (kind === "bills") {

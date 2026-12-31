@@ -1,6 +1,6 @@
 import { landedOf, landingsOf } from "./agent-landing.ts";
 import type { AgentRow } from "./agent-row.ts";
-import { type AgentNode, familyOf, lastActive, treeOf } from "./agent-tree.ts";
+import { type AgentNode, familyOf, lastActive, pinPlace, treeOf } from "./agent-tree.ts";
 import { awaitedBy } from "./awaited.ts";
 import { isPutOff } from "./later.ts";
 
@@ -41,7 +41,10 @@ export function groupsOf(agents: readonly AgentRow[], now: number, held?: Held):
 		return of.length === 0 ? [] : [{ kind, project, nodes: of.filter((node) => !resting.includes(node)), resting }];
 	};
 	return [
-		...group("pinned", own.filter(isPinned)),
+		...group(
+			"pinned",
+			own.filter(isPinned).toSorted((a, b) => pinPlace(a) - pinPlace(b) || 0),
+		),
 		...[...projects].flatMap((id) =>
 			group(
 				"project",

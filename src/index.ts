@@ -1417,6 +1417,16 @@ async function answerApi(
         ? json(await control.bills(owner, month, url.searchParams.has("kept")))
         : json({ error: "month must be YYYY-MM" }, 400);
     }
+    if (parts[0] === "pin-order" && request.method === "PUT" && parts.length === 1) {
+      const { order } = await readJsonObject(request);
+      const ids: Array<unknown> = Array.isArray(order) ? order : [];
+      const strings = ids.filter((id): id is string => typeof id === "string");
+      if (!Array.isArray(order) || strings.length !== ids.length) {
+        return json({ error: "order is required: the ids of the pinned agents, top first" }, 400);
+      }
+      await control.orderPins(owner, strings);
+      return json({ ok: true });
+    }
     if (parts[0] === "cost-settings" && request.method === "PUT" && parts.length === 1) {
       const settings = parseCostSettings(await readJsonObject(request));
       if (settings === undefined) {
