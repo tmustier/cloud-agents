@@ -9057,8 +9057,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
       );
       await until(`${BOX}.textContent === ""`);
-      await page.run(comeBack);
-      await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
+      await page.run(`${comeBack}; window.dispatchEvent(new PointerEvent("pointerdown"))`);
       await stays();
       // It waits for a draft that is still being saved, and then for the next time.
       await vi.waitFor(async () => {
