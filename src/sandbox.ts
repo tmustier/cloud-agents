@@ -5,6 +5,7 @@ import {
   packsOf,
   parseFound,
   PIECE_BYTES,
+  piecesSource,
   piecesStream,
   planPieces,
   readPieceList,
@@ -91,7 +92,7 @@ import {
 } from "./sandbox-state";
 import type { SandboxHostState, SetupSharingPhase, WorkspaceSyncPhase } from "./sandbox-state";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA, ProcessOutputError } from "./sandbox-machine";
-import type { MachineNetwork, SandboxMachine } from "./sandbox-machine";
+import type { MachineNetwork, RangeSource, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
 
 export const SANDBOX_CWD = "/workspace";
@@ -242,6 +243,8 @@ const ACTIVITY_LAG_MS = 15_000;
 const UNPACK = `
 set -o pipefail
 mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD}`;
+
+const RUN_ON_STAGED = 'exec < "$0"; rm -f -- "$0"; exec "$@"';
 
 async function verifyArchive(
   stderr: ReadableStream<Uint8Array>,
@@ -3250,14 +3253,67 @@ CHECK`);
     }
   }
 
+  /** Runs a command on input that the machine takes in parallel, much faster there than one stream. */
+  async #runOnStaged(command: Array<string>, cwd: string, source: RangeSource): Promise<void> {
+    const path = `/var/tmp/restore-${crypto.randomUUID()}`;
+    try {
+      await this.#machine.stageFile?.(path, source);
+      const proc = await this.#machine.exec(["sh", "-ec", RUN_ON_STAGED, path, ...command], {
+        cwd,
+      });
+      const { stderr, exitCode } = await proc.output();
+      if (exitCode !== 0) {
+        throw new Error(lastLines(stderr));
+      }
+    } catch (error) {
+      await this.#machine
+        .exec(["rm", "-f", path])
+        .then((proc) => proc.exitCode)
+        .catch(() => {});
+      throw error;
+    }
+  }
+
+  async #unpackArchive(key: string): Promise<void> {
+    const command = ["bash", "-c", UNPACK];
+    if (this.#machine.stageFile) {
+      const archive = await this.#files.head(key);
+      if (archive === null) {
+        throw new Error("it is missing from R2");
+      }
+      await this.#runOnStaged(command, "/", {
+        size: archive.size,
+        read: async (offset, length) => {
+          const object = await this.#files.get(key, { range: { offset, length } });
+          if (object === null) {
+            throw new Error("it is missing from R2");
+          }
+          return object.body;
+        },
+      });
+      return;
+    }
+    const object = await this.#files.get(key);
+    if (object === null) {
+      throw new Error("it is missing from R2");
+    }
+    const proc = await this.#machine.exec(command, { stdin: object.body });
+    const { stderr, exitCode } = await proc.output();
+    if (exitCode !== 0) {
+      throw new Error(lastLines(stderr));
+    }
+  }
+
   async #restorePieces(key: string): Promise<void> {
     const list = await readPieceList(this.#files, key);
     const folder = key.slice(0, key.lastIndexOf("/backups/"));
+    const command = ["python3", "-I", "-c", workspaceFiles, "write", PIECES_CACHE];
+    if (this.#machine.stageFile) {
+      await this.#runOnStaged(command, SANDBOX_CWD, piecesSource(this.#files, folder, list));
+      return;
+    }
     const { stream, sent, stop } = piecesStream(this.#files, folder, list);
-    const proc = await this.#machine.exec(
-      ["python3", "-I", "-c", workspaceFiles, "write", PIECES_CACHE],
-      { stdin: stream, cwd: SANDBOX_CWD },
-    );
+    const proc = await this.#machine.exec(command, { stdin: stream, cwd: SANDBOX_CWD });
     const { stderr, exitCode } = await proc.output();
     if (exitCode !== 0) {
       stop();
@@ -3279,15 +3335,7 @@ CHECK`);
     let reason = "";
     for (let tries = 0; tries < RESTORE_TRIES; tries++) {
       try {
-        const object = await this.#files.get(backup.r2Key);
-        if (object === null) {
-          throw new Error("it is missing from R2");
-        }
-        const proc = await this.#machine.exec(["bash", "-c", UNPACK], { stdin: object.body });
-        const { stderr, exitCode } = await proc.output();
-        if (exitCode !== 0) {
-          throw new Error(lastLines(stderr));
-        }
+        await this.#unpackArchive(backup.r2Key);
         if (backup.files !== undefined) {
           await this.#restorePieces(backup.files);
         }

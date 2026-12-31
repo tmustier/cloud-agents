@@ -1,4 +1,5 @@
 import { isJsonObject, parseJsonObject } from "./parse";
+import type { RangeSource } from "./sandbox-machine";
 import { PART_BYTES, wholeParts } from "./workspace-upload";
 
 // agent-default (not a user rule): 2026-12-30 — files this large are kept apart from the archive, so that a backup sends
@@ -452,11 +453,10 @@ export type PiecesStream = {
   stop: () => void;
 };
 
-/**
- * What the machine reads to write the pieces back: the length of their list, the list, then their bytes in its order,
- * fetched from R2 one run of adjacent pieces at a time.
- */
-export function piecesStream(files: R2Bucket, folder: string, list: PieceList): PiecesStream {
+type Run = { pack: string; offset: number; length: number };
+
+/** What the machine reads to write the pieces back: the length of their list, the list, then their bytes in its order. */
+function piecesLayout(list: PieceList) {
   const order = restoreOrder(list);
   const header = new TextEncoder().encode(
     JSON.stringify(
@@ -473,9 +473,10 @@ export function piecesStream(files: R2Bucket, folder: string, list: PieceList): 
       ]),
     ),
   );
-  const length = new Uint8Array(8);
-  new DataView(length.buffer).setBigUint64(0, BigInt(header.byteLength));
-  const runs: Array<{ pack: string; offset: number; length: number }> = [];
+  const head = new Uint8Array(8 + header.byteLength);
+  new DataView(head.buffer).setBigUint64(0, BigInt(header.byteLength));
+  head.set(header, 8);
+  const runs: Array<Run> = [];
   for (const [, , , , , , , pack, offset, stored] of order) {
     const last = runs.at(-1);
     if (last !== undefined && last.pack === pack && last.offset + last.length === offset) {
@@ -484,33 +485,87 @@ export function piecesStream(files: R2Bucket, folder: string, list: PieceList): 
       runs.push({ pack, offset, length: stored });
     }
   }
+  return { head, runs };
+}
+
+async function writeRun(
+  files: R2Bucket,
+  folder: string,
+  run: Run,
+  write: (chunk: Uint8Array) => Promise<void>,
+): Promise<void> {
+  const object = await files.get(packKey(folder, run.pack), {
+    range: { offset: run.offset, length: run.length },
+  });
+  if (object === null) {
+    throw new Error(`Pack ${run.pack} is missing from R2`);
+  }
+  let count = 0;
+  const body: ReadableStream<unknown> = object.body;
+  for await (const chunk of body) {
+    if (!ArrayBuffer.isView(chunk)) {
+      throw new Error(`Pack ${run.pack} gave something other than bytes`);
+    }
+    count += chunk.byteLength;
+    await write(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+  }
+  if (count !== run.length) {
+    throw new Error(`Pack ${run.pack} gave ${count} bytes of ${run.length}`);
+  }
+}
+
+/** The same bytes as `piecesStream`, for a machine that takes several ranges of them at once. */
+export function piecesSource(files: R2Bucket, folder: string, list: PieceList): RangeSource {
+  const { head, runs } = piecesLayout(list);
+  return {
+    size: runs.reduce((size, run) => size + run.length, head.length),
+    async read(offset, length) {
+      const { readable, writable } = new FixedLengthStream(length);
+      const writer = writable.getWriter();
+      const end = offset + length;
+      void (async () => {
+        try {
+          if (offset < head.length) {
+            await writer.write(head.subarray(offset, end));
+          }
+          let at = head.length;
+          for (const run of runs) {
+            const from = Math.max(offset, at);
+            const to = Math.min(end, at + run.length);
+            if (from < to) {
+              await writeRun(
+                files,
+                folder,
+                { pack: run.pack, offset: run.offset + from - at, length: to - from },
+                (chunk) => writer.write(chunk),
+              );
+            }
+            at += run.length;
+          }
+          await writer.close();
+        } catch (error) {
+          await writer.abort(error).catch(() => {});
+        }
+      })();
+      return readable;
+    },
+  };
+}
+
+/** Fetches the pieces from R2 one run of adjacent pieces at a time. */
+export function piecesStream(files: R2Bucket, folder: string, list: PieceList): PiecesStream {
+  const { head, runs } = piecesLayout(list);
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const stopped = new AbortController();
   const sent = (async () => {
     try {
-      await writer.write(length);
-      await writer.write(header);
+      await writer.write(head);
       for (const run of runs) {
-        const object = await files.get(packKey(folder, run.pack), {
-          range: { offset: run.offset, length: run.length },
-        });
-        if (object === null) {
-          throw new Error(`Pack ${run.pack} is missing from R2`);
-        }
-        let count = 0;
-        const body: ReadableStream<unknown> = object.body;
-        for await (const chunk of body) {
+        await writeRun(files, folder, run, async (chunk) => {
           stopped.signal.throwIfAborted();
-          if (!ArrayBuffer.isView(chunk)) {
-            throw new Error(`Pack ${run.pack} gave something other than bytes`);
-          }
-          count += chunk.byteLength;
-          await writer.write(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-        }
-        if (count !== run.length) {
-          throw new Error(`Pack ${run.pack} gave ${count} bytes of ${run.length}`);
-        }
+          await writer.write(chunk);
+        });
       }
       await writer.close();
     } catch (error) {

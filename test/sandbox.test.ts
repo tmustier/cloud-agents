@@ -3,7 +3,15 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { scheduler } from "node:timers/promises";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -14,6 +22,7 @@ import { isJsonObject } from "../src/parse";
 import type { SandboxSleep } from "../src/cost-settings";
 import type { Size, SizeChoice, SizeSample } from "../src/sandbox-size";
 import type { ProjectSnapshot } from "../src/project-snapshots";
+import type { RangeSource } from "../src/sandbox-machine";
 
 import {
   FOLDER,
@@ -1781,13 +1790,33 @@ describe.runIf(hasTools)("exact restores", () => {
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
   const sh = (script: string) =>
     execFileSync("bash", ["-ec", script], { cwd: join(root, "workspace"), encoding: "utf8" });
 
-  async function machine() {
+  const staged: Array<string> = [];
+  /** Takes a file as three ranges at once, as remote machines do. */
+  async function stageFile(path: string, { size, read }: RangeSource) {
+    staged.push(path);
+    const span = Math.ceil(size / 3);
+    const parts = await Promise.all(
+      [0, 1, 2].map(async (i) => {
+        const length = Math.min(span, size - i * span);
+        const part = await new Response(await read(i * span, length)).arrayBuffer();
+        expect(part.byteLength).toBe(length);
+        return Buffer.from(part);
+      }),
+    );
+    writeFileSync(path, Buffer.concat(parts));
+  }
+
+  async function machine(isStaging = false) {
     const made = setUp();
     made.state.realRoot = root;
+    if (isStaging) {
+      Object.assign(made.machine, { stageFile });
+    }
     await made.sandbox.ready();
     return made;
   }
@@ -1806,57 +1835,75 @@ touch -d '2020-02-02 02:02:02.123456789' huge deep/er && touch -h -d '2019-01-01
 touch -d '2021-03-04' deep
 `;
 
-  it("gives back every file, link, mode and time of the latest backup and of the one before", async () => {
-    const { sandbox, state, r2 } = await machine();
-    sh(WORK);
-    const first = tree(join(root, "workspace"));
-    await sandbox.saveWorkspace();
-    const earlier = state.record;
-    expect(earlier?.files).toBeDefined();
-    const packs = () => [...r2.keys()].filter((key) => key.includes("/pieces/"));
-    const firstPacks = packs();
-    expect(firstPacks.length).toBeGreaterThan(0);
-    const listed: unknown = await new Response(
-      new Blob([binary(r2.get(earlier?.files ?? "") ?? "")])
-        .stream()
-        .pipeThrough(new DecompressionStream("gzip")),
-    ).json();
-    const zeros =
-      isJsonObject(listed) && Array.isArray(listed["files"])
-        ? listed["files"].find((file) => Array.isArray(file) && file[0] === "./zeros")
-        : undefined;
-    // Deflated, as zeros shrink; the random bytes of the others don't.
-    expect(Array.isArray(zeros) && zeros.length === 11 && zeros[10] === 1).toBe(true);
-    expect(Array.isArray(zeros) && Number(zeros[9]) < 1000).toBe(true);
+  it.each([
+    ["one stream", false],
+    ["a staged file", true],
+  ])(
+    "gives back every file, link, mode and time of the last two backups from %s",
+    async (_, isStaging) => {
+      vi.stubGlobal(
+        "FixedLengthStream",
+        class extends TransformStream {
+          constructor(_length: number) {
+            super();
+          }
+        },
+      );
+      staged.length = 0;
+      const { sandbox, state, r2 } = await machine(isStaging);
+      sh(WORK);
+      const first = tree(join(root, "workspace"));
+      await sandbox.saveWorkspace();
+      const earlier = state.record;
+      expect(earlier?.files).toBeDefined();
+      const packs = () => [...r2.keys()].filter((key) => key.includes("/pieces/"));
+      const firstPacks = packs();
+      expect(firstPacks.length).toBeGreaterThan(0);
+      const listed: unknown = await new Response(
+        new Blob([binary(r2.get(earlier?.files ?? "") ?? "")])
+          .stream()
+          .pipeThrough(new DecompressionStream("gzip")),
+      ).json();
+      const zeros =
+        isJsonObject(listed) && Array.isArray(listed["files"])
+          ? listed["files"].find((file) => Array.isArray(file) && file[0] === "./zeros")
+          : undefined;
+      // Deflated, as zeros shrink; the random bytes of the others don't.
+      expect(Array.isArray(zeros) && zeros.length === 11 && zeros[10] === 1).toBe(true);
+      expect(Array.isArray(zeros) && Number(zeros[9]) < 1000).toBe(true);
 
-    const sizeOf = (keys: Array<string>) =>
-      keys.reduce((sum, key) => sum + (r2.get(key)?.length ?? 0), 0);
-    sh(String.raw`
+      const sizeOf = (keys: Array<string>) =>
+        keys.reduce((sum, key) => sum + (r2.get(key)?.length ?? 0), 0);
+      sh(String.raw`
 head -c 150000 /dev/urandom > big && rm copy-of-big deep/er/tiny && mv zeros renamed-zeros
 chmod 700 huge && head -c 90000 /dev/urandom > repo/new.bin && cd repo && git add . && git commit -qm two
 touch -d '2020-02-02 02:02:02' ../huge
 `);
-    const second = tree(join(root, "workspace"));
-    await sandbox.saveWorkspace();
-    expect(state.record?.previous?.r2Key).toBe(earlier?.r2Key);
-    const sent = packs().filter((key) => !firstPacks.includes(key));
-    // Only what changed went again: the new big file, the new one in the repository and its objects.
-    expect(sizeOf(sent)).toBeGreaterThan(240_000);
-    expect(sizeOf(sent)).toBeLessThan(1_000_000);
+      const second = tree(join(root, "workspace"));
+      await sandbox.saveWorkspace();
+      expect(state.record?.previous?.r2Key).toBe(earlier?.r2Key);
+      const sent = packs().filter((key) => !firstPacks.includes(key));
+      // Only what changed went again: the new big file, the new one in the repository and its objects.
+      expect(sizeOf(sent)).toBeGreaterThan(240_000);
+      expect(sizeOf(sent)).toBeLessThan(1_000_000);
 
-    await sandbox.stop();
-    expect(state.record?.previous?.r2Key).toBe(earlier?.r2Key);
-    await sandbox.ready();
-    expect(tree(join(root, "workspace"))).toEqual(second);
-    expect(sh("git -C repo log --format=%s")).toBe("two\none\n");
-    expect(sh("cd repo && git fsck --strict 2>&1 && git status --porcelain")).toBe("");
+      await sandbox.stop();
+      expect(state.record?.previous?.r2Key).toBe(earlier?.r2Key);
+      await sandbox.ready();
+      expect(tree(join(root, "workspace"))).toEqual(second);
+      expect(sh("git -C repo log --format=%s")).toBe("two\none\n");
+      expect(sh("cd repo && git fsck --strict 2>&1 && git status --porcelain")).toBe("");
 
-    // As the machine is gone, its next start restores, without the backup a stop takes.
-    state.running = false;
-    await sandbox.usePreviousBackup();
-    await sandbox.ready();
-    expect(tree(join(root, "workspace"))).toEqual(first);
-  });
+      // As the machine is gone, its next start restores, without the backup a stop takes.
+      state.running = false;
+      await sandbox.usePreviousBackup();
+      await sandbox.ready();
+      expect(tree(join(root, "workspace"))).toEqual(first);
+      // The archive and the larger files of each restore.
+      expect(staged).toHaveLength(isStaging ? 4 : 0);
+      expect(staged.filter((path) => existsSync(path))).toEqual([]);
+    },
+  );
 
   it("reads only the files that changed after a restore, and deletes what no backup needs", async () => {
     const { sandbox, state, r2 } = await machine();

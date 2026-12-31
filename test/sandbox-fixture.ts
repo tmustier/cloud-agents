@@ -416,6 +416,10 @@ export function setUp({
         r2.delete(key);
       }
     },
+    head: async (key: string) => {
+      const text = r2.get(key);
+      return text === undefined ? null : { size: text.length };
+    },
     get: async (key: string, options?: { range?: { offset: number; length: number } }) => {
       const text = r2.get(key);
       if (text === undefined) {
