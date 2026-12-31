@@ -371,7 +371,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   async function runAgent(
     task: string,
-    options: { model: string; thinking?: string; repo?: string; files?: Array<string> } = QUICK,
+    options: {
+      model: string;
+      thinking?: string;
+      sandboxProvider?: "cloudflare";
+      repo?: string;
+      files?: Array<string>;
+    } = QUICK,
     approve?: SecretApproval,
   ): Promise<{ agentId: string; status: string | undefined }> {
     const started = await api("POST", "/agents", { task, ...options });
@@ -1318,6 +1324,118 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(results).not.toContain(value);
     expect((await api("DELETE", `/secrets/${secret}`)).status).toBe(200);
   });
+
+  const bashWake = "message (schedule:Bash)";
+  const commandWait = { timeout: START_MS, interval: POLL_MS };
+  const markCommand =
+    'token=$(cat /proc/sys/kernel/random/uuid); echo "tail:$token"; echo "$token" > /tmp/started';
+
+  async function launchCommand(command: string, check: typeof expect) {
+    const args = { command, wake: true, timeout: 600, doing: "Checking the background command" };
+    const { agentId, status } = await runAgent(
+      `Call bash once with exactly these arguments: ${JSON.stringify(args)}. End your turn immediately with started. When Bash wakes you, reply only with received. Use no other tools.`,
+      { model: SONNET, sandboxProvider: "cloudflare" },
+    );
+    check(status).toBe("done");
+    return agentId;
+  }
+
+  async function finishedCommand(id: string, check: typeof expect) {
+    await vi.waitUntil(async () => {
+      const lines = await transcript(id);
+      const wake = lines.findIndex(({ role }) => role === bashWake);
+      return wake >= 0 && lines.slice(wake + 1).some(({ role }) => role === "assistant");
+    }, commandWait);
+    await check
+      .poll(async () => (await api("GET", `/agents/${id}/schedules`)).json, commandWait)
+      .toEqual([]);
+    const lines = await transcript(id);
+    const wakes = lines.filter(({ role }) => role === bashWake);
+    check(wakes).toHaveLength(1);
+    check(lines.filter(({ role }) => role === "tool call")).toHaveLength(1);
+    return String(wakes[0]?.["text"]);
+  }
+
+  it("wakes once even when a background command finishes immediately and silently", async ({
+    expect,
+  }) => {
+    const id = await launchCommand("true", expect);
+    const wake = await finishedCommand(id, expect);
+    expect(wake).toMatch(/"Checking the background command" ended after .+ with exit code 0\./);
+    expect(wake).toContain("It printed nothing.");
+  });
+
+  it("wakes once with the exit code, duration and end of a background command's output", async ({
+    expect,
+  }) => {
+    const id = await launchCommand(
+      "echo discarded-$((6*7)); printf '%040000d\\n' 0; echo kept-$((6*7)) >&2; exit 23",
+      expect,
+    );
+    const wake = await finishedCommand(id, expect);
+    expect(wake).toMatch(/ended after .+ with exit code 23\./);
+    expect(wake).toContain("kept-42");
+    expect(wake).not.toContain("discarded-42");
+  });
+
+  it("wakes once with the last captured output instead of rerunning a background command after machine loss", async ({
+    expect,
+  }) => {
+    const id = await launchCommand(`echo first; sleep 3; ${markCommand}; sleep 500`, expect);
+    const token = await runningToken(id, expect);
+    const shell = await terminal(id, expect);
+    try {
+      await shell.see('{"type":"live"}');
+      // agent-default (not a user rule): 2026-12-31 — leave a full 30 s output check between the second line and the crash.
+      await sleep(40_000);
+      shell.type("sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger\r");
+      const wake = await finishedCommand(id, expect);
+      expect(wake).toContain("its machine was lost");
+      expect(wake).toContain("was not started again");
+      expect(wake).toContain(`tail:${token}`);
+    } finally {
+      shell.close();
+    }
+  });
+
+  for (const action of ["stop", "archive"]) {
+    it(`cancels a background command once without waking the agent on ${action}`, async ({
+      expect,
+    }) => {
+      const id = await launchCommand(`${markCommand}; sleep 500`, expect);
+      await runningToken(id, expect);
+      const path = `/agents/${id}`;
+      expect((await api("GET", `${path}/schedules`)).json).toEqual([
+        expect.objectContaining({ isCommand: true }),
+      ]);
+      expect((await api("POST", `${path}/${action}`)).status).toBe(200);
+      expect((await api("GET", `${path}/schedules`)).json).toEqual([]);
+      expect((await api("GET", path)).json).toMatchObject({
+        status: "stopped",
+        busy: false,
+        pending: [],
+        ...(action === "archive" && { archivedAt: expect.any(Number) }),
+      });
+      expect(
+        (
+          await api("POST", `${path}/messages`, {
+            text: "Make two separate foreground bash calls, first `echo probe-$((3+4))`, then `echo probe-$((4+4))`. Then reply done.",
+          })
+        ).status,
+      ).toBe(200);
+      await expect.poll(() => resultsOf(id), commandWait).toContain("probe-8");
+      const lines = await transcript(id);
+      expect(lines.filter(({ role }) => role === bashWake)).toHaveLength(0);
+      const probes = lines.filter(
+        ({ role, text }) => role === "tool result" && /probe-[78]/.test(String(text)),
+      );
+      expect(probes).toHaveLength(2);
+      expect(String(probes[0]?.["text"])).toContain(
+        'The background command "Checking the background command"',
+      );
+      expect((await resultsOf(id)).match(/was cancelled before it ended/g)).toHaveLength(1);
+    });
+  }
 
   it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
     const { agentId, status } = await runAgent(
