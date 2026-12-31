@@ -409,18 +409,22 @@ export type AnalyticsQuery = { query: string; variables: Record<string, string |
 // agent-default (not a user rule): 2026-12-26 — rows asked for at once; a window that fills them is split in two.
 const LIMIT = 10_000;
 
+/** Part of one day, from `from` up to `to`, as ISO times. */
+export type TimeWindow = { from: string; to: string };
+
 export function datasetQuery(
   dataset: Pick<Dataset, "body" | "byTime">,
   account: string,
   start: string,
   end: string,
+  window?: TimeWindow,
 ): AnalyticsQuery {
   const [declared, filter, variables] =
-    dataset.byTime === true
+    window !== undefined || dataset.byTime === true
       ? [
           "$from: Time!, $to: Time!",
           "filter: { datetime_geq: $from, datetime_lt: $to }",
-          { from: `${start}T00:00:00Z`, to: `${dayAfter(end)}T00:00:00Z` },
+          window ?? { from: `${start}T00:00:00Z`, to: `${dayAfter(end)}T00:00:00Z` },
         ]
       : [
           "$start: Date!, $end: Date!",
@@ -681,7 +685,10 @@ export class CloudflareLedger {
         costs.set(on, products);
       }
     }
-    return jumpOf(day, costs, alerts);
+    const missing = [...this.#reads()]
+      .flatMap(([dataset, { problem }]) => (problem === null ? [] : [dataset]))
+      .toSorted();
+    return jumpOf(day, costs, alerts, missing);
   }
 
   /** The agents and sources that cost the most on `day`, dearest first. */
@@ -813,12 +820,51 @@ async function readWindow(
   }
   const span = daysBetween(start, end);
   if (span === 0) {
-    throw new Error(`more than ${LIMIT} rows on ${start}`);
+    return readDay(ask, dataset, account, start, {
+      from: `${start}T00:00:00Z`,
+      to: `${dayAfter(start)}T00:00:00Z`,
+    });
   }
   const middle = utcDay(Date.parse(start) + Math.floor(span / 2) * DAY_MS);
   return [
     ...(await readWindow(ask, dataset, account, start, middle)),
     ...(await readWindow(ask, dataset, account, dayAfter(middle), end)),
+  ];
+}
+
+// agent-default (not a user rule): 2026-12-31 — the shortest part of a day a full answer is split into.
+const SHORTEST_WINDOW_MS = 60_000;
+
+/**
+ * A day with more rows than one answer holds, read in parts of it, halved until each fits. Its rows are summed by
+ * `#keep` afterwards, which a level's maximum must not be, so a dataset of levels still fails.
+ */
+async function readDay(
+  ask: (query: AnalyticsQuery) => Promise<JsonObject>,
+  dataset: Dataset,
+  account: string,
+  day: string,
+  window: TimeWindow,
+): Promise<Array<JsonObject>> {
+  const from = Date.parse(window.from);
+  const to = Date.parse(window.to);
+  const isWholeDay = to - from === DAY_MS;
+  if (dataset.meters.some((meter) => METERS[meter].isLevel === true)) {
+    throw new Error(`more than ${LIMIT} rows on ${day}`);
+  }
+  const rows = isWholeDay
+    ? undefined
+    : answerRows(await ask(datasetQuery(dataset, account, day, day, window)), dataset.field);
+  if (rows !== undefined && rows.length < LIMIT) {
+    return rows;
+  }
+  if (to - from <= SHORTEST_WINDOW_MS) {
+    throw new Error(`more than ${LIMIT} rows from ${window.from} to ${window.to}`);
+  }
+  const middle = new Date(from + Math.floor((to - from) / 2)).toISOString();
+  return [
+    ...(await readDay(ask, dataset, account, day, { from: window.from, to: middle })),
+    ...(await readDay(ask, dataset, account, day, { from: middle, to: window.to })),
   ];
 }
 
@@ -877,6 +923,7 @@ export function jumpOf(
   day: string,
   costs: ReadonlyMap<string, ReadonlyMap<string, number>>,
   { times, least, day: dear }: CostAlerts = USUAL_ALERTS,
+  missing: ReadonlyArray<string> = [],
 ): Jump | undefined {
   const today = costs.get(day) ?? new Map<string, number>();
   const earlier = [...costs].flatMap(([on, products]) => (on < day ? [products] : []));
@@ -900,7 +947,11 @@ export function jumpOf(
     parts.length === 0
       ? `Cloudflare cost ${money(total)} on ${day} at list price, as much as on the days before.`
       : `Cloudflare cost ${money(total)} on ${day} at list price: ${parts.join(", ")}.`;
-  return { text, jumped: parts.length > 0 };
+  const unread =
+    missing.length === 0
+      ? ""
+      : ` Not counted, as Cloudflare's analytics for them could not be read: ${missing.join(", ")}.`;
+  return { text: text + unread, jumped: parts.length > 0 };
 }
 
 /** The task of the agent that looks into a jump: what happened, where to look, and what its owner allows it. */

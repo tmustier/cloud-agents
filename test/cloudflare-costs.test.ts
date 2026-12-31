@@ -304,6 +304,52 @@ it("asks R2's operations by time, the rest by date, declaring only the variables
   expect(byDate.query).not.toContain("$from");
 });
 
+it("reads a day with more rows than one answer holds in parts of it, and counts them all", async () => {
+  const book = ledger();
+  const asked: Array<AnalyticsQuery> = [];
+  const ask = async (query: AnalyticsQuery): Promise<JsonObject> => {
+    asked.push(query);
+    const field = /accountTag: \$account \}\) \{ (\w+)\(/.exec(query.query)?.[1] ?? "";
+    if (field !== "containersUsageAdaptiveGroups") {
+      return { data: { viewer: { accounts: [{ [field]: [] }] } } };
+    }
+    const from = query.variables["from"];
+    const to = query.variables["to"];
+    const isOneDay =
+      query.variables["start"] === "2026-12-25" && query.variables["end"] === "2026-12-25";
+    const hours =
+      typeof from === "string" && typeof to === "string"
+        ? (Date.parse(to) - Date.parse(from)) / 3_600_000
+        : 24;
+    const isBusy = isOneDay || (typeof from === "string" && from.startsWith("2026-12-25"));
+    const wide = query.variables["start"] !== query.variables["end"];
+    // A busy day has 1,000 instances an hour, so a whole day or a window of more than nine hours fills an answer.
+    const count = wide ? 10_000 : isBusy ? (hours >= 10 ? 10_000 : hours * 1000) : 1;
+    const rows = Array.from({ length: count }, (_, index) =>
+      container("2026-12-25", `o-${index}`, 0, 1),
+    );
+    return { data: { viewer: { accounts: [{ containersUsageAdaptiveGroups: rows }] } } };
+  };
+  await book.read(ask, "acct", AGENTS, NOW);
+  expect(book.bill("ada", "2026-12", NO_BUILDS).problem).toBeUndefined();
+  const parts = asked.filter(
+    (one) => typeof one.variables["from"] === "string" && one.query.includes("containers"),
+  );
+  expect(parts.length).toBeGreaterThan(2);
+  expect(parts.every((one) => String(one.variables["from"]).startsWith("2026-12-25"))).toBe(true);
+  // 24 hours of 1,000 instances that each used a CPU-second, at $0.00002 a second.
+  expect(book.jump("2026-12-25", { then: "report", times: 0, least: 0, day: 0 })?.text).toContain(
+    "Cloudflare cost $0.48 on 2026-12-25",
+  );
+});
+
+it("says in an alert which products could not be counted", () => {
+  const costs = days([["2026-12-20", { durableObjects: 30 }]]);
+  expect(jumpOf("2026-12-20", costs, USUAL_ALERTS, ["Containers"])?.text).toContain(
+    "Not counted, as Cloudflare's analytics for them could not be read: Containers.",
+  );
+});
+
 it("says why Cloudflare gave no rows", () => {
   expect(() =>
     answerRows({ errors: [{ message: "not authorized for that account" }] }, "x"),
