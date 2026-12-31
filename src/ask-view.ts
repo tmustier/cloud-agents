@@ -269,8 +269,10 @@ const shown = (value: string) =>
     .replaceAll("＠", "@")
     .replaceAll(".\u2060", ".")
     .replaceAll(/\\([+*_`[\]()!#.-])/g, "$1");
+// It also straightens curly quotes there; the email goes out with its own.
+const straight = (value: string) => value.replaceAll(/[‘’]/g, "'").replaceAll(/[“”]/g, '"');
 const listed = (value: string) =>
-  value
+  straight(value)
     .split(/[,;]/)
     .map((part) => part.trim())
     .filter((part) => part !== "")
@@ -279,7 +281,7 @@ const listed = (value: string) =>
 
 const fileNames = (files: JsonObject[string] | undefined): string =>
   (Array.isArray(files) ? files : [])
-    .map((file) => words((isJsonObject(file) ? file["filename"] : file) ?? ""))
+    .map((file) => straight(words((isJsonObject(file) ? file["filename"] : file) ?? "")))
     .toSorted()
     .join("\n");
 
@@ -317,7 +319,7 @@ export function addedTo(message: string, args: JsonObject, draft?: JsonObject): 
     }
     seen.add(name);
     return name === "Subject"
-      ? value !== own && shown(value) !== own
+      ? ![value, shown(value)].some((subject) => straight(subject) === straight(own))
       : listed(shown(value)) !== own;
   });
   for (const name of ["To", "Cc", "Bcc"]) {

@@ -183,6 +183,19 @@ describe("a question by a connector's server", () => {
       expect(view.fields.map(({ name }) => name)).toEqual(["From", "To", "Subject", "Attached"]);
     });
 
+    it("adds nothing when Gmail only straightens the quotes of a subject or a file's name", () => {
+      const curly = {
+        to: ["a@example.com"],
+        subject: "Where is Ada’s “lost” will — in Québec?",
+        attachments: [{ filename: "Ada’s letter.pdf" }],
+        body: "Hello",
+      };
+      const headings = `To: a＠example.\u2060com  \n\nSubject: Where is Ada's "lost" will — in Québec?  \n\nAttachments: Ada's letter.pdf  `;
+      expect(addedTo(preview("Hello", headings), curly)).toBe("");
+      const other = `To: a@example.com\nSubject: Where is Bob's will?\nAttachments: Ada's letter.pdf`;
+      expect(addedTo(preview("Hello", other), curly)).toBe("Subject: Where is Bob's will?");
+    });
+
     it("adds what the card doesn't show, and that alone", () => {
       const same = "Hello\n\n+44 1";
       expect(addedTo(`They are outside your company.\n${preview(same)}`, letter)).toBe(
