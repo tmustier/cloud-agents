@@ -893,7 +893,7 @@ function workspaceAnswer(method, kind, id, body, query) {
     }
     const project = projects.find((known) => known.id === id) ?? { id: randomUUID() };
     Object.assign(project, body);
-    for (const key of ["repo", "sharing"]) {
+    for (const key of ["repo", "sharing", "sandboxSize"]) {
       if (project[key] === null) {
         delete project[key];
       }
