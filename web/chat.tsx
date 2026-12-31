@@ -727,9 +727,6 @@ export function Chat({
         return;
       }
     }
-    if (displayed === undefined) {
-      return;
-    }
     const ask = askTop(element);
     if (isAtAskMode(viewportRef.current)) {
       toEnd();
@@ -739,6 +736,9 @@ export function Chat({
       if (ask.top < top + ask.above) {
         goTo(ask.top, ask.above);
       }
+      return;
+    }
+    if (displayed === undefined) {
       return;
     }
     const answer = rows.findLast((row) => row.kind !== "made");

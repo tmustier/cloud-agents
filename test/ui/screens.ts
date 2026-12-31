@@ -43,6 +43,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
   { name: "Chat with a map", path: "/a/sydney-itinerary", shows: ".map-view .slippy" },
   { name: "Chat with a file", path: "/a/works", shows: ".reveal.tail-wrap" },
   { name: "Chat with an email", path: "/a/approval" },
+  { name: "Chat with an email that others wait for", path: "/a/letters", shows: ".approval h3" },
   { name: "Chat that asks for a secret", path: "/a/secret" },
   { name: "Chat with choices", path: "/a/choice", shows: ".next-wrap .step:enabled" },
   {

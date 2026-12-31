@@ -431,6 +431,40 @@ const agents = [
     pendingApprovals: 1,
     needsYou: "approval",
   }),
+  agent("letters", "Letters to the archives", 9 * HOUR, {
+    status: "waiting_approval",
+    pendingApprovals: 1,
+    needsYou: "approval",
+    plan: {
+      steps: [
+        "Find what needs a person to answer",
+        "Put the January letters back on their days",
+        "Have three agents draft what can go now",
+      ],
+      done: 3,
+    },
+    schedules: [
+      ...[27, 5, 4, 11].map((days, at) => ({
+        id: `letters-${at}`,
+        time: { once: now + days * DAY },
+        message: "Look whether the reading room has reopened, and write to it if so.",
+        nextAt: now + days * DAY,
+      })),
+      {
+        id: "letters-daily",
+        name: "Letters and leads",
+        message: "Read what came in overnight and say what is worth an answer.",
+        ...everyDay(9, 10),
+      },
+    ],
+  }),
+  ...["The county library", "The national library", "Letters not yet sent"].map((name, at) =>
+    agent(`letters-${at}`, `Liaison · ${name}`, 9 * HOUR, {
+      parentId: "letters",
+      requestId: `start:letters:a${at}`,
+      activity: "Drafted the letter and gave it back",
+    }),
+  ),
   agent("notes", "Notes on the launch", 3 * DAY, {
     pinned: true,
     pinOrder: 0,
@@ -909,6 +943,25 @@ function workspaceAnswer(method, kind, id, body, query) {
   return memberRecord(saved);
 }
 
+const ARCHIVE_LETTER = `Hello,
+
+The manuscripts department of the national library pointed me to your society for a small search in its reading room. Your site says the transcription service is closed for now, but I am writing all the same to ask whether you could take on a single search, or else when the service should reopen.
+
+I am working on the history of my family, the Lovelaces of Ockham and East Horsley in the seventeenth century, and I would like to order copies of the papers that concern them in two volumes that have not been photographed:
+
+- Manuscript 28468 (volume 1984), under the name "Lovelace";
+- Manuscript 28525 (volume 2041), under the name "Loveless" (this second volume needs leave to be read because of its state, and may concern another family).
+
+The aim would only be to note the numbers of the files and the leaves that matter, with a few words on what is there, so that I can then order the photographs from the library.
+
+Could you tell me whether such a search is possible and, if so, when you could do it and roughly what it would cost?
+
+Thank you very much for your answer.
+
+Kind regards,
+
+Ada Lovelace`;
+
 let approvals = [
   {
     key: "ab".repeat(32),
@@ -923,6 +976,19 @@ let approvals = [
     },
     draft: { mail: "gmail", isOwnSend: true, from: "ada@example.com" },
     until: now + DAY,
+  },
+  {
+    key: "cd".repeat(32),
+    agentId: "letters",
+    taskId: "1",
+    tool: "gmail__send_message",
+    arguments: {
+      to: ["search@students.example.org"],
+      subject: "Finding two files in the reading room — volumes 1984 and 2041",
+      body: ARCHIVE_LETTER,
+    },
+    draft: { mail: "gmail", isOwnSend: true, from: "ada@example.com" },
+    until: now + 15 * HOUR,
   },
 ];
 
@@ -1492,6 +1558,50 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       answered(4, ROUTE, updatedAt),
     ];
   }
+  if (id === "letters") {
+    const at = updatedAt - 6 * MINUTE;
+    return [
+      said(1, task, at - 3 * HOUR),
+      answered(
+        2,
+        "Three archives answered this morning. The national library says volumes 1984 and 2041 are not photographed and that it does not search inside volumes; it named three ways on: order copies, go to the reading room, or ask the students' search society.\n\nNothing is needed from you now.\n\n**Left open:** whether to go after volumes 1984 and 2041 by paid copies, a visit or the students' society, after 6 January.",
+        at - 2 * HOUR,
+      ),
+      said(
+        3,
+        "wait yeah have subagents do this, we should basically keep anything where we are going to need to liaise with people moving",
+        at,
+      ),
+      ...[0, 1, 2].flatMap((child) => [
+        calls(4 + child * 2, `a${child}`, "agent_start", { name: `Liaison ${child}` }, at),
+        results(
+          5 + child * 2,
+          `a${child}`,
+          "agent_start",
+          `Started child agent letters-${child}.`,
+          at,
+        ),
+      ]),
+      answered(
+        10,
+        "On it. Three agents are drafting what can go now, and the January letters are back on their days.\n\nNothing needed from you yet.\n\n**Left open:** Sending what is ready once the agents return.",
+        at + MINUTE,
+      ),
+      said(
+        11,
+        'Child agent "Liaison · The national library" (letters-1) finished operation start:letters:a1:\n\nThe society\'s transcription service is closed for now, so writing to it directly is the way to ask. A letter is ready to send; nothing was sent and no fee agreed.',
+        updatedAt,
+        { source: "child_result", author: "letters-1" },
+      ),
+      calls(
+        12,
+        "send-letter",
+        "gmail__send_message",
+        { to: ["search@students.example.org"], subject: "Finding two files in the reading room" },
+        updatedAt,
+      ),
+    ];
+  }
   if (id === "ferry") {
     const wake = { source: "schedule", author: "Schedule" };
     return [
@@ -2030,6 +2140,26 @@ const LONG_TEST = {
 };
 const readers = new Map();
 const queuedByAgent = new Map([
+  [
+    "letters",
+    [
+      {
+        source: "child_result",
+        author: "letters-0",
+        text: '[source=child_result author=letters-0 requester=ada]\n\nChild agent "Liaison · The county library" (letters-0) finished operation start:letters:a0:\n\nBoth letters are drafted, with their translations. Nothing was sent.',
+      },
+      {
+        source: "child_result",
+        author: "letters-2",
+        text: '[source=child_result author=letters-2 requester=ada]\n\nChild agent "Liaison · Letters not yet sent" (letters-2) finished operation start:letters:a2:\n\nThree letters can go now. The others wait for a reply or a reopening.',
+      },
+      {
+        source: "schedule",
+        author: "Schedule",
+        text: "[source=schedule author=Schedule requester=ada]\n\nOne-off afternoon check for the update the library expected to be able to make on 31 Dec (the daily check runs in the morning). Read notes/letters/library.md and notes/deep/birthday-books.md; search the main mailbox for new replies from the library (ticket 10118868), include a fresh thread, compare .git/mail-state.json. The message of 29 Dec, 1a2c267daa0b1471, is known. If a new reply of substance exists, verify papers and any attached evidence, update the private notes, add only the new processed ID (do not move the full-scan watermark), push to main as appropriate, and tell Ada what the reply means. If nothing new, NO_REPLY. This is a check only, not a reminder or an order.",
+      },
+    ].map((message, at) => ({ id: 800 + at, steer: false, ...message })),
+  ],
   [
     "child",
     [

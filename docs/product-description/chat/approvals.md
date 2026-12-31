@@ -8,7 +8,7 @@ Source: `src/approvals.ts`, `src/agent.ts` (`approvalExtension`, `#callConnector
 
 ## The simple case
 
-The agent has written an email. A step in the conversation shows the call, and immediately after the work comes “Send this email?” with “To”, the address, the body, “Approve”, “Don’t” and “Until Tue 29 Dec, 18:58” in local time. On the list this sits in Needs you, introduced by the agent’s name (a link) and, if there is one, its project. Open that chat and the card moves there. No duplicate in the list beside it.
+The agent has written an email. A step in the conversation shows the call, and immediately after the work comes “Send this email?” with “To”, the address, the body, “Approve”, “Don’t” and “Until Tue 29 Dec, 18:58” in local time. On the list this sits in Needs you, introduced by the agent’s name (a link) and, if there is one, its project. Open that chat and the card moves there. No duplicate in the list beside it. The chat opens at the card, however much waits below it: the messages queued until the decision, the schedules and the agents it started.
 
 Press Approve. The letter folds to “Approved · Send this email” with “Undo 10” counting down and a shrinking line. This is a local choice, **not** a delivery receipt. After the countdown the card goes away, the tool runs and its result appears in the conversation. The service can still say no. “Don’t” gives “Refused” and five seconds to undo instead. “Send back with this change” is a message like any other: it goes to the agent at once, with nothing to undo.
 
