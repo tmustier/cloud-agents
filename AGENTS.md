@@ -70,7 +70,7 @@ External contributors should open a pull request (see `CONTRIBUTING.md`). On `tm
 
 To release, commit your work and run, with `wake: true` and a timeout that leaves room for the turns before yours, such as 7200, `mkdir -p .wrangler; set -o pipefail; npm run release 2>&1 | tee .wrangler/release.log`, then `node scripts/e2e-wait.mjs .wrangler/release.log --until-signed-in`, and `test_copy_login` if it asks. The end wakes you. It puts your commits on `main`, waits for the release turn, runs on `main`'s tip the suites the paragraph above asks for the changes since the last release, and moves `release` to exactly that commit if nobody moved it meanwhile. Agents take turns, so `release` only gets commits that were tested as they are:
 
-- The turn is the branch `release-turn`, whose commit names its holder and since when. The holder renews it every minute; one not renewed for 10 minutes (agent default, not requested) passes to whoever waits.
+- The turn is the branch `release-turn`, whose commit names its holder and since when. The holder renews it every minute; one not renewed for 10 minutes (agent default, not requested) passes on. Those waiting line up in `release-queue/<checkout>` branches and get the turn in the order they came.
 - If your commits reached `release` in someone else's turn while you waited, you are done and nothing more runs.
 - Each suite that passes is kept as a receipt in the git notes `refs/notes/releases` on the commit, so a turn that tests the same commit again skips it. `npm run release -- --status` shows the turn and the receipts of the released commit.
 - The suites run in their own checkout, `.wrangler/release`, which keeps its own test copy for the live tests.

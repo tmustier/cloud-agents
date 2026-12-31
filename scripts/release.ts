@@ -3,7 +3,7 @@
 // release, and moves `release` to that exact commit if nobody moved it meanwhile. Each suite that passes is kept as a
 // receipt, a git note on the commit, so whoever releases that commit next needn't run it again.
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -13,6 +13,8 @@ import { covers, suitesFor } from "./release-plan.ts";
 
 const REMOTE = process.env["RELEASE_REMOTE"] ?? "origin";
 const TURN = "refs/heads/release-turn";
+/** Where those waiting for the turn line up, one branch each, in the order they came. */
+const QUEUE = "refs/heads/release-queue/";
 const NOTES = "refs/notes/releases";
 // agent-default (not a user rule): 2026-12-31 — a turn not renewed for 10 minutes is taken to have lost its holder;
 // it is renewed every minute, and a git push can take a few seconds when many agents push at once.
@@ -33,8 +35,26 @@ const holder =
   [process.env["CLOUD_AGENTS_AGENT_ID"], basename(root)].find((id) => AGENT.test(id ?? "")) ??
   `${hostname()}:${basename(root)}`;
 const runId = `${hostname()}/${process.pid}`;
+/** This checkout's own name in the turn and the queue: two sandboxes can have the same host name and folder. */
+const key = checkoutKey();
 
-type Turn = { sha: string; holder: string; process: string; since: number; renewed: number };
+type Turn = {
+  sha: string;
+  holder: string;
+  key: string;
+  process: string;
+  since: number;
+  renewed: number;
+};
+
+function checkoutKey(): string {
+  const dir = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8" });
+  const file = resolve(root, dir.stdout.trim(), "release-key");
+  if (!existsSync(file)) {
+    writeFileSync(file, randomUUID().slice(0, 8));
+  }
+  return readFileSync(file, "utf8").trim();
+}
 
 type Ran = { status: number; stdout: string; stderr: string };
 
@@ -85,6 +105,19 @@ function when(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
 }
 
+function parseTurn(sha: string): Turn {
+  const text = git("log", "-1", "--format=%B", sha);
+  const field = (name: string) => new RegExp(`^${name}: (.+)$`, "m").exec(text)?.[1] ?? "";
+  return {
+    sha,
+    holder: field("holder"),
+    key: field("key"),
+    process: field("process"),
+    since: Date.parse(field("since")) || 0,
+    renewed: Date.parse(field("renewed")) || 0,
+  };
+}
+
 function readTurn(): Turn | undefined {
   const sha = remoteSha(TURN);
   if (sha === undefined) {
@@ -93,40 +126,58 @@ function readTurn(): Turn | undefined {
   if (!tryGit("cat-file", "-e", `${sha}^{commit}`)) {
     git("fetch", "--quiet", REMOTE, `+${TURN}:refs/release/turn`);
   }
-  const text = git("log", "-1", "--format=%B", sha);
-  const field = (name: string) => new RegExp(`^${name}: (.+)$`, "m").exec(text)?.[1] ?? "";
-  return {
-    sha,
-    holder: field("holder"),
-    process: field("process"),
-    since: Date.parse(field("since")) || 0,
-    renewed: Date.parse(field("renewed")) || 0,
-  };
+  return parseTurn(sha);
+}
+
+/** Those in line for the turn, first come first. */
+function readQueue(): Array<Turn & { ref: string }> {
+  const listed = git("ls-remote", REMOTE, `${QUEUE}*`)
+    .trim()
+    .split("\n")
+    .flatMap((line) => {
+      const [sha, ref] = line.split("\t");
+      return sha && ref ? [{ sha, ref }] : [];
+    });
+  if (listed.some(({ sha }) => !tryGit("cat-file", "-e", `${sha}^{commit}`))) {
+    git("fetch", "--quiet", REMOTE, `+${QUEUE}*:refs/release/queue/*`);
+  }
+  return listed
+    .map(({ sha, ref }) => ({ ...parseTurn(sha), ref }))
+    .toSorted((a, b) => a.since - b.since || a.key.localeCompare(b.key));
+}
+
+function isLapsed(turn: Turn): boolean {
+  return Date.now() - turn.renewed > TURN_MS;
 }
 
 function emptyTree(): string {
   return run("git", ["mktree"]).stdout.trim();
 }
 
-/** Sets the turn to ours if it is still `expected` (undefined: if nobody has it). */
-function writeTurn(expected: string | undefined, since: number): string | undefined {
+/** Sets `ref` to a note of ours if it is still `expected` (undefined: if it doesn't exist). */
+function writeTurn(expected: string | undefined, since: number, ref = TURN): string | undefined {
   const message = [
-    `release turn held by ${holder}`,
+    `release ${ref === TURN ? "turn held" : "turn awaited"} by ${holder}`,
     "",
     `holder: ${holder}`,
+    `key: ${key}`,
     `process: ${runId}`,
-    `since: ${when(since)}`,
-    `renewed: ${when(Date.now())}`,
+    `since: ${new Date(since).toISOString()}`,
+    `renewed: ${new Date().toISOString()}`,
   ].join("\n");
   const commit = git("commit-tree", emptyTree(), "-m", message).trim();
   const pushed = run("git", [
     "push",
     "--quiet",
-    `--force-with-lease=${TURN}:${expected ?? ""}`,
+    `--force-with-lease=${ref}:${expected ?? ""}`,
     REMOTE,
-    `${commit}:${TURN}`,
+    `${commit}:${ref}`,
   ]);
   return pushed.status === 0 ? commit : undefined;
+}
+
+function deleteRef(ref: string, expected: string): boolean {
+  return tryGit("push", "--quiet", `--force-with-lease=${ref}:${expected}`, REMOTE, `:${ref}`);
 }
 
 function freeTurn(mine: string): void {
@@ -204,37 +255,66 @@ async function land(): Promise<string> {
   throw new Error(`Could not push to ${REMOTE}/main.`);
 }
 
-/** Waits for the turn; undefined when our work was released meanwhile. */
+/** Our place in line while we wait, so that a stop takes it out. */
+let place: string | undefined;
+const mine = `${QUEUE}${key}`;
+
+function leaveQueue(): void {
+  if (place !== undefined && deleteRef(mine, place)) {
+    place = undefined;
+  }
+}
+
+function leave(): void {
+  leaveQueue();
+  process.exit(130);
+}
+
+/** Waits for the turn, in line with the others; undefined when our work was released meanwhile. */
 async function takeTurn(work: string): Promise<{ sha: string; since: number } | undefined> {
   let told = "";
+  const since = Date.now();
+  let renewed = 0;
   for (;;) {
     if (isAncestor(work, fetch().release)) {
+      leaveQueue();
       return undefined;
     }
+    if (Date.now() - renewed >= RENEW_MS || place === undefined) {
+      const queued = writeTurn(place ?? remoteSha(mine), since, mine);
+      if (queued !== undefined) {
+        place = queued;
+        renewed = Date.now();
+      }
+    }
+    const queue = readQueue();
+    for (const other of queue.filter((one) => one.key !== key && isLapsed(one))) {
+      deleteRef(other.ref, other.sha);
+    }
+    const first = queue.find((one) => !isLapsed(one) || one.key === key);
     const turn = readTurn();
-    const since = Date.now();
-    if (turn === undefined) {
-      const sha = writeTurn(undefined, since);
+    const isFree =
+      turn === undefined || isLapsed(turn) || (turn.key === key && turn.process !== runId);
+    if (isFree && (first === undefined || first.key === key)) {
+      const sha = writeTurn(turn?.sha, since);
       if (sha !== undefined) {
-        return { sha, since };
+        if (turn !== undefined) {
+          say(
+            `took over the turn from ${turn.holder}, ${isLapsed(turn) ? `not renewed since ${when(turn.renewed)}` : "an earlier run of ours"}`,
+          );
+        }
+        leaveQueue();
+        return { sha, since: Date.now() };
       }
       continue;
     }
-    const lapsed = Date.now() - turn.renewed > TURN_MS;
-    const left = turn.holder === holder && turn.process !== runId;
-    if (lapsed || left) {
-      const sha = writeTurn(turn.sha, since);
-      if (sha !== undefined) {
-        say(
-          `took over the turn from ${turn.holder}, ${lapsed ? `not renewed since ${when(turn.renewed)}` : "an earlier run of ours"}`,
-        );
-        return { sha, since };
-      }
-      continue;
-    }
-    const news = `${turn.holder} since ${when(turn.since)}`;
+    const ahead = queue.filter((one) => one.key !== key && !isLapsed(one) && one.since <= since);
+    const news =
+      turn === undefined || isLapsed(turn)
+        ? `waiting: ${ahead[0]?.holder ?? "someone"} is first in line`
+        : `waiting: the turn is held by ${turn.holder} since ${when(turn.since)}; ${ahead.length} ahead of us in line`;
     if (news !== told) {
-      say(`waiting: the turn is held by ${news}, renewed ${when(turn.renewed)}`);
+      say(news);
       told = news;
     }
     await sleep(POLL_MS);
@@ -372,6 +452,11 @@ function status(): void {
       ? "nobody has the turn"
       : `the turn is held by ${turn.holder} (${turn.process}) since ${when(turn.since)}, renewed ${when(turn.renewed)}`,
   );
+  for (const one of readQueue()) {
+    say(
+      `in line: ${one.holder} since ${when(one.since)}${isLapsed(one) ? ", no longer renewed" : ""}`,
+    );
+  }
   say(`release is at ${short(release)}, main at ${short(main)}`);
   for (const line of receipts(release).lines) {
     say(`receipt for ${short(release)}: ${line}`);
@@ -380,7 +465,14 @@ function status(): void {
 
 async function release(full: boolean): Promise<number> {
   const work = await land();
+  const waiting = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of waiting) {
+    process.once(signal, leave);
+  }
   const turn = await takeTurn(work);
+  for (const signal of waiting) {
+    process.off(signal, leave);
+  }
   if (turn === undefined) {
     say(`released: ${short(work)} is already in release`);
     return 0;

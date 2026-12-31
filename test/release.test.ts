@@ -194,6 +194,38 @@ describe("npm run release", () => {
     );
   });
 
+  it("gives the turn to those waiting in the order they came, even with the same name", async () => {
+    const a = clone("a");
+    const b = clone("b");
+    const c = clone("c");
+    commit(a, "a.ts");
+    commit(b, "b.ts");
+    commit(c, "c.ts");
+    const go = join(dir, "go");
+    const name = "e2b.local:workspace";
+    const first = release(a, name, { SUITE_HOOK: `while [ ! -e '${go}' ]; do sleep 0.1; done` });
+    await until(() => suiteRuns().length > 0);
+    const second = release(b, name, {
+      SUITE_HOOK: '[ "$1" = check ] && touch "$SUITE_LOG.b"; true',
+    });
+    await until(() => second.output().includes("0 ahead of us in line"));
+    const third = release(c, "agent-c");
+    await until(() => third.output().includes("1 ahead of us in line"));
+    expect(git(c, "ls-remote", "origin", "refs/heads/release-queue/*").split("\n")).toHaveLength(2);
+    writeFileSync(go, "");
+    expect([await first.status, await second.status, await third.status]).toEqual([0, 0, 0]);
+    expect(first.output() + second.output()).not.toContain("took over");
+    const order = suiteRuns().flatMap((run) =>
+      run.phase === "start" && run.suite === "check" ? [run.sha] : [],
+    );
+    const holders = suiteRuns().flatMap((run) =>
+      run.phase === "start" && run.suite === "check" ? [run.holder] : [],
+    );
+    expect(holders.slice(0, 2)).toEqual([name, name]);
+    expect(new Set(order).size).toBe(order.length);
+    expect(git(a, "ls-remote", "origin", "refs/heads/release-queue/*")).toBe("");
+  });
+
   it("takes the turn from a holder that died, once the turn is no longer renewed", async () => {
     const a = clone("a");
     const b = clone("b");
