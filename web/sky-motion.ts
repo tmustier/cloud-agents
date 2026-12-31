@@ -63,12 +63,18 @@ export class SkyMotion {
     window.addEventListener("pointermove", this.#move, { signal, passive: true });
     window.addEventListener("pointerup", this.#up, { signal });
     window.addEventListener("pointercancel", this.#up, { signal });
+    sky.addEventListener("lostpointercapture", this.#up, { signal });
+    window.addEventListener("blur", this.#blur, { signal });
     // The click that follows a drag is no tap.
     sky.addEventListener("click", this.#click, { signal, capture: true });
   }
 
   stop(): void {
     this.#over.abort();
+    if (this.#press !== undefined) {
+      delete this.#press.flyer.element.dataset["held"];
+      this.#press = undefined;
+    }
     this.#rest();
   }
 
@@ -148,6 +154,21 @@ export class SkyMotion {
     this.#run();
   };
 
+  readonly #blur = () => {
+    const press = this.#press;
+    if (press === undefined) {
+      return;
+    }
+    this.#press = undefined;
+    delete press.flyer.element.dataset["held"];
+    if (this.#wasDragged) {
+      press.flyer.speed = { x: 0, y: 0 };
+      this.#run();
+    } else if (this.#frame === undefined) {
+      this.#rest();
+    }
+  };
+
   readonly #up = (event: PointerEvent) => {
     const press = this.#press;
     if (press === undefined || event.pointerId !== press.pointer) {
@@ -159,8 +180,9 @@ export class SkyMotion {
       const first = press.trail.find(({ ms }) => event.timeStamp - ms < SPEED_MS);
       const seconds = Math.max(event.timeStamp - (first?.ms ?? 0), 8) / 1000;
       const speedOf = (now: number, then: number) => within((now - then) / seconds, FASTEST);
+      const isCancelled = event.type === "pointercancel" || event.type === "lostpointercapture";
       press.flyer.speed =
-        first === undefined || event.type === "pointercancel"
+        first === undefined || isCancelled
           ? { x: 0, y: 0 }
           : { x: speedOf(event.clientX, first.x), y: speedOf(event.clientY, first.y) };
       this.#run();

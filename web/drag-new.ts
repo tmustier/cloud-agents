@@ -1,8 +1,11 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { go } from "./hooks.ts";
 import { spendClick } from "./swipe.ts";
 import { Stillness } from "./still.ts";
+
+/** Explicit gesture phase for `useDragNew`. */
+export type DragNewPhase = "idle" | "pending" | "dragging";
 
 // agent-default (not a user rule): 2026-12-27 — how far the + moves before it is dragged rather than pressed.
 const DRAG_PX = 8;
@@ -38,19 +41,28 @@ function dropAt(x: number, y: number): HTMLElement | undefined {
  */
 export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () => void) {
   const spent = useRef(false);
+  const session = useRef<{ phase: DragNewPhase; cancel: () => void }>({
+    phase: "idle",
+    cancel: () => {},
+  });
+
+  useEffect(() => () => session.current.cancel(), []);
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0 || !event.isPrimary) {
         return;
       }
+      session.current.cancel();
       spent.current = false;
       const button = event.currentTarget;
       const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
       const from = button.getBoundingClientRect();
       const dragsFrom = pointerType === "mouse" ? DRAG_PX : DRAG_TOUCH_PX;
+      const ended = new AbortController();
+      const { signal } = ended;
+      let phase: DragNewPhase = "pending";
       let at = { x: fromX, y: fromY };
-      let isDragging = false;
       let hasLeftEdges = false;
       let over: HTMLElement | undefined;
       let frame = 0;
@@ -70,6 +82,10 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         button.style.translate = "";
       };
       const edgeScroll = () => {
+        if (phase !== "dragging") {
+          frame = 0;
+          return;
+        }
         const list = scroller.current;
         if (list !== null) {
           const { top, bottom } = list.getBoundingClientRect();
@@ -97,20 +113,22 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         frame = requestAnimationFrame(edgeScroll);
       };
       const finish = (drops: boolean) => {
-        layout.removeEventListener("change", resized);
+        if (phase === "idle") {
+          return;
+        }
+        const wasDragging = phase === "dragging";
+        phase = "idle";
+        session.current = { phase: "idle", cancel: () => {} };
+        ended.abort();
         still.over();
-        window.removeEventListener("pointerdown", another);
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", cancel);
-        window.removeEventListener("keydown", key, { capture: true });
         cancelAnimationFrame(frame);
-        const address = drops && isDragging ? dropAt(at.x, at.y)?.dataset["new"] : undefined;
+        frame = 0;
+        const address = drops && wasDragging ? dropAt(at.x, at.y)?.dataset["new"] : undefined;
         mark(undefined);
         button.style.translate = "";
         delete button.dataset["dragging"];
         delete document.documentElement.dataset["draggingNew"];
-        spent.current = isDragging || pointerType !== "mouse";
+        spent.current = wasDragging || pointerType !== "mouse";
         if (!drops) {
           return;
         }
@@ -125,15 +143,16 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         }
       };
       const move = (moved: PointerEvent) => {
-        if (moved.pointerId !== pointerId) {
+        if (moved.pointerId !== pointerId || phase === "idle") {
           return;
         }
         at = { x: moved.clientX, y: moved.clientY };
-        if (!isDragging) {
+        if (phase === "pending") {
           if (Math.hypot(at.x - fromX, at.y - fromY) < dragsFrom) {
             return;
           }
-          isDragging = true;
+          phase = "dragging";
+          session.current.phase = "dragging";
           button.dataset["dragging"] = "";
           document.documentElement.dataset["draggingNew"] = "";
         }
@@ -165,20 +184,22 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         }
       };
       const key = (pressed: KeyboardEvent) => {
-        if (pressed.key === "Escape" && isDragging) {
+        if (pressed.key === "Escape" && phase === "dragging") {
           pressed.preventDefault();
           pressed.stopPropagation();
           finish(false);
         }
       };
+      const abort = () => finish(false);
+      session.current = { phase: "pending", cancel: abort };
       const layout = window.matchMedia("(width < 860px)");
-      const resized = () => finish(false);
-      layout.addEventListener("change", resized);
-      window.addEventListener("pointerdown", another);
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", cancel);
-      window.addEventListener("keydown", key, { capture: true });
+      layout.addEventListener("change", abort, { signal });
+      window.addEventListener("pointerdown", another, { signal });
+      window.addEventListener("pointermove", move, { signal });
+      window.addEventListener("pointerup", up, { signal });
+      window.addEventListener("pointercancel", cancel, { signal });
+      window.addEventListener("blur", abort, { signal });
+      window.addEventListener("keydown", key, { capture: true, signal });
     },
     [scroller, onPress],
   );

@@ -142,7 +142,7 @@ export class HeroPuff {
     const over = new AbortController();
     const { signal } = over;
     this.#wasPuffed = false;
-    this.#press = {
+    const press: Press = {
       pointer: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
       last: { x: event.clientX, y: event.clientY },
@@ -152,11 +152,22 @@ export class HeroPuff {
       moved: false,
       over,
     };
+    this.#press = press;
     this.#charge = 0.04;
     this.#hero.dataset["squish"] = "";
     window.addEventListener("pointermove", this.#move, { signal, passive: true });
     window.addEventListener("pointerup", this.#up, { signal });
     window.addEventListener("pointercancel", this.#up, { signal });
+    window.addEventListener("blur", () => this.#lift(press, true), { signal });
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.visibilityState === "hidden") {
+          this.#lift(press, true);
+        }
+      },
+      { signal },
+    );
     this.#run();
   };
 

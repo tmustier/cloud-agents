@@ -252,7 +252,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     heard,
   );
   return () => {
-    release();
+    settle();
     ended.abort();
   };
 }

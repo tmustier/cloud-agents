@@ -45,6 +45,33 @@ function unproject(x: number, y: number, zoom: number) {
 
 type Camera = { lat: number; lng: number; zoom: number };
 
+/** Explicit pointer interaction phase for `SlippyMap`. */
+export type MapPointerPhase = "idle" | "panning" | "pinching";
+
+type MapInteraction =
+  | { readonly phase: "idle" }
+  | {
+      readonly phase: "panning";
+      readonly startCenter: { x: number; y: number };
+      readonly startCamera: Camera;
+      moved: boolean;
+    }
+  | {
+      readonly phase: "pinching";
+      readonly startCenter: { x: number; y: number };
+      readonly startDist: number;
+      readonly startCamera: Camera;
+      moved: boolean;
+    };
+
+function capturePointer(element: HTMLElement, pointerId: number): void {
+  try {
+    element.setPointerCapture(pointerId);
+  } catch {
+    // Pointer may already have been released or not be capturable in this environment.
+  }
+}
+
 function mapPadding(
   width: number,
   height: number,
@@ -323,14 +350,17 @@ export function SlippyMap({
     setCamera(fitted);
   }, [fitted, setCamera]);
 
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pointers = useRef(new Map<number, { x: number; y: number; type: string }>());
   const tapStart = useRef<{ x: number; y: number; time: number }>(undefined);
-  const gesture = useRef<{
-    startCenter: { x: number; y: number };
-    startDist: number;
-    startCamera: Camera;
-    moved: boolean;
-  }>(undefined);
+  const interaction = useRef<MapInteraction>({ phase: "idle" });
+
+  useEffect(
+    () => () => {
+      pointers.current.clear();
+      interaction.current = { phase: "idle" };
+    },
+    [],
+  );
 
   const zoomAt = useCallback(
     (delta: number, clientX?: number, clientY?: number) => {
@@ -368,32 +398,46 @@ export function SlippyMap({
     if (event.isPrimary) {
       // Whatever was down before has left, though iOS may not have said so.
       pointers.current.clear();
+      interaction.current = { phase: "idle" };
+      setDragging(false);
     }
-    const isTouch = event.pointerType === "touch";
-    if (isTouch && !interactivePan && pointers.current.size === 0) {
-      return;
-    }
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const pts = [...pointers.current.values()];
-    const first = pts[0];
-    const second = pts[1];
+    pointers.current.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      type: event.pointerType,
+    });
+    const entries = [...pointers.current.entries()];
+    const first = entries[0];
+    const second = entries[1];
     if (first !== undefined && second !== undefined) {
-      gesture.current = {
-        startCenter: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
-        startDist: Math.hypot(second.x - first.x, second.y - first.y),
+      capturePointer(event.currentTarget, first[0]);
+      capturePointer(event.currentTarget, second[0]);
+      interaction.current = {
+        phase: "pinching",
+        startCenter: {
+          x: (first[1].x + second[1].x) / 2,
+          y: (first[1].y + second[1].y) / 2,
+        },
+        startDist: Math.hypot(second[1].x - first[1].x, second[1].y - first[1].y),
         startCamera: camera,
         moved: true,
       };
-    } else if (first !== undefined) {
-      gesture.current = {
-        startCenter: { x: first.x, y: first.y },
-        startDist: 0,
+      setDragging(true);
+      return;
+    }
+    if (first !== undefined) {
+      if (first[1].type === "touch" && !interactivePan) {
+        return;
+      }
+      capturePointer(event.currentTarget, first[0]);
+      interaction.current = {
+        phase: "panning",
+        startCenter: { x: first[1].x, y: first[1].y },
         startCamera: camera,
         moved: false,
       };
+      setDragging(true);
     }
-    setDragging(true);
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -403,42 +447,61 @@ export function SlippyMap({
     ) {
       tapStart.current = undefined;
     }
-    if (!pointers.current.has(event.pointerId) || gesture.current === undefined) {
+    const existing = pointers.current.get(event.pointerId);
+    if (existing === undefined) {
       return;
     }
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    pointers.current.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      type: existing.type,
+    });
+    const current = interaction.current;
+    if (current.phase === "idle") {
+      return;
+    }
     const pts = [...pointers.current.values()];
-    const { startCenter, startDist, startCamera } = gesture.current;
     const first = pts[0];
     const second = pts[1];
-    if (first !== undefined && second !== undefined && startDist > 8) {
+    if (current.phase === "pinching" && first !== undefined && second !== undefined) {
+      if (current.startDist <= 8) {
+        return;
+      }
       const center = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
       const dist = Math.hypot(second.x - first.x, second.y - first.y);
-      const nextZoom = clampZoom(startCamera.zoom + Math.log2(Math.max(0.2, dist / startDist)));
-      const world = project(startCamera.lat, startCamera.lng, nextZoom);
+      const nextZoom = clampZoom(
+        current.startCamera.zoom + Math.log2(Math.max(0.2, dist / current.startDist)),
+      );
+      const world = project(current.startCamera.lat, current.startCamera.lng, nextZoom);
       const next = unproject(
-        world.x - (center.x - startCenter.x),
-        world.y - (center.y - startCenter.y),
+        world.x - (center.x - current.startCenter.x),
+        world.y - (center.y - current.startCenter.y),
         nextZoom,
       );
       setCamera({ lat: next.lat, lng: next.lng, zoom: nextZoom });
       return;
     }
-    if (first !== undefined) {
-      const dx = first.x - startCenter.x;
-      const dy = first.y - startCenter.y;
+    if (current.phase === "panning" && first !== undefined) {
+      const dx = first.x - current.startCenter.x;
+      const dy = first.y - current.startCenter.y;
       if (Math.hypot(dx, dy) > 3) {
-        gesture.current.moved = true;
+        current.moved = true;
       }
-      const world = project(startCamera.lat, startCamera.lng, startCamera.zoom);
-      const next = unproject(world.x - dx, world.y - dy, startCamera.zoom);
-      setCamera({ lat: next.lat, lng: next.lng, zoom: startCamera.zoom });
+      const world = project(
+        current.startCamera.lat,
+        current.startCamera.lng,
+        current.startCamera.zoom,
+      );
+      const next = unproject(world.x - dx, world.y - dy, current.startCamera.zoom);
+      setCamera({ lat: next.lat, lng: next.lng, zoom: current.startCamera.zoom });
     }
   };
 
   const endPointer = (event: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
     const start = tapStart.current;
     tapStart.current = undefined;
+    const current = interaction.current;
+    const hadMoved = current.phase !== "idle" && current.moved;
     const wasTap =
       !cancelled &&
       !expanded &&
@@ -447,20 +510,30 @@ export function SlippyMap({
       !isInside(event.target, "button") &&
       Date.now() - start.time < 400 &&
       Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 8 &&
-      !(gesture.current?.moved ?? false);
+      !hadMoved;
 
     if (pointers.current.has(event.pointerId)) {
       pointers.current.delete(event.pointerId);
       const remaining = [...pointers.current.values()];
-      if (remaining.length === 1 && remaining[0] !== undefined) {
-        gesture.current = {
-          startCenter: { x: remaining[0].x, y: remaining[0].y },
-          startDist: 0,
+      const first = remaining[0];
+      const second = remaining[1];
+      if (first !== undefined && second !== undefined) {
+        interaction.current = {
+          phase: "pinching",
+          startCenter: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
+          startDist: Math.hypot(second.x - first.x, second.y - first.y),
           startCamera: camera,
           moved: true,
         };
-      } else if (remaining.length === 0) {
-        gesture.current = undefined;
+      } else if (first !== undefined && (interactivePan || first.type !== "touch")) {
+        interaction.current = {
+          phase: "panning",
+          startCenter: { x: first.x, y: first.y },
+          startCamera: camera,
+          moved: true,
+        };
+      } else {
+        interaction.current = { phase: "idle" };
         setDragging(false);
       }
     }
@@ -546,6 +619,7 @@ export function SlippyMap({
       onPointerMove={onPointerMove}
       onPointerUp={(event) => endPointer(event, false)}
       onPointerCancel={(event) => endPointer(event, true)}
+      onLostPointerCapture={(event) => endPointer(event, true)}
       onWheel={onWheel}
       onDoubleClick={(event) => {
         if (isInside(event.target, "button")) {

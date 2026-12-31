@@ -7,6 +7,20 @@ type Point = { x: number; y: number };
 /** What stays under the fingers: a point of the content, in parts of its size, and where on the screen it is to be. */
 type Anchor = { across: number; down: number; at: Point };
 
+/** Explicit gesture phase for `usePinch`. */
+export type PinchPhase = "idle" | "pinching";
+
+type PinchState =
+  | { readonly phase: "idle" }
+  | {
+      readonly phase: "pinching";
+      readonly spread: number;
+      readonly across: number;
+      readonly down: number;
+      readonly at: Point;
+      last: { by: number; at: Point } | undefined;
+    };
+
 const middleOf = ([one, other]: TouchList): Point | undefined =>
   one === undefined || other === undefined
     ? undefined
@@ -44,11 +58,20 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
       return undefined;
     }
     const ended = new AbortController();
-    let from: { spread: number; across: number; down: number; at: Point } | undefined;
-    let last: { by: number; at: Point } | undefined;
+    let state: PinchState = { phase: "idle" };
     const anchorAt = (at: Point): Anchor => {
       const { left, top, width, height } = element.getBoundingClientRect();
-      return { across: (at.x - left) / width, down: (at.y - top) / height, at };
+      return {
+        across: width === 0 ? 0.5 : (at.x - left) / width,
+        down: height === 0 ? 0.5 : (at.y - top) / height,
+        at,
+      };
+    };
+    const clearStyles = () => {
+      view.style.removeProperty("overflow");
+      element.style.removeProperty("transform");
+      element.style.removeProperty("will-change");
+      element.style.removeProperty("transform-origin");
     };
     const settle = (next: number, to: Anchor) => {
       if (next === now.current) {
@@ -65,31 +88,36 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
         return;
       }
       event.preventDefault();
-      from = { spread: spreadOf(event.touches), ...anchorAt(at) };
-      last = undefined;
+      const origin = anchorAt(at);
+      state = { phase: "pinching", spread: spreadOf(event.touches), ...origin, last: undefined };
       // Without this, Safari draws all of `element` anew for each step.
       element.style.willChange = "transform";
       // The first finger may have begun to scroll, which a second one can't call off.
       view.style.overflow = "hidden";
-      element.style.transformOrigin = `${from.across * 100}% ${from.down * 100}%`;
+      element.style.transformOrigin = `${origin.across * 100}% ${origin.down * 100}%`;
     };
     const move = (event: TouchEvent) => {
       const at = middleOf(event.touches);
-      if (from === undefined || at === undefined || from.spread === 0) {
+      if (state.phase !== "pinching" || at === undefined || state.spread === 0) {
         return;
       }
       event.preventDefault();
-      const by = within((now.current * spreadOf(event.touches)) / from.spread) / now.current;
-      last = { by, at };
-      element.style.transform = `translate(${at.x - from.at.x}px, ${at.y - from.at.y}px) scale(${by})`;
+      const by = within((now.current * spreadOf(event.touches)) / state.spread) / now.current;
+      state.last = { by, at };
+      element.style.transform = `translate(${at.x - state.at.x}px, ${at.y - state.at.y}px) scale(${by})`;
     };
     const end = () => {
-      if (from !== undefined) {
-        view.style.removeProperty("overflow");
-        settle(now.current * (last?.by ?? 1), { ...from, at: last?.at ?? from.at });
+      if (state.phase !== "pinching") {
+        return;
       }
-      from = undefined;
-      last = undefined;
+      const finished = state;
+      state = { phase: "idle" };
+      view.style.removeProperty("overflow");
+      settle(now.current * (finished.last?.by ?? 1), {
+        across: finished.across,
+        down: finished.down,
+        at: finished.last?.at ?? finished.at,
+      });
     };
     const wheel = (event: WheelEvent) => {
       // A trackpad's pinch comes as a turn of the wheel with Ctrl held.
@@ -105,7 +133,18 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
     view.addEventListener("touchend", end, { signal: ended.signal });
     view.addEventListener("touchcancel", end, { signal: ended.signal });
     view.addEventListener("wheel", wheel, active);
-    return () => ended.abort();
+    return () => {
+      ended.abort();
+      if (state.phase === "pinching") {
+        state = { phase: "idle" };
+        clearStyles();
+      } else {
+        view.style.removeProperty("overflow");
+        element.style.removeProperty("transform");
+        element.style.removeProperty("will-change");
+      }
+      anchor.current = undefined;
+    };
   }, [view, element]);
   return zoom;
 }

@@ -164,6 +164,12 @@ function land({ touches }: TouchEvent): void {
     touch === undefined || touches.length > 1 ? undefined : { x: touch.clientX, y: touch.clientY };
 }
 
+function lift({ touches }: TouchEvent): void {
+  if (touches.length === 0) {
+    finger = undefined;
+  }
+}
+
 /**
  * Has a finger scroll what it is on, and never the page as a whole. With a keyboard over the page iOS lets a finger push
  * all of it, and it goes on for a second after the finger has let go. Scrolling back meanwhile doesn't end that: the
@@ -293,6 +299,8 @@ export function followKeyboard(viewport: VisualViewport): void {
     follow();
   };
   document.addEventListener("touchstart", land, { passive: true });
+  document.addEventListener("touchend", lift, { passive: true });
+  document.addEventListener("touchcancel", lift, { passive: true });
   const turn = () => {
     sessionStorage.setItem(TURNED, "1");
     follow();

@@ -3,6 +3,9 @@ import { EDGE, PUFFS_OF_CLOUD, fluffOf } from "../src/cloud-shape.ts";
 /** What the page shows of a pull of the +: how far along it is, and what the cloud does. */
 export type PullPhase = "pulled" | "arming" | "listening" | "back" | "off";
 
+/** Explicit animation lifecycle of `PullMotion`. */
+export type PullMotionPhase = "idle" | "pulling" | "springing" | "flying";
+
 /** The size of the + and its distance from the edges, as in page.css. */
 const PLUS_PX = 56;
 const EDGE_PX = 16;
@@ -71,13 +74,16 @@ export class PullMotion {
   readonly #rise = new Spring(330, 20);
   readonly #dim = new Spring(260, 32);
   #phase: PullPhase = "pulled";
+  #motionPhase: PullMotionPhase = "pulling";
   #frame = 0;
+  #flightFrame = 0;
+  #flightMark: HTMLElement | undefined;
+  #flightResolve: (() => void) | undefined;
+  #flightAnimations: Array<Animation> = [];
   #last = performance.now();
   #beat = 0;
   #level = 0;
   #loudness: () => number = () => 0;
-  #isHeld = true;
-  #flies = false;
 
   constructor(stage: HTMLElement, isStill: boolean, onRest: () => void) {
     this.#stage = stage;
@@ -96,6 +102,10 @@ export class PullMotion {
     this.#waves = [...this.#parts.wave.children].map(() => 0);
     this.#drift.at = this.#drift.to = this.#width - EDGE_PX - PLUS_PX;
     this.#frame = requestAnimationFrame(this.#step);
+  }
+
+  get motionPhase(): PullMotionPhase {
+    return this.#motionPhase;
   }
 
   /** How far the + can be pulled. */
@@ -124,28 +134,55 @@ export class PullMotion {
   }
 
   letGo(): void {
-    this.#isHeld = false;
     this.#loudness = () => 0;
     this.pull(0);
+    if (this.#motionPhase === "pulling") {
+      this.#motionPhase = "springing";
+    }
   }
 
   stop(): void {
+    this.#motionPhase = "idle";
     cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
+    cancelAnimationFrame(this.#flightFrame);
+    this.#flightFrame = 0;
+    for (const animation of this.#flightAnimations) {
+      animation.cancel();
+    }
+    this.#flightAnimations = [];
+    if (this.#flightMark !== undefined) {
+      this.#flightMark.style.visibility = "";
+      this.#flightMark = undefined;
+    }
+    const resolve = this.#flightResolve;
+    this.#flightResolve = undefined;
+    resolve?.();
   }
 
   /** Takes the cloud to the mark that `find` gives once the list has it, and becomes it. */
   async fly(find: () => HTMLElement | undefined): Promise<void> {
-    this.#flies = true;
+    if (this.#motionPhase === "idle") {
+      return;
+    }
+    this.#motionPhase = "flying";
     const { cloud, sky, words } = this.#parts;
     sky.dataset["free"] = "";
     const wordsLeave = { opacity: 0, transform: "translateY(-60px) scale(0.7)" };
-    words.animate([this.#isStill ? { opacity: 0 } : wordsLeave], {
-      duration: 190,
-      easing: "ease-in",
-      fill: "forwards",
-    });
+    this.#flightAnimations.push(
+      words.animate([this.#isStill ? { opacity: 0 } : wordsLeave], {
+        duration: 190,
+        easing: "ease-in",
+        fill: "forwards",
+      }),
+    );
     if (this.#isStill) {
-      await cloud.animate([{ opacity: 0 }], { duration: 190, fill: "forwards" }).finished;
+      const fade = cloud.animate([{ opacity: 0 }], { duration: 190, fill: "forwards" });
+      this.#flightAnimations.push(fade);
+      await fade.finished.catch(() => {});
+      if (this.#motionPhase !== "flying") {
+        return;
+      }
       this.#land(undefined);
       return;
     }
@@ -158,10 +195,15 @@ export class PullMotion {
       return { x: left + cloud.offsetLeft, y: top + sky.offsetTop + cloud.offsetTop };
     };
     await new Promise<void>((resolve) => {
+      this.#flightResolve = resolve;
       const step = (now: number) => {
+        if (this.#motionPhase !== "flying") {
+          return;
+        }
         const t = Math.min(1, (now - began) / FLIGHT_MS);
         mark ??= find();
         if (mark?.isConnected) {
+          this.#flightMark = mark;
           mark.style.visibility = "hidden";
           const box = mark.getBoundingClientRect();
           const { x, y } = home();
@@ -183,17 +225,24 @@ export class PullMotion {
           cloud.style.opacity = String(1 - climbed);
         }
         if (t < 1) {
-          requestAnimationFrame(step);
+          this.#flightFrame = requestAnimationFrame(step);
         } else {
+          this.#flightFrame = 0;
+          this.#flightResolve = undefined;
           resolve();
         }
       };
-      requestAnimationFrame(step);
+      this.#flightFrame = requestAnimationFrame(step);
     });
+    if (this.#motionPhase !== "flying") {
+      return;
+    }
     this.#land(mark);
   }
 
   #land(mark: HTMLElement | undefined): void {
+    this.#flightMark = undefined;
+    this.#flightAnimations = [];
     this.#parts.cloud.style.visibility = "hidden";
     if (mark !== undefined) {
       mark.style.visibility = "";
@@ -204,10 +253,13 @@ export class PullMotion {
     }
     this.#rise.to = 0;
     this.#rise.settle();
-    this.#flies = false;
+    this.#motionPhase = "springing";
   }
 
   readonly #step = (now: number): void => {
+    if (this.#motionPhase === "idle") {
+      return;
+    }
     const seconds = Math.min(0.032, Math.max(0, (now - this.#last) / 1000));
     this.#last = now;
     const springs = [this.#pull, this.#drift, this.#rise, this.#dim];
@@ -219,6 +271,8 @@ export class PullMotion {
         spring.step(seconds / 2);
       }
     }
+    const isHeld = this.#motionPhase === "pulling";
+    const isFlying = this.#motionPhase === "flying";
     const isAwake = this.#phase === "listening" || this.#phase === "back";
     const pulled = Math.max(-10, this.#pull.at);
     const open = within(pulled / 70, 0, 1);
@@ -226,20 +280,21 @@ export class PullMotion {
     bar.style.inlineSize = `${PLUS_PX + pulled}px`;
     icon.style.opacity = String(1 - open);
     icon.style.rotate = `${-90 * open}deg`;
-    this.#dim.to = !this.#isHeld ? 0 : isAwake ? 1 : open * 0.35;
+    this.#dim.to = !isHeld ? 0 : isAwake ? 1 : open * 0.35;
     dim.style.opacity = String(within(this.#dim.at, 0, 1));
-    if (!this.#flies) {
+    if (!isFlying) {
       words.style.opacity = String(within((this.#dim.at - 0.35) / 0.5, 0, 1));
       this.#moveCloud(pulled, open);
     }
     this.#sound(now, seconds, isAwake);
     const isDone =
-      !this.#isHeld &&
-      !this.#flies &&
+      this.#motionPhase === "springing" &&
       this.#pull.isAtRest(0.4) &&
       this.#rise.isAtRest(0.01) &&
       this.#dim.isAtRest(0.01);
     if (isDone) {
+      this.#frame = 0;
+      this.#motionPhase = "idle";
       this.#onRest();
     } else {
       this.#frame = requestAnimationFrame(this.#step);
@@ -250,7 +305,7 @@ export class PullMotion {
     const { cloud } = this.#parts;
     const grown = Math.min(1, (PLUS_PX + pulled) / 136);
     const heights = { pulled: open * 0.5, arming: 0.62, listening: 1, back: 0.32, off: 0 };
-    this.#rise.to = this.#isHeld ? heights[this.#phase] : 0;
+    this.#rise.to = this.#motionPhase === "pulling" ? heights[this.#phase] : 0;
     // It stands over the end that the thumb holds, and within the bar while that is short.
     this.#drift.to =
       this.#width - EDGE_PX - PLUS_PX - pulled + Math.min(0, (PLUS_PX + pulled - CLOUD.width) / 2);
