@@ -642,6 +642,7 @@ export function Chat({
         item.animate([{ translate: `0 ${clamped}px` }, { translate: "0 0" }], {
           duration: 260,
           easing: "cubic-bezier(0.25, 1, 0.5, 1)",
+          fill: "backwards",
         });
       }
     }

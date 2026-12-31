@@ -211,6 +211,7 @@ export function useRowOrder(
         dragged.animate([{ translate: `0 ${before - after}px` }, { translate: "0 0" }], {
           duration: SETTLE_MS,
           easing: "cubic-bezier(0.2, 0, 0, 1)",
+          fill: "backwards",
         });
       };
       const stopResting = isMouse ? undefined : whenRested(PICK_UP_MS, lift);

@@ -322,7 +322,7 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     if (small !== undefined && !prefersReducedMotion()) {
       // An edit gives the card other buttons, and with them another height.
       const moved = small.top - current.getBoundingClientRect().top;
-      const timing = { duration: 200, easing: GROW.easing };
+      const timing = { duration: 200, easing: GROW.easing, fill: "backwards" } as const;
       current.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], timing);
       current.querySelector(".approval-rest")?.animate([{ opacity: 0 }, { opacity: 1 }], timing);
     }

@@ -527,7 +527,7 @@ function useArriving(
       const { way, by } = first.current;
       card.animate(
         [{ translate: `${way * (card.offsetWidth + APART_PX) + by}px 0` }, { translate: "0 0" }],
-        FLIP,
+        { ...FLIP, fill: "backwards" },
       );
     }
   }, [ref]);
@@ -756,6 +756,7 @@ function useHeroOn(card: RefObject<HTMLElement | null>, hero: RefObject<HTMLElem
         hero.current?.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], {
           duration: 260,
           easing: "cubic-bezier(0.33, 1, 0.68, 1)",
+          fill: "backwards",
           // It can still be on its way here.
           composite: "add",
         });

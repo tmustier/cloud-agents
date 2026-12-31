@@ -262,7 +262,7 @@ function slide(
       { transform: `translateY(${now + from}px)`, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" },
       ...frames,
     ],
-    { id: "slide", duration },
+    { id: "slide", duration, fill: "backwards" },
   );
 }
 

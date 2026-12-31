@@ -5757,7 +5757,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await tapWithSwitch(".focus [data-menu-button]");
       await until(`document.querySelector("main").dataset.menu === "open"`);
 
-      await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
+      expect(
+        await page.run(`(async () => {
+          document.querySelector('.place-menu a[href="/"]').click();
+          await Promise.resolve();
+          const list = document.querySelector("main > .list");
+          const slide = list.getAnimations().find(({ id }) => id === "menu-slide");
+          // As when Chrome begins it after the frame that it draws.
+          slide.startTime = document.timeline.currentTime + 1000;
+          const { left } = list.getBoundingClientRect();
+          slide.startTime = document.timeline.currentTime;
+          return left > 300;
+        })()`),
+      ).toEqual({ value: true });
       await until(
         `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
       );

@@ -475,7 +475,7 @@ function grown(
       },
       { translate: "0 0", scale: 1, transformOrigin: "0 0", borderRadius: "0" },
     ],
-    { ...GROW, direction },
+    { ...GROW, direction, fill: "backwards" },
   );
 }
 

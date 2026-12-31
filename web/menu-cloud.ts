@@ -62,6 +62,8 @@ export function slideScreenIn(main: HTMLElement): void {
     id: SLIDE_ID,
     duration: 240,
     easing,
+    // Chrome can begin an animation just after the frame it draws, which would show the screen in its place for that one.
+    fill: "backwards",
   });
 }
 

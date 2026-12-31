@@ -166,7 +166,7 @@ export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknow
         { blockSize: `${fromHeight}px`, overflow: "hidden" },
         { blockSize: `${nextHeight}px`, overflow: "hidden" },
       ],
-      { duration: 240, easing: "cubic-bezier(0.65, 0, 0.35, 1)" },
+      { duration: 240, easing: "cubic-bezier(0.65, 0, 0.35, 1)", fill: "backwards" },
     );
     active.current = animation;
     if (wasPulled) {
