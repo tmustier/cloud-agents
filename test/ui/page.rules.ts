@@ -4,6 +4,7 @@ import { actions, extract, registerCustomAction, weighted } from "@antithesishq/
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { back, forward, reload, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
 import { noWayOut, strandedFocus, wrongScreen } from "./on-screen.ts";
+import { watchDotFlights } from "./dot-flight.ts";
 import { links, visit } from "./explore.ts";
 import { leftMoving, swipe } from "./swipe.ts";
 import { followFrames, onReaderInput } from "./frames.ts";
@@ -17,6 +18,7 @@ declare global {
     lastPress?: Press;
     lastPointerId?: number;
     shaking?: Set<string>;
+    lostDots?: Set<string>;
     /** Of `iphone.js`. */
     heldClicks?: Set<string>;
     wrongSince?: Map<string, { path: string; at: number }>;
@@ -843,6 +845,16 @@ const appClouds = extract(({ document, window }) =>
 
 /** Thomas, 29 December 2026, of a cloud in the bar, one in the menu and one over a list pulled down: "One that stays". */
 export const aPhoneHasOneCloud = always(() => appClouds.current <= 1);
+
+const lostDots = extract(({ window }) => {
+  window.lostDots ??= watchDotFlights(window);
+  const seen = [...window.lostDots];
+  window.lostDots.clear();
+  return seen;
+});
+
+/** From a recording by Thomas, 1 January 2027: opened from Focus, whose button has no dot, the menu sent one from where it had last left Threads. */
+export const theDotFliesFromADot = always(() => lostDots.current.length === 0);
 
 const boldWhileWorking = extract(({ document }) =>
   [...document.querySelectorAll<HTMLElement>(".row > a, a.sub")].flatMap((link) => {
