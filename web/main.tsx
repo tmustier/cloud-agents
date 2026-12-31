@@ -49,8 +49,10 @@ import {
   useRoute,
   useSignInAgain,
 } from "./hooks.ts";
-import { focusOf } from "./focus.ts";
+import { focusOf, pruneKeys } from "./focus.ts";
 import type { Item } from "./focus.ts";
+import { evaluateFocusReturn, initialFocusReturn, onVisibilityChange } from "./focus-return.ts";
+import type { FocusReturnState, VisibilityAwayState } from "./focus-return.ts";
 import { useCardsAhead } from "./cards-ahead.ts";
 import { MediaShown } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
@@ -139,9 +141,6 @@ function LoadingView({
   );
 }
 
-// agent-default (not a user rule): 2026-12-29 — how long the page is out of sight before it counts as opened again.
-const AWAY_MS = 10 * 60_000;
-
 /** Goes to Focus as the page is opened on the list while something needs its owner. The answer he picked: "Focus if needed". */
 function useOpensOnFocus(
   isHome: boolean,
@@ -149,28 +148,41 @@ function useOpensOnFocus(
   isReady: boolean,
   listVersion: number,
 ): boolean {
-  const [readAt, setReadAt] = useState(() => (!isHome ? undefined : wasBootedFresh() ? -1 : 0));
+  const [focus, setFocus] = useState<FocusReturnState>(() =>
+    initialFocusReturn(isHome, wasBootedFresh()),
+  );
+  const listVersionRef = useRef(listVersion);
+  useLayoutEffect(() => {
+    listVersionRef.current = listVersion;
+  }, [listVersion]);
+  const awayRef = useRef<VisibilityAwayState>({ phase: "visible" });
   useEffect(() => {
-    let hiddenAt = Infinity;
     const look = () => {
-      if (document.visibilityState === "hidden") {
-        hiddenAt = Date.now();
-      } else if (Date.now() - hiddenAt > AWAY_MS) {
-        setReadAt(location.pathname === "/" ? listVersion : undefined);
+      const next = onVisibilityChange(
+        awayRef.current,
+        document.visibilityState,
+        Date.now(),
+        location.pathname === "/",
+        listVersionRef.current,
+      );
+      awayRef.current = next.away;
+      if (next.focus !== undefined) {
+        setFocus(next.focus);
       }
     };
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
-  }, [listVersion]);
+  }, []);
+  const isArmed = focus.phase === "armed";
   useEffect(() => {
-    if (readAt === undefined) {
+    if (!isArmed) {
       return undefined;
     }
     // Once its owner does something, the page stays where they are, however late the list comes.
     const stay = (event: Event) => {
       const onOpening = elementOf(event.target)?.closest("#opening") ?? null;
       if (onOpening === null) {
-        setReadAt(undefined);
+        setFocus({ phase: "settled" });
       }
     };
     const kinds = ["pointerdown", "keydown", "wheel"];
@@ -182,11 +194,10 @@ function useOpensOnFocus(
         window.removeEventListener(kind, stay, { capture: true });
       }
     };
-  }, [readAt]);
-  const opens =
-    isHome && readAt !== undefined && isReady && items.some(({ kind }) => kind !== "result");
-  if (readAt !== undefined && (!isHome || (isReady && !opens && listVersion > readAt))) {
-    setReadAt(undefined);
+  }, [isArmed]);
+  const { opens, nextFocus } = evaluateFocusReturn(focus, { isHome, items, isReady, listVersion });
+  if (nextFocus !== focus) {
+    setFocus(nextFocus);
   }
   useLayoutEffect(() => {
     if (opens && location.pathname === "/") {
@@ -366,15 +377,27 @@ function Page() {
       ),
     [],
   );
-  const items = useMemo(
+  const rawItems = useMemo(
     () =>
       focusOf(
         sections,
         approvals.waiting.filter((approval) => !presses.has(callOf(approval))),
         now,
         focusAt,
-      ).filter(({ key }) => !dismissed.has(key)),
-    [sections, approvals.waiting, presses, now, focusAt, dismissed],
+      ),
+    [sections, approvals.waiting, presses, now, focusAt],
+  );
+  const activeFocusKeys = useMemo(() => new Set(rawItems.map(({ key }) => key)), [rawItems]);
+  const prunedDismissed = useMemo(
+    () => (agents === undefined ? dismissed : pruneKeys(dismissed, activeFocusKeys)),
+    [agents, dismissed, activeFocusKeys],
+  );
+  if (prunedDismissed !== dismissed) {
+    setDismissed(prunedDismissed);
+  }
+  const items = useMemo(
+    () => rawItems.filter(({ key }) => !prunedDismissed.has(key)),
+    [rawItems, prunedDismissed],
   );
 
   const counts = useMemo(

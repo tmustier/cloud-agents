@@ -11,6 +11,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -36,7 +37,7 @@ import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
 import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
-import { cardOf } from "./focus.ts";
+import { cardOf, pruneKeys } from "./focus.ts";
 import type { Item, Looked } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
@@ -175,8 +176,16 @@ function FocusViewScreen({
   const [left, setLeft] = useState<string>();
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
   const [flipped, setFlipped] = useState<{ way: Way; to: string; by: number }>();
+  const activeKeys = useMemo(() => new Set(items.map(({ key }) => key)), [items]);
+  const prunedPassed = useMemo(
+    () => (isReady ? pruneKeys(passed, activeKeys) : passed),
+    [isReady, passed, activeKeys],
+  );
+  if (prunedPassed !== passed) {
+    setPassed(prunedPassed);
+  }
   // A card taken back is the one to see, not the one that came after it.
-  const item = cardOf(items, chosen, left, passed);
+  const item = cardOf(items, chosen, left, prunedPassed);
   if (item?.key !== chosen?.key) {
     setLeft(item?.key === left ? undefined : chosen?.key);
     setChosen(item && lookedAt(item));

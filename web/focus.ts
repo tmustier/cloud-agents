@@ -89,6 +89,33 @@ function resultsIn(node: AgentNode): ReadonlyArray<Item> {
 /** The card on screen, which stays with its agent when that has something else to show. */
 export type Looked = Pick<Item, "key"> & { readonly agentId: string };
 
+/** Drops keys that are no longer present in `active`, returning the same Set reference when unchanged. */
+export function pruneKeys(
+  keys: ReadonlySet<string>,
+  active: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (keys.size === 0) {
+    return keys;
+  }
+  let changed = false;
+  for (const key of keys) {
+    if (!active.has(key)) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) {
+    return keys;
+  }
+  const next = new Set<string>();
+  for (const key of keys) {
+    if (active.has(key)) {
+      next.add(key);
+    }
+  }
+  return next;
+}
+
 /**
  * The card to show: `left` when it was taken back, or else the one looked at, or what its agent has instead of it, and
  * only without either the first that was not `passed`.

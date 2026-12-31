@@ -13,6 +13,17 @@ import {
 } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useNow } from "./hooks.ts";
+import {
+  commitAction,
+  failAction,
+  holdAction,
+  isListTarget,
+  markActionSettled,
+  OTHER_TARGET,
+  settleAction,
+  undoAction,
+} from "./held-machine.ts";
+import type { HeldAction, HeldTarget, Press } from "./held-machine.ts";
 
 import { CloseIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
@@ -21,26 +32,22 @@ import { useOffered } from "./offered.ts";
 import type { PendingAnswer } from "./list-motion.ts";
 import { Stillness } from "./still.ts";
 
-/** A press that has not been sent yet. */
-type Press = {
-  said: string;
-  about?: string | undefined;
-  ms: number;
-  until: number;
-  answers?: PendingAnswer | undefined;
-};
+export type { HeldAction, HeldTarget, Press } from "./held-machine.ts";
+
 type ToPress = {
   said: string;
   about?: string;
   ms: number;
   answers?: PendingAnswer;
+  target?: HeldTarget;
   send: () => Promise<void>;
 };
 type Timed = Press & { send: () => Promise<void>; timer: ReturnType<typeof setTimeout> };
 
-type Failed = Problem & { retry?: () => Promise<void> };
+type Failed = Problem & { retry?: { work: () => Promise<void>; target: HeldTarget } };
 
 type Held = {
+  actions: ReadonlyMap<string, HeldAction>;
   presses: ReadonlyMap<string, Press>;
   /** Sent, and maybe not in the list yet. */
   sent: ReadonlySet<string>;
@@ -63,16 +70,7 @@ type Held = {
 // agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
 export const HOLD_MS = 5000;
 
-/** What the keys of presses that archive begin with, before the ids of the agents. */
-export const ARCHIVE = "archive ";
-/** The same for one that puts an agent off, before its id and until when. */
-export const LATER = "later ";
-
-export const END = "end ";
 const REPORT = "report ";
-
-const isAboutList = (key: string) =>
-  key.startsWith(ARCHIVE) || key.startsWith(LATER) || key.startsWith(END);
 
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -241,11 +239,8 @@ function without<T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<strin
 
 /** Holds presses for the whole page, so that one outlasts the view it was made in. */
 export function HeldPresses({ children }: { children: React.ReactNode }) {
-  const [presses, setPresses] = useState<ReadonlyMap<string, Press>>(new Map());
-  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
-  const [sending, setSending] = useState<ReadonlySet<string>>(new Set());
-  const [sentAnswers, setSentAnswers] = useState<ReadonlyMap<string, PendingAnswer>>(new Map());
-  const [problems, setProblems] = useState<ReadonlyMap<string, Failed>>(new Map());
+  const [actions, setActions] = useState<ReadonlyMap<string, HeldAction>>(() => new Map());
+  const [problems, setProblems] = useState<ReadonlyMap<string, Failed>>(() => new Map());
   const [result, setResult] = useState<{ notice: string }>();
   const dismissResult = useCallback(() => {
     setResult((current) => (current === result ? undefined : current));
@@ -260,13 +255,24 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   }, [result, dismissResult]);
   const timed = useRef(new Map<string, Timed>());
   const deliveries = useRef(new Map<string, Promise<void>>());
-  const undo = useCallback((key: string) => {
+
+  const cancelTimer = useCallback((key: string): boolean => {
     clearTimeout(timed.current.get(key)?.timer);
-    const cancelled = timed.current.delete(key);
-    setPresses(new Map(timed.current));
-    setProblems((before) => without(before, key));
-    return cancelled;
+    return timed.current.delete(key);
   }, []);
+
+  const undo = useCallback(
+    (key: string) => {
+      const cancelled = cancelTimer(key);
+      if (cancelled) {
+        setActions((before) => undoAction(before, key, Date.now()).actions);
+      }
+      setProblems((before) => (before.has(key) ? without(before, key) : before));
+      return cancelled;
+    },
+    [cancelTimer],
+  );
+
   const report = useCallback((problem: string | Problem) => {
     if (typeof problem === "string") {
       setResult({ notice: problem });
@@ -275,18 +281,23 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     const key = `${REPORT}${crypto.randomUUID()}`;
     setProblems((before) => new Map([...before, [key, problem]]));
   }, []);
+
   const answered = useCallback(
     (key: string, answer?: PendingAnswer) => {
-      undo(key);
-      setSent((before) => new Set([...before, key]));
-      if (answer !== undefined) {
-        setSentAnswers((before) => new Map([...before, [key, answer]]));
-      }
+      cancelTimer(key);
+      setProblems((before) => (before.has(key) ? without(before, key) : before));
+      setActions((before) => markActionSettled(before, key, answer, Date.now()));
     },
-    [undo],
+    [cancelTimer],
   );
+
   const deliver = useCallback(
-    async (key: string, work: () => Promise<void>, answering?: PendingAnswer) => {
+    async (
+      key: string,
+      work: () => Promise<void>,
+      answering?: PendingAnswer,
+      target: HeldTarget = OTHER_TARGET,
+    ) => {
       const sentAlready = deliveries.current.get(key);
       if (sentAlready !== undefined) {
         await sentAlready;
@@ -294,63 +305,65 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       }
       const done = Promise.withResolvers<void>();
       deliveries.current.set(key, done.promise);
-      setSending((before) => new Set([...before, key]));
-      answered(key, answering);
-      const forget = () => {
-        deliveries.current.delete(key);
-        setSent((before) => new Set([...before].filter((other) => other !== key)));
-        setSentAnswers((before) => (before.has(key) ? without(before, key) : before));
-      };
+      const held = timed.current.get(key);
+      const resolvedTarget = target.kind !== "other" ? target : (held?.target ?? OTHER_TARGET);
+      cancelTimer(key);
+      setProblems((before) => (before.has(key) ? without(before, key) : before));
+      setActions((before) => commitAction(before, key, resolvedTarget, answering, Date.now()));
       try {
         await work();
-        if (isAboutList(key)) {
-          forget();
+        if (isListTarget(resolvedTarget)) {
+          deliveries.current.delete(key);
         }
+        setActions((before) => settleAction(before, key, Date.now()));
       } catch (error) {
         const failed: Failed = problemOf(error);
-        if (key.startsWith(LATER)) {
-          failed.retry = work;
+        if (resolvedTarget.kind === "later") {
+          failed.retry = { work, target: resolvedTarget };
         }
+        deliveries.current.delete(key);
         setProblems((before) => new Map([...before, [key, failed]]));
-        forget();
+        setActions((before) => failAction(before, key));
       } finally {
         done.resolve();
-        setSending((before) => new Set([...before].filter((other) => other !== key)));
       }
     },
-    [answered],
+    [cancelTimer],
   );
+
   const send = useCallback(
     async (key: string) => {
       const one = timed.current.get(key);
       if (one !== undefined) {
-        await deliver(key, one.send, one.answers);
+        await deliver(key, one.send, one.answers, one.target);
       } else {
         await deliveries.current.get(key);
       }
     },
     [deliver],
   );
+
   const press = useCallback<Held["press"]>(
-    (key, { said, about, ms, answers, send: work }) => {
+    (key, { said, about, ms, answers, target = OTHER_TARGET, send: work }) => {
       if (deliveries.current.has(key)) {
         return;
       }
-      undo(key);
+      cancelTimer(key);
+      setProblems((before) => (before.has(key) ? without(before, key) : before));
+      const now = Date.now();
+      const entry: Press = { said, about, ms, until: now + ms, answers, target };
       const timer = setTimeout(() => void send(key), ms);
-      timed.current.set(key, {
-        said,
-        about,
-        ms,
-        until: Date.now() + ms,
-        answers,
-        send: work,
-        timer,
-      });
-      setPresses(new Map(timed.current));
+      timed.current.set(key, { ...entry, send: work, timer });
+      setActions((before) => holdAction(before, key, entry, now));
     },
-    [undo, send],
+    [cancelTimer, send],
   );
+
+  const sendAtOnce = useCallback(
+    (key: string, work: () => Promise<void>) => deliver(key, work),
+    [deliver],
+  );
+
   useEffect(() => {
     // A page out of sight may never run again, and a press must not be lost with it.
     const sendAll = () => {
@@ -370,15 +383,53 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       waiting.clear();
     };
   }, [send]);
-  const answers = useMemo(
-    () => [
-      ...[...presses.values()].flatMap((one) => (one.answers === undefined ? [] : [one.answers])),
-      ...sentAnswers.values(),
-    ],
-    [presses, sentAnswers],
-  );
-  const held = useMemo(
+
+  const { presses, sent, sending, answers, allSendingAboutList } = useMemo(() => {
+    const nextPresses = new Map<string, Press>();
+    const nextSent = new Set<string>();
+    const nextSending = new Set<string>();
+    const nextAnswers: Array<PendingAnswer> = [];
+    let sendingListOnly = true;
+    for (const action of actions.values()) {
+      switch (action.phase) {
+        case "holding":
+          nextPresses.set(action.key, action.press);
+          if (action.press.answers !== undefined) {
+            nextAnswers.push(action.press.answers);
+          }
+          break;
+        case "committing":
+          nextSending.add(action.key);
+          nextSent.add(action.key);
+          if (!isListTarget(action.target)) {
+            sendingListOnly = false;
+          }
+          if (action.answers !== undefined) {
+            nextAnswers.push(action.answers);
+          }
+          break;
+        case "settled":
+          nextSent.add(action.key);
+          if (action.answers !== undefined) {
+            nextAnswers.push(action.answers);
+          }
+          break;
+        case "undone":
+          break;
+      }
+    }
+    return {
+      presses: nextPresses,
+      sent: nextSent,
+      sending: nextSending,
+      answers: nextAnswers,
+      allSendingAboutList: sendingListOnly,
+    };
+  }, [actions]);
+
+  const held = useMemo<Held>(
     () => ({
+      actions,
       presses,
       sent,
       sending,
@@ -386,12 +437,25 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       answered,
       answers,
       press,
-      sendAtOnce: deliver,
+      sendAtOnce,
       undo,
       sendNow: send,
       report,
     }),
-    [presses, sent, sending, problems, answered, answers, press, deliver, undo, send, report],
+    [
+      actions,
+      presses,
+      sent,
+      sending,
+      problems,
+      answered,
+      answers,
+      press,
+      sendAtOnce,
+      undo,
+      send,
+      report,
+    ],
   );
   const [newest] = [...presses].slice(-1);
   useOffered(
@@ -410,7 +474,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
         <div className="toasts">
           {sending.size > 0 && (
             <div className="toast" role="status" data-sending="">
-              {[...sending].every(isAboutList) ? "Saving…" : "Sending…"}
+              {allSendingAboutList ? "Saving…" : "Sending…"}
             </div>
           )}
           {result !== undefined && (
@@ -422,7 +486,10 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
             const { retry } = problem;
             return (
               <Toast key={key} onGone={() => undo(key)}>
-                <Notice problem={problem} retry={retry && (() => void deliver(key, retry))} />
+                <Notice
+                  problem={problem}
+                  retry={retry && (() => void deliver(key, retry.work, undefined, retry.target))}
+                />
               </Toast>
             );
           })}

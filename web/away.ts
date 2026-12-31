@@ -1,24 +1,20 @@
-import { useCallback, useMemo, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { ancestorsOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { useListWrites } from "./list-writes.ts";
 import type { ArchivePlan } from "./archive.ts";
-import { ARCHIVE, LATER, useHeld } from "./held.tsx";
+import { heldKey, isActiveAction } from "./held-machine.ts";
+import type { HeldAction, LaterUntil } from "./held-machine.ts";
+import { useHeld } from "./held.tsx";
 import { dueWords } from "./later.ts";
+
+export type { LaterUntil } from "./held-machine.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how long an agent that was archived can be had back in one press.
 const HOLD_MS = 5000;
 
-const archivedBy = (key: string) =>
-  key.startsWith(ARCHIVE) ? key.slice(ARCHIVE.length).split(" ") : [];
-
-/** What the key of a held press says after the agent's id. */
-const laterOf = (until: string | undefined): Omit<NonNullable<AgentRow["later"]>, "at"> =>
-  until === "pin"
-    ? { pin: true }
-    : until === undefined || until === "news"
-      ? {}
-      : { until: Number(until) };
+const laterOf = (until: LaterUntil): Omit<NonNullable<AgentRow["later"]>, "at"> =>
+  until === "pin" ? { pin: true } : until === "news" ? {} : { until };
 
 const laterRow = (later: AgentRow["later"]): Pick<AgentRow, "later" | "pinned"> =>
   later?.pin === true ? { later, pinned: true } : { later };
@@ -31,18 +27,24 @@ const laterRow = (later: AgentRow["later"]): Pick<AgentRow, "later" | "pinned"> 
 export function useWithoutAway(
   agents: ReadonlyArray<AgentRow> | undefined,
 ): ReadonlyArray<AgentRow> | undefined {
-  const { presses, sent } = useHeld();
+  const { actions } = useHeld();
   return useMemo(() => {
-    const keys = [...presses.keys(), ...sent];
-    const going = keys.flatMap(archivedBy);
-    const later = new Map(
-      keys.flatMap((key) => {
-        const [id, until] = key.startsWith(LATER) ? key.slice(LATER.length).split(" ") : [];
+    const going: Array<string> = [];
+    const later = new Map<string, NonNullable<AgentRow["later"]>>();
+    for (const action of actions.values()) {
+      if (!isActiveAction(action)) {
+        continue;
+      }
+      if (action.target.kind === "archive") {
+        going.push(...action.target.ids);
+      } else if (action.target.kind === "later") {
         // Nothing cuts it short yet.
-        const at = Number.POSITIVE_INFINITY;
-        return id === undefined ? [] : [[id, { at, ...laterOf(until) }]];
-      }),
-    );
+        later.set(action.target.agentId, {
+          at: Number.POSITIVE_INFINITY,
+          ...laterOf(action.target.until),
+        });
+      }
+    }
     if (agents === undefined || going.length + later.size === 0) {
       return agents;
     }
@@ -59,7 +61,7 @@ export function useWithoutAway(
           ? { ...agent, ...laterRow(later.get(agent.id)) }
           : agent,
     );
-  }, [agents, presses, sent]);
+  }, [agents, actions]);
 }
 
 /** Archives agents in one press, with a moment to take it back. */
@@ -72,7 +74,9 @@ export function useArchive() {
       if (first === undefined) {
         return;
       }
-      press(`${ARCHIVE}${agents.map(({ id }) => id).join(" ")}`, {
+      const target = { kind: "archive" as const, ids: agents.map(({ id }) => id) };
+      press(heldKey(target), {
+        target,
         said: first.busy ? "Stopped and archived" : "Archived",
         about: agents.length === 1 ? first.name : `${agents.length} agents`,
         ms: HOLD_MS,
@@ -83,9 +87,6 @@ export function useArchive() {
   );
 }
 
-/** Until when an agent can wait: a time, when it has `news`, or as long as that among the pinned ones. */
-export type LaterUntil = number | "news" | "pin";
-
 /** Puts an agent off, with a moment to take it back. */
 export function usePutOff() {
   const { press } = useHeld();
@@ -93,7 +94,9 @@ export function usePutOff() {
   return useCallback(
     ({ id, name }: Pick<AgentRow, "id" | "name">, until: LaterUntil) => {
       const pressedAt = Date.now();
-      press(`${LATER}${id} ${until}`, {
+      const target = { kind: "later" as const, agentId: id, until };
+      press(heldKey(target), {
+        target,
         said:
           until === "pin"
             ? "Pinned for later"
@@ -102,7 +105,7 @@ export function usePutOff() {
               : `Back ${dueWords(until, pressedAt)}`,
         about: name,
         ms: HOLD_MS,
-        send: () => writes.later(id, { at: pressedAt, ...laterOf(String(until)) }),
+        send: () => writes.later(id, { at: pressedAt, ...laterOf(until) }),
       });
     },
     [press, writes],
@@ -111,32 +114,39 @@ export function usePutOff() {
 
 /** Brings back what was archived or put off, also when that press is still held and would else go through later. */
 export function useBringBack(agents: ReadonlyArray<AgentRow>) {
-  const { presses, sent, undo, sendNow } = useHeld();
+  const { actions, undo, sendNow } = useHeld();
   const writes = useListWrites();
-  const current = useRef({ agents, presses, sent });
+  const current = useRef({ agents, actions });
   useLayoutEffect(() => {
-    current.current = { agents, presses, sent };
-  }, [agents, presses, sent]);
+    current.current = { agents, actions };
+  }, [agents, actions]);
   return useMemo(() => {
-    const cancelOrWait = async (matches: (key: string) => boolean) => {
-      const { presses, sent } = current.current;
-      const changes = [...presses.keys(), ...sent].filter(matches);
-      const sending = changes.filter(
-        (key) => archivedBy(key).length > 1 || !presses.has(key) || !undo(key),
+    const cancelOrWait = async (matches: (action: HeldAction) => boolean) => {
+      const changes = [...current.current.actions.values()].filter(
+        (action) => isActiveAction(action) && matches(action),
       );
-      await Promise.all(sending.map(sendNow));
+      const sending = changes.filter(
+        (action) =>
+          (action.target.kind === "archive" && action.target.ids.length > 1) ||
+          action.phase !== "holding" ||
+          !undo(action.key),
+      );
+      await Promise.all(sending.map((action) => sendNow(action.key)));
       return changes.length > 0 && sending.length === 0;
     };
     const restore = async (id: string) => {
       const family = new Set([id, ...ancestorsOf(current.current.agents, id)]);
-      const cancelled = await cancelOrWait((key) => archivedBy(key).some((one) => family.has(one)));
+      const cancelled = await cancelOrWait(
+        (action) =>
+          action.target.kind === "archive" && action.target.ids.some((one) => family.has(one)),
+      );
       if (!cancelled) {
         await writes.restore(id);
       }
     };
     const show = async (id: string) => {
       const cancelled = await cancelOrWait(
-        (key) => key.startsWith(LATER) && key.slice(LATER.length).split(" ")[0] === id,
+        (action) => action.target.kind === "later" && action.target.agentId === id,
       );
       if (!cancelled) {
         await writes.later(id, undefined);

@@ -114,8 +114,34 @@ const AgentUsageDialog = lazy(() =>
   import("./agent-usage.tsx").then((m) => ({ default: m.AgentUsageDialog })),
 );
 import type { Sent } from "./message-box.tsx";
-import { answeredChoice, observedChoice, sendingChoice, showingChoice } from "./chat-choice.ts";
+import {
+  answeredChoice,
+  failedChoice,
+  initialChoice,
+  isSavingChoice,
+  observedChoice,
+  queueChoice,
+  sendingChoice,
+  showingChoice,
+} from "./chat-choice.ts";
 import type { ChatChoice } from "./chat-choice.ts";
+import {
+  detachViewport,
+  FOLLOWING_END,
+  initialViewportMode,
+  isAtAskMode,
+  isAtEndMode,
+  isAwayMode,
+  isFollowingMode,
+  isJumpingMode,
+  onViewportJumpSettled,
+  onViewportLeadingAsk,
+  onViewportLeaveAsk,
+  onViewportResizeNearEnd,
+  onViewportScroll,
+  sameViewportMode,
+} from "./chat-viewport.ts";
+import type { ChatViewportMode } from "./chat-viewport.ts";
 import { rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
@@ -315,7 +341,29 @@ export function Chat({
       ]),
     [agentNames, workspace],
   );
-  const [away, setAway] = useState(false);
+  const target = useTarget();
+  const [arrived, setArrived] = useState<string>();
+  const [viewportState, setViewportState] = useState<ChatViewportMode>(() =>
+    initialViewportMode(target),
+  );
+  const viewport = useMemo<ChatViewportMode>(
+    () =>
+      target !== undefined && target !== arrived ? { kind: "jumping", target } : viewportState,
+    [target, arrived, viewportState],
+  );
+  const viewportRef = useRef<ChatViewportMode>(viewport);
+  useLayoutEffect(() => {
+    viewportRef.current = viewport;
+  }, [viewport]);
+  const setViewport = useCallback((next: ChatViewportMode) => {
+    const prev = viewportRef.current;
+    viewportRef.current = next;
+    if (!sameViewportMode(prev, next)) {
+      setViewportState(next);
+    }
+  }, []);
+  const away = isAwayMode(viewport);
+  const isJumping = isJumpingMode(viewport);
   const [roomForArrow, setRoomForArrow] = useState(false);
   const [isShort, setIsShort] = useState(false);
   const [isOpen, setOpen] = useState(busy);
@@ -442,9 +490,7 @@ export function Chat({
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const target = useTarget();
   const reached = useRef<string>(undefined);
-  const atEnd = useRef(target === undefined);
   const scrolledTo = useRef(0);
   /** Where it was scrolled to before something covered it, such as a file on a phone. */
   const coveredAt = useRef<number>(undefined);
@@ -457,10 +503,11 @@ export function Chat({
     }
   }, [known]);
   const [returnTo] = useState(() => kept(id)?.place);
-  const [arrived, setArrived] = useState<string>();
-  const isJumping = target !== undefined && target !== arrived;
   const [missing, setMissing] = useState<string>();
-  const seeksEarlier = isJumping && known !== undefined && leadsTo(known, Number.parseInt(target));
+  const seeksEarlier =
+    viewport.kind === "jumping" &&
+    known !== undefined &&
+    leadsTo(known, Number.parseInt(viewport.target));
   const isCovered =
     (listPending || live === undefined || (seeksEarlier && action.problem === undefined)) &&
     problem === undefined &&
@@ -495,19 +542,18 @@ export function Chat({
   }
   /** A press on it that the agent may not have heard of yet. */
   const [compacting, setCompacting] = useState(false);
-  /** Opened at an answer that asks, and not moved since: what loads or grows keeps its question in view. */
-  const atAsk = useRef(false);
   const toEnd = useCallback(() => {
     const element = scroller.current;
-    if (element === null || (!atEnd.current && !atAsk.current)) {
+    const mode = viewportRef.current;
+    if (element === null || !isFollowingMode(mode)) {
       return;
     }
     // The browser can run layout effects and ResizeObserver before delivering an upward scroll.
-    if (!atAsk.current && element.scrollTop < scrolledTo.current && !nearEnd(element)) {
+    if (!mode.atAsk && element.scrollTop < scrolledTo.current && !nearEnd(element)) {
       return;
     }
     element.scrollTop = element.scrollHeight;
-    if (!atAsk.current) {
+    if (!mode.atAsk) {
       scrolledTo.current = element.scrollTop;
       return;
     }
@@ -515,17 +561,15 @@ export function Chat({
     const top = element.getBoundingClientRect().top + underBar(element);
     if (ask !== undefined && ask.top < top + ask.above) {
       element.scrollTop += ask.top - top - ask.above;
-      atEnd.current = false;
     }
   }, []);
   // It shows at the end, wherever the reader was.
   useEffect(() => {
     if (compacting) {
-      atAsk.current = false;
-      atEnd.current = true;
+      setViewport(FOLLOWING_END);
       toEnd();
     }
-  }, [compacting, toEnd]);
+  }, [compacting, setViewport, toEnd]);
   const wasOpen = useRef(isOpen);
   const answerAnchor = useRef<{ key: string; relTop: number } | undefined>(undefined);
   const skipNextToEnd = useRef(false);
@@ -592,20 +636,22 @@ export function Chat({
     }
     const viewBottom = element.getBoundingClientRect().bottom;
     if (node.getBoundingClientRect().bottom > viewBottom + AT_END) {
-      atEnd.current = false;
+      setViewport(detachViewport(isAwayMode(viewportRef.current)));
       skipNextToEnd.current = true;
     }
-  }, [isOpen, rows]);
+  }, [isOpen, rows, setViewport]);
   const leaveAsk = () => {
-    atAsk.current = false;
+    const element = scroller.current;
+    setViewport(onViewportLeaveAsk(viewportRef.current, element !== null && nearEnd(element)));
   };
   const leadingKey = leading?.key;
   useLayoutEffect(() => {
-    atAsk.current = leadingKey !== undefined && (atEnd.current || atAsk.current);
-    if (atAsk.current) {
+    const next = onViewportLeadingAsk(viewportRef.current, leadingKey !== undefined);
+    setViewport(next);
+    if (isAtAskMode(next)) {
       toEnd();
     }
-  }, [leadingKey, toEnd]);
+  }, [leadingKey, setViewport, toEnd]);
   useLayoutEffect(() => {
     if (skipNextToEnd.current) {
       skipNextToEnd.current = false;
@@ -622,7 +668,7 @@ export function Chat({
       if (element.clientHeight === 0 || element.querySelector(".rows[data-cover]") !== null) {
         return;
       }
-      if (atEnd.current || atAsk.current) {
+      if (isFollowingMode(viewportRef.current)) {
         setPlace(id, undefined);
         return;
       }
@@ -663,21 +709,21 @@ export function Chat({
     isPlaced.current = true;
     const top = element.getBoundingClientRect().top + underBar(element);
     const goTo = (start: number, above = ABOVE_ANSWER) => {
-      atEnd.current = false;
+      setViewport(detachViewport());
       element.scrollTop += start - top - above;
     };
     if (returnTo !== undefined && !wasUnread && returnTo.through === known.entries.at(-1)?.id) {
       const anchor =
         returnTo.row === undefined ? null : element.querySelector(`#${CSS.escape(returnTo.row)}`);
       if (returnTo.row === undefined || anchor !== null) {
-        atAsk.current = false;
-        atEnd.current = false;
         if (anchor === null) {
           element.scrollTop = returnTo.top;
         } else {
           goTo(anchor.getBoundingClientRect().top, returnTo.top);
         }
-        setAway(element.scrollHeight - element.scrollTop - element.clientHeight > AT_END);
+        setViewport(
+          detachViewport(element.scrollHeight - element.scrollTop - element.clientHeight > AT_END),
+        );
         return;
       }
     }
@@ -685,7 +731,7 @@ export function Chat({
       return;
     }
     const ask = askTop(element);
-    if (atAsk.current) {
+    if (isAtAskMode(viewportRef.current)) {
       toEnd();
       return;
     }
@@ -708,6 +754,7 @@ export function Chat({
     known,
     returnTo,
     rows,
+    setViewport,
     toEnd,
     wasUnread,
     isCovered,
@@ -725,8 +772,6 @@ export function Chat({
     if (known === undefined || live === undefined || listPending || views.hasPending()) {
       return;
     }
-    atEnd.current = false;
-    atAsk.current = false;
     const { earlier: through } = known;
     const targetId = Number.parseInt(target);
     const element = scroller.current?.querySelector(`#m${CSS.escape(target)}`) ?? null;
@@ -761,9 +806,8 @@ export function Chat({
     reached.current = target;
     setArrived(target);
     setMissing(element === null ? target : undefined);
+    setViewport(onViewportJumpSettled(element !== null));
     if (element === null) {
-      atAsk.current = false;
-      atEnd.current = true;
       toEnd();
     } else {
       element.scrollIntoView({ block: "center" });
@@ -776,6 +820,7 @@ export function Chat({
     earlierBeforePrompt,
     earlierSteps,
     run,
+    setViewport,
     toEnd,
     fresh,
     listPending,
@@ -820,7 +865,7 @@ export function Chat({
         setIsShort(height > 0 && height < SHORT_CHAT);
       }
       if (view?.clientHeight === 0) {
-        coveredAt.current ??= atEnd.current ? undefined : scrolledTo.current;
+        coveredAt.current ??= isAtEndMode(viewportRef.current) ? undefined : scrolledTo.current;
         return;
       }
       if (view !== null && coveredAt.current !== undefined) {
@@ -836,9 +881,8 @@ export function Chat({
         toEnd();
       }
       const element = scroller.current;
-      if (!atEnd.current && element !== null && nearEnd(element)) {
-        atEnd.current = true;
-        setAway(false);
+      if (element !== null) {
+        setViewport(onViewportResizeNearEnd(viewportRef.current, nearEnd(element)));
       }
     });
     for (const element of [scroller.current, content.current]) {
@@ -847,7 +891,7 @@ export function Chat({
       }
     }
     return () => resized.disconnect();
-  }, [toEnd]);
+  }, [setViewport, toEnd]);
 
   const whole = useCallback(
     (entries: ReadonlyArray<number>) => Promise.all(entries.map((entry) => api.entry(id, entry))),
@@ -879,8 +923,7 @@ export function Chat({
     loadKeepingScroll(() => earlierSteps(through, gap));
   };
   const stayAtPreview = () => {
-    atEnd.current = false;
-    atAsk.current = false;
+    setViewport(detachViewport(isAwayMode(viewportRef.current)));
   };
   const act = (work: () => Promise<void>) => void action.run(work);
 
@@ -899,17 +942,18 @@ export function Chat({
   const model = live?.model ?? agent?.model ?? usual?.model ?? "";
   const thinking = live?.thinking ?? usual?.thinking ?? "";
   const current = { model, thinking, speed: live?.speed ?? "standard" } satisfies Choice;
-  const [selection, setSelection] = useState<ChatChoice>({ live: current, awaitingEcho: [] });
+  const [selection, setSelection] = useState<ChatChoice>(() => initialChoice(current));
   const observed = observedChoice(selection, current);
   if (observed !== selection) {
     setSelection(observed);
   }
   const choice = showingChoice(observed);
-  const { saving, failed } = observed;
+  const saving = isSavingChoice(observed);
+  const failed = failedChoice(observed);
   const pin = usePin(id, agent?.pinned === true, writes, report);
   const saves = useRef(Promise.resolve());
   const configure = (next: Choice) => {
-    setSelection((state) => ({ ...state, saving: next, failed: undefined }));
+    setSelection((state) => queueChoice(state, next));
     saves.current = saves.current
       .then(async () => {
         setSelection((state) => sendingChoice(state, next));
@@ -927,7 +971,7 @@ export function Chat({
       })
       .catch((error: unknown) => report(problemOf(error)));
   };
-  const savingInDock = narrow && !showMore && saving !== undefined;
+  const savingInDock = narrow && !showMore && saving;
   const modelNotice = failed !== undefined && (
     <Notice
       problem={{
@@ -937,7 +981,7 @@ export function Chat({
       retry={() => configure(failed.choice)}
     />
   );
-  const picks = { agents, value: choice, onChange: configure, saving: saving !== undefined };
+  const picks = { agents, value: choice, onChange: configure, saving };
   // A summary starts the context over; its size is known with the next answer.
   const measured = useMemo(
     () =>
@@ -1175,8 +1219,7 @@ export function Chat({
     sendsDraft: boolean,
     suggestedFor?: number,
   ) => {
-    atAsk.current = false;
-    atEnd.current = true;
+    setViewport(FOLLOWING_END);
     onLiveBusy?.(true);
     const reply = onReply?.(id);
     // A yes that could still be taken back counts before the words that follow it.
@@ -1251,8 +1294,7 @@ export function Chat({
     }
   };
   const retry = async () => {
-    atAsk.current = false;
-    atEnd.current = true;
+    setViewport(FOLLOWING_END);
     onLiveBusy?.(true);
     const reply = onReply?.(id);
     try {
@@ -1580,8 +1622,13 @@ export function Chat({
             // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.
             const wentUp = element.scrollTop < scrolledTo.current;
             scrolledTo.current = element.scrollTop;
-            atEnd.current = nearEnd(element) || (atEnd.current && !wentUp);
-            setAway(!atEnd.current && !showsButtons(element.querySelector(".questions"), element));
+            setViewport(
+              onViewportScroll(viewportRef.current, {
+                nearEnd: nearEnd(element),
+                wentUp,
+                showsQuestionButtons: showsButtons(element.querySelector(".questions"), element),
+              }),
+            );
           }}
         >
           {needsDragStrip && <DragStrip />}
@@ -1784,8 +1831,7 @@ export function Chat({
                 <Questions
                   agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
                   onAnswered={async () => {
-                    atAsk.current = false;
-                    atEnd.current = true;
+                    setViewport(FOLLOWING_END);
                     toEnd();
                     await refresh();
                   }}
@@ -1947,8 +1993,7 @@ export function Chat({
               inert={!away}
               aria-label="Scroll to the end"
               onClick={() => {
-                atAsk.current = false;
-                atEnd.current = true;
+                setViewport(FOLLOWING_END);
                 const element = scroller.current;
                 if (element !== null) {
                   element.scrollTo({
@@ -1996,7 +2041,7 @@ export function Chat({
               key={id}
               draft={id}
               received={fresh ? received : null}
-              model={saving === undefined ? choice.model : undefined}
+              model={saving ? undefined : choice.model}
               onTask={async (text, hear) => {
                 const key = crypto.randomUUID();
                 const forget = hear(key);

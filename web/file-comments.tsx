@@ -6,6 +6,7 @@ import type { CommentChip } from "./draft.ts";
 import { kindText, sizeText } from "./file-text.ts";
 import { useCoarsePointer } from "./hooks.ts";
 import type { LiveAnswers } from "./live-answers.ts";
+import { onDeparture } from "./owner.ts";
 import { elementOf } from "./swipe.ts";
 import { isAt } from "./text-place.ts";
 
@@ -58,6 +59,7 @@ const ROOM_PX = 24;
 
 /** Comments begun and left, by file, for when it is opened again. */
 const unfinished = new Map<string, Writing>();
+onDeparture(() => unfinished.clear());
 
 const NONE: ReadonlyArray<never> = [];
 const NO_MESSAGE = { message: () => NONE, watch: () => () => {} };
