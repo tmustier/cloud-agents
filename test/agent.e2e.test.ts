@@ -1402,7 +1402,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     it(`cancels a background command once without waking the agent on ${action}`, async ({
       expect,
     }) => {
-      const id = await launchCommand(`${markCommand}; sleep 500`, expect);
+      const id = await launchCommand(`${markCommand}; exec -a wake-sleeper sleep 500`, expect);
       await runningToken(id, expect);
       const path = `/agents/${id}`;
       expect((await api("GET", `${path}/schedules`)).json).toEqual([
@@ -1418,7 +1418,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       expect(
         (
           await api("POST", `${path}/messages`, {
-            text: "Make two separate foreground bash calls, first `echo probe-$((3+4))`, then `echo probe-$((4+4))`. Then reply done.",
+            text: "Make two separate foreground bash calls, first `if pgrep -fx 'wake-sleeper 500'; then echo still-running; else echo probe-$((3+4)); fi`, then `echo probe-$((4+4))`. Then reply done.",
           })
         ).status,
       ).toBe(200);
