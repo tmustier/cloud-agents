@@ -215,7 +215,7 @@ for ((attempt = 1; ; attempt++)); do
   status=0
   { deploy "$@" 2>&1 >&3 | tee "$said" >&2; } 3>&1 || status=$?
   # cf looks up a new class's namespace once, and Cloudflare's list can lack it just after the upload. cf then leaves
-  # out the containers and the address, and its advice is to run it again: https://github.com/tmustier/cloud-agents/issues/82
+  # out the containers and the address, and its advice is to run it again.
   if [ "$status" = 0 ] || [ "$attempt" = "$attempts" ] \
     || ! tr -s ' │\n' ' ' <"$said" | grep -q 'application settings were not fully applied'; then
     exit "$status"
