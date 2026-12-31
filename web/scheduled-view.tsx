@@ -18,8 +18,17 @@ import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { MenuMoodContext, PlaceBar } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
-import { amissWords, countdown, lineOf, timelineOf, titleOf, whenOf } from "./scheduled.ts";
-import type { Entry, Part, Slot } from "./scheduled.ts";
+import {
+  amissWords,
+  countdown,
+  gapWords,
+  lineAfter,
+  lineOf,
+  timelineOf,
+  titleOf,
+  whenOf,
+} from "./scheduled.ts";
+import type { Entry, Part, Slot, Stretch } from "./scheduled.ts";
 import { poke } from "./sky.tsx";
 import { skyAt } from "./sky-colors.ts";
 import { JobDetails } from "./standing.tsx";
@@ -46,8 +55,16 @@ function ScheduledViewScreen({
   onMenu: () => void;
 }) {
   const now = useMinute();
-  const parts = useMemo(() => timelineOf(agents ?? [], now), [agents, now]);
-  const slots = parts.find(({ name }) => name === "today")?.slots ?? [];
+  const { parts, slots, line, timeless } = useMemo(() => {
+    const all = timelineOf(agents ?? [], now);
+    const ofToday = all.find(({ name }) => name === "today")?.slots ?? [];
+    const from = Math.max(now, ...ofToday.map(({ at = now }) => at));
+    return { parts: all, slots: ofToday, ...lineAfter(all, from, now) };
+  }, [agents, now]);
+  const often = parts.find(({ name }) => name === "often");
+  const isLaterOnLine = line.some(
+    (stretch) => stretch.kind === "heading" && stretch.name === "ahead",
+  );
   return (
     <section className="chat" aria-label="Scheduled">
       <PlaceBar
@@ -70,22 +87,62 @@ function ScheduledViewScreen({
           </div>
         ) : (
           <div className="rows scheduled">
+            {often !== undefined && <Often part={often} agents={agents} now={now} />}
             <section aria-label="Today">
               <h2>
                 Today <span>{today.format(now)}</span>
               </h2>
-              <Day slots={slots} agents={agents} now={now}>
+              <Day slots={slots} line={line} agents={agents} now={now}>
                 <DayCloud isShown={isShown} />
               </Day>
             </section>
+            {timeless.length > 0 && (
+              <section aria-label="Later">
+                {!isLaterOnLine && <h2>Later</h2>}
+                <ul className="timeless">
+                  {timeless.map((slot) => (
+                    <Row
+                      key={keyOf(slot.entry)}
+                      slot={slot}
+                      hasTime={false}
+                      agents={agents}
+                      now={now}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
             {parts
-              .filter(({ name }) => name !== "today")
+              .filter(({ name }) => !["often", "today", "tomorrow", "ahead"].includes(name))
               .map((part) => (
                 <PartOf key={part.name} part={part} agents={agents} now={now} />
               ))}
           </div>
         )}
       </div>
+    </section>
+  );
+}
+
+/** What runs again and again through the day, above it, each with how long until it runs next. */
+function Often({
+  part: { heading, slots },
+  agents,
+  now,
+}: {
+  part: Part;
+  agents: ReadonlyArray<AgentRow>;
+  now: number;
+}) {
+  const sky: Sky = { "--sky": skyAt(now) };
+  return (
+    <section className="often" aria-label={heading} style={sky}>
+      <h2>{heading}</h2>
+      <ul>
+        {slots.map((slot) => (
+          <Row key={keyOf(slot.entry)} slot={slot} isSoon agents={agents} now={now} />
+        ))}
+      </ul>
     </section>
   );
 }
@@ -143,14 +200,16 @@ function bringUp(element: HTMLElement): void {
   }
 }
 
-/** Today along a line in the colours that the sky has at each time. */
+/** Today along a line in the colours that the sky has at each time, and the days after it on the same line. */
 function Day({
   slots,
+  line,
   agents,
   now,
   children,
 }: {
   slots: ReadonlyArray<Slot>;
+  line: ReadonlyArray<Stretch>;
   agents: ReadonlyArray<AgentRow>;
   now: number;
   children: ReactNode;
@@ -158,9 +217,12 @@ function Day({
   const over = slots.filter(({ at = now }) => at <= now);
   const toCome = slots.slice(over.length);
   const next = toCome[0]?.at;
-  const stops = [...over.map(({ at }) => at ?? now), now, ...toCome.map(({ at }) => at ?? now)].map(
-    skyAt,
-  );
+  const stops = [
+    ...over.map(({ at }) => at ?? now),
+    now,
+    ...toCome.map(({ at }) => at ?? now),
+    ...line.map((stretch) => (stretch.kind === "slot" ? (stretch.slot.at ?? now) : stretch.at)),
+  ].map(skyAt);
   const skyOf = (index: number): Sky => ({
     "--sky": stops[index] ?? "",
     ...(stops[index + 1] !== undefined && { "--sky-next": stops[index + 1] }),
@@ -168,6 +230,7 @@ function Day({
   const rowOf = (slot: Slot, index: number) => (
     <Row key={keyOf(slot.entry)} slot={slot} sky={skyOf(index)} agents={agents} now={now} />
   );
+  const after = over.length + 1 + toCome.length;
   return (
     <ul className="day">
       {over.map(rowOf)}
@@ -177,6 +240,32 @@ function Day({
         <span>{next === undefined ? "Nothing more today" : `Next in ${countdown(next, now)}`}</span>
       </li>
       {toCome.map((slot, index) => rowOf(slot, over.length + 1 + index))}
+      {line.map((stretch, index) => {
+        const sky = skyOf(after + index);
+        if (stretch.kind === "slot") {
+          return rowOf(stretch.slot, after + index);
+        }
+        if (stretch.kind === "heading") {
+          return (
+            <li key={stretch.name} className="day-heading" style={sky}>
+              <h2>
+                {stretch.heading}
+                {stretch.name === "tomorrow" && <span>{today.format(stretch.at)}</span>}
+              </h2>
+            </li>
+          );
+        }
+        const style: Sky & { "--stretch": number } = {
+          ...sky,
+          "--stretch": Math.log2(stretch.days),
+        };
+        return (
+          <li key={`gap ${stretch.at}`} className="day-gap" style={style}>
+            <span>{gapWords(stretch.days)}</span>
+            <i aria-hidden="true" />
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -228,12 +317,15 @@ function Row({
   slot,
   hasTime = true,
   sky,
+  isSoon = false,
   agents,
   now,
 }: {
   slot: Slot;
   /** Whether there is room for its time, also when it has none. */
   hasTime?: boolean;
+  /** Whether it says how long until it runs next, after its name, in place of its time. */
+  isSoon?: boolean;
   /** Where it is on the line of the day. */
   sky?: Sky;
   agents: ReadonlyArray<AgentRow>;
@@ -271,12 +363,13 @@ function Row({
           aria-expanded={isOpen}
           onClick={() => setOpen(!isOpen)}
         >
-          {hasTime && <time>{when}</time>}
+          {hasTime && !isSoon && <time>{when}</time>}
           <Mark slot={slot} now={now} />
           <span className="what">
             <span>{title}</span>
             {line !== undefined && <span className="quiet">{line.text}</span>}
           </span>
+          {isSoon && <span className="soon">{soonWords(entry, now)}</span>}
         </button>
         {isOpen && (
           <div className="slot-body">
@@ -288,6 +381,14 @@ function Row({
       </div>
     </li>
   );
+}
+
+/** How long until one that runs again and again runs next, unless it is running or due. */
+function soonWords(entry: Entry, now: number): string | undefined {
+  if (entry.kind !== "job" || entry.row.startedAt !== undefined || entry.row.nextAt <= now) {
+    return undefined;
+  }
+  return `in ${countdown(entry.row.nextAt, now)}`;
 }
 
 /** How an entry stands, at a glance: how far one that runs again and again is on its way to the next time. */

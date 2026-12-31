@@ -4,7 +4,9 @@ import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import {
   amissWords,
   countdown,
+  gapWords,
   gistOf,
+  lineAfter,
   lineOf,
   nextWords,
   scheduledCount,
@@ -117,15 +119,58 @@ describe("what runs by itself", () => {
       slots.map(({ entry }) => (entry.kind === "job" ? entry.row.id : entry.agent.id)),
     ]);
     expect(parts).toEqual([
+      ["Through the day", ["kept", "hourly"]],
       ["Today", ["morning", "missed", "weekly", "daily", "putOff", "evening"]],
       ["Tomorrow", ["new"]],
       ["Later", ["report", "one", "someDay"]],
-      ["Through the day", ["kept", "hourly"]],
       ["When something fails", ["keeper"]],
       ["Paused", ["off"]],
       ["Agents’ own checks", ["retry", "back"]],
     ]);
     expect(timelineOf(agents, NOW).filter(({ isFolded }) => isFolded)).toHaveLength(1);
+  });
+
+  it("carries the line on past today, breaking it where whole days have nothing in them", () => {
+    const agents = [
+      agent("a", {
+        schedules: [
+          row("tonight", { nextAt: NOW + 6 * HOUR }),
+          row("tomorrow", inDays(1)),
+          row("friday", inDays(4)),
+          row("saturday", inDays(5)),
+          row("month", inDays(40)),
+        ],
+      }),
+      agent("someDay", { later: { at: NOW } }),
+    ];
+    const { line, timeless } = lineAfter(timelineOf(agents, NOW), NOW + 6 * HOUR, NOW);
+    expect(
+      line.map((stretch) =>
+        stretch.kind === "slot"
+          ? stretch.slot.entry.kind === "job"
+            ? stretch.slot.entry.row.id
+            : ""
+          : stretch.kind === "gap"
+            ? gapWords(stretch.days)
+            : stretch.heading,
+      ),
+    ).toEqual([
+      "Tomorrow",
+      "tomorrow",
+      "Later",
+      "3 days",
+      "friday",
+      "saturday",
+      "5 weeks",
+      "month",
+    ]);
+    expect(timeless.map(({ entry }) => entry.agent.id)).toEqual(["someDay"]);
+    expect([gapWords(2), gapWords(13), gapWords(14), gapWords(61)]).toEqual([
+      "2 days",
+      "13 days",
+      "2 weeks",
+      "2 months",
+    ]);
   });
 
   it("calls a job by its name, else by its thread when it repeats and by its instructions when it comes once", () => {

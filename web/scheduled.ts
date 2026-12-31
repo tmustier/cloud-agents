@@ -88,10 +88,10 @@ function entriesOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Entry> {
 }
 
 const PARTS: ReadonlyArray<{ name: PartName; heading: string }> = [
+  { name: "often", heading: "Through the day" },
   { name: "today", heading: "Today" },
   { name: "tomorrow", heading: "Tomorrow" },
   { name: "ahead", heading: "Later" },
-  { name: "often", heading: "Through the day" },
   { name: "fails", heading: "When something fails" },
   { name: "paused", heading: "Paused" },
   { name: "checks", heading: "Agents’ own checks" },
@@ -179,6 +179,62 @@ export function timelineOf(agents: ReadonlyArray<AgentRow>, now: number): Array<
       );
     return slots === undefined ? [] : [{ name, heading, slots, isFolded: name === "checks" }];
   });
+}
+
+/** A place on the line after today: what starts there, the heading of a part, or days that pass with nothing in them. */
+export type Stretch =
+  | { kind: "slot"; slot: Slot }
+  | { kind: "heading"; name: PartName; heading: string; at: number }
+  | { kind: "gap"; days: number; at: number };
+
+const dayOf = (at: number): number => {
+  const date = new Date(at);
+  return Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
+};
+
+// agent-default (not a user rule): 2026-12-31 — the line breaks where at least one whole day between two places has nothing in it.
+const GAP_DAYS = 2;
+
+/** The line after today, and what is put off with no time. */
+export type After = { line: Array<Stretch>; timeless: Array<Slot> };
+
+/** Tomorrow and later along the line of today, from `from`, the last time on it; what has no time comes after the line. */
+export function lineAfter(parts: ReadonlyArray<Part>, from: number, now: number): After {
+  const line: Array<Stretch> = [];
+  const timeless: Array<Slot> = [];
+  let last = from;
+  for (const { name, heading, slots } of parts) {
+    if (name !== "tomorrow" && name !== "ahead") {
+      continue;
+    }
+    const timed = slots.filter(({ at }) => at !== undefined);
+    timeless.push(...slots.filter(({ at }) => at === undefined));
+    if (timed.length === 0) {
+      continue;
+    }
+    line.push({ kind: "heading", name, heading, at: startOf(now, name === "tomorrow" ? 1 : 2) });
+    for (const slot of timed) {
+      const at = slot.at ?? last;
+      const days = dayOf(at) - dayOf(last);
+      if (days >= GAP_DAYS) {
+        line.push({ kind: "gap", days, at: startOf(at, 0) });
+      }
+      line.push({ kind: "slot", slot });
+      last = at;
+    }
+  }
+  return { line, timeless };
+}
+
+/** How far apart two places on the line are: "3 days", "2 weeks", "4 months". */
+export function gapWords(days: number): string {
+  const [count, unit] =
+    days < 14
+      ? [days, "day"]
+      : days < 61
+        ? [Math.round(days / 7), "week"]
+        : [Math.round(days / 30.44), "month"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 // agent-default (not a user rule): 2026-12-29 — a comma sooner than this is part of what comes first, as in "Now, look".
