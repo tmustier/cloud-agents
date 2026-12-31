@@ -5250,7 +5250,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
             const bottom = box.bottom - Math.max(0, inset) * (box.width / ${cloud}.offsetWidth);
             const isLeaving = ${main}.dataset.menu === undefined;
             seen.frames += isLeaving ? 1 : 0;
-            seen.over = Math.max(seen.over, bottom - document.querySelector(".deck").getBoundingClientRect().top - ${card}.offsetTop);
+            const isBeside = box.right <= ${card}.getBoundingClientRect().left;
+            const over = bottom - document.querySelector(".deck").getBoundingClientRect().top - ${card}.offsetTop;
+            seen.over = Math.max(seen.over, isBeside ? 0 : over);
             const dot = document.querySelector(".menu-dot");
             seen.dots += dot !== null && getComputedStyle(dot).visibility === "visible" ? 1 : 0;
           }
@@ -5275,6 +5277,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         return ${cloud}.getAnimations().length === 0 && Math.round(box.left) === 22 && Math.round(box.width) === 66;
       })()`);
       expect((await page.run(`getComputedStyle(${cloud}).clipPath`)).value).toBe("inset(-60px)");
+      const { value: tall } = await page.run(`(() => {
+        const cloud = ${cloud};
+        const behind = cloud.style.getPropertyValue("--home-behind");
+        const y = cloud.style.getPropertyValue("--home-y");
+        cloud.style.setProperty("--home-behind", "28px");
+        cloud.style.setProperty("--home-y", "12px");
+        const clip = getComputedStyle(cloud).clipPath;
+        cloud.style.setProperty("--home-behind", behind);
+        cloud.style.setProperty("--home-y", y);
+        return clip;
+      })()`);
+      expect(tall, "the cloud in the menu of a card as tall as the screen").toBe("inset(-60px)");
       await page.run(`document.querySelector(".place-shade").click()`);
       await until(
         `${main}.dataset.cloudOut === undefined && getComputedStyle(${hero}).visibility === "visible"`,

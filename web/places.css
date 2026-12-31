@@ -1477,19 +1477,21 @@ main > .place {
       pointer-events 0s 240ms allow-discrete;
   }
 
-  /* The big cloud of Focus looks over a card: what the card hides of it stays hidden, in each frame of its way, until it has risen past the card's edge. */
+  /* The big cloud of Focus looks over a card: what the card hides of it stays hidden, in each frame of its way, until it has risen past the card's edge. A tall card's edge is above where the cloud rests in the menu: what is left comes out once the card has moved past it. */
   main > .menu-cloud:where([data-behind]) {
     --size: calc(
       (var(--home-width, 38) * (1 - var(--cloud-way)) + 66 * var(--cloud-way)) / var(--width)
     );
-    --risen: calc(
-      (
-          var(--home-y, 14px) - 20px - env(safe-area-inset-top) + (var(--home-width, 38) - 66) *
-            60px / 71
-        ) *
-        var(--cloud-way)
+    --rise: calc(
+      var(--home-y, 14px) - 20px - env(safe-area-inset-top) + (var(--home-width, 38) - 66) * 60px /
+        71
     );
-    --hidden: max(0px, var(--home-behind, 0px) - var(--risen));
+    --left-over: max(0px, var(--home-behind, 0px) - var(--rise));
+    --hidden: max(
+      0px,
+      var(--home-behind, 0px) - var(--rise) * var(--cloud-way) - var(--left-over) *
+        clamp(0, (var(--cloud-way) - 0.78) / 0.22, 1)
+    );
 
     clip-path: inset(
       -60px -60px min(var(--hidden) / var(--size), var(--hidden) * 1000 - 60px) -60px
