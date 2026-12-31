@@ -40,6 +40,16 @@ def worker():
         payload = process.stdout.read(length - 5)
         if kind == b'Q':
             pending[number] = json.loads(payload), bytearray()
+        elif kind == b'T':
+            assert payload == 'héllo'.encode()
+            send(number, b'T', payload)
+        elif kind == b'B':
+            assert payload == bytes(range(256)) * 2048
+            send(number, b'b', payload[:262144])
+            send(number, b'B', payload[262144:])
+            send(number, b'C', struct.pack('!H', 1000) + b'done')
+        elif kind == b'C':
+            assert payload[:2] == struct.pack('!H', 1000)
         elif kind == b'D':
             assert len(payload) <= 256 * 1024
             pending[number][1].extend(payload)
@@ -50,6 +60,10 @@ def worker():
             request, body = pending.pop(number)
             target = urlsplit(request['url'])
             headers = [['Set-Cookie', 'x=1'], ['Set-Cookie', 'y=2']]
+            if target.path == '/socket':
+                assert ('authorization', 'Bearer test') in [(k.lower(), v) for k, v in request['headers']]
+                send(number, b'H', json.dumps(dict(status=101, headers=[])).encode())
+                continue
             if running_browser:
                 assert any(k.lower() == 'sec-fetch-site' for k, _ in request['headers'])
                 headers = [['Content-Type', 'text/html']]
@@ -142,6 +156,19 @@ with tempfile.TemporaryDirectory() as root:
     with concurrent.futures.ThreadPoolExecutor() as pool:
         tunnel = pool.submit(worker)
         try:
+            run('node', '--input-type=module', '-e', """
+                import assert from 'node:assert/strict';
+                const ws = new WebSocket('wss://two.test/socket', {headers:{authorization:'Bearer test'}});
+                ws.binaryType = 'arraybuffer';
+                const binary = Uint8Array.from({length:524288}, (_, i) => i % 256);
+                const replies = [];
+                ws.onopen = () => { ws.send('héllo'); ws.send(binary); };
+                ws.onmessage = ({data}) => replies.push(typeof data === 'string' ? data : new Uint8Array(data));
+                const close = await new Promise((resolve, reject) => { ws.onclose = resolve; ws.onerror = reject; });
+                assert.equal(close.code, 1000);
+                assert.equal(close.reason, 'done');
+                assert.deepEqual(replies, ['héllo', binary]);
+            """, env=dict(client, HTTPS_PROXY=proxy, NODE_USE_ENV_PROXY='1', NODE_EXTRA_CA_CERTS=str(ca)))
             browser = ['curl', '-fsS', '--proxy', f'http://127.0.0.1:{browser_port}']
             for site in ['http://one.test/browser', 'https://two.test/browser']:
                 assert json.loads(run('curl', '-fsS', site)) == []

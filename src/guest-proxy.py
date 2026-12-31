@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import asyncio
+import base64
+import hashlib
 from email.errors import MultipartInvariantViolationDefect
 from email.parser import HeaderParser
 import fcntl
@@ -119,8 +121,62 @@ async def upload(reader, number, length, chunked):
     await send(number, b'E')
 
 
+def ws_frame(opcode, payload, final=True):
+    first = opcode | (128 if final else 0)
+    size = len(payload)
+    if size < 126:
+        return bytes((first, size)) + payload
+    if size < 65536:
+        return struct.pack('!BBH', first, 126, size) + payload
+    return struct.pack('!BBQ', first, 127, size) + payload
+
+
+async def ws_upload(reader, writer, number):
+    message = bytearray()
+    kind = None
+    while True:
+        flags, length = await reader.readexactly(2)
+        final, opcode = flags & 128, flags & 15
+        if flags & 112 or not length & 128:
+            raise ValueError('Expected masked WebSocket frame without extensions')
+        length &= 127
+        if opcode >= 8 and (not final or length > 125):
+            raise ValueError('Invalid control frame')
+        if length in (126, 127):
+            length = int.from_bytes(await reader.readexactly(2 if length == 126 else 8), 'big')
+        # Workers accepts WebSocket messages up to 32 MiB.
+        if length + (len(message) if opcode < 8 else 0) > 32 * 1024 * 1024:
+            raise ValueError('WebSocket message too large')
+        mask = await reader.readexactly(4)
+        data = bytearray(await reader.readexactly(length))
+        for i, byte in enumerate(mask):
+            data[i::4] = data[i::4].translate(bytes(x ^ byte for x in range(256)))
+        if opcode == 8:
+            await send(number, b'C', data)
+            writer.write(ws_frame(8, data))
+            await writer.drain()
+            return
+        if opcode == 9:
+            writer.write(ws_frame(10, data))
+            await writer.drain()
+            continue
+        if opcode == 10:
+            continue
+        if opcode in (1, 2) and kind is None:
+            kind = b'T' if opcode == 1 else b'B'
+        elif opcode != 0 or kind is None:
+            raise ValueError('Invalid WebSocket continuation')
+        message.extend(data)
+        if final:
+            await send(number, kind, message)
+            kind = None
+            message.clear()
+
+
 class Response:
-    def __init__(self, writer, method):
+    def __init__(self, writer, method, key):
+        self.key = key
+        self.continuation = False
         self.writer = writer
         self.started = False
         self.body = method != 'HEAD'
@@ -131,10 +187,23 @@ class Response:
             status = head['status']
             self.body = self.body and status not in (204, 205, 304)
             headers = ''.join(f'{k}: {v}\r\n' for k, v in head['headers'])
+            if status == 101:
+                digest = hashlib.sha1((self.key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii'))
+                accept = base64.b64encode(digest.digest()).decode('ascii')
+                self.writer.write(('HTTP/1.1 101 Switching Protocols\r\n' + headers +
+                                   'Connection: Upgrade\r\nUpgrade: websocket\r\n' +
+                                   f'Sec-WebSocket-Accept: {accept}\r\n\r\n').encode('latin1'))
+                self.started = True
+                self.body = False
+                return
             if self.body:
                 headers += 'Transfer-Encoding: chunked\r\n'
             self.writer.write(f'HTTP/1.1 {status} \r\n{headers}Connection: close\r\n\r\n'.encode('latin1'))
             self.started = True
+        elif kind in (b'T', b'B', b't', b'b', b'C'):
+            opcode = {b'T': 1, b'B': 2, b'C': 8}[kind.upper()] if not self.continuation else 0
+            self.continuation = kind.islower()
+            self.writer.write(ws_frame(opcode, data, not self.continuation))
         elif kind == b'D' and data and self.body:
             self.writer.write(b'%x\r\n' % len(data) + data + b'\r\n')
         elif kind == b'E' and self.body:
@@ -164,14 +233,22 @@ async def proxy(reader, writer, *, browser=False):
             raise ValueError('Invalid request framing')
         if headers.get('Expect', '').lower() == '100-continue':
             writer.write(b'HTTP/1.1 100 Continue\r\n\r\n')
-        requests[number] = Response(writer, method)
+        key = headers.get('Sec-WebSocket-Key', '')
+        websocket = headers.get('Upgrade', '').lower() == 'websocket'
+        if websocket and (not re.fullmatch('[A-Za-z0-9+/]{22}==', key) or method != 'GET' or
+                          length or encoding or headers.get('Sec-WebSocket-Version') != '13'):
+            raise ValueError('Invalid WebSocket handshake')
+        requests[number] = Response(writer, method, key)
         # Chrome's background services can omit both Sec-Fetch-Site and Origin.
         if browser and 'Sec-Fetch-Site' not in headers:
             headers['Sec-Fetch-Site'] = 'none'
         request = dict(url=url, method=method, headers=headers.items(), body=bool(length or encoding))
         await send(number, b'Q', json.dumps(request).encode())
         await upload(reader, number, length, bool(encoding))
-        await reader.read(1)
+        if websocket:
+            await ws_upload(reader, writer, number)
+        else:
+            await reader.read(1)
     except (OSError, EOFError, asyncio.LimitOverrunError, http.client.HTTPException,
             subprocess.CalledProcessError, ValueError):
         if number not in requests and not writer.is_closing():
@@ -215,6 +292,7 @@ async def main():
                     await asyncio.start_server(functools.partial(proxy, browser=True), '127.0.0.1', 18444)):
             await send(0, b'Y')
             await replies(reader)
+            output.close()
 
 
 if __name__ == '__main__':

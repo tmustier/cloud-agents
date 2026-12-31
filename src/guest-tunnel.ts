@@ -1,9 +1,23 @@
+import { types } from "node:util";
 import { isFromBrowser } from "./egress-policy";
 import { parseJsonObject } from "./parse";
 
 const DATA = 256 * 1024;
 const BATCH = 1024 * 1024;
 const HEADER = 9;
+// Workers limits a WebSocket message to 32 MiB.
+const WS_MESSAGE = 32 * 1024 * 1024;
+const FRAME_LIMITS = new Map<string, number>([
+  ["Y", 0],
+  ["Q", BATCH - HEADER],
+  ["D", DATA],
+  ["E", 0],
+  ["X", 0],
+  ["T", WS_MESSAGE],
+  ["B", WS_MESSAGE],
+  ["C", 125],
+] as const);
+type Reply = "H" | "D" | "X" | "E" | "T" | "B" | "t" | "b" | "C";
 
 type Budget = (bytes: number) => Promise<void> | undefined;
 
@@ -36,13 +50,8 @@ async function* frames(input: ReadableStreamDefaultReader<Uint8Array>, budget?: 
       const type = header.toString("latin1", 8);
       if (target === header) {
         const size = header.readUInt32BE() - 5;
-        const max = type === "Q" ? BATCH - HEADER : type === "D" ? DATA : 0;
-        if (
-          !["Y", "Q", "D", "E", "X"].includes(type) ||
-          size < 0 ||
-          size > max ||
-          (id === 0) !== (type === "Y")
-        ) {
+        const max = FRAME_LIMITS.get(type);
+        if (max === undefined || size < 0 || size > max || (id === 0) !== (type === "Y")) {
           throw new Error("Invalid guest frame");
         }
         target = Buffer.alloc(size);
@@ -76,12 +85,7 @@ function batches(
     }
     flushing = size ? flush().catch(fail) : undefined;
   }
-  return async (
-    id: number,
-    type: "H" | "D" | "X" | "E",
-    signal: AbortSignal,
-    payload?: Uint8Array,
-  ) => {
+  return async (id: number, type: Reply, signal: AbortSignal, payload?: Uint8Array) => {
     const length = HEADER + (payload?.length ?? 0);
     if (length > BATCH) {
       throw new Error("Oversized guest response header");
@@ -168,7 +172,15 @@ function requestHead(payload: Uint8Array) {
     headers.append(field[0], field[1]);
   }
   const browser = isFromBrowser(headers);
+  const upgrade =
+    method === "GET" && !body && headers.get("upgrade")?.toLowerCase() === "websocket";
   strip(headers);
+  if (upgrade) {
+    headers.set("upgrade", "websocket");
+    headers.delete("sec-websocket-extensions");
+    headers.delete("sec-websocket-key");
+    headers.delete("sec-websocket-version");
+  }
   if (browser && !isFromBrowser(headers)) {
     throw new Error("Invalid guest browser headers");
   }
@@ -191,6 +203,10 @@ function responseHead(response: Response) {
   const headers = new Headers(response.headers);
   strip(headers);
   headers.delete("content-encoding");
+  if (response.webSocket) {
+    headers.delete("sec-websocket-accept");
+    headers.delete("sec-websocket-extensions");
+  }
   const cookies = headers.getSetCookie();
   headers.delete("set-cookie");
   return Buffer.from(
@@ -257,7 +273,88 @@ type ExchangeUploadState =
   | { readonly kind: "ended" }
   | { readonly kind: "stopped" };
 
-type Exchange = { readonly abort: AbortController; upload: ExchangeUploadState };
+type Exchange = {
+  readonly abort: AbortController;
+  upload: ExchangeUploadState;
+  socket?: WebSocket;
+};
+
+function relaySocket(
+  socket: WebSocket,
+  signal: AbortSignal,
+  write: (type: Reply, data: Buffer) => Promise<void>,
+) {
+  const done = Promise.withResolvers<void>();
+  let pending = Promise.resolve();
+  let queued = 0;
+  const stop = () => {
+    done.resolve();
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.close();
+    }
+  };
+  const send = (type: "T" | "B" | "C", data: Buffer) => {
+    queued += data.length + HEADER;
+    // agent-default (not a user rule): 2026-12-31 — bound buffering when envd cannot keep up with the upstream socket.
+    if (queued > WS_MESSAGE + HEADER) {
+      done.reject(new Error("Guest WebSocket backlog exceeded"));
+      return;
+    }
+    pending = pending
+      .then(async () => {
+        let offset = 0;
+        while (!signal.aborted && data.length - offset > DATA) {
+          await write(type === "T" ? "t" : "b", data.subarray(offset, offset + DATA));
+          offset += DATA;
+        }
+        await write(type, data.subarray(offset));
+        queued -= data.length + HEADER;
+      })
+      .catch(done.reject);
+  };
+  socket.binaryType = "arraybuffer";
+  socket.addEventListener("message", ({ data }) => {
+    if (typeof data === "string") {
+      send("T", Buffer.from(data));
+    } else if (types.isArrayBuffer(data)) {
+      send("B", Buffer.from(data));
+    } else {
+      done.reject(new Error("Unsupported WebSocket message"));
+    }
+  });
+  socket.addEventListener("close", ({ code, reason }) => {
+    if (code !== 1006) {
+      const payload = Buffer.alloc(code && code !== 1005 ? 2 + Buffer.byteLength(reason) : 0);
+      if (payload.length) {
+        payload.writeUInt16BE(code);
+        payload.write(reason, 2);
+      }
+      send("C", payload);
+    }
+    void pending.then(done.resolve, done.reject);
+  });
+  socket.addEventListener("error", () => done.reject(new Error("Guest WebSocket failed")));
+  socket.accept();
+  if (signal.aborted) {
+    stop();
+  } else {
+    signal.addEventListener("abort", stop, { once: true });
+  }
+  return done.promise;
+}
+
+function forwardMessage(socket: WebSocket, type: string, payload: Buffer) {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  if (type === "C") {
+    if (payload.length) {
+      socket.close(payload.readUInt16BE(), decoder.decode(payload.subarray(2)));
+    } else {
+      socket.close();
+    }
+  } else {
+    socket.send(type === "T" ? decoder.decode(payload) : payload);
+  }
+}
 type TunnelPhase = "handshaking" | "open" | "closed";
 
 export function guestTunnel(
@@ -316,6 +413,18 @@ export function guestTunnel(
         signal,
       };
       const response = await send(new Request(destination, init));
+      if (response.webSocket) {
+        const socket = response.webSocket;
+        exchange.socket = socket;
+        const head = reply(id, "H", signal, responseHead(response));
+        await relaySocket(socket, signal, async (type, bytes) => {
+          await head;
+          await reply(id, type, signal, bytes);
+        });
+        await head;
+        await reply(id, "E", signal);
+        return;
+      }
       const stream: ReadableStreamDefaultReader<Uint8Array> | undefined =
         response.body?.getReader();
       const cancel = () => {
@@ -384,7 +493,17 @@ export function guestTunnel(
         } else if (type === "X") {
           stop(id);
         } else if (exchange) {
-          if (type === "D") {
+          if (type === "B" || type === "T" || type === "C") {
+            try {
+              if (!exchange.socket) {
+                throw new Error("Guest socket not open");
+              }
+              forwardMessage(exchange.socket, type, payload);
+            } catch {
+              await reply(id, "X", exchange.abort.signal);
+              stop(id);
+            }
+          } else if (type === "D") {
             if (exchange.upload.kind !== "open") {
               throw new Error("Unexpected guest body frame");
             }

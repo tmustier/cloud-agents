@@ -3,6 +3,67 @@ import { parseJsonObject } from "../src/parse";
 import { frame, ready, start, fixture } from "./guest-tunnel-fixture.ts";
 
 describe("guest HTTP tunnel", () => {
+  it("keeps authenticated upgrades in Egress and streams messages in both directions", async () => {
+    const sent: Array<unknown> = [];
+    const socket = Object.assign(new EventTarget<WebSocketEventMap>(), {
+      accept() {},
+      send(data: unknown) {
+        sent.push(data);
+      },
+      close() {
+        sent.push("closed");
+      },
+      readyState: WebSocket.OPEN,
+    });
+    const requests: Array<Request> = [];
+    const io = fixture(async (request) => {
+      requests.push(request);
+      if (request.headers.get("authorization") !== "Bearer test") {
+        return new Response(null, { status: 403 });
+      }
+      return Object.defineProperties(new Response(), {
+        webSocket: { value: socket },
+        status: { value: 101 },
+      });
+    });
+    const headers: Array<[string, string]> = [
+      ["Connection", "Upgrade"],
+      ["Upgrade", "websocket"],
+      ["Origin", "https://browser.test"],
+      ["Sec-WebSocket-Extensions", "permessage-deflate"],
+      ["Sec-WebSocket-Protocol", "chat"],
+    ];
+    await io.guest.write(
+      Buffer.concat([
+        ready,
+        start(1, { headers: [...headers, ["Authorization", "Bearer test"]] }),
+        frame(1, "E"),
+        start(2, { headers }),
+        frame(2, "E"),
+      ]),
+    );
+    const rejected = await io.wait(2, "E");
+    expect(parseJsonObject(rejected[0]?.data.toString() ?? "")).toMatchObject({ status: 403 });
+    await io.wait(1, "H");
+    expect(Object.fromEntries(requests[0]?.headers ?? [])).toEqual({
+      authorization: "Bearer test",
+      origin: "https://browser.test",
+      upgrade: "websocket",
+      "sec-websocket-protocol": "chat",
+    });
+    await io.guest.write(
+      Buffer.concat([frame(1, "T", Buffer.from("hello")), frame(1, "B", Buffer.of(1, 2))]),
+    );
+    socket.dispatchEvent(new MessageEvent("message", { data: new Uint8Array(262_145).buffer }));
+    socket.dispatchEvent(new MessageEvent("message", { data: "answer" }));
+    socket.dispatchEvent(new CloseEvent("close", { code: 1000, reason: "ok" }));
+    const replies = await io.wait(1, "E");
+    expect(replies.map((m) => m.type)).toEqual(["H", "b", "B", "T", "C", "E"]);
+    expect(replies[3]?.data.toString()).toBe("answer");
+    expect(replies[4]?.data).toEqual(Buffer.of(3, 232, 111, 107));
+    expect(sent).toEqual(["hello", Buffer.of(1, 2), "closed"]);
+    await io.close();
+  });
   it("streams interleaved binary uploads, strips hop headers and returns cookies and redirects intact", async () => {
     const received = Promise.withResolvers<Request>();
     const first = Promise.withResolvers<Uint8Array>();
