@@ -12,7 +12,7 @@ import { ok } from "@earendil-works/pi-durable/env";
 import { Agent, fake, nodeState, objects } from "./node-worker.ts";
 import { NO_PROVIDERS } from "../src/own-providers.ts";
 import { isJsonObject } from "../src/parse.ts";
-import type { Ask } from "../src/asks.ts";
+import { openAsksOf, writeAskSet } from "../src/asks.ts";
 import { parseMapView } from "../src/map-view.ts";
 import type { FileRecord } from "../src/protocol.ts";
 import { fc } from "./property.ts";
@@ -447,14 +447,14 @@ it("a rejected list of questions or map leaves no pictures or questions behind",
     fc.asyncProperty(others, invalid, fc.boolean(), async (images, bad, service) => {
       files.clear();
       saved.clear();
-      kv.put("asks", initial);
+      writeAskSet(kv, { open: initial });
       const questions = images.map((shows, i) => ({ question: `Question ${i}?`, shows }));
       const last = service
         ? { question: "Sign in?", connect: { connector: "missing", for: "agents" } }
         : { question: "More?", shows: bad };
       const answer = await named("ask_owner", { questions: [...questions, last] });
       expect(answer.isError).toBe(true);
-      expect(kv.get("asks")).toEqual(initial);
+      expect(openAsksOf(kv)).toEqual(initial);
       expect([files.size, saved.size]).toEqual([0, 0]);
       const places = images.map((image, i) => ({
         name: `Place ${i}`,
@@ -468,7 +468,7 @@ it("a rejected list of questions or map leaves no pictures or questions behind",
       expect([files.size, saved.size]).toEqual([0, 0]);
 
       expect((await named("ask_owner", { questions })).isError).not.toBe(true);
-      const asks = kv.get<Array<Ask>>("asks") ?? [];
+      const asks = openAsksOf(kv);
       expect(asks.map(({ shows }) => files.get(shows?.id ?? "")?.name)).toEqual(images);
       files.clear();
       saved.clear();

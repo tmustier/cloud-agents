@@ -90,14 +90,16 @@ import {
 } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovedCall } from "./approvals";
 import {
+  applyAskSet,
   asksText,
   formatShown,
   namedIn,
+  openAsksOf,
+  prepareAskDelivery,
   QUESTION_CLOSED,
   readAsks,
-  settle,
+  readAskSet,
   sharedIn,
-  skip,
   unshowable,
 } from "./asks";
 import type { Ask, Shown } from "./asks";
@@ -3175,11 +3177,7 @@ export class Agent extends DurableObject<Env> {
       name: `${connector}-${purpose}.sign-in.json`,
       contentType: uiViewType("sign-in"),
     });
-    const { kv } = this.ctx.storage;
-    const left = (kv.get<Array<Ask>>("asks") ?? []).filter(
-      ({ connect }) => connect?.connector !== connector || connect.purpose !== purpose,
-    );
-    kv.put<Array<Ask>>("asks", left);
+    applyAskSet(this.ctx.storage.kv, { kind: "connectCompleted", connector, purpose });
     await this.#connectAgain?.();
     const as = account === undefined ? "" : ` as ${account}`;
     await this.#hear({
@@ -4121,7 +4119,7 @@ export class Agent extends DurableObject<Env> {
               true,
             );
           }
-          const before = () => kv.get<Array<Ask>>("asks") ?? [];
+          const before = () => openAsksOf(kv);
           const checked = await this.#withServices(readAsks(rawArgs, before(), Date.now()));
           if (checked instanceof Error) {
             return toolSays(`${checked.message}. Nothing was asked.`, true);
@@ -4139,7 +4137,7 @@ export class Agent extends DurableObject<Env> {
             }
           }
           this.ctx.storage.transactionSync(() => {
-            kv.put<Array<Ask>>("asks", asks);
+            applyAskSet(kv, { kind: "replaced", asks });
             this.#applyTurn({ kind: "asksReplaced" });
           });
           this.sync.trigger();
@@ -4259,7 +4257,7 @@ export class Agent extends DurableObject<Env> {
           const control = this.#controlFor(await this.#owner());
           const { kv } = this.ctx.storage;
           const start = activeRunOf(this.#turn())?.at;
-          const open = kv.get<Array<Ask>>("asks") ?? [];
+          const open = openAsksOf(kv);
           const failed = await control.alertOwner(this.#selfId(), message);
           if (failed === undefined && start !== undefined) {
             this.#applyTurn({ kind: "directAlertSent", runAt: start, message, openAsks: open });
@@ -5064,23 +5062,22 @@ export class Agent extends DurableObject<Env> {
       return { operationId: id, accepted: false };
     }
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
-    const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
-    const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);
     const outcome = sent.suggestedFor === undefined ? undefined : settledOutcomeOf(this.#turn());
-    const stale =
-      sent.suggestedFor !== undefined &&
-      (!byOwner ||
-        open.length > 0 ||
-        outcome?.through !== sent.suggestedFor ||
-        !outcome.replies.includes(sent.text));
-    if (stale || (sent.answers !== undefined && settled === undefined)) {
-      if (sent.id !== undefined && kv.get("lastAnswer") === sent.id) {
-        return { operationId: sent.id, accepted: false };
-      }
+    const delivery = prepareAskDelivery(readAskSet(kv), {
+      byOwner,
+      ...(sent.id !== undefined && { id: sent.id }),
+      text: sent.text,
+      ...(sent.answers !== undefined && { answers: sent.answers }),
+      ...(sent.suggestedFor !== undefined && { suggestedFor: sent.suggestedFor }),
+      ...(outcome !== undefined && { outcome }),
+    });
+    if (delivery.kind === "replay") {
+      return { operationId: delivery.operationId, accepted: false };
+    }
+    if (delivery.kind === "closed") {
       throw new Error(QUESTION_CLOSED);
     }
-    const skipped = byOwner ? kv.get<string>("skipped") : undefined;
-    const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
+    const { text, closed } = delivery;
     const envelope = { ...sent, id, text };
     const entryData: JsonObject = {
       owner: envelope.owner,
@@ -5113,7 +5110,7 @@ export class Agent extends DurableObject<Env> {
       owner: envelope.owner,
       source: envelope.source,
       text: shortened(text, MAX_JUDGED),
-      closed: (sent.answers ?? open).map(({ id }) => id),
+      closed,
       ...(byOwner &&
         steer &&
         sent.answers === undefined && { overtake: await this.#approvalsWaiting(pi) }),
@@ -5207,10 +5204,7 @@ export class Agent extends DurableObject<Env> {
       );
       if (isUser) {
         if (byOwner) {
-          const left = (kv.get<Array<Ask>>("asks") ?? []).filter(({ id }) => !closed.includes(id));
-          kv.put<Array<Ask>>("asks", left);
-          kv.delete("skipped");
-          kv.put("lastAnswer", operationId);
+          applyAskSet(kv, { kind: "answered", closed, operationId });
         }
         const plan = kv.get<Plan>("plan");
         if (plan !== undefined && plan.done === plan.steps.length) {
@@ -5229,7 +5223,7 @@ export class Agent extends DurableObject<Env> {
     if (isUser) {
       this.sandbox.noteInteraction();
       await this.#controlFor(owner)
-        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
+        .noteAsked(owner, this.#selfId(), openAsksOf(kv))
         .catch(() => {});
     } else {
       this.ctx.waitUntil(this.#controlFor(owner).restoreAgents(owner, [this.#selfId()]));
@@ -5247,13 +5241,11 @@ export class Agent extends DurableObject<Env> {
   async #skipAsks(ids: ReadonlyArray<string>): Promise<void> {
     const { kv } = this.ctx.storage;
     this.ctx.storage.transactionSync(() => {
-      const { left, note } = skip(kv.get<Array<Ask>>("asks") ?? [], ids);
-      if (note === undefined) {
+      const { state, changed } = applyAskSet(kv, { kind: "skipped", ids });
+      if (!changed) {
         return;
       }
-      kv.put<Array<Ask>>("asks", left);
-      kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
-      this.#applyTurn({ kind: "asksSkipped", remainingAsks: left });
+      this.#applyTurn({ kind: "asksSkipped", remainingAsks: [...state.open] });
     });
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -5262,7 +5254,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   #noteAsked(owner: string): void {
-    const asks = this.ctx.storage.kv.get<Array<Ask>>("asks") ?? [];
+    const asks = openAsksOf(this.ctx.storage.kv);
     this.ctx.waitUntil(this.#controlFor(owner).noteAsked(owner, this.#selfId(), asks));
   }
 
@@ -5645,7 +5637,7 @@ export class Agent extends DurableObject<Env> {
     if (admitted) {
       const owner = await this.#owner();
       await this.#controlFor(owner)
-        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
+        .noteAsked(owner, this.#selfId(), openAsksOf(kv))
         .catch(() => {});
     }
   }
@@ -7281,7 +7273,7 @@ export class Agent extends DurableObject<Env> {
     if (answer === undefined || asked === undefined || record === undefined) {
       return undefined;
     }
-    const asks = kv.get<Array<Ask>>("asks") ?? [];
+    const asks = openAsksOf(kv);
     const context = await readingOf(this.#entriesBack(), asksText(asks));
     const model = this.#models.getModel(answer.message.provider, answer.message.model);
     if (context === undefined || model === undefined || model.provider === ANTIGRAVITY) {
@@ -7340,7 +7332,7 @@ export class Agent extends DurableObject<Env> {
     }
     const { carry } = startTurn.phase;
     const { answer } = await this.#lastSaid.get();
-    const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
+    const initialAsks = openAsksOf(kv);
     const hadAsksAtEnd = initialAsks.length > 0;
     const isNewlyAsked = initialAsks.some(({ at }) => at >= run.at);
     const completeFor = async (
@@ -7384,7 +7376,7 @@ export class Agent extends DurableObject<Env> {
         priorAt,
         ...(quietSince !== undefined && { quietSince }),
         hadAsksAtEnd,
-        currentAsks: kv.get<Array<Ask>>("asks") ?? [],
+        currentAsks: openAsksOf(kv),
         isChild: record.parentId !== undefined,
         now: Date.now(),
       });
@@ -7469,7 +7461,7 @@ export class Agent extends DurableObject<Env> {
         endedThrough: ended.through,
         answer: answer.text,
         ...(refreshedLine !== undefined && { refreshedLine }),
-        currentAsks: kv.get<Array<Ask>>("asks") ?? [],
+        currentAsks: openAsksOf(kv),
       });
       if (changed) {
         await this.#report(record);
@@ -7494,7 +7486,7 @@ export class Agent extends DurableObject<Env> {
       turn.phase.kind === "settled" &&
       turn.phase.outcome.owed &&
       turn.phase.outcome.replies.length === 0 &&
-      (kv.get<Array<Ask>>("asks")?.length ?? 0) === 0
+      openAsksOf(kv).length === 0
         ? turn.phase.outcome.through
         : undefined;
     const beforeThrough = isOpen(this.#turn());
@@ -7517,7 +7509,7 @@ export class Agent extends DurableObject<Env> {
     });
     await this.#bookUsage(model, message.usage);
     const replies = message.stopReason === "stop" ? parseNextMessages(answerText(message)) : [];
-    const hasAsks = (kv.get<Array<Ask>>("asks")?.length ?? 0) > 0;
+    const hasAsks = openAsksOf(kv).length > 0;
     const { changed } = this.#applyTurn({
       kind: "repliesSuggested",
       through: beforeThrough,
@@ -7552,7 +7544,7 @@ export class Agent extends DurableObject<Env> {
     }
     const { effects } = this.ctx.storage.transactionSync(() => {
       if (end === "aborted") {
-        this.ctx.storage.kv.delete("asks");
+        applyAskSet(this.ctx.storage.kv, { kind: "aborted" });
       }
       return this.#applyTurn({
         kind: "runEnded",
@@ -7601,7 +7593,7 @@ export class Agent extends DurableObject<Env> {
         ? outcomeAlert(
             current.outcome.line,
             answer?.text.replace(NO_REPLY, "") ?? "",
-            this.ctx.storage.kv.get<Array<Ask>>("asks") ?? [],
+            openAsksOf(this.ctx.storage.kv),
           )
         : outcomeAlert("It stopped before it was done", whyFailed(failure));
     const isDone =
@@ -7694,7 +7686,7 @@ export class Agent extends DurableObject<Env> {
         report.quietSince = outcome.quietSince;
       }
     }
-    const asks = kv.get<Array<Ask>>("asks") ?? [];
+    const asks = openAsksOf(kv);
     if (asks.length > 0) {
       report.asks = asks;
     }

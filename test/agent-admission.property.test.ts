@@ -6,7 +6,7 @@ import type { Commits } from "./agent-restart.ts";
 import { fake, objects } from "./node-worker.ts";
 import type { Agent } from "./node-worker.ts";
 import { fc } from "./property.ts";
-import { QUESTION_CLOSED } from "../src/asks.ts";
+import { openAsksOf, QUESTION_CLOSED, readAskSet, writeAskSet } from "../src/asks.ts";
 import type { AgentFleetReport, MessageEnvelope } from "../src/protocol.ts";
 import { startAgent } from "../src/start-agent.ts";
 import { activeRunOf, readTurnState, settledOutcomeOf } from "../src/turn-outcome.ts";
@@ -19,12 +19,13 @@ const outcome = { ...question, at: 2, through: 11, owed: true, needsAnswer: true
 
 const readAdmissionState = (stored: SyncKvStorage) => {
   const turn = readTurnState(stored);
+  const askSet = readAskSet(stored);
   return {
-    asks: stored.get("asks"),
-    skipped: stored.get("skipped"),
+    asks: askSet.open,
+    skipped: askSet.skipped,
     plan: stored.get("plan"),
     stopped: isAgentStopped(stored) || undefined,
-    lastAnswer: stored.get("lastAnswer"),
+    lastAnswer: askSet.lastAnswer,
     outcome: settledOutcomeOf(turn),
     question: turn.openQuestion,
     archiveOnceDone:
@@ -132,9 +133,7 @@ it("finishes admitting an answer once, and only once, across every write and a r
                 }
               }
               writeRunControlStorage(kv, { stopped: true });
-              kv.put("asks", [ask("later")]);
-              kv.put("skipped", "Later");
-              kv.put("lastAnswer", "later");
+              writeAskSet(kv, { open: [ask("later")], skipped: "Later", lastAnswer: "later" });
               kv.put("turn", {
                 ...turn,
                 phase: {
@@ -273,7 +272,7 @@ it("distinguishes a lost request from a lost receipt without needing a restart",
         try {
           await rejects(agent.deliver(sent), /Disconnected/);
           expect(isAgentStopped(kv)).toBe(!committed);
-          expect(kv.get("asks")).toEqual(committed ? [] : [ask("where")]);
+          expect(openAsksOf(kv)).toEqual(committed ? [] : [ask("where")]);
           expect(activeRunOf(readTurnState(kv))?.text).toBe(committed ? sent.text : undefined);
           expect((await agent.deliver(sent)).accepted).toBe(!committed);
           expect((await storage.submissionByRequest(root.id, "try", context))?.status).toBe(
@@ -292,9 +291,10 @@ it("distinguishes a lost request from a lost receipt without needing a restart",
 
 const skippedState = (kv: SyncKvStorage) => {
   const turn = readTurnState(kv);
+  const askSet = readAskSet(kv);
   return {
-    asks: kv.get("asks"),
-    skipped: kv.get("skipped"),
+    asks: askSet.open,
+    skipped: askSet.skipped,
     outcome: settledOutcomeOf(turn),
     alert: turn.phase.kind === "settled" ? turn.phase.alert : undefined,
     question: turn.openQuestion,
@@ -373,7 +373,7 @@ it("skipping questions updates the remaining cards, reminder and next owner mess
                 text: "Hi",
               });
               expect(activeRunOf(readTurnState(kv))?.text).toBe(`Hi\n\n${notes}`);
-              expect(kv.get("skipped")).toBeUndefined();
+              expect(readAskSet(kv).skipped).toBeUndefined();
             } finally {
               await restarted.close();
             }

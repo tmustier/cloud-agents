@@ -375,3 +375,194 @@ export const formatShown = (asks: ReadonlyArray<Ask>): Array<string> =>
       ? []
       : [`Shown: ${JSON.stringify({ question, ...(shows && { shows }), options: shown })}`];
   });
+
+export type AskKind = "secret" | "connect" | "fill" | "choice" | "freeform";
+
+export function askKindOf(ask: Ask): AskKind {
+  if (ask.secret !== undefined) {
+    return "secret";
+  }
+  if (ask.connect !== undefined) {
+    return "connect";
+  }
+  if (ask.fill !== undefined) {
+    return "fill";
+  }
+  return ask.options.length > 0 ? "choice" : "freeform";
+}
+
+export type AskSetState = {
+  readonly open: ReadonlyArray<Ask>;
+  readonly skipped?: string;
+  readonly lastAnswer?: string;
+};
+
+export const EMPTY_ASK_SET: AskSetState = { open: [] };
+
+export type AskSetEvent =
+  | { readonly kind: "replaced"; readonly asks: ReadonlyArray<Ask> }
+  | {
+      readonly kind: "answered";
+      readonly closed: ReadonlyArray<string>;
+      readonly operationId: string;
+    }
+  | { readonly kind: "skipped"; readonly ids: ReadonlyArray<string> }
+  | {
+      readonly kind: "connectCompleted";
+      readonly connector: string;
+      readonly purpose: "agents" | "send";
+    }
+  | { readonly kind: "aborted" };
+
+export type AskSetTransition = {
+  readonly state: AskSetState;
+  readonly changed: boolean;
+};
+
+export function transitionAskSet(state: AskSetState, event: AskSetEvent): AskSetTransition {
+  switch (event.kind) {
+    case "replaced":
+      return {
+        state: {
+          open: [...event.asks],
+          ...(state.skipped !== undefined && { skipped: state.skipped }),
+          ...(state.lastAnswer !== undefined && { lastAnswer: state.lastAnswer }),
+        },
+        changed: true,
+      };
+    case "answered": {
+      const left = state.open.filter(({ id }) => !event.closed.includes(id));
+      return {
+        state: { open: left, lastAnswer: event.operationId },
+        changed: true,
+      };
+    }
+    case "skipped": {
+      const { left, note } = skip(state.open, event.ids);
+      if (note === undefined) {
+        return { state, changed: false };
+      }
+      const skipped = [state.skipped, note].filter(Boolean).join("\n");
+      return {
+        state: {
+          open: left,
+          skipped,
+          ...(state.lastAnswer !== undefined && { lastAnswer: state.lastAnswer }),
+        },
+        changed: true,
+      };
+    }
+    case "connectCompleted": {
+      const left = state.open.filter(
+        ({ connect }) =>
+          connect?.connector !== event.connector || connect.purpose !== event.purpose,
+      );
+      if (left.length === state.open.length) {
+        return { state, changed: false };
+      }
+      return {
+        state: {
+          open: left,
+          ...(state.skipped !== undefined && { skipped: state.skipped }),
+          ...(state.lastAnswer !== undefined && { lastAnswer: state.lastAnswer }),
+        },
+        changed: true,
+      };
+    }
+    case "aborted": {
+      if (state.open.length === 0 && state.skipped === undefined) {
+        return { state, changed: false };
+      }
+      return {
+        state: {
+          open: [],
+          ...(state.lastAnswer !== undefined && { lastAnswer: state.lastAnswer }),
+        },
+        changed: true,
+      };
+    }
+  }
+}
+
+export type AskDeliveryPlan =
+  | { readonly kind: "replay"; readonly operationId: string }
+  | { readonly kind: "closed" }
+  | { readonly kind: "ready"; readonly text: string; readonly closed: ReadonlyArray<string> };
+
+/** Validates an incoming message against open asks and pending skip notes, returning the delivery plan. */
+export function prepareAskDelivery(
+  state: AskSetState,
+  input: {
+    readonly byOwner: boolean;
+    readonly id?: string;
+    readonly text: string;
+    readonly answers?: ReadonlyArray<AskAnswer>;
+    readonly suggestedFor?: number;
+    readonly outcome?: { readonly through: number; readonly replies: ReadonlyArray<string> };
+  },
+): AskDeliveryPlan {
+  const open = input.byOwner ? state.open : [];
+  const settled = input.answers === undefined ? undefined : settle(open, input.answers);
+  const stale =
+    input.suggestedFor !== undefined &&
+    (!input.byOwner ||
+      open.length > 0 ||
+      input.outcome?.through !== input.suggestedFor ||
+      !input.outcome.replies.includes(input.text));
+  if (stale || (input.answers !== undefined && settled === undefined)) {
+    if (input.id !== undefined && state.lastAnswer === input.id) {
+      return { kind: "replay", operationId: input.id };
+    }
+    return { kind: "closed" };
+  }
+  const skipped = input.byOwner ? state.skipped : undefined;
+  const text = [settled?.text ?? input.text, skipped].filter(Boolean).join("\n\n");
+  const closed = (input.answers ?? open).map(({ id }) => id);
+  return { kind: "ready", text, closed };
+}
+
+const ASK_SET_KEY = "askSet";
+const LEGACY_ASK_KEYS = ["asks", "skipped", "lastAnswer"] as const;
+
+type AskSetKv = Pick<SyncKvStorage, "get" | "put" | "delete">;
+
+/** Reads the single `askSet` KV entry, lazily migrating legacy `asks`, `skipped`, and `lastAnswer` keys. */
+export function readAskSet(kv: Pick<SyncKvStorage, "get">): AskSetState {
+  const stored = kv.get<AskSetState>(ASK_SET_KEY);
+  if (stored !== undefined) {
+    return stored;
+  }
+  const open = kv.get<Array<Ask>>("asks") ?? [];
+  const skipped = kv.get<string>("skipped");
+  const lastAnswer = kv.get<string>("lastAnswer");
+  return {
+    open,
+    ...(skipped !== undefined && { skipped }),
+    ...(lastAnswer !== undefined && { lastAnswer }),
+  };
+}
+
+/** Persists `askSet` and removes legacy `asks`, `skipped`, and `lastAnswer` keys. */
+export function writeAskSet(kv: AskSetKv, state: AskSetState): void {
+  if (state.open.length === 0 && state.skipped === undefined && state.lastAnswer === undefined) {
+    kv.delete(ASK_SET_KEY);
+  } else {
+    kv.put(ASK_SET_KEY, state);
+  }
+  for (const key of LEGACY_ASK_KEYS) {
+    kv.delete(key);
+  }
+}
+
+export function openAsksOf(kv: Pick<SyncKvStorage, "get">): Array<Ask> {
+  return [...readAskSet(kv).open];
+}
+
+export function applyAskSet(kv: AskSetKv, event: AskSetEvent): AskSetTransition {
+  const prev = readAskSet(kv);
+  const result = transitionAskSet(prev, event);
+  if (result.changed) {
+    writeAskSet(kv, result.state);
+  }
+  return result;
+}

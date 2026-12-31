@@ -118,29 +118,192 @@ export type Watchable<Id> = {
   onError: (error: unknown) => void;
 };
 
-type Finding = { kind: "stuck" | "hung"; reason: string };
+export type Finding = { readonly kind: "stuck" | "hung"; readonly reason: string };
+
+export type WatchdogRunnerPhase =
+  | { readonly kind: "dormant" }
+  | { readonly kind: "watching" }
+  | { readonly kind: "checking"; readonly anchor?: number };
+
+export type WatchdogAnchorStatus = "observing" | "cooling" | "exhausted";
+
+export type WatchdogCheckPlan<Id> =
+  | { readonly kind: "wait" }
+  | {
+      readonly kind: "check";
+      readonly mayNudge: boolean;
+      readonly mayStop: boolean;
+      readonly observed: ReadonlyArray<Id>;
+    };
+
+export type WatchdogCheckOutcome = "completed" | "failed" | "aborted";
+
+export type WatchdogActionDecision<Id> =
+  | { readonly kind: "ignore" }
+  | { readonly kind: "nudge"; readonly next: Watched; readonly reason: string }
+  | {
+      readonly kind: "interrupt";
+      readonly next: Watched;
+      readonly callIds: ReadonlyArray<Id>;
+      readonly reason: string;
+    };
+
+export function watchdogStatusOf(
+  watched: Watched,
+  now: number,
+  timing: WatchdogTiming = WATCHDOG_TIMING,
+): WatchdogAnchorStatus {
+  if (watched.nudges >= MAX_NUDGES && watched.interrupted) {
+    return "exhausted";
+  }
+  if (watched.actedAt > 0 && now - watched.actedAt < timing.cooldownMs) {
+    return "cooling";
+  }
+  return "observing";
+}
+
+/** Advances durable watch state across new entries, starting fresh on a new message or run. */
+export function advanceWatched(
+  before: Watched | undefined,
+  first: number,
+  entries: ReadonlyArray<Entry>,
+  now: number,
+): Watched {
+  let watched = before !== undefined && before.anchor >= first ? before : startedAt(first, now);
+  for (const entry of entries) {
+    const id = Number(entry.id);
+    watched = isAsked(entry)
+      ? startedAt(id, now)
+      : {
+          ...watched,
+          through: id,
+          callsSinceCheck: watched.callsSinceCheck + resultsIn(entry),
+        };
+  }
+  return watched;
+}
+
+/** Decides whether an observer LLM check is due now, gating nudges on cooldown while keeping hung tools exempt. */
+export function evaluateWatchdogCheck<Id>(
+  watched: Watched,
+  blockingIds: ReadonlyArray<Id>,
+  now: number,
+  timing: WatchdogTiming = WATCHDOG_TIMING,
+): WatchdogCheckPlan<Id> {
+  const isCooling = watched.actedAt > 0 && now - watched.actedAt < timing.cooldownMs;
+  const mayNudge =
+    !isCooling &&
+    now - watched.startedAt >= timing.minRunMs &&
+    watched.callsSinceCheck >= MIN_CALLS &&
+    watched.nudges < MAX_NUDGES;
+  const mayStop = !watched.interrupted && blockingIds.length > 0;
+  if (now - watched.checkedAt < timing.checkIntervalMs || (!mayNudge && !mayStop)) {
+    return { kind: "wait" };
+  }
+  return { kind: "check", mayNudge, mayStop, observed: blockingIds };
+}
+
+/** Updates watch counters after an observer call: aborts leave state untouched; errors back off without dropping calls. */
+export function transitionAfterCheck(
+  watched: Watched,
+  outcome: WatchdogCheckOutcome,
+  now: number,
+): Watched {
+  switch (outcome) {
+    case "aborted":
+      return watched;
+    case "failed":
+      return { ...watched, checkedAt: now };
+    case "completed":
+      return { ...watched, checkedAt: now, callsSinceCheck: 0 };
+  }
+}
+
+/** Decides how to act on an observer finding given the current anchor, budgets, cooldown, and still-blocking calls. */
+export function decideWatchdogAction<Id>(
+  watched: Watched,
+  finding: Finding,
+  anchor: number,
+  mayNudge: boolean,
+  stillBlockingIds: ReadonlyArray<Id>,
+  now: number,
+  timing: WatchdogTiming = WATCHDOG_TIMING,
+): WatchdogActionDecision<Id> {
+  if (watched.anchor !== anchor) {
+    return { kind: "ignore" };
+  }
+  if (finding.kind === "hung") {
+    if (stillBlockingIds.length === 0 || watched.interrupted) {
+      return { kind: "ignore" };
+    }
+    return {
+      kind: "interrupt",
+      next: { ...watched, actedAt: now, interrupted: true },
+      callIds: stillBlockingIds,
+      reason: finding.reason,
+    };
+  }
+  const isCooling = watched.actedAt > 0 && now - watched.actedAt < timing.cooldownMs;
+  if (isCooling || !mayNudge || watched.nudges >= MAX_NUDGES) {
+    return { kind: "ignore" };
+  }
+  return {
+    kind: "nudge",
+    next: { ...watched, actedAt: now, nudges: watched.nudges + 1 },
+    reason: finding.reason,
+  };
+}
+
+type RunnerState =
+  | { readonly kind: "dormant" }
+  | { readonly kind: "watching"; readonly timer: ReturnType<typeof setInterval> }
+  | {
+      readonly kind: "checking";
+      readonly timer: ReturnType<typeof setInterval> | undefined;
+      readonly controller: AbortController;
+      anchor: number | undefined;
+    };
 
 export class Watchdog<Id extends string | number> {
   readonly #agent: Watchable<Id>;
   readonly #timing: WatchdogTiming;
   readonly #outputs = new Map<Id, { size: number; since: number }>();
-  #timer: ReturnType<typeof setInterval> | undefined;
-  #looking: AbortController | undefined;
+  #runner: RunnerState = { kind: "dormant" };
 
   constructor(agent: Watchable<Id>, timing: WatchdogTiming = WATCHDOG_TIMING) {
     this.#agent = agent;
     this.#timing = timing;
   }
 
+  get phase(): WatchdogRunnerPhase {
+    switch (this.#runner.kind) {
+      case "dormant":
+        return { kind: "dormant" };
+      case "watching":
+        return { kind: "watching" };
+      case "checking":
+        return this.#runner.anchor === undefined
+          ? { kind: "checking" }
+          : { kind: "checking", anchor: this.#runner.anchor };
+    }
+  }
+
   /** Looks every so often while the agent `isActive`. */
   watch(isActive: boolean): void {
     if (!isActive) {
-      clearInterval(this.#timer);
-      this.#timer = undefined;
-      this.#looking?.abort();
+      if (this.#runner.kind === "watching") {
+        clearInterval(this.#runner.timer);
+      } else if (this.#runner.kind === "checking") {
+        clearInterval(this.#runner.timer);
+        this.#runner.controller.abort();
+      }
+      this.#runner = { kind: "dormant" };
       this.#outputs.clear();
-    } else if (this.#timer === undefined) {
-      this.#timer = setInterval(() => void this.look(), this.#timing.tickMs);
+    } else if (this.#runner.kind === "dormant") {
+      this.#runner = {
+        kind: "watching",
+        timer: setInterval(() => void this.look(), this.#timing.tickMs),
+      };
     }
   }
 
@@ -151,56 +314,76 @@ export class Watchdog<Id extends string | number> {
   }
 
   async look(): Promise<void> {
-    if (this.#looking !== undefined) {
+    if (this.#runner.kind === "checking") {
       return;
     }
-    const looking = new AbortController();
-    this.#looking = looking;
+    const timer = this.#runner.kind === "watching" ? this.#runner.timer : undefined;
+    const controller = new AbortController();
+    this.#runner = { kind: "checking", timer, controller, anchor: undefined };
     try {
-      await this.#look(looking.signal);
+      await this.#look(controller);
     } catch (error) {
-      if (!looking.signal.aborted) {
+      if (!controller.signal.aborted) {
         this.#agent.onError(error);
       }
     } finally {
-      this.#looking = undefined;
+      if (this.#runner.kind === "checking" && this.#runner.controller === controller) {
+        this.#runner =
+          this.#runner.timer !== undefined
+            ? { kind: "watching", timer: this.#runner.timer }
+            : { kind: "dormant" };
+      }
     }
   }
 
-  async #look(signal: AbortSignal): Promise<void> {
+  async #look(controller: AbortController): Promise<void> {
     const work = await this.#agent.work();
-    if (work === undefined) {
+    if (work === undefined || controller.signal.aborted) {
       return;
     }
     const watched = await this.#follow(work.first);
+    if (controller.signal.aborted) {
+      return;
+    }
+    if (this.#runner.kind === "checking" && this.#runner.controller === controller) {
+      this.#runner.anchor = watched.anchor;
+    }
     this.#seeOutputs(work.running);
     const now = Date.now();
-    const mayNudge =
-      now - watched.startedAt >= this.#timing.minRunMs &&
-      watched.callsSinceCheck >= MIN_CALLS &&
-      watched.nudges < MAX_NUDGES;
-    const observed = new Set(this.#blocking(work).map(({ id }) => id));
-    const mayStop = !watched.interrupted && observed.size > 0;
-    if (now - watched.checkedAt < this.#timing.checkIntervalMs || (!mayNudge && !mayStop)) {
+    const blockingIds = this.#blocking(work).map(({ id }) => id);
+    const plan = evaluateWatchdogCheck(watched, blockingIds, now, this.#timing);
+    if (plan.kind === "wait") {
       return;
     }
     let finding: Finding | undefined;
+    let outcome: WatchdogCheckOutcome = "failed";
     try {
-      const said = await this.#agent.ask(await this.#context(watched, work), signal);
+      const said = await this.#agent.ask(await this.#context(watched, work), controller.signal);
+      if (controller.signal.aborted) {
+        outcome = "aborted";
+        return;
+      }
       finding = parseFinding(said);
+      outcome = "completed";
+    } catch (error) {
+      outcome = controller.signal.aborted ? "aborted" : "failed";
+      throw error;
     } finally {
       const latest = this.#agent.kept.get();
       if (latest?.anchor === watched.anchor) {
-        this.#agent.kept.put({ ...latest, checkedAt: Date.now(), callsSinceCheck: 0 });
+        const next = transitionAfterCheck(latest, outcome, Date.now());
+        if (next !== latest) {
+          this.#agent.kept.put(next);
+        }
       }
     }
-    if (finding !== undefined && !signal.aborted) {
-      await this.#act(finding, watched.anchor, mayNudge, observed);
+    if (finding !== undefined && !controller.signal.aborted) {
+      await this.#act(finding, watched.anchor, plan.mayNudge, new Set(plan.observed));
     }
   }
 
   async #act(
-    { kind, reason }: Finding,
+    finding: Finding,
     anchor: number,
     mayNudge: boolean,
     observed: ReadonlySet<Id>,
@@ -211,51 +394,50 @@ export class Watchdog<Id extends string | number> {
       return;
     }
     const watched = await this.#follow(work.first);
-    if (watched.anchor !== anchor) {
-      return;
-    }
     const now = Date.now();
-    const isCooling = now - watched.actedAt < this.#timing.cooldownMs;
     const blocking = this.#blocking(work).filter(({ id }) => observed.has(id));
-    const isHung = kind === "hung" && blocking.length > 0;
-    if (isHung ? watched.interrupted : isCooling || !mayNudge) {
+    const decision = decideWatchdogAction(
+      watched,
+      finding,
+      anchor,
+      mayNudge,
+      blocking.map(({ id }) => id),
+      now,
+      this.#timing,
+    );
+    if (decision.kind === "ignore") {
       return;
     }
-    if (isHung) {
-      this.#agent.kept.put({ ...watched, actedAt: now, interrupted: true });
+    this.#agent.kept.put(decision.next);
+    if (decision.kind === "interrupt") {
       const longest = now - Math.min(...blocking.map(({ startedAt }) => startedAt));
       const admitted = await this.#agent.note(
         stoppedNote(
           blocking.map(({ call }) => call),
           longest,
-          reason,
+          decision.reason,
         ),
         work.first,
       );
       if (admitted) {
-        await this.#agent.stop(blocking.map(({ id }) => id));
+        await this.#agent.stop(decision.callIds);
       }
       return;
     }
-    this.#agent.kept.put({ ...watched, actedAt: now, nudges: watched.nudges + 1 });
-    await this.#agent.note(nudge(reason), work.first);
+    await this.#agent.note(nudge(decision.reason), work.first);
   }
 
   /** Reads on to the newest entry, and starts afresh at a new message or run. */
   async #follow(first: number): Promise<Watched> {
     const { kept } = this.#agent;
     const before = kept.get();
-    let watched = before !== undefined && before.anchor >= first ? before : startedAt(first);
-    for await (const entry of this.#agent.entriesFrom(watched.through + 1)) {
-      const id = Number(entry.id);
-      watched = isAsked(entry)
-        ? startedAt(id)
-        : {
-            ...watched,
-            through: id,
-            callsSinceCheck: watched.callsSinceCheck + resultsIn(entry),
-          };
+    const now = Date.now();
+    const startThrough = before !== undefined && before.anchor >= first ? before.through : first;
+    const entries: Array<Entry> = [];
+    for await (const entry of this.#agent.entriesFrom(startThrough + 1)) {
+      entries.push(entry);
     }
+    const watched = advanceWatched(before, first, entries, now);
     if (watched !== before) {
       kept.put(watched);
     }
@@ -334,8 +516,7 @@ export class Watchdog<Id extends string | number> {
   }
 }
 
-function startedAt(anchor: number): Watched {
-  const now = Date.now();
+function startedAt(anchor: number, now: number): Watched {
   return {
     anchor,
     through: anchor,
