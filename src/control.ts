@@ -117,6 +117,7 @@ import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { withoutTyped } from "./typed-secrets";
 import type { CardPart, ToType, TypedSecret } from "./typed-secrets";
 import type { PortalRow } from "./portals";
+import { GitHubCopies } from "./github-copies";
 import { askGitHub, listRepositories, openProject, parseRepo, resolveRepository } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
@@ -472,6 +473,7 @@ export class Control extends DurableObject<Env> {
   readonly #cloudflare: CloudflareLedger;
   #readingCloudflare: Promise<void> | undefined;
   readonly #github: GitHubLedger;
+  readonly #githubCopies = new GitHubCopies();
   #readingGitHub: Promise<void> | undefined;
   #nextCostCheck = 0;
 
@@ -521,7 +523,7 @@ export class Control extends DurableObject<Env> {
         ctx.storage.sql,
         () => {
           const token = this.secret(this.#owner(), "github");
-          return token === undefined ? undefined : askGitHub(token);
+          return token === undefined ? undefined : askGitHub(token, this.#githubCopies);
         },
         (agentId) =>
           ctx.storage.sql
@@ -3864,7 +3866,8 @@ export class Control extends DurableObject<Env> {
       return Promise.resolve();
     }
     this.#readingGitHub ??= Promise.all([
-      checks !== undefined && this.#github.readChecks(askGitHub(checks), Date.now()),
+      checks !== undefined &&
+        this.#github.readChecks(askGitHub(checks, this.#githubCopies), Date.now()),
       usage !== undefined && this.#github.readUsage(askGitHub(usage), Date.now()),
     ])
       .then(() => {
@@ -5093,7 +5096,7 @@ export class Control extends DurableObject<Env> {
     if (token === undefined) {
       throw new Error("Your owner hasn't stored a GitHub login yet.");
     }
-    return askGitHub(token);
+    return askGitHub(token, this.#githubCopies);
   }
 
   /** The repository `text` names, or why no agent can start in it. */
@@ -5159,7 +5162,7 @@ export class Control extends DurableObject<Env> {
   /** None for an owner without a GitHub login, such as a member who has stored none: that is no failure of ours. */
   async repositories(): Promise<Array<RepositoryOption>> {
     const token = this.secret(this.#owner(), "github");
-    return token === undefined ? [] : listRepositories(askGitHub(token));
+    return token === undefined ? [] : listRepositories(askGitHub(token, this.#githubCopies));
   }
 
   /** The sites are those of the owner of this deployment. */

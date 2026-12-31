@@ -176,7 +176,7 @@ function me(given: string | undefined): string {
   const folders = [".", "/workspace"].flatMap((path) =>
     existsSync(path) ? [realpathSync(path)] : [],
   );
-  const id = AGENT.exec(given ?? folders.join("\n"))?.[0];
+  const id = AGENT.exec(given ?? process.env["CLOUD_AGENTS_AGENT_ID"] ?? folders.join("\n"))?.[0];
   if (id === undefined) {
     throw new Error(
       "This folder doesn't say whose it is. Add --agent and your whole id, which agents_list marks as yours.",

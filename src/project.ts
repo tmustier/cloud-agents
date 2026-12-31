@@ -1,3 +1,4 @@
+import type { GitHubCopies } from "./github-copies.ts";
 import { shortened } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
@@ -44,12 +45,20 @@ const MAX_AGENTS_MD = 50_000;
 
 export type AskGitHub = (path: string, accept?: string) => Promise<Response>;
 
-export function askGitHub(token: string): AskGitHub {
-  return (path, accept = "application/vnd.github+json") =>
-    fetch(`${API}${path}`, {
-      headers: { authorization: `Bearer ${token}`, accept, "user-agent": "cloud-agents" },
-      signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
-    });
+export function askGitHub(token: string, copies?: GitHubCopies): AskGitHub {
+  return (path, accept = "application/vnd.github+json") => {
+    const ask = (tag?: string) =>
+      fetch(`${API}${path}`, {
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept,
+          "user-agent": "cloud-agents",
+          ...(tag && { "if-none-match": tag }),
+        },
+        signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+      });
+    return copies ? copies.read(token, path, accept, ask) : ask();
+  };
 }
 
 async function objectOf(response: Response): Promise<JsonObject> {

@@ -204,13 +204,22 @@ export function checksNews(
           isOver: false,
         };
   }
-  if (checks.length === 0) {
+  if (checks.every(({ conclusion }) => conclusion === "skipped")) {
     return undefined;
   }
+  const skipped = checks.filter(({ conclusion }) => conclusion === "skipped").length;
+  const neutral = checks.filter(({ conclusion }) => conclusion === "neutral").length;
+  const passed = checks.length - skipped - neutral - failed.length;
+  const parts = [
+    passed && `${passed} passed`,
+    skipped && `${skipped} skipped`,
+    neutral && `${neutral} neutral`,
+    failed.length && `${failed.length} failed: ${names}`,
+  ].filter(Boolean);
   const result =
-    failed.length === 0
+    passed === checks.length
       ? `All checks passed on ${commit} (${checks.length})`
-      : `${failed.length} of ${checks.length} checks did not pass on ${commit}: ${names}`;
+      : `Checks on ${commit}: ${parts.join(", ")}`;
   return {
     text: silent.length === 0 ? result : `${result}. No checks from ${silent.join(", ")} so far`,
     // A check that reports again gets a higher id.
@@ -236,13 +245,14 @@ export function noChecksNews(
   sha: string,
   suites: ReadonlyArray<Suite>,
   waitedMs: number,
+  skipped = 0,
 ): ChecksNews | undefined {
   const isWorkflowWaiting = suites.some(({ slug, isOver }) => slug === "github-actions" && !isOver);
   if (waitedMs < NO_CHECKS_MS || isWorkflowWaiting) {
     return undefined;
   }
   return {
-    text: `No check has started on ${sha.slice(0, 7)} in ${NO_CHECKS_MS / 60_000} minutes, so there seem to be none to wait for`,
+    text: `No check has started on ${sha.slice(0, 7)} in ${NO_CHECKS_MS / 60_000} minutes${skipped ? ` (${skipped} skipped)` : ""}, so there seem to be none to wait for`,
     key: `none:${sha}`,
     isOver: true,
   };

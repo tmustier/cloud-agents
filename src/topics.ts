@@ -11,21 +11,25 @@ export type Topics = { list: Array<Topic>; at: number };
 const STATES: ReadonlyArray<TopicState> = ["yours", "open", "later", "done"];
 
 // agent-default (not a user rule): 2026-12-27 — sizes that a person takes in at a glance on a phone.
-const MOST = { topics: 20, title: 60, note: 160 };
+export const TOPIC_LIMITS = { topics: 20, title: 60, note: 160 };
 
 const isState = (value: unknown): value is TopicState => STATES.some((state) => state === value);
 
 function readTopic(value: unknown): Topic | Error {
   const { title, state, note } = isJsonObject(value) ? value : {};
-  if (typeof title !== "string" || title.trim() === "" || title.trim().length > MOST.title) {
-    return new Error(`A title is missing or longer than ${MOST.title} characters`);
+  if (
+    typeof title !== "string" ||
+    title.trim() === "" ||
+    title.trim().length > TOPIC_LIMITS.title
+  ) {
+    return new Error(`A title is missing or longer than ${TOPIC_LIMITS.title} characters`);
   }
   if (!isState(state)) {
     return new Error(`The state of "${title}" is none of ${STATES.join(", ")}`);
   }
   const said = typeof note === "string" ? note.trim() : "";
-  return said.length > MOST.note
-    ? new Error(`The note on "${title}" is longer than ${MOST.note} characters`)
+  return said.length > TOPIC_LIMITS.note
+    ? new Error(`The note on "${title}" is longer than ${TOPIC_LIMITS.note} characters`)
     : { title: title.trim(), state, ...(said !== "" && { note: said }) };
 }
 
@@ -35,21 +39,25 @@ export function readTopics(args: unknown): Array<Topic> | Error | undefined {
   if (given === undefined) {
     return undefined;
   }
-  if (!Array.isArray(given) || given.length > MOST.topics) {
-    return new Error(`topics is a list of at most ${MOST.topics}`);
+  const size = `topics is a list of at most ${TOPIC_LIMITS.topics}`;
+  if (!Array.isArray(given)) {
+    return new Error(size);
   }
+  const problems = given.length > TOPIC_LIMITS.topics ? [size] : [];
   const topics: Array<Topic> = [];
-  for (const value of given) {
+  const titles = new Set<string>();
+  for (const [index, value] of given.entries()) {
     const topic = readTopic(value);
     if (topic instanceof Error) {
-      return topic;
+      problems.push(`Topic ${index + 1}: ${topic.message}`);
+    } else if (titles.has(topic.title)) {
+      problems.push(`Topic ${index + 1}: "${topic.title}" is there twice`);
+    } else {
+      titles.add(topic.title);
+      topics.push(topic);
     }
-    if (topics.some(({ title }) => title === topic.title)) {
-      return new Error(`"${topic.title}" is there twice`);
-    }
-    topics.push(topic);
   }
-  return topics;
+  return problems.length ? new Error(problems.join("; ")) : topics;
 }
 
 export function topicsText(topics: ReadonlyArray<Topic>): string {

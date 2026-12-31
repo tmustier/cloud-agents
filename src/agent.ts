@@ -104,7 +104,7 @@ import {
 import type { Ask, Shown } from "./asks";
 import { planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
-import { readTopics, topicsText } from "./topics";
+import { readTopics, topicsText, TOPIC_LIMITS } from "./topics";
 import type { Topics } from "./topics";
 import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf, isHeaderValue } from "./content-type";
@@ -4073,7 +4073,7 @@ export class Agent extends DurableObject<Env> {
                   why: {
                     type: "string",
                     description:
-                      "What they need to know to decide, and why you would pick what you would, in a sentence or two. With `about` on the options, only what those leave out.",
+                      "What they need to know to decide, and why you would pick what you would, in a sentence or two. With `about` on the options, only what those leave out. At most 300 characters.",
                   },
                   shows: {
                     type: "string",
@@ -4094,7 +4094,10 @@ export class Agent extends DurableObject<Env> {
                           description:
                             "What it is like and what speaks for or against it, in a few words: read on a phone under its picture. At most 160 characters.",
                         },
-                        effect: { type: "string", description: "What it sets off, in a sentence." },
+                        effect: {
+                          type: "string",
+                          description: "What it sets off, in a sentence. At most 300 characters.",
+                        },
                         shows: {
                           type: "string",
                           description:
@@ -4201,7 +4204,8 @@ export class Agent extends DurableObject<Env> {
           properties: {
             topics: {
               type: "array",
-              description: "In the order that matters to them. An empty list takes the line away.",
+              maxItems: TOPIC_LIMITS.topics,
+              description: `In the order that matters to them, up to ${TOPIC_LIMITS.topics} topics. An empty list takes the line away.`,
               items: {
                 type: "object",
                 required: ["title", "state"],
