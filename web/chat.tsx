@@ -1551,7 +1551,7 @@ export function Chat({
                 onClick={() => setShowMore(true)}
               >
                 {action.pending ? (
-                  <BusyCloud />
+                  <LookingCloud />
                 ) : (
                   <>
                     {subscription !== undefined && <Arc left={subscription.left} />}
@@ -2431,7 +2431,7 @@ function Menu({
         popoverTarget="more"
         aria-busy={pending || undefined}
       >
-        {pending ? <BusyCloud /> : <MoreIcon />}
+        {pending ? <LookingCloud /> : <MoreIcon />}
       </button>
       <div
         id="more"

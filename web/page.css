@@ -1708,11 +1708,11 @@ p.under {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.loading, .cover) > .small-cloud {
+  :is(.loading, .cover, .icon) > .small-cloud {
     animation: bob 1.6s ease-in-out infinite var(--loops, running);
   }
 
-  :is(.loading, .cover) > .small-cloud > .eyes {
+  :is(.loading, .cover, .icon) > .small-cloud > .eyes {
     animation: look-about 4s step-end infinite var(--loops, running);
   }
 
