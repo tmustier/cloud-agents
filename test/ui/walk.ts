@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import { closeChrome } from "../chrome.ts";
 import { backToSchedule, backWhileLoading, leaveAfterViews, swipeWhileLoading } from "./history.ts";
-import { pressRow } from "./press-row.ts";
+import { pressAfterLostLift, pressRow } from "./press-row.ts";
 import { readChat } from "./read-chat.ts";
 import { returnToDraft } from "./return.ts";
 
@@ -14,6 +14,7 @@ export async function walk(url: string, seed: number): Promise<boolean> {
   say(`Order ${seed}: ${replay}`);
   const walks = [
     pressRow,
+    pressAfterLostLift,
     readChat,
     returnToDraft,
     backToSchedule,

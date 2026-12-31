@@ -124,3 +124,49 @@ export async function pressRow(url: string, seed: number): Promise<string> {
   }
   return "4 row presses: 3 during news, 2 just after closing a swipe";
 }
+
+/** Rests a finger on the first pinned row until it is picked up, and says no more of it, as iOS at times does. */
+const loseLift = `(async () => {
+  const link = document.querySelector('[data-reorder] a[data-agent]');
+  const box = link.getBoundingClientRect();
+  link.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true, cancelable: true, composed: true, pointerId: 99, pointerType: 'touch', isPrimary: true,
+    buttons: 1, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
+  }));
+})()`;
+
+export async function pressAfterLostLift(url: string): Promise<string> {
+  const page = await openInChrome(url, { width: 402, height: 780 }, undefined, false);
+  try {
+    await page.enableTouch();
+    // The preview opens on Focus, as something waits for an answer there.
+    await see(page, ".focus-card");
+    await page.run(`document.querySelector(".place-link[href='/']").click()`);
+    await see(page, "[data-reorder] li + li a[data-agent]");
+    const { value: ids } = await page.run(
+      `[...document.querySelectorAll('[data-reorder] a[data-agent]')].map(one => one.dataset.agent)`,
+    );
+    const found: ReadonlyArray<unknown> = Array.isArray(ids) ? ids : [];
+    const [first, second] = found;
+    if (typeof first !== "string" || typeof second !== "string") {
+      throw new Error("Two pinned rows are needed");
+    }
+    await page.run(loseLift);
+    await see(page, "[data-reorder] li[data-lifted]");
+    await down(page, second, 100);
+    await page.touch("touchEnd");
+    await opened(page, `/a/${second}`);
+    await page.run("history.back()");
+    await see(page, "main:not([data-inside]) [data-reorder] li:not([data-settling]) a[data-agent]");
+    await page.run(loseLift);
+    await see(page, "[data-reorder] li[data-lifted]");
+    await page.run(
+      `document.querySelector('[data-reorder] a[data-agent]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))`,
+    );
+    await opened(page, `/a/${first}`);
+    await see(page, "[data-reorder]:not(:has([data-lifted]))");
+  } finally {
+    await page.close();
+  }
+  return "2 presses after a pinned row was picked up and its lift got lost";
+}

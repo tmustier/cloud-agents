@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import { note } from "./note.ts";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { elementOf, SLOP, spendClick } from "./swipe.ts";
@@ -134,7 +135,7 @@ export function useRowOrder(
         list.dataset["reordering"] = "";
         dragged.dataset["lifted"] = "";
         if (!isMouse) {
-          still.moved(() => finish(false));
+          still.moved(() => finish("calledOff"));
           if ("vibrate" in navigator) {
             navigator.vibrate(PICK_UP_VIBRATE_MS);
           }
@@ -148,7 +149,7 @@ export function useRowOrder(
           return;
         }
         if (items.some((item, index) => list.children.item(index) !== item)) {
-          finish(false);
+          finish("calledOff");
           return;
         }
         const by = Math.min(
@@ -184,15 +185,18 @@ export function useRowOrder(
           delete dragged.dataset["lifted"];
         }
       };
-      const finish = (drops: boolean) => {
+      const finish = (how: "dropped" | "calledOff" | "lost") => {
         stopResting?.();
         still.over();
         over.abort();
         if (!isLifted || dragged === null) {
           return;
         }
-        spendClick();
-        if (!drops || to === from) {
+        // The click that comes after a lost lift is the next press's, or a tap's that was heard late.
+        if (how !== "lost") {
+          spendClick();
+        }
+        if (how !== "dropped" || to === from) {
           dragged.dataset["settling"] = "";
           putBack();
           dragged.addEventListener("transitionend", () => delete dragged.dataset["settling"], {
@@ -221,7 +225,7 @@ export function useRowOrder(
           if (!isLifted) {
             const away = Math.hypot(moving.clientX - fromX, moving.clientY - fromY);
             if (!isMouse && away >= SLOP) {
-              finish(false);
+              finish("calledOff");
             } else if (isMouse && away >= MOUSE_PX) {
               lift();
             }
@@ -231,7 +235,7 @@ export function useRowOrder(
           }
           moving.preventDefault();
           if (!isMouse) {
-            still.moved(() => finish(false));
+            still.moved(() => finish("calledOff"));
           }
           place(moving.clientY);
         },
@@ -250,7 +254,7 @@ export function useRowOrder(
         "pointerup",
         (lifted) => {
           if (lifted.pointerId === pointerId) {
-            finish(true);
+            finish("dropped");
           }
         },
         heard,
@@ -259,7 +263,7 @@ export function useRowOrder(
         "pointercancel",
         (cancelled) => {
           if (cancelled.pointerId === pointerId) {
-            finish(false);
+            finish("calledOff");
           }
         },
         heard,
@@ -269,8 +273,17 @@ export function useRowOrder(
         "pointerdown",
         (next) => {
           if (next !== event && next.isPrimary) {
-            finish(false);
+            note("lost lift", { by: "press" });
+            finish("lost");
           }
+        },
+        { capture: true, signal: over.signal },
+      );
+      window.addEventListener(
+        "click",
+        () => {
+          note("lost lift", { by: "click" });
+          finish("lost");
         },
         { capture: true, signal: over.signal },
       );
@@ -280,7 +293,7 @@ export function useRowOrder(
           if (key.key === "Escape" && isLifted) {
             key.preventDefault();
             key.stopPropagation();
-            finish(false);
+            finish("calledOff");
           }
         },
         { capture: true, signal: over.signal },
@@ -294,7 +307,7 @@ export function useRowOrder(
         },
         heard,
       );
-      window.addEventListener("blur", () => finish(false), heard);
+      window.addEventListener("blur", () => finish("calledOff"), heard);
     };
     const dragStart = (event: DragEvent) => {
       const target = elementOf(event.target);

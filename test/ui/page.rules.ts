@@ -1,4 +1,4 @@
-import { always, eventually } from "@antithesishq/bombadil";
+import { always } from "@antithesishq/bombadil";
 import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
@@ -395,17 +395,10 @@ const opening = extract(
     ),
 );
 
-const retiring = extract(
-  ({ document }) =>
-    document.querySelector("dialog[open][inert], [role=dialog][inert]")?.outerHTML.slice(0, 140) ??
-    null,
-);
-
-/** A popover can still block the screen one frame after its shrinking animation has finished. */
-export const aDialogLetsGo = always(
-  // agent-default (not a user rule): 2026-12-30 — the same allowance as a press getting a visible answer.
-  eventually(() => retiring.current === null || pressable.current.length > 0).within(1, "seconds"),
-);
+const retiringIn = (document: Document) =>
+  document.querySelector("dialog[open][inert], [role=dialog][inert]")?.outerHTML.slice(0, 140) ??
+  null;
+const retiring = extract(({ document }) => retiringIn(document));
 
 const upright = extract(({ window }) =>
   window.matchMedia("(pointer: coarse)").matches ? window.innerHeight > window.innerWidth : null,
@@ -464,6 +457,14 @@ function lasting(window: Window, rule: string, problem: string | null): string |
   }
   return now - known.at > SETTLE_MS ? problem : null;
 }
+
+const trapped = extract(({ document, window }) => {
+  const dialog = retiringIn(document);
+  const traps = dialog !== null && buttons(document).length === 0;
+  return lasting(window, "trapped", traps ? dialog : null);
+});
+/** A popover can still block the screen one frame after its shrinking animation has finished. */
+export const aDialogLetsGo = always(() => trapped.current === null);
 
 const mismatch = extract(({ document, window }) =>
   lasting(window, "mismatch", wrongScreen(document, window)),
