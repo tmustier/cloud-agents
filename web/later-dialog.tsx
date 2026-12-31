@@ -312,6 +312,18 @@ function Choices({
   );
 }
 
+function focusWithPicker(field: HTMLInputElement): void {
+  field.focus();
+  try {
+    field.showPicker();
+  } catch (error) {
+    // Browsers refuse a press they don't count as a person's, such as one a script or an extension makes.
+    if (!(error instanceof DOMException && error.name === "NotAllowedError")) {
+      throw error;
+    }
+  }
+}
+
 /** A line that turns into a field for a time of one's own, with the device's picker open. */
 function OwnTime({
   now,
@@ -331,8 +343,9 @@ function OwnTime({
         className="setup-line"
         onClick={() => {
           flushSync(() => setOwn(fieldTime(first)));
-          field.current?.focus();
-          field.current?.showPicker();
+          if (field.current !== null) {
+            focusWithPicker(field.current);
+          }
         }}
       >
         <EditCalendarIcon />
