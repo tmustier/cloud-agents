@@ -16,6 +16,25 @@ type Authority = {
   e2bAccess(agentId: string, change?: E2bAccess | null): Promise<E2bAccess | undefined>;
 };
 
+// E2B silently clamps a successful timeout or running connect to the team's continuous runtime limit.
+// https://github.com/e2b-dev/infra/blob/main/packages/api/internal/orchestrator/keep_alive.go
+async function expiry(id: string, headers: Headers, send: typeof fetch): Promise<number> {
+  const response = await send(`https://api.e2b.dev/sandboxes/${id}`, {
+    headers,
+    redirect: "manual",
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`E2B sandbox details failed (HTTP ${response.status})`);
+  }
+  const { sandboxID, endAt, state } = parseJsonObject(await response.text());
+  const until = typeof endAt === "string" ? Date.parse(endAt) : Number.NaN;
+  if (sandboxID !== id || !Number.isFinite(until)) {
+    throw new Error("Invalid E2B sandbox expiry");
+  }
+  return state === "running" ? until : 0;
+}
+
 /** Only Egress sees the account key and the token envd requires on each process stream. */
 export async function e2bRequest(
   agentId: string,
@@ -135,13 +154,18 @@ export async function e2bRequest(
     ) {
       throw new Error("Invalid E2B session");
     }
+    const until =
+      call.action === "connect" && response.status === 200
+        ? await expiry(id, headers, send)
+        : undefined;
     await control.e2bAccess(agentId, { id, token, domain });
-    return Response.json({ id, cpu, memory });
+    return Response.json({ id, cpu, memory, until });
   }
   await response.body?.cancel();
-  if (call.action !== "renew") {
-    await control.e2bAccess(agentId, null);
+  if (call.action === "renew") {
+    return Response.json({ until: await expiry(call.id, headers, send) });
   }
+  await control.e2bAccess(agentId, null);
   return new Response(null, { status: 204 });
 }
 

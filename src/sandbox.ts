@@ -90,7 +90,7 @@ import {
   workspaceSyncPhaseOf,
 } from "./sandbox-state";
 import type { SandboxHostState, SetupSharingPhase, WorkspaceSyncPhase } from "./sandbox-state";
-import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
+import { IMAGE, READY, ENVIRONMENT_HOST, CA, ProcessOutputError } from "./sandbox-machine";
 import type { MachineNetwork, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
 
@@ -1273,6 +1273,9 @@ export class Sandbox {
   }
 
   async lookAtScript(id: string): Promise<ScriptEnd | "running" | "gone"> {
+    if (!this.#machine.running && this.#machine.paused) {
+      await this.#enter("script");
+    }
     if (!this.#machine.running) {
       return "gone";
     }
@@ -1764,7 +1767,7 @@ fi`,
           size: 0,
           uploading: packing,
         }
-      : await this.#uploadWorkspace(image, packing, existing);
+      : await this.#packWorkspace(image, packing, existing);
     const snapshotting = Date.now();
     // Routine backups go without: each snapshot is kept for 30 days.
     if (!isRoutine && !this.#profile.selected && this.#machine.snapshot) {
@@ -1808,6 +1811,36 @@ fi`,
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(JSON.stringify(event));
     return record;
+  }
+
+  async #packWorkspace(
+    image: string,
+    savedAt: number,
+    existing: WorkspaceSnapshotRecord | undefined,
+  ) {
+    const epoch = this.#host.epoch;
+    try {
+      return await this.#uploadWorkspace(image, savedAt, existing);
+    } catch (error) {
+      if (
+        !(error instanceof ProcessOutputError) ||
+        epoch !== this.#host.epoch ||
+        !this.#machine.running ||
+        this.#isRestoring()
+      ) {
+        throw error;
+      }
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "backup_output_lost",
+          agentId: this.#agentId,
+          error: error.message,
+        }),
+      );
+      // agent-default (not a user rule): 2026-12-31 — one fresh pack; Sailbox reconnect does not guarantee exact replay.
+      return this.#uploadWorkspace(image, Date.now(), existing);
+    }
   }
 
   async #uploadWorkspace(
@@ -1939,7 +1972,7 @@ fi`,
       proc.kill();
       throw new Error("Container exec did not expose the files' streams");
     }
-    const errors = archiveDiagnostics(proc.stderr);
+    const diagnostics = Promise.allSettled([archiveDiagnostics(proc.stderr), proc.exitCode]);
     try {
       const stored = await storePieces({
         files: this.#files,
@@ -1961,7 +1994,11 @@ fi`,
       };
     } catch (error) {
       proc.kill();
-      const said = (await errors.catch(() => "")).trim().split("\n").at(-1);
+      const [errors] = await diagnostics;
+      if (error instanceof ProcessOutputError || errors.status === "rejected") {
+        throw error;
+      }
+      const said = errors.value.trim().split("\n").at(-1);
       throw said ? new Error(`${formatError(error)}: ${said}`, { cause: error }) : error;
     }
   }
@@ -2242,7 +2279,8 @@ CHECK`);
         this.#checkout = undefined;
         this.#setup = undefined;
         this.#loadedSecrets = undefined;
-        const restoringPhase = beginWorkspaceRestore(this.#workspaceSyncPhase());
+        const previousSync = this.#workspaceSyncPhase();
+        const restoringPhase = beginWorkspaceRestore(previousSync);
         const hasLostWork = restoringPhase.hadUnsaved;
         const machine = Symbol("machine");
         // Before anyone waiting for this start can use the machine; each of them taints it just before.
@@ -2363,7 +2401,12 @@ CHECK`);
         const resumed =
           !restoredFromSnapshot &&
           snapshot === undefined &&
-          (await this.#machine.start(target)) === "resumed";
+          (await this.#machine.start(target).catch((error: unknown) => {
+            if (this.#machine.paused) {
+              this.#writeWorkspaceSync(previousSync);
+            }
+            throw error;
+          })) === "resumed";
         from = resumed
           ? "memory"
           : restoredFromSnapshot

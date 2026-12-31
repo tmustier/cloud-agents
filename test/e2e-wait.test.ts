@@ -38,3 +38,29 @@ it("names a missing live log and reads a custom one, even if the signed-in line 
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+it("ends with a release's result, after the sign-in it asked for", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "e2e-log-"));
+  const run = (...args: Array<string>) =>
+    spawnSync(process.execPath, [resolve("scripts/e2e-wait.mjs"), ...args], {
+      cwd,
+      encoding: "utf8",
+      timeout: 4000,
+    });
+  try {
+    const request = "Waiting for a model sign-in. Call test_copy_login with worker w and token t";
+    writeFileSync(join(cwd, "release.log"), `release: running test:e2e on 1234abcd\n${request}\n`);
+    expect(run("release.log").stdout.trim()).toBe(request);
+    writeFileSync(
+      join(cwd, "release.log"),
+      `release: running test:e2e on 1234abcd\n${request}\n[12s] signed in\nrelease: not released: test:e2e didn't pass on 1234abcd\n`,
+    );
+    const failed = run("release.log", "--after-login");
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).toContain("not released");
+    writeFileSync(join(cwd, "release.log"), "release: released: release moved from a to b\n");
+    expect(run("release.log").status).toBe(0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

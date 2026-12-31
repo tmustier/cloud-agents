@@ -33,7 +33,8 @@
     "phone": "node scripts/phone.ts",
     "test:e2e": "node scripts/check-run.ts 'scripts/test-e2e.sh'",
     "test:e2e:smoke": "node scripts/check-run.ts 'scripts/test-e2e.sh --tagsFilter smoke'",
-    "test:e2e:delete": "scripts/test-e2e-delete.sh"
+    "test:e2e:delete": "scripts/test-e2e-delete.sh",
+    "release": "node scripts/release.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "^1.12.0",

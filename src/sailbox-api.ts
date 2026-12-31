@@ -93,7 +93,12 @@ async function processRequest(
   const response = await send(url + route, init);
   if (!response.ok) {
     await response.body?.cancel();
-    return new Response(null, { status: response.status });
+    const after = response.headers.get("Retry-After");
+    const result = new Response(null, { status: response.status });
+    if (route.includes("/stdin?") && after !== null && /^\d+$/.test(after)) {
+      result.headers.set("Retry-After", after);
+    }
+    return result;
   }
   return new Response(response.body, { status: response.status });
 }

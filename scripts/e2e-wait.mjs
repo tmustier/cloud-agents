@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Waits on the log of a live run (`npm run test:e2e > .wrangler/e2e.log 2>&1 &`) until it needs something or ends:
-// it prints the sign-in the run asks for, or its result. Usage: node scripts/e2e-wait.mjs [log] [--after-login]
+// Waits on the log of a live run (`npm run test:e2e > .wrangler/e2e.log 2>&1 &`) or of a release
+// (`npm run release > .wrangler/release.log 2>&1 &`) until it needs something or ends: it prints the sign-in the run
+// asks for, or its result. Usage: node scripts/e2e-wait.mjs [log] [--after-login]
 // With --until-signed-in it also returns once the run needs none, for a run that wakes its agent by itself at the end.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -26,7 +27,8 @@ if (!existsSync(log)) {
 }
 
 const read = () => stripVTControlCharacters(readFileSync(log, "utf8"));
-const hasEnded = (text) => / Test Files [^]*\n\s+Duration /.test(text);
+const hasEnded = (text) =>
+  / Test Files [^]*\n\s+Duration /.test(text) || /^release: (released|not released)\b/m.test(text);
 
 if (untilSignedIn) {
   // agent-default (not a user rule): 2026-12-31 — how long the log of the run before may stand until the new one starts.
@@ -37,6 +39,11 @@ if (untilSignedIn) {
 
 for (;;) {
   const text = read();
+  const released = /^release: (released|not released)\b.*$/m.exec(text);
+  if (released) {
+    console.log(text.trimEnd().split("\n").slice(-40).join("\n"));
+    process.exit(released[1] === "released" ? 0 : 1);
+  }
   const asked = text.lastIndexOf("Waiting for a model sign-in.");
   const summary = text.lastIndexOf(" Test Files ");
   if (!afterLogin && asked > summary && !text.slice(asked).includes("] signed in")) {

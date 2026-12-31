@@ -97,6 +97,9 @@ it("reconnects a paused machine without reinstalling and renews only while activ
     },
     call: async (call) => {
       calls.push(call.action);
+      if (call.action === "renew") {
+        return Response.json({ until: Date.now() + 300_000 });
+      }
       return Response.json({ id: "vm", cpu: 2, memory: 2048 });
     },
     daemon: async () => {
@@ -176,4 +179,87 @@ it("points npm at the same proxy and CA as git even on E2B images where npm igno
     NPM_CONFIG_HTTPS_PROXY: "http://127.0.0.1:18443",
     NPM_CONFIG_CAFILE: "/etc/cloudflare/certs/cloudflare-containers-ca.crt",
   });
+});
+
+it("observes a silently capped E2B expiry across object restart, then reconnects the same VM without replaying a process", async () => {
+  vi.useFakeTimers();
+  try {
+    const now = Date.now();
+    const end = now + 95_000;
+    const control = authority();
+    let lease: E2bLease | undefined = {
+      phase: "running",
+      id: "vm",
+      cpu: 2,
+      memory: 2048,
+      until: end,
+    };
+    const requests: Array<string> = [];
+    const send: typeof fetch = async (url, init) => {
+      const request = new Request(url, init);
+      requests.push(`${request.method} ${new URL(request.url).pathname}`);
+      if (request.method === "GET") {
+        expect(request.headers.get("x-api-key")).toBe("account-key");
+        return Response.json({ ...session, state: "running", endAt: new Date(end).toISOString() });
+      }
+      if (request.url.endsWith("/timeout")) {
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(session, { status: 201 });
+    };
+    const build = () =>
+      new E2bMachine({
+        load: () => lease,
+        save: (next) => {
+          lease = next;
+        },
+        call: (call) => e2bRequest("test", call, control, send),
+        daemon: async () => {
+          throw new Error("unexpected install");
+        },
+      });
+    const machine = build();
+    await machine.setInactivityTimeout();
+    expect(lease).toEqual({
+      phase: "running",
+      id: "vm",
+      cpu: 2,
+      memory: 2048,
+      until: end,
+      capped: true,
+    });
+    const after = build();
+    expect(after.renewAt).toBeUndefined();
+    vi.setSystemTime(end - 1);
+    await after.setInactivityTimeout();
+    expect(after.running).toBe(true);
+    vi.setSystemTime(end);
+    expect(after.running).toBe(false);
+    expect(after.paused).toBe(true);
+    expect(await after.start()).toBe("resumed");
+    expect(after.renewAt).toBe(end + 150_000);
+    expect(requests).toEqual([
+      "POST /sandboxes/vm/timeout",
+      "GET /sandboxes/vm",
+      "POST /v2/sandboxes/vm/connect",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("uses the actual end of a running connect and keeps sandbox details in Egress", async () => {
+  const until = Date.now() + 12_345;
+  const response = await e2bRequest(
+    "test",
+    { action: "connect", id: "vm", timeout: 300 },
+    authority(),
+    async (_, init) =>
+      Response.json(
+        init?.method === "POST"
+          ? session
+          : { ...session, state: "running", endAt: new Date(until).toISOString() },
+      ),
+  );
+  expect(await response.json()).toEqual({ id: "vm", cpu: 2, memory: 2048, until });
 });
