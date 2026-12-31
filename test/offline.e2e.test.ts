@@ -7183,8 +7183,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("has the home-screen icon in the page itself, where the page lets it be drawn", async () => {
-    const { page, during } = await openPage("/");
+    const { page, until, during } = await openPage("/");
     await during(async () => {
+      await until(`document.querySelector('link[rel="apple-touch-icon"]') !== null`);
       const { value } = await page.run(`(async () => {
         const icon = new Image();
         icon.src = document.querySelector('link[rel="apple-touch-icon"]').href;
