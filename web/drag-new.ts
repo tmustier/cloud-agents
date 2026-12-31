@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { go } from "./hooks.ts";
+import { ONE_PANE } from "./panes.ts";
 import { spendClick } from "./swipe.ts";
 import { Stillness } from "./still.ts";
 
@@ -192,7 +193,7 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
       };
       const abort = () => finish(false);
       session.current = { phase: "pending", cancel: abort };
-      const layout = window.matchMedia("(width < 860px)");
+      const layout = window.matchMedia(ONE_PANE);
       layout.addEventListener("change", abort, { signal });
       window.addEventListener("pointerdown", another, { signal });
       window.addEventListener("pointermove", move, { signal });

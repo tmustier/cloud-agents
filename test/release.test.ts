@@ -420,6 +420,7 @@ describe("the suites a release runs", () => {
       "test:offline",
       "test:ui",
       "test:loads",
+      "test:layout",
       "test:e2e:smoke",
     ]);
     expect(suitesFor(["docs/reference.md"])).toEqual(["check", "test", "test:e2e:smoke"]);

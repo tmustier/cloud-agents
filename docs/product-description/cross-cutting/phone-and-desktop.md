@@ -14,7 +14,7 @@ At 390 px, tap a row in Threads (or work through cards one by one in Focus) to o
 
 | Width | What fits |
 | --- | --- |
-| Below 860 px | One main screen. At a place (`/`, `/focus`, `/scheduled`, `/archive`), Search and the menu share the header. The `+` floats at bottom right. Back in a chat has a dot for other agents with news. |
+| Below 860 px, or below 500 px high | One main screen. At a place (`/`, `/focus`, `/scheduled`, `/archive`), Search and the menu share the header. The `+` floats at bottom right. Back in a chat has a dot for other agents with news. |
 | 860–1199 px | A 300 px list and a right-hand screen. Files, Desktop, Agents, a file viewer or a portal takes the place of the chat, not the list. At `/` the right side is New agent. |
 | From 1200 px | The right-hand area can split into two equal panes, chat and work. The list keeps its width. |
 

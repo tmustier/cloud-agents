@@ -90,7 +90,7 @@ export function Picker({
       <Drawer.Trigger {...button} />
       <Drawer.Portal>
         <Drawer.Backdrop className="scrim" forceRender />
-        <Drawer.Viewport className="picker-view">
+        <Drawer.Viewport className="picker-view clear-of-edges">
           <Drawer.Popup
             ref={popup}
             className="sheet picker"

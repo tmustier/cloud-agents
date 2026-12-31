@@ -1010,6 +1010,13 @@ main > .place {
   scrollbar-width: none;
 }
 
+/* The offer waits in Threads, or here until the phone is upright: it would leave the card no room for its question. */
+@media (height < 500px) {
+  .focus > .notifications-offer {
+    display: none;
+  }
+}
+
 /* agent-default (not a user rule): 2026-12-30 — scroll the whole card where pinning both ends would crowd out its answers. */
 @container (height < 20em) {
   .focus-card {
@@ -1413,16 +1420,28 @@ main > .place {
   margin-block-start: 12px;
 }
 
-@media (width < 860px) {
+@media (width < 860px), (height < 500px) {
   /* The menu lies under the place on screen, as that lies under a chat. */
   main {
     --menu: min(78vw, 320px);
+    background: var(--semantic-color-background-canvas);
+    transition: background-color var(--semantic-transition-fade);
+  }
+
+  /* What shows beside a screen that keeps clear of a camera looks like that screen, but for the menu under it. */
+  main:not([data-menu], [data-menu-peek], [data-cloud-out]):has(
+      > .place:not([data-under]) > .focus
+    ) {
+    background: linear-gradient(var(--dusk) 20%, var(--horizon) 105%);
+  }
+
+  main:is([data-menu], [data-menu-peek], [data-cloud-out]) {
     background: var(--under-menu);
   }
 
   main > .place-menu {
     position: absolute;
-    inset: calc(92px + env(safe-area-inset-top)) auto 0 0;
+    inset: calc(92px + env(safe-area-inset-top)) auto 0 env(safe-area-inset-left);
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -1455,7 +1474,9 @@ main > .place {
     padding: 0;
     visibility: hidden;
     transform-origin: 0 0;
-    translate: calc(var(--home-x, 13px) * var(--home) + 22px * var(--menu-out))
+    translate: calc(
+        var(--home-x, 13px) * var(--home) + (22px + env(safe-area-inset-left)) * var(--menu-out)
+      )
       calc(var(--home-y, 14px) * var(--home) + (20px + env(safe-area-inset-top)) * var(--menu-out));
     scale: calc((var(--home-width, 38) * var(--home) + 66 * var(--menu-out)) / var(--width));
     transition:
@@ -1685,7 +1706,7 @@ main > .place {
     z-index: 3;
     inset: 0 0 0 auto;
     display: block;
-    inline-size: calc(100% - var(--menu));
+    inline-size: calc(100% - var(--menu) - env(safe-area-inset-left));
   }
 
   main > .list {
@@ -1833,11 +1854,23 @@ main > .place {
   }
 }
 
-@media (width >= 860px) {
+@media (width >= 860px) and (height >= 500px) {
   /* The places are always on screen beside the list. */
   main .cloud-button,
-  .list .to-focus {
+  .list .to-focus,
+  .focus > .notifications-offer {
     display: none;
+  }
+
+  /* The foot of the list goes under a tablet's keyboard, which leaves the rows too little room with it. */
+  :root[style*="--page-height"] .list .app-links {
+    display: none;
+  }
+
+  /* Dusk goes on beside the clock of an open iPhone Duo. */
+  main:has(> .place:not([data-under]) > .focus) {
+    background: linear-gradient(var(--dusk) 20%, var(--horizon) 105%) right /
+      env(safe-area-inset-right) 100% no-repeat;
   }
 
   .deck {
@@ -1845,6 +1878,6 @@ main > .place {
   }
 
   .pager {
-    margin-block-end: 4vh;
+    margin-block-end: max(4vh, env(safe-area-inset-bottom));
   }
 }

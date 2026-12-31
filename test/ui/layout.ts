@@ -1,20 +1,34 @@
+import { TWO_PANES } from "../../web/panes.ts";
 import { checkControls } from "./layout-controls.ts";
 import { checkRows } from "./layout-rows.ts";
 import { checkText } from "./layout-text.ts";
 import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
 import { answer, lists } from "./layout-data.ts";
+import { checkInsets } from "./layout-insets.ts";
+import type { Device } from "./devices.ts";
 import { checkNames } from "./layout-names.ts";
 
 let one: Example;
 let pending = 0;
 let answered = 0;
 
+/** The app on a Home Screen, where notifications are still off, has a line more to show than a page in Safari. */
+function openFromHomeScreen() {
+  const ask = window.matchMedia.bind(window);
+  window.matchMedia = (query) =>
+    query === "(display-mode: standalone)" ? ask("(width >= 0px)") : ask(query);
+  Object.defineProperty(Notification, "permission", { get: () => "default" });
+}
+
 function start(example: Example) {
   one = example;
   localStorage.setItem("appearance", one.scheme);
   if (one.answers === "signed-out") {
     sessionStorage.setItem("signed-in-at", String(Date.now()));
+  }
+  if (one.isTour) {
+    openFromHomeScreen();
   }
   if (one.answers === "offline") {
     Object.defineProperty(navigator, "onLine", { value: false });
@@ -76,7 +90,7 @@ async function ready(expected?: string) {
           item.effect?.getComputedTiming().iterations !== Infinity &&
           moves(item.effect) &&
           item.effect.target?.matches(
-            ".focus-card, .sheet, .place, .list, .picker, dialog, [role=dialog]",
+            ".deck, .focus-card, .sheet, .place, .list, .picker, dialog, [role=dialog]",
           ),
       );
     if (expected?.includes(".live-page") && !has(expected)) {
@@ -108,7 +122,7 @@ const count = (selector: string) =>
     node.checkVisibility({ visibilityProperty: true }),
   ).length;
 
-function checkExamples({ screen, answers, width }: Example, found: Array<string>) {
+function checkExamples({ screen, answers }: Example, found: Array<string>) {
   const list = lists.get(screen.path);
   if (list && (answers === "empty" || answers === "one")) {
     const n = count(list.rows);
@@ -147,7 +161,7 @@ function checkExamples({ screen, answers, width }: Example, found: Array<string>
   }
   if (
     screen.path === "/a/asks" &&
-    width >= 860 &&
+    matchMedia(TWO_PANES).matches &&
     document.querySelector(".ring > span")?.textContent !== "100"
   ) {
     found.push("Missing three-digit usage ring");
@@ -189,4 +203,51 @@ function check() {
   return found;
 }
 
-Object.assign(window, { layout: { start, ready, check } });
+/** What is written in stands between the top of the page and the keyboard, all of it that a line needs. */
+function checkWriting(): Array<string> {
+  const field = document.activeElement;
+  const left = window.visualViewport?.height ?? innerHeight;
+  if (field === null || field === document.body || left >= innerHeight) {
+    return ["Keyboard never opened"];
+  }
+  const { top, bottom } = field.getBoundingClientRect();
+  return top >= 0 && bottom <= left
+    ? []
+    : [
+        `Writes from ${Math.round(top)} to ${Math.round(bottom)}, with ${left} px above the keyboard`,
+      ];
+}
+
+// agent-default (not a user rule): 2026-12-31 — two lines.
+const LEAST_OF_A_QUESTION = 40;
+
+/** On a phone on its side the offer of notifications left a card nothing but its head and Reply. */
+function checkFocus(): Array<string> {
+  const words = document.querySelector(".focus-card:not([inert]) > .what");
+  if (words === null || !words.checkVisibility()) {
+    return [];
+  }
+  const card = words.closest(".focus-card")?.getBoundingClientRect();
+  const { top, bottom } = words.getBoundingClientRect();
+  const height = Math.min(bottom, card?.bottom ?? bottom) - Math.max(top, card?.top ?? top);
+  return height >= LEAST_OF_A_QUESTION
+    ? []
+    : [`The card shows ${Math.round(height)} px of its question`];
+}
+
+/** What holds for a screen on any device, however it got there. */
+function checkOn(device: Device): Array<string> {
+  if (innerWidth !== device.width || innerHeight !== device.height) {
+    return [`The page is ${innerWidth}×${innerHeight}`];
+  }
+  return [
+    ...(one.keyboard === undefined ? [] : checkWriting()),
+    ...checkFocus(),
+    ...checkInsets(device.insets),
+    ...checkText(),
+    ...checkRows(),
+    ...checkControls(),
+  ];
+}
+
+Object.assign(window, { layout: { start, ready, check, checkOn } });

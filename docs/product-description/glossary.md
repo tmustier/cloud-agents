@@ -4,7 +4,7 @@ Words in quotes are labels a person can see. The same state has different names 
 
 ## The surface
 
-- **Page**: the browser interface, including an installed home-screen copy. **Phone** or **narrow**: below 860 px. **Wide**: from 860 px, list beside the main view. **Roomy**: from 1200 px, room for a work panel as well as the chat. Touch, width and keyboard availability are separate tests.
+- **Page**: the browser interface, including an installed home-screen copy. **Phone** or **narrow**: below 860 px wide, or below 500 px high, as any phone on its side. **Wide**: from 860 px, list beside the main view. **Roomy**: from 1200 px, room for a work panel as well as the chat. Touch, width and keyboard availability are separate tests.
 - **Place**: one of the four top-level views in the menu — [Focus, Threads, Scheduled or Archive](list/places.md).
 - **Focus**: one-at-a-time triage of everything that waits for the owner (approvals, questions, failures, missed schedules), followed by unread results and returning threads, ending in a clear sky when nothing is left.
 - **List** (Threads): the owner’s families plus shared work, organised by whose move it is (`Just sent`, `Pinned`, `Needs you`, `Ready`, `Working`, `Done`, `Shared with you`). **Row**: a link and summary for a head or expanded child. **Section**: a named group that can often be folded. **Filter**: a project choice, not an agent search.

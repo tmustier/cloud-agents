@@ -20,18 +20,22 @@ import { isJsonObject, tryParseJsonObject } from "../src/parse.ts";
 const HELP = `npm run phone -- <command>
 
   start <port>     an iPhone with the page of localhost:<port> open from its Home Screen, without Safari's bars.
-                   --browser stays in Safari, --light leaves dark mode off
+                   --browser stays in Safari, --light leaves dark mode off, --device duo or ipad takes an iPhone Duo,
+                   folded, or a 13-inch iPad, which stays in Safari, in place of an iPhone 18 Pro
   reopen           closes the page that is on the Home Screen and opens it anew, such as after you served another
                    build at the same port: a before and an after with one iPhone
   tap <x> <y>      hold <x> <y> keeps the finger there for --ms 800
   drag <x> <y> <to x> <to y>   a finger that moves there in --ms 400 and lets go
   type <x> <y> <text>   taps the field there and writes into it, as a keyboard with a cable would: the one on
                    the screen stays away from then on, so tap its keys where it matters
+  turn landscape   puts the device on its side; turn portrait puts it back
+  fold, unfold     closes an iPhone Duo or opens it
   shot <file.png>  a picture
   record           starts a recording of at most 3 minutes; stop <file.mp4> ends and saves it
   end              gives the iPhone back and says how long it was used and how many minutes are left
 
-Places are in points on a screen of 402 by 874; a picture has three pixels to a point. A finger can't rest before
+Places are in points on the screen as it is held, 402 by 874 on an iPhone 18 Pro; a picture has three pixels to a
+point, and two on an iPad. A finger can't rest before
 it drags, as for reordering, or stay down after it. Anything else goes to \`revyl device\`, such as home, key ENTER, set-appearance light, navigate <address> or --help.`;
 
 const STATE = ".wrangler/phone.json";
@@ -50,7 +54,16 @@ const LOADING_MS = 8000;
 // agent-default (not a user rule): 2026-12-30 — how often a tap that iOS ignored is tried.
 const PRESSES = 3;
 
-type Phone = { id: string; run: string; at: number };
+// `add` is where the button is that puts a page on the Home Screen, which iOS doesn't always name.
+const MODELS = {
+  iphone: { name: "iPhone 18 Pro", system: "iOS 27.0", add: { x: 354, y: 100 } },
+  duo: { name: "iPhone Duo", system: "iOS 27.1", add: { x: 334, y: 48 } },
+  ipad: { name: "iPad Pro 13-inch (M4)", system: "iOS 27.0", add: undefined },
+} as const;
+type Model = keyof typeof MODELS;
+const isModel = (name: string): name is Model => Object.hasOwn(MODELS, name);
+
+type Phone = { id: string; run: string; at: number; model: Model };
 type Label = { label: string; x: number; y: number };
 
 const environment = (phone?: Phone) => ({
@@ -81,9 +94,13 @@ const device = (phone: Phone, ...args: ReadonlyArray<string>) => revyl(["device"
 
 function kept(): Phone | undefined {
   const state = existsSync(STATE) ? tryParseJsonObject(readFileSync(STATE, "utf8")) : undefined;
-  const { id, run, at } = state ?? {};
-  return typeof id === "string" && typeof run === "string" && typeof at === "number"
-    ? { id, run, at }
+  const { id, run, at, model } = state ?? {};
+  return typeof id === "string" &&
+    typeof run === "string" &&
+    typeof at === "number" &&
+    typeof model === "string" &&
+    isModel(model)
+    ? { id, run, at, model }
     : undefined;
 }
 
@@ -199,37 +216,40 @@ const pressSeen = (phone: Phone, words: string) =>
     device(phone, "tap", "--target", words);
   });
 
-/** Safari's button to stop loading turns into “refresh” once the page is there. A fresh Safari now and then never asks for the page. */
+/** Safari’s button to stop loading turns into “refresh”, or “Reload Page” on an iPad, once the page is there. A fresh Safari now and then never asks for the page. */
 async function openInSafari(phone: Phone, address: string): Promise<void> {
   try {
     device(phone, "navigate", address);
-    await shown(phone, ["refresh"], WAIT_MS / 2);
+    await shown(phone, ["refresh", "Reload Page"], WAIT_MS / 2);
   } catch {
     device(phone, "navigate", address);
-    await shown(phone, ["refresh"]);
+    await shown(phone, ["refresh", "Reload Page"]);
   }
 }
 
-async function addToHomeScreen(phone: Phone): Promise<void> {
+async function addToHomeScreen(phone: Phone, add: { x: number; y: number }): Promise<void> {
   await press(phone, "Page Menu", "Share");
   await press(phone, "Share", "dismiss popup");
   await pressSeen(phone, "View More");
   await pressSeen(phone, "Add to Home Screen");
   await untilDone(async () => {
     await sleep(2000);
-    // Add, which iOS doesn't always name either.
-    await touch(phone, "tap", { x: 354, y: 100 });
+    await touch(phone, "tap", add);
     await shown(phone, ["agents"], WAIT_MS / 4);
   });
 }
 
-async function openFromHomeScreen(phone: Phone, address: string): Promise<void> {
+async function openFromHomeScreen(
+  phone: Phone,
+  address: string,
+  add: { x: number; y: number },
+): Promise<void> {
   try {
-    await addToHomeScreen(phone);
+    await addToHomeScreen(phone, add);
   } catch {
     device(phone, "home");
     await openInSafari(phone, address);
-    await addToHomeScreen(phone);
+    await addToHomeScreen(phone, add);
   }
   await press(phone, "agents", "Web");
   await sleep(LOADING_MS);
@@ -283,7 +303,12 @@ export function minutesIn(
 
 const minutes = () => minutesIn(revyl(["billing", "status", "--json"]));
 
-async function start(port: string, isBrowser: boolean, isLight: boolean): Promise<void> {
+async function start(
+  port: string,
+  model: Model,
+  isBrowser: boolean,
+  isLight: boolean,
+): Promise<void> {
   if (kept() !== undefined) {
     throw new Error("There is an iPhone already. Give it back first with: end");
   }
@@ -294,6 +319,7 @@ async function start(port: string, isBrowser: boolean, isLight: boolean): Promis
     throw new Error(noneLeft(port, shared.from));
   }
   process.stdout.write("Revyl lends two iPhones at once; with both in use, this waits for one.\n");
+  const { name, system, add } = MODELS[model];
   const made = tryParseJsonObject(
     revyl([
       "device",
@@ -304,9 +330,9 @@ async function start(port: string, isBrowser: boolean, isLight: boolean): Promis
       "--platform",
       "ios",
       "--device-model",
-      "iPhone 18 Pro",
+      name,
       "--os-version",
-      "iOS 27.0",
+      system,
       "--appearance",
       isLight ? "light" : "dark",
       "--timeout",
@@ -317,7 +343,7 @@ async function start(port: string, isBrowser: boolean, isLight: boolean): Promis
   if (typeof id !== "string" || typeof run !== "string") {
     throw new Error(`Revyl did not say which iPhone it started: ${JSON.stringify(made)}`);
   }
-  const phone = { id, run, at: Date.now() };
+  const phone = { id, run, at: Date.now(), model };
   mkdirSync(".wrangler", { recursive: true });
   writeFileSync(STATE, JSON.stringify(phone));
   const log = openSync(TUNNEL_LOG, "w");
@@ -335,8 +361,8 @@ async function start(port: string, isBrowser: boolean, isLight: boolean): Promis
     await sleep(200);
   }
   await openInSafari(phone, address);
-  if (!isBrowser) {
-    await openFromHomeScreen(phone, address);
+  if (!isBrowser && add !== undefined) {
+    await openFromHomeScreen(phone, address, add);
   }
   process.stdout.write(
     `The iPhone opened ${address}${build === undefined ? "" : `, build ${build}`}. It ends by itself after ${IDLE_S / 60} minutes unused.\n`,
@@ -385,6 +411,9 @@ function end(): void {
 /** Saves what was recorded without the black that Revyl puts on both sides, where there is an ffmpeg to cut it off. */
 function saveRecording(phone: Phone, file: string): void {
   device(phone, "record", "stop", "--output", file);
+  if (phone.model !== "iphone") {
+    return;
+  }
   const cut = `${file}.cut.mp4`;
   const { status } = spawnSync(
     "ffmpeg",
@@ -424,13 +453,20 @@ async function main(args: ReadonlyArray<string>): Promise<void> {
       const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { browser: { type: "boolean" }, light: { type: "boolean" } },
+        options: {
+          browser: { type: "boolean" },
+          light: { type: "boolean" },
+          device: { type: "string", default: "iphone" },
+        },
       });
       const [port] = positionals;
       if (port === undefined || !/^\d+$/.test(port)) {
         throw new Error("Say the port of the page, as in: start 4173");
       }
-      return start(port, values.browser === true, values.light === true);
+      if (!isModel(values.device)) {
+        throw new Error(`Say which device: ${Object.keys(MODELS).join(", ")}`);
+      }
+      return start(port, values.device, values.browser === true, values.light === true);
     }
     case "keep":
       return keep(rest);
@@ -464,6 +500,13 @@ async function main(args: ReadonlyArray<string>): Promise<void> {
       const [x = 0, y = 0] = numbers(rest.slice(0, 2), 2, 'type 180 416 "hello"');
       return touch(mine(), "input", { x, y, text: rest.slice(2).join(" "), clear_first: false });
     }
+    case "turn":
+      process.stdout.write(device(mine(), "set-orientation", rest[0] ?? "landscape"));
+      return;
+    case "fold":
+    case "unfold":
+      process.stdout.write(device(mine(), "set-fold-state", `${command}ed`));
+      return;
     case "shot":
       device(mine(), "screenshot", "--out", rest[0] ?? "phone.png");
       return;

@@ -8,7 +8,7 @@ export function suitesFor(paths: Array<string>): Array<string> {
     suites.push("test:offline");
   }
   if (paths.some(isPage)) {
-    suites.push("test:ui", "test:loads");
+    suites.push("test:ui", "test:loads", "test:layout");
   }
   suites.push(paths.every((path) => isPage(path) || isDocs(path)) ? "test:e2e:smoke" : "test:e2e");
   return suites;

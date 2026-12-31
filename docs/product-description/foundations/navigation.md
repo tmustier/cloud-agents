@@ -19,7 +19,7 @@ A route identifies an agent, not a name or a project. A rename does not break a 
 
 ## Two layouts
 
-Narrow means below 860 px. One screen is visible at a time. The phone’s list `+` stays at the bottom right, clear of the last row and out of the way of swipe actions. Hold or slide up from it to choose a project, or pull it left to talk. Wide means 860 px or more: the list stays beside the current screen, with `+` in the bar. Between 860 and 1199 px a work panel still replaces the chat. At 1200 px or more the list, conversation and one panel can coexist. Changing width can dismiss an open sheet, tray or drag. It does not start or stop the agent. [Phone and desktop](../cross-cutting/phone-and-desktop.md).
+Narrow means below 860 px, or below 500 px high: a phone on its side keeps the layout it has upright (`web/panes.ts`). One screen is visible at a time. The phone’s list `+` stays at the bottom right, clear of the last row and out of the way of swipe actions. Hold or slide up from it to choose a project, or pull it left to talk. Wide means 860 px or more: the list stays beside the current screen, with `+` in the bar. Between 860 and 1199 px a work panel still replaces the chat. At 1200 px or more the list, conversation and one panel can coexist. Changing width can dismiss an open sheet, tray or drag. It does not start or stop the agent. [Phone and desktop](../cross-cutting/phone-and-desktop.md).
 
 ## Back and places
 

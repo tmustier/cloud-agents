@@ -14,7 +14,7 @@ for suite in "$@"; do
     check) suites+=(check) ;;
     unit) suites+=(test) ;;
     clients|specs) suites+=("check:$suite") ;;
-    offline|ui|loads) suites+=("test:$suite") ;;
+    offline|ui|loads|layout) suites+=("test:$suite") ;;
     e2e|smoke)
       if [[ $live != none || ${GITHUB_ACTIONS:-} == true ]]; then
         echo 'Choose one live suite with the separate live input.' >&2
@@ -25,7 +25,7 @@ for suite in "$@"; do
   esac
 done
 if (( $# == 0 )); then
-  echo 'Usage: npm run ci -- <check unit clients specs offline ui loads e2e|smoke ...>' >&2
+  echo 'Usage: npm run ci -- <check unit clients specs offline ui loads layout e2e|smoke ...>' >&2
   exit 2
 fi
 

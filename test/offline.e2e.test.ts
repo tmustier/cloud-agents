@@ -12483,15 +12483,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.run(`document.querySelector(".chat [contenteditable]").focus()`);
         await page.type("Words that go on for more than a line. ".repeat(8));
         await until(
-          `document.documentElement.style.getPropertyValue("--page-height") === "${height / 2}px"`,
+          `visualViewport.height < ${height / 2} && document.documentElement.style.getPropertyValue("--page-height") === visualViewport.height + "px"`,
         );
         await until(`document.querySelector(".chat .field[data-roomy]") !== null`);
         const { value } = await page.run(`(() => {
-          const at = (what) => document.querySelector(".chat > " + what).getBoundingClientRect();
-          return { below: at(".dock").bottom - ${height / 2}, covered: at(".bar").bottom - at(".dock").top };
+          const { top, bottom } = document.querySelector(".chat > .dock").getBoundingClientRect();
+          return { below: bottom - visualViewport.height, isWhole: top >= 0 };
         })()`);
-        expect(value).toEqual({ below: 0, covered: expect.any(Number) });
-        expect(value).toMatchObject({ covered: expect.toSatisfy((px: number) => px <= 0) });
+        expect(value).toEqual({ below: 0, isWhole: true });
       }
     });
   });

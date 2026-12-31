@@ -1,6 +1,7 @@
 import { actions, extract, registerCustomAction } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import type { ActionGenerator } from "@antithesishq/bombadil/actions";
+import { ONE_PANE } from "../../web/panes.ts";
 import { SCREENS } from "./screens.ts";
 
 export const OVERLAY = "dialog[open], [role=dialog], [role=alertdialog]";
@@ -17,7 +18,7 @@ export const visit = extract(({ document, window }) => {
     (one) => one.path === path && (one.shows === undefined || visible(one.shows)),
   ).map((one) => one.name);
   const states = [
-    window.innerWidth < 860 ? "phone" : "wide",
+    window.matchMedia(ONE_PANE).matches ? "phone" : "wide",
     ...(visible(OVERLAY) ? ["dialog"] : []),
     ...(visible("main[data-menu]") ? ["menu"] : []),
     ...(visible(".row[data-open]:not([inert] *)") ? ["swiped row"] : []),

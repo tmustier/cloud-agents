@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: Space-separated check unit clients specs offline ui loads, or none
+        description: Space-separated check unit clients specs offline ui loads layout, or none
         type: string
         required: true
         default: check unit offline

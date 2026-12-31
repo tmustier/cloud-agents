@@ -6,8 +6,19 @@
  */
 {
   const KEYBOARD_PX = 396;
-  // agent-default (not a user rule): 2026-12-30 — take half the height on its side, as in the portrait measurements.
-  const SIDEWAYS_SHARE = 0.5;
+  // What the keyboard covers by how wide the page is, on simulators of an iPhone 18 Pro, an iPhone Duo and an iPad Pro.
+  const KEYBOARDS = new Map([
+    [874, 248],
+    [466, 320],
+    [951, 295],
+    [669, 364],
+    [1032, 403],
+    [1376, 498],
+    // agent-default (not a user rule): 2026-12-31 — of an iPad mini, not measured: Apple's 353 with the bar above it.
+    [1133, 408],
+  ]);
+  // agent-default (not a user rule): 2026-12-31 — the share of a page of any other size on its side, as of the iPhone's.
+  const SIDEWAYS_SHARE = 0.62;
   const OPENS_MS = 100;
   const SLOP_PX = 10;
   const SPEED_MS = 50;
@@ -86,7 +97,9 @@
 
   const follow = () =>
     setTimeout(() => {
-      const size = sideways ? Math.round(window.innerHeight * SIDEWAYS_SHARE) : KEYBOARD_PX;
+      const size =
+        KEYBOARDS.get(window.innerWidth) ??
+        (sideways ? Math.round(window.innerHeight * SIDEWAYS_SHARE) : KEYBOARD_PX);
       const next = document.activeElement?.matches(WRITTEN) === true ? size : 0;
       if (next !== covered) {
         covered = next;

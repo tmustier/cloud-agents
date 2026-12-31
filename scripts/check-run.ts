@@ -101,7 +101,10 @@ function inspect(raw: string) {
     recording ??= /^UI evidence: (test-ui-[\w-]+\/output\.log)$/.exec(line)?.[1];
   }
   if (check === "test:layout") {
-    const layout = /^✗ (.+?, \d+×\d+ \d+% (?:dark|light) [\w-]+(?: keyboard)?) — /.exec(line)?.[1];
+    const layout =
+      /^✗ (.+?, (?:\d+×\d+ \d+% (?:dark|light) [\w-]+(?: keyboard)?|on devices(?: keyboard)?, [\w ]+)) — /.exec(
+        line,
+      )?.[1];
     if (layout) {
       cases.add(`test:layout: ${layout}`);
     }

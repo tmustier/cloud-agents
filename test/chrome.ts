@@ -44,7 +44,12 @@ export type ChromePage = {
   close: () => Promise<void>;
 };
 
-type Size = { width: number; height: number };
+type Size = {
+  width: number;
+  height: number;
+  /** What the page gets for `env(safe-area-inset-*)`; as it was, unless given. */
+  insets?: { top: number; right: number; bottom: number; left: number };
+};
 
 type Browser = {
   send: (method: string, params?: JsonObject, sessionId?: string) => Promise<JsonObject>;
@@ -230,7 +235,8 @@ export async function openInChrome(
     url: "about:blank",
     browserContextId: String(browserContextId),
     newWindow: true,
-    ...size,
+    width: size.width,
+    height: size.height,
   });
   const attached = await browser.send("Target.attachToTarget", {
     targetId: String(targetId),
@@ -262,7 +268,10 @@ export async function openInChrome(
       said.push(at + what);
     }
   });
-  const resize = async (to: Size) => {
+  const resize = async ({ insets, ...to }: Size) => {
+    if (insets !== undefined) {
+      await send("Emulation.setSafeAreaInsetsOverride", { insets });
+    }
     const metrics = { ...to, deviceScaleFactor: 1, mobile: false };
     await send("Emulation.setDeviceMetricsOverride", metrics);
   };

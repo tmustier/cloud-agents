@@ -640,7 +640,7 @@ async function release(full: boolean): Promise<number> {
     const commit = main;
     const paths = git("diff", "--name-only", before, commit).trim().split("\n").filter(Boolean);
     const suites = full
-      ? ["check", "test", "test:offline", "test:ui", "test:loads", "test:e2e"]
+      ? ["check", "test", "test:offline", "test:ui", "test:loads", "test:layout", "test:e2e"]
       : suitesFor(paths);
     const { passed } = receipts(commit);
     const due = suites.filter((suite) => !covers(passed, suite));

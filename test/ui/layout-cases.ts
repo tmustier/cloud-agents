@@ -1,5 +1,6 @@
 import process from "node:process";
 import { fc } from "../property.ts";
+import { DEVICES } from "./devices.ts";
 import { SCREENS } from "./screens.ts";
 import { lists } from "./layout-data.ts";
 import type { Screen } from "./screens.ts";
@@ -24,6 +25,8 @@ export type Example = {
   answers: Answers;
   letters: number;
   keyboard?: string;
+  /** Goes through every device of `devices.ts` with the page left open. */
+  isTour?: true;
 };
 
 const click = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).click()`;
@@ -75,10 +78,12 @@ const more: Array<Screen> = [
 // agent-default (not a user rule): 2026-12-30 — one extra size per screen, favouring the edges of the three layouts.
 const sample = fc.record({
   width: fc.oneof(fc.constantFrom(859, 860, 1199, 1200), fc.integer({ min: 320, max: 1600 })),
-  height: fc.integer({ min: 320, max: 1000 }),
+  height: fc.oneof(fc.constantFrom(499, 500), fc.integer({ min: 320, max: 1000 })),
   scheme: fc.constantFrom("light", "dark"),
   letters: fc.integer({ min: 48, max: 160 }),
 });
+
+const WRITTEN_IN = new Set(["/new", "/a/asks", "/a/works"]);
 
 export async function examples(): Promise<Array<Example>> {
   const all: Array<Example> = [];
@@ -134,7 +139,7 @@ export async function examples(): Promise<Array<Example>> {
     all.push({
       ...narrow,
       width: wideOnly ? Math.max(860, width) : phoneOnly ? Math.min(859, width) : width,
-      height,
+      height: wideOnly ? Math.max(500, height) : height,
       scheme,
       scale: 1.25,
     });
@@ -146,6 +151,26 @@ export async function examples(): Promise<Array<Example>> {
     }
     if (screen.path === "/focus") {
       all.push({ ...narrow, width: 390, height: 320, scale: 1.25 });
+    }
+    const [first] = DEVICES;
+    if (first === undefined) {
+      throw new Error("No devices");
+    }
+    all.push({
+      ...narrow,
+      ...(wideOnly ? { width: 1376, height: 1000 } : { width: first.width, height: first.height }),
+      answers: "typical",
+      isTour: true,
+    });
+    if (WRITTEN_IN.has(screen.path) && screen.open === undefined) {
+      all.push({
+        ...narrow,
+        width: first.width,
+        height: first.height,
+        answers: "typical",
+        keyboard: '.field [contenteditable="true"]',
+        isTour: true,
+      });
     }
     if (screen.open !== undefined) {
       continue;

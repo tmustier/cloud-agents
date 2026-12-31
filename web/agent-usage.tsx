@@ -41,7 +41,7 @@ export function AgentUsageDialog({
     >
       <Modal.Portal>
         <Modal.Backdrop />
-        <Modal.Viewport>
+        <Modal.Viewport className="clear-of-edges">
           <Modal.Popup className="usage">
             <Modal.Title>Tokens and cost</Modal.Title>
             <Modal.Body className="usage-body">

@@ -97,6 +97,31 @@ async function aboveKeyboard(page: ChromePage, left: number) {
   );
 }
 
+/** iOS lays out for its keyboard and tells of the scroll this made before the page hears how high it now is. */
+export async function writeAtTheEnd(url: string): Promise<string> {
+  const page = await openInChrome(
+    `${url}/a/notes`,
+    SIDEWAYS,
+    "window.missed = window.saved = 0",
+    false,
+  );
+  try {
+    const isAtEnd = `(({ scrollTop, clientHeight, scrollHeight }) => scrollTop > 0 && scrollHeight - clientHeight - scrollTop < 2)(document.querySelector('.agent > .chat > .scroll'))`;
+    await until(page, `document.querySelector('.agent > .chat > .scroll .answer') && ${isAtEnd}`);
+    await page.run(`{
+      const scroll = document.querySelector('.agent > .chat > .scroll');
+      document.documentElement.style.setProperty('--page-height', '154px');
+      scroll.scrollTop = 0;
+      scroll.dispatchEvent(new Event('scroll'));
+    }`);
+    await page.run("new Promise((done) => setTimeout(done, 300))");
+    await until(page, isAtEnd);
+    return "a chat on its side stays at its end as the keyboard comes";
+  } finally {
+    await page.close();
+  }
+}
+
 /** A short walk away from an unsent message, in an order printed with every failure. */
 export async function returnToDraft(url: string, seed: number): Promise<string> {
   const [one] = await fc.sample(walk, { seed, numRuns: 1 });
@@ -123,8 +148,8 @@ export async function returnToDraft(url: string, seed: number): Promise<string> 
       await focus(page);
       if (step === "turn") {
         await page.resize(SIDEWAYS);
-        await until(page, "visualViewport.height === 201");
-        await aboveKeyboard(page, 201);
+        await until(page, "visualViewport.height === 154");
+        await aboveKeyboard(page, 154);
         await page.resize(PORTRAIT);
         await until(page, "visualViewport.height === 416");
         await page.run(`room(${stale})`);

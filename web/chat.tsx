@@ -553,6 +553,7 @@ export function Chat({
   }
   /** A press on it that the agent may not have heard of yet. */
   const [compacting, setCompacting] = useState(false);
+  const laidOutFor = useRef<number | undefined>(undefined);
   const toEnd = useCallback(() => {
     const element = scroller.current;
     const mode = viewportRef.current;
@@ -872,6 +873,7 @@ export function Chat({
       const view = scroller.current;
       const viewport = changes.find((change) => change.target === view);
       if (viewport !== undefined) {
+        laidOutFor.current = viewport.target.clientHeight;
         setRoomForArrow(viewport.contentRect.height >= TO_END_SPACE);
         const height = viewport.target.closest(".chat")?.clientHeight ?? 0;
         setIsShort(height > 0 && height < SHORT_CHAT);
@@ -1630,6 +1632,14 @@ export function Chat({
             const element = event.currentTarget;
             // Safari tells of a scroll to the top once the view is covered.
             if (element.clientHeight === 0 || coveredAt.current !== undefined) {
+              return;
+            }
+            // iOS tells of the scroll that its own layout made for the keyboard before any observer hears of the new height.
+            if (
+              element.clientHeight !== laidOutFor.current &&
+              isFollowingMode(viewportRef.current)
+            ) {
+              scrolledTo.current = element.scrollTop;
               return;
             }
             // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.

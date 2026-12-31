@@ -27,7 +27,8 @@ export function checkControls(): Array<string> {
     return `${target.localName}${target.classList.length ? `.${target.classList[0]}` : ""} ${label.slice(0, 50)}`;
   };
 
-  function bringIntoView(control: Element) {
+  /** `off` is how far above the middle, for what a bar that stays at the end of a low list covers there. */
+  function bringIntoView(control: Element, off: number) {
     for (let parent = control.parentElement; parent; parent = parent.parentElement) {
       const style = getComputedStyle(parent);
       const x = /auto|scroll/.test(style.overflowX) && parent.scrollWidth > parent.clientWidth;
@@ -45,7 +46,7 @@ export function checkControls(): Array<string> {
           x && (box.left < port.left || box.right > port.right)
             ? box.x + box.width / 2 - port.x - parent.clientWidth / 2
             : 0,
-        top: y ? box.y + box.height / 2 - port.y - parent.clientHeight / 2 : 0,
+        top: y ? box.y + box.height / 2 - port.y - parent.clientHeight / 2 + off : 0,
         behavior: "instant",
       });
     }
@@ -65,7 +66,7 @@ export function checkControls(): Array<string> {
     return pixels === finger;
   }
 
-  function inspect(control: HTMLElement) {
+  function faultOf(control: HTMLElement, off: number): string | undefined {
     const isInline =
       getComputedStyle(control).display === "inline" ||
       control.matches("p .link, p .inline, .agent-chip, .title .agent-link");
@@ -79,7 +80,7 @@ export function checkControls(): Array<string> {
     const region = control.matches("input[type=checkbox],input[type=radio]")
       ? (label ?? control)
       : control;
-    bringIntoView(region);
+    bringIntoView(region, off);
     const rect = region.getBoundingClientRect();
     const at = (cx: number, cy: number) => {
       // Chrome tests a one-pixel square down and right of the supplied point.
@@ -112,7 +113,7 @@ export function checkControls(): Array<string> {
       return fits((offset) => at(x + offset, y)) && fits((offset) => at(x, y + offset));
     }
     if (enough(middleX, middleY)) {
-      return;
+      return undefined;
     }
     for (const box of region.getClientRects()) {
       const xs = [box.x + box.width / 2];
@@ -126,7 +127,7 @@ export function checkControls(): Array<string> {
       for (const x of xs) {
         for (const y of ys) {
           if (enough(x, y)) {
-            return;
+            return undefined;
           }
         }
       }
@@ -135,9 +136,7 @@ export function checkControls(): Array<string> {
     const problem = reachable
       ? `no ${finger}×${finger} touch target`
       : `cannot reach; hit ${name(hit)}`;
-    errors.push(
-      `${name(control)} (${Math.round(rect.width)}×${Math.round(rect.height)} at ${Math.round(middleX)},${Math.round(middleY)}): ${problem}`,
-    );
+    return `${name(control)} (${Math.round(rect.width)}×${Math.round(rect.height)} at ${Math.round(middleX)},${Math.round(middleY)}): ${problem}`;
   }
 
   for (const control of root.querySelectorAll<HTMLElement>(selector)) {
@@ -148,7 +147,10 @@ export function checkControls(): Array<string> {
     ) {
       continue;
     }
-    inspect(control);
+    const fault = faultOf(control, 0);
+    if (fault !== undefined && faultOf(control, finger / 2) !== undefined) {
+      errors.push(fault);
+    }
   }
   for (const [parent, scroll] of saved) {
     parent.scrollTo(scroll);

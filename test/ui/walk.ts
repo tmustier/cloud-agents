@@ -3,7 +3,7 @@ import { closeChrome } from "../chrome.ts";
 import { backToSchedule, backWhileLoading, leaveAfterViews, swipeWhileLoading } from "./history.ts";
 import { pressAfterLostLift, pressRow } from "./press-row.ts";
 import { readChat } from "./read-chat.ts";
-import { returnToDraft } from "./return.ts";
+import { returnToDraft, writeAtTheEnd } from "./return.ts";
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
 
@@ -17,6 +17,7 @@ export async function walk(url: string, seed: number): Promise<boolean> {
     pressAfterLostLift,
     readChat,
     returnToDraft,
+    writeAtTheEnd,
     backToSchedule,
     swipeWhileLoading,
     backWhileLoading,

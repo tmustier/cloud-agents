@@ -1,3 +1,4 @@
+import { THREE_PANES, TWO_PANES } from "../../web/panes.ts";
 import { pageAt } from "../../src/page-route.ts";
 import { OVERLAY } from "./explore.ts";
 
@@ -6,7 +7,7 @@ const isHere = (document: Document, selector: string) =>
   [...document.querySelectorAll(selector)].some(visible);
 
 const keepsFiles = (window: Window) =>
-  window.matchMedia("(width >= 1200px)").matches && window.localStorage.getItem("beside") !== null;
+  window.matchMedia(THREE_PANES).matches && window.localStorage.getItem("beside") !== null;
 
 /** An address names a place, something over it, or a panel replacing or beside a specific chat. */
 export function wrongScreen(document: Document, window: Window): string | null {
@@ -74,8 +75,12 @@ export function wrongScreen(document: Document, window: Window): string | null {
 /** On wide screens the list stays within reach. On a phone the bar leads back, or opens the menu. */
 export function noWayOut(document: Document, window: Window): string | null {
   const main = document.querySelector("main");
+  const isWritingOnItsSide =
+    window.matchMedia("(height < 500px)").matches &&
+    document.documentElement.style.getPropertyValue("--page-height") !== "";
   if (
     main === null ||
+    isWritingOnItsSide ||
     isHere(
       document,
       `${OVERLAY}, [role=menu], [role=listbox], :popover-open, .sheet, [data-menu], .palette`,
@@ -83,12 +88,11 @@ export function noWayOut(document: Document, window: Window): string | null {
   ) {
     return null;
   }
-  const exits =
-    window.innerWidth >= 860
-      ? ".list .bar button, .list .bar a"
-      : main.hasAttribute("data-over")
-        ? '.bar button:is([aria-label^="All agents"], [aria-label="Back"])'
-        : "[data-menu-button]";
+  const exits = window.matchMedia(TWO_PANES).matches
+    ? ".list .bar button, .list .bar a"
+    : main.hasAttribute("data-over")
+      ? '.bar button:is([aria-label^="All agents"], [aria-label="Back"])'
+      : "[data-menu-button]";
   for (const one of main.querySelectorAll(exits)) {
     const { x, y, width, height } = one.getBoundingClientRect();
     if (

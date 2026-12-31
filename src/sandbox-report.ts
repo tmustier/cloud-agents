@@ -104,6 +104,7 @@ const commands = new Set([
   "npm run test:offline",
   "npm run test:ui",
   "npm run test:loads",
+  "npm run test:layout",
   "npm run test:e2e",
   "npm run test:e2e:smoke",
 ]);

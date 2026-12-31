@@ -58,7 +58,7 @@ import { callOf } from "./call-key.ts";
 import { useHeld } from "./held.tsx";
 import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
-import { go, newIn, useNarrow, useReducedMotion } from "./hooks.ts";
+import { go, isNarrow, newIn, useNarrow, useReducedMotion } from "./hooks.ts";
 import { PulledCloud } from "./pulled-cloud.tsx";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
@@ -1368,7 +1368,7 @@ const Item = memo(function Item({
           onClick={(event) => {
             if (!event.metaKey && !event.ctrlKey) {
               event.preventDefault();
-              go(`/a/${agent.id}`, selected !== undefined && window.innerWidth >= 860);
+              go(`/a/${agent.id}`, selected !== undefined && !isNarrow());
             }
           }}
         >

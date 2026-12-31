@@ -3,8 +3,10 @@ import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { back, forward, reload, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+import { TWO_PANES } from "../../web/panes.ts";
 import { noWayOut, strandedFocus, wrongScreen } from "./on-screen.ts";
 import { watchDotFlights } from "./dot-flight.ts";
+import { DEVICES } from "./devices.ts";
 import { links, visit } from "./explore.ts";
 import { leftMoving, swipe } from "./swipe.ts";
 import { followFrames, onReaderInput } from "./frames.ts";
@@ -402,16 +404,18 @@ const retiringIn = (document: Document) =>
   null;
 const retiring = extract(({ document }) => retiringIn(document));
 
-const upright = extract(({ window }) =>
-  window.matchMedia("(pointer: coarse)").matches ? window.innerHeight > window.innerWidth : null,
+const touchWidth = extract(({ window }) =>
+  window.matchMedia("(pointer: coarse)").matches ? window.innerWidth : null,
 );
+/** From an upright iPhone to its side or to the shape of another device, and back. */
 const turn: ActionGenerator<ActionTemplate> = actions(() => {
-  if (upright.current === null) {
+  if (touchWidth.current === null) {
     return [];
   }
-  return [
-    { SetViewport: upright.current ? { width: 874, height: 402 } : { width: 402, height: 812 } },
-  ];
+  const [phone, ...others] = DEVICES;
+  return (touchWidth.current === phone?.width ? others : [phone]).flatMap((one) =>
+    one === undefined ? [] : [{ SetViewport: { width: one.width, height: one.height } }],
+  );
 });
 
 // agent-default (not a user rule): 2026-12-30 — favour untried controls over repeats; leave time between expensive reloads.
@@ -829,7 +833,7 @@ const cloudsOverACard = extract(
 export const smallCloudsWaitForAllClear = always(() => cloudsOverACard.current === 0);
 
 const appClouds = extract(({ document, window }) =>
-  window.innerWidth >= 860
+  window.matchMedia(TWO_PANES).matches
     ? 0
     : [
         ...document.querySelectorAll(

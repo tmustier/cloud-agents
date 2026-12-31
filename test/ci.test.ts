@@ -61,10 +61,17 @@ it("rejects bad requests before pushing or running anything", () => {
 });
 
 it("runs the remaining suites and fails the job even if the last suite passes", () => {
-  const { status, summary } = run([], "unit clients specs offline ui loads");
+  const { status, summary } = run([], "unit clients specs offline ui loads layout");
   expect(status).toBe(1);
   expect(summary).toContain("`npm run test`: failed");
-  for (const name of ["check:clients", "check:specs", "test:offline", "test:ui", "test:loads"]) {
+  for (const name of [
+    "check:clients",
+    "check:specs",
+    "test:offline",
+    "test:ui",
+    "test:loads",
+    "test:layout",
+  ]) {
     expect(summary).toContain(`\`npm run ${name}\`: passed`);
   }
 });

@@ -24,6 +24,7 @@ import { isReading, whileReading } from "./reading.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
+import { ONE_PANE, THREE_PANES } from "./panes.ts";
 import { problemOf, stillShowing } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import type { Answered, Question } from "./question.ts";
@@ -89,8 +90,8 @@ export type Route = {
 const moved = new EventTarget();
 
 const COARSE = window.matchMedia("(pointer: coarse)");
-const NARROW = window.matchMedia("(width < 860px)");
-const ROOMY = window.matchMedia("(width >= 1200px)");
+const NARROW = window.matchMedia(ONE_PANE);
+const ROOMY = window.matchMedia(THREE_PANES);
 const STILL = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function useMedia(media: MediaQueryList): boolean {
@@ -105,6 +106,7 @@ function useMedia(media: MediaQueryList): boolean {
 
 /** Whether one screen shows at a time, as on a phone. */
 export const useNarrow = (): boolean => useMedia(NARROW);
+export const isNarrow = (): boolean => NARROW.matches;
 export const useCoarsePointer = (): boolean => useMedia(COARSE);
 
 /** Whether an agent's work fits beside its chat. */

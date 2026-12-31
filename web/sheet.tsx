@@ -19,7 +19,7 @@ export function Sheet({
   return (
     <Drawer.Portal>
       <Drawer.Backdrop className="scrim" forceRender={isFurther} />
-      <Drawer.Viewport>
+      <Drawer.Viewport className="clear-of-edges">
         <Drawer.Popup
           className={`sheet chat-sheet ${className}`}
           render={(props, state) => <div {...props} inert={!state.open} />}
