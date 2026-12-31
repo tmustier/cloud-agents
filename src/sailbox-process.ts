@@ -2,6 +2,7 @@ import { sailboxInput } from "./sailbox-stdin";
 import type { OpenInput } from "./sailbox-stdin";
 import { parseJsonObject } from "./parse";
 import { outputPipe } from "./process-output";
+import { ProcessOutputError } from "./sandbox-machine";
 import type { MachineProcess, ProcessOptions } from "./sandbox-machine";
 
 // https://docs.sailresearch.com/sailboxes-http-api#stream-standard-input
@@ -108,8 +109,17 @@ export async function sailboxExec(
           continue;
         }
         if (type === "stdout" || type === "stderr") {
-          if (typeof data !== "string" || event.seq !== ++seq[type]) {
-            throw new Error(`Invalid Sailbox ${type} event`);
+          const expected = ++seq[type];
+          if (event.seq !== expected) {
+            const received = typeof event.seq === "number" ? event.seq : "no numeric sequence";
+            throw new ProcessOutputError(
+              `Invalid Sailbox ${type} event: expected sequence ${expected}, received ${received} at byte ${bytes[type]}`,
+            );
+          }
+          if (typeof data !== "string") {
+            throw new ProcessOutputError(
+              `Invalid Sailbox ${type} event: missing data at sequence ${expected}`,
+            );
           }
           const pipe = type === "stdout" ? out : err;
           if (pipe) {
@@ -123,7 +133,7 @@ export async function sailboxExec(
             (event.stdout_total_bytes ?? bytes.stdout) !== bytes.stdout ||
             (err && (event.stderr_total_bytes ?? bytes.stderr) !== bytes.stderr)
           ) {
-            throw new Error("Truncated Sailbox output");
+            throw new ProcessOutputError("Truncated Sailbox output");
           }
           out.close();
           err?.close();

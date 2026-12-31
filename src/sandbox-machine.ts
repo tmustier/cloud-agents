@@ -13,6 +13,9 @@ export type RangeSource = {
   read: (offset: number, length: number) => Promise<ReadableStream<Uint8Array>>;
 };
 
+/** The transport lost or corrupted output. The command itself may have run. */
+export class ProcessOutputError extends Error {}
+
 export type MachineProcess = {
   readonly stdin: WritableStream<Uint8Array> | null;
   readonly stdout: ReadableStream<Uint8Array> | null;
