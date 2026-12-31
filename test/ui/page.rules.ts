@@ -790,6 +790,9 @@ const costlyLoops = extract(({ document }) =>
  */
 export const endlessMotionIsCheap = always(() => costlyLoops.current.length === 0);
 
+/** What shows only while the page waits for something: a cloud there may loop, as it goes with the wait. */
+const WAITS = '.loading, .cover, .updating, .icon[aria-busy="true"]';
+
 const restlessClouds = extract(({ document }) =>
   document
     .getAnimations()
@@ -798,7 +801,7 @@ const restlessClouds = extract(({ document }) =>
         one.effect?.getComputedTiming().iterations === Infinity &&
         isCloudsOwn(one) &&
         movesElement(one.effect) &&
-        (one.effect.target?.closest(".loading") ?? null) === null,
+        (one.effect.target?.closest(WAITS) ?? null) === null,
     )
     .map((one) => (movesElement(one.effect) ? one.effect.target?.className : "") ?? ""),
 );
@@ -806,7 +809,7 @@ const restlessClouds = extract(({ document }) =>
 /**
  * Thomas, 31 December 2026: "cloud actually catches the balls, pauses naturally, and then throws them back up". An
  * iPhone's screen rests only while no animation exists, so a cloud has none that never ends
- * (`docs/battery/README.md`). The one that shows while something loads goes with it.
+ * (`docs/battery/README.md`). One that shows during a wait goes with it.
  */
 export const cloudsComeToRest = always(() => restlessClouds.current.length === 0);
 
