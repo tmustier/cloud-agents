@@ -373,3 +373,150 @@ describe("a schedule", () => {
     expect(await schedules.onJobError(due(id), new Error("gone"))).toBeUndefined();
   });
 });
+
+describe("a command in the background", () => {
+  type Probe =
+    | { running: true; output: string }
+    | { running: false; exitCode: number; output: string; durationMs: number }
+    | "gone";
+  const asked = { id: "one", command: "npm test", seconds: 600, doing: "Running the tests" };
+
+  function background(...seen: Array<Probe | Error>) {
+    const { options, work, told } = setUp();
+    const cancelled = new Array<string>();
+    const commands = {
+      probe: vi.fn(async (_id: string): Promise<Probe> => {
+        const next = seen.length > 1 ? seen.shift() : seen[0];
+        if (next === undefined || next instanceof Error) {
+          throw next ?? new Error("nothing to see");
+        }
+        return next;
+      }),
+      forget: vi.fn(async (_id: string) => {}),
+      cancelled: (text: string) => void cancelled.push(text),
+    };
+    const open = () => new Schedules({ ...options, commands });
+    const texts = () => options.wake.mock.calls.map(([, text]) => text);
+    /** As `setUp`'s, for the schedules at hand. */
+    const run = async (schedules: Schedules) => {
+      for (let at = jobs.get("one"); at !== undefined; at = jobs.get("one")) {
+        vi.setSystemTime(Math.max(at, Date.now()));
+        const outcome = await schedules
+          .onJob(due("one"))
+          .catch((error: unknown) => schedules.onJobError(due("one"), error));
+        if (typeof outcome === "object" && "rescheduleAt" in outcome) {
+          jobs.set("one", outcome.rescheduleAt);
+        } else {
+          jobs.delete("one");
+        }
+      }
+    };
+    return { open, run, work, told, texts, cancelled, commands, options };
+  }
+
+  it("starts at once, waits until its limit at the latest, and wakes once, also when it prints nothing", async () => {
+    const { open, run, texts, options, commands } = background(
+      { running: true, output: "" },
+      { running: false, exitCode: 0, output: "", durationMs: 61_000 },
+    );
+    const schedules = open();
+    await schedules.command(asked);
+    expect(jobs.get("one")).toBe(NOON);
+    expect(schedules.list()).toEqual([
+      expect.objectContaining({ time: { once: NOON + 600_000 }, isCommand: true }),
+    ]);
+    expect(schedules.list()[0]).not.toHaveProperty("script");
+    await run(schedules);
+    expect(texts()).toEqual([
+      expect.stringContaining('"Running the tests" ended after 61 s with exit code 0.'),
+    ]);
+    expect(options.machine.start).toHaveBeenCalledWith(expect.any(String), "npm test", 600, true);
+    expect(commands.forget).toHaveBeenCalledOnce();
+    expect(schedules.list()).toEqual([]);
+    await schedules.command(asked);
+    await run(schedules);
+    expect(options.machine.start).toHaveBeenCalledOnce();
+    expect(texts()).toHaveLength(1);
+  });
+
+  it("tells of a lost machine with the output kept until then, and starts nothing again, also after a restart", async () => {
+    const { open, run, texts, options } = background(
+      { running: true, output: "step 3" },
+      new Error("503"),
+      "gone",
+    );
+    const first = open();
+    await first.command(asked);
+    const outcome = await first.onJob(due("one"));
+    expect(outcome).toHaveProperty("rescheduleAt");
+    await first.onJob(due("one"));
+    const again = open();
+    await again.onStart();
+    await run(again);
+    expect(options.machine.start).toHaveBeenCalledOnce();
+    expect(texts()).toHaveLength(1);
+    expect(texts()[0]).toMatch(
+      /was lost after \d+ s: its machine was lost\.[^]*not started again[^]*step 3/,
+    );
+  });
+
+  it.each([
+    [
+      "runs all the same",
+      { running: false, exitCode: 3, output: "x", durationMs: 1 },
+      "exit code 3",
+    ],
+    ["never ran", "gone", "was lost after 0 s: no machine"],
+  ] satisfies Array<[string, Probe, string]>)(
+    "looks for a command whose start failed: it %s",
+    async (_what, seen, said) => {
+      const { open, run, texts, options } = background(seen);
+      options.machine.start.mockRejectedValue(new Error("no machine"));
+      const schedules = open();
+      await schedules.command(asked);
+      await run(schedules);
+      expect(options.machine.start).toHaveBeenCalledOnce();
+      expect(texts()).toEqual([expect.stringContaining(said)]);
+    },
+  );
+
+  it("says when its time was up, also when it can't be reached any more", async () => {
+    const ended = background({ running: false, exitCode: 124, output: "…", durationMs: 600_020 });
+    const schedules = ended.open();
+    await schedules.command(asked);
+    await ended.run(schedules);
+    expect(ended.texts()).toEqual([expect.stringContaining("at its time limit")]);
+    const silent = background(new Error("unreachable"));
+    const others = silent.open();
+    await others.command(asked);
+    await silent.run(others);
+    expect(silent.texts()).toEqual([expect.stringContaining("unreachable")]);
+  });
+
+  it("is cancelled with its agent: killed, noted once, and no wake", async () => {
+    const { open, run, texts, cancelled, options } = background({ running: true, output: "" });
+    const schedules = open();
+    await schedules.command(asked);
+    await schedules.onJob(due("one"));
+    await schedules.remove();
+    await run(schedules);
+    expect(options.machine.kill).toHaveBeenCalledOnce();
+    expect(cancelled).toHaveLength(1);
+    expect(texts()).toEqual([]);
+  });
+
+  it("tells again after a delivery that failed, under the same id", async () => {
+    const { open, run, options } = background({
+      running: false,
+      exitCode: 0,
+      output: "ok",
+      durationMs: 5,
+    });
+    options.wake.mockRejectedValueOnce(new Error("restarted"));
+    const schedules = open();
+    await schedules.command(asked);
+    await run(schedules);
+    expect(options.wake.mock.calls.map(([id]) => id)).toEqual(["bash:one", "bash:one"]);
+    expect(options.machine.start).toHaveBeenCalledOnce();
+  });
+});

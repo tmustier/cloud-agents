@@ -1,6 +1,7 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
 import { isMissed } from "../clients/pi-roam/shared/schedule-label.ts";
+import { onOneLine, shortened } from "./clip.ts";
 import { formatError } from "./parse";
 import {
   beginScheduleDelivery,
@@ -29,9 +30,23 @@ import type { Sql } from "./sql";
 
 export type RunScheduleResult = "started" | "restarted" | "ended" | "running";
 
+export type CommandRequest = { id: string; command: string; seconds: number; doing?: string };
+
+type CommandProbe =
+  | { running: true; output: string }
+  | { running: false; exitCode: number; output: string; durationMs: number }
+  | "gone";
+
+type CommandHost = {
+  probe: (scriptId: string) => Promise<CommandProbe>;
+  forget: (scriptId: string) => Promise<void>;
+  cancelled: (text: string) => void;
+};
+
 type Kept = Omit<Schedule, "startedAt"> & {
   maxMinutes: number;
   run: ScheduleRunState;
+  command?: { seconds: number; output: string };
   /** Whether the agent knows that its script fails. */
   isFailing?: boolean;
 };
@@ -42,13 +57,15 @@ function inProgress(schedule: Kept): boolean {
 
 type Machine = {
   /** Starts a script and returns; the machine is woken for it. */
-  start: (id: string, script: string, seconds: number) => Promise<void>;
+  start: (id: string, script: string, seconds: number, command?: boolean) => Promise<void>;
   look: (id: string) => Promise<ScriptEnd | "running" | "gone">;
   kill: (id: string) => Promise<void>;
   /** Puts the machine back to sleep if only scripts have used it since it woke. */
   rest: () => Promise<void>;
 };
 
+// agent-default (not a user rule): 2026-12-31 — how much of a command names it where the agent did not say what it does.
+const MAX_LABEL = 80;
 const FIRST_LOOK_MS = 2000;
 // agent-default (not a user rule): 2026-12-23 — longest between two looks at a running script.
 const LOOK_MS = 30_000;
@@ -64,6 +81,7 @@ const HUNG_S = 15 * 60;
 export class Schedules extends LifecycleCapability {
   readonly #sql: Sql;
   readonly #machine: Machine;
+  readonly #commands: CommandHost | undefined;
   readonly #wake: (id: string, text: string) => Promise<void>;
   readonly #unanswered: () => Promise<Array<string>>;
   readonly #changed: (schedules: Array<Schedule>) => Promise<void>;
@@ -72,6 +90,7 @@ export class Schedules extends LifecycleCapability {
   constructor(options: {
     sql: Sql;
     machine: Machine;
+    commands?: CommandHost;
     /** Sends the agent a message; the same `id` counts once. */
     wake: (id: string, text: string) => Promise<void>;
     /** The ids of messages the agent has not finished with. */
@@ -81,6 +100,7 @@ export class Schedules extends LifecycleCapability {
     super("cloud-agent-schedules");
     this.#sql = options.sql;
     this.#machine = options.machine;
+    this.#commands = options.commands;
     this.#wake = options.wake;
     this.#unanswered = options.unanswered;
     this.#changed = options.changed;
@@ -120,11 +140,48 @@ export class Schedules extends LifecycleCapability {
     return publicPart(kept);
   }
 
+  /** Queues one immediate run. The tool memo supplies the same id on replay, even after delivery or cancellation. */
+  async command({ id, command, seconds, doing }: CommandRequest): Promise<void> {
+    if (!this.#commands) {
+      throw new Error("No support for background commands");
+    }
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS bash_wakes (id TEXT PRIMARY KEY)");
+    if (this.#sql.exec("INSERT OR IGNORE INTO bash_wakes VALUES (?)", id).rowsWritten === 0) {
+      return;
+    }
+    const now = Date.now();
+    // The page says that the agent waits until then, which is the latest that it hears of the command.
+    const until = now + seconds * 1000;
+    const kept: Kept = {
+      id,
+      time: { once: until },
+      nextAt: until,
+      message: doing || shortened(onOneLine(command), MAX_LABEL),
+      script: command,
+      run: requestScheduleRun({ id, resumeAt: until }),
+      maxMinutes: seconds / 60,
+      command: { seconds, output: "" },
+    };
+    this.#sql.exec("INSERT INTO schedules (id, schedule) VALUES (?, ?)", id, JSON.stringify(kept));
+    await this.#push(id, now);
+    await this.#publishQuietly();
+  }
+
+  deliveringCommand(id: string): boolean {
+    const schedule = this.#get(id);
+    return schedule?.command !== undefined && schedule.run.kind === "delivering";
+  }
+
   /** Ends one schedule, or all of them, and a script it is running. */
   async remove(id?: string): Promise<Array<Schedule>> {
     const ended = this.#all().filter((one) => id === undefined || one.id === id);
-    for (const { id: gone } of ended) {
-      this.#sql.exec("DELETE FROM schedules WHERE id = ?", gone);
+    for (const schedule of ended) {
+      this.#sql.exec("DELETE FROM schedules WHERE id = ?", schedule.id);
+      if (schedule.command) {
+        this.#commands?.cancelled(
+          `The background command "${schedule.message}" (${schedule.id}) was cancelled before it ended.`,
+        );
+      }
     }
     const running = ended.flatMap((schedule) =>
       schedule.run.kind === "running" ? [schedule.run.scriptId] : [],
@@ -148,6 +205,9 @@ export class Schedules extends LifecycleCapability {
     const schedule = this.#get(id);
     if (schedule === undefined) {
       return "ended";
+    }
+    if (schedule.command) {
+      return "running";
     }
     const now = Date.now();
     if (inProgress(schedule)) {
@@ -226,6 +286,13 @@ export class Schedules extends LifecycleCapability {
     ) {
       return { rescheduleAt: Date.now() + LOST_RETRY_MS };
     }
+    if (schedule.command && schedule.run.kind === "running") {
+      const elapsed = Date.now() - schedule.run.startedAt;
+      if (elapsed <= schedule.command.seconds * 1000 + OVERRUN_GRACE_MS) {
+        return { rescheduleAt: Date.now() + LOOK_MS };
+      }
+      return this.#lose(schedule, formatError(error));
+    }
     if (schedule.script !== undefined) {
       const exhausted = error instanceof Error && error.name === "JobAttemptsExhaustedError";
       return this.#lose(schedule, formatError(error), exhausted ? LOST_TRIES : 1);
@@ -236,7 +303,7 @@ export class Schedules extends LifecycleCapability {
   async #begin(snapshot: Kept): Promise<LifecycleJobOutcome> {
     const { id, script, maxMinutes } = snapshot;
     // Asked before the script runs: one that notes what it has reported would lose what is not passed on.
-    const unanswered = await this.#unanswered();
+    const unanswered = snapshot.command ? [] : await this.#unanswered();
     const schedule = this.#current(snapshot);
     if (
       schedule === undefined ||
@@ -258,10 +325,23 @@ export class Schedules extends LifecycleCapability {
     };
     this.#write(started);
     await this.#publishQuietly();
+    if (!this.#current(started)) {
+      return undefined;
+    }
     try {
-      await this.#machine.start(scriptId, script, maxMinutes * 60);
+      if (schedule.command) {
+        await this.#machine.start(scriptId, script, schedule.command.seconds, true);
+      } else {
+        await this.#machine.start(scriptId, script, maxMinutes * 60);
+      }
     } catch (error) {
-      return this.#lose(started, formatError(error));
+      if (!schedule.command) {
+        return this.#lose(started, formatError(error));
+      }
+      // The answer to a start can be lost while the command runs.
+      if (this.#current(started)) {
+        return this.#look(started, formatError(error));
+      }
     }
     if (this.#current(started) === undefined) {
       await this.#machine.kill(scriptId);
@@ -271,12 +351,36 @@ export class Schedules extends LifecycleCapability {
     return { rescheduleAt: Date.now() + FIRST_LOOK_MS };
   }
 
-  async #look(schedule: Kept): Promise<LifecycleJobOutcome> {
+  async #look(schedule: Kept, notStarted?: string): Promise<LifecycleJobOutcome> {
     if (schedule.run.kind !== "running") {
       return undefined;
     }
     const { scriptId, startedAt } = schedule.run;
-    const seen = await this.#machine.look(scriptId);
+    let seen: ScriptEnd | "running" | "gone";
+    if (schedule.command && this.#commands) {
+      const status = await this.#commands.probe(scriptId);
+      if (!this.#current(schedule)) {
+        return undefined;
+      }
+      if (status === "gone") {
+        return this.#lose(schedule, notStarted ?? "its machine was lost");
+      }
+      if (!status.running) {
+        return this.#finish(schedule, {
+          exitCode: status.exitCode,
+          output: status.output,
+          errors: "",
+          durationMs: status.durationMs,
+        });
+      }
+      if (status.output !== schedule.command.output) {
+        schedule.command.output = status.output;
+        this.#write(schedule);
+      }
+      seen = "running";
+    } else {
+      seen = await this.#machine.look(scriptId);
+    }
     if (seen === "gone") {
       return this.#lose(schedule, "the sandbox stopped while it ran");
     }
@@ -286,8 +390,8 @@ export class Schedules extends LifecycleCapability {
         await this.#killQuietly(schedule.id, scriptId);
         return this.#finish(schedule, {
           exitCode: 124,
-          output: "",
-          errors: "The script stayed running past its time limit.",
+          output: schedule.command?.output ?? "",
+          errors: schedule.command ? "" : "The script stayed running past its time limit.",
         });
       }
       const wait = Math.min(Math.max(elapsed / 4, FIRST_LOOK_MS), LOOK_MS);
@@ -302,17 +406,35 @@ export class Schedules extends LifecycleCapability {
       return undefined;
     }
     const result = end === undefined ? "woke" : resultOf(end);
-    const isNews = result === "woke" || (result === "failed" && schedule.isFailing !== true);
+    const isNews =
+      schedule.command !== undefined ||
+      result === "woke" ||
+      (result === "failed" && schedule.isFailing !== true);
     let current = schedule;
     if (isNews) {
       if (schedule.run.kind !== "delivering") {
+        if (schedule.command && end && schedule.run.kind === "running") {
+          end = { ...end, durationMs: end.durationMs ?? Date.now() - schedule.run.startedAt };
+        }
         current = { ...schedule, run: beginScheduleDelivery(schedule.run, end) };
         this.#write(current);
       }
-      await this.#wake(
-        `${messageId(current.id)}:${occurrence(current)}`,
-        wakeText(publicPart(current), end),
-      );
+      if (current.command && end) {
+        await this.#wake(`bash:${current.id}`, commandText(current, end));
+        if (schedule.run.kind === "running") {
+          await this.#commands?.forget(schedule.run.scriptId).catch((error: unknown) => {
+            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+            console.log(
+              JSON.stringify({ event: "command_cleanup_failed", error: formatError(error) }),
+            );
+          });
+        }
+      } else {
+        await this.#wake(
+          `${messageId(current.id)}:${occurrence(current)}`,
+          wakeText(publicPart(current), end),
+        );
+      }
     }
     const outcome = await this.#end(
       current,
@@ -330,6 +452,13 @@ export class Schedules extends LifecycleCapability {
     const schedule = this.#current(snapshot);
     if (schedule === undefined) {
       return undefined;
+    }
+    if (schedule.command) {
+      return this.#finish(schedule, {
+        exitCode: 1,
+        output: schedule.command.output,
+        errors: why,
+      });
     }
     const next = loseScheduleRun(schedule.run, count, LOST_TRIES);
     if (next.kind === "retry") {
@@ -468,7 +597,10 @@ function publicPart(kept: Kept): Schedule {
   if ((run.kind === "running" || run.kind === "delivering") && run.startedAt !== undefined) {
     schedule.startedAt = run.startedAt;
   }
-  if (script !== undefined) {
+  if (kept.command !== undefined) {
+    schedule.isCommand = true;
+    schedule.maxMinutes = maxMinutes;
+  } else if (script !== undefined) {
     schedule.script = script;
     schedule.maxMinutes = maxMinutes;
   }
@@ -482,4 +614,23 @@ function publicPart(kept: Kept): Schedule {
     schedule.last = last;
   }
   return schedule;
+}
+
+/** What the agent is told once its command is over. The page shows the first line as the title. */
+function commandText({ id, message, command }: Kept, end: ScriptEnd): string {
+  const after = `after ${Math.round((end.durationMs ?? 0) / 1000)} s`;
+  const isLost = end.errors !== "";
+  const how = isLost
+    ? `was lost ${after}: ${end.errors}`
+    : end.exitCode === 124 && (end.durationMs ?? 0) >= (command?.seconds ?? 0) * 1000
+      ? `was ended ${after}, at its time limit (exit code 124)`
+      : `ended ${after} with exit code ${end.exitCode}`;
+  const printed = end.output.trim();
+  return [
+    `"${message}" ${how}.`,
+    `This is your background command ${id}.${isLost ? " It may have run in part, and was not started again." : ""}`,
+    printed === ""
+      ? `It printed nothing${isLost ? " that was kept" : ""}.`
+      : `${isLost ? "The last that was kept of its output" : "The end of its output"}:\n\n${printed}`,
+  ].join("\n\n");
 }

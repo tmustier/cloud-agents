@@ -21,6 +21,8 @@ export type Schedule = {
   message: string;
   /** Run by bash in the sandbox. Only what it prints, or its failure, wakes the agent. */
   script?: string;
+  /** Whether it is a command of the agent that runs in the background, at the latest until `nextAt`. */
+  isCommand?: boolean;
   nextAt: number;
   /** Set while a run is in progress. */
   startedAt?: number;
@@ -42,7 +44,7 @@ export type NewSchedule = Pick<Schedule, "name" | "time" | "message" | "script" 
   maxMinutes: number;
 };
 
-export type ScriptEnd = { exitCode: number; output: string; errors: string };
+export type ScriptEnd = { exitCode: number; output: string; errors: string; durationMs?: number };
 
 export type ManualRequest = {
   readonly id: string;
@@ -301,6 +303,9 @@ export function describeTime(time: ScheduleTime): string {
 /** One line for the agent's own list. */
 export function describeSchedule(schedule: Schedule): string {
   const { id, name, time, message, script, nextAt, last, isPaused } = schedule;
+  if (schedule.isCommand === true) {
+    return `${id}: background command, ends by ${new Date(nextAt).toISOString()}\n  ${message}`;
+  }
   const next =
     isPaused === true ? "paused by your owner" : `next ${new Date(nextAt).toISOString()}`;
   const ran =

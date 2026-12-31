@@ -1079,6 +1079,7 @@ export class Agent extends DurableObject<Env> {
                     codingTools,
                     (run) => this.sandbox.envForCommand(run),
                     () => this.sandbox.checkMemory(),
+                    (request) => this.schedules.command(request),
                   )
                 : codingTools,
               trial ? { handoff: this.#handoff, env: () => this.#executionEnv() } : undefined,
@@ -1664,7 +1665,8 @@ export class Agent extends DurableObject<Env> {
     this.schedules = new Schedules({
       sql: ctx.storage.sql,
       machine: {
-        start: (id, script, seconds) => this.sandbox.startScript(id, script, seconds),
+        start: (id, script, seconds, command) =>
+          this.sandbox.startScript(id, script, seconds, command),
         look: (id) => this.sandbox.lookAtScript(id),
         kill: (id) => this.sandbox.killScript(id),
         rest: async () => {
@@ -1673,7 +1675,30 @@ export class Agent extends DurableObject<Env> {
           this.sync.trigger();
         },
       },
-      wake: (id, text) => this.#hear({ id, text, author: "Schedule", source: "schedule" }),
+      commands: {
+        probe: (id) => this.sandbox.lookAtCommand(id),
+        forget: (id) => this.sandbox.forgetCommand(id),
+        cancelled: (text) => this.#sandboxNotice(text),
+      },
+      wake: (id, text) =>
+        id.startsWith("bash:")
+          ? this.#settleInOrder(async () => {
+              const owner = await this.#owner();
+              if (this.#runControl.stopped || !this.schedules.deliveringCommand(id.slice(5))) {
+                return;
+              }
+              await this.#submit({
+                id,
+                text,
+                author: "Bash",
+                requester: "bash",
+                source: "schedule",
+                owner,
+                steer: true,
+                keepOnAbort: true,
+              });
+            })
+          : this.#hear({ id, text, author: "Schedule", source: "schedule" }),
       unanswered: async () => (await this.harness.pending()).map((op) => op.operationId),
       changed: async (schedules) => {
         await (await this.#control()).setSchedules(await this.#owner(), this.#selfId(), schedules);
@@ -5230,7 +5255,7 @@ export class Agent extends DurableObject<Env> {
       await this.#controlFor(owner)
         .noteAsked(owner, this.#selfId(), openAsksOf(kv))
         .catch(() => {});
-    } else {
+    } else if (!operationId.startsWith("bash:")) {
       this.ctx.waitUntil(this.#controlFor(owner).restoreAgents(owner, [this.#selfId()]));
     }
   }
