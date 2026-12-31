@@ -158,7 +158,7 @@ describe("a question by a connector's server", () => {
     const real = String.raw`To: alex＠example.${"\u2060"}com  ${"\n\n"}Subject: Test 3: edit me on the card  ${"\n\n"}Attachments: menu.txt  ${"\n\n"}Body:  ${"\n"}Hi Alex,${"\n\n"}\- The formatting should stay${"\n"}\- See https://www.google.com/url?q=https://test.com`;
     const listed = {
       mail: "gmail",
-      from: "alex.sender@gmail.com",
+      from: "alex.sender@example.com",
       connection: "gmail",
       to: ["alex@example.com"],
       subject: "Test 3: edit me on the card",

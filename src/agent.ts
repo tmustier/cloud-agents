@@ -6261,6 +6261,9 @@ export class Agent extends DurableObject<Env> {
     resume: boolean,
     sessionId?: string,
   ): Promise<Response> {
+    if (sessionId !== undefined && !(await this.#isWebSessionActive(sessionId))) {
+      return Response.json({ error: "session revoked" }, { status: 401 });
+    }
     if (!resume) {
       const { error } = await this.startDesktop();
       if (error !== undefined) {

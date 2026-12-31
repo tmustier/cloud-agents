@@ -299,10 +299,9 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
       });
       expect(rawSecretReject.isError).toBe(true);
 
-      const tokenSavePath = join(configDir, "saved-token.txt");
       const tokenRes = await client.callTool({
         name: "users_and_tokens_manage",
-        arguments: { action: "create_token", label: "mcp-test", saveToPath: tokenSavePath },
+        arguments: { action: "create_token", label: "mcp-test" },
       });
       expect(tokenRes.isError).not.toBe(true);
       const tokenText =
@@ -310,6 +309,12 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
           ? tokenRes.content[0].text
           : "";
       expect(tokenText).not.toContain(mock.issuedToken);
+      const tokenJson: unknown = JSON.parse(tokenText);
+      const tokenSavePath =
+        isJsonObject(tokenJson) && typeof tokenJson["savedTo"] === "string"
+          ? tokenJson["savedTo"]
+          : "";
+      expect(tokenSavePath.startsWith(join(configDir, "tokens"))).toBe(true);
       expect(existsSync(tokenSavePath)).toBe(true);
       expect(statSync(tokenSavePath).mode & 0o777).toBe(0o600);
       expect(readFileSync(tokenSavePath, "utf8").trim()).toBe(mock.issuedToken);

@@ -99,15 +99,40 @@ const BLOCKED_ENV_EXACT = new Set([
   "PAGER",
   "BROWSER",
   "JAVA_TOOL_OPTIONS",
-  "PIP_INDEX_URL",
   "LESSOPEN",
+  "PS0",
+  "PS1",
+  "PS2",
   "PS4",
   "XDG_CONFIG_HOME",
   "MAKEFLAGS",
-  "GH_TOKEN",
+  "TAR_OPTIONS",
+  "RIPGREP_CONFIG_PATH",
+  "GITHUB_TOKEN",
+  "RUSTC_WRAPPER",
+  "CC",
+  "CXX",
+  "EXECIGNORE",
+  "UID",
+  "EUID",
+  "PPID",
+  "BASHPID",
 ]);
 
-const BLOCKED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "BRIDGE_", "BASH_FUNC_", "NPM_CONFIG_"];
+const BLOCKED_ENV_PREFIXES = [
+  "LD_",
+  "DYLD_",
+  "GIT_",
+  "BRIDGE_",
+  "BASH_FUNC_",
+  "NPM_CONFIG_",
+  "PIP_",
+  "UV_",
+  "GH_",
+  "CARGO_",
+  "BUN_",
+  "SSH_",
+];
 
 // agent-rule (not a user rule): 2026-12-30 — block runtime-hijacking env variable names in keep_secret.
 /** Whether `name` alters runtime/shell/proxy execution and must not be written by an agent via `keep_secret`. */

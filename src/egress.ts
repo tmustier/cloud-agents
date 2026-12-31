@@ -752,13 +752,13 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         }
       } else if (protectedRepos.length > 0 && isGitHubGraphQLRequest(request.method, host, path)) {
         const agentRepo = (await this.#agentRepo(agentId))?.toLowerCase();
-        const isOnProtectedRepo =
-          agentRepo !== undefined &&
-          protectedRepos.some((repo) => repo.trim().toLowerCase() === agentRepo);
-        if (!isOnProtectedRepo) {
+        const otherProtected = protectedRepos.filter(
+          (repo) => repo.trim().toLowerCase() !== agentRepo,
+        );
+        if (otherProtected.length > 0) {
           const bodyText = await request.clone().text();
           // agent-rule (not a user rule): 2026-12-30 — block unrelated sandboxes from mutating protected repositories via GitHub GraphQL.
-          if (isGitHubGraphQLWriteBlocked(bodyText, protectedRepos)) {
+          if (isGitHubGraphQLWriteBlocked(bodyText, otherProtected)) {
             return new Response(
               "Refused: only an agent started on a protected repository may run git, branch-protection, or targeted mutations on it via GitHub GraphQL.",
               { status: 403 },

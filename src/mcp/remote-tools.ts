@@ -32,7 +32,7 @@ export type LocalApiHooks = {
   readValueFromCmd(command: string): Promise<string>;
   readGithubToken(): Promise<string>;
   readAuthJson(provider: string, authPath?: string): Promise<JsonObject>;
-  saveTokenToFile(tokenId: string, rawToken: string, outPath?: string): Promise<string>;
+  saveTokenToFile(tokenId: string, rawToken: string): Promise<string>;
   repoDir?: string;
 };
 
@@ -1968,8 +1968,9 @@ export function createRemoteSurface(
             if (from === undefined) {
               throw new Error("from (Unix ms) is required for sandbox_trial");
             }
+            const params = new URLSearchParams({ from: String(from), to: String(to) });
             return jsonResult(
-              (await apiJson(api, "GET", `/sandbox-provider/trial/report?from=${from}&to=${to}`))
+              (await apiJson(api, "GET", `/sandbox-provider/trial/report?${params.toString()}`))
                 .data,
             );
           }
@@ -2480,10 +2481,15 @@ export function createRemoteSurface(
 
         switch (action) {
           case "add": {
-            if (approvalsDisabled(ctx) && str(args, "access") === "open") {
-              throw new Error(
-                "Adding a connector with open access is disabled when --no-approvals is active.",
-              );
+            if (approvalsDisabled(ctx)) {
+              const access = str(args, "access");
+              const hasTarget =
+                str(args, "url") !== undefined || str(args, "service") !== undefined;
+              if (!hasTarget || (access !== undefined && access !== "read")) {
+                throw new Error(
+                  "Adding a connector with non-read access (or updating an existing connector's access) is disabled when --no-approvals is active.",
+                );
+              }
             }
             const payload: JsonObject = {};
             for (const field of ["service", "account", "url", "auth", "access", "description"]) {
@@ -2934,10 +2940,6 @@ export function createRemoteSurface(
           runnerId: { type: "string" },
           tokenId: { type: "string" },
           label: { type: "string" },
-          saveToPath: {
-            type: "string",
-            description: "Optional 0600 file path to write the created token on local stdio.",
-          },
         },
         required: ["action"],
         additionalProperties: false,
@@ -3012,11 +3014,7 @@ export function createRemoteSurface(
             if (rawToken === "") {
               throw new Error("Worker did not return a token value");
             }
-            const savedTo = await api.local.saveTokenToFile(
-              tokenId,
-              rawToken,
-              str(args, "saveToPath"),
-            );
+            const savedTo = await api.local.saveTokenToFile(tokenId, rawToken);
             const { token: _omitted, ...safeMeta } = created;
             return jsonResult({
               ...safeMeta,

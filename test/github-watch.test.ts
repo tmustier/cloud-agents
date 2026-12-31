@@ -54,6 +54,9 @@ describe("what to watch", () => {
       "ada/tools",
       "https://evil.example/ada/tools/pull/7",
       "ada/tools@../../user",
+      "ada/..#1",
+      "ada/.#1",
+      "ada/..@main",
     ]) {
       expect(parseWatchTarget(text)).toBeUndefined();
     }

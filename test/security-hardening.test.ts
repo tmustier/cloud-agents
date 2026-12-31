@@ -429,5 +429,74 @@ describe("live-service security hardening", () => {
       }),
     );
     expect(numericRepo.status).toBe(403);
+
+    // Multi-param service= query string still triggers git-receive-pack guard.
+    expect(
+      isGitHubWriteToRepo(
+        "GET",
+        "github.com",
+        "/tmustier/cloud-agents.git/info/refs",
+        "?service=git-upload-pack&service=git-receive-pack",
+        "tmustier/cloud-agents",
+      ),
+    ).toBe(true);
+
+    // Multi-repo GraphQL guard blocks SERVICE_REPO mutations from another ANSWER_CHECK_REPOS repo.
+    const multiRepoEnv = fake<Env>({
+      ...env,
+      SERVICE_REPO: "tmustier/cloud-agents",
+      ANSWER_CHECK_REPOS: "ada/check-repo",
+    });
+    objects.Control.getByName.mockReturnValue(
+      fake({
+        agentSecretHosts: async () => [],
+        agentSecretHeaders: async () => [],
+        agentRepo: async () => "ada/check-repo",
+        secret: async () => "ghp_test",
+        recordEgress: async () => {},
+      }),
+    );
+    const multiEgress = new Egress(
+      fake({ props: { target: "sandbox", owner, agentId: "check-agent" }, waitUntil() {} }),
+      multiRepoEnv,
+    );
+    const gqlRes = await multiEgress.fetch(
+      new Request("https://api.github.com/graphql", {
+        method: "POST",
+        body: JSON.stringify({
+          query: "mutation { createCommitOnBranch(input: {}) { clientMutationId } }",
+        }),
+      }),
+    );
+    expect(gqlRes.status).toBe(403);
+
+    // Workers Builds path guard normalizes %-encoding and // segments.
+    expect(
+      isCloudflareBuildsPath("api.cloudflare.com", "/client/v4/accounts/abc/%62uilds/triggers"),
+    ).toBe(true);
+    expect(
+      isCloudflareBuildsPath("api.cloudflare.com", "//client/v4/accounts/abc/builds/triggers"),
+    ).toBe(true);
+    expect(
+      buildsRequestAllowed("POST", "/client/v4/accounts/0123abcd/builds/%74riggers/1/builds"),
+    ).toBe(false);
+
+    // Expanded runtime-hijacking env secret names are blocked.
+    for (const name of [
+      "TAR_OPTIONS",
+      "RIPGREP_CONFIG_PATH",
+      "PS0",
+      "PIP_CONFIG_FILE",
+      "UV_INDEX_URL",
+      "GH_HOST",
+      "GITHUB_TOKEN",
+      "SSH_ASKPASS",
+      "BUN_OPTIONS",
+      "RUSTC_WRAPPER",
+      "UID",
+      "EXECIGNORE",
+    ]) {
+      expect(isBlockedEnvSecretName(name), name).toBe(true);
+    }
   });
 });

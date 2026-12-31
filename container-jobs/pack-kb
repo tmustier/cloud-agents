@@ -7,16 +7,24 @@ clone="$1"
 file="$2"
 store=/opt/kb/store
 originals="$(mktemp)"
-trap 'rm -rf "$originals" "$file.tar" "$store"' EXIT
+tree_files="$(mktemp)"
+valid_originals="$(mktemp)"
+trap 'rm -rf "$originals" "$tree_files" "$valid_originals" "$file.tar" "$store"' EXIT
 short_rev="$(git -C "$clone" rev-parse --short origin/main)"
 
 # Raw originals that items read from (`original_path`), wherever they live; kb opens them when it indexes.
 git -C "$clone" grep -h -o '"original_path": *"[^"]*"' origin/main -- works x \
-  | sed -E 's/.*"original_path": *"([^"]*)"/\1/' | grep -v '^works/\|^x/' | sort -u > "$originals"
+  | sed -E 's/.*"original_path": *"([^"]*)"/\1/' | grep -v '^works/\|^x/' | LC_ALL=C sort -u > "$originals"
+git -C "$clone" ls-tree -r --name-only origin/main | LC_ALL=C sort -u > "$tree_files"
+LC_ALL=C comm -12 "$originals" "$tree_files" > "$valid_originals"
 kb_name="$(basename "$(git -C "$clone" remote get-url origin)" .git)"
+set -- x works scripts collections ':(glob)raw/x-inbox/*/folder-membership.json'
+while IFS= read -r path; do
+  [ -n "$path" ] && set -- "$@" "$path"
+done < "$valid_originals"
 git -C "$clone" archive --format=tar \
   --add-virtual-file="REVISION:$kb_name $short_rev, published $(date -u +%Y-%m-%dT%H:%M:%SZ)
-" -o "$file.tar" origin/main x works scripts collections ':(glob)raw/x-inbox/*/folder-membership.json' $(cat "$originals")
+" -o "$file.tar" origin/main -- "$@"
 rm -rf "$store"
 mkdir -p "$store"
 tar -x -f "$file.tar" -C "$store"

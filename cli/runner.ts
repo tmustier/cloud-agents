@@ -269,12 +269,18 @@ async function connectOnce(input: {
         safeSend(ws, JSON.stringify({ type: "close", sessionId, reason }));
       };
       const folder = (cwd ?? input.options.cwd).replace(/^~(?=$|\/)/, homedir());
+      const helperEnv: NodeJS.ProcessEnv = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (!key.startsWith("CLOUD_AGENTS_")) {
+          helperEnv[key] = value;
+        }
+      }
       let child: ChildProcess;
       try {
         child = spawn(resolveLocalPiEnvBinary(), ["serve", "--token", token], {
           cwd: folder,
           stdio: ["pipe", "pipe", "pipe"],
-          env: process.env,
+          env: helperEnv,
         });
       } catch (error) {
         notifyClosed(startFailure(error, folder));

@@ -107,15 +107,29 @@ export function hasCloudflarePlaceholder(request: Request): boolean {
 
 /** Whether `host` and `path` address Cloudflare's Workers Builds API. */
 export function isCloudflareBuildsPath(host: string, path: string): boolean {
+  if (host.toLowerCase().replace(/\.+$/, "") !== "api.cloudflare.com") {
+    return false;
+  }
+  const segments = decodePathSegments(path);
+  if (segments === undefined) {
+    return /^\/+client\/+v4\/+accounts\//i.test(path) || /builds/i.test(path);
+  }
   return (
-    host.toLowerCase().replace(/\.+$/, "") === "api.cloudflare.com" &&
-    /^\/client\/v4\/accounts\/[^/]+\/builds(?:\/|$)/i.test(path)
+    segments.length >= 5 &&
+    segments[0] === "client" &&
+    segments[1] === "v4" &&
+    segments[2] === "accounts" &&
+    segments[4] === "builds"
   );
 }
 
 // agent-rule (not a user rule): 2026-12-30 — restrict sandbox Workers Builds requests to reads and retries.
 /** Only read calls and build retries may use a sandbox secret against Cloudflare's Workers Builds API. */
 export function buildsRequestAllowed(method: string, path: string): boolean {
+  const normalized = decodePath(path);
+  if (normalized === undefined) {
+    return false;
+  }
   const upper = method.toUpperCase();
   if (upper === "GET" || upper === "HEAD") {
     return true;
@@ -124,9 +138,9 @@ export function buildsRequestAllowed(method: string, path: string): boolean {
     return false;
   }
   return (
-    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/builds\/[a-zA-Z0-9_-]+\/retry$/i.test(path) ||
-    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/workers\/[a-zA-Z0-9_-]+\/builds\/[a-zA-Z0-9_-]+\/retry$/i.test(
-      path,
+    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/builds\/[a-z0-9_-]+\/retry$/i.test(normalized) ||
+    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/workers\/[a-z0-9_-]+\/builds\/[a-z0-9_-]+\/retry$/i.test(
+      normalized,
     )
   );
 }
@@ -580,8 +594,9 @@ export function isGitHubWriteToRepo(
   const upper = method.toUpperCase();
   const segments = decodePathSegments(path);
   if (normalizedHost === "github.com") {
-    const isReceivePackQuery =
-      new URLSearchParams(search).get("service")?.toLowerCase() === "git-receive-pack";
+    const isReceivePackQuery = new URLSearchParams(search)
+      .getAll("service")
+      .some((value) => value.toLowerCase() === "git-receive-pack");
     const isNonRead = upper !== "GET" && upper !== "HEAD";
     if (segments === undefined || segments.length < 3) {
       return isNonRead || isReceivePackQuery;

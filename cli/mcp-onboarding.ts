@@ -461,6 +461,7 @@ function safeCliConfigInfo(configDir: string): CliConfigSummary {
 
 /** Creates the 7 local-only onboarding/deploy/runner tools and env-template resource for stdio MCP. */
 export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurface {
+  let lastDeployedOrigin: string | undefined;
   const tools: Array<McpToolDefinition> = [
     {
       name: "onboarding_doctor",
@@ -980,6 +981,9 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
           configuredDomain !== ""
             ? `https://${configuredDomain}`
             : workerOriginRe.exec(`${cleanStdout}\n${cleanStderr}`)?.[0];
+        if (workerOrigin !== undefined) {
+          lastDeployedOrigin = workerOrigin;
+        }
         const apiToken = secrets.get("API_TOKEN");
 
         let cliConfigured = false;
@@ -1068,17 +1072,31 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
           if (args["fromSecretsFile"] === true) {
             const envFile = readEnvFile(ctx.repoDir);
             const configuredDomain = envFile.map.get("CLOUD_AGENTS_DOMAIN")?.trim().toLowerCase();
+            const workerName = (envFile.map.get("CLOUD_AGENTS_WORKER") ?? "cloud-agents")
+              .trim()
+              .toLowerCase();
             const host = parsedUrl.hostname.toLowerCase();
-            const isWorkersDev =
-              host.endsWith(".workers.dev") && host.length > ".workers.dev".length;
-            const isConfiguredDomain =
-              configuredDomain !== undefined &&
-              configuredDomain !== "" &&
-              host === configuredDomain;
-            if (!isWorkersDev && !isConfiguredDomain) {
-              throw new Error(
-                `Refusing to pair bootstrap API_TOKEN with host "${host}": expected *.workers.dev or CLOUD_AGENTS_DOMAIN from .env.`,
+            if (configuredDomain !== undefined && configuredDomain !== "") {
+              if (host !== configuredDomain) {
+                throw new Error(
+                  `Refusing to pair bootstrap API_TOKEN with host "${host}": .env sets CLOUD_AGENTS_DOMAIN="${configuredDomain}".`,
+                );
+              }
+            } else if (lastDeployedOrigin !== undefined) {
+              if (parsedUrl.origin.toLowerCase() !== lastDeployedOrigin.toLowerCase()) {
+                throw new Error(
+                  `Refusing to pair bootstrap API_TOKEN with "${parsedUrl.origin}": last deployed origin is "${lastDeployedOrigin}".`,
+                );
+              }
+            } else {
+              const workerHostPattern = new RegExp(
+                `^${workerName.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}\\.[a-z0-9-]+\\.workers\\.dev$`,
               );
+              if (!workerHostPattern.test(host)) {
+                throw new Error(
+                  `Refusing to pair bootstrap API_TOKEN with host "${host}": expected ${workerName}.<subdomain>.workers.dev or CLOUD_AGENTS_DOMAIN from .env.`,
+                );
+              }
             }
             const secrets = readLocalBootstrapSecrets(ctx.configDir);
             const found = secrets.get("API_TOKEN");

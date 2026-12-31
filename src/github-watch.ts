@@ -73,11 +73,19 @@ const PASSING = new Set(["success", "neutral", "skipped"]);
 export function parseWatchTarget(text: string): WatchTarget | undefined {
   const [, repo, number] = NUMBERED.exec(text.trim()) ?? [];
   if (repo !== undefined && number !== undefined) {
+    const [, name] = repo.split("/");
+    if (name === "." || name === "..") {
+      return undefined;
+    }
     return { repo: repo.toLowerCase(), number: Number(number) };
   }
   const [, linked, named, ref] = COMMIT.exec(text.trim()) ?? [];
   const commitRepo = linked ?? named;
   if (commitRepo === undefined || ref === undefined || ref.split("/").includes("..")) {
+    return undefined;
+  }
+  const [, commitRepoName] = commitRepo.split("/");
+  if (commitRepoName === "." || commitRepoName === "..") {
     return undefined;
   }
   return { repo: commitRepo.toLowerCase(), ref };

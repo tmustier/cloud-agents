@@ -282,6 +282,36 @@ describe("MCP protocol core", () => {
         addOpenRes["result"]["isError"],
     ).toBe(true);
 
+    const addWriteRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 31,
+      method: "tools/call",
+      params: {
+        name: "connectors_manage",
+        arguments: { action: "add", id: "gmail", access: "write" },
+      },
+    });
+    expect(
+      isJsonObject(addWriteRes) &&
+        isJsonObject(addWriteRes["result"]) &&
+        addWriteRes["result"]["isError"],
+    ).toBe(true);
+
+    const listRes = await server.handlePayload({ jsonrpc: "2.0", id: 32, method: "tools/list" });
+    const listedTools =
+      isJsonObject(listRes) &&
+      isJsonObject(listRes["result"]) &&
+      Array.isArray(listRes["result"]["tools"])
+        ? listRes["result"]["tools"].filter(isJsonObject)
+        : [];
+    const usersTool = listedTools.find((t) => t["name"] === "users_and_tokens_manage");
+    const usersProps =
+      isJsonObject(usersTool?.["inputSchema"]) &&
+      isJsonObject(usersTool["inputSchema"]["properties"])
+        ? usersTool["inputSchema"]["properties"]
+        : {};
+    expect(Object.hasOwn(usersProps, "saveToPath")).toBe(false);
+
     const secretApproveRes = await server.handlePayload({
       jsonrpc: "2.0",
       id: 4,

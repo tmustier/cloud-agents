@@ -1,5 +1,4 @@
 import { execFileSync, execSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants as fsConstants,
@@ -8,8 +7,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -72,42 +69,6 @@ function tryBaseUrl(configDir: string): string | undefined {
     return loadLocalConfig(configDir).url;
   } catch {
     return undefined;
-  }
-}
-
-function writeAtomicSecretFile(targetPath: string, content: string): void {
-  const dir = dirname(targetPath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (existsSync(targetPath) && lstatSync(targetPath).isSymbolicLink()) {
-    throw new Error(`Refusing to write secret through symlink: ${targetPath}`);
-  }
-  const tmpPath = join(
-    dir,
-    `.${basename(targetPath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
-  );
-  const flags =
-    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
-  let fd: number | undefined;
-  try {
-    fd = openSync(tmpPath, flags, 0o600);
-    writeFileSync(fd, content, "utf8");
-    closeSync(fd);
-    fd = undefined;
-    renameSync(tmpPath, targetPath);
-  } catch (error: unknown) {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {
-        // Best-effort close on error.
-      }
-    }
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // Best-effort cleanup of temp file.
-    }
-    throw error;
   }
 }
 
@@ -247,14 +208,16 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
       }
       return cred;
     },
-    saveTokenToFile: async (tokenId, rawToken, outPath) => {
+    saveTokenToFile: async (tokenId, rawToken) => {
       rememberSecret(rawToken);
-      const target =
-        outPath !== undefined
-          ? resolve(outPath)
-          : join(options.configDir, "tokens", `${tokenId}.token`);
-      writeAtomicSecretFile(target, `${rawToken}\n`);
-      return target;
+      if (!/^[A-Za-z0-9._-]{1,100}$/.test(tokenId) || tokenId === "." || tokenId === "..") {
+        throw new Error(`Invalid token ID: ${JSON.stringify(tokenId)}`);
+      }
+      return writeConfinedDownload(
+        join(options.configDir, "tokens"),
+        `${tokenId}.token`,
+        Buffer.from(`${rawToken}\n`, "utf8"),
+      );
     },
   };
 

@@ -283,6 +283,33 @@ describe("MCP local onboarding tools", () => {
     });
     expect(evilHostReject.isError).toBe(true);
     expect(evilHostReject.text).toContain("Refusing to pair bootstrap API_TOKEN");
+
+    const wrongWorkerHostReject = await callTool(server, "onboarding_configure_cli", {
+      target: "worker",
+      url: "https://unrelated-third-party.workers.dev",
+      fromSecretsFile: true,
+    });
+    expect(wrongWorkerHostReject.isError).toBe(true);
+    expect(wrongWorkerHostReject.text).toContain("Refusing to pair bootstrap API_TOKEN");
+
+    await callTool(server, "onboarding_env", {
+      action: "set",
+      values: { CLOUD_AGENTS_DOMAIN: "agents.example.com" },
+    });
+    const workersDevWhenDomainSet = await callTool(server, "onboarding_configure_cli", {
+      target: "worker",
+      url: "https://cloud-agents.demo.workers.dev",
+      fromSecretsFile: true,
+    });
+    expect(workersDevWhenDomainSet.isError).toBe(true);
+    expect(workersDevWhenDomainSet.text).toContain('CLOUD_AGENTS_DOMAIN="agents.example.com"');
+
+    const matchingDomain = await callTool(server, "onboarding_configure_cli", {
+      target: "worker",
+      url: "https://agents.example.com",
+      fromSecretsFile: true,
+    });
+    expect(matchingDomain.isError).toBe(false);
   });
 
   it("removes repoDir from onboarding_doctor, validates install_service cwd, and sets destructive annotations", async () => {
