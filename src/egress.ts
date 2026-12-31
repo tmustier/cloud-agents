@@ -46,7 +46,6 @@ import { parseKept } from "./keep-secret";
 import { sendDraft } from "./gmail-sender";
 import type { DraftToSend, OwnSend } from "./gmail-sender";
 import type { ApprovedCall } from "./approvals";
-import { inNetworkProof, timed } from "./network-proof";
 import { selectTunnel } from "./runner-network";
 import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
@@ -623,10 +622,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         ? new Response(result.said)
         : new Response(result.error, { status: 409 });
     }
-    const secrets = inNetworkProof(agentId)
-      ? ""
-      : await this.#control().agentSecretExports(agentId);
-    return new Response(secrets, { headers: { "cache-control": "no-store" } });
+    return new Response(await this.#control().agentSecretExports(agentId), {
+      headers: { "cache-control": "no-store" },
+    });
   }
 
   /** The files the Antigravity CLI is signed in by: put by the machine of a sign-in, fetched by a sandbox that runs it. */
@@ -832,11 +830,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         return new Response(reason, { status: 503 });
       }
     }
-    const since = Date.now();
-    const response = await fetch(request, { redirect: "manual" });
-    return inNetworkProof(this.ctx.props.agentId)
-      ? timed(response, "x-proof-upstream", since)
-      : response;
+    return fetch(request, { redirect: "manual" });
   }
 
   /** Fetches a public https image for native UI views while enforcing egress host boundaries. */

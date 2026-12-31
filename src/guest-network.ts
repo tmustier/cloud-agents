@@ -1,7 +1,6 @@
 import type { MachineProcess } from "./sandbox-machine";
 import type { BrokenRequest } from "./guest-tunnel";
 import { guestTunnel } from "./guest-tunnel";
-import { withoutRelayFix } from "./network-proof";
 
 /**
  * Where an agent's relay runs. Every frame crosses between it and the machine, so it belongs beside the machine, not
@@ -10,8 +9,7 @@ import { withoutRelayFix } from "./network-proof";
 // agent-default (not a user rule): 2026-12-31 — E2B's and Sail's machines were 8–50 ms from Cloudflare's western US
 // sites, 57–100 ms from its eastern ones and 137–170 ms from London, where relays used to run beside the agents.
 const RELAY_REGION = "wnam";
-export const relayName = (agentId: string): string =>
-  withoutRelayFix(agentId) ? agentId : `${RELAY_REGION}:${agentId}`;
+export const relayName = (agentId: string): string => `${RELAY_REGION}:${agentId}`;
 
 /** The agent's relay, or with `helper` one of the objects that make its upstream requests. */
 export const guestRelay = <Relay extends Rpc.DurableObjectBranded>(
@@ -19,10 +17,9 @@ export const guestRelay = <Relay extends Rpc.DurableObjectBranded>(
   agentId: string,
   helper?: number,
 ) =>
-  relays.getByName(
-    relayName(agentId) + (helper === undefined ? "" : `:${helper}`),
-    withoutRelayFix(agentId) ? {} : { locationHint: RELAY_REGION },
-  );
+  relays.getByName(relayName(agentId) + (helper === undefined ? "" : `:${helper}`), {
+    locationHint: RELAY_REGION,
+  });
 
 // https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections
 const OPEN_CONNECTIONS = 6;

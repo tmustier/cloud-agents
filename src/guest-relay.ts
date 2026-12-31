@@ -7,7 +7,6 @@ import { formatError, parseJsonObject } from "./parse";
 import type { GuestAddress } from "./sandbox-machine";
 import { GuestBudget } from "./guest-budget";
 import type { BrokenRequest } from "./guest-tunnel";
-import { inNetworkProof, measured, withoutRelayFix } from "./network-proof";
 import { ensureGuestRuntime } from "./remote-skills";
 
 type Scope = { owner: string; agentId: string; allowedDomains?: ReadonlyArray<string> };
@@ -144,19 +143,13 @@ export class GuestRelay extends DurableObject<Env> {
             return response.webSocket;
           })
         : await e2bExec(request, argv, { ...options, proxyInput: true });
-    const viaHelpers = spread((request, helper) => {
+    const send = spread((request, helper) => {
       const headers = new Headers(request.headers);
       headers.set(SCOPE, JSON.stringify(scope));
       return guestRelay(this.ctx.exports.GuestRelay, scope.agentId, helper).fetch(
         new Request(request, { headers }),
       );
     });
-    const send = withoutRelayFix(scope.agentId)
-      ? (request: Request) => egress.fetch(request)
-      : viaHelpers;
-    const [connected, answer] = inNetworkProof(scope.agentId)
-      ? measured(process, send)
-      : ([process, send] as const);
     const broken = ({ error, ...request }: BrokenRequest) => {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(
@@ -169,6 +162,6 @@ export class GuestRelay extends DurableObject<Env> {
         }),
       );
     };
-    return [connected, answer, (bytes: number) => budget.consume(bytes), broken] as const;
+    return [process, send, (bytes: number) => budget.consume(bytes), broken] as const;
   }
 }
