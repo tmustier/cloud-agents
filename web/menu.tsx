@@ -31,6 +31,7 @@ import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import {
   cancelScreenSlide,
+  catchScreen,
   letCloudOut,
   lookAt,
   puffUp,
@@ -590,7 +591,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       return;
     }
     if (isOpen) {
-      cancelScreenSlide(main.current);
+      catchScreen(main.current);
       letCloudOut(main.current);
       if (!before.isOpen) {
         puffUp(main.current);
@@ -694,7 +695,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           width = menu?.offsetWidth ?? 1;
           cloud = element.querySelector<HTMLElement>(":scope > .menu-cloud");
           dot = element.querySelector<HTMLElement>(":scope > .menu-dot");
-          cancelScreenSlide(element);
+          catchScreen(element);
           element.dataset["menuPeek"] = "";
           letCloudOut(element);
           sliding = swipe.screen;

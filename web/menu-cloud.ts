@@ -1,6 +1,7 @@
 import { BLINK, BLINK_MS } from "./cloud-acts.ts";
 import { spotOf } from "./flight.ts";
 import { prefersReducedMotion } from "./held.tsx";
+import { endSlide } from "./hooks.ts";
 
 const SLIDE_ID = "menu-slide";
 // agent-default (not a user rule): 2026-12-31 — Thomas picked "Puffs up" of four ways for the cloud to go to the menu. How far it swells past its size and settles there, how it tucks itself in again, and how soon before it is there the swell begins, are those of the mock-up he picked it in.
@@ -44,6 +45,27 @@ export function cancelScreenSlide(main: HTMLElement): void {
       }
     }
   }
+}
+
+/** Ends the way in of a screen that still slides, for the menu or a finger to move it on from there. */
+export function catchScreen(main: HTMLElement): void {
+  const screen = screenOf(main);
+  const isEntering = document.documentElement.dataset["nav"] !== undefined;
+  const isSwitched = screen?.getAnimations().some(({ id }) => id === SLIDE_ID) === true;
+  const left = isSwitched
+    ? screen.getBoundingClientRect().left - main.getBoundingClientRect().left
+    : 0;
+  cancelScreenSlide(main);
+  endSlide();
+  if (screen === null || !(isEntering || isSwitched)) {
+    return;
+  }
+  // Chrome begins no transition from a property that an animation held until then, so the screen is seen without one first.
+  screen.style.transition = "none";
+  screen.style.translate = `${left}px 0`;
+  void getComputedStyle(screen).translate;
+  screen.style.removeProperty("transition");
+  screen.style.removeProperty("translate");
 }
 
 /** Slides the newly shown screen back from the open-menu edge when a menu switch crosses Threads. */

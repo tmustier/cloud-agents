@@ -5764,6 +5764,52 @@ describe("the Worker and its page, without containers and with a stand-in model"
         over: [],
         path: "/settings",
       });
+
+      const { value: leaves } = await page.run(`(async () => {
+        const main = document.querySelector("main");
+        document.querySelector("main > .agent .bar button, main > .chat .bar button").click();
+        const slide = () =>
+          document.querySelector("main > .place:not([data-under])")?.getAnimations().find((one) => one.animationName === "enter-back" && one.playState === "running");
+        while (slide() === undefined) {
+          await new Promise(requestAnimationFrame);
+        }
+        slide().currentTime = 100;
+        const begun = new Promise((resolve) => {
+          new MutationObserver(() => {
+            const own = document.querySelector(".place [data-menu-button]");
+            const [dot, from] = [".menu-dot", ".place [data-menu-button] > :is(i, .dot)"].map((one) => {
+              const { left, width } = document.querySelector(one).getBoundingClientRect();
+              return left + width / 2;
+            });
+            resolve({ apart: Math.round(Math.abs(dot - from)), screen: Math.round(own.closest(".place").getBoundingClientRect().left) });
+          }).observe(main, { attributeFilter: ["data-cloud-out"] });
+        });
+        document.querySelector(".place [data-menu-button]").click();
+        return begun;
+      })()`);
+      expect(leaves, "px, as the menu opens on a place that still slides in").toEqual({
+        apart: 0,
+        screen: 0,
+      });
+      await until(`document.querySelector("main > .place").getBoundingClientRect().left > 300`);
+
+      const { value: again } = await page.run(`(async () => {
+        document.querySelector('.place-menu a[href="/"]').click();
+        const list = document.querySelector("main > .list");
+        const slide = () => list.getAnimations().find(({ id }) => id === "menu-slide");
+        while (slide() === undefined) {
+          await new Promise(requestAnimationFrame);
+        }
+        slide().pause();
+        slide().currentTime = 120;
+        const before = list.getBoundingClientRect().left;
+        const opens = new Promise((resolve) => {
+          new MutationObserver(() => resolve(list.getBoundingClientRect().left)).observe(document.querySelector("main"), { attributeFilter: ["data-menu"] });
+        });
+        list.querySelector("[data-menu-button]").click();
+        return Math.round(Math.abs((await opens) - before));
+      })()`);
+      expect(again, "px that Threads jumps as the menu opens again while it slides in").toBe(0);
     });
   });
 
