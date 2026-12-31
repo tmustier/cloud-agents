@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { covers, retryArgs, suitesFor } from "../scripts/release-plan.ts";
 
@@ -56,7 +56,7 @@ function release(cwd: string, holder: string, env: NodeJS.ProcessEnv = {}): Run 
       RELEASE_RUN: `sh ${join(dir, "suite.sh")}`,
       RELEASE_SETUP: "true",
       RELEASE_WORKTREE: join(dir, `${holder}-release`),
-      RELEASE_TURN_SECONDS: "3",
+      RELEASE_TURN_SECONDS: "60",
       RELEASE_RENEW_SECONDS: "1",
       RELEASE_POLL_SECONDS: "0.3",
       SUITE_LOG: suiteLog,
@@ -114,6 +114,49 @@ async function until(test: () => boolean, ms = 20_000): Promise<void> {
   }
 }
 
+const TURN = "refs/heads/release-turn";
+
+/** A turn as another agent would hold it, renewed now; `nth` tells two of the same moment apart. */
+function turnOf(holder: string, nth: number): string {
+  const origin = join(dir, "origin.git");
+  const now = new Date().toISOString();
+  return git(
+    origin,
+    "commit-tree",
+    git(origin, "hash-object", "-t", "tree", "-w", "/dev/null"),
+    "-m",
+    `release turn held by ${holder}\n\nholder: ${holder}\nkey: other${nth}\nprocess: elsewhere/${nth}\nsince: ${now}\nrenewed: ${now}`,
+  );
+}
+
+function setTurn(sha: string): string {
+  return `git -C '${join(dir, "origin.git")}' update-ref ${TURN} ${sha}`;
+}
+
+/**
+ * A PATH whose git runs one line of the file `script` after each listing of the turn, as another agent that renews
+ * the turn, or gives it back, between this release's listing and its fetch.
+ */
+function gitWithTurnChanges(script: string): string {
+  const bin = join(dir, "bin");
+  const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    [
+      "#!/bin/sh",
+      `'${real}' "$@"`,
+      "status=$?",
+      `if [ "$1" = ls-remote ] && [ "$3" = ${TURN} ] && [ -s '${script}' ]; then`,
+      `  change=$(head -n 1 '${script}'); sed -i 1d '${script}'; PATH='${dirname(real)}':$PATH sh -c "$change"`,
+      "fi",
+      "exit $status",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return `${bin}:${process.env["PATH"] ?? ""}`;
+}
+
 const remote = (cwd: string, ref: string) =>
   git(cwd, "ls-remote", "origin", ref).split(/\s/)[0] ?? "";
 
@@ -167,7 +210,9 @@ describe("npm run release", () => {
       stdout: expect.stringContaining("the turn is held by agent-a"),
     });
     writeFileSync(go, "");
-    expect([await first.status, await second.status]).toEqual([0, 0]);
+    expect([await first.status, await second.status], first.output() + second.output()).toEqual([
+      0, 0,
+    ]);
 
     const released = remote(a, "refs/heads/release");
     git(a, "fetch", "--quiet", "origin");
@@ -241,7 +286,7 @@ describe("npm run release", () => {
     const b = clone("b");
     commit(a, "a.ts");
     commit(b, "b.ts");
-    const dying = release(a, "agent-a", { SUITE_SLEEP: "30" });
+    const dying = release(a, "agent-a", { SUITE_SLEEP: "30", RELEASE_TURN_SECONDS: "6" });
     await until(() => dying.output().includes("running check"));
     process.kill(-dying.pid, "SIGKILL");
     await dying.status;
@@ -249,13 +294,46 @@ describe("npm run release", () => {
     expect(turn).not.toBe("");
 
     const startedAt = Date.now();
-    const next = release(b, "agent-b");
-    expect(await next.status).toBe(0);
+    const next = release(b, "agent-b", { RELEASE_TURN_SECONDS: "6" });
+    expect(await next.status, next.output()).toBe(0);
     expect(next.output()).toContain("waiting: the turn is held by agent-a since");
     expect(next.output()).toMatch(/took over the turn from agent-a, not renewed since/);
     expect(Date.now() - startedAt).toBeGreaterThan(2000);
     git(b, "fetch", "--quiet", "origin");
     expect(git(b, "show", `${remote(b, "refs/heads/release")}:b.ts`)).toContain("b.ts");
+  });
+
+  it("goes on waiting when the turn is renewed or given back between listing it and fetching it", async () => {
+    const origin = join(dir, "origin.git");
+    const b = clone("b");
+    const work = commit(b, "b.ts");
+    const [first, renewed, again] = [1, 2, 3].map((nth) => turnOf("agent-x", nth));
+    git(origin, "update-ref", TURN, first ?? "");
+    const changes = join(dir, "turn-changes");
+    writeFileSync(
+      changes,
+      `${setTurn(renewed ?? "")}\n${setTurn(again ?? "")}\ngit -C '${origin}' update-ref -d ${TURN}\n`,
+    );
+    const waiting = release(b, "agent-b", { PATH: gitWithTurnChanges(changes) });
+    expect(await waiting.status, waiting.output()).toBe(0);
+    expect(waiting.output()).toContain("waiting: the turn is held by agent-x since");
+    expect(readFileSync(changes, "utf8")).toBe("");
+    expect(remote(b, "refs/heads/release")).toBe(work);
+  });
+
+  it("doesn't move release once someone else took the turn, even when it had no time to notice", async () => {
+    const a = clone("a");
+    commit(a, "a.ts");
+    const before = remote(a, "refs/heads/release");
+    const theirs = turnOf("agent-x", 1);
+    const late = release(a, "agent-a", {
+      RELEASE_RENEW_SECONDS: "60",
+      SUITE_HOOK: `[ "$1" = test:offline ] && ${setTurn(theirs)}; true`,
+    });
+    expect(await late.status, late.output()).toBe(1);
+    expect(late.output()).toContain("not released: someone took the turn over");
+    expect(remote(a, "refs/heads/release")).toBe(before);
+    expect(remote(a, TURN)).toBe(theirs);
   });
 
   it("tells agents apart on machines and in folders of the same name", async () => {

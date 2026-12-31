@@ -64,6 +64,19 @@ function run(command: string, args: Array<string>, cwd = root): Ran {
   return { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
+/** Like `run` for what takes minutes: the turn goes on being renewed meanwhile. */
+function runAside(command: string, args: Array<string>, cwd: string): Promise<Ran> {
+  return new Promise((done) => {
+    const proc = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    proc.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    proc.on("error", (error) => done({ status: 1, stdout, stderr: stderr + error.message }));
+    proc.on("close", (code) => done({ status: code ?? 1, stdout, stderr }));
+  });
+}
+
 function git(...args: Array<string>): string {
   const result = run("git", args);
   if (result.status !== 0) {
@@ -119,30 +132,58 @@ function parseTurn(sha: string): Turn {
   };
 }
 
+function hasCommit(sha: string): boolean {
+  return tryGit("cat-file", "-e", `${sha}^{commit}`);
+}
+
+/**
+ * What `list` names on the remote, once `fetchThem` has brought every commit of it here. The turn and the places in
+ * line are new commits at each renewal, so one can be replaced or deleted between listing and fetching: then it
+ * lists again, and it gives up only when the fetch failed for what is still there.
+ */
+function listed<Entry extends { sha: string }>(
+  list: () => Array<Entry>,
+  fetchThem: Array<string>,
+): Array<Entry> {
+  let before = "";
+  for (;;) {
+    const entries = list();
+    if (entries.every(({ sha }) => hasCommit(sha))) {
+      return entries;
+    }
+    const fetched = run("git", ["fetch", "--quiet", REMOTE, ...fetchThem]);
+    if (entries.every(({ sha }) => hasCommit(sha))) {
+      return entries;
+    }
+    const now = entries.map(({ sha }) => sha).join(" ");
+    if (now === before) {
+      throw new Error(`git fetch ${fetchThem.join(" ")}: ${fetched.stderr.trim()}`);
+    }
+    before = now;
+  }
+}
+
 function readTurn(): Turn | undefined {
-  const sha = remoteSha(TURN);
-  if (sha === undefined) {
-    return undefined;
-  }
-  if (!tryGit("cat-file", "-e", `${sha}^{commit}`)) {
-    git("fetch", "--quiet", REMOTE, `+${TURN}:refs/release/turn`);
-  }
-  return parseTurn(sha);
+  const [turn] = listed(() => {
+    const sha = remoteSha(TURN);
+    return sha === undefined ? [] : [{ sha }];
+  }, [`+${TURN}:refs/release/turn`]);
+  return turn && parseTurn(turn.sha);
 }
 
 /** Those in line for the turn, first come first. */
 function readQueue(): Array<Turn & { ref: string }> {
-  const listed = git("ls-remote", REMOTE, `${QUEUE}*`)
-    .trim()
-    .split("\n")
-    .flatMap((line) => {
-      const [sha, ref] = line.split("\t");
-      return sha && ref ? [{ sha, ref }] : [];
-    });
-  if (listed.some(({ sha }) => !tryGit("cat-file", "-e", `${sha}^{commit}`))) {
-    git("fetch", "--quiet", REMOTE, `+${QUEUE}*:refs/release/queue/*`);
-  }
-  return listed
+  return listed(
+    () =>
+      git("ls-remote", REMOTE, `${QUEUE}*`)
+        .trim()
+        .split("\n")
+        .flatMap((line) => {
+          const [sha, ref] = line.split("\t");
+          return sha && ref ? [{ sha, ref }] : [];
+        }),
+    [`+${QUEUE}*:refs/release/queue/*`],
+  )
     .map(({ sha, ref }) => ({ ...parseTurn(sha), ref }))
     .toSorted((a, b) => a.since - b.since || a.key.localeCompare(b.key));
 }
@@ -329,49 +370,71 @@ async function takeTurn(work: string): Promise<{ sha: string; since: number } | 
   }
 }
 
+type Kept = {
+  /** Renews the turn now, and says whether it is still ours. */
+  renew: () => boolean;
+  giveBack: () => Promise<void>;
+};
+
 /** Renews the turn until stopped; calls `lost` if someone else took it. */
-function keepTurn(first: string, since: number, lost: () => void): () => Promise<void> {
+function keepTurn(first: string, since: number, lost: () => void): Kept {
   let current = first;
   let stopped = false;
+  let renewed = Date.now();
+  const lose = () => {
+    if (!stopped) {
+      stopped = true;
+      lost();
+    }
+  };
+  const renew = (): boolean => {
+    if (stopped) {
+      return false;
+    }
+    try {
+      const next = writeTurn(current, since);
+      if (next !== undefined) {
+        current = next;
+        renewed = Date.now();
+        return true;
+      }
+      if (remoteSha(TURN) !== current) {
+        lose();
+      }
+    } catch (error) {
+      say(`could not renew the turn: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (Date.now() - renewed > TURN_MS) {
+      lose();
+    }
+    return false;
+  };
   const done = (async () => {
-    let renewed = Date.now();
     while (!stopped) {
       await sleep(Math.min(RENEW_MS, 1000));
-      if (stopped || Date.now() - renewed < RENEW_MS) {
-        continue;
-      }
-      try {
-        const next = writeTurn(current, since);
-        if (next !== undefined) {
-          current = next;
-          renewed = Date.now();
-          continue;
-        }
-        if (remoteSha(TURN) !== current) {
-          stopped = true;
-          lost();
-        }
-      } catch (error) {
-        say(`could not renew the turn: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      if (!stopped && Date.now() - renewed > TURN_MS) {
-        stopped = true;
-        lost();
+      if (!stopped && Date.now() - renewed >= RENEW_MS) {
+        renew();
       }
     }
   })();
   let given: Promise<void> | undefined;
-  return () => {
-    given ??= (async () => {
-      stopped = true;
-      await done;
-      freeTurn(current);
-    })();
-    return given;
+  return {
+    renew,
+    giveBack: () => {
+      given ??= (async () => {
+        const held = !stopped;
+        stopped = true;
+        await done;
+        if (held) {
+          freeTurn(current);
+        }
+      })();
+      return given;
+    },
   };
 }
 
-function prepareWorktree(commit: string): void {
+async function prepareWorktree(commit: string): Promise<void> {
   if (!existsSync(join(worktree, ".git"))) {
     tryGit("worktree", "prune");
     git("worktree", "add", "--quiet", "--detach", worktree, commit);
@@ -387,7 +450,7 @@ function prepareWorktree(commit: string): void {
   const stampFile = join(worktree, ".wrangler", "release-deps");
   if (!existsSync(stampFile) || readFileSync(stampFile, "utf8") !== stamp) {
     say("installing dependencies in the release checkout");
-    const setup = run("sh", ["-c", SETUP], worktree);
+    const setup = await runAside("sh", ["-c", SETUP], worktree);
     if (setup.status !== 0) {
       throw new Error(`${SETUP} failed in ${worktree}: ${setup.stderr.trim().slice(-2000)}`);
     }
@@ -549,7 +612,7 @@ async function release(full: boolean): Promise<number> {
     return 0;
   }
   let lostTurn = false;
-  const giveBack = keepTurn(turn.sha, turn.since, () => {
+  const { renew, giveBack } = keepTurn(turn.sha, turn.since, () => {
     lostTurn = true;
     say("not released: someone took the turn over while this run had it");
     stopChildren();
@@ -588,7 +651,7 @@ async function release(full: boolean): Promise<number> {
           : ""),
     );
     if (due.length > 0) {
-      prepareWorktree(commit);
+      await prepareWorktree(commit);
     }
     const passes: Array<string> = [];
     let failed: string | undefined;
@@ -635,7 +698,10 @@ async function release(full: boolean): Promise<number> {
       say(`not released: ${failed} didn't pass on ${short(commit)}`);
       return 1;
     }
-    if (lostTurn) {
+    if (lostTurn || !renew()) {
+      if (!lostTurn) {
+        say("not released: the turn could not be renewed before moving release");
+      }
       return 1;
     }
     const now = fetch();
