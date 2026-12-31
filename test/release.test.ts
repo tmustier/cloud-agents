@@ -149,6 +149,15 @@ describe("npm run release", () => {
     await until(() => second.output().includes("waiting: the turn is held by agent-a"));
     const turns = new Set<string>();
     await until(() => turns.add(remote(a, "refs/heads/release-turn")).size > 3);
+    const status = spawnSync(process.execPath, [SCRIPT, "--status"], {
+      cwd: b,
+      encoding: "utf8",
+      env: { ...process.env, ...IDENTITY },
+    });
+    expect(status).toMatchObject({
+      status: 0,
+      stdout: expect.stringContaining("the turn is held by agent-a"),
+    });
     writeFileSync(go, "");
     expect([await first.status, await second.status]).toEqual([0, 0]);
 
@@ -197,6 +206,20 @@ describe("npm run release", () => {
     expect(Date.now() - startedAt).toBeGreaterThan(2000);
     git(b, "fetch", "--quiet", "origin");
     expect(git(b, "show", `${remote(b, "refs/heads/release")}:b.ts`)).toContain("b.ts");
+  });
+
+  it("gives the turn back and stops its suite when it is stopped", async () => {
+    const a = clone("a");
+    commit(a, "a.ts");
+    const before = remote(a, "refs/heads/release");
+    const stopped = release(a, "agent-a", { SUITE_SLEEP: "30" });
+    await until(() => stopped.output().includes("running check"));
+    process.kill(stopped.pid, "SIGTERM");
+    expect(await stopped.status).toBe(130);
+    expect(stopped.output()).toContain("not released: stopped by SIGTERM");
+    expect(remote(a, "refs/heads/release-turn")).toBe("");
+    expect(remote(a, "refs/heads/release")).toBe(before);
+    expect(suiteRuns().filter((run) => run.phase === "end")).toEqual([]);
   });
 
   it("releases the commit it tested when main moves on, and nothing when release was moved meanwhile", async () => {

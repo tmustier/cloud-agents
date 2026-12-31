@@ -270,10 +270,14 @@ function keepTurn(first: string, since: number, lost: () => void): () => Promise
       }
     }
   })();
-  return async () => {
-    stopped = true;
-    await done;
-    freeTurn(current);
+  let given: Promise<void> | undefined;
+  return () => {
+    given ??= (async () => {
+      stopped = true;
+      await done;
+      freeTurn(current);
+    })();
+    return given;
   };
 }
 
@@ -387,6 +391,16 @@ async function release(full: boolean): Promise<number> {
       process.kill(-child.pid, "SIGTERM");
     }
   });
+  const stop = (signal: NodeJS.Signals) => {
+    say(`not released: stopped by ${signal}`);
+    if (child?.pid !== undefined) {
+      process.kill(-child.pid, "SIGTERM");
+    }
+    void giveBack().finally(() => process.exit(130));
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(signal, stop);
+  }
   try {
     const { main, release: before } = fetch();
     if (isAncestor(work, before)) {
