@@ -6,6 +6,7 @@ import { RUNTIME_READY } from "./remote-runtime";
 import { RemoteMachine } from "./remote-machine";
 import type { RemoteLease, RemoteOptions } from "./remote-machine";
 import { E2B_UNSUPPORTED } from "./sandbox-provider";
+import { E2B } from "./sandbox-size";
 
 export type E2bLease = RemoteLease;
 type E2bOptions = Omit<RemoteOptions, "call" | "renewal"> & {
@@ -28,6 +29,7 @@ with open(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600), 'wb') as output:
 export class E2bMachine extends RemoteMachine {
   readonly instance = "e2b";
   readonly image = "e2b/base";
+  readonly sizes = E2B;
   readonly label = "E2B";
   readonly unsupported = E2B_UNSUPPORTED;
   protected readonly run = e2bExec;
@@ -40,7 +42,8 @@ export class E2bMachine extends RemoteMachine {
       },
       call: (call) => {
         if (call.action === "create") {
-          return options.call({ ...call, timeout: LEASE_SECONDS });
+          const { action, memoryMib, attempt } = call;
+          return options.call({ action, memoryMib, attempt, timeout: LEASE_SECONDS });
         }
         if (call.action === "connect") {
           return options.call({ action: "connect", id: call.id, timeout: LEASE_SECONDS });

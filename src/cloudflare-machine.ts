@@ -1,7 +1,7 @@
 import { allocationUsd } from "./cloudflare-costs";
-import { adaptive, allocation } from "./sandbox-size";
+import { adaptive, allocation, CLOUDFLARE } from "./sandbox-size";
 import type { Size } from "./sandbox-size";
-import { SAMPLE_MEMORY } from "./sandbox-usage";
+import { SAMPLE_USAGE } from "./sandbox-usage";
 import type {
   SandboxMachine,
   MachineNetwork,
@@ -84,6 +84,7 @@ const SHELL_ENV = {
 export class CloudflareMachine implements SandboxMachine {
   readonly #container: Container;
   readonly instance: SandboxInstance;
+  readonly sizes = CLOUDFLARE;
   readonly network = "managed";
   readonly desktop = true;
   readonly builtInSkills = true;
@@ -119,7 +120,7 @@ export class CloudflareMachine implements SandboxMachine {
     const entrypoint = [
       "sh",
       "-c",
-      `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch /run/kb-on-demand ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
+      `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch /run/kb-on-demand ${READY}; ${SAMPLE_USAGE} ${WAIT_FOREVER}`,
     ];
 
     this.#container.start({

@@ -19,6 +19,7 @@ import { PI_SESSION_NAME } from "./agent";
 import { isDaemonToken } from "./machine";
 import { repoRefusal } from "./project";
 import type { ProjectChange } from "./agent-projects";
+import { isSandboxSize, isSizeChoice, NO_SUCH_SIZE, SIZE_CHOICES } from "./sandbox-size";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { parseAppBatch } from "./app-events";
@@ -839,6 +840,16 @@ async function answerApi(
         }
         change.sharing = sharing ?? null;
       }
+      if (body["sandboxSize"] !== undefined) {
+        const size = body["sandboxSize"];
+        if (size !== null && !isSizeChoice(size)) {
+          return json(
+            { error: `sandboxSize is ${SIZE_CHOICES.join(", ")}, or null for auto` },
+            400,
+          );
+        }
+        change.sandboxSize = size;
+      }
       if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
         const opened = await control.openProject(body["repo"]);
         if ("error" in opened) {
@@ -861,11 +872,12 @@ async function answerApi(
         }
       };
       if (id === undefined) {
-        const { name, repo, sharing } = change;
+        const { name, repo, sharing, sandboxSize } = change;
         const added = await control.addProject({
           name: name ?? "",
           ...(typeof repo === "string" && { repo }),
           ...(typeof sharing === "string" && { sharing }),
+          ...(sandboxSize && { sandboxSize }),
         });
         if ("error" in added) {
           return json(added, 400);
@@ -1856,6 +1868,10 @@ async function answerApi(
           }
           spawnInput.sandboxProvider = body["sandboxProvider"];
         }
+        const sandboxSize = body["sandboxSize"];
+        if (sandboxSize !== undefined && !isSandboxSize(sandboxSize)) {
+          return json({ error: NO_SUCH_SIZE }, 400);
+        }
         if (body["parentId"] !== undefined) {
           if (typeof body["parentId"] !== "string" || body["parentId"].trim() === "") {
             return json({ error: "a parent agent id is required" }, 400);
@@ -1960,10 +1976,13 @@ async function answerApi(
             ...spawnInput,
             status: "idle",
           });
-          await startIdleAgent(record, project, usesSandboxSettings);
+          await startIdleAgent(record, project, usesSandboxSettings, sandboxSize);
           return json(record, created ? 201 : 200);
         }
         const first: FirstMessage = {};
+        if (sandboxSize !== undefined) {
+          first.sandboxSize = sandboxSize;
+        }
         if (project !== undefined) {
           first.project = project;
         }

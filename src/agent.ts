@@ -391,7 +391,15 @@ import { withLastingCommands, withWakeParameter } from "./lasting-commands";
 import { isDaemonToken, isDesktopBookkeeping, isDaemonBookkeeping, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
-import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
+import {
+  isSandboxSize,
+  legacySize,
+  NO_SUCH_SIZE,
+  rememberedSize,
+  rememberSize,
+  SANDBOX_SIZES,
+} from "./sandbox-size";
+import type { SandboxSize, SizeChoice } from "./sandbox-size";
 import { SandboxRest } from "./sandbox-rest";
 import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
@@ -875,13 +883,17 @@ export class Agent extends DurableObject<Env> {
           preferred: async () => {
             const { size: own, measured } = rememberedSize(ctx.storage.kv);
             const project = ctx.storage.kv.get<Project>("project");
+            const chosen = await this.#pickedSize();
+            if (chosen !== undefined) {
+              return { chosen, own, measured };
+            }
             if (!project) {
               return { own, measured };
             }
             try {
               const hint = await (
                 await this.#control()
-              ).sandboxSize(project.repo, of?.parentId !== undefined, true);
+              ).sandboxSize(project.repo, of?.parentId !== undefined, "all sizes");
               // A busy Control on the previous Worker returns just the size during rollout.
               return { own, measured, ...(typeof hint === "string" ? { project: hint } : hint) };
             } catch (error) {
@@ -899,8 +911,10 @@ export class Agent extends DurableObject<Env> {
             if (project !== undefined) {
               try {
                 const control = await this.#control();
-                await control.noteOutgrownSandbox(project.repo, legacySize(sample.size), {
+                const size = sample.shared ?? sample.size;
+                await control.noteOutgrownSandbox(project.repo, legacySize(size), {
                   ...sample,
+                  size,
                   child: of?.parentId !== undefined,
                 });
               } catch (error) {
@@ -3320,15 +3334,51 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
+  /** The size that this agent picked, or else its project. */
+  async #pickedSize(): Promise<SizeChoice | undefined> {
+    const own = this.ctx.storage.kv.get<SandboxSize>("sandboxSize");
+    if (own !== undefined) {
+      return own === "auto" ? undefined : own;
+    }
+    const record = this.ctx.storage.kv.get<AgentRecord>("record");
+    if (record === undefined) {
+      return undefined;
+    }
+    try {
+      return await this.#controlFor(record.owner).pickedSandboxSize(record.id);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
+      console.log(JSON.stringify({ event: "picked_size_failed", error: formatError(error) }));
+      return undefined;
+    }
+  }
+
   #sandboxStopTool(): ToolRegistration {
     return {
       name: "sandbox_stop",
       description:
-        "Back up /workspace and stop this machine, for example after it runs out of memory. The next command starts a fresh one with those files. /tmp, running programs, servers and terminal sessions are lost. A command or scheduled script still running prevents the stop.",
-      parameters: { type: "object", properties: {} },
+        "Back up /workspace and stop this machine, for example after it runs out of memory or to pick its size. The next command starts a fresh one with those files. /tmp, running programs, servers and terminal sessions are lost. A command or scheduled script still running prevents the stop.",
+      parameters: {
+        type: "object",
+        properties: {
+          size: {
+            type: "string",
+            enum: [...SANDBOX_SIZES],
+            description:
+              "Memory of your machines from now on. 8gb has 4 CPUs and 16gb has 8, for large builds such as Rust; E2B ends at 6gb with 2 CPUs. auto follows what your commands needed. Omit to keep what holds now.",
+          },
+        },
+      },
       replay: "unsafe",
-      execute: async () => {
+      execute: async (args) => {
+        const size = isJsonObject(args) ? args["size"] : undefined;
+        if (size !== undefined && !isSandboxSize(size)) {
+          return toolSays(NO_SUCH_SIZE, true);
+        }
         const warning = await this.sandbox.stopForAgent();
+        if (size !== undefined) {
+          this.ctx.storage.kv.put("sandboxSize", size);
+        }
         return toolSays(warning ?? "Sandbox stopped. Your next command starts it again.");
       },
     };
@@ -3638,6 +3688,12 @@ export class Agent extends DurableObject<Env> {
               description:
                 "Sandbox provider for this child. All include headless Chrome and agent-browser. E2B and Sailbox have proxied HTTP(S), delegated credentials, GitHub, knowledge base, built-in skill files and memory pause; no direct internet, desktop, previews, network routing or Antigravity. Some document tools need installing. Omit to use the owner's default when eligible.",
             },
+            sandboxSize: {
+              type: "string",
+              enum: [...SANDBOX_SIZES],
+              description:
+                "Memory of the child's sandbox. Omit for its project's size, or one that grows with what its commands need. 8gb has 4 CPUs and 16gb has 8, for large builds such as Rust.",
+            },
             repo: {
               type: "string",
               description:
@@ -3747,6 +3803,12 @@ export class Agent extends DurableObject<Env> {
             return toolSays(`${modes.error}. Nothing was started.`, true);
           }
           const first: FirstMessage = modes;
+          if (args["sandboxSize"] !== undefined) {
+            if (!isSandboxSize(args["sandboxSize"])) {
+              return toolSays(NO_SUCH_SIZE, true);
+            }
+            first.sandboxSize = args["sandboxSize"];
+          }
           if (typeof args["repo"] === "string" && args["repo"].trim() !== "") {
             const refusal = repoRefusal(resolvedTarget);
             if (refusal !== undefined) {
@@ -4955,6 +5017,9 @@ export class Agent extends DurableObject<Env> {
         this.ctx.storage.kv.put("usesSandboxSettings", true);
       }
       this.ctx.storage.kv.put("record", record);
+      if (first.sandboxSize !== undefined) {
+        this.ctx.storage.kv.put("sandboxSize", first.sandboxSize);
+      }
       this.#assigned(record);
       this.#takeProject(first.project);
     }
@@ -5011,12 +5076,16 @@ export class Agent extends DurableObject<Env> {
     record: AgentRecord,
     project: Project,
     usesSandboxSettings: boolean,
+    sandboxSize?: SandboxSize,
   ): Promise<void> {
     await this.#takeInstructions(record.owner, "sandbox");
     const { kv } = this.ctx.storage;
     if (!kv.get("record")) {
       if (usesSandboxSettings) {
         kv.put("usesSandboxSettings", true);
+      }
+      if (sandboxSize !== undefined) {
+        kv.put("sandboxSize", sandboxSize);
       }
       kv.put("folder", `${PI_AGENTS}/${record.id}`);
       kv.put("piSession", true);

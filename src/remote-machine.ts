@@ -1,6 +1,7 @@
 import { KB_BOOTSTRAP } from "./remote-bootstrap";
-import { adaptive, allocation, memoryTier } from "./sandbox-size";
-import { SAMPLE_MEMORY } from "./sandbox-usage";
+import { adaptive, allocation, memoryTier, within } from "./sandbox-size";
+import type { Ladder, Size } from "./sandbox-size";
+import { CPU_BUSY, SAMPLE_USAGE } from "./sandbox-usage";
 import { GuestNetwork } from "./guest-network";
 import { parseJsonObject } from "./parse";
 import { IMAGE, READY, CA } from "./sandbox-machine";
@@ -195,13 +196,16 @@ export function transitionRemoteLease(
   }
 }
 
+export type RemoteSize = { cpu: number; memoryMib: number; diskGb: number };
+
 export type RemoteOptions = {
   load: () => RemoteLease | undefined;
   save: (lease: RemoteLease | undefined) => void;
   call: (
     call:
-      | { action: "create"; memoryMib: number; attempt: string }
-      | { action: "connect" | "pause" | "remove"; id: string }
+      | ({ action: "create"; attempt: string } & RemoteSize)
+      | { action: "connect"; id: string; atLeast?: RemoteSize }
+      | { action: "pause" | "remove"; id: string }
       | { action: "process"; id: string; request: Request },
   ) => Promise<Response>;
   daemon: () => Promise<Response>;
@@ -219,6 +223,9 @@ export abstract class RemoteMachine implements SandboxMachine {
   abstract readonly image: string;
   abstract readonly label: string;
   abstract readonly unsupported: string;
+  abstract readonly sizes: Ladder;
+  /** Whether a machine that exists can be given a larger size. */
+  protected readonly resizes: boolean = false;
   protected abstract install(): Promise<void>;
   protected abstract run: RemoteExec;
   abstract allocation(instance: string, ms: number): number | undefined;
@@ -345,15 +352,22 @@ export abstract class RemoteMachine implements SandboxMachine {
       await this.destroy();
     }
     this.lastStart = this.lease ? { from: "memory", machineId: this.lease.id } : { from: "image" };
-    const memoryMib = allocation(adaptive(instance) ? instance : "compact").memoryMib;
-    if (this.lease && adaptive(instance) && this.lease.memory < memoryMib) {
+    const wanted = this.#wanted(adaptive(instance) ? instance : "compact");
+    const outgrown = adaptive(instance) && this.#isSmaller(this.lease, wanted);
+    if (outgrown && !this.resizes) {
       await this.destroy();
     }
     const prior = this.lease;
     // A machine that its provider paused may have left the relay a tunnel that no longer carries anything.
     await this.#proxy?.disconnect(prior?.id);
     const until = this.options.renewal ? Date.now() + 1000 * this.options.renewal.seconds : null;
-    const resumed = prior && (await this.options.call({ action: "connect", id: prior.id }));
+    const resumed =
+      prior &&
+      (await this.options.call({
+        action: "connect",
+        id: prior.id,
+        ...(outgrown && { atLeast: wanted }),
+      }));
     if (resumed?.status === 404) {
       this.#keep(transitionRemoteLease(prior, { kind: "died" }));
     }
@@ -365,7 +379,7 @@ export abstract class RemoteMachine implements SandboxMachine {
         ? resumed
         : await this.options.call({
             action: "create",
-            memoryMib,
+            ...wanted,
             attempt: crypto.randomUUID(),
           });
     const { id, cpu, memory, until: endAt } = parseJsonObject(await response.text());
@@ -385,13 +399,16 @@ export abstract class RemoteMachine implements SandboxMachine {
           capped: this.#capped(expiry),
         }),
       );
+      if (outgrown && !this.#isSmaller(this.lease, wanted)) {
+        await this.#countAnew();
+      }
       return "resumed";
     }
     this.#keep(transitionRemoteLease(this.lease, { kind: "created", id, cpu, memory, until }));
     try {
-      if (cpu !== 2 || memory !== memoryMib) {
+      if (cpu !== wanted.cpu || memory !== wanted.memoryMib) {
         throw new Error(
-          `${this.label} allocated ${cpu} vCPUs and ${memory} MiB instead of 2 vCPUs and ${memoryMib} MiB`,
+          `${this.label} allocated ${cpu} vCPUs and ${memory} MiB instead of ${wanted.cpu} vCPUs and ${wanted.memoryMib} MiB`,
         );
       }
       await this.install();
@@ -401,6 +418,41 @@ export abstract class RemoteMachine implements SandboxMachine {
       await this.destroy();
       throw error;
     }
+  }
+  #wanted(size: Size): RemoteSize {
+    const { vcpu, memoryMib, diskMb } = allocation(within(size, this.sizes), this.sizes);
+    return { cpu: vcpu, memoryMib, diskGb: diskMb / 1000 };
+  }
+  #isSmaller(lease: RemoteLeaseState | undefined, { cpu, memoryMib }: RemoteSize) {
+    return lease !== undefined && (lease.memory < memoryMib || lease.cpu < cpu);
+  }
+  /** What kept the CPUs busy before says nothing about the larger machine. */
+  async #countAnew() {
+    const process = await this.process(["rm", "-f", CPU_BUSY]);
+    await process.exitCode;
+  }
+  async grow(size: Size): Promise<boolean> {
+    const lease = this.lease;
+    const wanted = this.#wanted(size);
+    if (!this.resizes || lease?.phase !== "running" || !this.#isSmaller(lease, wanted)) {
+      return false;
+    }
+    const response = await this.options.call({ action: "connect", id: lease.id, atLeast: wanted });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return false;
+    }
+    const { cpu, memory } = parseJsonObject(await response.text());
+    if (typeof cpu !== "number" || typeof memory !== "number" || this.lease !== lease) {
+      return false;
+    }
+    const next = { ...lease, cpu, memory };
+    this.#keep(next);
+    if (this.#isSmaller(next, wanted)) {
+      return false;
+    }
+    await this.#countAnew();
+    return true;
   }
   protected async bootstrap(script: string, asset: Response) {
     if (!asset.ok || !asset.body) {
@@ -419,7 +471,7 @@ chmod +x /usr/local/bin/pi-env
 ${this.network === "proxy" ? KB_BOOTSTRAP : ""}
 printf '%s' '${this.image}' > ${IMAGE}
 touch ${READY}
-${SAMPLE_MEMORY}`;
+${SAMPLE_USAGE}`;
   }
   async exec(argv: Array<string>, options?: ProcessOptions) {
     if (!this.running) {

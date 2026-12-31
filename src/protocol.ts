@@ -1,3 +1,4 @@
+import type { SandboxSize } from "./sandbox-size";
 import { FILE_LIST, SANDBOX_FILE_LIST } from "../clients/pi-roam/shared/file-list.ts";
 import type { SandboxProvider } from "./sandbox-provider.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
@@ -124,6 +125,8 @@ export type FirstMessage = Omit<AgentSettings, "model"> & {
   files?: Array<FileRef>;
   /** Where the agent starts. */
   project?: Project;
+  /** The size picked for its sandbox, or `auto` for what it needs, whatever its project picked. */
+  sandboxSize?: SandboxSize;
 };
 
 export type AgentFleetReport = {

@@ -3,6 +3,8 @@ import type { CostSource, SourceHome } from "./cost-sources.ts";
 import { parseSharing } from "./sharing.ts";
 import type { Sharing } from "./sharing.ts";
 import type { Sql } from "./sql.ts";
+import { isSizeChoice } from "./sandbox-size.ts";
+import type { SizeChoice } from "./sandbox-size.ts";
 
 /** A named group of one member's agents. */
 export type AgentProject = {
@@ -12,26 +14,40 @@ export type AgentProject = {
   repo?: string;
   /** How its agents are shared; left out when they follow the workspace. */
   sharing?: Sharing;
+  /** The size of its agents' sandboxes; left out when it follows what they need. */
+  sandboxSize?: SizeChoice;
 };
 
 /** One agent that removing the project or changing its sharing affects. */
 export type AffectedAgent = { name: string; child: boolean; archived: boolean };
 
 /** What `PUT /projects/:id` changes. `null` takes the repository away, or lets the agents follow the workspace. */
-export type ProjectChange = { name?: string; repo?: string | null; sharing?: Sharing | null };
+export type ProjectChange = {
+  name?: string;
+  repo?: string | null;
+  sharing?: Sharing | null;
+  sandboxSize?: SizeChoice | null;
+};
 
 // agent-default (not a user rule): 2026-12-26 — a name has to fit a heading of the list.
 const MAX_NAME = 60;
 
-type Row = { id: string; name: string; repo: string | null; sharing: string | null };
+type Row = {
+  id: string;
+  name: string;
+  repo: string | null;
+  sharing: string | null;
+  sandbox_size: string | null;
+};
 
-function projectOf({ id, name, repo, sharing }: Row): AgentProject {
+function projectOf({ id, name, repo, sharing, sandbox_size: size }: Row): AgentProject {
   const parsed = parseSharing(sharing);
   return {
     id,
     name,
     ...(repo !== null && { repo }),
     ...(parsed !== undefined && { sharing: parsed }),
+    ...(isSizeChoice(size) && { sandboxSize: size }),
   };
 }
 
@@ -54,6 +70,10 @@ export class AgentProjects {
     sql.exec(`CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, repo TEXT COLLATE NOCASE, sharing TEXT,
       created_at INTEGER NOT NULL)`);
+    const columns = sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('projects')");
+    if (!columns.toArray().some(({ name }) => name === "sandbox_size")) {
+      sql.exec("ALTER TABLE projects ADD COLUMN sandbox_size TEXT");
+    }
     sql.exec(
       "CREATE TABLE IF NOT EXISTS cost_projects (source TEXT PRIMARY KEY, project TEXT NOT NULL) WITHOUT ROWID",
     );
@@ -61,7 +81,7 @@ export class AgentProjects {
 
   catalog(): Array<AgentProject> {
     return this.#sql
-      .exec<Row>("SELECT id, name, repo, sharing FROM projects ORDER BY name")
+      .exec<Row>("SELECT id, name, repo, sharing, sandbox_size FROM projects ORDER BY name")
       .toArray()
       .map(projectOf);
   }
@@ -70,7 +90,7 @@ export class AgentProjects {
   all(): Array<AgentProject & { agents: number }> {
     return this.#sql
       .exec<Row & { agents: number }>(
-        `SELECT id, name, repo, sharing, COALESCE(roots,0) AS agents FROM projects
+        `SELECT id, name, repo, sharing, sandbox_size, COALESCE(roots,0) AS agents FROM projects
          LEFT JOIN (SELECT project, COUNT(*) AS roots FROM agents
            WHERE parent_id IS NULL AND archived_at IS NULL GROUP BY project)
          ON project = projects.id ORDER BY name`,
@@ -81,7 +101,7 @@ export class AgentProjects {
 
   get(id: string): AgentProject | undefined {
     const [row] = this.#sql
-      .exec<Row>("SELECT id, name, repo, sharing FROM projects WHERE id = ?", id)
+      .exec<Row>("SELECT id, name, repo, sharing, sandbox_size FROM projects WHERE id = ?", id)
       .toArray();
     return row === undefined ? undefined : projectOf(row);
   }
@@ -90,7 +110,7 @@ export class AgentProjects {
   ofRepo(repo: string): AgentProject {
     const [row] = this.#sql
       .exec<Row>(
-        "SELECT id, name, repo, sharing FROM projects WHERE repo = ? ORDER BY created_at, id LIMIT 1",
+        "SELECT id, name, repo, sharing, sandbox_size FROM projects WHERE repo = ? ORDER BY created_at, id LIMIT 1",
         repo,
       )
       .toArray();
@@ -105,18 +125,19 @@ export class AgentProjects {
   }
 
   /** Throws an Error when the name is taken or is none. */
-  add({ name: given, repo, sharing }: Omit<AgentProject, "id">): AgentProject {
+  add({ name: given, repo, sharing, sandboxSize }: Omit<AgentProject, "id">): AgentProject {
     const name = projectName(given);
     if (this.#isTaken(name)) {
       throw new Error(`There is a project ${name} already.`);
     }
     const id = crypto.randomUUID();
     this.#sql.exec(
-      "INSERT INTO projects (id, name, repo, sharing, created_at) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO projects (id, name, repo, sharing, sandbox_size, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       id,
       name,
       repo ?? null,
       sharing ?? null,
+      sandboxSize ?? null,
       Date.now(),
     );
     return {
@@ -124,6 +145,7 @@ export class AgentProjects {
       name,
       ...(repo !== undefined && { repo }),
       ...(sharing !== undefined && { sharing }),
+      ...(sandboxSize !== undefined && { sandboxSize }),
     };
   }
 
@@ -139,11 +161,13 @@ export class AgentProjects {
     }
     const repo = change.repo === undefined ? before.repo : (change.repo ?? undefined);
     const sharing = change.sharing === undefined ? before.sharing : (change.sharing ?? undefined);
+    const size = change.sandboxSize === undefined ? before.sandboxSize : change.sandboxSize;
     this.#sql.exec(
-      "UPDATE projects SET name = ?, repo = ?, sharing = ? WHERE id = ?",
+      "UPDATE projects SET name = ?, repo = ?, sharing = ?, sandbox_size = ? WHERE id = ?",
       name,
       repo ?? null,
       sharing ?? null,
+      size ?? null,
       id,
     );
     return this.get(id);

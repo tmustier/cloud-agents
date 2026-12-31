@@ -25,6 +25,15 @@ function setUp(agents: ReadonlyArray<Kept> = []) {
 }
 
 describe("projects", () => {
+  it("made before a size could be picked keep working", () => {
+    const { sql } = setUp();
+    sql.exec("ALTER TABLE projects DROP COLUMN sandbox_size");
+    sql.exec("INSERT INTO projects VALUES ('old', 'Old', NULL, NULL, 1)");
+    const projects = new AgentProjects(sql);
+    expect(projects.get("old")).toEqual({ id: "old", name: "Old" });
+    expect(projects.change("old", { sandboxSize: "8gb" })?.sandboxSize).toBe("8gb");
+  });
+
   it("have a name of their own, with or without a repository", () => {
     const { projects } = setUp();
     const trip = projects.add({ name: "  Australia   2026 " });
@@ -50,7 +59,13 @@ describe("projects", () => {
       sharing: "view",
     });
     expect(projects.change(id, { name: "WEBSITE", sharing: null })?.name).toBe("WEBSITE");
-    expect(projects.change(id, { repo: null })).toEqual({ id, name: "WEBSITE" });
+    expect(projects.change(id, { sandboxSize: "16gb" })?.sandboxSize).toBe("16gb");
+    expect(projects.change(id, { repo: null })).toEqual({
+      id,
+      name: "WEBSITE",
+      sandboxSize: "16gb",
+    });
+    expect(projects.change(id, { sandboxSize: null })).toEqual({ id, name: "WEBSITE" });
     expect(() => projects.change(id, { name: "trip" })).toThrow("already");
     expect(projects.change("none", { name: "x" })).toBeUndefined();
   });

@@ -1,11 +1,14 @@
 import { relayedHere } from "./relayed-here";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { isJsonObject } from "./parse";
+import { formatError, isJsonObject } from "./parse";
+import type { RemoteSize } from "./remote-machine";
 import { SAILBOX_NO_KEY } from "./sandbox-provider";
 
 export type SailboxCall =
-  | { action: "create"; memoryMib: number; attempt: string }
-  | { action: "connect" | "pause" | "remove"; id: string }
+  // The Worker before sizes had CPUs sends just the memory.
+  | ({ action: "create"; attempt: string; memoryMib: number } & Partial<RemoteSize>)
+  | { action: "connect"; id: string; atLeast?: RemoteSize }
+  | { action: "pause" | "remove"; id: string }
   | { action: "process"; id: string; request: Request };
 
 type Authority = {
@@ -27,6 +30,13 @@ async function read(response: Response, operation: string): Promise<JsonObject> 
   }
   return info;
 }
+
+// agent-default (not a user rule): 2026-12-30 — at least 16 GiB of disk.
+const limits = ({ cpu, memoryMib, diskGb }: RemoteSize) => ({
+  vcpu_count: cpu,
+  memory_limit_gib: Math.max(2, Math.ceil(memoryMib / 1024)),
+  state_disk_limit_gib: Math.max(16, diskGb),
+});
 
 export async function sailboxAppId(key: string, send: typeof fetch = fetch): Promise<string> {
   const response = await send("https://api.sailresearch.com/v1/apps/find", {
@@ -144,10 +154,7 @@ export async function sailboxRequest(
         external_id: agentId,
         image: { base: "BASE_IMAGE_DEVBOX" },
         egress_policy: { no_network: true },
-        // agent-default (not a user rule): 2026-12-30
-        vcpu_count: 2,
-        memory_limit_gib: Math.max(2, Math.ceil(call.memoryMib / 1024)),
-        state_disk_limit_gib: 16,
+        ...limits({ cpu: 2, diskGb: 16, ...call }),
         terminate_after_idle_seconds: 7 * 86_400,
       }),
     });
@@ -202,7 +209,8 @@ export async function sailboxRequest(
   if (info.status === "terminated" || info.status === "failed") {
     return forget(404);
   }
-  const { memory_mib: memory, vcpu_count: cpu, egress_policy: policy } = info;
+  let { memory_mib: memory, vcpu_count: cpu } = info;
+  const { egress_policy: policy } = info;
   if (
     !isJsonObject(policy) ||
     !isJsonObject(policy.document) ||
@@ -225,6 +233,33 @@ export async function sailboxRequest(
   }
   if (call.action === "create") {
     await control.sailboxAccess(agentId, id);
+  } else if (call.atLeast) {
+    // Limits change on the running machine and keep its processes: https://docs.sailresearch.com/sailbox-sdk#set_limits
+    try {
+      const { cpu: cpus, memoryMib, diskGb } = call.atLeast;
+      const init = {
+        ...options,
+        method: "POST",
+        body: JSON.stringify(
+          limits({
+            cpu: Math.max(cpu, cpus),
+            memoryMib: Math.max(memory, memoryMib),
+            diskGb: Math.max(diskGb, Number(info.state_disk_size_gib) || 0),
+          }),
+        ),
+      };
+      const grown = await read(await send(`${url}/set-limits`, init), "set-limits");
+      if (typeof grown.memory_mib === "number" && typeof grown.vcpu_count === "number") {
+        memory = grown.memory_mib;
+        cpu = grown.vcpu_count;
+      }
+    } catch (error) {
+      // The machine is up as it was, for example when the organisation's CPUs are all in use.
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "sailbox_not_grown", agentId, error: formatError(error) }),
+      );
+    }
   }
   return Response.json({ id, cpu, memory });
 }

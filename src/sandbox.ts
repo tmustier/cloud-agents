@@ -73,7 +73,7 @@ import { parseUsage, READ_USAGE } from "./sandbox-usage";
 import { longestSleep, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, SandboxStart, StartStage, WakeReason } from "./sandbox-usage";
-import { adaptive, allocation, larger, needs, preferredSize } from "./sandbox-size";
+import { adaptive, allocation, larger, needs, preferredSize, within } from "./sandbox-size";
 import type { PreferredSize, SizeSample } from "./sandbox-size";
 import {
   beginWorkspaceRestore,
@@ -693,6 +693,8 @@ export class Sandbox {
   #allocatedAt: number | undefined;
   #lastAttempt = 0;
   #oomKills = 0;
+  /** The run whose agent was told that its commands could use more CPUs. */
+  #toldOfCpus: number | undefined;
 
   constructor(options: {
     machine: SandboxMachine;
@@ -1709,9 +1711,9 @@ fi`,
       const instance = this.#running;
       const tier = this.#machine.memoryTier;
       const need = tier
-        ? needs(tier.size, { ...usage, diskUsed: 0 })
+        ? needs(tier.size, { ...usage, diskUsed: 0 }, this.#machine.sizes)
         : this.managedNetwork && adaptive(instance)
-          ? needs(instance, usage)
+          ? needs(instance, usage, this.#machine.sizes)
           : undefined;
       const sample: SandboxEvent = {
         event: "sandbox_usage",
@@ -1725,26 +1727,49 @@ fi`,
       }
       this.#record(sample);
       const current = tier?.size ?? instance;
+      const moveTo = need?.moveTo;
       const more =
-        need?.moveTo &&
+        moveTo &&
         adaptive(current) &&
-        allocation(need.moveTo).memoryMib > allocation(current).memoryMib &&
+        allocation(moveTo).memoryMib > allocation(current).memoryMib &&
         startedAt !== undefined;
       if (need && this.#startedAt !== undefined) {
         await this.#size.remember({
           run: `${this.#agentId}:${this.#startedAt}`,
           size: need.size,
+          shared: need.shared,
           measured: usage.peakAnon > 0 || usage.oomKills > 0,
           ...(usage.oomKills > this.#oomKills && more && { oom: true }),
         });
       }
-      if (usage.oomKills > this.#oomKills && startedAt === this.#startedAt && this.running) {
-        this.#oomKills = usage.oomKills;
-        this.#rememberActivity();
-        const next = more
-          ? "The next start will have more memory. If still on that machine, you can call sandbox_stop to save /workspace and stop it, then rerun the command."
-          : "There is no automatic memory increase available. Running fewer jobs at once may help.";
-        this.#tellAgent(`The sandbox ran out of memory and the kernel killed a process. ${next}`);
+      const ranOut = usage.oomKills > this.#oomKills;
+      const isShortOfCpus =
+        more && need.causes.includes("cpu") && this.#toldOfCpus !== this.#startedAt;
+      if ((ranOut || isShortOfCpus) && startedAt === this.#startedAt && this.running) {
+        const { chosen } = await this.#size.preferred();
+        const isPicked = chosen !== undefined;
+        const grown = more && !isPicked && (await this.#machine.grow?.(moveTo)) === true;
+        const { vcpu, memoryMib } = allocation(more ? moveTo : "compact", this.#machine.sizes);
+        const larger = `${vcpu} CPUs and ${memoryMib / 1024} GiB`;
+        const next = grown
+          ? `This machine now has ${larger}, with everything on it as it was.`
+          : isPicked
+            ? `Its size (${chosen}) was picked, so it stays that size. sandbox_stop can pick another.`
+            : more
+              ? `The next start will have ${larger}. sandbox_stop saves /workspace and stops this machine, so that your next command runs on the new one.`
+              : "There is no larger size here.";
+        if (ranOut) {
+          this.#oomKills = usage.oomKills;
+          this.#rememberActivity();
+          this.#tellAgent(
+            `The sandbox ran out of memory and the kernel killed a process. ${next} Running fewer jobs at once also takes less memory.`,
+          );
+        } else if (!isPicked) {
+          this.#toldOfCpus = this.#startedAt;
+          this.#tellAgent(
+            `Your commands kept all CPUs of this sandbox busy for ${Math.round((usage.cpuFullSeconds ?? 0) / 60)} minutes. ${next}`,
+          );
+        }
       }
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -2355,12 +2380,13 @@ CHECK`);
         if (this.#machine.memoryTier) {
           preferred = await this.#size.preferred();
           if (!hasLostWork || !this.#machine.paused) {
-            target = preferredSize(preferred);
+            target = within(preferredSize(preferred), this.#machine.sizes);
           }
           this.#running = minimum;
         } else if (this.managedNetwork && adaptive(minimum)) {
           preferred = await this.#size.preferred();
-          this.#running = larger(minimum, preferredSize(preferred));
+          const size = preferredSize(preferred);
+          this.#running = preferred.chosen === undefined ? larger(minimum, size) : size;
           target = this.#running;
         } else {
           this.#running = minimum;

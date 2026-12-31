@@ -206,8 +206,8 @@ import {
 import { printedModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
-import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
-import type { SizeSample } from "./sandbox-size";
+import { earlierSizes, legacySize, rememberedSize, rememberSize } from "./sandbox-size";
+import type { SizeChoice, SizeSample } from "./sandbox-size";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
 import {
@@ -5138,13 +5138,21 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.keep(snapshot, generation);
   }
 
-  sandboxSize(repo: string, child?: boolean, withPressure = false) {
+  /** What the project of one of the owner's agents picked for its sandboxes. */
+  pickedSandboxSize(agentId: string): SizeChoice | undefined {
+    const agent = this.agent(this.#owner(), agentId);
+    return agent?.project && this.#projects.get(agent.project.id)?.sandboxSize;
+  }
+
+  sandboxSize(repo: string, child?: boolean, withPressure: boolean | "all sizes" = false) {
     const { size, repeatedOom, oomFloor } = rememberedSize(this.ctx.storage.kv, {
       repo,
       child: child ?? false,
     });
     if (withPressure) {
-      return { project: size, repeatedOom, oomFloor };
+      return withPressure === "all sizes"
+        ? { project: size, repeatedOom, oomFloor }
+        : { ...earlierSizes(size, oomFloor), repeatedOom };
     }
     return child === undefined ? legacySize(size) : size;
   }

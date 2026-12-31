@@ -1,3 +1,4 @@
+import { SANDBOX_SIZES, SIZE_CHOICES } from "../sandbox-size.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { askLines, askView } from "../ask-view.ts";
 import { parseWorkspaceChanges } from "../changes.ts";
@@ -851,6 +852,11 @@ export function createRemoteSurface(
           repo: { type: "string", description: "GitHub repository owner/name[@branch]." },
           target: { type: "string", description: '"sandbox" or "runner:<id>".' },
           sandboxProvider: { type: "string", enum: ["cloudflare", "e2b", "sailbox"] },
+          sandboxSize: {
+            type: "string",
+            enum: [...SANDBOX_SIZES],
+            description: "Memory of its sandbox; 8gb has 4 CPUs and 16gb has 8, for large builds.",
+          },
           cwd: { type: "string", description: "Working directory (for runner targets)." },
           allowedDomains: {
             type: "array",
@@ -890,6 +896,7 @@ export function createRemoteSurface(
           "repo",
           "target",
           "sandboxProvider",
+          "sandboxSize",
           "cwd",
           "network",
           "profile",
@@ -2004,6 +2011,10 @@ export function createRemoteSurface(
             type: ["string", "null"],
             description: '"private", "view", "prompt", or null to follow workspace default.',
           },
+          sandboxSize: {
+            type: ["string", "null"],
+            description: `Memory of its agents' sandboxes: ${SIZE_CHOICES.join(", ")}, or null for what they need. 8gb has 4 CPUs and 16gb has 8, for large builds.`,
+          },
         },
         required: ["action"],
         additionalProperties: false,
@@ -2024,6 +2035,7 @@ export function createRemoteSurface(
               name,
               ...(typeof args["repo"] === "string" && { repo: args["repo"] }),
               ...(typeof args["sharing"] === "string" && { sharing: args["sharing"] }),
+              ...(typeof args["sandboxSize"] === "string" && { sandboxSize: args["sandboxSize"] }),
             }),
           );
         }
@@ -2040,6 +2052,9 @@ export function createRemoteSurface(
           }
           if (Object.hasOwn(args, "sharing") && args["sharing"] !== undefined) {
             payload["sharing"] = args["sharing"];
+          }
+          if (Object.hasOwn(args, "sandboxSize") && args["sandboxSize"] !== undefined) {
+            payload["sandboxSize"] = args["sandboxSize"];
           }
           return jsonResult(
             await apiObject(api, "PUT", `/projects/${encodePathSegment(id, "projectId")}`, payload),

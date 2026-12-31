@@ -1,3 +1,4 @@
+import { CLOUDFLARE } from "../src/sandbox-size";
 import type { Observation } from "everystate";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { Sandbox } from "../src/sandbox";
@@ -156,6 +157,7 @@ function setUpPausable() {
     },
     image: "e2b/test",
     instance: "e2b",
+    sizes: CLOUDFLARE,
     network: "proxy",
     builtInSkills: false,
     antigravity: false,

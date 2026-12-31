@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { expect, it } from "vite-plus/test";
 import { packWorkspace, workspaceChanges } from "../src/workspace-pack";
 
+const small = (script: string) => script.replace("> 1000000", "> 1000");
+
 it.runIf(process.platform === "linux")(
   "keeps work in the portable backup and lets project setup rebuild ignored installs",
   () => {
@@ -103,4 +105,44 @@ touch node_modules/pkg-{1..100}`);
       rmSync(cwd, { recursive: true, force: true });
     }
   },
+);
+
+it.runIf(process.platform === "linux")(
+  "keeps exact times and links, and leaves out large caches that no one tracks",
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), "backup-"));
+    const run = (script: string) =>
+      execFileSync("bash", ["-ec", script], { cwd, encoding: "utf8" });
+    try {
+      run(`
+tag() { mkdir -p "$1"; printf 'Signature: 8a477f597d28d172789f06886806bc55\\n# by a test\\n' > "$1/CACHEDIR.TAG"; }
+large() { head -c 2000000 /dev/urandom > "$1/large"; }
+mkdir -p repo/app/src; cd repo
+git init -q app
+touch -d '2026-12-31 10:00:00.123456789' app/src/main.rs
+tag 'app/tar get'; large 'app/tar get'
+tag small/target; touch -d '2026-12-31 10:00:00.987654321' small/target/built; ln small/target/built small/target/linked
+tag venv; large venv; touch venv/pyvenv.cfg
+tag app/kept; large app/kept; git -C app add -f kept/CACHEDIR.TAG
+mkdir other; echo 'something else' > other/CACHEDIR.TAG; large other`);
+      run(`( ${small(packWorkspace("repo", "../stamp", false, "1"))} ) > backup 2> /dev/null`);
+      run("mkdir restored; tar -xf backup -C restored");
+      const files = run("tar -tf backup").split("\n");
+      expect(files).not.toContain("./app/tar get/");
+      for (const kept of ["small/target/built", "venv/large", "app/kept/large", "other/large"]) {
+        expect(files).toContain(`./${kept}`);
+      }
+      const times = "stat -c '%n %.9Y %h' app/src/main.rs small/target/built app/src small/target";
+      expect(run(`cd restored; ${times}`)).toBe(run(`cd repo; ${times}`));
+      run("mv stamp.new stamp");
+      const check = small(workspaceChanges("repo", "../stamp", false, "1", false));
+      run("echo more > 'repo/app/tar get/more'");
+      expect(run(check)).toBe("");
+      run("echo more > repo/small/target/more");
+      expect(run(check)).toContain("./small/target");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+  30_000,
 );

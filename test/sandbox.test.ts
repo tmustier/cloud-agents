@@ -12,7 +12,7 @@ import { assertConforms } from "./conform";
 import { FORCED_SAVE_MS, parseNetworkWait } from "../src/sandbox";
 import { isJsonObject } from "../src/parse";
 import type { SandboxSleep } from "../src/cost-settings";
-import type { Size } from "../src/sandbox-size";
+import type { Size, SizeChoice, SizeSample } from "../src/sandbox-size";
 import type { ProjectSnapshot } from "../src/project-snapshots";
 
 import {
@@ -922,7 +922,7 @@ describe("workspace backups", () => {
     state.usage = "oom 1";
     await sandbox.checkMemory();
     expect(state.notices).toEqual([
-      expect.stringMatching(/ran out of memory.*more memory.*sandbox_stop/),
+      expect.stringMatching(/ran out of memory.*will have 4 CPUs and 3 GiB.*sandbox_stop/),
     ]);
     expect(preferred).toBe("small-9");
     expect(state.running).toBe(true);
@@ -941,7 +941,7 @@ describe("workspace backups", () => {
   });
 
   it("records a background OOM at idle without promising more RAM at the largest tier", async () => {
-    const { sandbox, state } = setUp({ instance: "big" });
+    const { sandbox, state } = setUp({ instance: "huge" });
     await sandbox.ready();
     sandbox.noteWork();
     state.usage = "oom 1\ndisk 13000000000";
@@ -950,8 +950,54 @@ describe("workspace backups", () => {
     expect(state.events).toContainEqual(
       expect.objectContaining({ event: "sandbox_usage", oomKills: 1 }),
     );
-    expect(state.notices).toEqual([expect.stringContaining("no automatic memory increase")]);
+    expect(state.notices).toEqual([expect.stringContaining("no larger size")]);
     expect(state.running).toBe(false);
+  });
+
+  it("says once that builds could use more CPUs, and starts with them next", async () => {
+    let own: Size = "compact";
+    const samples: Array<SizeSample> = [];
+    const { sandbox, state } = setUp({
+      instance: "compact",
+      size: {
+        preferred: async () => ({ own }),
+        remember: async (sample) => {
+          samples.push(sample);
+          own = sample.size;
+        },
+      },
+    });
+    await sandbox.ready();
+    state.usage = "cpuFull 660\ncpuHalf 700\noom 0";
+    await sandbox.saveWorkspace();
+    sandbox.noteWork();
+    await sandbox.stopForAgent();
+    expect(state.notices).toEqual([
+      expect.stringMatching(/busy for 11 minutes.*8 CPUs and 16 GiB.*sandbox_stop/),
+    ]);
+    expect(samples.at(-1)).toMatchObject({ size: "huge", shared: "compact" });
+    await sandbox.ready();
+    expect(state.instances.at(-1)).toEqual({ vcpu: 8, memoryMib: 16_384, diskMb: 30_000 });
+  });
+
+  it("starts the size that was picked, also below the usual one, and stays there", async () => {
+    let chosen: SizeChoice = "8gb";
+    const { sandbox, state } = setUp({
+      instance: "small",
+      size: { preferred: async () => ({ chosen, own: "big" }), remember: async () => {} },
+    });
+    await sandbox.ready();
+    expect(state.instances).toEqual([{ vcpu: 4, memoryMib: 8192, diskMb: 20_000 }]);
+    state.usage = "cpuFull 660\ncpuHalf 700\noom 0";
+    await sandbox.saveWorkspace();
+    expect(state.notices).toEqual([]);
+    state.usage = "oom 1";
+    await sandbox.checkMemory();
+    expect(state.notices).toEqual([expect.stringMatching(/size \(8gb\) was picked.*sandbox_stop/)]);
+    chosen = "2gb";
+    await sandbox.stopForAgent();
+    await sandbox.ready();
+    expect(state.instances.at(-1)).toMatchObject({ memoryMib: 2048 });
   });
 
   it("keeps the machine if an agent asks to stop during work or a failed backup", async () => {
@@ -2242,7 +2288,7 @@ describe("starting from an earlier setup", () => {
 it("starts the instance type the Worker names, or the live Worker's", () => {
   expect(sandboxInstance("basic")).toBe("basic");
   expect(sandboxInstance(undefined)).toBe("compact");
-  expect(sandboxInstance("huge")).toBe("compact");
+  expect(sandboxInstance("giant")).toBe("compact");
 });
 
 it.runIf(process.platform === "linux" && process.getuid?.() === 0)(

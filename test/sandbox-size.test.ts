@@ -2,6 +2,8 @@ import { nodeState } from "./node-worker";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import {
   allocation,
+  earlierSizes,
+  E2B,
   larger,
   legacySize,
   needs,
@@ -9,6 +11,8 @@ import {
   preferredSize,
   rememberedSize,
   rememberSize,
+  SAILBOX,
+  within,
 } from "../src/sandbox-size";
 import type { Size } from "../src/sandbox-size";
 
@@ -66,7 +70,12 @@ it("preserves a role's high-water mark until 24 quieter runs and shares disk bet
 it("combines memory and disk independently, preserving measured disk without pinning RAM", () => {
   const kv = storage();
   const disk = needs("compact", { ...sample, diskUsed: 10e9 + 1 });
-  expect(disk).toEqual({ size: "compact-14", moveTo: "compact-14", causes: ["disk"] });
+  expect(disk).toEqual({
+    size: "compact-14",
+    shared: "compact-14",
+    moveTo: "compact-14",
+    causes: ["disk"],
+  });
   rememberSize(kv, reading("disk", disk.size), child);
   expect(rememberedSize(kv, root).size).toBe("compact-14");
   expect(larger("big-9", disk.size)).toBe("big-14");
@@ -80,12 +89,15 @@ it("moves up one RAM step per OOM run, even with a simultaneous disk warning", (
     ["compact", "small-14"],
     ["small-9", "medium-14"],
     ["medium", "big-14"],
-    ["big", "big-14"],
+    ["big", "large"],
+    ["large", "huge"],
+    ["huge", "huge"],
   ] as const) {
     expect(needs(running, { ...sample, oomKills: 2, diskUsed: 10e9 + 1 })).toEqual({
       size: target,
-      moveTo: target,
-      causes: ["oom", "disk"],
+      shared: target,
+      moveTo: target === running ? undefined : target,
+      causes: allocation(running).diskMb < 14_000 ? ["oom", "disk"] : ["oom"],
     });
   }
 });
@@ -94,22 +106,30 @@ it("keeps a safety margin at each threshold and reports only pressures that need
   const gib = 2 ** 30;
   expect(needs("compact", { ...sample, peakAnon: 1.7 * gib, diskUsed: 7e9 })).toEqual({
     size: "compact",
+    shared: "compact",
     causes: [],
   });
   expect(needs("compact", { ...sample, peakAnon: 1.7 * gib + 1, diskUsed: 7e9 + 1 })).toEqual({
     size: "small-12",
+    shared: "small-12",
     moveTo: "small-12",
     causes: ["memory", "disk"],
   });
   expect(needs("big", { ...sample, peakAnon: 2.5 * gib + 1 })).toEqual({
     size: "medium-9",
+    shared: "medium-9",
     causes: [],
   });
   expect(needs("medium", { ...sample, peakAnon: 3.25 * gib + 1 })).toEqual({
     size: "big-9",
+    shared: "big-9",
     moveTo: "big",
     causes: ["memory"],
   });
+  expect(needs("big", { ...sample, peakAnon: 4.75 * gib })).toMatchObject({ size: "big-9" });
+  expect(needs("big", { ...sample, peakAnon: 4.75 * gib + 1 })).toMatchObject({ moveTo: "large" });
+  expect(needs("large", { ...sample, peakAnon: 6.5 * gib + 1 })).toMatchObject({ moveTo: "huge" });
+  expect(needs("compact", { ...sample, diskUsed: 17e9 + 1 }).moveTo).toBe("compact-30");
 });
 
 it("sends a size older Workers understand in both directions during a rollout", () => {
@@ -186,4 +206,59 @@ it("uses the first promotion for existing untyped project misses, including duri
   const { size: project, repeatedOom, oomFloor } = rememberedSize(kv, root);
   expect(oomFloor).toBe(3);
   expect(preferredSize({ own: "compact", measured: true, project, repeatedOom })).toBe("small-12");
+});
+
+it("gives real builds 4 CPUs with 8 GiB and 8 with 16, and each provider only what it has", () => {
+  expect(allocation("large")).toEqual({ vcpu: 4, memoryMib: 8192, diskMb: 20_000 });
+  expect(allocation("huge")).toEqual({ vcpu: 8, memoryMib: 16_384, diskMb: 30_000 });
+  expect(allocation("compact", SAILBOX).vcpu).toBe(2);
+  expect(allocation("large", SAILBOX).vcpu).toBe(4);
+  expect(within("huge", SAILBOX)).toBe("huge");
+  expect(within("huge", E2B)).toBe("big-30");
+  expect(needs("big", { ...sample, oomKills: 1 }, E2B).moveTo).toBeUndefined();
+});
+
+const cpu = (cpuFullSeconds: number, cpuHalfSeconds = cpuFullSeconds) => ({
+  ...sample,
+  cpuFullSeconds,
+  cpuHalfSeconds,
+});
+
+it("takes the next step with more CPUs after long builds, and keeps it while they are used", () => {
+  expect(needs("compact", cpu(599))).toMatchObject({ size: "compact", causes: [] });
+  expect(needs("compact", cpu(600))).toEqual({
+    size: "huge",
+    shared: "compact",
+    moveTo: "huge",
+    causes: ["cpu"],
+  });
+  expect(needs("huge", cpu(600))).toMatchObject({ size: "huge", causes: [] });
+  expect(needs("huge", cpu(0, 300)).size).toBe("huge");
+  expect(needs("huge", cpu(0, 299)).size).toBe("compact");
+  expect(needs("compact", cpu(120), SAILBOX).moveTo).toBe("large");
+  expect(needs("large", cpu(120), SAILBOX).moveTo).toBe("huge");
+  expect(needs("compact", cpu(6000), E2B).moveTo).toBeUndefined();
+});
+
+it("keeps what one agent built with to that agent, and large sizes for a day", () => {
+  vi.useFakeTimers();
+  const kv = storage();
+  const build = { ...reading("build", "huge"), shared: "compact" } as const;
+  rememberSize(kv, build);
+  rememberSize(kv, build, child);
+  expect(rememberedSize(kv).size).toBe("huge");
+  expect(rememberedSize(kv, child).size).toBe("compact-12");
+  rememberSize(kv, { ...reading("peak", "huge"), oom: true }, child);
+  rememberSize(kv, { ...reading("again", "huge"), oom: true }, child);
+  expect(rememberedSize(kv, child)).toMatchObject({ size: "big-30", oomFloor: 8 });
+  expect(earlierSizes("large", 8)).toEqual({ project: "big-14", oomFloor: 6 });
+  vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+  expect(rememberedSize(kv).size).toBe("compact-30");
+});
+
+it("starts the size that was picked, whatever was measured, with the disk that is needed", () => {
+  const measured = { own: "big-14", measured: true, project: "big", oomFloor: 8 } as const;
+  expect(preferredSize(measured)).toBe("large");
+  expect(preferredSize({ ...measured, chosen: "2gb" })).toBe("compact-20");
+  expect(preferredSize({ own: "compact", chosen: "16gb" })).toBe("huge");
 });

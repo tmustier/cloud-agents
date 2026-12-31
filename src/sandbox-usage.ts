@@ -15,13 +15,30 @@ export type WakeReason =
 export const OFFLINE_HINT = "/run/sandbox-offline";
 const PEAK = "/run/sandbox-peak-anon";
 const STAT = "/sys/fs/cgroup/memory.stat";
+/** Seconds that commands kept every CPU busy, then over half of them; removed when the machine gets more. */
+export const CPU_BUSY = "/run/sandbox-cpu-busy";
+const CPU_TIMES = "/proc/stat";
+const COMMANDS = "/run/commands/*/pid /run/schedules/*/command";
 
 /**
  * Keeps the highest memory that programs held, without the file cache that fills the rest and that the kernel gives
- * back when they need it: the memory a smaller machine would have to have. Part of the container's entrypoint.
+ * back when they need it: the memory a smaller machine would have to have. Also counts how long commands that an agent
+ * waits for kept the CPUs busy. Part of the container's entrypoint.
  */
 // agent-default (not a user rule): 2026-12-27 — every 5 seconds; a briefer peak goes unseen.
-export const SAMPLE_MEMORY = `(while :; do a=$(sed -n 's/^anon //p' ${STAT}); p=$(cat ${PEAK} 2>/dev/null || echo 0); [ "\${a:-0}" -gt "$p" ] && echo "$a" > ${PEAK}; sleep 5; done) >/dev/null 2>&1 &`;
+// agent-default (not a user rule): 2026-12-31 — CPUs are busy from 90%, and only spells of a minute or more count.
+export const sampleUsage = ({
+  peak = PEAK,
+  stat = STAT,
+  times = CPU_TIMES,
+  commands = COMMANDS,
+  busy = CPU_BUSY,
+  seconds = 5,
+} = {}) => `(c=0; b=0; s=0; l=0; while :; do a=$(sed -n 's/^anon //p' ${stat}); p=$(cat ${peak} 2>/dev/null || echo 0); [ "\${a:-0}" -gt "$p" ] && echo "$a" > ${peak}
+read -r _ us ni sy id io iq si st _ < ${times}; t=$((us + ni + sy + id + io + iq + si + st)); w=$((t - id - io)); d=$((t - c)); e=$((w - b)); [ $c -gt 0 ] && [ $((e * 2)) -gt $d ] && l=$((l + 5)) || l=0; [ $l -gt 0 ] && [ $((e * 10)) -ge $((d * 9)) ] && s=$((s + 5)) || s=0; c=$t; b=$w
+if [ $l -ge 60 ]; then for f in ${commands}; do if [ -e "$f" ] && [ ! -e "\${f%/*}/exit" ]; then read -r x y 2>/dev/null < ${busy} || { x=0; y=0; }; [ $s -lt 60 ] || x=$((x + (s == 60 ? 60 : 5))); echo "$x $((y + (l == 60 ? 60 : 5)))" > ${busy}; break; fi; done; fi
+sleep ${seconds}; done) >/dev/null 2>&1 &`;
+export const SAMPLE_USAGE = sampleUsage();
 
 /** Prints `key value` lines that `parseUsage` reads. */
 export const READ_USAGE = [
@@ -29,6 +46,7 @@ export const READ_USAGE = [
   `sed -n 's/^\\(anon\\|file\\) /\\1 /p' ${STAT}`,
   `if test -r /sys/fs/cgroup/memory.events; then sed -n 's/^oom_kill /oom /p' /sys/fs/cgroup/memory.events; else sed -n 's/^oom_kill /oom /p' /proc/vmstat; fi`,
   `if test -d ${OFFLINE_HINT}; then echo "offline 1"; fi`,
+  `if read -r x y < ${CPU_BUSY}; then echo "cpuFull $x"; echo "cpuHalf $y"; fi 2>/dev/null`,
   `echo "disk $(df -B1 --output=used / | tail -1)"`,
 ].join("; ");
 
@@ -39,6 +57,9 @@ export type SandboxUsage = {
   file: number;
   oomKills: number;
   diskUsed: number;
+  /** How long commands kept every CPU busy, and over half of them, in spells of a minute or more. */
+  cpuFullSeconds?: number;
+  cpuHalfSeconds?: number;
 };
 
 export function parseUsage(output: string): SandboxUsage {
@@ -58,6 +79,10 @@ export function parseUsage(output: string): SandboxUsage {
     file: values.get("file") ?? 0,
     oomKills: values.get("oom") ?? 0,
     diskUsed: values.get("disk") ?? 0,
+    ...(values.has("cpuHalf") && {
+      cpuFullSeconds: values.get("cpuFull") ?? 0,
+      cpuHalfSeconds: values.get("cpuHalf") ?? 0,
+    }),
   };
 }
 

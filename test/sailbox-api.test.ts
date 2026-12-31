@@ -85,6 +85,34 @@ it("binds a network-isolated machine, pauses with memory and forgets only after 
   ]);
 });
 
+it("gives a machine its size, raises it in place, and goes on as it was if Sail refuses", async () => {
+  const size = { cpu: 4, memoryMib: 8192, diskGb: 20 };
+  const larger = { cpu: 8, memoryMib: 16_384, diskGb: 30 };
+  const made = { ...info, vcpu_count: 4, memory_mib: 8192, state_disk_size_gib: 20 };
+  const { requests, call } = fixture(
+    ...[app, made, made].map((v) => Response.json(v)),
+    Response.json(made),
+    Response.json({ applied: true, vcpu_count: 8, memory_mib: 16_384 }),
+    Response.json(made),
+    new Response("org_vcpu_limit_exceeded", { status: 429 }),
+  );
+  expect(await (await call({ ...create, ...size })).json()).toEqual({ id, cpu: 4, memory: 8192 });
+  expect(await requests[1]?.json()).toMatchObject({
+    vcpu_count: 4,
+    memory_limit_gib: 8,
+    state_disk_limit_gib: 20,
+  });
+  const grow = () => call({ action: "connect", id, atLeast: larger });
+  expect(await (await grow()).json()).toEqual({ id, cpu: 8, memory: 16_384 });
+  expect(requests.at(-1)?.url).toBe(`${url}/${id}/set-limits`);
+  expect(await requests.at(-1)?.json()).toEqual({
+    vcpu_count: 8,
+    memory_limit_gib: 16,
+    state_disk_limit_gib: 30,
+  });
+  expect(await (await grow()).json()).toEqual({ id, cpu: 4, memory: 8192 });
+});
+
 it("checks ownership and paths before sending, and only forwards exec and file data", async () => {
   const { control, requests, call } = fixture(
     new Response("stream", { headers: { "Set-Cookie": "private" } }),

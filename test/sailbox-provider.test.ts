@@ -150,3 +150,52 @@ it("does not record a failed pause as stopped", async () => {
   expect(machine.running).toBe(true);
   expect(save).not.toHaveBeenCalled();
 });
+
+it("gives a running or sleeping Sailbox more in place, without replacing it", async () => {
+  let lease: RemoteLease | undefined = { id: "a", memory: 2048, cpu: 2, until: null };
+  const calls: Array<unknown> = [];
+  let has = { cpu: 2, memory: 2048 };
+  let refuses = false;
+  const machine = new SailboxMachine({
+    load: () => lease,
+    save: (value) => {
+      lease = value;
+    },
+    call: async (call) => {
+      if (call.action === "process") {
+        calls.push("process");
+        return new Response(null, { status: 503 });
+      }
+      calls.push(call);
+      if (call.action === "pause") {
+        return new Response(null, { status: 204 });
+      }
+      if (call.action === "connect" && call.atLeast && !refuses) {
+        has = { cpu: call.atLeast.cpu, memory: call.atLeast.memoryMib };
+      }
+      return Response.json({ id: "a", ...has });
+    },
+    daemon: unexpected,
+    squashfuse: unexpected,
+    runtime: unexpected,
+  });
+  Object.defineProperty(machine, "run", {
+    value: async () => ({ exitCode: Promise.resolve(0) }),
+  });
+  expect(await machine.grow("compact")).toBe(false);
+  expect(calls).toEqual([]);
+  refuses = true;
+  expect(await machine.grow("large")).toBe(false);
+  refuses = false;
+  expect(await machine.grow("large")).toBe(true);
+  expect(machine.memoryTier).toEqual({ size: "large", memoryMib: 8192, vcpu: 4 });
+  await machine.pause();
+  expect(await machine.start("huge")).toBe("resumed");
+  expect(machine.memoryTier).toEqual({ size: "huge", memoryMib: 16_384, vcpu: 8 });
+  expect(calls).toContainEqual({
+    action: "connect",
+    id: "a",
+    atLeast: { cpu: 8, memoryMib: 16_384, diskGb: 30 },
+  });
+  expect(calls).not.toContainEqual(expect.objectContaining({ action: "remove" }));
+});

@@ -6,6 +6,7 @@ import type { RangeSource } from "./sandbox-machine";
 import { SAILBOX_UNSUPPORTED } from "./sandbox-provider";
 import { SAILBOX_INSTALL } from "./sailbox-bootstrap";
 import { sailboxExec } from "./sailbox-process";
+import { SAILBOX } from "./sandbox-size";
 
 // The provider's Cloudflare edge rejects a whole KB image with HTTP 413.
 // agent-default (not a user rule): 2026-12-30 — verified 64 MiB uploads; two streams leave room for the guest proxy and Pi.
@@ -20,6 +21,8 @@ type SailboxOptions = Omit<RemoteOptions, "proxy" | "renewal"> & {
 export class SailboxMachine extends RemoteMachine {
   readonly instance = "sailbox";
   readonly image = "sailbox/devbox";
+  readonly sizes = SAILBOX;
+  protected override readonly resizes = true;
   readonly label = "Sailbox";
   readonly unsupported = SAILBOX_UNSUPPORTED;
   protected readonly run = sailboxExec;

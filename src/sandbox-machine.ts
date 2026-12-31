@@ -1,4 +1,4 @@
-import type { Size } from "./sandbox-size";
+import type { Ladder, Size } from "./sandbox-size";
 
 export type ProcessOptions = {
   cwd?: string;
@@ -52,6 +52,9 @@ export interface SandboxMachine {
   readonly instance: string;
   /** Machines with fixed disk can select a memory tier independently of the billing instance. */
   readonly memoryTier?: { size: Size; memoryMib: number; vcpu: number };
+  readonly sizes: Ladder;
+  /** Gives the running machine a larger size without stopping it; false when it could not. */
+  grow?(size: Size): Promise<boolean>;
   readonly network: "managed" | "proxy" | "offline";
   readonly builtInSkills: boolean;
   readonly antigravity: boolean;

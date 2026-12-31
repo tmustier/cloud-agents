@@ -26,6 +26,8 @@ import { asTable, parseQueryResult, SESSIONS_SCHEMA } from "../src/session-query
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
 import { normalizeRunnerId } from "../src/runner-protocol.ts";
 import { isSandboxProvider } from "../src/sandbox-provider.ts";
+import { isSandboxSize, NO_SUCH_SIZE } from "../src/sandbox-size.ts";
+import type { SandboxSize } from "../src/sandbox-size.ts";
 import type { SandboxProvider } from "../src/sandbox-provider.ts";
 import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
@@ -98,6 +100,7 @@ type StartAgentPayload = {
   thinking?: string;
   target?: string;
   sandboxProvider?: SandboxProvider;
+  sandboxSize?: SandboxSize;
   cwd?: string;
   repo?: string;
   project?: string;
@@ -142,9 +145,9 @@ const USAGE = `cloud-agents <command>
   workspace sharing private|view|prompt
                                 Choose how new agents are shared (admin only)
   projects                      List your projects: named groups of agents, with or without a repository
-  projects add <name> [--repo owner/name] [--sharing private|view|prompt]
+  projects add <name> [--repo owner/name] [--sharing private|view|prompt] [--sandbox-size auto|2gb|3gb|4gb|6gb|8gb|16gb]
                                 Make a project. Agents started in it start in its repository
-  projects set <name> [--name N] [--repo owner/name|none] [--sharing private|view|prompt|default]
+  projects set <name> [--name N] [--repo owner/name|none] [--sharing private|view|prompt|default] [--sandbox-size auto|2gb|3gb|4gb|6gb|8gb|16gb]
                                 Change one. A sharing also shares the agents in it now; default lets new ones
                                 follow the workspace again
   projects rm <name>            Remove one. Its agents stay as they are, in no project
@@ -223,7 +226,7 @@ const USAGE = `cloud-agents <command>
                                 Use Cloudflare for desktop, Chrome profiles, previews, routing through paired
                                 runners or Antigravity. A missing key or incompatible start falls back to
                                 Cloudflare by default; an explicit choice fails instead.
-  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b|sailbox] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
+  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b|sailbox] [--sandbox-size auto|2gb|3gb|4gb|6gb|8gb|16gb] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
   profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
@@ -397,7 +400,7 @@ export async function main(argv: Array<string>): Promise<void> {
       if (verb === undefined) {
         for (const project of await projects()) {
           console.log(
-            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} ${project["agents"] === 1 ? "agent" : "agents"}`,
+            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} ${project["agents"] === 1 ? "agent" : "agents"}${typeof project["sandboxSize"] === "string" ? `\t${project["sandboxSize"]} sandboxes` : ""}`,
           );
         }
         return;
@@ -413,6 +416,7 @@ export async function main(argv: Array<string>): Promise<void> {
       }
       const repo = option(rest, "--repo");
       const sharing = option(rest, "--sharing");
+      const sandboxSize = option(rest, "--sandbox-size");
       const newName = verb === "set" ? option(rest, "--name") : undefined;
       const name = single(rest.slice(1));
       const change = {
@@ -421,6 +425,9 @@ export async function main(argv: Array<string>): Promise<void> {
         ...(repo !== undefined && { repo: repo === "none" ? null : repo }),
         ...(sharing !== undefined && {
           sharing: sharing === "default" ? null : sharingOf(sharing),
+        }),
+        ...(sandboxSize !== undefined && {
+          sandboxSize: sandboxSize === "auto" ? null : sandboxSize,
         }),
       };
       const project =
@@ -795,6 +802,7 @@ export async function main(argv: Array<string>): Promise<void> {
       const thinking = option(options, "--thinking");
       const target = option(options, "--target");
       const sandboxProvider = option(options, "--sandbox-provider");
+      const sandboxSize = option(options, "--sandbox-size");
       const cwd = option(options, "--cwd");
       const repo = option(options, "--repo");
       const project = option(options, "--project");
@@ -807,7 +815,7 @@ export async function main(argv: Array<string>): Promise<void> {
       const task = words.join(" ");
       if (task.trim() === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b|sailbox] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b|sailbox] [--sandbox-size auto|2gb|3gb|4gb|6gb|8gb|16gb] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
       const payload: StartAgentPayload = { task, network, profile, speed, thinking };
@@ -826,6 +834,12 @@ export async function main(argv: Array<string>): Promise<void> {
           throw new Error("--sandbox-provider must be cloudflare, e2b or sailbox");
         }
         payload.sandboxProvider = sandboxProvider;
+      }
+      if (sandboxSize !== undefined) {
+        if (!isSandboxSize(sandboxSize)) {
+          throw new Error(NO_SUCH_SIZE);
+        }
+        payload.sandboxSize = sandboxSize;
       }
       if (target) {
         payload.target = target;

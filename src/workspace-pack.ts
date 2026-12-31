@@ -1,7 +1,25 @@
+/** What a program writes in a folder that it can fill again: https://bford.info/cachedir/ */
+const CACHE_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55";
+// agent-default (not a user rule): 2026-12-31 — a smaller cache comes back with the backup, so that Cargo needn't build
+// again. Python environments stay whatever their size, as nothing says how to install them again.
+const LARGE_CACHE_KB = 1_000_000;
+
 function workspaceExclusions(project: boolean): string {
   // agent-default (not a user rule): 2026-12-28 — ignored tool caches and locked installs rebuilt by project setup.
   return `
-exclusions() {
+exclusions() { ignored && caches; }
+caches() {
+  local tag dir signature
+  while IFS= read -r -d '' tag; do
+    dir=\${tag%/CACHEDIR.TAG}
+    read -r -n 43 signature < "$tag"
+    [[ "$signature" = '${CACHE_SIGNATURE}' && "$dir" != . && "$dir" != *$'\\n'* && ! -e "$dir"/pyvenv.cfg ]] || continue
+    (( $(du -s -B1000 -- "$dir" | cut -f1) > ${LARGE_CACHE_KB} )) || continue
+    [[ -z "$(git -c core.fsmonitor=false -C "$dir" ls-files -- . 2>/dev/null | head -n 1)" ]] || continue
+    printf '%s\\n' "$dir"
+  done < <(find . \\( -name .git -o -name node_modules \\) -prune -o -type f -name CACHEDIR.TAG -print0 | sort -z)
+}
+ignored() {
   [ -e .git ] || return 0
   while IFS= read -r -d '' dir; do
     case "$dir" in
@@ -73,11 +91,12 @@ excluded=$(exclusions) || exit
 }
 
 function packArchive(marker: string, exclude: string): string {
+  // Other formats cut times to whole seconds, after which Cargo builds everything again.
   // GNU tar exits with 1 when a file changed while it read it. Save that archive but don't reuse it.
   return `
 exec 3> >(bytes=$(wc -c) && printf '\\narchive-bytes:%s\\n' "$bytes" >&2) || exit
 counter=$!
-nice -n 10 tar --anchored --no-wildcards --exclude-from=<(${exclude}) -cf - . | nice -n 10 zstd -1 -q | tee /dev/fd/3
+nice -n 10 tar --format=posix --pax-option=delete=atime,delete=ctime --anchored --no-wildcards --exclude-from=<(${exclude}) -cf - . | nice -n 10 zstd -1 -q | tee /dev/fd/3
 codes=("\${PIPESTATUS[@]}")
 exec 3>&-
 wait "$counter" || exit

@@ -6,6 +6,8 @@ import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { useSections } from "./agent-list.tsx";
 import { projectsIn } from "./sections.ts";
 import type { Sharing } from "../src/sharing.ts";
+import { isSizeChoice, SIZE_CHOICES } from "../src/sandbox-size.ts";
+import type { SizeChoice } from "../src/sandbox-size.ts";
 import { answers, keepProject } from "./answers.ts";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
@@ -18,6 +20,15 @@ import { Choices } from "./sharing.tsx";
 import { hasOthers, PROMPT_WARNING, SHARING_CHOICES, useWorkspace } from "./workspace.ts";
 
 const USUAL = "usual";
+
+const SIZES: Record<SizeChoice, string> = {
+  "2gb": "2 GB",
+  "3gb": "3 GB",
+  "4gb": "4 GB",
+  "6gb": "6 GB",
+  "8gb": "8 GB, 4 CPUs",
+  "16gb": "16 GB, 8 CPUs",
+};
 
 const ABOUT: Record<Sharing, string> = {
   private: "Only you.",
@@ -140,7 +151,7 @@ function Affected({ project, removing = false }: { project: ProjectRow; removing
   );
 }
 
-/** A project's name, the repository its new agents start in, and who sees its agents. Without `project`, a new one. */
+/** A project's name, the repository its new agents start in, their sandboxes, and who sees them. Without `project`, a new one. */
 function ProjectForm({
   project,
   shares,
@@ -156,6 +167,7 @@ function ProjectForm({
   const [name, setName] = useState(project?.name ?? "");
   const [repo, setRepo] = useState(project?.repo ?? null);
   const [sharing, setSharing] = useState<Sharing | typeof USUAL>(project?.sharing ?? USUAL);
+  const [size, setSize] = useState(project?.sandboxSize ?? null);
   const [repositories, setRepositories] = useState<Array<string>>();
   useEffect(() => {
     api.repositories().then(
@@ -174,6 +186,7 @@ function ProjectForm({
           ...(sharing !== (project?.sharing ?? USUAL) && {
             sharing: sharing === USUAL ? null : sharing,
           }),
+          ...(size !== (project?.sandboxSize ?? null) && { sandboxSize: size }),
         };
         const saved =
           project === undefined
@@ -192,6 +205,27 @@ function ProjectForm({
         <span>Repository</span>
         <RepositoryPicker repositories={repositories} value={repo} onChange={setRepo} />
       </div>
+      <label>
+        <span>Sandbox size</span>
+        <select
+          value={size ?? ""}
+          onChange={(event) =>
+            setSize(isSizeChoice(event.target.value) ? event.target.value : null)
+          }
+        >
+          <option value="">Automatic</option>
+          {SIZE_CHOICES.map((choice) => (
+            <option key={choice} value={choice}>
+              {SIZES[choice]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {size !== null && (
+        <p className="quiet">
+          For its agents’ next starts. Larger sandboxes cost more on Cloudflare, also while idle.
+        </p>
+      )}
       {shares && (
         <>
           <Choices
