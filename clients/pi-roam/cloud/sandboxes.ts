@@ -13,6 +13,7 @@ import type { KeptTerminals } from "@earendil-works/pi-roam/v1/server/environmen
 
 export type Address = { readonly url: string; readonly token: string; readonly agent: string };
 export type Connect = (url: string, token: string) => WebSocket;
+export type ReapState = { readonly kind: "idle" } | { readonly kind: "reaping"; readonly promise: Promise<void> };
 
 const CHECK_MS = 30_000;
 // agent-default (not a user rule): 2026-12-22 — how long an unused connection to a sandbox stays open, which keeps it awake.
@@ -67,6 +68,7 @@ export class Sandboxes {
 	readonly #options: Options;
 	readonly #now: () => number;
 	readonly #open = new Map<string, Sandbox>();
+	#reap: ReapState = { kind: "idle" };
 	#timer: ReturnType<typeof setInterval> | undefined;
 
 	constructor(options: Options) {
@@ -112,8 +114,23 @@ export class Sandboxes {
 		for (const session of [...this.#open.keys()]) this.#drop(session);
 	}
 
+	get reapState(): ReapState["kind"] {
+		return this.#reap.kind;
+	}
+
 	/** Lets go of the sandboxes nobody uses. A terminal keeps its sandbox while it runs something or was used lately. */
-	async rest(): Promise<void> {
+	rest(): Promise<void> {
+		if (this.#reap.kind === "reaping") return this.#reap.promise;
+		const promise = this.#reapIdle().finally(() => {
+			if (this.#reap.kind === "reaping" && this.#reap.promise === promise) {
+				this.#reap = { kind: "idle" };
+			}
+		});
+		this.#reap = { kind: "reaping", promise };
+		return promise;
+	}
+
+	async #reapIdle(): Promise<void> {
 		await Promise.all(
 			[...this.#open].map(async ([session, sandbox]) => {
 				const idle = () => sandbox.working === 0 && this.#now() - sandbox.usedAt >= limit;

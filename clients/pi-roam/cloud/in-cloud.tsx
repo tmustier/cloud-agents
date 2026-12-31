@@ -39,6 +39,11 @@ function useConnection(pi: WorkspaceId, thing: ConnectionId) {
 	return hold.kind === "ready" ? hold.held.can.use : undefined;
 }
 
+type ResolvedAgent =
+	| { readonly kind: "loading" }
+	| { readonly kind: "local"; readonly key: string }
+	| { readonly kind: "cloud"; readonly key: string; readonly agent: string };
+
 function OnConnection({
 	session,
 	children,
@@ -47,18 +52,23 @@ function OnConnection({
 	thing,
 }: Ask & { readonly pi: WorkspaceId; readonly thing: ConnectionId }) {
 	const use = useConnection(pi, thing);
-	const [agent, setAgent] = useState<string | null>();
+	const key = `${pi}/${thing}/${session}`;
+	const [resolved, setResolved] = useState<ResolvedAgent>({ kind: "loading" });
 	const { overlap } = useAction();
 	useEffect(() => {
+		setResolved({ kind: "loading" });
 		if (use === undefined) return;
 		let left = false;
 		void overlap((ctx) => use.agentOf({ session }, ctx)).then((result) => {
-			if (!left && result.kind === "done") setAgent(result.value.agent);
+			if (left || result.kind !== "done") return;
+			setResolved(
+				result.value.agent === null ? { kind: "local", key } : { kind: "cloud", key, agent: result.value.agent },
+			);
 		});
 		return () => {
 			left = true;
 		};
-	}, [use, session, overlap]);
-	if (agent === null) return otherwise("local");
-	return agent === undefined || use === undefined ? otherwise("loading") : children({ agent, pi, thing, use });
+	}, [use, session, key, overlap]);
+	if (resolved.kind === "loading" || resolved.key !== key || use === undefined) return otherwise("loading");
+	return resolved.kind === "local" ? otherwise("local") : children({ agent: resolved.agent, pi, thing, use });
 }

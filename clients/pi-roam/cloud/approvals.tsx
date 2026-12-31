@@ -10,6 +10,9 @@ import { messages } from "./messages.ts";
 
 type Decide = Pick<Cloud["use"], "decide">;
 
+/** Maximum safe delay for 32-bit signed setTimeout (~24.8 days). */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 export function Approvals({ use, approvals, url }: ApprovalsProps) {
 	const { t } = useMessages(messages);
 	return (
@@ -49,10 +52,17 @@ export function Approval({
 	const title = email?.sending ? t("sendEmail") : tool;
 	const [expired, setExpired] = useState(() => Date.now() >= until);
 	useEffect(() => {
-		const left = until - Date.now();
-		setExpired(left <= 0);
-		if (left <= 0) return;
-		const timer = setTimeout(() => setExpired(true), left);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const schedule = () => {
+			const left = until - Date.now();
+			if (left <= 0) {
+				setExpired(true);
+				return;
+			}
+			setExpired(false);
+			timer = setTimeout(schedule, Math.min(left, MAX_TIMEOUT_MS));
+		};
+		schedule();
 		return () => clearTimeout(timer);
 	}, [until]);
 	const refuse = why === "" ? t("refuse") : t("refuseWithReason");

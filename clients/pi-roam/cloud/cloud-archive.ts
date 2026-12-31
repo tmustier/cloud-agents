@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, Gives, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import type { ConnectionId } from "./contract.ts";
-import { agentOf, type Placement, PlacementStore } from "./placements.ts";
+import { decideArchiveSync, type Placement, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { WorkerAddress } from "./worker-address.ts";
 import { type FetchLike, type WorkerApi, WorkerRefusal, workerApi } from "./worker-api.ts";
@@ -34,12 +34,13 @@ export function serveArchiveSync(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		self.on(live, async (_change, ctx) => {
 			const [now] = await things.archivedOf({ workspaces: [session] }, ctx);
 			const kept = placement.value;
-			if (now === undefined || kept.at !== "cloud" || now.archived === kept.archived) return;
+			if (now === undefined) return;
+			const decision = decideArchiveSync(session, kept, now.archived);
+			if (decision.kind === "noop") return;
 			const api = await placementApi(kept, fetchImpl, ctx);
-			const agent = agentOf(session, kept);
-			if (now.archived) {
+			if (decision.kind === "archive") {
 				try {
-					await api.archive(agent);
+					await api.archive(decision.agent);
 				} catch (error) {
 					if (isRefusal(error, 409)) {
 						await runtime.value.host.root(async (root) => {
@@ -50,7 +51,7 @@ export function serveArchiveSync(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 					}
 					if (!isRefusal(error, 404)) throw error;
 				}
-			} else await restoreAgent(api, agent);
+			} else await restoreAgent(api, decision.agent);
 			await store.set({ session, placement: { ...kept, archived: now.archived } }, ctx);
 		});
 		return {};

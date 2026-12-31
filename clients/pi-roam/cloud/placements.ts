@@ -33,6 +33,30 @@ export const HERE: Placement = { at: "here", connection: "", agent: "", archived
 
 export const agentOf = (session: string, { agent }: Placement): string => (agent === "" ? session : agent);
 
+export type ArchiveSyncDecision =
+	| { readonly kind: "noop" }
+	| { readonly kind: "archive"; readonly agent: string }
+	| { readonly kind: "restore"; readonly agent: string };
+
+/** Explicit Pi -> Worker archive sync transition for a placed session. */
+export function decideArchiveSync(session: string, kept: Placement, piArchived: boolean): ArchiveSyncDecision {
+	if (kept.at !== "cloud" || piArchived === kept.archived) return { kind: "noop" };
+	const agent = agentOf(session, kept);
+	return piArchived ? { kind: "archive", agent } : { kind: "restore", agent };
+}
+
+export type ListArchiveDecision = { readonly kind: "noop" } | { readonly kind: "follow"; readonly archived: boolean };
+
+/** Explicit Worker -> Pi archive sync transition, skipping if Pi concurrently changed placement during fetch. */
+export function decideListArchive(
+	beforeArchived: boolean | undefined,
+	nowArchived: boolean,
+	workerArchived: boolean,
+): ListArchiveDecision {
+	if (nowArchived === workerArchived || beforeArchived !== nowArchived) return { kind: "noop" };
+	return { kind: "follow", archived: workerArchived };
+}
+
 /** A session that runs in the cloud, and the agent it shows. */
 export const CloudSession = obj({ session: SessionId, agent: str() });
 export type CloudSession = Static<typeof CloudSession>;
