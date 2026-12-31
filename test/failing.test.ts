@@ -100,6 +100,7 @@ beforeEach(() => {
     CHECK_DIR: ".checks",
     CHECK_REVISION: "",
   };
+  delete env["CLOUD_AGENTS_AGENT_ID"];
   for (const id of [ADA, BEN]) {
     mkdirSync(join(folder(id), "test"), { recursive: true });
     writeFileSync(
@@ -138,6 +139,9 @@ it("takes an agent's id where the folder doesn't have it", () => {
   fails(ADA);
   failing(ADA, "softly");
   mkdirSync(join(root, "elsewhere"));
+  env["CLOUD_AGENTS_AGENT_ID"] = ADA;
+  expect(failing("elsewhere", "--mine", "1").stderr).toBe("");
+  expect(hub().comments.at(-1)?.body).toContain(`On it: ${ADA}\n`);
   expect(failing("elsewhere", "--mine", "1", "--agent", BEN).stderr).toBe("");
   expect(hub().comments.at(-1)?.body).toContain(`On it: ${BEN}\n`);
 });

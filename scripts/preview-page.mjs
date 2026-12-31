@@ -1,4 +1,4 @@
-// Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
+// Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port] (also uses port + 1 for sign-in)
 // PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
 // PREVIEW_READABLE=1 keeps the names of functions, for a profile.
 // PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
@@ -9,7 +9,7 @@
 // PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
 // PREVIEW_HEAD=file.html puts that file at the start of the page's head, to try the page with a script or a style of one's own.
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -81,6 +81,9 @@ if (!workerData?.folder && process.env.PREVIEW_HEAD !== undefined) {
   );
 }
 
+const buildId = createHash("sha256")
+  .update(readFileSync(join(folder, "index.html")))
+  .digest("hex");
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -3546,6 +3549,7 @@ async function bodyOf(request) {
 }
 
 const serve = async (request, response) => {
+  response.setHeader("x-preview-build", buildId);
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
   if (pathname.startsWith("/api/")) {
     const body = await bodyOf(request).catch(() => undefined);
@@ -3708,6 +3712,9 @@ server.listen(port, () => {
   if (parentPort) {
     parentPort.postMessage({ origin, folder });
   } else {
+    console.error(
+      `Preview ${buildId} (PID ${process.pid}).${signInServer.listening ? ` Sign-in uses port ${signInServer.address().port}.` : ""}`,
+    );
     console.log(origin);
   }
 });

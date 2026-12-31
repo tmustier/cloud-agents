@@ -778,7 +778,7 @@ export class Sandbox {
             "-c",
             `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder(), this.managedNetwork)}; exec ${SHELL_PATH}`,
           ],
-          env: { ...this.#machine.shellEnv, TERM: "xterm-256color", COLORTERM: "truecolor" },
+          env: { ...this.#shellEnv, TERM: "xterm-256color", COLORTERM: "truecolor" },
         });
       },
       kept: {
@@ -947,7 +947,7 @@ export class Sandbox {
         stdin: "pipe",
         stderr: "ignore",
         cwd: this.#folder(),
-        env: { ...this.#machine.shellEnv, SHELL: SHELL_PATH },
+        env: { ...this.#shellEnv, SHELL: SHELL_PATH },
       },
     );
   }
@@ -976,7 +976,7 @@ export class Sandbox {
   async #desktopToken(): Promise<string> {
     const proc = await this.#machine.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
       cwd: this.#folder(),
-      env: this.#machine.shellEnv,
+      env: this.#shellEnv,
     });
     if (proc.stdout === null || proc.stderr === null) {
       throw new Error("Container exec did not expose stdio streams");
@@ -996,7 +996,7 @@ export class Sandbox {
   async desktopPicture(): Promise<Uint8Array> {
     await this.startDesktop();
     const proc = await this.#machine.exec(["grim", "-"], {
-      env: this.#machine.shellEnv,
+      env: this.#shellEnv,
     });
     const { exitCode, stdout, stderr } = await proc.output();
     if (exitCode !== 0) {
@@ -1059,7 +1059,7 @@ export class Sandbox {
         "-e",
         forNode(script),
       ],
-      { env: this.#machine.shellEnv, stdin: new Blob([JSON.stringify(request)]).stream() },
+      { env: this.#shellEnv, stdin: new Blob([JSON.stringify(request)]).stream() },
     );
     const { stdout, stderr, exitCode } = await proc.output();
     const decoder = new TextDecoder();
@@ -1114,7 +1114,7 @@ export class Sandbox {
     if (this.running) {
       const mode = route === "off" ? "--route-off" : "--route-on";
       const proc = await this.#machine.exec(["sh", "-c", `${AWAIT_READY}; exec desktop ${mode}`], {
-        env: this.#machine.shellEnv,
+        env: this.#shellEnv,
       });
       const { exitCode, stderr } = await proc.output();
       if (exitCode !== 0) {
@@ -1131,7 +1131,7 @@ export class Sandbox {
       const proc = await this.#machine.exec(["node", "--input-type=module", "-e", fieldsScript], {
         signal,
         stderr: "ignore",
-        env: this.#machine.shellEnv,
+        env: this.#shellEnv,
       });
       if (proc.stdout === null) {
         proc.kill();
@@ -1206,7 +1206,7 @@ export class Sandbox {
     this.#markUnsaved();
     const proc = await this.#machine.exec(["bash", "-c", `${AWAIT_READY}\n${script}`], {
       cwd: this.#folder(),
-      env: { ...this.#machine.shellEnv, ...env },
+      env: { ...this.#shellEnv, ...env },
     });
     return new TextDecoder().decode((await proc.output()).stdout);
   }
@@ -1265,7 +1265,7 @@ export class Sandbox {
           ? `mkdir -p /run/schedules && mkdir ${folder} && { ${AWAIT_READY}; setsid python3 -I -c '${trackCommand(folder, seconds)}' < /dev/null 2> /dev/null & } | read -r ready`
           : `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null 2> /dev/null & } | read -r ready`,
       ],
-      { cwd: this.#folder(), env: { ...this.#machine.shellEnv, SCHEDULED_SCRIPT: script } },
+      { cwd: this.#folder(), env: { ...this.#shellEnv, SCHEDULED_SCRIPT: script } },
     );
     if ((await proc.exitCode) !== 0) {
       throw new Error("The script did not start");
@@ -1417,12 +1417,16 @@ fi`,
     );
   }
 
+  get #shellEnv() {
+    return { ...this.#machine.shellEnv, CLOUD_AGENTS_AGENT_ID: this.#agentId };
+  }
+
   #envOptions(connection: Connection): RemoteExecutionEnvOptions {
     return {
       connection,
       id: `sandbox:${this.#id}`,
       cwd: this.#folder(),
-      shellEnv: this.#machine.shellEnv,
+      shellEnv: this.#shellEnv,
     };
   }
 
@@ -3106,7 +3110,7 @@ CHECK`);
     }
     const proc = await this.#machine.exec(["sh", "-c", startProject(READY)], {
       env: {
-        ...this.#machine.shellEnv,
+        ...this.#shellEnv,
         ...projectEnv(project),
         PROJECT_HOLD: String(isShared ? HOLD_SECONDS : 0),
       },

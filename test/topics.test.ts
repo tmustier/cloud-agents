@@ -38,6 +38,25 @@ describe("where a conversation stands", () => {
     expect(readTopics({ topics })).toMatchObject({ message: expect.stringContaining(why) });
   });
 
+  it("reports the list size and each invalid row together", () => {
+    const topics = Array.from({ length: 21 }, (_, i) => ({
+      title: `Item ${i}`,
+      state: "done",
+      note: "",
+    }));
+    const result = readTopics({
+      topics: topics.map((row, i) =>
+        i === 0 ? { ...row, note: "x".repeat(161) } : i === 1 ? { ...row, state: "missing" } : row,
+      ),
+    });
+    expect(result).toBeInstanceOf(Error);
+    if (result instanceof Error) {
+      expect(result.message).toContain("at most 20");
+      expect(result.message).toContain('"Item 0"');
+      expect(result.message).toContain('"Item 1"');
+    }
+  });
+
   it("is counted in one line", () => {
     const some = [topic("later"), topic("open"), topic("open"), topic("yours")];
     expect(topicsLine(some)).toBe("1 needs you · 2 open · 1 later");

@@ -169,6 +169,20 @@ describe("checks", () => {
     expect(noChecksNews(SHA, [{ ...actions, isOver: true }], NO_CHECKS_MS)?.isOver).toBe(true);
   });
 
+  it("waits for a late build when only a skipped job is visible", () => {
+    const skipped = [check(1, "skipped")];
+    expect(checksNews(SHA, skipped, [])).toBeUndefined();
+    expect(checksNews(SHA, [...skipped, check(2)], [])).toBeUndefined();
+    expect(checksNews(SHA, [...skipped, check(2, "success")], [])?.text).toBe(
+      "Checks on abc1234: 1 passed, 1 skipped",
+    );
+    expect(checksNews(SHA, [check(1, "neutral")], [])?.text).toBe("Checks on abc1234: 1 neutral");
+    expect(checksNews(SHA, [check(1, "success")], [])?.text).toBe(
+      "All checks passed on abc1234 (1)",
+    );
+    expect(noChecksNews(SHA, [], NO_CHECKS_MS, 1)?.text).toContain("1 skipped");
+  });
+
   it("tells the first failure at once, and once", () => {
     const first = checksNews(SHA, [check(1, "failure"), check(2), check(3)], []);
     expect(first).toEqual({
@@ -184,7 +198,7 @@ describe("checks", () => {
     const checks = [check(1, "success"), check(2, "failure"), check(3, "skipped")];
     const news = checksNews(SHA, checks, ["Docker"]);
     expect(news).toMatchObject({
-      text: "1 of 3 checks did not pass on abc1234: c2 (failure). No checks from Docker so far",
+      text: "Checks on abc1234: 1 passed, 1 skipped, 1 failed: c2 (failure). No checks from Docker so far",
       isOver: true,
     });
     const again = checksNews(
@@ -192,7 +206,7 @@ describe("checks", () => {
       [check(1, "success"), check(4, "success"), check(3, "skipped")],
       [],
     );
-    expect(again?.text).toBe("All checks passed on abc1234 (3)");
+    expect(again?.text).toBe("Checks on abc1234: 2 passed, 1 skipped");
     expect(again?.key).not.toBe(news?.key);
   });
 });

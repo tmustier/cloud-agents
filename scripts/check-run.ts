@@ -96,6 +96,20 @@ function inspect(raw: string) {
     inspectRule(line);
     recording ??= /^UI evidence: (test-ui-[\w-]+\/output\.log)$/.exec(line)?.[1];
   }
+  if (check === "test:layout") {
+    const layout = /^✗ (.+?, \d+×\d+ \d+% (?:dark|light) [\w-]+(?: keyboard)?) — /.exec(line)?.[1];
+    if (layout) {
+      cases.add(`test:layout: ${layout}`);
+    }
+    recording ??= /^Layout evidence: (test-layout-[\w-]+)$/.exec(line)?.[1];
+    seed ??= /^-?\d+$/.exec(process.env["PROPERTY_SEED"] ?? "")?.[0];
+  }
+  if (check === "test:writes") {
+    const visit = /^✗ (.+?, (?:refused|offline|timeout|saved|left)): /.exec(line)?.[1];
+    if (visit) {
+      cases.add(`test:writes: ${visit}`);
+    }
+  }
   seed ??= /^Order (\d+): /.exec(line)?.[1];
   const failed = /^FAIL\s+(test\/[\w./-]+\.test\.ts)(?: > (.+))?$/.exec(line);
   if (failed?.[1] !== undefined) {

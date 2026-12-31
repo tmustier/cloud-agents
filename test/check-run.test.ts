@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vite-plus/test";
 import { INVESTIGATE_FAILED_CHECK } from "../src/agent-rules";
+import { casesIn } from "../scripts/failing";
 
 it("keeps a failing case when the next run passes, without recording test data or credentials", () => {
   const cwd = mkdtempSync(join(tmpdir(), "check-"));
@@ -121,3 +122,76 @@ it.runIf(process.platform === "linux")(
     }
   },
 );
+
+it("keeps replayable layout and write cases without paths, browser errors or duplicate summaries", () => {
+  const root = mkdtempSync(join(tmpdir(), "daily-"));
+  const checks = join(root, "history");
+  const cwd = join(root, "checkout");
+  const run = (check: string, command: string, ...args: Array<string>) => {
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "../scripts/check-run.ts"), command, ...args],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          npm_lifecycle_event: check,
+          CHECK_DIR: checks,
+          CHECK_REVISION: "b".repeat(40),
+          LAYOUT_SHOTS: "private-shots",
+          PROPERTY_SEED: "-1234",
+          GH_REPO: "",
+        },
+        encoding: "utf8",
+      },
+    );
+    expect(result.status, result.stderr).toBe(1);
+    return readFileSync(join(checks, `${check.replace(":", "-")}.log`), "utf8");
+  };
+  try {
+    mkdirSync(cwd);
+    const writes = run(
+      "test:writes",
+      "node -e",
+      `
+      console.log("✗ Scheduled → Run now, refused: private@example.com");
+      console.log("✗ Scheduled → Run now, refused: another error");
+      console.log("✗ Send message → Send, saved: Error: private-token");
+      console.log("✗ Scheduled → Run now\\n    refused: private@example.com");
+      process.exitCode = 1;
+    `,
+    );
+    expect(casesIn(writes)).toEqual([
+      "test:writes: Scheduled → Run now, refused",
+      "test:writes: Send message → Send, saved",
+    ]);
+    expect(writes).not.toMatch(/private|another error/);
+    writeFileSync(
+      join(cwd, "fake.mjs"),
+      `
+      import { registerHooks } from "node:module";
+      registerHooks({ load(url, context, next) {
+        if (url.endsWith("/scripts/preview.ts")) return {shortCircuit:true, format:"module", source:'export const previewPage = () => ""'};
+        if (url.endsWith("/test/chrome.ts")) return {shortCircuit:true, format:"module", source:'export function closeChrome() {} export const openInChrome = () => ({ enableTouch(){}, run: () => ({value:["private-token"]}), said: () => [], picture: () => "picture", close(){} })'};
+        return next(url, context);
+      }});
+    `,
+    );
+    const layout = run(
+      "test:layout",
+      "node --import ./fake.mjs",
+      join(import.meta.dirname, "../scripts/test-layout.ts"),
+      "Files of an agent, 320×568 100% dark varied",
+    );
+    const file = "Files-of-an-agent-320-568-100-dark-varied.png";
+    expect(readFileSync(join(cwd, "private-shots", file), "utf8")).toBe("picture");
+    rmSync(cwd, { recursive: true });
+    expect(layout).not.toContain("private");
+    expect(casesIn(layout)).toEqual(["test:layout: Files of an agent, 320×568 100% dark varied"]);
+    expect(layout).toContain("seed -1234");
+    const folder = /test-layout-[\w-]+/.exec(layout)?.[0] ?? "";
+    expect(readFileSync(join(checks, folder, file), "utf8")).toBe("picture");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

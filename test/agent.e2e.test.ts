@@ -1010,7 +1010,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   it("runs a real agent that uses bash in its sandbox", smoke, async () => {
     const { agentId, status } = await runAgent(
-      "Run `cat /etc/hostname > /workspace/host && echo ok` in bash. Reply with the bash output only.",
+      'Run `cat /etc/hostname > /workspace/host && echo "$CLOUD_AGENTS_AGENT_ID"` in bash. Reply with the bash output only.',
     );
     expect(status).toBe("done");
     const lines = await transcript(agentId);
@@ -1027,7 +1027,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         (line) =>
           line["role"] === "tool result" &&
           typeof line["text"] === "string" &&
-          line["text"].trim() === "ok",
+          line["text"].trim() === agentId,
       ),
     ).toBe(true);
   });

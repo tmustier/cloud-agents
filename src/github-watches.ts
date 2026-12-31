@@ -151,7 +151,11 @@ export class GitHubWatches extends LifecycleCapability {
         return `Not watching ${url}, as its checks have already finished. ${news.text}.`;
       }
       this.#keep(watch, news);
-      const standing = news?.text ?? (now.count === 0 ? NONE_YET : undefined);
+      const standing =
+        news?.text ??
+        (now.count === 0
+          ? `${now.skipped ? `${now.skipped} skipped. ` : ""}${NONE_YET}`
+          : undefined);
       return `Watching the checks of ${url}. You will be woken if one fails and once all of them have finished.${standing === undefined ? "" : ` ${standing}.`}`;
     }
     const { repo, number } = target;
@@ -326,7 +330,7 @@ export class GitHubWatches extends LifecycleCapability {
     }
     const now = await this.#checks(repo, sha);
     if (now.count === 0) {
-      await this.#tellNone(sha, now.suites, watches);
+      await this.#tellNone(sha, now.suites, watches, now.skipped);
       return;
     }
     const { news } = now;
@@ -347,11 +351,12 @@ export class GitHubWatches extends LifecycleCapability {
     sha: string,
     suites: ReadonlyArray<Suite>,
     watches: ReadonlyArray<Registration>,
+    skipped: number,
   ): Promise<void> {
     await deliverToAll(
       watches.filter((one) => one.kind === "commit"),
       async (watch) => {
-        const news = noChecksNews(sha, suites, Date.now() - watch.createdAt);
+        const news = noChecksNews(sha, suites, Date.now() - watch.createdAt, skipped);
         if (news !== undefined) {
           await this.#tell(watch, { ...news, final: true });
         }
@@ -468,6 +473,7 @@ export class GitHubWatches extends LifecycleCapability {
   ): Promise<{
     news: ChecksNews | undefined;
     count: number;
+    skipped: number;
     isSilent: boolean;
     suites: Array<Suite>;
   }> {
@@ -485,9 +491,11 @@ export class GitHubWatches extends LifecycleCapability {
       ),
     ];
     const silent = silentApps(suites);
+    const skipped = checks.filter(({ conclusion }) => conclusion === "skipped").length;
     return {
       news: checksNews(sha, checks, silent),
-      count: checks.length,
+      count: checks.length - skipped,
+      skipped,
       isSilent: silent.length > 0,
       suites,
     };
@@ -643,13 +651,13 @@ export class GitHubWatches extends LifecycleCapability {
     return response;
   }
 
-  #send(method: string, path: string, body?: JsonObject): Promise<Response> {
+  async #send(method: string, path: string, body?: JsonObject): Promise<Response> {
     const repo = /^\/repos\/([^/]+\/[^/]+)(?:\/|$)/.exec(path)?.[1];
     const token = this.#token(repo);
     if (token === undefined) {
       throw new Error("Your owner hasn't connected GitHub.");
     }
-    return fetch(`https://api.github.com${path}`, {
+    const response = await fetch(`https://api.github.com${path}`, {
       method,
       headers: {
         accept: "application/vnd.github+json",
@@ -658,6 +666,21 @@ export class GitHubWatches extends LifecycleCapability {
       },
       body: body === undefined ? null : JSON.stringify(body),
     });
+    if (
+      (response.status === 403 || response.status === 429) &&
+      response.headers.get("x-ratelimit-remaining") === "0"
+    ) {
+      const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+      const when =
+        reset > 0 && Number.isFinite(new Date(reset).getTime())
+          ? ` It resets at ${new Date(reset).toISOString()}.`
+          : "";
+      const meter = response.headers.get("x-ratelimit-resource") ?? "API";
+      throw new Error(
+        `GitHub answered ${response.status}: the shared ${meter} request allowance is used up.${when}`,
+      );
+    }
+    return response;
   }
 }
 
