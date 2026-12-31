@@ -309,6 +309,7 @@ import { exportLines, LOADER } from "./session-export";
 import { isAccessConfigured } from "./pairing";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import { toolTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
+import { withAgentIdRanges } from "./agent-id-prefix";
 import { costOf, rowsOf } from "./sessions";
 import type { RequestCost, SessionPage } from "./sessions";
 import {
@@ -2232,7 +2233,7 @@ export class Agent extends DurableObject<Env> {
     const loadedIn = Date.now() - started;
     const sqlPath = `${dir}/query.sql`;
     const resultPath = `${dir}/result.json`;
-    written(await machine.writeFile(sqlPath, query, context), sqlPath);
+    written(await machine.writeFile(sqlPath, withAgentIdRanges(query), context), sqlPath);
     await run(["python3", script, "query", db, sqlPath, resultPath]);
     const read = await machine.readTextFile(resultPath, context);
     if (!read.ok) {

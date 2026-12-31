@@ -3,6 +3,7 @@ import type { AppBatch } from "./app-events";
 import { controlNameForOwner } from "./auth";
 import { objectName } from "./object-name";
 import { formatError } from "./parse";
+import { withAgentIdRanges } from "./agent-id-prefix";
 import { MAX_ROWS } from "./session-query";
 import { missingMethod } from "./session-queries";
 import { shownCells, wholeTexts } from "./session-export";
@@ -291,7 +292,7 @@ export class Sessions extends DurableObject<Env> {
     let found: (Omit<QueryResult, "rows"> & { rows: Array<Array<SqlValue>> }) | undefined;
     try {
       this.ctx.storage.transactionSync(() => {
-        const cursor = this.ctx.storage.sql.exec(query);
+        const cursor = this.ctx.storage.sql.exec(withAgentIdRanges(query));
         const rows: Array<Array<SqlValue>> = [];
         let truncated = false;
         for (const row of cursor.raw()) {
