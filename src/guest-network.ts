@@ -25,26 +25,29 @@ export async function serveGuestNetwork(
     process.kill();
     throw error;
   }
-  let cancelled = false;
+  type StreamPhase = "open" | "closed" | "cancelled";
+  let streamPhase: StreamPhase = "open";
   return new Response(
     new ReadableStream<Uint8Array>({
       start(controller) {
         void closed.then(
           () => {
-            if (!cancelled) {
+            if (streamPhase === "open") {
+              streamPhase = "closed";
               controller.close();
             }
           },
           () => {
             process.kill();
-            if (!cancelled) {
+            if (streamPhase === "open") {
+              streamPhase = "closed";
               controller.error(new Error("Guest proxy disconnected"));
             }
           },
         );
       },
       cancel() {
-        cancelled = true;
+        streamPhase = "cancelled";
         process.kill();
       },
     }),
@@ -55,13 +58,30 @@ export async function serveGuestNetwork(
 const RETRY_MS = [0, 500, 2000, 5000];
 const RECOVERY_MS = 20_000;
 
+export type GuestNetworkPhaseKind =
+  | "idle"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "failed"
+  | "stopped";
+
+type SessionPhase =
+  | { readonly kind: "connecting"; readonly deadline: ReturnType<typeof setTimeout> }
+  | { readonly kind: "connected"; readonly reader: ReadableStreamDefaultReader<unknown> }
+  | {
+      readonly kind: "reconnecting";
+      readonly timer: ReturnType<typeof setTimeout>;
+      readonly deadline: ReturnType<typeof setTimeout>;
+    }
+  | { readonly kind: "failed" }
+  | { readonly kind: "stopped" };
+
 type Session = {
-  id: string;
-  failure: AbortController;
+  readonly id: string;
+  readonly failure: AbortController;
   ready: PromiseWithResolvers<void>;
-  reader?: ReadableStreamDefaultReader<unknown>;
-  timer?: ReturnType<typeof setTimeout>;
-  deadline?: ReturnType<typeof setTimeout>;
+  phase: SessionPhase;
   retries: number;
 };
 
@@ -71,6 +91,9 @@ export class GuestNetwork {
   constructor(connect: (id: string) => Promise<Response>) {
     this.#connect = connect;
   }
+  get phase(): GuestNetworkPhaseKind {
+    return this.#session?.phase.kind ?? "idle";
+  }
   get failure() {
     return this.#session?.failure.signal;
   }
@@ -79,17 +102,22 @@ export class GuestNetwork {
       await this.disconnect();
     }
     if (!this.#session || this.#session.failure.signal.aborted) {
+      const failure = new AbortController();
+      const ready = Promise.withResolvers<void>();
       const session: Session = {
         id,
-        failure: new AbortController(),
-        ready: Promise.withResolvers(),
+        failure,
+        ready,
+        phase: {
+          kind: "connecting",
+          deadline: setTimeout(
+            () => this.#stop(session, new Error("Guest network startup timed out"), "failed"),
+            RECOVERY_MS,
+          ),
+        },
         retries: 0,
       };
       this.#session = session;
-      session.deadline = setTimeout(
-        () => this.#stop(session, new Error("Guest network startup timed out")),
-        RECOVERY_MS,
-      );
       void this.#open(session);
     }
     const session = this.#session;
@@ -109,21 +137,26 @@ export class GuestNetwork {
       if (session.retries) {
         this.#retry(session);
       } else {
-        this.#stop(session, error);
+        this.#stop(session, error, "failed");
       }
       return;
     }
-    clearTimeout(session.deadline);
-    session.deadline = undefined;
-    session.reader = reader;
+    if (session.phase.kind === "connecting") {
+      clearTimeout(session.phase.deadline);
+    } else if (session.phase.kind === "reconnecting") {
+      clearTimeout(session.phase.timer);
+      clearTimeout(session.phase.deadline);
+    }
+    session.phase = { kind: "connected", reader };
     session.ready.resolve();
     const started = Date.now();
     const lost = () => {
-      session.reader = undefined;
-      if (Date.now() - started >= RECOVERY_MS) {
-        session.retries = 0;
+      if (session.phase.kind === "connected" && session.phase.reader === reader) {
+        if (Date.now() - started >= RECOVERY_MS) {
+          session.retries = 0;
+        }
+        this.#retry(session);
       }
-      this.#retry(session);
     };
     const drain = async () => {
       while (!(await reader.read()).done) {
@@ -136,22 +169,41 @@ export class GuestNetwork {
     if (session.failure.signal.aborted) {
       return;
     }
-    if (session.deadline === undefined) {
+    const existingDeadline =
+      session.phase.kind === "connecting" || session.phase.kind === "reconnecting"
+        ? session.phase.deadline
+        : undefined;
+    if (existingDeadline === undefined) {
       session.ready = Promise.withResolvers();
     }
     const delay = RETRY_MS[session.retries++];
     const failed = () =>
-      this.#stop(session, new Error("Guest network disconnected and could not reconnect"));
+      this.#stop(
+        session,
+        new Error("Guest network disconnected and could not reconnect"),
+        "failed",
+      );
     if (delay === undefined) {
       failed();
       return;
     }
-    session.deadline ??= setTimeout(failed, RECOVERY_MS);
-    session.timer = setTimeout(() => void this.#open(session), delay);
+    const deadline = existingDeadline ?? setTimeout(failed, RECOVERY_MS);
+    const timer = setTimeout(() => {
+      if (session.phase.kind === "reconnecting") {
+        session.phase = { kind: "connecting", deadline: session.phase.deadline };
+        void this.#open(session);
+      }
+    }, delay);
+    session.phase = { kind: "reconnecting", timer, deadline };
   }
-  #stop(session: Session, error: unknown) {
-    clearTimeout(session.timer);
-    clearTimeout(session.deadline);
+  #stop(session: Session, error: unknown, terminal: "failed" | "stopped") {
+    if (session.phase.kind === "connecting") {
+      clearTimeout(session.phase.deadline);
+    } else if (session.phase.kind === "reconnecting") {
+      clearTimeout(session.phase.timer);
+      clearTimeout(session.phase.deadline);
+    }
+    session.phase = { kind: terminal };
     session.failure.abort(error);
     session.ready.resolve();
   }
@@ -159,8 +211,9 @@ export class GuestNetwork {
     const session = this.#session;
     this.#session = undefined;
     if (session) {
-      this.#stop(session, new Error("Guest network stopped"));
-      await session.reader?.cancel();
+      const reader = session.phase.kind === "connected" ? session.phase.reader : undefined;
+      this.#stop(session, new Error("Guest network stopped"), "stopped");
+      await reader?.cancel();
     }
   }
 }

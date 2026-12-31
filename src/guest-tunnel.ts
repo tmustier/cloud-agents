@@ -202,9 +202,10 @@ function responseHead(response: Response) {
 }
 
 function upload() {
+  type UploadPhase = "open" | "ended" | "stopped";
   let controller: ReadableStreamDefaultController<Uint8Array>;
   let resume: (() => void) | undefined;
-  let ended = false;
+  let phase: UploadPhase = "open";
   const stream = new ReadableStream<Uint8Array>(
     {
       start(sink) {
@@ -214,7 +215,7 @@ function upload() {
         resume?.();
       },
       cancel() {
-        ended = true;
+        phase = "stopped";
         resume?.();
       },
     },
@@ -223,32 +224,41 @@ function upload() {
   return {
     stream,
     async write(bytes: Uint8Array) {
-      if (!ended && (controller.desiredSize ?? 0) <= 0) {
+      if (phase === "open" && (controller.desiredSize ?? 0) <= 0) {
         await new Promise<void>((resolve) => {
           resume = resolve;
         });
       }
-      if (!ended) {
+      if (phase === "open") {
         controller.enqueue(bytes);
       }
     },
     end() {
-      if (!ended) {
+      if (phase === "open") {
+        phase = "ended";
         controller.close();
       }
-      ended = true;
     },
     stop() {
-      if (!ended) {
+      if (phase === "open") {
+        phase = "stopped";
         controller.error(new Error("Guest request stopped"));
+      } else {
+        phase = "stopped";
       }
-      ended = true;
       resume?.();
     },
   };
 }
 
-type Exchange = { abort: AbortController; upload?: ReturnType<typeof upload>; ended?: boolean };
+type ExchangeUploadState =
+  | { readonly kind: "none" }
+  | { readonly kind: "open"; readonly body: ReturnType<typeof upload> }
+  | { readonly kind: "ended" }
+  | { readonly kind: "stopped" };
+
+type Exchange = { readonly abort: AbortController; upload: ExchangeUploadState };
+type TunnelPhase = "handshaking" | "open" | "closed";
 
 export function guestTunnel(
   input: ReadableStream<Uint8Array>,
@@ -261,17 +271,24 @@ export function guestTunnel(
   const writer = output.getWriter();
   const active = new Map<number, Exchange>();
   const disconnected = new AbortController();
-  let eof = false;
+  let tunnelPhase: TunnelPhase = "handshaking";
+  let inputEnded = false;
   function stop(id: number) {
     const exchange = active.get(id);
     active.delete(id);
-    exchange?.abort.abort();
-    exchange?.upload?.stop();
+    if (exchange !== undefined) {
+      exchange.abort.abort();
+      if (exchange.upload.kind === "open") {
+        exchange.upload.body.stop();
+      }
+      exchange.upload = { kind: "stopped" };
+    }
   }
   function fail(error: unknown) {
     if (disconnected.signal.aborted) {
       return;
     }
+    tunnelPhase = "closed";
     disconnected.abort(error);
     for (const id of active.keys()) {
       stop(id);
@@ -284,13 +301,16 @@ export function guestTunnel(
     const { signal } = exchange.abort;
     try {
       const { destination, method, headers, body } = requestHead(payload);
+      let bodyStream: ReadableStream<Uint8Array> | undefined;
       if (body) {
-        exchange.upload = upload();
+        const created = upload();
+        exchange.upload = { kind: "open", body: created };
+        bodyStream = created.stream;
       }
       const init = {
         method,
         headers,
-        body: exchange.upload?.stream,
+        body: bodyStream,
         duplex: "half",
         redirect: "manual" as const,
         signal,
@@ -322,7 +342,10 @@ export function guestTunnel(
       signal.removeEventListener("abort", cancel);
       if (active.get(id) === exchange) {
         active.delete(id);
-        exchange.upload?.stop();
+        if (exchange.upload.kind === "open") {
+          exchange.upload.body.stop();
+        }
+        exchange.upload = { kind: "stopped" };
       }
     } catch {
       if (!signal.aborted) {
@@ -335,14 +358,13 @@ export function guestTunnel(
     }
   }
   async function run() {
-    let listening = false;
     try {
       for await (const { id, type, payload } of frames(reader, budget)) {
-        if (!listening) {
+        if (tunnelPhase === "handshaking") {
           if (type !== "Y") {
             throw new Error("Missing guest handshake");
           }
-          listening = true;
+          tunnelPhase = "open";
           ready.resolve();
           continue;
         }
@@ -356,29 +378,35 @@ export function guestTunnel(
             await wait;
           }
           disconnected.signal.throwIfAborted();
-          const next = { abort: new AbortController() };
+          const next: Exchange = { abort: new AbortController(), upload: { kind: "none" } };
           active.set(id, next);
           void serve(id, payload, next).catch(fail);
         } else if (type === "X") {
           stop(id);
         } else if (exchange) {
-          if (exchange.ended || (type === "D" && !exchange.upload)) {
-            throw new Error("Unexpected guest body frame");
-          }
           if (type === "D") {
-            if (!eof) {
-              await exchange.upload?.write(payload);
+            if (exchange.upload.kind !== "open") {
+              throw new Error("Unexpected guest body frame");
+            }
+            if (!inputEnded) {
+              await exchange.upload.body.write(payload);
             }
           } else {
-            exchange.ended = true;
-            exchange.upload?.end();
+            if (exchange.upload.kind === "ended" || exchange.upload.kind === "stopped") {
+              throw new Error("Unexpected guest body frame");
+            }
+            if (exchange.upload.kind === "open") {
+              exchange.upload.body.end();
+            }
+            exchange.upload = { kind: "ended" };
           }
         }
       }
       disconnected.signal.throwIfAborted();
-      if (!listening) {
+      if (tunnelPhase !== "open") {
         throw new Error("Guest disconnected before handshake");
       }
+      tunnelPhase = "closed";
       for (const id of active.keys()) {
         stop(id);
       }
@@ -391,9 +419,12 @@ export function guestTunnel(
   }
   void writer.closed.catch(fail);
   void reader.closed.then(() => {
-    eof = true;
+    inputEnded = true;
     for (const exchange of active.values()) {
-      exchange.upload?.stop();
+      if (exchange.upload.kind === "open") {
+        exchange.upload.body.stop();
+        exchange.upload = { kind: "stopped" };
+      }
     }
   }, fail);
   return { ready: ready.promise, closed: run() };

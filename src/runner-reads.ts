@@ -49,33 +49,39 @@ type Waiting = {
   reject: (error: Error) => void;
 };
 
+type ResponseParseState =
+  | { readonly kind: "header"; readonly pieces: Array<Uint8Array>; length: number }
+  | {
+      readonly kind: "image";
+      readonly pieces: Array<Uint8Array>;
+      length: number;
+      readonly size: number;
+      readonly result: (data: string) => ToolExecutionResult;
+    };
+
 function responses(waiting: Array<Waiting>) {
-  let pieces: Array<Uint8Array> = [];
-  let length = 0;
-  let image: { size: number; result: (data: string) => ToolExecutionResult } | undefined;
+  let state: ResponseParseState = { kind: "header", pieces: [], length: 0 };
   return (bytes: Uint8Array) => {
     while (bytes.length > 0) {
       const next = waiting[0];
       if (!next) {
         throw new Error("Unexpected runner read result");
       }
-      const end = image ? image.size - length : bytes.indexOf(10);
+      const end = state.kind === "image" ? state.size - state.length : bytes.indexOf(10);
       const count = end < 0 ? bytes.length : Math.min(end, bytes.length);
-      pieces.push(bytes.subarray(0, count));
-      length += count;
-      if (!image && length > MAX_HEADER) {
+      state.pieces.push(bytes.subarray(0, count));
+      state.length += count;
+      if (state.kind === "header" && state.length > MAX_HEADER) {
         throw new Error("Runner read header too long");
       }
       if (count !== end) {
         return;
       }
-      const body = Buffer.concat(pieces, length);
-      pieces = [];
-      length = 0;
-      bytes = bytes.subarray(count + (image ? 0 : 1));
-      if (image) {
-        next.resolve(image.result(body.toString("base64")));
-        image = undefined;
+      const body = Buffer.concat(state.pieces, state.length);
+      bytes = bytes.subarray(count + (state.kind === "image" ? 0 : 1));
+      if (state.kind === "image") {
+        next.resolve(state.result(body.toString("base64")));
+        state = { kind: "header", pieces: [], length: 0 };
       } else {
         const result = parseJsonObject(body.toString("utf8"));
         if (!header.check(result)) {
@@ -83,8 +89,10 @@ function responses(waiting: Array<Waiting>) {
         }
         if ("error" in result) {
           next.reject(new Error(result.error));
+          state = { kind: "header", pieces: [], length: 0 };
         } else if ("isError" in result) {
           next.resolve({ output: [], isError: true, diagnostics: result.diagnostics });
+          state = { kind: "header", pieces: [], length: 0 };
         } else if ("text" in result) {
           const { text, ...rest } = result;
           next.resolve({
@@ -92,13 +100,17 @@ function responses(waiting: Array<Waiting>) {
             output: text === "" ? [] : [{ type: "text", text }],
             structuredOutput: text,
           });
+          state = { kind: "header", pieces: [], length: 0 };
         } else {
           const { size, mimeType, ...rest } = result;
           const limits = next.request.model?.inputLimits.images.resize ?? DEFAULT_IMAGE_LIMITS;
           if (Math.ceil(size / 3) * 4 > limits.maxBytes) {
             throw new Error("Runner image exceeds model limit");
           }
-          image = {
+          state = {
+            kind: "image",
+            pieces: [],
+            length: 0,
             size,
             result: (data) => {
               const block = { type: "image", mimeType, data } as const;

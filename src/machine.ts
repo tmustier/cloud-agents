@@ -13,71 +13,86 @@ export type DaemonProcess = Pick<ExecProcess, "kill"> & {
 
 type ClientSocket = Pick<WebSocket, "send" | "close">;
 
+type RelayState =
+  | { readonly kind: "opening"; readonly early: Array<Uint8Array> }
+  | {
+      readonly kind: "streaming";
+      readonly daemon: DaemonProcess;
+      readonly input: WritableStreamDefaultWriter<Uint8Array>;
+      readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+    }
+  | { readonly kind: "closed" };
+
 /**
  * Serves `GET /agents/:id/machine?token=`: binary frames are the stdin and stdout of `pi-env serve --token <token>` in
  * the agent's sandbox. The client's text frames are numbers, the bytes it took since the last one.
  */
 export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProcess>) {
-  let input: WritableStreamDefaultWriter<Uint8Array> | undefined;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let daemon: DaemonProcess | undefined;
-  let left = false;
+  let state: RelayState = { kind: "opening", early: [] };
   let unacked = 0;
   let wake: (() => void) | undefined;
-  const early: Array<Uint8Array> = [];
 
   const write = (bytes: Uint8Array) => {
-    if (input === undefined) {
-      early.push(bytes);
+    if (state.kind === "opening") {
+      state.early.push(bytes);
       return;
     }
-    // A failed write means the daemon ended, which its output's end reports.
-    input.write(bytes).catch(() => {});
+    if (state.kind === "streaming") {
+      // A failed write means the daemon ended, which its output's end reports.
+      state.input.write(bytes).catch(() => {});
+    }
   };
   const leave = () => {
-    left = true;
-    early.length = 0;
+    const previous = state;
+    state = { kind: "closed" };
     wake?.();
-    if (daemon !== undefined) {
-      input?.close().catch(() => {});
-      reader?.cancel().catch(() => {});
-      daemon.kill();
-      daemon = undefined;
+    if (previous.kind === "opening") {
+      previous.early.length = 0;
+    } else if (previous.kind === "streaming") {
+      previous.input.close().catch(() => {});
+      previous.reader.cancel().catch(() => {});
+      previous.daemon.kill();
     }
   };
 
   const run = async () => {
     try {
-      daemon = await open();
+      const daemon = await open();
       if (daemon.stdin === null || daemon.stdout === null) {
+        daemon.kill();
         throw new Error("Container exec did not expose stdio streams");
       }
-      input = daemon.stdin.getWriter();
-      if (left) {
+      const input = daemon.stdin.getWriter();
+      const reader = daemon.stdout.getReader();
+      if (state.kind !== "opening") {
+        input.close().catch(() => {});
+        reader.cancel().catch(() => {});
+        daemon.kill();
         return;
       }
-      for (const bytes of early.splice(0)) {
+      const pending = state.early.splice(0);
+      state = { kind: "streaming", daemon, input, reader };
+      for (const bytes of pending) {
         write(bytes);
       }
-      reader = daemon.stdout.getReader();
       for (;;) {
         const { done, value } = await reader.read();
-        if (done || left) {
+        if (done || state.kind !== "streaming") {
           break;
         }
         socket.send(value);
         unacked += value.byteLength;
-        while (unacked > WINDOW_BYTES && !left) {
+        while (unacked > WINDOW_BYTES && state.kind === "streaming") {
           await new Promise<void>((resolve) => {
             wake = resolve;
           });
         }
       }
-      if (!left) {
+      if (state.kind === "streaming") {
         socket.close(1000, "the sandbox stopped");
       }
     } catch (error) {
-      if (!left) {
+      if (state.kind !== "closed") {
         socket.close(TERMINAL_CLOSED.failed, closeReason(formatError(error)));
       }
     } finally {
@@ -89,7 +104,7 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
     /** Settles once the daemon ended or its client left. */
     ended: run(),
     receive: (data: string | ArrayBuffer) => {
-      if (left) {
+      if (state.kind === "closed") {
         return;
       }
       if (typeof data !== "string") {

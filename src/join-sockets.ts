@@ -5,6 +5,8 @@ const RESERVED = new Set([1004, 1005, 1006, 1015]);
 
 type Frame = string | ArrayBuffer;
 
+type BridgePhase = "connecting" | "open" | "closed";
+
 /** Passes messages until either socket ends. Only client frames are filtered; undefined drops a frame. */
 export function joinSockets(
   client: WebSocket,
@@ -12,12 +14,12 @@ export function joinSockets(
   filterClient?: (frame: Frame) => Frame | undefined,
 ): Promise<void> {
   return new Promise((resolve) => {
-    let ended = false;
+    let phase: BridgePhase = "connecting";
     const end = (code: number, reason: string) => {
-      if (ended) {
+      if (phase === "closed") {
         return;
       }
-      ended = true;
+      phase = "closed";
       const status = code >= 1000 && code < 5000 && !RESERVED.has(code) ? code : 1011;
       for (const socket of [client, upstream]) {
         if (socket.readyState === WebSocket.OPEN) {
@@ -39,7 +41,7 @@ export function joinSockets(
       from.addEventListener("message", (event) => {
         const data: unknown = event.data;
         if (
-          ended ||
+          phase !== "open" ||
           to.readyState !== WebSocket.OPEN ||
           (typeof data !== "string" && !types.isArrayBuffer(data))
         ) {
@@ -60,6 +62,9 @@ export function joinSockets(
     try {
       client.accept();
       upstream.accept();
+      if (phase === "connecting") {
+        phase = "open";
+      }
     } catch (error) {
       lost();
       reportError(error);

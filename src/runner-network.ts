@@ -23,6 +23,9 @@ export async function selectTunnel<T extends { sharesNetwork(tunnel: boolean): P
   return route === "on" ? "direct" : 503;
 }
 
+type TunnelPhase = "connecting" | "connected" | "closed";
+type RequestPhase = "awaitingResponse" | "streaming" | "closed";
+
 export class RunnerNetwork {
   readonly #tunnels = new Map<
     string,
@@ -37,7 +40,8 @@ export class RunnerNetwork {
     string,
     {
       stream: NetworkStream;
-      respond?: (response: Response) => void;
+      phase: RequestPhase;
+      respond: (response: Response) => void;
       stop: (status?: number) => void;
     }
   >();
@@ -46,9 +50,12 @@ export class RunnerNetwork {
     const id = `net:${crypto.randomUUID()}`;
     const { promise, resolve } = Promise.withResolvers<Response>();
     const stop = (status = 502) => {
-      if (!this.#requests.delete(id)) {
+      const entry = this.#requests.get(id);
+      if (entry === undefined) {
         return;
       }
+      this.#requests.delete(id);
+      entry.phase = "closed";
       clearTimeout(timer);
       stream.close();
       resolve(
@@ -67,6 +74,7 @@ export class RunnerNetwork {
     const stream = new NetworkStream(ws, id, stop);
     this.#requests.set(id, {
       stream,
+      phase: "awaitingResponse",
       respond: (response) => {
         clearTimeout(timer);
         resolve(response);
@@ -104,20 +112,22 @@ export class RunnerNetwork {
   ): void {
     const id = `net:${crypto.randomUUID()}`;
     let bytes = 0;
-    let connected = false;
+    let phase: TunnelPhase = "connecting";
     let upload = WINDOW;
     let download = WINDOW;
     const stop = (status = 502) => {
-      if (!this.#tunnels.delete(id)) {
+      if (phase === "closed" || !this.#tunnels.delete(id)) {
         return;
       }
+      const wasConnected = phase === "connected";
+      phase = "closed";
       clearTimeout(timer);
-      log(connected ? 200 : status, bytes);
+      log(wasConnected ? 200 : status, bytes);
       if (daemon.readyState === WebSocket.OPEN) {
         daemon.send(JSON.stringify({ type: "cancel", id }));
       }
       if (browser.readyState === WebSocket.OPEN) {
-        if (!connected) {
+        if (!wasConnected) {
           browser.send(JSON.stringify({ status }));
         }
         browser.close(1000);
@@ -128,11 +138,11 @@ export class RunnerNetwork {
       agentId,
       stop,
       control(message) {
-        if (message.type === "response" && message.status === 200 && !connected) {
+        if (message.type === "response" && message.status === 200 && phase === "connecting") {
           clearTimeout(timer);
-          connected = true;
+          phase = "connected";
           browser.send(JSON.stringify({ status: 200, window: WINDOW, frameBytes: FRAME_BYTES }));
-        } else if (message.type === "credit" && upload < WINDOW) {
+        } else if (message.type === "credit" && phase === "connected" && upload < WINDOW) {
           upload++;
           browser.send("credit");
         } else {
@@ -140,7 +150,7 @@ export class RunnerNetwork {
         }
       },
       data(chunk) {
-        if (!connected || !download || !chunk.length || chunk.length > FRAME_BYTES) {
+        if (phase !== "connected" || !download || !chunk.length || chunk.length > FRAME_BYTES) {
           stop();
           return;
         }
@@ -151,7 +161,7 @@ export class RunnerNetwork {
     });
     browser.binaryType = "arraybuffer";
     browser.addEventListener("message", ({ data }: { data: string | ArrayBuffer }) => {
-      if (!connected || !this.#tunnels.has(id) || daemon.readyState !== WebSocket.OPEN) {
+      if (phase !== "connected" || !this.#tunnels.has(id) || daemon.readyState !== WebSocket.OPEN) {
         stop();
       } else if (data === "credit" && download < WINDOW) {
         download++;
@@ -194,12 +204,12 @@ export class RunnerNetwork {
     if (message.type === "failed" || message.type === "denied") {
       request.stop(message.type === "denied" ? 403 : 502);
     }
-    if (message.type === "response") {
+    if (message.type === "response" && request.phase === "awaitingResponse") {
       const { status, headers } = message;
       try {
+        request.phase = "streaming";
         const body = [204, 205, 304].includes(status) ? null : request.stream.body;
-        request.respond?.(new Response(body, { status, headers, encodeBody: "manual" }));
-        request.respond = undefined;
+        request.respond(new Response(body, { status, headers, encodeBody: "manual" }));
       } catch {
         request.stop();
       }
@@ -212,13 +222,14 @@ export class RunnerNetwork {
       this.#tunnels.get(id)?.data(bytes);
       return;
     }
-    if (request.respond) {
+    if (request.phase !== "streaming") {
       request.stop();
       return;
     }
     try {
       request.stream.receive(bytes);
       if (bytes.length === 0) {
+        request.phase = "closed";
         request.stream.stopSending();
         this.#requests.delete(id);
       }

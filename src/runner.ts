@@ -15,27 +15,62 @@ import type { RunnerControlMessage, RunnerPresenceUpdate } from "./runner-protoc
 import { objectName } from "./object-name.ts";
 import { closeReason } from "./websocket-close.ts";
 
-type DaemonAttachment = {
-  role: "daemon";
-  epoch: number;
-  owner: string;
-  runnerId: string;
-  tokenHash?: string;
-  connectedAt: number;
-  network?: boolean;
-  connect?: boolean;
+export type DaemonSessionPhase = "connecting" | "ready" | "closing";
+export type AgentSessionPhase = "connecting" | "ready" | "closing";
+
+export type DaemonAttachment = {
+  readonly role: "daemon";
+  readonly phase: DaemonSessionPhase;
+  readonly epoch: number;
+  readonly owner: string;
+  readonly runnerId: string;
+  readonly tokenHash?: string;
+  readonly connectedAt: number;
+  readonly network?: boolean;
+  readonly connect?: boolean;
 };
 
-type AgentAttachment = {
-  role: "agent";
-  epoch: number;
-  sessionId: string;
-  token: string;
-  cwd?: string;
-  opened: boolean;
+export type AgentAttachment = {
+  readonly role: "agent";
+  readonly phase: AgentSessionPhase;
+  readonly epoch: number;
+  readonly sessionId: string;
+  readonly token: string;
+  readonly cwd?: string;
 };
 
-type SocketAttachment = DaemonAttachment | AgentAttachment;
+export type SocketAttachment = DaemonAttachment | AgentAttachment;
+
+export function daemonOnHello(
+  attachment: DaemonAttachment,
+  capabilities: ReadonlyArray<string>,
+): DaemonAttachment {
+  if (attachment.phase === "closing") {
+    return attachment;
+  }
+  return {
+    ...attachment,
+    phase: "ready",
+    network: capabilities.includes("network"),
+    connect: capabilities.includes("connect"),
+  };
+}
+
+export type AgentReadyTransition = {
+  readonly next: AgentAttachment;
+  readonly shouldOpen: boolean;
+};
+
+export function agentOnReady(attachment: AgentAttachment): AgentReadyTransition {
+  if (attachment.phase !== "connecting") {
+    return { next: attachment, shouldOpen: false };
+  }
+  return { next: { ...attachment, phase: "ready" }, shouldOpen: true };
+}
+
+export function attachmentOnClosing<T extends SocketAttachment>(attachment: T): T {
+  return attachment.phase === "closing" ? attachment : { ...attachment, phase: "closing" };
+}
 
 type RunnerMeta = {
   owner: string;
@@ -57,7 +92,10 @@ export class Runner extends DurableObject<Env> {
       return undefined;
     }
     const info = readAttachment(daemon);
-    return info?.role === "daemon" && info.network && (!tunnel || info.connect)
+    return info?.role === "daemon" &&
+      info.phase === "ready" &&
+      info.network &&
+      (!tunnel || info.connect)
       ? daemon
       : undefined;
   }
@@ -129,7 +167,11 @@ export class Runner extends DurableObject<Env> {
 
   #activeDaemon(epoch: number): WebSocket | undefined {
     const daemon = this.ctx.getWebSockets(`daemon:${epoch}`)[0];
-    return daemon?.readyState === WebSocket.OPEN ? daemon : undefined;
+    if (daemon?.readyState !== WebSocket.OPEN) {
+      return undefined;
+    }
+    const info = readAttachment(daemon);
+    return info?.role === "daemon" && info.phase !== "closing" ? daemon : undefined;
   }
 
   isOnline(): boolean {
@@ -144,6 +186,10 @@ export class Runner extends DurableObject<Env> {
     this.#network.disconnect();
     const message = closeReason(reason);
     for (const ws of this.ctx.getWebSockets()) {
+      const info = readAttachment(ws);
+      if (info !== undefined) {
+        ws.serializeAttachment(attachmentOnClosing(info));
+      }
       try {
         ws.close(4001, message);
       } catch {
@@ -200,6 +246,10 @@ export class Runner extends DurableObject<Env> {
 
       // Fence off and close any previous daemon and orphaned agent sessions from earlier epochs.
       for (const existing of this.ctx.getWebSockets()) {
+        const info = readAttachment(existing);
+        if (info !== undefined) {
+          existing.serializeAttachment(attachmentOnClosing(info));
+        }
         try {
           existing.close(4000, "runner reconnected");
         } catch {
@@ -212,6 +262,7 @@ export class Runner extends DurableObject<Env> {
       const server = pair[1];
       const attachment: DaemonAttachment = {
         role: "daemon",
+        phase: "connecting",
         epoch: nextEpoch,
         owner,
         runnerId,
@@ -242,8 +293,8 @@ export class Runner extends DurableObject<Env> {
       const server = pair[1];
       const attachment: AgentAttachment =
         cwd !== undefined && cwd !== ""
-          ? { role: "agent", epoch: meta.epoch, sessionId, token, cwd, opened: false }
-          : { role: "agent", epoch: meta.epoch, sessionId, token, opened: false };
+          ? { role: "agent", phase: "connecting", epoch: meta.epoch, sessionId, token, cwd }
+          : { role: "agent", phase: "connecting", epoch: meta.epoch, sessionId, token };
       this.ctx.acceptWebSocket(server, [
         "agent",
         `epoch:${meta.epoch}`,
@@ -262,7 +313,10 @@ export class Runner extends DurableObject<Env> {
       return;
     }
     const meta = this.#meta();
-    if (attachment.epoch !== meta.epoch) {
+    if (attachment.epoch !== meta.epoch || attachment.phase === "closing") {
+      if (attachment.phase !== "closing") {
+        ws.serializeAttachment(attachmentOnClosing(attachment));
+      }
       try {
         ws.close(4000, "stale epoch");
       } catch {
@@ -289,11 +343,7 @@ export class Runner extends DurableObject<Env> {
           if ((await this.#daemonIfAuthorized(meta)) === undefined) {
             return;
           }
-          ws.serializeAttachment({
-            ...attachment,
-            network: ctrl.capabilities.includes("network"),
-            connect: ctrl.capabilities.includes("connect"),
-          });
+          ws.serializeAttachment(daemonOnHello(attachment, ctrl.capabilities));
           await this.#reportPresence(attachment.owner, attachment.runnerId, {
             online: true,
             hostname: ctrl.hostname,
@@ -358,9 +408,12 @@ export class Runner extends DurableObject<Env> {
       return;
     }
     if (typeof message === "string") {
-      if (message === "ready" && !attachment.opened) {
-        const nextAttachment: AgentAttachment = { ...attachment, opened: true };
-        ws.serializeAttachment(nextAttachment);
+      if (message === "ready") {
+        const { next, shouldOpen } = agentOnReady(attachment);
+        if (!shouldOpen) {
+          return;
+        }
+        ws.serializeAttachment(next);
         const openMessage: RunnerControlMessage =
           attachment.cwd !== undefined
             ? {
@@ -373,14 +426,19 @@ export class Runner extends DurableObject<Env> {
         try {
           daemon.send(JSON.stringify(openMessage));
         } catch {
+          ws.serializeAttachment(attachmentOnClosing(next));
           ws.close(1011, "failed to reach runner daemon");
         }
       }
       return;
     }
+    if (attachment.phase !== "ready") {
+      return;
+    }
     try {
       daemon.send(encodeRunnerDataFrame(attachment.sessionId, new Uint8Array(message)));
     } catch {
+      ws.serializeAttachment(attachmentOnClosing(attachment));
       ws.close(1011, "runner send failed");
     }
   }
@@ -395,9 +453,10 @@ export class Runner extends DurableObject<Env> {
 
   async #handleSocketEnd(ws: WebSocket, reason: string): Promise<void> {
     const attachment = readAttachment(ws);
-    if (attachment === undefined) {
+    if (attachment === undefined || attachment.phase === "closing") {
       return;
     }
+    ws.serializeAttachment(attachmentOnClosing(attachment));
     const meta = this.#meta();
     if (attachment.epoch !== meta.epoch) {
       return;
@@ -406,6 +465,10 @@ export class Runner extends DurableObject<Env> {
       this.#network.disconnect();
       const message = closeReason(`runner disconnected: ${reason}`);
       for (const agentWs of this.ctx.getWebSockets(`epoch:${meta.epoch}`)) {
+        const info = readAttachment(agentWs);
+        if (info !== undefined) {
+          agentWs.serializeAttachment(attachmentOnClosing(info));
+        }
         try {
           agentWs.close(1012, message);
         } catch {
@@ -413,6 +476,9 @@ export class Runner extends DurableObject<Env> {
         }
       }
       await this.#reportPresence(attachment.owner, attachment.runnerId, { online: false });
+      return;
+    }
+    if (attachment.phase !== "ready") {
       return;
     }
     const daemon = this.#activeDaemon(meta.epoch);
@@ -446,7 +512,14 @@ export class Runner extends DurableObject<Env> {
   }
 }
 
-function readAttachment(ws: WebSocket): SocketAttachment | undefined {
+function isSessionPhase(value: unknown): value is DaemonSessionPhase {
+  return value === "connecting" || value === "ready" || value === "closing";
+}
+
+/** Reads a hibernated WebSocket attachment, lazily migrating legacy attachments without an explicit `phase`. */
+export function readAttachment(
+  ws: Pick<WebSocket, "deserializeAttachment">,
+): SocketAttachment | undefined {
   const value: unknown = ws.deserializeAttachment();
   if (!isJsonObject(value)) {
     return undefined;
@@ -466,27 +539,44 @@ function readAttachment(ws: WebSocket): SocketAttachment | undefined {
       typeof connectedAt === "number"
     ) {
       const tokenHash = value["tokenHash"];
+      const network = value["network"] === true;
+      const connect = value["connect"] === true;
+      const rawPhase = value["phase"];
+      const phase: DaemonSessionPhase = isSessionPhase(rawPhase)
+        ? rawPhase
+        : network || connect
+          ? "ready"
+          : "connecting";
       return {
         role: "daemon",
+        phase,
         epoch,
         owner,
         runnerId,
         connectedAt,
-        network: value["network"] === true,
-        connect: value["connect"] === true,
-        ...(typeof tokenHash === "string" && { tokenHash }),
+        network,
+        connect,
+        ...(typeof tokenHash === "string" && tokenHash !== "" && { tokenHash }),
       };
     }
   }
   if (role === "agent") {
     const sessionId = value["sessionId"];
     const token = value["token"];
-    const opened = value["opened"];
     const cwd = value["cwd"];
-    if (typeof sessionId === "string" && typeof token === "string" && typeof opened === "boolean") {
+    const rawPhase = value["phase"];
+    const opened = value["opened"];
+    const phase: AgentSessionPhase | undefined = isSessionPhase(rawPhase)
+      ? rawPhase
+      : typeof opened === "boolean"
+        ? opened
+          ? "ready"
+          : "connecting"
+        : undefined;
+    if (typeof sessionId === "string" && typeof token === "string" && phase !== undefined) {
       return typeof cwd === "string"
-        ? { role: "agent", epoch, sessionId, token, cwd, opened }
-        : { role: "agent", epoch, sessionId, token, opened };
+        ? { role: "agent", phase, epoch, sessionId, token, cwd }
+        : { role: "agent", phase, epoch, sessionId, token };
     }
   }
   return undefined;

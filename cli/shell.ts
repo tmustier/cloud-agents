@@ -8,6 +8,8 @@ const PING_MS = 20_000;
 // without a close event. Check its state while waiting for the shell, and while using it.
 const CHECK_CLOSE_MS = 1000;
 
+type ShellClientPhase = "connecting" | "attached" | "live" | "finished";
+
 /** Joins this terminal to the shell in an agent's sandbox, and resolves with the exit code to end with. */
 export function runShell(url: string, token: string, agentId: string): Promise<number> {
   const { stdin, stdout } = process;
@@ -34,19 +36,21 @@ export function runShell(url: string, token: string, agentId: string): Promise<n
   const ping = setInterval(() => tell({ type: "ping" }), PING_MS);
   process.stderr.write("Starting the sandbox…\n");
   return new Promise((resolve) => {
-    let live = false;
-    let finished = false;
+    let phase: ShellClientPhase = "connecting";
     const finish = (code: number, reason?: string) => {
-      if (finished) {
+      if (phase === "finished") {
         return;
       }
-      finished = true;
+      const wasLive = phase === "live";
+      phase = "finished";
       clearInterval(ping);
       clearInterval(closing);
-      stdin.setRawMode(false);
-      stdin.off("data", type);
-      stdin.pause();
-      stdout.off("resize", resize);
+      if (wasLive) {
+        stdin.setRawMode(false);
+        stdin.off("data", type);
+        stdin.pause();
+        stdout.off("resize", resize);
+      }
       if (reason) {
         process.stderr.write(`\r\n${reason}\n`);
       }
@@ -59,7 +63,7 @@ export function runShell(url: string, token: string, agentId: string): Promise<n
       }
     }, CHECK_CLOSE_MS);
     socket.addEventListener("message", (event) => {
-      if (finished) {
+      if (phase === "finished") {
         return;
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
@@ -77,8 +81,10 @@ export function runShell(url: string, token: string, agentId: string): Promise<n
         socket.close();
         return;
       }
-      if (message["type"] === "live" && !live) {
-        live = true;
+      if (message["type"] === "attached" && phase === "connecting") {
+        phase = "attached";
+      } else if (message["type"] === "live" && (phase === "connecting" || phase === "attached")) {
+        phase = "live";
         if (columns !== stdout.columns || rows !== stdout.rows) {
           resize();
         }

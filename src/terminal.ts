@@ -66,23 +66,49 @@ type Attachment = {
 
 type Viewer = { socket: ViewerSocket; size: TerminalSize; live: boolean; unacked: number };
 
+export type TerminalPhaseKind =
+  | "idle"
+  | "starting"
+  | "live"
+  | "detachedGrace"
+  | "expiring"
+  | "closed";
+
+type TerminalState =
+  | { readonly kind: "idle"; readonly until: ShellDeadline }
+  | {
+      readonly kind: "starting";
+      readonly until: ShellDeadline;
+      readonly starting: Promise<ShellProcess>;
+    }
+  | { readonly kind: "live"; readonly shell: ShellProcess }
+  | {
+      readonly kind: "detachedGrace";
+      readonly shell: ShellProcess | undefined;
+      readonly until: number;
+      readonly expiry: ReturnType<typeof setTimeout>;
+      readonly heartbeat: ReturnType<typeof setInterval>;
+    }
+  | {
+      readonly kind: "expiring";
+      readonly until: ShellDeadline;
+      readonly done: Promise<void>;
+    }
+  | { readonly kind: "closed" };
+
 /** One shell in an agent's sandbox, shown to one viewer at a time. It outlives its viewer for a while. */
 export class SandboxTerminal {
   readonly #open: (size: TerminalSize, resume: boolean) => Promise<ShellProcess>;
   readonly #kept: KeptShell;
   #until: ShellDeadline;
-  #expiring: Promise<void> | undefined;
   readonly #onInput: () => void;
   readonly #onQuiet: () => Promise<void>;
   readonly #keepAlive: () => Promise<void>;
-  #shell: ShellProcess | undefined;
-  #starting: Promise<ShellProcess> | undefined;
+  #state: TerminalState = { kind: "idle", until: undefined };
   #viewer: Viewer | undefined;
   #replay: Array<Uint8Array> = [];
   #replayBytes = 0;
   #wake: (() => void) | undefined;
-  #expiry: ReturnType<typeof setTimeout> | undefined;
-  #heartbeat: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: {
     open: (size: TerminalSize, resume: boolean) => Promise<ShellProcess>;
@@ -100,11 +126,26 @@ export class SandboxTerminal {
     this.#keepAlive = options.keepAlive;
   }
 
+  get phase(): TerminalPhaseKind {
+    return this.#state.kind;
+  }
+
+  #currentShell(): ShellProcess | undefined {
+    return this.#state.kind === "live" || this.#state.kind === "detachedGrace"
+      ? this.#state.shell
+      : undefined;
+  }
+
   /** Restarts the original grace period after a reset of the agent's object, without opening a shell. */
   recover(until: ShellDeadline): void {
-    if (until !== undefined) {
-      this.#waitForViewer(until ?? undefined);
+    if (until === undefined) {
+      return;
     }
+    if (this.#state.kind !== "idle" && this.#state.kind !== "detachedGrace") {
+      return;
+    }
+    const shell = this.#state.kind === "detachedGrace" ? this.#state.shell : undefined;
+    this.#enterDetachedGrace(shell, until ?? undefined);
   }
 
   #rememberDeadline(until: ShellDeadline): void {
@@ -121,7 +162,14 @@ export class SandboxTerminal {
     const viewer: Viewer = { socket, size, live: false, unacked: 0 };
     this.#viewer = viewer;
     this.#wake?.();
-    this.#clearTimers();
+    if (this.#state.kind === "detachedGrace") {
+      clearTimeout(this.#state.expiry);
+      clearInterval(this.#state.heartbeat);
+      this.#state =
+        this.#state.shell !== undefined
+          ? { kind: "live", shell: this.#state.shell }
+          : { kind: "idle", until: this.#state.until };
+    }
     return {
       shown: this.#show(viewer),
       receive: (data) => this.#receive(viewer, data),
@@ -131,9 +179,9 @@ export class SandboxTerminal {
 
   async #show(viewer: Viewer): Promise<void> {
     const { socket } = viewer;
-    let shell: ShellProcess;
+    let shell: ShellProcess | undefined;
     try {
-      shell = await this.#running(viewer.size);
+      shell = await this.#running(viewer);
     } catch (error) {
       if (this.#viewer === viewer) {
         this.#viewer = undefined;
@@ -142,7 +190,7 @@ export class SandboxTerminal {
       socket.close(TERMINAL_CLOSED.failed, "failed");
       return;
     }
-    if (this.#viewer !== viewer || this.#shell !== shell) {
+    if (shell === undefined || this.#viewer !== viewer || this.#currentShell() !== shell) {
       return;
     }
     this.#rememberDeadline(null);
@@ -158,45 +206,70 @@ export class SandboxTerminal {
 
   /** Ends the shell and everything it runs in front. */
   end(): void {
-    this.#clearTimers();
+    const shell = this.#currentShell();
+    if (this.#state.kind === "detachedGrace") {
+      clearTimeout(this.#state.expiry);
+      clearInterval(this.#state.heartbeat);
+    }
+    this.#state = { kind: "closed" };
     this.#rememberDeadline(undefined);
-    this.#shell?.close();
+    this.#wake?.();
+    shell?.close();
   }
 
-  async #running(size: TerminalSize): Promise<ShellProcess> {
-    if (this.#shell !== undefined) {
-      return this.#shell;
+  async #running(viewer: Viewer): Promise<ShellProcess | undefined> {
+    while (this.#state.kind === "expiring") {
+      await this.#state.done;
+      if (this.#viewer !== viewer) {
+        return undefined;
+      }
     }
-    if (this.#starting === undefined) {
-      const starting = this.#start(size);
-      this.#starting = starting;
-      const done = () => {
-        this.#starting = undefined;
-      };
-      starting.then(done, () => {
-        done();
-        this.recover(this.#until);
-      });
+    if (this.#state.kind === "live") {
+      return this.#state.shell;
     }
-    return this.#starting;
+    if (this.#state.kind === "starting") {
+      return this.#state.starting;
+    }
+    if (this.#state.kind === "detachedGrace") {
+      clearTimeout(this.#state.expiry);
+      clearInterval(this.#state.heartbeat);
+      if (this.#state.shell !== undefined) {
+        const { shell } = this.#state;
+        this.#state = { kind: "live", shell };
+        return shell;
+      }
+      this.#state = { kind: "idle", until: this.#state.until };
+    }
+    const until = this.#state.kind === "idle" ? this.#state.until : undefined;
+    const starting = this.#start(viewer.size, until);
+    this.#state = { kind: "starting", until, starting };
+    void starting.catch(() => {
+      if (this.#state.kind === "starting" && this.#state.starting === starting) {
+        this.#state = { kind: "idle", until };
+        this.recover(until);
+      }
+    });
+    return starting;
   }
 
-  async #start(size: TerminalSize): Promise<ShellProcess> {
-    if (this.#expiring !== undefined) {
-      await this.#expiring;
-    }
-    const resume = this.#until === null || (this.#until !== undefined && this.#until > Date.now());
+  async #start(size: TerminalSize, until: ShellDeadline): Promise<ShellProcess> {
+    const resume = until === null || (until !== undefined && until > Date.now());
     const shell = await this.#open(size, resume);
-    this.#shell = shell;
+    if (this.#state.kind !== "starting") {
+      shell.close();
+      throw new Error("Terminal closed");
+    }
     this.#replay = [];
     this.#replayBytes = 0;
     for (const bytes of shell.replay) {
       this.#remember(bytes);
     }
-    void this.#pump(shell);
     if (this.#viewer === undefined) {
-      this.#waitForViewer();
+      this.#enterDetachedGrace(shell);
+    } else {
+      this.#state = { kind: "live", shell };
     }
+    void this.#pump(shell);
     return shell;
   }
 
@@ -208,7 +281,7 @@ export class SandboxTerminal {
         if (done) {
           break;
         }
-        if (this.#shell !== shell) {
+        if (this.#currentShell() !== shell) {
           continue;
         }
         this.#remember(value);
@@ -223,15 +296,19 @@ export class SandboxTerminal {
       // The sandbox went away under the shell; its exit below says so.
     }
     const code = await shell.exitCode;
-    if (this.#shell !== shell) {
+    if (this.#currentShell() !== shell) {
       return;
     }
-    this.#shell = undefined;
-    this.#clearTimers();
+    if (this.#state.kind === "detachedGrace") {
+      clearTimeout(this.#state.expiry);
+      clearInterval(this.#state.heartbeat);
+    }
+    const priorUntil = this.#until;
+    this.#state = { kind: "idle", until: code === undefined ? priorUntil : undefined };
     const viewer = this.#viewer;
     this.#viewer = undefined;
     if (code === undefined) {
-      this.recover(this.#until);
+      this.recover(priorUntil);
       viewer?.socket.close(1011, "connection to shell lost");
     } else {
       this.#rememberDeadline(undefined);
@@ -274,10 +351,11 @@ export class SandboxTerminal {
     if (this.#viewer !== viewer) {
       return;
     }
+    const shell = this.#currentShell();
     if (typeof data !== "string") {
-      if (viewer.live && this.#shell !== undefined) {
+      if (viewer.live && shell !== undefined) {
         this.#onInput();
-        this.#shell.write(new Uint8Array(data));
+        shell.write(new Uint8Array(data));
       }
       return;
     }
@@ -285,7 +363,7 @@ export class SandboxTerminal {
     if (message?.type === "resize") {
       viewer.size = { cols: message.cols, rows: message.rows };
       if (viewer.live) {
-        this.#shell?.resize(message.cols, message.rows);
+        shell?.resize(message.cols, message.rows);
       }
     } else if (message?.type === "ack" && message.bytes <= viewer.unacked) {
       viewer.unacked -= message.bytes;
@@ -301,45 +379,59 @@ export class SandboxTerminal {
     }
     this.#viewer = undefined;
     this.#wake?.();
-    if (this.#shell !== undefined) {
-      this.#waitForViewer();
+    if (this.#state.kind === "live") {
+      this.#enterDetachedGrace(this.#state.shell);
       void this.#onQuiet();
     }
   }
 
-  #waitForViewer(until = Date.now() + DETACHED_MS): void {
-    this.#clearTimers();
+  #enterDetachedGrace(shell: ShellProcess | undefined, until = Date.now() + DETACHED_MS): void {
+    if (this.#state.kind === "detachedGrace") {
+      clearTimeout(this.#state.expiry);
+      clearInterval(this.#state.heartbeat);
+    }
     this.#rememberDeadline(until);
-    this.#expiry = setTimeout(
+    const expiry = setTimeout(
       () => {
-        this.#expiring = this.#expire().catch((error: unknown) => {
-          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-          console.log(JSON.stringify({ event: "shell_expiry_failed", error: formatError(error) }));
-        });
+        this.#beginExpire(until);
       },
       Math.max(0, until - Date.now()),
     );
-    this.#heartbeat = setInterval(() => {
+    const heartbeat = setInterval(() => {
       // Missing one beat is harmless; the next one tries again.
       this.#keepAlive().catch(() => {});
     }, KEEP_ALIVE_MS);
+    this.#state = { kind: "detachedGrace", shell, until, expiry, heartbeat };
   }
 
-  async #expire(): Promise<void> {
-    this.#clearTimers();
-    const shell = this.#shell;
-    this.#shell = undefined;
+  #beginExpire(until: ShellDeadline): void {
+    if (this.#state.kind !== "detachedGrace") {
+      return;
+    }
+    clearTimeout(this.#state.expiry);
+    clearInterval(this.#state.heartbeat);
+    const shell = this.#state.shell;
+    let done: Promise<void> = Promise.resolve();
+    done = this.#expire(shell)
+      .catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "shell_expiry_failed", error: formatError(error) }));
+      })
+      .finally(() => {
+        if (this.#state.kind === "expiring" && this.#state.done === done) {
+          this.#state = { kind: "idle", until: undefined };
+        }
+      });
+    this.#state = { kind: "expiring", until, done };
+  }
+
+  async #expire(shell: ShellProcess | undefined): Promise<void> {
     shell?.close();
     if ((await shell?.exitCode) === undefined) {
       await this.#kept.expire();
     }
     this.#rememberDeadline(undefined);
     await this.#onQuiet();
-  }
-
-  #clearTimers(): void {
-    clearTimeout(this.#expiry);
-    clearInterval(this.#heartbeat);
   }
 }
 

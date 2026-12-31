@@ -54,6 +54,11 @@ export async function expireShell(connection: Connection, scope: string): Promis
   });
 }
 
+type ReplayCutoverPhase =
+  | { readonly kind: "replaying"; readonly end: number; next: number | undefined }
+  | { readonly kind: "live"; next: number | undefined }
+  | { readonly kind: "closed" };
+
 /** A shell whose process and recent output live in the sandbox, not in the agent's object. */
 export async function openShell(
   connect: Connect,
@@ -76,22 +81,46 @@ export async function openShell(
     const end = previous?.end ?? 0;
     const replay: Array<Uint8Array> = [];
     const replayed = Promise.withResolvers<void>();
-    let next = previous === undefined ? 0 : undefined;
+    let phase: ReplayCutoverPhase =
+      end > 0
+        ? { kind: "replaying", end, next: undefined }
+        : { kind: "live", next: previous === undefined ? 0 : undefined };
     const onData = (bytes: Uint8Array, offset: number) => {
+      if (phase.kind === "closed") {
+        return;
+      }
       // A pi-env holder skips ahead when a slow attachment falls outside its 4 MiB ring.
-      if (next !== undefined && offset !== next) {
+      if (phase.next !== undefined && offset !== phase.next) {
+        phase = { kind: "closed" };
         void connection.close();
         return;
       }
-      next = offset + bytes.byteLength;
-      if (offset < end) {
-        replay.push(bytes);
-      } else {
-        void output.write(bytes).catch(() => connection.close());
+      const after = offset + bytes.byteLength;
+      if (phase.kind === "replaying") {
+        if (after <= phase.end) {
+          replay.push(bytes);
+          if (after === phase.end) {
+            phase = { kind: "live", next: after };
+            replayed.resolve();
+          } else {
+            phase.next = after;
+          }
+          return;
+        }
+        const split = phase.end - offset;
+        phase = { kind: "live", next: after };
+        if (split > 0) {
+          replay.push(bytes.subarray(0, split));
+          replayed.resolve();
+          void output.write(bytes.subarray(split)).catch(() => connection.close());
+        } else {
+          replayed.resolve();
+          void output.write(bytes).catch(() => connection.close());
+        }
+        return;
       }
-      if (end > 0 && next >= end) {
-        replayed.resolve();
-      }
+      phase.next = after;
+      void output.write(bytes).catch(() => connection.close());
     };
     const remote =
       previous === undefined
@@ -118,6 +147,7 @@ export async function openShell(
         }
         return code;
       } finally {
+        phase = { kind: "closed" };
         await connection.close();
         await output.close();
       }

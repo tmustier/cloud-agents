@@ -130,6 +130,28 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
   }
 }
 
+type RunnerConnectionPhase = "connecting" | "open" | "closed";
+
+type RunnerSession =
+  | {
+      readonly kind: "spawning";
+      readonly child: ChildProcess;
+      readonly pendingStdin: Array<Uint8Array>;
+    }
+  | { readonly kind: "opened"; readonly child: ChildProcess };
+
+function safeSend(ws: WebSocket, data: string | Uint8Array): boolean {
+  if (ws.readyState !== WebSocket.OPEN) {
+    return false;
+  }
+  try {
+    ws.send(data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function connectOnce(input: {
   wsUrl: string;
   piEnvBin: string;
@@ -138,12 +160,13 @@ async function connectOnce(input: {
   onSocket: (ws: WebSocket) => void;
 }): Promise<boolean> {
   const network = input.options.shareNetwork ? new SharedNetwork() : undefined;
-  const sessions = new Map<string, ChildProcess>();
+  const sessions = new Map<string, RunnerSession>();
+  let phase: RunnerConnectionPhase = "connecting";
   let wasOpen = false;
 
   const cleanupSessions = () => {
-    for (const child of sessions.values()) {
-      child.kill();
+    for (const session of sessions.values()) {
+      session.child.kill();
     }
     sessions.clear();
   };
@@ -154,12 +177,11 @@ async function connectOnce(input: {
     input.onSocket(ws);
 
     let pingTimer: ReturnType<typeof setInterval> | undefined;
-    let settled = false;
     const finish = () => {
-      if (settled) {
+      if (phase === "closed") {
         return;
       }
-      settled = true;
+      phase = "closed";
       if (pingTimer !== undefined) {
         clearInterval(pingTimer);
       }
@@ -169,9 +191,14 @@ async function connectOnce(input: {
     };
 
     ws.addEventListener("open", () => {
+      if (phase !== "connecting") {
+        return;
+      }
+      phase = "open";
       wasOpen = true;
       console.log(`[runner:${input.options.runnerId}] connected to ${input.wsUrl}`);
-      ws.send(
+      safeSend(
+        ws,
         JSON.stringify({
           type: "hello",
           hostname: hostname(),
@@ -181,9 +208,7 @@ async function connectOnce(input: {
         }),
       );
       pingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
-        }
+        safeSend(ws, JSON.stringify({ type: "ping", ts: Date.now() }));
       }, PING_INTERVAL_MS);
     });
 
@@ -196,9 +221,7 @@ async function connectOnce(input: {
         return;
       }
       const notifyClosed = (reason: string) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "close", sessionId, reason }));
-        }
+        safeSend(ws, JSON.stringify({ type: "close", sessionId, reason }));
       };
       let child: ChildProcess;
       try {
@@ -211,33 +234,44 @@ async function connectOnce(input: {
         notifyClosed("Could not start pi-env");
         return;
       }
-      sessions.set(sessionId, child);
-      const active = () => sessions.get(sessionId) === child && ws.readyState === WebSocket.OPEN;
+      const spawning: RunnerSession = { kind: "spawning", child, pendingStdin: [] };
+      sessions.set(sessionId, spawning);
+      const isCurrent = () => sessions.get(sessionId)?.child === child;
+      const active = () => isCurrent() && phase === "open" && ws.readyState === WebSocket.OPEN;
       const end = (reason: string) => {
-        if (sessions.get(sessionId) === child) {
+        if (isCurrent()) {
           sessions.delete(sessionId);
           notifyClosed(reason);
         }
       };
       child.once("spawn", () => {
-        if (active()) {
-          ws.send(JSON.stringify({ type: "opened", sessionId }));
+        const current = sessions.get(sessionId);
+        if (current !== spawning || !active()) {
+          return;
+        }
+        sessions.set(sessionId, { kind: "opened", child });
+        safeSend(ws, JSON.stringify({ type: "opened", sessionId }));
+        for (const bytes of spawning.pendingStdin.splice(0)) {
+          if (sessions.get(sessionId)?.kind !== "opened" || !child.stdin || child.stdin.destroyed) {
+            break;
+          }
+          child.stdin.write(bytes);
         }
       });
       child.stdout?.on("data", (chunk: Buffer) => {
         if (active()) {
-          ws.send(encodeRunnerDataFrame(sessionId, chunk));
+          safeSend(ws, encodeRunnerDataFrame(sessionId, chunk));
         }
       });
       child.stderr?.on("data", (chunk: Buffer) => {
         if (active()) {
-          ws.send(JSON.stringify({ type: "log", sessionId, line: chunk.toString("utf8") }));
+          safeSend(ws, JSON.stringify({ type: "log", sessionId, line: chunk.toString("utf8") }));
         }
       });
       child.on("close", (code) => end(`pi-env exited (${code ?? "signal"})`));
       child.on("error", (err) => end(`pi-env error: ${err.message}`));
       child.stdin?.on("error", (err) => {
-        if (sessions.get(sessionId) === child) {
+        if (isCurrent()) {
           end(`pi-env input error: ${err.message}`);
           child.kill();
         }
@@ -245,7 +279,7 @@ async function connectOnce(input: {
     };
 
     ws.addEventListener("message", (event) => {
-      if (settled) {
+      if (phase === "closed") {
         return;
       }
       if (typeof event.data === "string") {
@@ -262,10 +296,10 @@ async function connectOnce(input: {
           return;
         }
         if (msg.type === "close") {
-          const child = sessions.get(msg.sessionId);
-          if (child !== undefined) {
+          const session = sessions.get(msg.sessionId);
+          if (session !== undefined) {
             sessions.delete(msg.sessionId);
-            child.kill();
+            session.child.kill();
           }
           return;
         }
@@ -282,9 +316,14 @@ async function connectOnce(input: {
           network?.data(decoded.sessionId, decoded.payload);
           return;
         }
-        const child = sessions.get(decoded.sessionId);
-        if (child?.stdin && !child.stdin.destroyed) {
-          child.stdin.write(decoded.payload);
+        const session = sessions.get(decoded.sessionId);
+        if (session === undefined) {
+          return;
+        }
+        if (session.kind === "spawning") {
+          session.pendingStdin.push(decoded.payload);
+        } else if (session.child.stdin && !session.child.stdin.destroyed) {
+          session.child.stdin.write(decoded.payload);
         }
       }
     });

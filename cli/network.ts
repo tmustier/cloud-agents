@@ -97,8 +97,16 @@ async function publicDestination(host: string): Promise<string | undefined> {
 // agent-default (not a user rule): 2026-12-26 — bound a stalled upstream socket, not the duration of a transfer.
 const IDLE_MS = 90_000;
 
+type ExchangePhase = "opening" | "streaming" | "closed";
+
+type Exchange = {
+  readonly stream: NetworkStream;
+  readonly abort: AbortController;
+  phase: ExchangePhase;
+};
+
 export class SharedNetwork {
-  readonly #requests = new Map<string, { stream: NetworkStream; abort: AbortController }>();
+  readonly #requests = new Map<string, Exchange>();
 
   control(ws: WebSocket, message: NetworkMessage): void {
     const { id } = message;
@@ -110,14 +118,16 @@ export class SharedNetwork {
         }
       };
       const stream = new NetworkStream(ws, id, close);
-      this.#requests.set(id, { stream, abort });
+      const exchange: Exchange = { stream, abort, phase: "opening" };
+      this.#requests.set(id, exchange);
       const task =
         message.type === "connect"
-          ? this.#connect(message, stream, abort.signal)
-          : this.#fetch(message, stream, abort.signal);
+          ? this.#connect(message, exchange)
+          : this.#fetch(message, exchange);
       void task
         .catch(() => {
           if (!abort.signal.aborted && ws.readyState === WebSocket.OPEN) {
+            exchange.phase = "closed";
             stream.send({ type: "failed", id });
           }
         })
@@ -140,8 +150,11 @@ export class SharedNetwork {
   #close(id: string): void {
     const request = this.#requests.get(id);
     this.#requests.delete(id);
-    request?.abort.abort();
-    request?.stream.close();
+    if (request !== undefined) {
+      request.phase = "closed";
+      request.abort.abort();
+      request.stream.close();
+    }
   }
 
   disconnect(): void {
@@ -150,20 +163,20 @@ export class SharedNetwork {
     }
   }
 
-  async #connect(
-    message: NetworkConnect,
-    stream: NetworkStream,
-    signal: AbortSignal,
-  ): Promise<void> {
+  async #connect(message: NetworkConnect, exchange: Exchange): Promise<void> {
     const { id, authority } = message;
+    const { stream, abort } = exchange;
+    const { signal } = abort;
     const destination = connectDestination(authority);
     if (!destination || !isTunnelPort(destination.port)) {
+      exchange.phase = "closed";
       stream.send({ type: "denied", id });
       return;
     }
     const address = await publicDestination(destination.host.replaceAll(/^\[|\]$/g, ""));
     signal.throwIfAborted();
     if (!address) {
+      exchange.phase = "closed";
       stream.send({ type: "denied", id });
       return;
     }
@@ -172,6 +185,7 @@ export class SharedNetwork {
     socket.once("close", () => stream.stopSending());
     await once(socket, "connect");
     signal.throwIfAborted();
+    exchange.phase = "streaming";
     stream.send({ type: "response", id, status: 200, headers: [] });
     void stream.body
       .pipeTo(
@@ -199,8 +213,10 @@ export class SharedNetwork {
     stream.end();
   }
 
-  async #fetch(message: NetworkRequest, stream: NetworkStream, signal: AbortSignal): Promise<void> {
+  async #fetch(message: NetworkRequest, exchange: Exchange): Promise<void> {
     const { id, method } = message;
+    const { stream, abort } = exchange;
+    const { signal } = abort;
     const url = new URL(message.url);
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
@@ -208,6 +224,7 @@ export class SharedNetwork {
       url.password ||
       !/^(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$/u.test(method)
     ) {
+      exchange.phase = "closed";
       stream.send({ type: "denied", id });
       return;
     }
@@ -215,6 +232,7 @@ export class SharedNetwork {
     const address = await publicDestination(host);
     signal.throwIfAborted();
     if (!address) {
+      exchange.phase = "closed";
       stream.send({ type: "denied", id });
       return;
     }
@@ -251,7 +269,11 @@ export class SharedNetwork {
           },
         }),
       )
-      .catch(() => request.destroy(new Error("Upload interrupted")));
+      .catch(() => {
+        if (exchange.phase === "opening") {
+          request.destroy(new Error("Upload interrupted"));
+        }
+      });
     const result = await response;
     signal.throwIfAborted();
     result.once("close", () => {
@@ -267,6 +289,7 @@ export class SharedNetwork {
         fields.push([name, value]);
       }
     }
+    exchange.phase = "streaming";
     stream.send({ type: "response", id, status: result.statusCode ?? 502, headers: fields });
     for await (const chunk of result) {
       if (!Buffer.isBuffer(chunk)) {

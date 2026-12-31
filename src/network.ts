@@ -5,6 +5,8 @@ import type { NetworkMessage } from "./runner-protocol.ts";
 export const WINDOW = 16;
 export const FRAME_BYTES = 64 * 1024;
 
+export type NetworkStreamPhase = "open" | "sendClosed" | "closed";
+
 /** One duplex HTTP exchange. Empty frames finish a body; readers return credit as they drain it. */
 export class NetworkStream {
   readonly body: ReadableStream<Uint8Array>;
@@ -13,7 +15,7 @@ export class NetworkStream {
   #incoming?: ReadableStreamDefaultController<Uint8Array>;
   #credits = WINDOW;
   #wake?: () => void;
-  #closed = false;
+  #phase: NetworkStreamPhase = "open";
   #received = 0;
 
   constructor(ws: WebSocket, id: string, cancel: () => void) {
@@ -28,7 +30,7 @@ export class NetworkStream {
           // With highWaterMark 1, pull runs when the queue empties, not once per frame.
           const drained = this.#received;
           this.#received = 0;
-          for (let i = 0; i < drained && !this.#closed; i++) {
+          for (let i = 0; i < drained && this.#phase === "open"; i++) {
             this.send({ type: "credit", id });
           }
         },
@@ -36,6 +38,10 @@ export class NetworkStream {
       },
       { highWaterMark: 1 },
     );
+  }
+
+  get phase(): NetworkStreamPhase {
+    return this.#phase;
   }
 
   send(message: NetworkMessage): void {
@@ -51,12 +57,12 @@ export class NetworkStream {
 
   async write(chunk: Uint8Array): Promise<void> {
     for (let offset = 0; offset < chunk.length; offset += FRAME_BYTES) {
-      while (this.#credits === 0 && !this.#closed) {
+      while (this.#credits === 0 && this.#phase === "open") {
         await new Promise<void>((resolve) => {
           this.#wake = resolve;
         });
       }
-      if (this.#closed) {
+      if (this.#phase !== "open") {
         throw new Error("Network stream closed");
       }
       this.#credits--;
@@ -65,17 +71,18 @@ export class NetworkStream {
   }
 
   end(): void {
-    if (!this.#closed) {
+    if (this.#phase === "open") {
       this.#ws.send(encodeRunnerDataFrame(this.#id, new Uint8Array()));
     }
   }
 
   receive(bytes: Uint8Array): void {
     const controller = this.#incoming;
-    if (this.#closed || controller === undefined) {
+    if (this.#phase !== "open" || controller === undefined) {
       return;
     }
     if (bytes.length === 0) {
+      this.#incoming = undefined;
       controller.close();
     } else {
       this.#received++;
@@ -87,12 +94,17 @@ export class NetworkStream {
   }
 
   stopSending(): void {
-    this.#closed = true;
+    if (this.#phase === "open") {
+      this.#phase = "sendClosed";
+    }
     this.#wake?.();
   }
 
   close(): void {
-    this.stopSending();
-    this.#incoming?.error(new Error("Network disconnected"));
+    this.#phase = "closed";
+    this.#wake?.();
+    const controller = this.#incoming;
+    this.#incoming = undefined;
+    controller?.error(new Error("Network disconnected"));
   }
 }

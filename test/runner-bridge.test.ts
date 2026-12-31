@@ -1,6 +1,16 @@
 import { it, expect } from "vite-plus/test";
 import { encodeRunnerDataFrame } from "../src/runner-protocol.ts";
-import { bridge, request, hello, online, tokenHash } from "./runner-bridge-fixture.ts";
+import {
+  agentOnReady,
+  attachmentOnClosing,
+  bridge,
+  daemonOnHello,
+  hello,
+  online,
+  readAttachment,
+  request,
+  tokenHash,
+} from "./runner-bridge-fixture.ts";
 
 it.each(["close", "error", "disconnect", "reconnect"] as const)(
   "ends both ready and waiting sessions on daemon %s",
@@ -115,4 +125,96 @@ it("disconnects a hibernated daemon when its tokenHash no longer matches Control
   const woken = wake();
   expect((await woken.fetch(request("a"))).status).toBe(503);
   expect(daemon.readyState).not.toBe(WebSocket.OPEN);
+});
+
+it("drops binary agent frames arriving before ready and forwards them once ready", async () => {
+  const { runner, upgrade } = bridge();
+  const daemon = await upgrade();
+  await daemon.message(runner, hello);
+  const agent = await upgrade("a");
+
+  const early = new Uint8Array([9, 8, 7]);
+  await agent.message(runner, early.slice().buffer);
+  expect(daemon.sent).toEqual([]);
+
+  await agent.message(runner, "ready");
+  const live = new Uint8Array([1, 2, 3]);
+  await agent.message(runner, live.slice().buffer);
+  expect(daemon.sent).toEqual([
+    { type: "open", sessionId: "a", token: "token" },
+    encodeRunnerDataFrame("a", live),
+  ]);
+});
+
+it("preserves tokenHash across hibernation and migrates legacy attachments without phase", () => {
+  const legacyDaemon = {
+    deserializeAttachment: () => ({
+      role: "daemon",
+      epoch: 3,
+      owner: "ada",
+      runnerId: "mac",
+      tokenHash: "hash-abc",
+      connectedAt: 1000,
+      network: true,
+      connect: false,
+    }),
+  };
+  const daemon = readAttachment(legacyDaemon);
+  expect(daemon).toEqual({
+    role: "daemon",
+    phase: "ready",
+    epoch: 3,
+    owner: "ada",
+    runnerId: "mac",
+    tokenHash: "hash-abc",
+    connectedAt: 1000,
+    network: true,
+    connect: false,
+  });
+  if (daemon?.role === "daemon") {
+    const updated = daemonOnHello({ ...daemon, phase: "connecting" }, ["network", "connect"]);
+    expect(updated.phase).toBe("ready");
+    expect(updated.tokenHash).toBe("hash-abc");
+    expect(updated.connect).toBe(true);
+    expect(attachmentOnClosing(updated).phase).toBe("closing");
+  }
+
+  const legacyAgent = {
+    deserializeAttachment: () => ({
+      role: "agent",
+      epoch: 3,
+      sessionId: "s1",
+      token: "tok",
+      opened: false,
+    }),
+  };
+  const agent = readAttachment(legacyAgent);
+  expect(agent).toEqual({
+    role: "agent",
+    phase: "connecting",
+    epoch: 3,
+    sessionId: "s1",
+    token: "tok",
+  });
+  if (agent?.role === "agent") {
+    const first = agentOnReady(agent);
+    expect(first.shouldOpen).toBe(true);
+    expect(first.next.phase).toBe("ready");
+    const second = agentOnReady(first.next);
+    expect(second.shouldOpen).toBe(false);
+  }
+});
+
+it("does not emit duplicate close or presence updates on error followed by close", async () => {
+  const { runner, upgrade } = bridge();
+  const daemon = await upgrade();
+  await daemon.message(runner, hello);
+  const agent = await upgrade("a");
+  await agent.message(runner, "ready");
+  await agent.end(runner, "error");
+  await agent.end(runner, "close");
+  const closes = daemon.sent.filter(
+    (msg) => typeof msg === "object" && msg !== null && "type" in msg && msg.type === "close",
+  );
+  expect(closes).toHaveLength(1);
 });

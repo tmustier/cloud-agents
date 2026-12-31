@@ -10,49 +10,105 @@ type InputSocket = Pick<
 >;
 export type OpenInput = (exec: string) => Promise<InputSocket | undefined>;
 
+export type SailboxStdinPhaseKind = "idle" | "connecting" | "open" | "disabled" | "closed";
+
+type StdinPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "connecting"; readonly pending: Promise<InputSocket | undefined> }
+  | {
+      readonly kind: "open";
+      readonly socket: InputSocket;
+      readonly waiters: Set<() => void>;
+    }
+  | { readonly kind: "disabled" }
+  | { readonly kind: "closed" };
+
+function wakeAll(waiters: Set<() => void>) {
+  for (const wake of waiters) {
+    wake();
+  }
+  waiters.clear();
+}
+
 export function sailboxInput(open: OpenInput, exec: string) {
-  let socket: InputSocket | undefined;
-  let closed = false;
-  let finish: (() => void) | undefined;
-  let disabled = false;
+  let phase: StdinPhase = { kind: "idle" };
   let sentThrough = 0;
-  function disconnect() {
-    const current = socket;
-    socket = undefined;
-    finish?.();
-    current?.close();
+
+  function disconnect(expected?: InputSocket) {
+    if (phase.kind !== "open") {
+      return;
+    }
+    if (expected !== undefined && phase.socket !== expected) {
+      return;
+    }
+    const { socket, waiters } = phase;
+    phase = { kind: "idle" };
+    wakeAll(waiters);
+    socket.close();
   }
-  async function connect() {
-    if (socket || disabled || closed) {
-      return socket;
+
+  function connect(): Promise<InputSocket | undefined> {
+    if (phase.kind === "open") {
+      return Promise.resolve(phase.socket);
     }
-    const next = await open(exec);
-    if (!next) {
-      disabled = true;
-      return undefined;
+    if (phase.kind === "connecting") {
+      return phase.pending;
     }
-    next.accept();
-    if (closed) {
-      next.close();
-      return undefined;
+    if (phase.kind === "disabled" || phase.kind === "closed") {
+      return Promise.resolve(undefined);
     }
-    const lost = () => {
-      if (socket === next) {
-        disconnect();
-      }
-    };
-    next.addEventListener("close", lost);
-    next.addEventListener("error", lost);
-    socket = next;
-    return next;
+    const deferred = Promise.withResolvers<InputSocket | undefined>();
+    const pending = deferred.promise;
+    const connecting: StdinPhase = { kind: "connecting", pending };
+    phase = connecting;
+    void open(exec).then(
+      (next) => {
+        if (phase !== connecting) {
+          if (next) {
+            next.accept();
+            next.close();
+          }
+          deferred.resolve(undefined);
+          return;
+        }
+        if (!next) {
+          phase = { kind: "disabled" };
+          deferred.resolve(undefined);
+          return;
+        }
+        next.accept();
+        const lost = () => disconnect(next);
+        next.addEventListener("close", lost);
+        next.addEventListener("error", lost);
+        phase = { kind: "open", socket: next, waiters: new Set() };
+        deferred.resolve(next);
+      },
+      (error: unknown) => {
+        if (phase === connecting) {
+          phase = { kind: "idle" };
+        }
+        deferred.reject(error);
+      },
+    );
+    return pending;
   }
+
   return {
+    get phase(): SailboxStdinPhaseKind {
+      return phase.kind;
+    },
     get sentThrough() {
       return sentThrough;
     },
     close() {
-      closed = true;
-      disconnect();
+      if (phase.kind === "open") {
+        const { socket, waiters } = phase;
+        phase = { kind: "closed" };
+        wakeAll(waiters);
+        socket.close();
+      } else {
+        phase = { kind: "closed" };
+      }
     },
     async write(bytes: Uint8Array, start: number) {
       let accepted = start;
@@ -60,10 +116,15 @@ export function sailboxInput(open: OpenInput, exec: string) {
       if (!current) {
         return accepted;
       }
-      for (let i = 0; i < bytes.length && current === socket; i += WINDOW) {
+      for (
+        let i = 0;
+        i < bytes.length && phase.kind === "open" && phase.socket === current;
+        i += WINDOW
+      ) {
         const end = Math.min(i + WINDOW, bytes.length);
         const done = Promise.withResolvers<void>();
-        finish = done.resolve;
+        const { waiters } = phase;
+        waiters.add(done.resolve);
         const reply = (event: MessageEvent) => {
           try {
             const next =
@@ -74,7 +135,7 @@ export function sailboxInput(open: OpenInput, exec: string) {
               next < accepted ||
               next > start + end
             ) {
-              disconnect();
+              disconnect(current);
               return;
             }
             accepted = next;
@@ -82,7 +143,7 @@ export function sailboxInput(open: OpenInput, exec: string) {
               done.resolve();
             }
           } catch {
-            disconnect();
+            disconnect(current);
           }
         };
         current.addEventListener("message", reply);
@@ -97,9 +158,9 @@ export function sailboxInput(open: OpenInput, exec: string) {
           }
           await done.promise;
         } catch {
-          disconnect();
+          disconnect(current);
         } finally {
-          finish = undefined;
+          waiters.delete(done.resolve);
           current.removeEventListener("message", reply);
         }
       }

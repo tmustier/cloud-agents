@@ -67,10 +67,10 @@ export async function sailboxExec(
   const stream = openInput && sailboxInput(openInput, id);
   const out = outputPipe();
   const err = options.stderr === "ignore" ? undefined : outputPipe();
-  let finished = false;
-  let killed = false;
+  type ProcessPhase = "running" | "killing" | "finished";
+  let phase: ProcessPhase = "running";
   function fail(error: unknown) {
-    if (finished || abort.signal.aborted) {
+    if (phase === "finished" || abort.signal.aborted) {
       return;
     }
     out.fail(error);
@@ -90,10 +90,10 @@ export async function sailboxExec(
     await result.arrayBuffer();
   }
   function kill() {
-    if (finished || killed) {
+    if (phase !== "running") {
       return;
     }
-    killed = true;
+    phase = "killing";
     stream?.close();
     void cancel().catch(fail);
   }
@@ -139,7 +139,7 @@ export async function sailboxExec(
       fail(error);
       throw abort.signal.reason ?? error;
     } finally {
-      finished = true;
+      phase = "finished";
       stream?.close();
       signal?.removeEventListener("abort", kill);
       if (stdin !== "pipe") {
@@ -158,7 +158,7 @@ export async function sailboxExec(
       }
     }
     do {
-      if (finished || killed) {
+      if (phase !== "running") {
         throw new Error("Sailbox stdin closed");
       }
       const body = bytes.subarray(offset - start, offset - start + WRITE_BYTES);
@@ -193,7 +193,7 @@ export async function sailboxExec(
     try {
       await writeInput(bytes, eof);
     } catch (error) {
-      if (!killed) {
+      if (phase === "running") {
         fail(error);
       }
       throw error;
@@ -226,7 +226,7 @@ export async function sailboxExec(
           if (pending && buffered) {
             await send(pending.subarray(0, buffered));
           }
-          if (!finished && !killed) {
+          if (phase === "running") {
             await send(new Uint8Array(), true);
           }
         },

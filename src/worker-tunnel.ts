@@ -19,6 +19,8 @@ export type Tunnel = {
   stop(): void;
 };
 
+type WorkerTunnelPhase = "connecting" | "connected" | "closed";
+
 /**
  * Carries one TCP connection between the sandbox's proxy (`container/desktop/browser-proxy.ts`) and `socket`, in the
  * frames and credits a runner's tunnel uses. `done` gets 200 and the bytes carried, or why it never connected. Give
@@ -32,20 +34,20 @@ export function relayTunnel(
   let bytes = 0;
   let credits = WINDOW;
   let wake: (() => void) | undefined;
-  let connected = false;
-  let stopped = false;
+  let phase: WorkerTunnelPhase = "connecting";
   const writer = socket.writable.getWriter();
   let uploaded = Promise.resolve();
   const stop = (isProxyThere: boolean) => {
-    if (stopped) {
+    if (phase === "closed") {
       return;
     }
-    stopped = true;
+    const wasConnected = phase === "connected";
+    phase = "closed";
     wake?.();
-    done(connected ? 200 : 502, bytes);
+    done(wasConnected ? 200 : 502, bytes);
     void socket.close().catch(() => {});
     if (isProxyThere) {
-      if (!connected) {
+      if (!wasConnected) {
         proxy.send(JSON.stringify({ status: 502 }));
       }
       proxy.close();
@@ -53,24 +55,24 @@ export function relayTunnel(
   };
   const download = async () => {
     await socket.opened;
-    if (stopped) {
+    if (phase !== "connecting") {
       return;
     }
-    connected = true;
+    phase = "connected";
     proxy.send(JSON.stringify({ status: 200, window: WINDOW, frameBytes: FRAME_BYTES }));
     const reader = socket.readable.getReader();
     for (;;) {
       const { done: ended, value } = await reader.read();
-      if (ended || stopped) {
+      if (ended || phase !== "connected") {
         return;
       }
       for (let offset = 0; offset < value.length; offset += FRAME_BYTES) {
-        while (credits === 0 && !stopped) {
+        while (credits === 0 && phase === "connected") {
           await new Promise<void>((resolve) => {
             wake = resolve;
           });
         }
-        if (stopped) {
+        if (phase !== "connected") {
           return;
         }
         credits--;
@@ -85,7 +87,7 @@ export function relayTunnel(
     .finally(() => stop(true));
   return {
     received(data) {
-      if (stopped) {
+      if (phase === "closed") {
         return;
       }
       if (data === "credit") {
@@ -95,7 +97,7 @@ export function relayTunnel(
         wake?.();
       } else if (
         typeof data === "string" ||
-        !connected ||
+        phase !== "connected" ||
         data.byteLength === 0 ||
         data.byteLength > FRAME_BYTES
       ) {
@@ -105,7 +107,7 @@ export function relayTunnel(
         uploaded = uploaded
           .then(async () => {
             await writer.write(new Uint8Array(data));
-            if (!stopped) {
+            if (phase === "connected") {
               proxy.send("credit");
             }
           })

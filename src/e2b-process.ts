@@ -199,10 +199,10 @@ export async function e2bExec(
   const process = { pid: start.pid };
   const out = outputPipe();
   const err = options.stderr === "ignore" ? undefined : outputPipe();
-  let killed = false;
-  let finished = false;
+  type ProcessPhase = "running" | "killing" | "finished";
+  let phase: ProcessPhase = "running";
   function fail(error: unknown) {
-    if (finished) {
+    if (phase === "finished") {
       return;
     }
     out.fail(error);
@@ -211,10 +211,10 @@ export async function e2bExec(
     kill();
   }
   function kill() {
-    if (killed || finished) {
+    if (phase !== "running") {
       return;
     }
-    killed = true;
+    phase = "killing";
     void rpc("SendSignal", { process, signal: 9 }).catch(fail);
   }
   async function readOutput() {
@@ -251,7 +251,7 @@ export async function e2bExec(
       fail(error);
       throw abort.signal.reason ?? error;
     } finally {
-      finished = true;
+      phase = "finished";
       signal?.removeEventListener("abort", kill);
       if (stdin !== "pipe" || options.proxyInput) {
         abort.abort();
@@ -286,45 +286,78 @@ export async function e2bExec(
     }
   }
   function proxyPipe() {
-    let burst:
-      | { writer: WritableStreamDefaultWriter<Uint8Array>; size: number; sent: Promise<void> }
-      | undefined;
-    let closing = Promise.resolve();
-    let idle: ReturnType<typeof setTimeout> | undefined;
-    function flush() {
-      clearTimeout(idle);
-      if (burst) {
-        closing = Promise.all([burst.writer.close(), burst.sent]).then(() => undefined);
-        void closing.catch(fail);
-        burst = undefined;
+    type BurstState =
+      | { readonly kind: "idle" }
+      | {
+          readonly kind: "open";
+          readonly writer: WritableStreamDefaultWriter<Uint8Array>;
+          size: number;
+          readonly sent: Promise<void>;
+          idleTimer?: ReturnType<typeof setTimeout>;
+        }
+      | { readonly kind: "flushing"; readonly done: Promise<void> }
+      | { readonly kind: "closing" }
+      | { readonly kind: "closed" };
+    let burst: BurstState = { kind: "idle" };
+    function flush(): Promise<void> {
+      if (burst.kind === "open") {
+        clearTimeout(burst.idleTimer);
+        const { writer, sent } = burst;
+        let done: Promise<void> = Promise.resolve();
+        done = Promise.all([writer.close(), sent])
+          .then(() => undefined)
+          .finally(() => {
+            if (burst.kind === "flushing" && burst.done === done) {
+              burst = { kind: "idle" };
+            }
+          });
+        void done.catch(fail);
+        burst = { kind: "flushing", done };
+        return done;
       }
-      return closing;
+      if (burst.kind === "flushing") {
+        return burst.done;
+      }
+      return Promise.resolve();
     }
     async function write(bytes: Uint8Array) {
-      clearTimeout(idle);
-      if (burst && burst.size + bytes.length > STREAM_BYTES) {
-        await flush();
+      if (burst.kind === "closing" || burst.kind === "closed") {
+        throw new Error("E2B stdin closed");
       }
-      if (!burst) {
-        await closing;
+      if (burst.kind === "open") {
+        clearTimeout(burst.idleTimer);
+        burst.idleTimer = undefined;
+        if (burst.size + bytes.length > STREAM_BYTES) {
+          await flush();
+        }
+      }
+      if (burst.kind === "flushing") {
+        await burst.done;
+      }
+      if (burst.kind === "idle") {
         abort.signal.throwIfAborted();
         const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
         const writer = writable.getWriter();
         const sent = streamInput(readable).then(() => {
-          if (burst?.writer === writer) {
+          if (burst.kind === "open" && burst.writer === writer) {
             throw new Error("Premature E2B upload response");
           }
         });
         void sent.catch(fail);
-        burst = { writer, size: 0, sent };
+        burst = { kind: "open", writer, size: 0, sent };
         await Promise.race([writer.write(startFrame(process.pid)), sent]);
+      }
+      if (burst.kind !== "open") {
+        throw new Error("E2B stdin closed");
       }
       burst.size += bytes.length;
       await Promise.race([burst.writer.write(dataFrame(bytes)), burst.sent]);
-      // agent-default (not a user rule): 2026-12-30 — finish quiet bursts even behind a buffering HTTP proxy.
-      idle = setTimeout(() => {
-        void flush();
-      }, 25);
+      if (burst.kind === "open") {
+        // agent-default (not a user rule): 2026-12-30 — finish quiet bursts even behind a buffering HTTP proxy.
+        burst.idleTimer = setTimeout(() => {
+          void flush();
+        }, 25);
+      }
     }
     return new WritableStream<Uint8Array>({
       async write(bytes: Uint8Array) {
@@ -334,12 +367,20 @@ export async function e2bExec(
       },
       async close() {
         await flush();
-        if (!finished) {
+        if (burst.kind === "closed") {
+          return;
+        }
+        burst = { kind: "closing" };
+        if (phase !== "finished") {
           await rpc("CloseStdin", { process });
         }
+        burst = { kind: "closed" };
       },
       abort() {
-        clearTimeout(idle);
+        if (burst.kind === "open") {
+          clearTimeout(burst.idleTimer);
+        }
+        burst = { kind: "closed" };
         abort.abort();
         kill();
       },
@@ -368,7 +409,7 @@ export async function e2bExec(
         });
         await streamInput(body);
       }
-      if (!finished) {
+      if (phase !== "finished") {
         await rpc("CloseStdin", { process });
       }
     } finally {
@@ -382,7 +423,7 @@ export async function e2bExec(
         ? proxyPipe()
         : new WritableStream<Uint8Array>({
             async write(bytes: Uint8Array) {
-              if (finished) {
+              if (phase === "finished") {
                 throw new Error("E2B stdin closed");
               }
               for (let i = 0; i < bytes.length; i += INPUT_BYTES) {
@@ -391,7 +432,7 @@ export async function e2bExec(
               }
             },
             async close() {
-              if (!finished) {
+              if (phase !== "finished") {
                 await rpc("CloseStdin", { process });
               }
             },

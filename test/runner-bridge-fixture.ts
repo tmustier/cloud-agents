@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
-import { Runner } from "../src/runner.ts";
+import {
+  agentOnReady,
+  attachmentOnClosing,
+  daemonOnHello,
+  readAttachment,
+  Runner,
+} from "../src/runner.ts";
 import { parseRunnerControlMessage } from "../src/runner-protocol.ts";
 
 const presence = vi.hoisted(() =>
@@ -148,4 +154,14 @@ const hello = JSON.stringify({
 });
 const online = () => presence.mock.calls.map(([, , update]) => update.online);
 
-export { bridge, request, hello, online, tokenHash };
+export {
+  agentOnReady,
+  attachmentOnClosing,
+  bridge,
+  daemonOnHello,
+  hello,
+  online,
+  readAttachment,
+  request,
+  tokenHash,
+};
