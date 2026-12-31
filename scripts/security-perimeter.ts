@@ -8,6 +8,9 @@ const DEFAULT_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const MAX_ACCESS_LOOKBACK_MS = 6 * 24 * 60 * 60 * 1000;
 const AUTH_SURGE_TOTAL = 100;
 const AUTH_SURGE_SENSITIVE = 20;
+// agent-default (not a user rule): 2026-12-31 — Cloudflare ASN 13335 generates routine internal GET / probes and test-copy /model-proxy/ retries; require a much larger burst before alerting.
+const CLOUDFLARE_ASN = 13_335;
+const INTERNAL_AUTH_SURGE_TOTAL = 500;
 const VOLUME_SPIKE_RATIO = 5;
 const VOLUME_SPIKE_MIN_REQUESTS = 5000;
 const NEW_WORKER_MIN_REQUESTS = 1000;
@@ -30,6 +33,7 @@ export interface OriginStatusRow {
   status: number;
   url: string;
   count: number;
+  asn?: number | null;
 }
 
 export interface PerimeterFinding {
@@ -70,8 +74,9 @@ export function detectOriginFindings(
   rows: ReadonlyArray<OriginStatusRow>,
 ): Array<PerimeterFinding> {
   const findings: Array<PerimeterFinding> = [];
-  let totalAuthFailures = 0;
-  let sensitiveAuthFailures = 0;
+  let externalAuthFailures = 0;
+  let externalSensitiveAuthFailures = 0;
+  let internalAuthFailures = 0;
   const scannerHits = new Map<string, number>();
 
   for (const row of rows) {
@@ -89,9 +94,13 @@ export function detectOriginFindings(
       scannerHits.set(key, (scannerHits.get(key) ?? 0) + row.count);
     }
     if (row.status === 401 || row.status === 403) {
-      totalAuthFailures += row.count;
-      if (SENSITIVE_PATH_RE.test(pathname)) {
-        sensitiveAuthFailures += row.count;
+      if (row.asn === CLOUDFLARE_ASN) {
+        internalAuthFailures += row.count;
+      } else {
+        externalAuthFailures += row.count;
+        if (SENSITIVE_PATH_RE.test(pathname)) {
+          externalSensitiveAuthFailures += row.count;
+        }
       }
     }
   }
@@ -102,16 +111,22 @@ export function detectOriginFindings(
       detail: `${origin} ${pathStatus} x${count}`,
     });
   }
-  if (totalAuthFailures >= AUTH_SURGE_TOTAL) {
+  if (externalAuthFailures >= AUTH_SURGE_TOTAL) {
     findings.push({
       kind: "origin-auth-surge",
-      detail: `${origin} ${totalAuthFailures} HTTP 401/403 responses`,
+      detail: `${origin} ${externalAuthFailures} external HTTP 401/403 responses`,
     });
   }
-  if (sensitiveAuthFailures >= AUTH_SURGE_SENSITIVE) {
+  if (externalSensitiveAuthFailures >= AUTH_SURGE_SENSITIVE) {
     findings.push({
       kind: "origin-sensitive-auth",
-      detail: `${origin} ${sensitiveAuthFailures} HTTP 401/403 responses on API/proxy/webhook paths`,
+      detail: `${origin} ${externalSensitiveAuthFailures} external HTTP 401/403 responses on API/proxy/webhook paths`,
+    });
+  }
+  if (internalAuthFailures >= INTERNAL_AUTH_SURGE_TOTAL) {
+    findings.push({
+      kind: "origin-internal-auth-surge",
+      detail: `${origin} ${internalAuthFailures} Cloudflare-ASN HTTP 401/403 responses`,
     });
   }
   return findings;
@@ -287,6 +302,7 @@ async function fetchOriginStatusRows(
           groupBys: [
             { type: "number", value: "$workers.event.response.status" },
             { type: "string", value: "$workers.event.request.url" },
+            { type: "number", value: "$workers.event.request.cf.asn" },
           ],
           filters: [
             { key: "$metadata.service", operation: "eq", type: "string", value: service },
@@ -321,9 +337,15 @@ async function fetchOriginStatusRows(
     const groups = Array.isArray(agg["groups"]) ? agg["groups"] : [];
     const g0 = isJsonObject(groups[0]) ? groups[0]["value"] : undefined;
     const g1 = isJsonObject(groups[1]) ? groups[1]["value"] : undefined;
+    const g2 = isJsonObject(groups[2]) ? groups[2]["value"] : undefined;
     const count = typeof agg["count"] === "number" ? agg["count"] : 0;
     if (typeof g0 === "number" && typeof g1 === "string") {
-      out.push({ status: g0, url: g1, count });
+      out.push({
+        status: g0,
+        url: g1,
+        count,
+        asn: typeof g2 === "number" ? g2 : null,
+      });
     }
   }
   return out;

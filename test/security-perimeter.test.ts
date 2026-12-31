@@ -26,23 +26,36 @@ it("flags failed Cloudflare Access logins and stays silent when none failed", ()
 it("detects scanner probe paths and auth-failure bursts while ignoring low baseline noise", () => {
   expect(
     detectOriginFindings("https://agents.example.com", [
-      { status: 401, url: "https://agents.example.com/", count: 32 },
-      { status: 404, url: "https://agents.example.com/assets/old.js", count: 12 },
-      { status: 401, url: "https://agents.example.com/model-proxy/u/api", count: 2 },
+      { status: 401, url: "https://agents.example.com/", count: 32, asn: 13_335 },
+      { status: 403, url: "https://agents.example.com/model-proxy/u/api", count: 96, asn: 13_335 },
+      { status: 404, url: "https://agents.example.com/assets/old.js", count: 12, asn: 64_500 },
+      { status: 401, url: "https://agents.example.com/model-proxy/u/api", count: 2, asn: 64_500 },
     ]),
   ).toEqual([]);
 
   const findings = detectOriginFindings("https://agents.example.com", [
-    { status: 404, url: "https://agents.example.com/.env", count: 4 },
-    { status: 404, url: "https://agents.example.com/.git/config", count: 2 },
-    { status: 401, url: "https://agents.example.com/model-proxy/u/v1/messages", count: 25 },
-    { status: 403, url: "https://agents.example.com/", count: 80 },
+    { status: 404, url: "https://agents.example.com/.env", count: 4, asn: 13_335 },
+    { status: 404, url: "https://agents.example.com/.git/config", count: 2, asn: 64_500 },
+    {
+      status: 401,
+      url: "https://agents.example.com/model-proxy/u/v1/messages",
+      count: 25,
+      asn: 64_500,
+    },
+    { status: 403, url: "https://agents.example.com/", count: 80, asn: 64_500 },
+    {
+      status: 403,
+      url: "https://agents.example.com/model-proxy/u/v1/messages",
+      count: 500,
+      asn: 13_335,
+    },
   ]);
   expect(findings.map((f) => f.kind)).toEqual([
     "origin-scanner-probe",
     "origin-scanner-probe",
     "origin-auth-surge",
     "origin-sensitive-auth",
+    "origin-internal-auth-surge",
   ]);
 });
 
