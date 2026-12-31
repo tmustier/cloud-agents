@@ -9,6 +9,12 @@ import type { LiveAnswers, Told } from "./live-answers.ts";
 /** Undefined where nobody can answer: a chat that is only read. */
 export const LiveAnswersContext = createContext<LiveAnswers | undefined>(undefined);
 
+export type LivePagePhase =
+  | { readonly phase: "loading" }
+  | { readonly phase: "ready"; readonly height: number | undefined }
+  | { readonly phase: "failed" }
+  | { readonly phase: "stopped" };
+
 /** A web page the agent sent, running in the chat. With an `option`, it is told to draw that one. */
 export function LivePage({
   id,
@@ -29,14 +35,17 @@ export function LivePage({
   const [held] = useState(() =>
     option === undefined ? heightFor(src, window.innerWidth) : undefined,
   );
-  const [height, setHeight] = useState<number>();
-  const ready = useRef(false);
+  const [page, setPage] = useState<LivePagePhase>({ phase: "loading" });
+  const phaseRef = useRef<LivePagePhase>({ phase: "loading" });
   const interacted = useRef(false);
   const loads = useRef(0);
-  const [failed, setFailed] = useState(false);
-  const [stopped, setStopped] = useState(false);
+  const loadFrame = useRef<number | undefined>(undefined);
+  const height = page.phase === "ready" ? page.height : undefined;
+  const stopped = page.phase === "stopped";
   useUnmeasured(
-    option === undefined && !failed && !stopped && height === undefined && held === undefined,
+    option === undefined &&
+      (page.phase === "loading" || (page.phase === "ready" && page.height === undefined)) &&
+      held === undefined,
   );
   const latest = useRef({ option, onHeight });
   const [tell] = useState(
@@ -54,6 +63,15 @@ export function LivePage({
     }
   }, [option, onHeight, tell]);
   useEffect(() => tell({ kind: "scheme", scheme }), [scheme, tell]);
+  useEffect(
+    () => () => {
+      if (loadFrame.current !== undefined) {
+        cancelAnimationFrame(loadFrame.current);
+        loadFrame.current = undefined;
+      }
+    },
+    [],
+  );
   // Not once painted: a frame that loads fast would speak before anyone listens.
   useLayoutEffect(() => {
     const noteFocus = () => {
@@ -66,9 +84,11 @@ export function LivePage({
         return;
       }
       const message = said(event.data);
-      if (message?.kind === "height" && ready.current) {
+      if (message?.kind === "height" && phaseRef.current.phase === "ready") {
         // DOMContentLoaded can still measure a frame at zero width. Its ResizeObserver speaks after ready.
-        setHeight(message.height);
+        const next: LivePagePhase = { phase: "ready", height: message.height };
+        phaseRef.current = next;
+        setPage(next);
         if (latest.current.option === undefined && frame.current?.clientWidth) {
           rememberHeight(src, window.innerWidth, message.height);
         }
@@ -84,7 +104,11 @@ export function LivePage({
         }
         answers?.offer(id, message.answer);
       } else if (message?.kind === "ready") {
-        ready.current = true;
+        if (phaseRef.current.phase === "loading") {
+          const next: LivePagePhase = { phase: "ready", height: undefined };
+          phaseRef.current = next;
+          setPage(next);
+        }
         if (latest.current.option !== undefined) {
           tell({ kind: "show", option: latest.current.option });
         }
@@ -123,12 +147,24 @@ export function LivePage({
       onLoad={() => {
         loads.current += 1;
         if (loads.current > 1) {
-          setStopped(true);
+          if (loadFrame.current !== undefined) {
+            cancelAnimationFrame(loadFrame.current);
+            loadFrame.current = undefined;
+          }
+          const next: LivePagePhase = { phase: "stopped" };
+          phaseRef.current = next;
+          setPage(next);
           return;
         }
-        requestAnimationFrame(() => {
-          if (!ready.current) {
-            setFailed(true);
+        if (loadFrame.current !== undefined) {
+          cancelAnimationFrame(loadFrame.current);
+        }
+        loadFrame.current = requestAnimationFrame(() => {
+          loadFrame.current = undefined;
+          if (phaseRef.current.phase === "loading") {
+            const next: LivePagePhase = { phase: "failed" };
+            phaseRef.current = next;
+            setPage(next);
           }
         });
       }}

@@ -13,20 +13,74 @@ const lifetime = new AbortController();
 /** One document belongs to one sign-in. Signing back in opens a new document. */
 export const ownerSignal = lifetime.signal;
 export let departure: SignedOut | undefined;
-function leave(reason: SignedOut): void {
-  departure = reason;
-  lifetime.abort(reason);
-}
 
 export function onDeparture(notify: () => void) {
   ownerSignal.addEventListener("abort", notify, { once: true });
   return () => ownerSignal.removeEventListener("abort", notify);
 }
+
 export const SESSION = "kept/list-session";
-type Session = { id: string; owner?: string };
+export type Session = { id: string; owner?: string };
+
+/**
+ * Explicit lifecycle of this document's owner session.
+ * `challenged` and `certified` are distinct phases so `challenged && certified` is unrepresentable.
+ */
+export type OwnerSession =
+  | {
+      readonly phase: "unverified";
+      readonly session: Session | undefined;
+      readonly marker: string | undefined;
+      readonly onDevice: boolean;
+    }
+  | {
+      readonly phase: "certified";
+      readonly session: Session | undefined;
+      readonly marker: string | undefined;
+      readonly onDevice: boolean;
+      readonly owner: string;
+    }
+  | {
+      readonly phase: "challenged";
+      readonly session: Session | undefined;
+      readonly marker: string | undefined;
+      readonly onDevice: boolean;
+    }
+  | {
+      readonly phase: "departed";
+      readonly session: Session | undefined;
+      readonly reason: SignedOut;
+    };
+
+let state: OwnerSession = {
+  phase: "unverified",
+  session: undefined,
+  marker: undefined,
+  onDevice: false,
+};
+
 export let session: Session | undefined;
-let marker: string | undefined;
-let onDevice = false;
+export let challenged = false;
+
+/** Current owner session state. */
+export const ownerSession = (): OwnerSession => state;
+
+function setState(next: OwnerSession): void {
+  state = next;
+  session = next.session;
+  challenged = next.phase === "challenged";
+  if (next.phase === "departed") {
+    departure = next.reason;
+  }
+}
+
+function leave(reason: SignedOut): void {
+  if (state.phase === "departed") {
+    return;
+  }
+  setState({ phase: "departed", session: state.session, reason });
+  lifetime.abort(reason);
+}
 
 function current(): string | undefined {
   try {
@@ -67,59 +121,62 @@ function sessionOf(raw: string | undefined): Session | undefined {
 
 /** Picks up the sign-in the other tabs know. False for a damaged reservation. */
 export function readDeviceSession(): boolean {
-  marker = current();
-  session = sessionOf(marker);
-  onDevice = session !== undefined;
-  return marker === undefined || onDevice;
+  if (state.phase === "departed") {
+    return false;
+  }
+  const nextMarker = current();
+  const nextSession = sessionOf(nextMarker);
+  const nextOnDevice = nextSession !== undefined;
+  setState({ ...state, session: nextSession, marker: nextMarker, onDevice: nextOnDevice });
+  return nextMarker === undefined || nextOnDevice;
 }
 
 /** Reserves a generation before even the first request, so a late response cannot revive it. */
 export function reserveSession(owner?: string): void {
-  if (ownerSignal.aborted) {
+  if (state.phase === "departed") {
     return;
   }
   const id =
-    session !== undefined && session.owner === undefined ? session.id : crypto.randomUUID();
-  session = { id, ...(owner !== undefined && { owner }) };
-  const next = JSON.stringify(session);
+    state.session !== undefined && state.session.owner === undefined
+      ? state.session.id
+      : crypto.randomUUID();
+  const nextSession: Session = { id, ...(owner !== undefined && { owner }) };
+  const serialized = JSON.stringify(nextSession);
   try {
-    localStorage.setItem(SESSION, next);
-    marker = next;
-    onDevice = true;
+    localStorage.setItem(SESSION, serialized);
+    setState({ ...state, session: nextSession, marker: serialized, onDevice: true });
   } catch {
-    marker = current();
-    onDevice = false;
+    setState({ ...state, session: nextSession, marker: current(), onDevice: false });
   }
 }
 
 /** Checks the device too: another tab may have changed it before the storage event was delivered. */
 export function stillSignedInHere(owner?: string): boolean {
-  if (!ownerSignal.aborted && session !== undefined) {
+  if (state.phase !== "departed" && state.session !== undefined) {
     const now = current();
-    if (marker !== now) {
+    if (state.marker !== now) {
       const confirmed = sessionOf(now);
-      if (confirmed && confirmed.id === session.id && session.owner === undefined) {
-        session = confirmed;
-        marker = now;
-        onDevice = true;
+      if (confirmed && confirmed.id === state.session.id && state.session.owner === undefined) {
+        setState({ ...state, session: confirmed, marker: now, onDevice: true });
       } else {
         leave(new SignedOut(true));
       }
     }
   }
   if (
-    !ownerSignal.aborted &&
+    state.phase !== "departed" &&
     owner !== undefined &&
-    session?.owner !== undefined &&
-    session.owner !== owner
+    state.session?.owner !== undefined &&
+    state.session.owner !== owner
   ) {
     leave(new SignedOut());
   }
-  return !ownerSignal.aborted;
+  return state.phase !== "departed";
 }
 
-export const holdsDevice = (): boolean => onDevice && stillSignedInHere();
-export const canPersist = (): boolean => !challenged && holdsDevice();
+export const holdsDevice = (): boolean =>
+  state.phase !== "departed" && state.onDevice && stillSignedInHere();
+export const canPersist = (): boolean => state.phase !== "challenged" && holdsDevice();
 
 export function forgetAll(): void {
   if (stillSignedInHere()) {
@@ -153,10 +210,8 @@ if (typeof window !== "undefined") {
 
 // agent-default (not a user rule): 2026-12-22
 export const TIMEOUT_MS = 30_000;
-let certified = false;
 let confirming: Promise<void> | undefined;
 let requests = new AbortController();
-export let challenged = false;
 
 /** Only a live answer identifies the writer. The device tells us whom to expect. */
 export function confirmOwner(owner: string): void {
@@ -164,10 +219,21 @@ export function confirmOwner(owner: string): void {
     throw new TypeError("Couldn't confirm who is signed in.");
   }
   checkOwner(owner);
-  if (session !== undefined && session.owner === undefined) {
+  if (state.phase === "departed") {
+    ownerSignal.throwIfAborted();
+  }
+  if (state.session !== undefined && state.session.owner === undefined) {
     reserveSession(owner);
   }
-  certified = true;
+  if (state.phase !== "departed") {
+    setState({
+      phase: "certified",
+      session: state.session,
+      marker: state.marker,
+      onDevice: state.onDevice,
+      owner,
+    });
+  }
 }
 
 const refused = (response: Response) =>
@@ -186,7 +252,6 @@ async function verify(): Promise<void> {
     throw new TypeError("Couldn't confirm who is signed in.");
   }
   confirmOwner(person.owner);
-  challenged = false;
 }
 
 function confirm(): Promise<void> {
@@ -199,14 +264,17 @@ function confirm(): Promise<void> {
 /** An initial write from a cached page or a request after a refusal waits for the current login. */
 export function beforeRequest(writing: boolean): Promise<void> | undefined {
   checkOwner();
-  return challenged || (writing && !certified && session !== undefined) ? confirm() : undefined;
+  return state.phase === "challenged" ||
+    (writing && state.phase !== "certified" && state.session !== undefined)
+    ? confirm()
+    : undefined;
 }
 
 /** The Worker compares this with the actual sign-in before acting, even on a retry. */
 export function ownerHeaders(init?: HeadersInit): Headers {
   const headers = new Headers(init);
-  if (session?.owner !== undefined) {
-    headers.set("x-page-owner", encodeURIComponent(session.owner));
+  if (state.session?.owner !== undefined) {
+    headers.set("x-page-owner", encodeURIComponent(state.session.owner));
   }
   return headers;
 }
@@ -215,14 +283,18 @@ export function ownerHeaders(init?: HeadersInit): Headers {
 export async function checkAccess(response: Response, signal: AbortSignal): Promise<void> {
   checkOwner();
   signal.throwIfAborted();
-  if (refused(response) && !challenged) {
-    challenged = true;
-    certified = false;
+  if (refused(response) && state.phase !== "challenged" && state.phase !== "departed") {
+    setState({
+      phase: "challenged",
+      session: state.session,
+      marker: state.marker,
+      onDevice: state.onDevice,
+    });
     const previous = requests;
     requests = new AbortController();
     previous.abort(new TypeError("Checking who is signed in."));
   }
-  if (challenged) {
+  if (state.phase === "challenged") {
     await confirm();
     if (refused(response)) {
       throw new TypeError("The server refused this request. Try again.");

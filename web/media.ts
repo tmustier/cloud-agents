@@ -22,6 +22,15 @@ type Kept = {
 type Pending = { result: Promise<Media | undefined>; stop: AbortController; users: number };
 const held = new Map<string, Kept>();
 const coming = new Map<string, Pending>();
+const claimedListeners = new Set<(src: string) => void>();
+
+/** Calls `tell` when another reader joins an in-flight read of `src`. */
+export function hearMediaClaim(tell: (src: string) => void): () => void {
+  claimedListeners.add(tell);
+  return () => {
+    claimedListeners.delete(tell);
+  };
+}
 
 export function keptPicture(src: string) {
   const one = held.get(src);
@@ -148,6 +157,11 @@ export function readMedia(src: string, signal?: AbortSignal): Promise<Media | un
   }
   const pending = work;
   pending.users++;
+  if (pending.users > 1) {
+    for (const tell of claimedListeners) {
+      tell(src);
+    }
+  }
   const leave = () => {
     pending.users--;
     queueMicrotask(() => {

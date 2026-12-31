@@ -7,16 +7,31 @@ import type { SinceAsked } from "../src/since-asked.ts";
 import { IDLE } from "../src/timeline.ts";
 import { answeredIn } from "./answered.ts";
 import { api } from "./api.ts";
+import { ownerSignal } from "./owner.ts";
 import { fetchAhead, isKeptCurrent, kept, onForget } from "./kept.ts";
 import { shownFor } from "./shown.ts";
 
-/** `isRead` once it is known what there is, or that it can't be read now. */
-type Read = {
-  since: SinceAsked | undefined;
-  isRead: boolean;
-  updatedAt: number | undefined;
-  work?: Promise<void>;
-};
+/** Explicit lifecycle of a card's brief read. */
+type Read =
+  | {
+      readonly phase: "loading";
+      since: SinceAsked | undefined;
+      isRead: boolean;
+      readonly updatedAt: number;
+      readonly work: Promise<void>;
+    }
+  | {
+      readonly phase: "ready";
+      readonly since: SinceAsked | undefined;
+      readonly isRead: true;
+      readonly updatedAt: number;
+    }
+  | {
+      readonly phase: "failed";
+      readonly since: SinceAsked | undefined;
+      readonly isRead: true;
+      readonly updatedAt: undefined;
+    };
 type About = Pick<AgentRow, "id" | "updatedAt" | "parentId">;
 
 const known = new Map<string, Read>();
@@ -48,38 +63,61 @@ async function fromKept({ id, parentId }: About): Promise<SinceAsked | undefined
 
 /** Reads what the card shows, and its chat too when this is the card being looked at. */
 export function readSinceAsked(agent: About, withChat = false): Promise<void> {
+  if (ownerSignal.aborted) {
+    return Promise.resolve();
+  }
   const { id, updatedAt } = agent;
   const isCurrent = isKeptCurrent(id, updatedAt);
   const chat = withChat ? fetchAhead(id, updatedAt) : undefined;
   const old = known.get(id);
-  if (old?.updatedAt === updatedAt) {
-    return old.work ?? Promise.resolve();
+  if (old !== undefined && old.updatedAt === updatedAt) {
+    return old.phase === "loading" ? old.work : Promise.resolve();
   }
-  const current: Read = { since: old?.since, isRead: old?.isRead === true, updatedAt };
+  let resolveWork!: () => void;
+  const work = new Promise<void>((resolve) => {
+    resolveWork = resolve;
+  });
+  const current: Extract<Read, { phase: "loading" }> = {
+    phase: "loading",
+    since: old?.since,
+    isRead: old?.isRead === true,
+    updatedAt,
+    work,
+  };
   known.set(id, current);
-  current.work = (async () => {
+  void (async () => {
     const asked = api.sinceAsked(id);
     try {
       if (isCurrent && current.since === undefined) {
         const since = await fromKept(agent);
+        if (known.get(id) !== current || ownerSignal.aborted) {
+          return;
+        }
         if (since?.asked !== undefined) {
           current.since = since;
           current.isRead = true;
           tell();
         }
       }
-      current.since = await asked;
+      const next = await asked;
+      if (known.get(id) !== current || ownerSignal.aborted) {
+        return;
+      }
+      known.set(id, { phase: "ready", since: next, isRead: true, updatedAt });
+      tell();
     } catch {
       await chat;
-      current.since ??= await fromKept(agent);
-      current.updatedAt = undefined;
-    } finally {
-      current.isRead = true;
-      delete current.work;
+      const fallback = current.since ?? (await fromKept(agent));
+      if (known.get(id) !== current || ownerSignal.aborted) {
+        return;
+      }
+      known.set(id, { phase: "failed", since: fallback, isRead: true, updatedAt: undefined });
       tell();
+    } finally {
+      resolveWork();
     }
   })();
-  return current.work;
+  return work;
 }
 
 type Asked = Extract<Row, { kind: "message" }>;

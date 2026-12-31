@@ -419,12 +419,18 @@ function Manage({
   );
 }
 
+type SenderSetupPhase =
+  | { readonly phase: "idle" }
+  | { readonly phase: "needs_app"; readonly setup: SenderSetup };
+
 /** Whether an email that its owner approves goes out through their own sign-in to Gmail. */
 function Sender({ id, address }: { id: string; address: string | undefined }) {
   const stillHere = useStillHere();
-  const [setup, setSetup] = useState<SenderSetup | undefined>(() => {
+  const [setupPhase, setSetupPhase] = useState<SenderSetupPhase>(() => {
     const unsent = unsentApp();
-    return unsent?.purpose === "send" && unsent.id === id ? unsent.setup : undefined;
+    return unsent?.purpose === "send" && unsent.id === id
+      ? { phase: "needs_app", setup: unsent.setup }
+      : { phase: "idle" };
   });
   const signIn = async (app?: OwnApp) => {
     const { authUrl, needsApp } = await api.connectSender(id, {
@@ -438,19 +444,21 @@ function Sender({ id, address }: { id: string; address: string | undefined }) {
       keepUnsentApp(undefined);
       location.assign(authUrl);
     }
-    setSetup(needsApp);
+    setSetupPhase(
+      needsApp !== undefined ? { phase: "needs_app", setup: needsApp } : { phase: "idle" },
+    );
   };
-  if (setup !== undefined) {
+  if (setupPhase.phase === "needs_app") {
     return (
       <SenderForm
         id={id}
-        setup={setup}
+        setup={setupPhase.setup}
         typed={typedFor(id, "send")}
-        onType={(app) => keepUnsentApp({ id, purpose: "send", setup, app })}
+        onType={(app) => keepUnsentApp({ id, purpose: "send", setup: setupPhase.setup, app })}
         give={signIn}
         onClose={() => {
           keepUnsentApp(undefined);
-          setSetup(undefined);
+          setSetupPhase({ phase: "idle" });
         }}
       />
     );
@@ -483,11 +491,32 @@ function Sender({ id, address }: { id: string; address: string | undefined }) {
   );
 }
 
+/** Explicit OAuth phase for adding another account to a multi-account connection. */
+export type AccountAddPhase =
+  | { readonly phase: "idle" }
+  | {
+      readonly phase: "awaiting_oauth";
+      readonly link: string;
+      readonly existingEmails: ReadonlySet<string>;
+    };
+
+/** Shows the OAuth link until an account not present when sign-in started appears. */
+export function accountAddLink(
+  phase: AccountAddPhase,
+  accounts: ReadonlyArray<{ email: string }> | undefined,
+): string | undefined {
+  if (phase.phase !== "awaiting_oauth") {
+    return undefined;
+  }
+  const hasNewAccount = accounts?.some(({ email }) => !phase.existingEmails.has(email)) === true;
+  return hasNewAccount ? undefined : phase.link;
+}
+
 /** The accounts one connection reaches, and signing in to one more. */
 function Accounts({ id, title }: { id: string; title: string }) {
   const { value: accounts, problem, refresh } = useAnswer(answers.accounts(id));
-  const [added, setAdded] = useState<{ link: string; beside: number }>();
-  const link = added !== undefined && accounts?.length === added.beside ? added.link : undefined;
+  const [addPhase, setAddPhase] = useState<AccountAddPhase>({ phase: "idle" });
+  const link = accountAddLink(addPhase, accounts);
   return (
     <div className="fields">
       <Notice problem={problem} />
@@ -514,7 +543,11 @@ function Accounts({ id, title }: { id: string; title: string }) {
               if (authUrl === undefined) {
                 throw new Error(`${title} gave no link to sign in with`);
               }
-              setAdded({ link: authUrl, beside: accounts.length });
+              setAddPhase({
+                phase: "awaiting_oauth",
+                link: authUrl,
+                existingEmails: new Set(accounts.map(({ email }) => email)),
+              });
               void refresh();
             }}
           />

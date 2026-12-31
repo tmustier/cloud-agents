@@ -503,6 +503,28 @@ export type ReplyHandle = {
   failed: () => void;
 };
 
+export type ListPollState =
+  | {
+      readonly phase: "paused";
+      readonly offline: boolean;
+      readonly lastRead: number;
+      readonly request: number;
+    }
+  | { readonly phase: "idle"; readonly lastRead: number; readonly request: number }
+  | {
+      readonly phase: "polling";
+      readonly lastRead: number;
+      readonly request: number;
+      readonly isSlow: boolean;
+      readonly wasFailed: boolean;
+    }
+  | {
+      readonly phase: "failed";
+      readonly lastRead: number;
+      readonly request: number;
+      readonly problem: Problem;
+    };
+
 /** Every agent, read again while the page shows, with pending approvals fetched in the same pass. */
 export function useAgents() {
   const known = storedList();
@@ -518,12 +540,8 @@ export function useAgents() {
     problem: undefined,
   }));
   const [problem, setProblem] = useState<Problem>();
-  const latest = useRef(0);
-  const lastRead = useRef<number>(0);
-  const isAsking = useRef(false);
-  const hasFailed = useRef(false);
+  const poll = useRef<ListPollState>({ phase: "paused", offline: false, lastRead: 0, request: 0 });
   const reading = useRef<AbortSignal>(undefined);
-  const isSlow = useRef(false);
   const markRead = useCallback((id: string) => {
     if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
       return;
@@ -538,11 +556,10 @@ export function useAgents() {
     if (problem.signedOut || confirmed.current === undefined) {
       return problem;
     }
+    const { lastRead } = poll.current;
     return stillShowing(
       problem,
-      lastRead.current === 0
-        ? "Showing the saved list"
-        : `Last updated ${timeOf(lastRead.current)}`,
+      lastRead === 0 ? "Showing the saved list" : `Last updated ${timeOf(lastRead)}`,
     );
   }, []);
   /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
@@ -552,11 +569,23 @@ export function useAgents() {
       if (signal === undefined || signal.aborted) {
         return;
       }
-      const request = ++latest.current;
-      isAsking.current = true;
+      const prev = poll.current;
+      const request = prev.request + 1;
+      const wasFailed =
+        prev.phase === "failed" ||
+        (prev.phase === "paused" && prev.offline) ||
+        (prev.phase === "polling" && prev.wasFailed);
+      poll.current = {
+        phase: "polling",
+        lastRead: prev.lastRead,
+        request,
+        isSlow: false,
+        wasFailed,
+      };
       const slow = setTimeout(() => {
-        if (request === latest.current) {
-          isSlow.current = true;
+        const now = poll.current;
+        if (now.phase === "polling" && now.request === request) {
+          poll.current = { ...now, isSlow: true };
           setProblem(
             (previous) =>
               previous ??
@@ -569,17 +598,19 @@ export function useAgents() {
       try {
         const before = confirmed.current;
         const answer = await api.list(before?.cursor, signal);
-        if (request !== latest.current || ownerSignal.aborted) {
+        if (poll.current.request !== request || ownerSignal.aborted) {
           return;
         }
-        lastRead.current = Date.now();
+        const now = Date.now();
         noteSignedIn(answer.owner);
         if (ownerSignal.aborted) {
           return;
         }
-        const recovered = hasFailed.current;
+        const currentPoll = poll.current;
+        const wasSlow = currentPoll.phase === "polling" && currentPoll.isSlow;
+        const recovered = currentPoll.phase === "polling" && currentPoll.wasFailed;
+        poll.current = { phase: "idle", lastRead: now, request };
         if (recovered) {
-          hasFailed.current = false;
           saveDrafts();
         }
         const found = updateRows(before?.agents, answer);
@@ -594,7 +625,7 @@ export function useAgents() {
         const checked = ++version.current;
         if (
           !isAwaited &&
-          !isSlow.current &&
+          !wasSlow &&
           !recovered &&
           !hasNewAgents &&
           !hasNewApprovals &&
@@ -602,7 +633,6 @@ export function useAgents() {
         ) {
           return;
         }
-        isSlow.current = false;
         const show = () => {
           if (hasNewAgents) {
             setAgents(found);
@@ -619,17 +649,17 @@ export function useAgents() {
           startTransition(show);
         }
       } catch (error) {
-        if (request !== latest.current || ownerSignal.aborted) {
+        if (poll.current.request !== request || ownerSignal.aborted) {
           return;
         }
-        const problem = problemOf(error);
-        hasFailed.current = true;
-        setProblem(withAge(problem));
+        const aged = withAge(problemOf(error));
+        poll.current = { phase: "failed", lastRead: poll.current.lastRead, request, problem: aged };
+        setProblem(aged);
       } finally {
         signal.removeEventListener("abort", cancel);
         cancel();
-        if (request === latest.current) {
-          isAsking.current = false;
+        if (poll.current.phase === "polling" && poll.current.request === request) {
+          poll.current = { phase: "idle", lastRead: poll.current.lastRead, request };
         }
       }
     },
@@ -650,8 +680,11 @@ export function useAgents() {
   const beginReply = useCallback(
     (id: string): ReplyHandle => {
       const at = Date.now();
-      latest.current += 1;
-      isAsking.current = false;
+      poll.current = {
+        phase: "idle",
+        lastRead: poll.current.lastRead,
+        request: poll.current.request + 1,
+      };
       setReplying((previous) => {
         const current = previous.get(id);
         return new Map([...previous, [id, { count: (current?.count ?? 0) + 1, at }]]);
@@ -706,14 +739,18 @@ export function useAgents() {
         }
         window.addEventListener("online", ask, { signal });
         const timer = setInterval(() => {
-          if (!isAsking.current) {
+          if (poll.current.phase !== "polling") {
             void read(false);
           }
         }, LIST_MS);
         return () => {
           reading.current = undefined;
-          latest.current += 1;
-          isAsking.current = false;
+          poll.current = {
+            phase: "paused",
+            offline: false,
+            lastRead: poll.current.lastRead,
+            request: poll.current.request + 1,
+          };
           clearTimeout(first);
           clearInterval(timer);
         };
@@ -721,8 +758,18 @@ export function useAgents() {
       {
         paused(offline) {
           if (offline) {
-            hasFailed.current = true;
-            setProblem(withAge({ text: "You’re offline.", signedOut: false, isConnection: true }));
+            const aged = withAge({
+              text: "You’re offline.",
+              signedOut: false,
+              isConnection: true,
+            });
+            poll.current = {
+              phase: "paused",
+              offline: true,
+              lastRead: poll.current.lastRead,
+              request: poll.current.request,
+            };
+            setProblem(aged);
           }
         },
       },
@@ -742,6 +789,117 @@ export function useAgents() {
   };
 }
 
+/** Explicit lifecycle of a chat's live timeline stream. `fresh && isFromBefore` is unrepresentable. */
+export type TimelineStreamPhase =
+  | { readonly phase: "empty" }
+  | { readonly phase: "cached" }
+  | { readonly phase: "connecting"; readonly hasCache: boolean }
+  | { readonly phase: "live" }
+  | { readonly phase: "reconnecting"; readonly hasCache: boolean }
+  | { readonly phase: "failed"; readonly hasCache: boolean; readonly problem: Problem };
+
+export type TimelineStreamEvent =
+  | { readonly type: "connect" }
+  | { readonly type: "cache_loaded" }
+  | { readonly type: "snapshot" }
+  | { readonly type: "disconnected" }
+  | { readonly type: "failed"; readonly problem: Problem }
+  | { readonly type: "paused"; readonly offline: boolean };
+
+function hasCacheOf(state: TimelineStreamPhase): boolean {
+  switch (state.phase) {
+    case "empty":
+    case "live":
+      return false;
+    case "cached":
+      return true;
+    case "connecting":
+    case "reconnecting":
+    case "failed":
+      return state.hasCache;
+  }
+}
+
+export function transitionTimelinePhase(
+  state: TimelineStreamPhase,
+  event: TimelineStreamEvent,
+): TimelineStreamPhase {
+  if (event.type === "connect") {
+    switch (state.phase) {
+      case "empty":
+        return { phase: "connecting", hasCache: false };
+      case "cached":
+        return { phase: "connecting", hasCache: true };
+      case "connecting":
+      case "reconnecting":
+        return state;
+      case "live":
+        return { phase: "reconnecting", hasCache: false };
+      case "failed":
+        return { phase: "reconnecting", hasCache: state.hasCache };
+    }
+  }
+  if (event.type === "cache_loaded") {
+    switch (state.phase) {
+      case "empty":
+        return { phase: "cached" };
+      case "connecting":
+        return state.hasCache ? state : { phase: "connecting", hasCache: true };
+      case "failed":
+        return state.hasCache ? state : { phase: "failed", hasCache: true, problem: state.problem };
+      case "cached":
+      case "live":
+      case "reconnecting":
+        return state;
+    }
+  }
+  if (event.type === "snapshot") {
+    return { phase: "live" };
+  }
+  if (event.type === "disconnected") {
+    switch (state.phase) {
+      case "live":
+        return { phase: "reconnecting", hasCache: false };
+      case "connecting":
+        return { phase: "reconnecting", hasCache: state.hasCache };
+      case "empty":
+      case "cached":
+      case "reconnecting":
+      case "failed":
+        return state;
+    }
+  }
+  if (event.type === "failed") {
+    return { phase: "failed", hasCache: hasCacheOf(state), problem: event.problem };
+  }
+  if (event.offline) {
+    return {
+      phase: "failed",
+      hasCache: hasCacheOf(state),
+      problem: { text: "You’re offline.", signedOut: false, isConnection: true },
+    };
+  }
+  switch (state.phase) {
+    case "live":
+      return { phase: "reconnecting", hasCache: false };
+    case "connecting":
+    case "reconnecting":
+      return state.hasCache ? { phase: "cached" } : { phase: "empty" };
+    case "empty":
+    case "cached":
+    case "failed":
+      return state;
+  }
+}
+
+export function timelineFlags(state: TimelineStreamPhase) {
+  return {
+    fresh: state.phase === "live",
+    isFromBefore: hasCacheOf(state),
+    problem: state.phase === "failed" ? state.problem : undefined,
+  };
+}
+
 /**
  * An agent's chat as it happens; opened again whenever the link is lost, and `fresh` while it is not. A chat seen
  * before shows at once as it was then, and `isFromBefore` until it is read again.
@@ -749,9 +907,16 @@ export function useAgents() {
 export function useTimeline(id: string) {
   const [chat, setChat] = useState(() => kept(id));
   const currentTimeline = useEffectEvent(() => chat?.timeline);
-  const [problem, setProblem] = useState<Problem>();
-  const [fresh, setFresh] = useState(() => isReading(true) && isBootedChat(id));
-  const [isFromBefore, setFromBefore] = useState(() => chat !== undefined && !fresh);
+  const [stream, setStream] = useState<TimelineStreamPhase>(() =>
+    isReading(true) && isBootedChat(id)
+      ? { phase: "live" }
+      : chat !== undefined
+        ? { phase: "cached" }
+        : { phase: "empty" },
+  );
+  const dispatch = useCallback((event: TimelineStreamEvent) => {
+    setStream((previous) => transitionTimelinePhase(previous, event));
+  }, []);
   const link = useRef<{ heard: number; started: number; reopen: () => void }>(undefined);
   useEffect(() => {
     if (chat !== undefined && isReading(true)) {
@@ -767,6 +932,7 @@ export function useTimeline(id: string) {
       let silent: ReturnType<typeof setInterval> | undefined;
       let wake: (() => void) | undefined;
       let warm = claimWarmStream(id, current);
+      let streamStarted = false;
       const draw = () => {
         clearTimeout(due);
         due = undefined;
@@ -782,7 +948,7 @@ export function useTimeline(id: string) {
           if (Date.now() - state.started < REOPEN_GUARD_MS) {
             return;
           }
-          setFresh(false);
+          dispatch({ type: "disconnected" });
           attempt.abort(new Error("The link was stale"));
           wake?.();
         },
@@ -790,6 +956,7 @@ export function useTimeline(id: string) {
       link.current = state;
 
       const follow = async () => {
+        dispatch({ type: "connect" });
         const claimed = warm;
         warm = undefined;
         attempt = claimed === undefined ? new AbortController() : claimed.controller;
@@ -823,15 +990,14 @@ export function useTimeline(id: string) {
               throw new Error("Missing the opening chat snapshot");
             }
             first = false;
+            streamStarted = true;
             current = applyTimelineEvent(current, event);
             if (!current) {
               throw new Error("The chat resumed from a different entry");
             }
             if (event.type === "snapshot") {
-              setProblem(undefined);
               draw();
-              setFresh(true);
-              setFromBefore(false);
+              dispatch({ type: "snapshot" });
             } else {
               due ??= setTimeout(draw, DRAW_MS);
             }
@@ -839,7 +1005,7 @@ export function useTimeline(id: string) {
         } finally {
           clearInterval(silent);
           if (!ended.aborted) {
-            setFresh(false);
+            dispatch({ type: "disconnected" });
           }
         }
       };
@@ -847,9 +1013,9 @@ export function useTimeline(id: string) {
       if (current === undefined) {
         void fetchAhead(id).then(() => {
           const found = kept(id);
-          if (current === undefined && found !== undefined && !ended.aborted) {
+          if (!streamStarted && current === undefined && found !== undefined && !ended.aborted) {
             current = found.timeline;
-            setFromBefore(true);
+            dispatch({ type: "cache_loaded" });
             draw();
           }
         });
@@ -862,7 +1028,7 @@ export function useTimeline(id: string) {
             await follow();
           } catch (error) {
             if (!ended.aborted && !attempt.signal.aborted) {
-              setProblem(problemOf(error));
+              dispatch({ type: "failed", problem: problemOf(error) });
             }
           }
           if (ended.aborted) {
@@ -891,13 +1057,10 @@ export function useTimeline(id: string) {
     return whileReading(followWhileReading, {
       throughCalls: true,
       paused(offline) {
-        setFresh(false);
-        if (offline) {
-          setProblem({ text: "You’re offline.", signedOut: false, isConnection: true });
-        }
+        dispatch({ type: "paused", offline });
       },
     });
-  }, [id]);
+  }, [id, dispatch]);
 
   useShown(() => {
     if (link.current !== undefined && Date.now() - link.current.heard > STALE_MS) {
@@ -944,6 +1107,7 @@ export function useTimeline(id: string) {
     },
     [id],
   );
+  const { fresh, isFromBefore, problem } = timelineFlags(stream);
   return {
     live: chat?.timeline.live,
     known: chat?.known,
@@ -953,6 +1117,7 @@ export function useTimeline(id: string) {
     earlierSteps,
     fresh,
     isFromBefore,
+    streamPhase: stream.phase,
   };
 }
 
