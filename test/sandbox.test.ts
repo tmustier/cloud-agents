@@ -1017,6 +1017,21 @@ describe("workspace backups", () => {
     expect(state.running).toBe(true);
   });
 
+  it("stops for its agent although the backup outlasts the idle time", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    sandbox.noteWork();
+    let rested: Promise<number | undefined> | undefined;
+    state.whileUploading = () => {
+      vi.setSystemTime(sandbox.restsAt + 1000);
+      rested ??= sandbox.rest();
+    };
+    expect(await sandbox.stopForAgent()).toBeUndefined();
+    expect(await rested).toBeGreaterThan(Date.now());
+    expect(state.running).toBe(false);
+    expect(state.events).toContainEqual(expect.objectContaining({ why: "asked" }));
+  });
+
   it("wakes a paused machine to back it up and stop it when an agent asks", async () => {
     const { sandbox, state, machine } = setUp();
     await sandbox.ready();

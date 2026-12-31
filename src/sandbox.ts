@@ -665,6 +665,8 @@ export class Sandbox {
   #routingEnabled = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
+  /** Stops an agent asked for, whose backup can take longer than the idle time. */
+  #stopping = 0;
   /** The machine whose end would come as a surprise. */
   #watched: symbol | undefined;
   #transition: Promise<void> | undefined;
@@ -1611,6 +1613,15 @@ fi`,
   }
 
   async stopForAgent(): Promise<string | undefined> {
+    this.#stopping++;
+    try {
+      return await this.#stopForAgent();
+    } finally {
+      this.#stopping--;
+    }
+  }
+
+  async #stopForAgent(): Promise<string | undefined> {
     if (!this.running) {
       if (!this.#machine.paused) {
         return "The machine is not running.";
@@ -2788,6 +2799,10 @@ CHECK`);
     }
     if (this.#isRestoring()) {
       return this.#destroy("its files were not restored", "idle");
+    }
+    if (this.#stopping > 0) {
+      this.#heldBy = "stopping for its agent";
+      return Date.now() + BUSY_LOOK_MS;
     }
     if (this.#active > 0 || this.#waiting > 0) {
       this.#heldBy = `calls active=${this.#active} waiting=${this.#waiting}`;
