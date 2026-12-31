@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import process from "node:process";
 import { build } from "rolldown";
 import { closeChrome, openInChrome } from "../test/chrome.ts";
@@ -32,6 +32,20 @@ if (chunk?.type !== "chunk") {
 const origin = await previewPage();
 const shots = process.env["LAYOUT_SHOTS"];
 const say = (line: string) => process.stdout.write(`${line}\n`);
+
+let evidence: string | undefined;
+function failuresFolder() {
+  const checks = process.env["CHECK_DIR"];
+  if (!checks) {
+    return shots ?? ".wrangler/layout";
+  }
+  if (!evidence) {
+    mkdirSync(checks, { recursive: true });
+    evidence = mkdtempSync(join(checks, "test-layout-"));
+    say(`Layout evidence: ${basename(evidence)}`);
+  }
+  return evidence;
+}
 
 async function check(one: Example): Promise<number> {
   const { screen, keyboard, width, height } = one;
@@ -76,12 +90,17 @@ async function check(one: Example): Promise<number> {
         found.add(line);
       }
     }
-    if (found.size > 0 || shots !== undefined) {
-      const dir = shots ?? ".wrangler/layout";
+    const dir = found.size ? failuresFolder() : shots;
+    if (dir !== undefined) {
+      const name = `${title.replaceAll(/[^a-z0-9]+/gi, "-")}.png`;
+      const image = await page.picture();
       mkdirSync(dir, { recursive: true });
-      const file = join(dir, `${title.replaceAll(/[^a-z0-9]+/gi, "-")}.png`);
-      writeFileSync(file, await page.picture());
-      say([`${found.size ? "✗" : "✓"} ${title} — ${file}`, ...found].join("\n    "));
+      writeFileSync(join(dir, name), image);
+      if (shots !== undefined && shots !== dir) {
+        mkdirSync(shots, { recursive: true });
+        writeFileSync(join(shots, name), image);
+      }
+      say([`${found.size ? "✗" : "✓"} ${title} — ${join(dir, name)}`, ...found].join("\n    "));
     } else {
       say(`✓ ${title}`);
     }
