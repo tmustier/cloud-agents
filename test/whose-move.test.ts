@@ -43,7 +43,12 @@ describe("whose move it is", () => {
     expect(line({ schedules: schedule({ once: 1 }) })).toBe("Waiting until Mon 28 Dec, 09:00");
     expect(
       moveLine(moveOf(row({ schedules: schedule({ once: 1 }) }), "UTC", Date.UTC(2026, 11, 28, 7))),
-    ).toBe("Waiting until 09:00");
+    ).toBe("Waiting until 09:00 today");
+    expect(
+      moveLine(
+        moveOf(row({ schedules: schedule({ once: 1 }) }), "UTC", Date.UTC(2026, 11, 27, 23)),
+      ),
+    ).toBe("Waiting until 09:00 tomorrow");
     const [command] = schedule({ once: 1 });
     expect(command).toBeDefined();
     if (command !== undefined) {

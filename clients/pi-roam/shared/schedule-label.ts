@@ -121,17 +121,25 @@ export function moment(at: number, language: string, timeZone?: string): string 
 
 let day: { language: string; timeZone: string | undefined; format: Intl.DateTimeFormat } | undefined;
 
-/** `moment`, but only the time when it is on the same day as `now` on the reader's clock, as in "19:41". */
-export function momentFrom(at: number, now: number, language: string, timeZone?: string): string {
+const NEAR = {
+	en: (time: string, isToday: boolean) => `${time} ${isToday ? "today" : "tomorrow"}`,
+	de: (time: string, isToday: boolean) => `${isToday ? "heute" : "morgen"} ${time}`,
+};
+
+/** `moment`, but "19:41 today" or "09:00 tomorrow" on the reader's clock where it is that near to `now`. */
+export function momentFrom(at: number, now: number, language: keyof typeof WORDS, timeZone?: string): string {
 	if (day?.language !== language || day.timeZone !== timeZone) {
 		day = { language, timeZone, format: new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeZone }) };
 	}
-	if (day.format.format(at) !== day.format.format(now)) return moment(at, language, timeZone);
-	return new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
+	const date = day.format.format(at);
+	const isToday = date === day.format.format(now);
+	if (!isToday && date !== day.format.format(now + DAY_MS)) return moment(at, language, timeZone);
+	const time = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
 		hour: "2-digit",
 		minute: "2-digit",
 		timeZone,
 	}).format(at);
+	return NEAR[language](time, isToday);
 }
 
 // agent-default (not a user rule): 2026-12-27 — a run this long overdue did not happen. A script has its own time on top.
