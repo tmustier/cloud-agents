@@ -65,6 +65,43 @@ it("isolates E2B account and machine keys, disables public traffic, and drops lo
   expect((await e2bRequest("test", processCall("vm"), control, send)).status).toBe(403);
   expect(sent).toHaveLength(3);
 });
+it("looks the machine's key up once for a run of input, but every time for a new process", async () => {
+  vi.useFakeTimers();
+  try {
+    const control = authority();
+    await control.e2bAccess("input", { id: "vm", token: "private", domain: "e2b.app" });
+    const lookup = vi.spyOn(control, "e2bAccess");
+    let status = 200;
+    const keys: Array<string | null> = [];
+    const send: typeof fetch = async (input, init) => {
+      keys.push(new Request(input, init).headers.get("x-access-token"));
+      return new Response(null, { status });
+    };
+    const call = async (method: string, id = "vm") => {
+      const url = `https://envd.internal/process.Process/${method}`;
+      const request = new Request(url, { method: "POST", body: "data" });
+      const answer = await e2bRequest("input", { action: "process", id, request }, control, send);
+      return answer.status;
+    };
+    expect([await call("StreamInput"), await call("StreamInput")]).toEqual([200, 200]);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    await call("Start");
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(await call("StreamInput", "another")).toBe(403);
+    vi.setSystemTime(Date.now() + 30_000);
+    await call("StreamInput");
+    expect(lookup).toHaveBeenCalledTimes(4);
+    status = 401;
+    await call("StreamInput");
+    await control.e2bAccess("input", null);
+    lookup.mockClear();
+    expect(await call("StreamInput")).toBe(403);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(keys).toEqual(Array.from({ length: 5 }, () => "private"));
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("rejects foreign envd origins and reports only status on management errors", async () => {
   const control = authority();
   await expect(

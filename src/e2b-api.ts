@@ -36,6 +36,30 @@ async function expiry(id: string, headers: Headers, send: typeof fetch): Promise
   return state === "running" ? until : 0;
 }
 
+// agent-default (not a user rule): 2026-12-31 — the proxy's relay runs far from Control, and asked it before every burst.
+const INPUT_ACCESS_MS = 30_000;
+const inputAccess = new Map<string, { until: number; access: E2bAccess }>();
+
+/** The key of the agent's machine, kept for a while only to send more input to a process that runs already. */
+async function machineAccess(agentId: string, id: string, isInput: boolean, control: Authority) {
+  const kept = inputAccess.get(agentId);
+  if (isInput && kept?.access.id === id && kept.until > Date.now()) {
+    return kept.access;
+  }
+  const access = await control.e2bAccess(agentId);
+  inputAccess.delete(agentId);
+  for (const [agent, { until }] of inputAccess) {
+    if (until > Date.now()) {
+      break;
+    }
+    inputAccess.delete(agent);
+  }
+  if (isInput && access?.id === id) {
+    inputAccess.set(agentId, { until: Date.now() + INPUT_ACCESS_MS, access });
+  }
+  return access;
+}
+
 /** Only Egress sees the account key and the token envd requires on each process stream. */
 export async function e2bRequest(
   agentId: string,
@@ -44,8 +68,9 @@ export async function e2bRequest(
   send: typeof fetch = fetch,
 ): Promise<Response> {
   if (call.action === "process") {
-    const access = await control.e2bAccess(agentId);
     const path = new URL(call.request.url).pathname;
+    const isInput = /\/(StreamInput|SendInput)$/.test(path);
+    const access = await machineAccess(agentId, call.id, isInput, control);
     if (
       !access ||
       access.id !== call.id ||
@@ -65,6 +90,7 @@ export async function e2bRequest(
     };
     const response = await send(`https://49983-${access.id}.${access.domain}${path}`, init);
     if (!response.ok) {
+      inputAccess.delete(agentId);
       await response.body?.cancel();
       return new Response("E2B process request failed", { status: response.status });
     }
