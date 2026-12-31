@@ -466,8 +466,36 @@ describe("workspace backups", () => {
       if (how === "expired") {
         expect(state.record?.containerSnapshotId).toBeUndefined();
       }
+      const started = state.events.filter((e) => e.event === "sandbox_started").at(-1);
+      expect(started).toMatchObject(
+        how === "same"
+          ? { from: "snapshot" }
+          : how === "upgrade"
+            ? { from: "image", snapshotUnused: "image" }
+            : how === "expired"
+              ? { from: "image", snapshotFailure: expect.stringContaining("snapshot expired") }
+              : { from: "image", snapshotUnused: "none" },
+      );
     },
   );
+
+  it("says why a save kept no container snapshot", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.takesSnapshots = false;
+    state.files = "my work";
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await sandbox.stop();
+      const saved = log.mock.calls
+        .map(([line]) => String(line))
+        .find((line) => line.includes('"event":"workspace_saved"'));
+      expect(saved).toContain('"snapshotError":"no snapshots here"');
+    } finally {
+      log.mockRestore();
+    }
+    expect(state.record?.containerSnapshotId).toBeUndefined();
+  });
 
   it("restores the backup when a snapshot lacks the agent's current working directory", async () => {
     const { sandbox, state } = setUp();

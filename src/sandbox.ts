@@ -180,11 +180,37 @@ export type WorkspaceSnapshotRecord = {
   files?: string;
 };
 
+/** What a save's container snapshot came to, for its log. */
+type Snapshotted = { snapshotSize?: number; snapshotError?: string };
+
 type Backup = { r2Key: string; savedAt: number; changedWhilePacked?: true; files?: string };
 
 function withoutSnapshot(record: WorkspaceSnapshotRecord): WorkspaceSnapshotRecord {
   const { containerSnapshotId: _, ...rest } = record;
   return rest;
+}
+
+/** Why a start that has a backup can't begin from the container snapshot of it; undefined when it can. */
+export function whySnapshotUnused(
+  saved: WorkspaceSnapshotRecord | undefined,
+  start: { canSnapshot: boolean; image: string; moves: boolean; profile: boolean },
+): "unsupported" | "none" | "image" | "moves" | "profile" | undefined {
+  if (saved?.r2Key === undefined) {
+    return undefined;
+  }
+  if (!start.canSnapshot) {
+    return "unsupported";
+  }
+  if (saved.containerSnapshotId === undefined) {
+    return "none";
+  }
+  if (saved.image !== start.image) {
+    return "image";
+  }
+  if (start.moves) {
+    return "moves";
+  }
+  return start.profile ? "profile" : undefined;
 }
 
 function backupOf(record: WorkspaceSnapshotRecord & { r2Key: string }): Backup {
@@ -1773,15 +1799,19 @@ fi`,
         }
       : await this.#packWorkspace(image, packing, existing);
     const snapshotting = Date.now();
+    let snapshotted: Snapshotted = {};
     // Routine backups go without: each snapshot is kept for 30 days.
     if (!isRoutine && !this.#profile.selected && this.#machine.snapshot) {
       try {
         const snapshot = await this.#machine.snapshot(`ws-${Date.now()}`);
         record.containerSnapshotId = snapshot.id;
-      } catch {
+        snapshotted = { snapshotSize: snapshot.size };
+      } catch (error) {
         // Snapshot failure never discards the R2 backup or blocks container shutdown.
+        snapshotted = { snapshotError: formatError(error) };
       }
     }
+    const recording = Date.now();
     const retired = (going ?? []).map((key) => ({ key }));
     if (retired.length) {
       this.#loose.set([...this.#loose.get(), ...retired]);
@@ -1810,7 +1840,9 @@ fi`,
       size,
       packMs: uploading - packing,
       uploadMs: snapshotting - uploading,
-      snapshotMs: Date.now() - snapshotting,
+      snapshotMs: recording - snapshotting,
+      ...snapshotted,
+      recordMs: Date.now() - recording,
     };
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(JSON.stringify(event));
@@ -2344,6 +2376,7 @@ CHECK`);
         this.#writeWorkspaceSync(restoringPhase);
         // A snapshot has the workspace where it was.
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
+        let snapshotFailure: string | undefined;
         const startFrom = async (id: string, check: () => Promise<number>) => {
           try {
             await this.#machine.start(this.#running, id);
@@ -2351,8 +2384,9 @@ CHECK`);
               throw new Error("Container snapshot failed readiness probe");
             }
             return true;
-          } catch {
+          } catch (error) {
             // Snapshot expired or unavailable: the caller drops its handle and falls back to the image.
+            snapshotFailure = formatError(error);
             if (this.#machine.running) {
               await this.#machine.destroy("snapshot restore failed").catch(() => {});
             }
@@ -2361,6 +2395,12 @@ CHECK`);
         };
         let restoredFromSnapshot = false;
         let restoreMs = 0;
+        const snapshotUnused = whySnapshotUnused(saved, {
+          canSnapshot: this.#machine.snapshot !== undefined,
+          image,
+          moves,
+          profile: this.#profile.selected !== undefined,
+        });
         if (
           this.#machine.snapshot !== undefined &&
           saved?.containerSnapshotId !== undefined &&
@@ -2489,6 +2529,8 @@ CHECK`);
             ? { vcpu: this.#machine.memoryTier.vcpu, memoryMib: this.#machine.memoryTier.memoryMib }
             : preferred && adaptive(this.#running) && allocation(this.#running)),
           hasBackup: saved?.r2Key !== undefined,
+          ...(snapshotUnused !== undefined && { snapshotUnused }),
+          ...(snapshotFailure !== undefined && { snapshotFailure }),
           totalMs: Date.now() - begun,
           restoreMs,
           launchMs: Date.now() - launching,

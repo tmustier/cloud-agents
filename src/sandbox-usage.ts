@@ -147,6 +147,10 @@ export type SandboxStart = Attempt & {
   /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */
   from: "snapshot" | "setup" | "image" | "memory";
   hasBackup: boolean;
+  /** Why a start with a backup didn't begin from its container snapshot: none was kept, it was of another image, … */
+  snapshotUnused?: "unsupported" | "none" | "image" | "moves" | "profile";
+  /** Why starting from the snapshot failed, so that it began from the image instead. */
+  snapshotFailure?: string;
   totalMs: number;
   restoreMs: number;
   launchMs: number;
