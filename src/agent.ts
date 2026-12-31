@@ -1612,6 +1612,10 @@ export class Agent extends DurableObject<Env> {
             compaction: this.#compaction,
             // agent-default (not a user rule): 2026-12-29 — take all waiting steers together at each model step.
             steeringMode: "all",
+            // agent-default (not a user rule): 2026-12-31 — keep streamed answers and tool output in memory up to 15 s
+            // before storing them (pi-durable's default is 1 s): each streamed second cost about five rows written, and a
+            // restart mid-stream loses only the unsaved tail.
+            progress: { persistWithinMs: 15_000 },
             retry: this.#retries.policy(Date.now()),
             afterFailedRun: this.#afterFailedRun.policy(),
           }),
