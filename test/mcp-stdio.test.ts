@@ -359,6 +359,17 @@ describe("Local stdio MCP server conformance (@modelcontextprotocol/client)", ()
       const { tools } = await noAppClient.listTools();
       expect(tools).toHaveLength(32);
       expect(tools.some((t) => t.name === "approvals_decide")).toBe(false);
+      const cmdBlocked = await noAppClient.callTool({
+        name: "credentials_and_secrets_manage",
+        arguments: {
+          action: "upload_secret_via_cmd",
+          name: "TEST_SECRET",
+          kind: "env",
+          valueCmd: "echo should-not-run",
+        },
+      });
+      expect(cmdBlocked.isError).toBe(true);
+      expect(JSON.stringify(cmdBlocked.content)).toContain("--no-approvals");
     } finally {
       await noAppClient.close();
     }

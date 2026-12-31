@@ -115,7 +115,6 @@ export async function trialMeters(
 
 class MeterError extends Error {}
 
-const application = "00000000-0000-4000-8000-000000000005";
 async function cloudflare(
   costs: Map<string, number>,
   from: number,
@@ -128,8 +127,8 @@ async function cloudflare(
   const limit = 10_000;
   const query = `query($account:string!, $from:Time!, $to:Time!, $limit:uint64!) {
  viewer { accounts(filter:{accountTag:$account}) {
- durableObjectsPeriodicGroups(limit:$limit,filter:{namespaceId:"${application.replaceAll("-", "")}",datetime_geq:$from,datetime_lt:$to}){dimensions{objectId name}}
- containersUsageAdaptiveGroups(limit:$limit, filter:{applicationId:"${application}",datetime_geq:$from,datetime_lt:$to}){dimensions{instanceId} sum{cpuTimeSec allocatedMemory allocatedDisk txBytes}}
+ durableObjectsPeriodicGroups(limit:$limit,filter:{datetime_geq:$from,datetime_lt:$to}){dimensions{objectId name}}
+ containersUsageAdaptiveGroups(limit:$limit, filter:{datetime_geq:$from,datetime_lt:$to}){dimensions{instanceId} sum{cpuTimeSec allocatedMemory allocatedDisk txBytes}}
  } }
 }`;
   const response = await send("https://api.cloudflare.com/client/v4/graphql/", {

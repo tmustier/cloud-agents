@@ -1599,7 +1599,7 @@ async function answerApi(
       return json({ error: "method not allowed" }, 405);
     }
     if (parts[0] === "jobs") {
-      return await answerJobs(request, url, owner, control);
+      return await answerJobs(request, url, owner, control, env.OWNER);
     }
     if (url.pathname === "/sandbox-provider/trial" && request.method === "PUT") {
       const until = (await readJsonObject(request))["until"];

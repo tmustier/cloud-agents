@@ -786,6 +786,19 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
 
         const path = bootstrapSecretsPath(ctx.configDir);
         const existing = readLocalBootstrapSecrets(ctx.configDir);
+        if (!overwrite && existing.size === 0) {
+          const cliCfg = safeCliConfigInfo(ctx.configDir);
+          const existingUrl = cliCfg.url;
+          if (
+            cliCfg.present &&
+            existingUrl !== undefined &&
+            !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(existingUrl)
+          ) {
+            throw new Error(
+              `CLI is already configured for ${existingUrl} and ${path} was removed after deploy. Refusing to generate fresh API_TOKEN/PROFILE_KEY (which would rotate live keys and break saved Chrome profiles); pass overwrite: true to rotate intentionally.`,
+            );
+          }
+        }
         const next = new Map(existing);
         const generated: Array<string> = [];
 

@@ -939,7 +939,15 @@ export class Agent extends DurableObject<Env> {
           return this.#controlFor(record.owner).sandboxSettings(record.id);
         },
         egress: ctx.exports.Egress,
-        kb: env.KNOWLEDGE_BASE === "off" ? NO_KNOWLEDGE_BASE : env.KB,
+        kb:
+          env.KNOWLEDGE_BASE === "off"
+            ? NO_KNOWLEDGE_BASE
+            : {
+                head: async (key) =>
+                  (await this.#owner()) === env.OWNER ? env.KB.head(key) : null,
+                get: async (key: string, options?: R2GetOptions) =>
+                  (await this.#owner()) === env.OWNER ? env.KB.get(key, options) : null,
+              },
         files: env.FILES,
         loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
         saveWorkspaceRecord: async (record) => {

@@ -14,3 +14,4 @@ container/skills/
 .secrets.local
 .test-copy-*.env
 .revyl/
+.cloud-agents-downloads/

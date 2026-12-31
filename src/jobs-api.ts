@@ -9,6 +9,7 @@ export async function answerJobs(
   url: URL,
   owner: string,
   control: DurableObjectStub<Control>,
+  primaryOwner = owner,
 ): Promise<Response> {
   let path: Array<string>;
   try {
@@ -36,6 +37,12 @@ export async function answerJobs(
       spec = parseJobSpec(name, await request.json().catch(() => undefined));
     } catch (error) {
       return Response.json({ error: `${name}: ${formatError(error)}` }, { status: 400 });
+    }
+    if (spec.knowledgeBase !== undefined && owner !== primaryOwner) {
+      return Response.json(
+        { error: `${name}: only the primary owner can publish the knowledge base` },
+        { status: 403 },
+      );
     }
     await control.registerJob(name);
     const result = await jobOf(owner, name).configure(owner, spec);

@@ -100,6 +100,9 @@ export class Job extends DurableObject<Env> {
     if (this.#deleting()) {
       return { error: "job is being deleted" };
     }
+    if (spec.knowledgeBase !== undefined && owner !== this.env.OWNER) {
+      return { error: "only the primary owner can publish the knowledge base" };
+    }
     this.#apply({
       kind: "configure",
       owner,
@@ -455,6 +458,9 @@ export class Job extends DurableObject<Env> {
 
   /** A run started on the jobs image from before images may still publish a tarball. */
   async #publishKnowledgeBase(path: string): Promise<void> {
+    if (this.#owner() !== this.env.OWNER) {
+      throw new Error("Only the primary owner can publish the knowledge base");
+    }
     const isImage = (await this.#read(["head", "-c", "4", path])) === "hsqs";
     await this.#store(path, (body) => this.env.KB.put(isImage ? KB_OBJECT : KB_TARBALL, body));
   }

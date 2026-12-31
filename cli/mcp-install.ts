@@ -4,10 +4,13 @@ import {
   closeSync,
   constants as fsConstants,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -41,6 +44,8 @@ export type InstallOptions = {
   cwd?: string;
   scope?: "user" | "project";
   dryRun?: boolean;
+  readOnly?: boolean;
+  noApprovals?: boolean;
 };
 
 const SERVER_KEY = "cloud-agents";
@@ -160,30 +165,41 @@ export function installMcpClient(client: McpClientName, options: InstallOptions)
   const cliEntry = join(repoDir, "cli", "cloud-agents.ts");
   const command = "node";
   const args = [cliEntry, "mcp"];
+  if (options.readOnly === true) {
+    args.push("--read-only");
+  }
+  if (options.noApprovals === true) {
+    args.push("--no-approvals");
+  }
   const configPath = configPathFor(client, options);
   const dryRun = options.dryRun === true;
 
-  const existing = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
+  const targetPath =
+    existsSync(configPath) && lstatSync(configPath).isSymbolicLink()
+      ? realpathSync(configPath)
+      : configPath;
+  const existing = existsSync(targetPath) ? readFileSync(targetPath, "utf8") : "";
+  const fileMode = existsSync(targetPath) ? statSync(targetPath).mode & 0o777 : 0o600;
   const nextContent =
     client === "codex"
       ? upsertCodexToml(existing, command, args)
       : upsertJsonConfig(existing, command, args);
 
   if (!dryRun) {
-    const dir = dirname(configPath);
+    const dir = dirname(targetPath);
     mkdirSync(dir, { recursive: true });
     const tmpPath = join(
       dir,
-      `.${basename(configPath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+      `.${basename(targetPath)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
     );
     const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY;
     let fd: number | undefined;
     try {
-      fd = openSync(tmpPath, flags, 0o644);
+      fd = openSync(tmpPath, flags, fileMode);
       writeFileSync(fd, nextContent, "utf8");
       closeSync(fd);
       fd = undefined;
-      renameSync(tmpPath, configPath);
+      renameSync(tmpPath, targetPath);
     } catch (error: unknown) {
       if (fd !== undefined) {
         try {
@@ -215,6 +231,8 @@ export function runMcpInstall(argv: Array<string>, defaultRepoDir: string): void
   const args = [...argv];
   let detectOnly = false;
   let dryRun = false;
+  let readOnly = false;
+  let noApprovals = false;
   let scope: "user" | "project" = "user";
   let repoDir = defaultRepoDir;
   const requestedClients: Array<McpClientName> = [];
@@ -225,6 +243,10 @@ export function runMcpInstall(argv: Array<string>, defaultRepoDir: string): void
       detectOnly = true;
     } else if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--read-only") {
+      readOnly = true;
+    } else if (arg === "--no-approvals") {
+      noApprovals = true;
     } else if (arg === "--client") {
       const value = args[++i];
       if (!value || !isMcpClientName(value)) {
@@ -245,7 +267,7 @@ export function runMcpInstall(argv: Array<string>, defaultRepoDir: string): void
       repoDir = resolve(value);
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "usage: cloud-agents mcp install [--detect] [--client claude|codex|cursor|pi|antigravity] [--scope user|project] [--dry-run] [--repo <dir>]",
+        "usage: cloud-agents mcp install [--detect] [--client claude|codex|cursor|pi|antigravity] [--scope user|project] [--read-only] [--no-approvals] [--dry-run] [--repo <dir>]",
       );
       return;
     } else {
@@ -278,7 +300,7 @@ export function runMcpInstall(argv: Array<string>, defaultRepoDir: string): void
   }
 
   for (const client of targets) {
-    const result = installMcpClient(client, { repoDir, scope, dryRun });
+    const result = installMcpClient(client, { repoDir, scope, dryRun, readOnly, noApprovals });
     console.log(
       `${dryRun ? "[dry-run] Would configure" : "Configured"} ${result.client} at ${result.configPath} -> ${result.command} ${result.args.join(" ")} (zero tokens written)`,
     );

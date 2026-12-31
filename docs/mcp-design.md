@@ -268,7 +268,7 @@ Aligned with `SECURITY.md` (*"Prompt injection & untrusted code in a sandbox"*, 
      - Wrap transcript/diff/file/SQL content in explicit untrusted-data framing (`source: "cloud-agent-output"`).
      - Set truthful `readOnlyHint: false` + `destructiveHint: true` on all high-impact tools so compliant MCP hosts prompt the user.
      - Require the full `(key, agentId, taskId)` tuple on `approvals_decide` (matching `src/approvals.ts`, preventing ambiguous prefix or duplicate-call races).
-     - Support `--read-only` and `--no-approvals` flags on `cloud-agents mcp` (and scoped `ca_*` tokens on remote `/mcp`) for users who want hard server-side separation.
+     - Support `--read-only` and `--no-approvals` flags on `cloud-agents mcp` (and `cloud-agents mcp install`) to remove `approvals_decide`, approval-loosening settings, and `*Cmd` local shell execution from the MCP server (note: if the local coding agent already has its own shell access to `~/.config/cloud-agents/config.json`, this is an MCP-surface guardrail rather than an OS sandbox).
 2. **Token hygiene & Access cookie exclusion:**
    - Recommend minting a labelled per-client token (`cloud-agents tokens create --label mcp-laptop`) rather than sharing root `API_TOKEN` across machines, so `lastUsedAt` is auditable and individual clients can be revoked.
    - **Remote `/mcp` must accept only explicit `Authorization: Bearer <token>` (or OAuth 2.1 in Phase 2b) — never ambient Cloudflare Access cookies**, and must validate `Origin` on browser-originated requests per the MCP Streamable HTTP specification. This preserves `webRefusal`'s boundary between browser sessions and `/tokens`/`/jobs`/`/sessions/sql`/`/runners`.

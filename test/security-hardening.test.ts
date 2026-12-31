@@ -10,6 +10,7 @@ import {
 import { isBlockedEnvSecretName, isBlockedKeepSecretName } from "../src/secrets.ts";
 import { SecretStore } from "../src/secret-store.ts";
 import { Control, Egress, fake, nodeState, objects } from "./node-worker.ts";
+import { answerJobs } from "../src/jobs-api.ts";
 
 const owner = "ada";
 const env = fake<Env>({
@@ -513,5 +514,35 @@ describe("live-service security hardening", () => {
       expect(isBlockedEnvSecretName(keepOnly), keepOnly).toBe(false);
       expect(isBlockedKeepSecretName(keepOnly), keepOnly).toBe(true);
     }
+  });
+
+  it("blocks non-primary workspace members from configuring knowledgeBase publishing jobs", async () => {
+    const control = new Control(nodeState("member-kb-control"), env);
+    const url = new URL("https://cloud-agents.example.workers.dev/jobs/poison");
+    const response = await answerJobs(
+      new Request(url, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          command: "echo hi",
+          schedule: { everyMinutes: 60 },
+          enabled: false,
+          size: { vcpu: 1, memoryMib: 256, diskMb: 2000 },
+          maxMinutes: 10,
+          maxHoursPerMonth: 1,
+          env: {},
+          allowedDomains: [],
+          credentials: [],
+          knowledgeBase: "/workspace/kb.sqfs",
+        }),
+      }),
+      url,
+      "bob",
+      fake<DurableObjectStub<Control>>(control),
+      owner,
+    );
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("primary owner");
+    expect(control.jobNames()).toEqual([]);
   });
 });

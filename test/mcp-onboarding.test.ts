@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -451,5 +452,37 @@ describe("MCP client installer (zero tokens in editor configs)", () => {
 
     const detected = detectClients({ homeDir, cwd, checkPath: false });
     expect(detected.every((item) => item.detected)).toBe(true);
+
+    chmodSync(join(homeDir, ".claude.json"), 0o600);
+    const hardened = installMcpClient("claude", {
+      repoDir,
+      homeDir,
+      cwd,
+      noApprovals: true,
+      readOnly: true,
+    });
+    expect(hardened.args).toEqual([
+      join(repoDir, "cli", "cloud-agents.ts"),
+      "mcp",
+      "--read-only",
+      "--no-approvals",
+    ]);
+    expect(statSync(hardened.configPath).mode & 0o777).toBe(0o600);
+  });
+
+  it("refuses silent onboarding_prepare_secrets rotation when a live Worker is already configured", async () => {
+    const repoDir = makeTempDir("mcp-live-repo-");
+    const configDir = makeTempDir("mcp-live-cfg-");
+    writeFileSync(
+      cliConfigPath(configDir),
+      JSON.stringify({ url: "https://cloud-agents.demo.workers.dev", token: "existing-token" }),
+      { mode: 0o600 },
+    );
+    const server = createTestOnboardingServer(repoDir, configDir);
+    const refused = await callTool(server, "onboarding_prepare_secrets", {});
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("Refusing to generate fresh API_TOKEN/PROFILE_KEY");
+    const forced = await callTool(server, "onboarding_prepare_secrets", { overwrite: true });
+    expect(forced.isError).toBe(false);
   });
 });

@@ -165,6 +165,11 @@ export function createStdioServer(options: StdioMcpOptions): McpServer {
       return writeConfinedDownload(downloadsDir, filename, bytes);
     },
     readValueFromCmd: async (command) => {
+      if (options.noApprovals) {
+        throw new Error(
+          "Running local shell commands (*Cmd) via MCP is disabled when --no-approvals is active.",
+        );
+      }
       const raw = execSync(command, {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],

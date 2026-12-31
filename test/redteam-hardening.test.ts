@@ -118,17 +118,16 @@ describe("red-team structural hardening", () => {
 
   it("allows Workers Builds retry on both build and worker-scoped retry paths while blocking mutations", () => {
     const account = "a".repeat(32);
+    const workerTag = "b".repeat(32);
+    const buildId = "11111111-2222-4333-8444-555555555555";
     expect(
       buildsRequestAllowed(
         "POST",
-        `/client/v4/accounts/${account}/builds/workers/11111111111111111111111111111111/builds/00000000-0000-4000-8000-000000000003/retry`,
+        `/client/v4/accounts/${account}/builds/workers/${workerTag}/builds/${buildId}/retry`,
       ),
     ).toBe(true);
     expect(
-      buildsRequestAllowed(
-        "POST",
-        `/client/v4/accounts/${account}/builds/builds/00000000-0000-4000-8000-000000000003/retry`,
-      ),
+      buildsRequestAllowed("POST", `/client/v4/accounts/${account}/builds/builds/${buildId}/retry`),
     ).toBe(true);
     expect(buildsRequestAllowed("PATCH", `/client/v4/accounts/${account}/builds/workers/abc`)).toBe(
       false,
