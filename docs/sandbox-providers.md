@@ -34,11 +34,15 @@ The `cloud-agents-runtime` app uses Sail’s Devbox image, with Git, gh, Python 
 
 [Sail charges for usage](https://docs.sailresearch.com/sailboxes-pricing), not the configured limits. The bill includes used CPU time, RAM including file cache and local disk while running. Paused and sleeping time is free. Cost shows metered usage, which can lag by several minutes. With a local `SAIL_API_KEY`, `SUITE=sailbox-live node_modules/.bin/vp test run --test-timeout=180000` exercises cold start, proxy isolation, memory resume and resizing on billable VMs, and then terminates them.
 
+Sailbox [stdin writes use byte offsets](https://docs.sailresearch.com/sailboxes-http-api#stream-standard-input). On a transient error the client resends the same bytes at the same offset, including an empty end-of-file write. It waits up to eight seconds in total between attempts per write (agent default, not requested). A missing output event or a mismatch in the byte count still fails the stream. The backup path discards that attempt and makes one new pack on the same machine (agent default, not requested), because reconnecting the output stream does not guarantee exact replay. It does not rerun the agent’s command. If packing fails again, the previous backup stays current and the agent gets a warning.
+
 ## E2B machine sizes
 
 On first use of each size, Control builds a private template from E2B’s `base` with the same pinned Node, npm, Pillow and zstd packages as Sailbox. This adds a one-time delay. To build all four in advance, run `node scripts/e2b-templates.mjs` with your `E2B_API_KEY`. Egress checks that the selected template is private, ready and correctly sized before creating by ID. A new account needs these builds even if another account has templates with the same names.
 
 E2B uses two vCPUs and the same memory choices as Cloudflare: 2 GiB to start, then 3, 4 or 6 GiB according to agent and project history. Disk is fixed. A paused VM keeps its RAM unless it needs more and its workspace has been saved; in that case the replacement restores `/workspace`, not running processes. At [E2B list prices](https://e2b.dev/pricing), these sizes cost $0.1332, $0.1494, $0.1656 and $0.198 per active hour. Estimates use the actual allocation returned by E2B.
+
+[E2B limits how long a VM can run continuously](https://docs.e2b.dev/billing) even if its timeout is renewed. After extending a timeout or connecting to an already running machine, Egress reads the provider’s `endAt`. Once a renewal cannot reach the next renewal window, the machine stays usable until that deadline, then the next tool or scheduled-script poll reconnects to it. A foreground stream may still end at the deadline. A missing reply is not evidence that a command failed to run.
 
 ## Portable networking
 
