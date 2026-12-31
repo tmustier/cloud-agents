@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
-import type { SentPart } from "../src/say.ts";
+import type { SentPart, SentPartAnswer } from "../src/say.ts";
 import { go, useAction } from "./hooks.ts";
 import { ChevronIcon, CloseIcon, NewIcon } from "./icons.tsx";
 import { closeAnswer, sendPartElsewhere } from "./just-sent.ts";
@@ -24,7 +24,7 @@ export function Answers({
   refresh: Refresh;
 }) {
   return saying.parts.map((part, at) =>
-    part.answer === undefined ? null : (
+    part.state !== "answered" ? null : (
       <Answer
         key={`${saying.key} ${part.words}`}
         saying={saying}
@@ -49,7 +49,7 @@ function Answer({
   saying: Saying;
   at: number;
   question: string;
-  answer: NonNullable<SentPart["answer"]>;
+  answer: SentPartAnswer;
   agents: ReadonlyArray<AgentRow>;
   refresh: Refresh;
 }) {
@@ -107,7 +107,9 @@ export function ChangeSent({
   agents: ReadonlyArray<AgentRow>;
   refresh: Refresh;
 }) {
-  const sent = saying.parts.flatMap((part, at) => (part.agent === undefined ? [] : [{ part, at }]));
+  const sent = saying.parts.flatMap((part, at) =>
+    part.state === "created" || part.state === "existing" ? [{ part, at }] : [],
+  );
   return sent.length === 0 ? null : (
     <Picker
       label="Change where it went"
@@ -120,7 +122,7 @@ export function ChangeSent({
   );
 }
 
-type Placed = { part: SentPart; at: number };
+type Placed = { part: Extract<SentPart, { state: "created" | "existing" }>; at: number };
 type GoalRow = PickRow & { to: string };
 
 const NEW: GoalRow = { key: "new", label: "A new thread", icon: <NewIcon />, to: "new" };
@@ -149,7 +151,9 @@ function Change({
           <li key={one.at}>
             <button type="button" onClick={() => setPicked(one)}>
               <span>{one.part.words}</span>
-              <span className="quiet">{one.part.isNew ? "New thread" : one.part.agent?.name}</span>
+              <span className="quiet">
+                {one.part.state === "created" ? "New thread" : one.part.agent.name}
+              </span>
               <ChevronIcon />
             </button>
           </li>
@@ -158,7 +162,7 @@ function Change({
     );
   }
   const { part, at } = picked;
-  const current = part.isNew ? NEW.key : part.agent?.id;
+  const current = part.state === "created" ? NEW.key : part.agent.id;
   const moving = action.pending ? target : undefined;
   const threads = agents
     .filter(
@@ -167,7 +171,7 @@ function Change({
         parentId === undefined &&
         access === undefined &&
         !isStarting(id) &&
-        !(part.isNew && id === part.agent?.id),
+        !(part.state === "created" && id === part.agent.id),
     )
     .map(({ id, name, project }): GoalRow => ({
       key: id,
@@ -211,7 +215,7 @@ function Change({
           void action
             .run(async () => {
               setTarget(row);
-              await sendPartElsewhere(saying, at, part.agent?.id, row.to);
+              await sendPartElsewhere(saying, at, part.agent.id, row.to);
               void refresh();
             })
             .then((done) => done && close());

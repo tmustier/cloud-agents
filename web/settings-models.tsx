@@ -467,6 +467,28 @@ function Provider({
   );
 }
 
+/** Explicit OAuth / API-key sign-in phase for a model provider. */
+export type ModelSignInPhase =
+  | { readonly phase: "starting" }
+  | { readonly phase: "waiting"; readonly step: Extract<LoginStep, { state: "waiting" }> }
+  | { readonly phase: "done"; readonly step: Extract<LoginStep, { state: "done" }> }
+  | { readonly phase: "failed"; readonly problem: Problem; readonly takesLink: boolean };
+
+export function modelSignInPhaseFrom(step: LoginStep): ModelSignInPhase {
+  switch (step.state) {
+    case "waiting":
+      return { phase: "waiting", step };
+    case "done":
+      return { phase: "done", step };
+    case "failed":
+      return {
+        phase: "failed",
+        problem: { text: step.error, signedOut: false },
+        takesLink: step.takesLink === true,
+      };
+  }
+}
+
 /** One sign-in from its start to its end: what the provider's flow shows and asks, step by step. */
 function SignIn({
   provider,
@@ -486,8 +508,8 @@ function SignIn({
   const [method, setMethod] = useState(by);
   const [attempt, setAttempt] = useState(0);
   const [retryKey, setRetryKey] = useState<{ message: string; text: string }>();
-  const [{ step, problem }, setShown] = useState<{ step?: LoginStep; problem?: Problem }>({});
-  const starting = step === undefined && problem === undefined;
+  const [shown, setShown] = useState<ModelSignInPhase>({ phase: "starting" });
+  const starting = shown.phase === "starting";
   useEffect(() => {
     onStarting?.(starting);
   }, [onStarting, starting]);
@@ -505,21 +527,21 @@ function SignIn({
         (first) => {
           started = first.id;
           if (isShown) {
-            setShown({ step: first });
+            setShown(modelSignInPhaseFrom(first));
           } else {
             forget(first.id);
           }
         },
         (error: unknown) => {
           if (isShown) {
-            setShown({ problem: problemOf(error) });
+            setShown({ phase: "failed", problem: problemOf(error), takesLink: false });
           }
         },
       );
     });
     return () => {
       isShown = false;
-      setShown({});
+      setShown({ phase: "starting" });
       if (started !== undefined) {
         forget(started);
       }
@@ -528,64 +550,66 @@ function SignIn({
 
   /** Goes on from `asked`, unless another step or sign-in took its place while the Worker answered. */
   const goOn = useCallback(
-    (asked: LoginStep, next: { step: LoginStep; problem?: Problem }) =>
-      setShown((now) => (now.step === asked ? next : now)),
+    (asked: Extract<LoginStep, { state: "waiting" }>, next: ModelSignInPhase) =>
+      setShown((now) => (now.phase === "waiting" && now.step === asked ? next : now)),
     [],
   );
   useEffect(() => {
-    if (step?.state !== "waiting" || step.ask !== undefined) {
+    if (shown.phase !== "waiting" || shown.step.ask !== undefined) {
       return undefined;
     }
+    const waitingStep = shown.step;
     const timer = setInterval(() => {
       if (!document.hidden) {
-        api.loginStep(step.id).then(
-          (next) => goOn(step, { step: next }),
-          (error: unknown) => goOn(step, { step, problem: problemOf(error) }),
+        api.loginStep(waitingStep.id).then(
+          (next) => goOn(waitingStep, modelSignInPhaseFrom(next)),
+          (error: unknown) =>
+            goOn(waitingStep, {
+              phase: "failed",
+              problem: problemOf(error),
+              takesLink: waitingStep.takesLink === true,
+            }),
         );
       }
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [step, goOn]);
+  }, [shown, goOn]);
 
   const told = useRef(onDone);
   useEffect(() => {
     told.current = onDone;
   }, [onDone]);
   useEffect(() => {
-    if (step?.state === "done") {
-      savedSignIn(step.row);
+    if (shown.phase === "done") {
+      savedSignIn(shown.step.row);
       told.current();
     }
-  }, [step]);
+  }, [shown]);
 
   const again = (next: string | undefined) => {
     setMethod(next);
     setAttempt((count) => count + 1);
   };
-  if (problem !== undefined || step?.state === "failed") {
-    const errorText = step?.state === "failed" ? step.error : "The sign-in failed.";
-    const takesLink =
-      step !== undefined &&
-      (step.state === "waiting" || step.state === "failed") &&
-      step.takesLink === true;
+  if (shown.phase === "failed") {
     return (
       <div className="fields">
-        <Notice problem={problem ?? { text: errorText, signedOut: false }} />
+        <Notice problem={shown.problem} />
         <div className="does">
           <Button onClick={() => again(method)}>Try again</Button>
-          <OtherWay method={method} takesLink={takesLink} onPick={again} />
+          <OtherWay method={method} takesLink={shown.takesLink} onPick={again} />
           {beside}
         </div>
       </div>
     );
   }
-  if (step === undefined || step.state === "done") {
+  if (shown.phase === "starting" || shown.phase === "done") {
     return (
       <p className="quiet" role="status">
-        {step === undefined ? "Asking the provider…" : "Signed in"}
+        {shown.phase === "starting" ? "Asking the provider…" : "Signed in"}
       </p>
     );
   }
+  const { step } = shown;
   return (
     <div className="fields">
       {step.code !== undefined && (
@@ -618,7 +642,7 @@ function SignIn({
                 ? { message: step.ask.message, text }
                 : undefined,
             );
-            goOn(step, { step: next });
+            goOn(step, modelSignInPhaseFrom(next));
           }}
         />
       )}

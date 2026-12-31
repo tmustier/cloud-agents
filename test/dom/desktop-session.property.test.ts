@@ -497,3 +497,165 @@ it("accepts only the latest paste at the same focus, without splitting a charact
     ),
   );
 });
+
+it("preserves needsWake across transient wake failures and clears stale failure on wake()", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const canvas = document.createElement("canvas");
+  canvas.tabIndex = 0;
+  canvas.width = 1600;
+  canvas.height = 900;
+  Object.defineProperties(canvas, {
+    clientWidth: { value: 390 },
+    clientHeight: { value: 700 },
+    getContext: { value: () => ({}) },
+    hasPointerCapture: { value: () => false },
+    getBoundingClientRect: { value: () => new DOMRect(0, 0, 390, 700) },
+  });
+  document.body.append(canvas);
+  const attempts: Array<{ channel: DesktopChannel; wake: boolean }> = [];
+  const sockets: Array<{ channel: DesktopChannel; socket: WebSocket }> = [];
+  const states: Array<{ kind: string; reason?: string }> = [];
+  let failFirstWake = true;
+  const session = new DesktopSession(
+    canvas,
+    async (channel, wake) => {
+      attempts.push({ channel, wake });
+      if (wake && failFirstWake) {
+        failFirstWake = false;
+        throw new Error("transient 502");
+      }
+      const socket = Object.assign(new WebSocket("ws://test.invalid"), { send() {} });
+      sockets.push({ channel, socket });
+      return socket;
+    },
+    (state) => states.push(state),
+  );
+  try {
+    await setImmediate();
+    expect(attempts[0]?.wake).toBe(true);
+    expect(session.connectionState.kind).toBe("failed");
+    expect(states.at(-1)).toEqual({ kind: "failed", reason: "transient 502" });
+
+    // Trigger Waymote reconnect timer: retry MUST still send wake: true.
+    vi.advanceTimersByTime(10_000);
+    await setImmediate();
+    for (const { socket } of sockets) {
+      if (socket.readyState === 0) {
+        Object.assign(socket, { readyState: 1 });
+        socket.dispatchEvent(new Event("open"));
+      }
+    }
+    expect(attempts.filter((a) => a.wake)).toHaveLength(2);
+
+    // Put desktop to sleep, then wake: must not emit stale failed state.
+    const control = sockets.find((s) => s.channel === "control")?.socket;
+    expect(control).toBeDefined();
+    control?.dispatchEvent(new MessageEvent("message", { data: DESKTOP_ASLEEP }));
+    expect(states.at(-1)).toEqual({ kind: "asleep" });
+    states.length = 0;
+    session.wake();
+    await setImmediate();
+    expect(states.some((s) => s.kind === "failed")).toBe(false);
+    expect(attempts.filter((a) => a.wake)).toHaveLength(3);
+  } finally {
+    session.stop();
+    canvas.remove();
+  }
+});
+
+it("resets pinching on up() and releases drag button on controlLost()", async () => {
+  const { canvas, session, wire, ready, control, stop } = desktop();
+  try {
+    await ready();
+    // 2-finger pinch in direct mode, then lift both fingers.
+    canvas.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        pointerId: 1,
+        clientX: 100,
+        clientY: 300,
+      }),
+    );
+    canvas.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        pointerId: 2,
+        clientX: 200,
+        clientY: 300,
+      }),
+    );
+    canvas.dispatchEvent(
+      new PointerEvent("pointerup", {
+        pointerType: "touch",
+        pointerId: 1,
+        clientX: 100,
+        clientY: 300,
+      }),
+    );
+    canvas.dispatchEvent(
+      new PointerEvent("pointerup", {
+        pointerType: "touch",
+        pointerId: 2,
+        clientX: 200,
+        clientY: 300,
+      }),
+    );
+
+    // After pinch ends, a single-finger drag should scroll (dispatch wheel), not be stuck in pinching.
+    const wheels: Array<WheelEvent> = [];
+    canvas.addEventListener("wheel", (event) => wheels.push(event));
+    canvas.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        pointerId: 3,
+        clientX: 150,
+        clientY: 300,
+      }),
+    );
+    canvas.dispatchEvent(
+      new PointerEvent("pointermove", {
+        pointerType: "touch",
+        pointerId: 3,
+        clientX: 150,
+        clientY: 340,
+      }),
+    );
+    canvas.dispatchEvent(
+      new PointerEvent("pointerup", {
+        pointerType: "touch",
+        pointerId: 3,
+        clientX: 150,
+        clientY: 340,
+      }),
+    );
+    expect(wheels.length).toBeGreaterThan(0);
+
+    // Hold-to-drag in trackpad mode, then lose input control: pointerup must be sent before clearing dragging.
+    session.setTouchMode("trackpad");
+    wire.length = 0;
+    const pointerEvents: Array<string> = [];
+    canvas.addEventListener(
+      "pointerup",
+      (event) => {
+        if (event.pointerType === "mouse") {
+          pointerEvents.push("pointerup");
+        }
+      },
+      { capture: true },
+    );
+    session.setDragHold(true);
+    control().dispatchEvent(
+      new MessageEvent("message", {
+        data: JSON.stringify({ type: "control-state", state: "active" }),
+      }),
+    );
+    control().dispatchEvent(
+      new MessageEvent("message", {
+        data: JSON.stringify({ type: "control-state", state: "busy" }),
+      }),
+    );
+    expect(pointerEvents).toEqual(["pointerup"]);
+  } finally {
+    stop();
+  }
+});

@@ -166,3 +166,20 @@ it("closes a terminal left at its prompt, but not one that runs something", asyn
 	assert.equal(typeof (await remote.exited), "number");
 	assert.equal(live(sockets), 0);
 });
+
+it("serializes overlapping rest() calls with an explicit reaping guard", async () => {
+	const { sandboxes, sockets, state } = setUp();
+	const { remote, shows } = await shell(sandboxes, ["/bin/bash", "--norc", "-i"]);
+	remote.write("echo ready\n");
+	await shows("ready\r\n");
+	await eventually(async () => (await remote.foreground()).kind === "program");
+	state.now += 31 * MINUTE;
+	assert.equal(sandboxes.reapState, "idle");
+	const first = sandboxes.rest();
+	assert.equal(sandboxes.reapState, "reaping");
+	const second = sandboxes.rest();
+	assert.equal(first, second);
+	await Promise.all([first, second]);
+	assert.equal(sandboxes.reapState, "idle");
+	assert.equal(live(sockets), 0);
+});

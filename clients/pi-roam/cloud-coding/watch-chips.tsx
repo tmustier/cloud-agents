@@ -9,7 +9,7 @@ import {
 	VisibilityIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ConnectionKind } from "../cloud/contract.ts";
 import { Approvals, type Cloud, InCloud } from "../cloud/contract.web.ts";
 import type { ScheduleRow } from "../shared/schedule-label.ts";
@@ -135,18 +135,23 @@ function Ending({
 	const { t } = useMessages(messages);
 	const { run, pending, error } = useAction();
 	const [until, setUntil] = useState<number>();
+	const latestEnd = useRef(end);
+	latestEnd.current = end;
+	const hasEnd = end !== undefined;
 	useEffect(() => {
 		if (until === undefined) return;
-		if (!end) {
+		if (!hasEnd) {
 			setUntil(undefined);
 			return;
 		}
+		const delay = Math.max(0, until - Date.now());
 		const timer = setTimeout(() => {
 			setUntil(undefined);
-			void run(end);
-		}, until - Date.now());
+			const fn = latestEnd.current;
+			if (fn !== undefined) void run(fn);
+		}, delay);
 		return () => clearTimeout(timer);
-	}, [until, run, end]);
+	}, [until, run, hasEnd]);
 	return (
 		<>
 			{until !== undefined || pending ? (

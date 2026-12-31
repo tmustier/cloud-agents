@@ -16,6 +16,17 @@ const BLINKS_AFTER_MS = 160;
 const NEAR_PX = 90;
 const FOOT = "50% 82%";
 
+const cloudGeneration = new WeakMap<HTMLElement, number>();
+
+const nextGeneration = (main: HTMLElement): number => {
+  const next = (cloudGeneration.get(main) ?? 0) + 1;
+  cloudGeneration.set(main, next);
+  return next;
+};
+
+const isFiniteAnimation = (animation: Animation): boolean =>
+  animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY;
+
 const cloudOf = (main: HTMLElement) => main.querySelector<HTMLElement>(":scope > .menu-cloud");
 
 const screenOf = (main: HTMLElement) =>
@@ -160,6 +171,7 @@ export function letCloudOut(main: HTMLElement): void {
   if (cloud === null || main.dataset["cloudOut"] !== undefined) {
     return;
   }
+  nextGeneration(main);
   cloud.style.transition = "none";
   cloud.style.setProperty("--menu-out", "0");
   findHome(main);
@@ -174,10 +186,17 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   if (main.dataset["cloudOut"] === undefined) {
     return;
   }
+  const generation = nextGeneration(main);
   findHome(main);
-  const moves = [cloudOf(main), screenOf(main)].flatMap((one) => one?.getAnimations() ?? []);
+  const moves = [cloudOf(main), screenOf(main)]
+    .flatMap((one) => one?.getAnimations() ?? [])
+    .filter(isFiniteAnimation);
   await Promise.allSettled(moves.map(({ finished }) => finished));
-  if (main.dataset["menu"] === undefined && main.dataset["menuPeek"] === undefined) {
+  if (
+    cloudGeneration.get(main) === generation &&
+    main.dataset["menu"] === undefined &&
+    main.dataset["menuPeek"] === undefined
+  ) {
     delete main.dataset["cloudOut"];
     const cloud = cloudOf(main);
     const home = screenOf(main)?.querySelector("[data-cloud-home]");

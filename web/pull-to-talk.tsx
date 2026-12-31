@@ -324,7 +324,11 @@ export function usePullToTalk({
         document.querySelector<HTMLElement>(
           `.list a[data-agent="${CSS.escape(shown.agent() ?? shown.id)}"] .sign`,
         ) ?? undefined;
-      void one.motion.fly(onSaid === undefined ? rowSign : () => undefined).then(onSaid);
+      void one.motion.fly(onSaid === undefined ? rowSign : () => undefined).then(() => {
+        if (session.current === one) {
+          onSaid?.();
+        }
+      });
       void (isAny ? sayIt : start)({ person, hearing, choice, row, shown });
     };
 

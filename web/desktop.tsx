@@ -80,6 +80,9 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
   const toggleTouchMode = () => {
     const next: TouchMode = touchMode === "trackpad" ? "direct" : "trackpad";
     setTouchMode(next);
+    if (next === "direct") {
+      setDragHold(false);
+    }
     session.current?.setTouchMode(next);
     try {
       localStorage.setItem(TOUCH_MODE_KEY, next);

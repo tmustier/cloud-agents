@@ -9,6 +9,8 @@ const pcmRebufferStepSeconds = 0.1;
 const pcmRebufferMaxSeconds = 0.5;
 const WATCHDOG_SLACK_MS = 2000;
 
+export type PlaybackPhase = "idle" | "buffering" | "speaking" | "draining" | "stopped";
+
 export type PlaybackDeps = {
   setMicInputBlockedUntil: (time: number) => void;
   onSpeakingChange: (speaking: boolean) => void;
@@ -21,7 +23,6 @@ export type PlaybackDeps = {
 type ActivePcmStream = {
   nextPlayTime: number | undefined;
   sources: Map<AudioBufferSourceNode, { id: string; end: number }>;
-  doneRequested: boolean;
   nodes: Array<AudioNode>;
   analyser: AnalyserNode;
   stopMeter: (() => void) | undefined;
@@ -31,18 +32,31 @@ type ActivePcmStream = {
 
 function stopSource(source: AudioBufferSourceNode) {
   source.onended = null;
-  source.stop();
-  source.disconnect();
+  try {
+    source.stop();
+  } catch {
+    // AudioBufferSourceNode.stop() throws InvalidStateError if already stopped or not started.
+  }
+  try {
+    source.disconnect();
+  } catch {
+    // Ignore disconnect errors during teardown.
+  }
 }
 
 export class SpeechPlayback {
   readonly #deps: PlaybackDeps;
+  #phase: PlaybackPhase = "idle";
   #audioContext: AudioContext | undefined;
   #activePcmStream: ActivePcmStream | undefined;
   #reference: AudioNode | undefined;
 
   constructor(deps: PlaybackDeps) {
     this.#deps = deps;
+  }
+
+  get phase(): PlaybackPhase {
+    return this.#phase;
   }
 
   context(): AudioContext {
@@ -70,6 +84,9 @@ export class SpeechPlayback {
 
   /** Creates and unlocks AudioContext inside a tap gesture so iOS Safari allows later playback. */
   unlock(): void {
+    if (this.#phase === "stopped") {
+      return;
+    }
     const context = this.context();
     void context.resume().catch(() => {});
     try {
@@ -88,7 +105,7 @@ export class SpeechPlayback {
   }
 
   get speaking(): boolean {
-    return this.#activePcmStream !== undefined;
+    return this.#phase === "buffering" || this.#phase === "speaking" || this.#phase === "draining";
   }
 
   #startAmpLoop(analyser: AnalyserNode): () => void {
@@ -127,12 +144,23 @@ export class SpeechPlayback {
       return;
     }
     clearTimeout(stream.watchdog);
-    stream.stopMeter?.();
+    stream.watchdog = undefined;
+    try {
+      stream.stopMeter?.();
+    } catch {
+      // Ignore meter cleanup errors during teardown.
+    }
+    stream.stopMeter = undefined;
     for (const source of stream.sources.keys()) {
       stopSource(source);
     }
+    stream.sources.clear();
     for (const node of stream.nodes) {
-      node.disconnect();
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore disconnect errors during teardown.
+      }
     }
   }
 
@@ -141,10 +169,16 @@ export class SpeechPlayback {
       return;
     }
     clearTimeout(stream.watchdog);
+    stream.watchdog = undefined;
     stream.stopMeter?.();
     stream.stopMeter = undefined;
-    if (stream.doneRequested) {
+    if (this.#phase === "draining") {
       this.cancelSpeech();
+    } else if (this.#phase === "speaking") {
+      this.#phase = "buffering";
+      if (this.#audioContext) {
+        this.#armWatchdog(stream, this.#audioContext);
+      }
     }
   }
 
@@ -167,20 +201,40 @@ export class SpeechPlayback {
   }
 
   cancelSpeech(): void {
+    const wasSpeaking = this.speaking;
     this.#clearActivePcmStream();
-    this.#deps.onSpeakingChange(false);
+    if (this.#phase !== "stopped") {
+      this.#phase = "idle";
+    }
+    if (wasSpeaking) {
+      this.#deps.onSpeakingChange(false);
+    }
     this.#deps.setMicInputBlockedUntil(Date.now() + 500);
   }
 
   cancelSpeechForBargeIn(): void {
+    const wasSpeaking = this.speaking;
     this.#clearActivePcmStream();
-    this.#deps.onSpeakingChange(false);
+    if (this.#phase !== "stopped") {
+      this.#phase = "idle";
+    }
+    if (wasSpeaking) {
+      this.#deps.onSpeakingChange(false);
+    }
     this.#deps.setMicInputBlockedUntil(0);
   }
 
   startPcmStream(): void {
+    if (this.#phase === "stopped") {
+      return;
+    }
     if (this.#activePcmStream) {
-      this.#activePcmStream.doneRequested = false;
+      if (this.#phase === "draining") {
+        this.#phase = this.#activePcmStream.sources.size > 0 ? "speaking" : "buffering";
+      }
+      if (this.#audioContext && this.#activePcmStream.watchdog === undefined) {
+        this.#armWatchdog(this.#activePcmStream, this.#audioContext);
+      }
       return;
     }
     const context = this.context();
@@ -216,16 +270,18 @@ export class SpeechPlayback {
       output.connect(this.#reference);
     }
     output.connect(analyser);
-    this.#activePcmStream = {
+    const stream: ActivePcmStream = {
       nextPlayTime: undefined,
       sources: new Map(),
-      doneRequested: false,
       nodes: [highpass, lowpass, presence, compressor, output, analyser],
       analyser,
       stopMeter: undefined,
       underruns: 0,
       watchdog: undefined,
     };
+    this.#activePcmStream = stream;
+    this.#phase = "buffering";
+    this.#armWatchdog(stream, context);
     this.#deps.onSpeakingChange(true);
     this.#deps.setMicInputBlockedUntil(0);
   }
@@ -233,7 +289,7 @@ export class SpeechPlayback {
   pushPcmAudio(id: string, pcm: Uint8Array, sampleRate: number): void {
     const stream = this.#activePcmStream;
     const audioContext = this.#audioContext;
-    if (!stream || !audioContext || pcm.byteLength < 2) {
+    if (!stream || !audioContext || this.#phase === "stopped" || pcm.byteLength < 2) {
       return;
     }
     const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
@@ -244,7 +300,7 @@ export class SpeechPlayback {
       channel[index] = view.getInt16(index * 2, true) / 32_768;
     }
 
-    stream.doneRequested = false;
+    this.#phase = "speaking";
     if (stream.nextPlayTime === undefined) {
       stream.nextPlayTime = audioContext.currentTime + pcmInitialPrebufferSeconds;
     }
@@ -252,7 +308,11 @@ export class SpeechPlayback {
     source.buffer = audioBuffer;
     source.connect(stream.nodes[0] ?? audioContext.destination);
     source.onended = () => {
-      source.disconnect();
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore disconnect errors after playback ends.
+      }
       stream.sources.delete(source);
       this.#whenEmpty(stream);
     };
@@ -276,16 +336,24 @@ export class SpeechPlayback {
 
   #armWatchdog(stream: ActivePcmStream, context: AudioContext): void {
     clearTimeout(stream.watchdog);
-    const remainingMs = Math.max(0, ((stream.nextPlayTime ?? 0) - context.currentTime) * 1000);
+    const remainingMs =
+      stream.nextPlayTime === undefined
+        ? 0
+        : Math.max(0, (stream.nextPlayTime - context.currentTime) * 1000);
     stream.watchdog = setTimeout(() => {
       if (this.#activePcmStream !== stream) {
         return;
       }
       if (context.state !== "running") {
         this.#clearActivePcmStream();
+        if (this.#phase !== "stopped") {
+          this.#phase = "idle";
+        }
         this.#deps.onSpeakingChange(false);
         this.#deps.onStalled(context);
-      } else if (stream.doneRequested) {
+      } else if (this.#phase === "draining") {
+        this.cancelSpeech();
+      } else if (this.#phase === "buffering" && stream.sources.size === 0) {
         this.cancelSpeech();
       }
     }, remainingMs + WATCHDOG_SLACK_MS);
@@ -293,14 +361,21 @@ export class SpeechPlayback {
 
   finishPcmStream(): void {
     const stream = this.#activePcmStream;
-    if (!stream) {
+    if (!stream || this.#phase === "stopped") {
       return;
     }
-    stream.doneRequested = true;
-    this.#whenEmpty(stream);
+    this.#phase = "draining";
+    if (stream.sources.size === 0) {
+      this.#whenEmpty(stream);
+      return;
+    }
+    if (this.#audioContext) {
+      this.#armWatchdog(stream, this.#audioContext);
+    }
   }
 
   close(): void {
+    this.#phase = "stopped";
     this.#clearActivePcmStream();
     const context = this.#audioContext;
     this.#audioContext = undefined;

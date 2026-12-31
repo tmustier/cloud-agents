@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   enrichPlaceWithGooglePlaces,
   extractPageImageUrls,
@@ -19,6 +19,7 @@ import {
 import {
   DEFAULT_TILE_ATTRIBUTION,
   parseTileRequest,
+  tileAnswer,
   tileAttribution,
   tileUpstreamUrl,
 } from "../src/tiles.ts";
@@ -469,5 +470,19 @@ describe("map tile proxy", () => {
     expect(webRefusal(new Request(okUrl, { method: "GET" }), okUrl)).toBeUndefined();
     const badUrl = new URL("https://agents.example.com/tiles/evil/15/30143/19655");
     expect(webRefusal(new Request(badUrl, { method: "GET" }), badUrl)).toBe("not available here");
+  });
+
+  it("answers 502 when the tile server can't be reached, as when a proxy closes the socket", async () => {
+    const tile = parseTileRequest(["tiles", "light", "3", "7", "4"]);
+    expect(tile).toBeDefined();
+    const fetch = vi.fn(() => Promise.reject(new TypeError("fetch failed")));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const answer = tile && (await tileAnswer(tile));
+      expect(answer?.status).toBe(502);
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

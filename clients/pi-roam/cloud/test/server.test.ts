@@ -491,3 +491,38 @@ it("opens no desktop for someone who may only read", async () => {
 	assert.deepEqual(asked, []);
 	await k.holding(ann, k.pi, connection, async (ref) => assert.equal(ref.desktop, undefined));
 });
+
+it("closes the viewer socket if upstream connect() throws synchronously", async () => {
+	const { ann, connection } = await as("participant");
+	const { page } = relayEnds();
+	const request = { params: { workspace: k.pi, connection, agent: "a1", channel: "stream" } };
+	await k.host.root(
+		(ctx) =>
+			relay(page, request, ctx, () => {
+				throw new Error("bad url");
+			}),
+		context,
+		{ principal: ann },
+	);
+	assert.equal(page.closed, 1012);
+});
+
+it("bounds early viewer frames buffered before upstream opens", async () => {
+	const { ann, connection } = await as("participant");
+	const { page, upstream, connect } = relayEnds();
+	const request = { params: { workspace: k.pi, connection, agent: "a1", channel: "control" } };
+	await k.host.root(
+		async (ctx) => {
+			await relay(page, request, ctx, connect);
+			// Send > 1 MiB of early frames before upstream opens; viewer must be dropped with 1013.
+			const chunk = Buffer.alloc(600 * 1024, 1);
+			page.emit("message", chunk, true);
+			assert.equal(page.closed, undefined);
+			page.emit("message", chunk, true);
+			assert.equal(page.closed, 1013);
+			assert.equal(upstream.closed, true);
+		},
+		context,
+		{ principal: ann },
+	);
+});

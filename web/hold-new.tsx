@@ -26,6 +26,15 @@ const PAST_PX = 72;
 
 type Project = { readonly id: string | undefined; readonly name: string };
 
+/** Explicit gesture phase for `HoldNew`. */
+export type HoldNewPhase = "idle" | "pressing" | "menu" | "pulling";
+
+type ActiveGesture =
+  | { readonly phase: "idle" }
+  | { readonly phase: "menu" }
+  | { readonly phase: "pressing"; readonly press: Press; isPick: boolean }
+  | { readonly phase: "pulling"; readonly press: Press; readonly pull: Pull };
+
 const NO_PROJECT: Project = { id: undefined, name: "No project" };
 const ANY_PROJECT = { id: undefined, name: "Choose for me", isAny: true };
 
@@ -76,12 +85,7 @@ export function HoldNew({
   const [over, setOver] = useState<number>();
   const plus = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
-  const pressing = useRef<{
-    press: Press;
-    /** Whether the projects showed when the finger came, or since because it slid. */
-    isPick: boolean;
-    pull?: Pull;
-  }>(undefined);
+  const gesture = useRef<ActiveGesture>({ phase: "idle" });
   const isOpen = places !== undefined;
 
   const haptics = useRef<HeldTicks>(undefined);
@@ -93,7 +97,19 @@ export function HoldNew({
     onStarted,
   });
 
-  useEffect(() => () => pressing.current?.press.end(), []);
+  const interruptActive = useCallback(() => {
+    const current = gesture.current;
+    if (current.phase === "pulling") {
+      gesture.current = { phase: "idle" };
+      current.press.end();
+      current.pull.interrupt();
+    } else if (current.phase === "pressing") {
+      gesture.current = { phase: "idle" };
+      current.press.end();
+    }
+  }, []);
+
+  useEffect(() => interruptActive, [interruptActive]);
   useEffect(() => {
     if (plus.current === null) {
       return undefined;
@@ -110,13 +126,17 @@ export function HoldNew({
     haptics.current?.tick();
     // The finger may lift before React would show them by itself.
     flushSync(() => setPlaces(next));
+    if (gesture.current.phase === "idle") {
+      gesture.current = { phase: "menu" };
+    }
     return next;
   };
   const close = useCallback(() => {
-    pressing.current?.press.end();
+    interruptActive();
+    gesture.current = { phase: "idle" };
     setPlaces(undefined);
     setOver(undefined);
-  }, []);
+  }, [interruptActive]);
   const start = ({ id }: Project) => {
     close();
     go(newIn(id));
@@ -155,11 +175,13 @@ export function HoldNew({
     const slidesFrom = pointerType === "mouse" ? SLIDE_PX : SLIDE_TOUCH_PX;
     let shown = places;
     let reached: number | undefined;
-    pressing.current?.press.end();
+    interruptActive();
     const press = followPress(event.nativeEvent, {
       holdMs: HOLD_MS,
       held: () => {
-        shown ??= open();
+        if (gesture.current.phase === "pressing") {
+          shown ??= open();
+        }
       },
       moved: ({ x, y }) => {
         const left = fromX - x;
@@ -168,18 +190,22 @@ export function HoldNew({
           shown === undefined
             ? left >= slidesFrom && left > Math.abs(raised) * SIDEWAYS
             : left >= PAST_PX && Math.abs(raised) <= LEVEL_PX;
-        if (current.pull === undefined && pulls) {
+        if (gesture.current.phase === "pressing" && pulls) {
           press.noHold();
           setPlaces(undefined);
           setOver(undefined);
-          current.pull = begin();
+          const pull = begin();
+          gesture.current = { phase: "pulling", press, pull };
         }
-        if (current.pull !== undefined) {
-          current.pull.to(left);
+        if (gesture.current.phase === "pulling") {
+          gesture.current.pull.to(left);
+          return;
+        }
+        if (gesture.current.phase !== "pressing") {
           return;
         }
         if (Math.hypot(x - fromX, y - fromY) >= slidesFrom) {
-          current.isPick = true;
+          gesture.current.isPick = true;
           shown ??= open();
         }
         const next = indexAt(menu.current, y);
@@ -191,12 +217,15 @@ export function HoldNew({
       },
       lifted: ({ x, y, isHeld }) => {
         spendClick();
-        if (current.pull !== undefined) {
+        const current = gesture.current;
+        if (current.phase === "pulling") {
+          gesture.current = { phase: "idle" };
           current.pull.release();
           return;
         }
+        const isPick = current.phase === "pressing" && current.isPick;
         const isOnPlus = isNear(box, x, y);
-        if (isOnPlus && !isHeld && !current.isPick) {
+        if (isOnPlus && !isHeld && !isPick) {
           haptics.current?.tick();
           // A browser makes no click of a touch that slid, so a press is told by where it lifts.
           close();
@@ -211,26 +240,46 @@ export function HoldNew({
         } else if (places !== undefined) {
           haptics.current?.tick();
           close();
+        } else {
+          gesture.current = { phase: shown !== undefined ? "menu" : "idle" };
         }
       },
       dropped: (why) => {
+        const current = gesture.current;
+        if (current.phase === "pulling") {
+          gesture.current = { phase: "idle" };
+          current.pull.interrupt();
+        } else if (current.phase === "pressing") {
+          gesture.current = { phase: shown !== undefined ? "menu" : "idle" };
+        }
         // The next press may be on one of the projects.
         if (why === "taken") {
           close();
         }
-        current.pull?.interrupt();
       },
     });
-    const current: NonNullable<typeof pressing.current> = { press, isPick: isOpen };
-    pressing.current = current;
+    gesture.current = { phase: "pressing", press, isPick: isOpen };
   };
 
   const onClick = () => {
-    const last = pressing.current;
-    const isLost = last?.press.takeClick() === true;
-    if (isLost && last.pull !== undefined) {
-      last.pull.interrupt();
-    } else if (isOpen && (!isLost || last.isPick)) {
+    const current = gesture.current;
+    if (current.phase === "pulling" && current.press.takeClick()) {
+      gesture.current = { phase: "idle" };
+      current.pull.interrupt();
+      return;
+    }
+    if (current.phase === "pressing" && current.press.takeClick()) {
+      const { isPick } = current;
+      gesture.current = { phase: "idle" };
+      if (isOpen && isPick) {
+        close();
+      } else {
+        close();
+        onPress();
+      }
+      return;
+    }
+    if (isOpen) {
       close();
     } else {
       close();
@@ -271,7 +320,10 @@ export function HoldNew({
         onContextMenu={(event) => {
           event.preventDefault();
           // A keyboard's menu key, or a right click; a long touch makes one too, while it is held.
-          if (pressing.current?.press.isDown() !== true && !isOpen && open() !== undefined) {
+          const isDown =
+            (gesture.current.phase === "pressing" || gesture.current.phase === "pulling") &&
+            gesture.current.press.isDown();
+          if (!isDown && !isOpen && open() !== undefined) {
             menu.current?.querySelector("button")?.focus();
           }
         }}

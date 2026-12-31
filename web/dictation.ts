@@ -7,12 +7,15 @@ const MAX = 4 * RATE;
 const QUIET_FRAMES = 4;
 const QUIET_POWER = 0.01;
 
+export type DictationPhase = "idle" | "uploading" | "finishing" | "done" | "failed";
+
 export function liveDictation(
   signal: AbortSignal,
   recognize: (file: File, signal: AbortSignal) => Promise<string>,
   preview: (words: string) => void,
 ) {
   const samples = new Float32Array(MAX);
+  let phase: DictationPhase = "idle";
   let length = 0;
   let peak = 0;
   let quiet = 0;
@@ -20,7 +23,16 @@ export function liveDictation(
   let lowest = Infinity;
   let words = "";
   let busy: Promise<void> | undefined;
-  let failed = false;
+  let uploadId = 0;
+  let finishing: Promise<string | undefined> | undefined;
+
+  const currentPhase = (): DictationPhase => phase;
+
+  const waitBusy = async (): Promise<void> => {
+    while (busy !== undefined) {
+      await busy;
+    }
+  };
 
   function submit(end: number) {
     const file = wav(samples.subarray(0, end));
@@ -28,24 +40,40 @@ export function liveDictation(
     length -= end;
     peak = quiet = gap = 0;
     lowest = Infinity;
+    if (phase === "idle") {
+      phase = "uploading";
+    }
+    const id = ++uploadId;
     busy = (async () => {
       try {
         const part = (await recognize(file, signal)).trim();
-        if (!failed && !signal.aborted && part) {
+        if (currentPhase() !== "failed" && !signal.aborted && part) {
           words = words ? `${words} ${part}` : part;
           preview(words);
         }
       } catch {
-        failed = true;
+        phase = "failed";
       } finally {
-        busy = undefined;
+        if (uploadId === id) {
+          busy = undefined;
+        }
+        if (currentPhase() === "uploading") {
+          phase = "idle";
+        }
       }
     })();
   }
 
   function feed(input: Float32Array) {
+    if (phase === "finishing" || phase === "done" || phase === "failed" || signal.aborted) {
+      return;
+    }
     let offset = 0;
-    while (offset < input.length && !failed && !signal.aborted) {
+    while (
+      offset < input.length &&
+      (phase === "idle" || phase === "uploading") &&
+      !signal.aborted
+    ) {
       const count = Math.min(input.length - offset, FRAME - (length % FRAME));
       samples.set(input.subarray(offset, offset + count), length);
       length += count;
@@ -71,7 +99,7 @@ export function liveDictation(
         }
       } else if (length === MAX) {
         if (busy) {
-          failed = true;
+          phase = "failed";
         } else {
           submit(gap);
         }
@@ -79,18 +107,39 @@ export function liveDictation(
     }
   }
 
-  return {
-    feed,
-    async finish() {
-      if (failed) {
+  function finish(): Promise<string | undefined> {
+    if (finishing) {
+      return finishing;
+    }
+    if (phase === "failed") {
+      return Promise.resolve(undefined);
+    }
+    phase = "finishing";
+    finishing = (async () => {
+      await waitBusy();
+      if (
+        currentPhase() === "finishing" &&
+        !signal.aborted &&
+        length &&
+        samples.subarray(0, length).some(Boolean)
+      ) {
+        submit(length);
+        await waitBusy();
+      }
+      if (currentPhase() === "failed") {
         return undefined;
       }
-      await busy;
-      if (!failed && !signal.aborted && length && samples.subarray(0, length).some(Boolean)) {
-        submit(length);
-        await busy;
-      }
-      return failed ? undefined : words.trim();
+      phase = "done";
+      return words.trim();
+    })();
+    return finishing;
+  }
+
+  return {
+    get phase(): DictationPhase {
+      return phase;
     },
+    feed,
+    finish,
   };
 }

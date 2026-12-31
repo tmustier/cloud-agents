@@ -96,16 +96,29 @@ const MOST_WAIT_MS = 15_000;
 
 const NO_CONNECTION = "Waiting for a connection";
 
+export type OutboxPhase =
+  | { readonly state: "uploading" }
+  | { readonly state: "held" }
+  | { readonly state: "sending" }
+  | { readonly state: "waiting"; readonly why: string }
+  | { readonly state: "sent" }
+  | { readonly state: "retracted" }
+  | { readonly state: "refused" };
+
 const KIND = "message/";
 const nameOf = (key: string) => KIND + key;
 let lastAt = 0;
 type Attempt = Stamp & {
   undo: AbortController;
   signal: AbortSignal;
+  phase: OutboxPhase;
   releaseUpload?: () => void;
 };
 const going = new Map<string, Attempt>();
 ownerSignal.addEventListener("abort", () => going.clear(), { once: true });
+
+/** The current submission phase for a held outbox key. */
+export const outboxPhaseOf = (key: string): OutboxPhase | undefined => going.get(key)?.phase;
 
 const named = (error: unknown, name: string): boolean =>
   error instanceof Error && error.name === name;
@@ -143,6 +156,9 @@ export function takeBack(key: string): void {
   const reason = new Error("Taken back");
   reason.name = "TakenBack";
   const taken = going.get(key);
+  if (taken !== undefined) {
+    taken.phase = { state: "retracted" };
+  }
   letGo(key);
   taken?.undo.abort(reason);
 }
@@ -192,9 +208,10 @@ function attempt(key: string, replaying?: Stamp): Attempt {
   }
   const undo = new AbortController();
   lastAt = Math.max(Date.now(), lastAt + 1);
-  const next = {
+  const next: Attempt = {
     undo,
     signal: AbortSignal.any([ownerSignal, undo.signal]),
+    phase: { state: "held" },
     at: replaying?.at ?? lastAt,
     generation: replaying === undefined ? crypto.randomUUID() : replaying.generation,
   };
@@ -214,6 +231,7 @@ export function hold(posted: Posted): AbortSignal {
   const current = attempt(posted.key);
   const { signal, at, generation } = current;
   const uploading = isUploading(posted);
+  current.phase = uploading ? { state: "uploading" } : { state: "held" };
   if (uploading && current.releaseUpload === undefined && "locks" in navigator) {
     const { promise, resolve } = Promise.withResolvers<void>();
     current.releaseUpload = resolve;
@@ -244,19 +262,25 @@ export async function sendHeld<T>(
 ): Promise<T | undefined> {
   const current = attempt(key);
   const { signal } = current;
+  const reportWait = (why: string) => {
+    current.phase = { state: "waiting", why };
+    waits(why);
+  };
   const send = async () => {
     checkOwner();
     signal.throwIfAborted();
     if (!stillHeld(key, current)) {
       return { answer: undefined };
     }
-    const slow = setTimeout(() => waits(NO_CONNECTION), SLOW_MS);
+    current.phase = { state: "sending" };
+    const slow = setTimeout(() => reportWait(NO_CONNECTION), SLOW_MS);
     try {
       const answer = await unlessAborted(() => ask(signal), signal);
       signal.throwIfAborted();
       if (!stillHeld(key, current)) {
         return { answer: undefined };
       }
+      current.phase = { state: "sent" };
       dropUnsent(nameOf(key));
       return { answer };
     } catch (error) {
@@ -267,6 +291,7 @@ export async function sendHeld<T>(
       if (isLost(error) || named(error, "SignedOut")) {
         return { retry: named(error, "SignedOut") ? "Waiting until you sign in" : NO_CONNECTION };
       }
+      current.phase = { state: "refused" };
       dropUnsent(nameOf(key));
       throw error;
     } finally {
@@ -281,7 +306,7 @@ export async function sendHeld<T>(
       if (result.retry === undefined) {
         return result.answer;
       }
-      waits(result.retry);
+      reportWait(result.retry);
       await nextChance(wait, signal);
     }
   } catch (error) {

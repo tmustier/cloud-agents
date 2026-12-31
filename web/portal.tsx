@@ -1,7 +1,7 @@
 import { OpenInNewIcon } from "@earendil-works/elanor-icons-react/open-in-new";
 import { RefreshIcon } from "@earendil-works/elanor-icons-react/refresh";
 import { CopyButton } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PanelHead } from "./panel.tsx";
 import { api, portalUrl } from "./api.ts";
 import { useAction } from "./hooks.ts";
@@ -26,14 +26,35 @@ export function Portal({
   const { pending, problem, run } = useAction();
   const [opened, setOpened] = useState<{ url: string; address: string }>();
   const isOpen = title !== undefined;
-  const open = useCallback(
-    () => void run(async () => setOpened(await api.openPortal(id, port))),
-    [run, id, port],
-  );
+  const generation = useRef(0);
+  if (!isOpen && opened !== undefined) {
+    setOpened(undefined);
+  }
+  const open = useCallback(() => {
+    const attempt = ++generation.current;
+    void run(async () => {
+      try {
+        const next = await api.openPortal(id, port);
+        if (generation.current === attempt) {
+          setOpened(next);
+        }
+      } catch (error) {
+        if (generation.current === attempt) {
+          setOpened(undefined);
+        }
+        throw error;
+      }
+    });
+  }, [run, id, port]);
   useEffect(() => {
     if (isOpen) {
       open();
+    } else {
+      generation.current += 1;
     }
+    return () => {
+      generation.current += 1;
+    };
   }, [isOpen, open]);
   return (
     <section className="portal" aria-label="Portal">

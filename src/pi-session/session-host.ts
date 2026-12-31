@@ -224,6 +224,11 @@ function deadlineOf(wake: Wake): Deadline {
   return { wakeAt: wake.at === undefined ? undefined : epochOf(wake.at) };
 }
 
+type SettingsSyncState =
+  | { readonly kind: "unapplied" }
+  | { readonly kind: "applied"; readonly settings: unknown }
+  | { readonly kind: "failed"; readonly settings: unknown; readonly error: string };
+
 function knownOf(settings: SessionSettings | undefined | null): KnownSettings | undefined {
   return settings?.known === true ? settings : undefined;
 }
@@ -251,7 +256,7 @@ function contributeHarness(
     async () => source.choice.onElsewhere(() => changes.set(changes.value + 1)),
     (unsubscribe) => unsubscribe(),
   );
-  const applied = self.writable<{ settings: unknown; error?: string }>({ settings: undefined });
+  const applied = self.writable<SettingsSyncState>({ kind: "unapplied" });
 
   self.open(
     async () =>
@@ -386,11 +391,11 @@ function contributeHarness(
     }
     try {
       await apply(known, context);
-      applied.set({ settings: value });
+      applied.set({ kind: "applied", settings: value });
     } catch (error) {
       context.abortSignal?.throwIfAborted();
       source.onError("pi session settings", error);
-      applied.set({ settings: value, error: formatError(error) });
+      applied.set({ kind: "failed", settings: value, error: formatError(error) });
     }
   };
   self.on(settings, ({ value }, context) => follow(value, context));
@@ -402,10 +407,10 @@ function contributeHarness(
   const ready = async (context: Context): Promise<KnownSettings> => {
     const latest = await until(
       applied,
-      (now) => now.settings !== undefined && now.settings === settings.value,
+      (now) => now.kind !== "unapplied" && now.settings === settings.value,
       context,
     );
-    if (latest.error !== undefined) {
+    if (latest.kind === "failed") {
       throw new Error(latest.error);
     }
     const known = knownOf(settings.value);

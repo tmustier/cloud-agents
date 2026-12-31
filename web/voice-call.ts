@@ -33,6 +33,14 @@ export function withSpokenQuote(text: string): string {
 
 export type Captions = { user: string; assistant: string };
 
+export type VoiceCallPhase =
+  | "requesting_mic"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "ended"
+  | "failed";
+
 type Call = {
   task: VoiceTask;
   status: (text: string, expectingReply?: boolean) => void;
@@ -205,7 +213,21 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
   const peer = new RTCPeerConnection();
   const ended = Promise.withResolvers<void>();
   const lifetime = new AbortController();
-  const end = () => ended.resolve();
+  let phase: VoiceCallPhase = "requesting_mic";
+  const end = () => {
+    if (phase === "ended" || phase === "failed") {
+      return;
+    }
+    phase = "ended";
+    ended.resolve();
+  };
+  const fail = (error: unknown) => {
+    if (phase === "ended" || phase === "failed") {
+      return;
+    }
+    phase = "failed";
+    ended.reject(error);
+  };
   signal.addEventListener("abort", end, { once: true });
   let mic: MediaStream | undefined;
   let connecting: ReturnType<typeof setTimeout> | undefined;
@@ -213,10 +235,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
   // agent-default (not a user rule): 2026-12-27
   const waitForConnection = () =>
     setTimeout(
-      () =>
-        ended.reject(
-          new Error("Voice didn’t connect. Try a different network or start a new call."),
-        ),
+      () => fail(new Error("Voice didn’t connect. Try a different network or start a new call.")),
       15_000,
     );
   const play = () => {
@@ -233,12 +252,13 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
         if (error instanceof DOMException && error.name === "NotAllowedError") {
           call.playback(play);
         } else {
-          ended.reject(error);
+          fail(error);
         }
       },
     );
   };
   async function connect() {
+    phase = "requesting_mic";
     call.status("Requesting microphone");
     const stream = await openMicrophone({ echoCancellation: true, noiseSuppression: true });
     if (lifetime.signal.aborted) {
@@ -253,7 +273,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
       throw new Error("No microphone available");
     }
     input.enabled = false;
-    input.onended = () => ended.reject(new Error("Microphone disconnected. Start a new call."));
+    input.onended = () => fail(new Error("Microphone disconnected. Start a new call."));
     peer.addTrack(input, stream);
     peer.ontrack = ({ track }) => {
       track.onended = end;
@@ -263,13 +283,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
     const channel = peer.createDataChannel("oai-events");
     let status = "Connecting";
     const showStatus = () => {
-      call.status(
-        peer.connectionState === "disconnected"
-          ? "Reconnecting…"
-          : input.muted
-            ? "Mic muted"
-            : status,
-      );
+      call.status(phase === "reconnecting" ? "Reconnecting…" : input.muted ? "Mic muted" : status);
     };
     const update = (next: string, expectingReply = false) => {
       status = next;
@@ -283,9 +297,9 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
     input.onmute = input.onunmute = showStatus;
     const check = () => {
       if (input.readyState === "ended") {
-        ended.reject(new Error("Microphone disconnected. Start a new call."));
+        fail(new Error("Microphone disconnected. Start a new call."));
       } else if (peer.connectionState === "failed") {
-        ended.reject(new Error("Voice connection failed"));
+        fail(new Error("Voice connection failed"));
       } else if (
         peer.connectionState === "closed" ||
         channel.readyState === "closed" ||
@@ -293,6 +307,11 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
       ) {
         end();
       } else {
+        if (peer.connectionState === "disconnected") {
+          phase = "reconnecting";
+        } else if (phase === "reconnecting" && channel.readyState === "open") {
+          phase = "connected";
+        }
         showStatus();
       }
     };
@@ -318,7 +337,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
       try {
         speakReply(channel, text, delegation);
       } catch (error) {
-        ended.reject(error);
+        fail(error);
       }
     };
     const delegate = (id: string, text: string) => {
@@ -362,6 +381,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
       }
       try {
         clearTimeout(connecting);
+        phase = "connected";
         input.enabled = true;
         call.microphone(stream);
         update("Mic on", true);
@@ -369,11 +389,11 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
           "The call just connected. The caller is waiting for a brief hello to check the sound.",
         );
       } catch (error) {
-        ended.reject(error);
+        fail(error);
       }
     };
     channel.onclose = end;
-    channel.onerror = () => ended.reject(new Error("Voice channel failed"));
+    channel.onerror = () => fail(new Error("Voice channel failed"));
     channel.binaryType = "arraybuffer";
     channel.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       if (lifetime.signal.aborted || signal.aborted) {
@@ -383,9 +403,10 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
         const text = typeof data === "string" ? data : new TextDecoder().decode(data);
         receive(JSON.parse(text));
       } catch (error) {
-        ended.reject(error);
+        fail(error);
       }
     };
+    phase = "connecting";
     call.status("Connecting");
     connecting = waitForConnection();
     const offer = await gatheredOffer(peer, lifetime.signal);
@@ -396,7 +417,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
     await peer.setRemoteDescription({ type: "answer", sdp });
   }
   try {
-    connect().catch(ended.reject);
+    connect().catch(fail);
     await ended.promise;
   } finally {
     clearTimeout(connecting);

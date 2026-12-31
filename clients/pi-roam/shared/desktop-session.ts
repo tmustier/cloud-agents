@@ -22,7 +22,29 @@ export type DesktopState =
 	| { readonly kind: "starting" | "live" | "reconnecting" | "asleep" | "unsupported" }
 	| { readonly kind: "failed"; readonly reason: string };
 
-type Reading = { readonly signal: AbortSignal; waking?: Promise<WebSocket> };
+export type DesktopConnectionState =
+	| { readonly kind: "disconnected"; readonly needsWake: boolean; readonly asleep: boolean }
+	| { readonly kind: "waking"; readonly promise: Promise<WebSocket> }
+	| { readonly kind: "connecting"; readonly needsWake: boolean }
+	| { readonly kind: "live" }
+	| { readonly kind: "failed"; readonly reason: string; readonly needsWake: boolean };
+
+function needsWakeOf(state: DesktopConnectionState): boolean {
+	switch (state.kind) {
+		case "disconnected":
+		case "connecting":
+		case "failed":
+			return state.needsWake;
+		case "waking":
+			return true;
+		case "live":
+			return false;
+	}
+}
+
+function isAsleep(state: DesktopConnectionState): boolean {
+	return state.kind === "disconnected" && state.asleep;
+}
 
 function whileVisible(start: ReadPage): () => void {
 	const tab = new AbortController();
@@ -62,12 +84,12 @@ export class DesktopSession {
 	readonly #keyboard: DesktopKeyboard | undefined;
 	readonly #stops: (() => void)[] = [];
 	readonly #touch: TouchController;
+	readonly #canWake: boolean;
 	#sticky: readonly number[] = [];
 	#shown = false;
 	#stopped = false;
-	#asleep = false;
-	#needsWake = true;
-	#reading: Reading | undefined;
+	#connection: DesktopConnectionState;
+	#reading: AbortSignal | undefined;
 
 	/** `connect` wakes the desktop with the first socket of an explicit visit; the other channel waits for it. */
 	constructor(
@@ -76,33 +98,35 @@ export class DesktopSession {
 		onState: (state: DesktopState) => void,
 		callbacks: DesktopCallbacks = {},
 	) {
-		let problem: string | undefined;
-		const open = async (channel: DesktopChannel, reading: Reading) => {
-			const { signal } = reading;
-			if (canvas.tabIndex >= 0 && this.#needsWake) {
-				this.#needsWake = false;
-				reading.waking = connect(channel, true, signal);
-				try {
-					return await reading.waking;
-				} finally {
-					delete reading.waking;
+		this.#canWake = canvas.tabIndex >= 0;
+		this.#connection = { kind: "disconnected", needsWake: this.#canWake, asleep: false };
+		const open = async (channel: DesktopChannel, signal: AbortSignal) => {
+			const state = this.#connection;
+			if (this.#canWake && state.kind !== "waking" && state.kind !== "live" && state.needsWake) {
+				const promise = connect(channel, true, signal);
+				this.#connection = { kind: "waking", promise };
+				const socket = await promise;
+				if (this.#connection.kind === "waking" && this.#connection.promise === promise) {
+					this.#connection = { kind: "connecting", needsWake: false };
 				}
+				return socket;
 			}
-			if (reading.waking) {
-				await reading.waking;
+			if (state.kind === "waking") {
+				await state.promise;
 				signal.throwIfAborted();
-				if (this.#asleep) throw new DOMException("Desktop asleep", "AbortError");
+				if (isAsleep(this.#connection)) throw new DOMException("Desktop asleep", "AbortError");
+			} else if (state.kind === "disconnected" || state.kind === "failed") {
+				this.#connection = { kind: "connecting", needsWake: false };
 			}
 			return connect(channel, false, signal);
 		};
 		this.#session = new WaymoteSession({
 			audio: false,
 			createWebSocket: async (path) => {
-				const reading = this.#reading;
-				if (!reading) throw new DOMException("Desktop closed", "AbortError");
-				const { signal } = reading;
+				const signal = this.#reading;
+				if (!signal) throw new DOMException("Desktop closed", "AbortError");
 				try {
-					const socket = await open(path === "/control" ? "control" : "stream", reading);
+					const socket = await open(path === "/control" ? "control" : "stream", signal);
 					if (signal.aborted) {
 						socket.close();
 						signal.throwIfAborted();
@@ -110,18 +134,27 @@ export class DesktopSession {
 					socket.addEventListener(
 						"message",
 						({ data }) => {
-							if (data !== DESKTOP_ASLEEP || this.#stopped || this.#asleep) return;
-							this.#asleep = true;
+							if (data !== DESKTOP_ASLEEP || this.#stopped || isAsleep(this.#connection)) return;
+							this.#connection = { kind: "disconnected", needsWake: false, asleep: true };
 							this.#session.disconnect();
 							onState({ kind: "asleep" });
 						},
 						{ signal },
 					);
-					problem = undefined;
+					if (this.#connection.kind === "failed") {
+						this.#connection = { kind: "connecting", needsWake: this.#connection.needsWake };
+					}
 					if (path === "/control") this.#keyboard?.watch(socket);
 					return socket;
 				} catch (error) {
-					if (!signal.aborted) problem = error instanceof Error ? error.message : String(error);
+					if (!signal.aborted) {
+						const reason = error instanceof Error ? error.message : String(error);
+						this.#connection = {
+							kind: "failed",
+							reason,
+							needsWake: this.#canWake && needsWakeOf(this.#connection),
+						};
+					}
 					throw error;
 				}
 			},
@@ -147,11 +180,19 @@ export class DesktopSession {
 				this.#sticky = nextSticky;
 				callbacks.onModifiers?.(nextSticky);
 			}
-			if (this.#asleep) return;
-			if (video.state === "connected") this.#shown = true;
-			if (video.state === "connected") onState({ kind: "live" });
-			else if (problem !== undefined) onState({ kind: "failed", reason: problem });
-			else onState({ kind: this.#shown ? "reconnecting" : "starting" });
+			if (isAsleep(this.#connection)) return;
+			if (video.state === "connected") {
+				this.#shown = true;
+				this.#connection = { kind: "live" };
+				onState({ kind: "live" });
+			} else if (this.#connection.kind === "failed") {
+				onState({ kind: "failed", reason: this.#connection.reason });
+			} else {
+				if (this.#connection.kind === "live") {
+					this.#connection = { kind: "connecting", needsWake: false };
+				}
+				onState({ kind: this.#shown ? "reconnecting" : "starting" });
+			}
 		};
 		this.#touch = createTouchController(
 			canvas,
@@ -168,27 +209,38 @@ export class DesktopSession {
 		const follow = callbacks.whileReading ?? whileVisible;
 		this.#stops.push(
 			follow((signal) => {
-				this.#reading = { signal };
+				this.#reading = signal;
 				signal.addEventListener(
 					"abort",
 					() => {
 						this.#reading = undefined;
-						problem = undefined;
+						this.#connection = {
+							kind: "disconnected",
+							needsWake: this.#canWake && this.#connection.kind !== "waking" && needsWakeOf(this.#connection),
+							asleep: isAsleep(this.#connection),
+						};
 						this.#keyboard?.cancel();
 						this.#session.disconnect();
 					},
 					{ once: true },
 				);
-				if (!this.#asleep) this.#session.connect();
+				if (!isAsleep(this.#connection)) this.#session.connect();
 			}),
 		);
 	}
 
+	get connectionState(): DesktopConnectionState {
+		return this.#connection;
+	}
+
 	wake(): void {
-		if (!this.#asleep || this.#stopped) return;
-		this.#asleep = false;
-		this.#needsWake = true;
-		if (this.#reading) this.#session.connect();
+		if (this.#stopped || !isAsleep(this.#connection)) return;
+		if (this.#reading) {
+			this.#connection = { kind: "connecting", needsWake: this.#canWake };
+			this.#session.connect();
+		} else {
+			this.#connection = { kind: "disconnected", needsWake: this.#canWake, asleep: false };
+		}
 	}
 
 	/** Opens a phone's keyboard, typing into the desktop. Only works while handling a press. */
@@ -536,7 +588,10 @@ function createTouchController(
 			return;
 		}
 		directFingers.delete(event.pointerId);
-		if (directFingers.size === 0) applyZoom(resting(zoom, room()));
+		if (directFingers.size === 0) {
+			pinching = false;
+			applyZoom(resting(zoom, room()));
+		}
 		const at = directStart;
 		directStart = undefined;
 		if (event.type !== "pointerup" || at === undefined) return;
@@ -568,6 +623,7 @@ function createTouchController(
 		rafId = 0;
 		directFingers.clear();
 		directStart = undefined;
+		pinching = false;
 		trackpad.cancel();
 		if (dragLock) {
 			dragLock = false;
@@ -578,9 +634,11 @@ function createTouchController(
 	return {
 		controlLost() {
 			const held = dragging || dragLock;
-			dragLock = false;
-			dragging = false;
 			cancel();
+			if (dragging) {
+				dragging = false;
+				mouse("pointerup", cursorClient(), 0);
+			}
 			if (held) notifyPointer();
 		},
 		setMode(next: TouchMode) {

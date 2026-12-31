@@ -32,8 +32,12 @@ type Call = {
   view: CallView;
   box: Box;
   release: () => void;
-  next?: string;
 };
+
+export type LiveCallState =
+  | { readonly phase: "idle" }
+  | { readonly phase: "active"; readonly call: Call }
+  | { readonly phase: "handing_off"; readonly call: Call; readonly next: string };
 
 function micAnalyser(signal: AbortSignal) {
   if (!window.AudioContext) {
@@ -57,7 +61,7 @@ function micAnalyser(signal: AbortSignal) {
 
 /** The page's voice call. It outlives the message box it began in, so that it can go on in the chat it starts. */
 class LiveCall {
-  #call: Call | undefined;
+  #state: LiveCallState = { phase: "idle" };
   readonly #listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void) => {
@@ -65,29 +69,36 @@ class LiveCall {
     return () => this.#listeners.delete(listener);
   };
 
-  readonly view = (): CallView | undefined => this.#call?.view;
+  readonly view = (): CallView | undefined =>
+    this.#state.phase === "idle" ? undefined : this.#state.call.view;
 
   readonly hangUp = () => {
-    const call = this.#call;
-    this.#call = undefined;
-    call?.release();
-    call?.ending.abort();
+    if (this.#state.phase === "idle") {
+      return;
+    }
+    const { call } = this.#state;
+    this.#state = { phase: "idle" };
+    call.release();
+    call.ending.abort();
     this.#tell();
   };
 
   viewOf(box: Box): CallView | undefined {
-    return this.#call?.box === box && this.#call.next === undefined ? this.#call.view : undefined;
+    return this.#state.phase === "active" && this.#state.call.box === box
+      ? this.#state.call.view
+      : undefined;
   }
 
   /** Follows into the chat we are starting, unless another call has taken this one's place. */
   handoff() {
-    const call = this.#call;
+    const call = this.#state.phase === "idle" ? undefined : this.#state.call;
     return (agent: string) => {
-      if (call !== this.#call) {
+      const current = this.#state.phase === "idle" ? undefined : this.#state.call;
+      if (call !== current) {
         return false;
       }
       if (call) {
-        call.next = agent;
+        this.#state = { phase: "handing_off", call, next: agent };
         call.release();
       }
       return true;
@@ -95,10 +106,10 @@ class LiveCall {
   }
 
   take(box: Box, agent: string | undefined) {
-    const call = this.#call;
-    if (agent === undefined || call?.next !== agent) {
+    if (agent === undefined || this.#state.phase !== "handing_off" || this.#state.next !== agent) {
       return;
     }
+    const { call } = this.#state;
     const release = box.current.own("handoff", this.hangUp);
     if (release === undefined) {
       this.hangUp();
@@ -106,23 +117,25 @@ class LiveCall {
     }
     call.release = release;
     call.box = box;
-    delete call.next;
+    this.#state = { phase: "active", call };
     this.#tell();
   }
 
   /** A missing or read-only destination has no controls to take the call. */
   arrived() {
-    if (this.#call?.next !== undefined) {
+    if (this.#state.phase === "handing_off") {
       this.hangUp();
     }
   }
 
   read(entries: Parameters<VoiceReplies["read"]>[0]) {
-    this.#call?.replies.read(entries);
+    if (this.#state.phase !== "idle") {
+      this.#state.call.replies.read(entries);
+    }
   }
 
   async start(box: Box) {
-    if (this.#call) {
+    if (this.#state.phase !== "idle") {
       return;
     }
     const release = box.current.own("call", this.hangUp);
@@ -144,7 +157,7 @@ class LiveCall {
         this.#tell();
       }
     };
-    this.#call = call;
+    this.#state = { phase: "active", call };
     this.#tell();
     box.current.report(undefined);
     try {
@@ -154,7 +167,7 @@ class LiveCall {
         task: async (text, reply, lifetime) => {
           try {
             await destination;
-            if (call.next !== undefined || signal.aborted) {
+            if (!this.#isActiveCall(call) || signal.aborted) {
               throw new Error("Agent unavailable");
             }
             await call.box.current.task(text, (key) => call.replies.watch(key, reply, lifetime));
@@ -180,10 +193,18 @@ class LiveCall {
         call.box.current.report(problemOf(error));
       }
     } finally {
-      if (this.#call === call) {
+      if (this.#isCurrentCall(call)) {
         this.hangUp();
       }
     }
+  }
+
+  #isActiveCall(call: Call): boolean {
+    return this.#state.phase === "active" && this.#state.call === call;
+  }
+
+  #isCurrentCall(call: Call): boolean {
+    return this.#state.phase !== "idle" && this.#state.call === call;
   }
 
   #tell() {

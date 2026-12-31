@@ -13,6 +13,15 @@ export type BargeInPhase =
   | "speaking"
   | "error";
 
+export type BargeInDetectorState =
+  | { readonly mode: "idle"; readonly phase: BargeInPhase }
+  | {
+      readonly mode: "monitoring";
+      readonly phase: BargeInPhase;
+      readonly consecutiveFrames: number;
+    }
+  | { readonly mode: "streaming"; readonly phase: BargeInPhase };
+
 export const MARGIN = 3.5;
 export const MIN_LEVEL = 0.003;
 export const MAX_LEVEL = 0.018;
@@ -32,8 +41,7 @@ export type BargeInResult = {
 };
 
 export class BargeInDetector {
-  #streaming = false;
-  #consecutiveFrames = 0;
+  #state: BargeInDetectorState = { mode: "idle", phase: "inactive" };
   #playbackReferenceSampleRate = 0;
   #playbackReferenceWrite = 0;
   #playbackReferenceSamples = 0;
@@ -55,16 +63,19 @@ export class BargeInDetector {
     return this.#floor ?? 0;
   }
 
+  get state(): BargeInDetectorState {
+    return this.#state;
+  }
+
   resetStreaming(): void {
-    if (this.#streaming) {
+    if (this.#state.mode === "streaming") {
       this.#micBufferSamples = 0;
     }
-    this.#streaming = false;
-    this.#consecutiveFrames = 0;
+    this.#state = { mode: "idle", phase: "inactive" };
   }
 
   isStreaming(): boolean {
-    return this.#streaming;
+    return this.#state.mode === "streaming";
   }
 
   handlePlaybackAudio(samples: Float32Array, sampleRate: number): void {
@@ -93,24 +104,21 @@ export class BargeInDetector {
     const rms = this.#micRms(input);
     const level = speechLevel(this.#floor ?? rms);
     this.#follow(rms, input.length / sampleRate);
-    const buffering = this.#shouldBufferForBargeIn(phase) && !this.#streaming;
-    const ratio = !buffering
-      ? undefined
-      : phase === "tool" && !ttsSpeaking
-        ? 1
-        : this.#bargeResidualRatio(input, sampleRate);
-    const triggered = ratio !== undefined && rms >= level && ratio >= this.#residualThreshold;
-    if (ratio === undefined) {
+    this.#transitionPhase(phase);
+    if (this.#state.mode !== "monitoring") {
       return { triggered: false };
     }
-    this.#consecutiveFrames = triggered
-      ? this.#consecutiveFrames + 1
-      : Math.max(0, this.#consecutiveFrames - 1);
-    if (this.#consecutiveFrames < this.#triggerFrames) {
+    const ratio =
+      phase === "tool" && !ttsSpeaking ? 1 : this.#bargeResidualRatio(input, sampleRate);
+    const triggered = rms >= level && ratio >= this.#residualThreshold;
+    const consecutiveFrames = triggered
+      ? this.#state.consecutiveFrames + 1
+      : Math.max(0, this.#state.consecutiveFrames - 1);
+    if (consecutiveFrames < this.#triggerFrames) {
+      this.#state = { mode: "monitoring", phase, consecutiveFrames };
       return { triggered: false };
     }
-    this.#streaming = true;
-    this.#consecutiveFrames = 0;
+    this.#state = { mode: "streaming", phase };
     return {
       triggered: true,
       preroll: this.#bufferedMicPcm(),
@@ -120,6 +128,24 @@ export class BargeInDetector {
 
   shouldStreamMicNormally(phase: BargeInPhase): boolean {
     return phase === "listening" || phase === "hearing";
+  }
+
+  #transitionPhase(phase: BargeInPhase): void {
+    if (this.#state.mode === "streaming") {
+      if (this.#state.phase !== phase) {
+        this.#state = { mode: "streaming", phase };
+      }
+      return;
+    }
+    if (!this.#shouldBufferForBargeIn(phase)) {
+      if (this.#state.mode !== "idle" || this.#state.phase !== phase) {
+        this.#state = { mode: "idle", phase };
+      }
+      return;
+    }
+    if (this.#state.mode !== "monitoring" || this.#state.phase !== phase) {
+      this.#state = { mode: "monitoring", phase, consecutiveFrames: 0 };
+    }
   }
 
   #shouldBufferForBargeIn(phase: BargeInPhase): boolean {

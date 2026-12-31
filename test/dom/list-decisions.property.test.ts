@@ -15,6 +15,8 @@ vi.hoisted(() => {
 });
 import { ListWrites, listWrites } from "../../web/list-writes.ts";
 import { api } from "../../web/api.ts";
+import { heldKey } from "../../web/held-machine.ts";
+import type { HeldTarget } from "../../web/held-machine.ts";
 import { HeldPresses, useHeld } from "../../web/held.tsx";
 import { useBringBack, useWithoutAway } from "../../web/away.ts";
 import { useEndings } from "../../web/endings.ts";
@@ -181,26 +183,34 @@ it("brings back a family after every overlapping archive or postponement, includ
         const begun: Array<string> = [];
         restored.length = 0;
         const isLater = kind === "later";
-        const key = isLater
-          ? "later child"
+        const target: Exclude<HeldTarget, { kind: "other" }> = isLater
+          ? { kind: "later", agentId: "child", until: "news" }
           : kind === "batch"
-            ? "archive parent other"
-            : "archive parent";
-        const press = (key: string) =>
-          page.read().held.press(key, {
+            ? { kind: "archive", ids: ["parent", "other"] }
+            : { kind: "archive", ids: ["parent"] };
+        const key = heldKey(target);
+        const press = (of: Exclude<HeldTarget, { kind: "other" }>) => {
+          const actionKey = heldKey(of);
+          page.read().held.press(actionKey, {
+            target: of,
             said: "Done",
             ms: 20,
             send: () => {
-              begun.push(key);
+              begun.push(actionKey);
               return work.promise;
             },
           });
+        };
         try {
           await act(() => {
             if (overlap) {
-              press(isLater ? "later child 999" : "archive child");
+              press(
+                isLater
+                  ? { kind: "later", agentId: "child", until: 999 }
+                  : { kind: "archive", ids: ["child"] },
+              );
             }
-            press(key);
+            press(target);
           });
           const before = page.read().back;
           if (sent) {
@@ -265,7 +275,15 @@ it("undoing a held list change after new rows arrive shows exactly those rows an
             } else if (key === "watch") {
               endings.endWatch(url);
             } else {
-              held.press(key, { said: "Done", ms: 20, send });
+              const target: Exclude<HeldTarget, { kind: "other" }> =
+                key === "archive parent"
+                  ? { kind: "archive", ids: ["parent"] }
+                  : key === "later parent 123"
+                    ? { kind: "later", agentId: "parent", until: 123 }
+                    : key === "later parent news"
+                      ? { kind: "later", agentId: "parent", until: "news" }
+                      : { kind: "later", agentId: "parent", until: "pin" };
+              held.press(heldKey(target), { target, said: "Done", ms: 20, send });
             }
             vi.advanceTimersByTime(ms);
           });

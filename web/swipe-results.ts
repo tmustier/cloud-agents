@@ -86,6 +86,8 @@ export function useSwipedResults(list: RefObject<HTMLElement | null>): void {
       "touchend",
       ({ timeStamp }) => {
         if (!isSwiping) {
+          trail = [];
+          isOurs = false;
           return;
         }
         isSwiping = false;
@@ -95,6 +97,17 @@ export function useSwipedResults(list: RefObject<HTMLElement | null>): void {
         if (isOurs && first !== undefined && last !== undefined && last.at > first.at) {
           stop = glide(scroller, (first.y - last.y) / (last.at - first.at));
         }
+        trail = [];
+        isOurs = false;
+      },
+      { passive: true, signal },
+    );
+    scroller.addEventListener(
+      "touchcancel",
+      () => {
+        isSwiping = false;
+        isOurs = false;
+        trail = [];
       },
       { passive: true, signal },
     );

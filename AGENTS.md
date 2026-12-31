@@ -73,6 +73,7 @@ To release, commit your work and run, with `wake: true` and a timeout that leave
 - The turn is the branch `release-turn`, whose commit names its holder and since when. The holder renews it every minute; one not renewed for 10 minutes (agent default, not requested) passes on. Those waiting line up in `release-queue/<checkout>` branches and get the turn in the order they came.
 - If your commits reached `release` in someone else's turn while you waited, you are done and nothing more runs.
 - Each suite that passes is kept as a receipt in the git notes `refs/notes/releases` on the commit, so a turn that tests the same commit again skips it. `npm run release -- --status` shows the turn and the receipts of the released commit.
-- The suites run in their own checkout, `.wrangler/release`, which keeps its own test copy for the live tests.
+- The suites run in their own checkout, `.wrangler/release`, which keeps its own test copy for the live tests. The live suite runs beside the others, and the log says how long each took.
+- When cases fail that each have an open issue someone is on (`npm run failing`), they run once more alone on the same commit; if they pass, the release goes on and its receipt names them with their issues. Other failures stop it, and the next turn on the same commit starts with the suites that hadn't passed.
 
 In an emergency, `git push origin <commit>:refs/heads/release` still moves it by hand; a release in progress then stops without moving it. See `docs/reference.md` ("Deploy") for verification steps and rollback. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and other Workers in that account, never `cloud-agents` itself.

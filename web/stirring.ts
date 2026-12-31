@@ -15,6 +15,8 @@ function listenButForRounds(
   EventTarget.prototype.addEventListener.call(this, ...given);
 }
 
+let installed = false;
+
 /**
  * Skips React's unused CSS animation listeners on the root and each portal. Even a start or end listener makes WebKit
  * wake for every round. React marks its containers before adding bound handlers for both capture and bubble.
@@ -22,5 +24,9 @@ function listenButForRounds(
  * https://github.com/WebKit/WebKit/blob/main/Source/WebCore/animation/KeyframeEffect.cpp#L2897
  */
 export function ignoreRounds(): void {
+  if (installed) {
+    return;
+  }
+  installed = true;
   Element.prototype.addEventListener = listenButForRounds;
 }

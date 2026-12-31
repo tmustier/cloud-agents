@@ -127,10 +127,25 @@ export function scrollsFrom(strip: HTMLElement, scroller: HTMLElement): () => vo
         glide((since.y - last.y) / Math.max(timeStamp - since.at, 1));
       }
       from = undefined;
+      move = undefined;
+      trail = [];
     },
     { passive: true, signal },
   );
-  scroller.addEventListener("touchcancel", () => (from = undefined), { signal });
+  const cancel = () => {
+    from = undefined;
+    move = undefined;
+    trail = [];
+  };
+  scroller.addEventListener("touchcancel", cancel, { passive: true, signal });
+  window.addEventListener(
+    "blur",
+    () => {
+      cancel();
+      halt();
+    },
+    { signal },
+  );
   // iOS at times clicks without saying that the finger left.
   scroller.addEventListener(
     "click",

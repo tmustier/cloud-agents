@@ -38,16 +38,19 @@ function pauseTogether({ currentTarget: paused }: SyntheticEvent<HTMLVideoElemen
   }
 }
 
-function showWhole(video: InSafari, expand: () => void): void {
+function showWhole(video: InSafari, expand: () => void, signal: AbortSignal): void {
   if (typeof video.requestFullscreen === "function") {
     void video.requestFullscreen().then(() => {
+      if (signal.aborted) {
+        return;
+      }
       const update = () => {
         video.controls = document.fullscreenElement === video;
         if (!video.controls) {
           video.removeEventListener("fullscreenchange", update);
         }
       };
-      video.addEventListener("fullscreenchange", update);
+      video.addEventListener("fullscreenchange", update, { signal });
       update();
     }, expand);
     return;
@@ -111,6 +114,12 @@ function Player({ src, label, size: told, onSize }: Given) {
   const box = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const line = useRef<HTMLInputElement>(null);
+  const unmounted = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    unmounted.current = controller;
+    return () => controller.abort();
+  }, []);
   const still = stillUrl(src);
   const [hasStill, setHasStill] = useState(still !== undefined);
   const visible = useVisible(box);
@@ -174,7 +183,7 @@ function Player({ src, label, size: told, onSize }: Given) {
     flushSync(() => setState(state === "new" ? "starting" : "playing"));
     element.play().catch(() => setState((before) => (before === "starting" ? "new" : "paused")));
     if (isTiny && !expanded) {
-      showWhole(element, expand);
+      showWhole(element, expand, unmounted.current.signal);
     }
   };
   const seek = (to: number) => {
@@ -251,7 +260,7 @@ function Player({ src, label, size: told, onSize }: Given) {
             if (expanded) {
               setExpanded(false);
             } else if (video.current !== null) {
-              showWhole(video.current, expand);
+              showWhole(video.current, expand, unmounted.current.signal);
             }
           }}
         >

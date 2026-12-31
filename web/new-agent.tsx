@@ -273,7 +273,11 @@ export function NewAgent({
       onStarted,
     );
     const [only, ...others] = parts ?? [];
-    return others.length === 0 ? only?.agent?.id : undefined;
+    return others.length === 0 &&
+      only !== undefined &&
+      (only.state === "created" || only.state === "existing")
+      ? only.agent.id
+      : undefined;
   };
   const starting = useRef<Promise<string>>(undefined);
   const start = async (

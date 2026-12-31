@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { covers, suitesFor } from "../scripts/release-plan.ts";
+import { covers, retryArgs, suitesFor } from "../scripts/release-plan.ts";
 
 const SCRIPT = resolve("scripts/release.ts");
 const IDENTITY = {
@@ -180,11 +180,21 @@ describe("npm run release", () => {
       "test:e2e",
       "test:offline",
     ]);
-    const runs = suiteRuns();
-    for (const [at, run] of runs.entries()) {
-      const next = runs[at + 1];
+    // One holder at a time; the live suite beside the others, which run one after another.
+    let running: Array<SuiteRun> = [];
+    for (const run of suiteRuns()) {
       if (run.phase === "start") {
-        expect(next).toMatchObject({ phase: "end", suite: run.suite, holder: run.holder });
+        expect(running.every((other) => other.holder === run.holder)).toBe(true);
+        expect(
+          running.filter(
+            (other) => !other.suite.startsWith("test:e2e") && !run.suite.startsWith("test:e2e"),
+          ),
+        ).toEqual([]);
+        running.push(run);
+      } else {
+        running = running.filter(
+          (other) => !(other.suite === run.suite && other.holder === run.holder),
+        );
       }
     }
     expect(remote(a, "refs/heads/release-turn")).toBe("");
@@ -338,5 +348,21 @@ describe("the suites a release runs", () => {
     expect(suitesFor(["web/app.tsx", "scripts/deploy.sh"]).at(-1)).toBe("test:e2e");
     expect(covers(new Set(["test:e2e"]), "test:e2e:smoke")).toBe(true);
     expect(covers(new Set(["test:e2e:smoke"]), "test:e2e")).toBe(false);
+  });
+
+  it("runs again only the cases that failed, where the suite can run them alone", () => {
+    expect(
+      retryArgs("test:e2e", [
+        "test/agent.e2e.test.ts: live agent > restores a named profile (in a second sandbox)",
+        "test/agent.e2e.test.ts: takes a secret off a page",
+      ]),
+    ).toEqual([
+      "test/agent.e2e.test.ts",
+      "-t",
+      String.raw`restores a named profile \(in a second sandbox\)|takes a secret off a page`,
+    ]);
+    expect(retryArgs("test:ui", ["test:ui: aPressIsHeard"])).toBeUndefined();
+    expect(retryArgs("test", ["test/sandbox.test.ts"])).toBeUndefined();
+    expect(retryArgs("check", ["src/a.ts:1:1"])).toBeUndefined();
   });
 });

@@ -951,6 +951,7 @@ ownerSignal.addEventListener("abort", () => {
   if (hasDevice() && !elsewhere) {
     clearDevice();
   }
+  dropWarm();
   for (const timer of pendingPersist.values()) {
     clearTimeout(timer);
   }

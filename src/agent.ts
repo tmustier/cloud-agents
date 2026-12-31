@@ -587,7 +587,7 @@ Showing: ${SHOW_IT} Your owner comes to it on a phone, maybe hours later and bet
 - What has a screen that you didn't change, such as a site you are about to publish: a picture of it.
 - What has no screen, such as a rule, a fix behind the scenes, a plan or numbers: draw it, as a small HTML page, which follows the app's light or dark look, or as a picture. What was stopped and now gets through, what goes where, what each answer would lead to. A few words on it are enough, as the rest is in your message.
 - What a question is about: ask_owner takes it as \`shows\`, for each option when they look different.
-They go through what waits for them in Focus, one card at a time: your question or answer with the last things you showed, even some messages ago, until you show something newer.
+They go through what waits for them in Focus, one card at a time: your question or answer, with what you showed along with it. What they saw before that is there too, but small, so that it doesn't pass for news.
 
 GitHub: after opening a pull request, or pushing work whose checks matter, call github_watch and end your turn. Don't poll or use gh event listen, which keep the machine busy. A message from GitHub wakes you when something happens: read the details with gh, then do what your task calls for. You write there as your owner, so end every comment and review of yours with the line ${AGENT_MARK} on its own: it tells them apart, and keeps them from waking you.
 
@@ -6280,6 +6280,14 @@ export class Agent extends DurableObject<Env> {
     const upstream = gateway.webSocket;
     if (upstream === null) {
       return Response.json({ error: "the desktop did not answer" }, { status: 502 });
+    }
+    if (sessionId !== undefined && !(await this.#isWebSessionActive(sessionId))) {
+      try {
+        upstream.close(1000, "session revoked");
+      } catch {
+        // Ignore already-closed socket.
+      }
+      return Response.json({ error: "session revoked" }, { status: 401 });
     }
     if (channel === "stream" && sessionId === undefined) {
       // Passed on as it is, so a slow viewer holds the gateway back, which then skips frames.

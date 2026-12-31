@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
 import type { Approval } from "../web/api.ts";
-import { cardOf, focusOf } from "../web/focus.ts";
+import { cardOf, focusOf, sinceOf } from "../web/focus.ts";
 import type { Item } from "../web/focus.ts";
 import { arriveAt, lastPlace, placeAt, placePath } from "../web/places.ts";
 import { sectionsOf } from "../web/sections.ts";
@@ -52,6 +52,14 @@ describe("Focus", () => {
         agent("theirs", { access: "view", unread: true }),
       ]),
     ).toEqual(["said said", "asks questions", "broke failure", "late missed", "news result"]);
+  });
+
+  it("dates news by when it was said, not by an approval or a quiet check around it", () => {
+    const ages = (one: AgentRow) => focusOf(sectionsOf([one], NOW), [], NOW).map(sinceOf);
+    const times = { needsAt: NOW - 60, saidAt: NOW - 30, updatedAt: NOW - 1 };
+    expect(ages(agent("a", { ...times, unread: true }))).toEqual([NOW - 30]);
+    expect(ages(agent("a", { ...times, unread: true, needsYou: "question" }))).toEqual([NOW - 30]);
+    expect(ages(agent("a", { ...times, ...ask("q") }))).toEqual([NOW - 60]);
   });
 
   it("names the helper that asks, and counts a thread that asks once", () => {

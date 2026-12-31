@@ -14,16 +14,35 @@ export type Said = {
   modes: AgentSettings;
 };
 
+export type SentPartAgent = { id: string; name: string };
+export type SentPartAnswer = { text: string; about: Array<string> };
+
+/** Explicit discriminated state of one sorted part of what someone said. */
+export type SentPartState =
+  | { state: "queued" }
+  | { state: "existing"; agent: SentPartAgent }
+  | { state: "created"; agent: SentPartAgent }
+  | { state: "answered"; answer: SentPartAnswer }
+  | { state: "retracted" }
+  | { state: "failed"; error: string };
+
 /** Where one thing they said went. */
 export type SentPart = {
   words: string;
   files: number;
-  agent?: { id: string; name: string };
+} & SentPartState;
+
+/** Stored shape from before `SentPart` used a discriminated `state`. */
+type LegacySentPart = {
+  words: string;
+  files: number;
+  agent?: SentPartAgent;
   isNew: boolean;
   isTakenBack: boolean;
-  /** It asked about their threads, which this answers from those in `about`. */
-  answer?: { text: string; about: Array<string> };
+  answer?: SentPartAnswer;
 };
+
+export type StoredSentPart = (SentPart | LegacySentPart) & { moves: number };
 
 export type Goal = { kind: "thread"; id: string } | { kind: "new" } | { kind: "none" };
 
@@ -33,6 +52,37 @@ export type KeptSaying = {
   parts: Array<Part>;
   sent: Array<SentPart & { moves: number }>;
 };
+
+export function normalizeSentPart(raw: SentPart | LegacySentPart): SentPart {
+  if ("state" in raw) {
+    return raw;
+  }
+  const base = { words: raw.words, files: raw.files };
+  if (raw.isTakenBack) {
+    return { ...base, state: "retracted" };
+  }
+  if (raw.answer !== undefined) {
+    return { ...base, state: "answered", answer: raw.answer };
+  }
+  if (raw.agent !== undefined) {
+    return raw.isNew
+      ? { ...base, state: "created", agent: raw.agent }
+      : { ...base, state: "existing", agent: raw.agent };
+  }
+  return { ...base, state: "retracted" };
+}
+
+export function normalizeKeptSaying(raw: {
+  said: Said;
+  parts: Array<Part>;
+  sent: Array<StoredSentPart>;
+}): KeptSaying {
+  return {
+    said: raw.said,
+    parts: raw.parts,
+    sent: raw.sent.map(({ moves, ...part }) => ({ ...normalizeSentPart(part), moves })),
+  };
+}
 
 /** What saying something needs of the rest of the Worker. */
 export type Threads = {
@@ -156,16 +206,16 @@ async function sendTo(
   requestId: string,
   said: Said,
   threads: Threads,
-): Promise<Pick<SentPart, "agent" | "isNew" | "isTakenBack">> {
+): Promise<SentPartState> {
   if (goal.kind === "none") {
-    return { isNew: false, isTakenBack: true };
+    return { state: "retracted" };
   }
   const files = filesOf(said, part);
   if (goal.kind === "thread") {
     const record = (await threads.mine()).find(({ id }) => id === goal.id);
     if (record !== undefined) {
       await threads.send(goal.id, { id: requestId, text: part.words, files });
-      return { agent: { id: record.id, name: record.name }, isNew: false, isTakenBack: false };
+      return { state: "existing", agent: { id: record.id, name: record.name } };
     }
   }
   const { name, project } = "name" in goal || "project" in goal ? goal : {};
@@ -181,31 +231,38 @@ async function sendTo(
     ...(name !== undefined && { name }),
     ...(projectId !== undefined && { project: projectId }),
   });
-  return { agent, isNew: true, isTakenBack: false };
+  return { state: "created", agent };
 }
 
 const shownOf = ({ sent }: KeptSaying): Array<SentPart> =>
   sent.map(({ moves: _moves, ...part }) => part);
 
+const agentOf = (part: SentPart): SentPartAgent | undefined =>
+  part.state === "created" || part.state === "existing" ? part.agent : undefined;
+
 /** Sends each thing they said to the thread it belongs to, or to a new one, and answers what they ask about their threads. */
 export async function say(said: Said, threads: Threads): Promise<Array<SentPart>> {
+  const existing = await threads.kept(said.key);
   const kept =
-    (await threads.kept(said.key)) ??
-    (await threads.keep({ said, parts: await sorted(said, threads), sent: [] }));
+    existing !== undefined
+      ? normalizeKeptSaying(existing)
+      : normalizeKeptSaying(
+          await threads.keep({ said, parts: await sorted(said, threads), sent: [] }),
+        );
   if (kept.sent.length > 0) {
     return shownOf(kept);
   }
   const sent = await Promise.all(
-    kept.parts.map(async (part, at) => {
-      const shown = { words: part.words, files: part.files.length, moves: 0 };
-      return part.to.kind === "ask"
-        ? {
-            ...shown,
-            isNew: false,
-            isTakenBack: false,
-            answer: await answered(part.words, part.to.about, said.model, threads),
-          }
-        : { ...shown, ...(await sendTo(part.to, part, `${said.key}:${at}`, kept.said, threads)) };
+    kept.parts.map(async (part, at): Promise<SentPart & { moves: number }> => {
+      const base = { words: part.words, files: part.files.length, moves: 0 };
+      if (part.to.kind === "ask") {
+        return {
+          ...base,
+          state: "answered",
+          answer: await answered(part.words, part.to.about, said.model, threads),
+        };
+      }
+      return { ...base, ...(await sendTo(part.to, part, `${said.key}:${at}`, kept.said, threads)) };
     }),
   );
   const saying = { ...kept, sent };
@@ -224,28 +281,34 @@ export async function sendElsewhere(
   from: string | undefined,
   threads: Threads,
 ): Promise<Array<SentPart> | undefined> {
-  const kept = await threads.kept(key);
+  const raw = await threads.kept(key);
+  const kept = raw === undefined ? undefined : normalizeKeptSaying(raw);
   const part = kept?.parts[at];
   const was = kept?.sent[at];
   if (kept === undefined || part === undefined || was === undefined) {
     return undefined;
   }
-  if (was.agent?.id !== from) {
+  const wasAgent = agentOf(was);
+  if (wasAgent?.id !== from) {
     return shownOf(kept);
   }
   const moves = was.moves + 1;
   const requestId = `${key}:${at}:${moves}`;
   const to = goal.kind === "new" && part.to.kind === "new" ? part.to : goal;
-  const { answer: _answer, agent: _agent, ...shown } = was;
-  const now = { ...shown, moves, ...(await sendTo(to, part, requestId, kept.said, threads)) };
-  if (was.agent !== undefined) {
-    await (was.isNew
-      ? threads.putAway(was.agent.id)
-      : threads.send(was.agent.id, {
-          id: `${requestId}:back`,
-          text: `This was meant for another thread, so leave it out: “${part.words}”`,
-          files: [],
-        }));
+  const now: SentPart & { moves: number } = {
+    words: was.words,
+    files: was.files,
+    moves,
+    ...(await sendTo(to, part, requestId, kept.said, threads)),
+  };
+  if (was.state === "created") {
+    await threads.putAway(was.agent.id);
+  } else if (was.state === "existing") {
+    await threads.send(was.agent.id, {
+      id: `${requestId}:back`,
+      text: `This was meant for another thread, so leave it out: “${part.words}”`,
+      files: [],
+    });
   }
   const saying = { ...kept, sent: kept.sent.map((one, index) => (index === at ? now : one)) };
   await threads.change(saying);

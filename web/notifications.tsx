@@ -1,7 +1,7 @@
 import { Button } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "./api.ts";
-import { ownerSignal } from "./owner.ts";
+import { onDeparture, ownerSignal } from "./owner.ts";
 import { AddToHomeScreen, isIPhoneOrIPad, isOnHomeScreen } from "./home-screen.tsx";
 import { go, useAction } from "./hooks.ts";
 import { BellIcon, CloseIcon } from "./icons.tsx";
@@ -43,23 +43,35 @@ function stateAtOnce(): State | undefined {
   return Notification.permission === "denied" ? "blocked" : "off";
 }
 
-async function stateNow(): Promise<State> {
+async function stateNow(signal?: AbortSignal): Promise<State> {
   const known = stateAtOnce();
   if (known !== undefined) {
     return known;
   }
   const registration = await navigator.serviceWorker.getRegistration("/notifications.js");
+  if (signal?.aborted || ownerSignal.aborted) {
+    return "off";
+  }
   const subscription = await registration?.pushManager.getSubscription();
-  if (subscription === undefined || subscription === null) {
+  if (
+    signal?.aborted ||
+    ownerSignal.aborted ||
+    subscription === undefined ||
+    subscription === null
+  ) {
     return "off";
   }
   return (await api.push(subscription.endpoint)).on ? "on" : "off";
 }
 
 /** Subscribes this browser with the Worker's key; one made with an older key is replaced. */
-async function subscribed(): Promise<PushSubscription> {
+async function subscribed(signal?: AbortSignal): Promise<PushSubscription> {
   const registration = await worker();
+  signal?.throwIfAborted();
+  ownerSignal.throwIfAborted();
   const { key } = await api.push();
+  signal?.throwIfAborted();
+  ownerSignal.throwIfAborted();
   const options = { userVisibleOnly: true, applicationServerKey: keyBytes(key) };
   try {
     return await registration.pushManager.subscribe(options);
@@ -73,8 +85,10 @@ async function subscribed(): Promise<PushSubscription> {
   }
 }
 
-async function subscribe(isQuiet: boolean): Promise<void> {
-  const subscription = await subscribed();
+async function subscribe(isQuiet: boolean, signal?: AbortSignal): Promise<void> {
+  const subscription = await subscribed(signal);
+  signal?.throwIfAborted();
+  ownerSignal.throwIfAborted();
   const { keys } = subscription.toJSON();
   await api.pushOn({
     endpoint: subscription.endpoint,
@@ -87,11 +101,28 @@ async function subscribe(isQuiet: boolean): Promise<void> {
 /** Set where its person chose to go without notifications, so that the page doesn't offer them again. */
 const DECLINED = "notifications-declined";
 
-let isOffered = false;
+export type OfferPhase = "hidden" | "offered" | "declined" | "departed";
+export type RenewPhase =
+  | { readonly phase: "idle" }
+  | { readonly phase: "scheduled"; readonly timer: ReturnType<typeof setTimeout> }
+  | { readonly phase: "running"; readonly controller: AbortController }
+  | { readonly phase: "departed" };
+
+let offerPhase: OfferPhase = ownerSignal.aborted ? "departed" : "hidden";
+let renewState: RenewPhase = ownerSignal.aborted ? { phase: "departed" } : { phase: "idle" };
 const listeners = new Set<() => void>();
 
-function setOffered(now: boolean): void {
-  isOffered = now;
+export const notificationOfferPhase = (): OfferPhase => offerPhase;
+export const notificationRenewPhase = (): RenewPhase["phase"] => renewState.phase;
+
+function setOfferPhase(next: OfferPhase): void {
+  if (offerPhase === "departed" && next !== "departed") {
+    return;
+  }
+  if (offerPhase === next) {
+    return;
+  }
+  offerPhase = next;
   for (const listener of listeners) {
     listener();
   }
@@ -103,15 +134,31 @@ const listen = (listener: () => void) => {
 };
 
 function decline(): void {
+  if (offerPhase === "departed" || ownerSignal.aborted) {
+    return;
+  }
   localStorage.setItem(DECLINED, "1");
-  setOffered(false);
+  setOfferPhase("declined");
 }
 
 /** An app added to a home screen starts without notifications, also where the one it replaces had them. */
-async function lookWhetherToOffer(): Promise<void> {
-  setOffered(
-    isOnHomeScreen && localStorage.getItem(DECLINED) === null && (await stateNow()) === "off",
-  );
+async function lookWhetherToOffer(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted || ownerSignal.aborted || offerPhase === "departed") {
+    return;
+  }
+  if (!isOnHomeScreen) {
+    setOfferPhase("hidden");
+    return;
+  }
+  if (localStorage.getItem(DECLINED) !== null) {
+    setOfferPhase("declined");
+    return;
+  }
+  const current = await stateNow(signal);
+  if (signal?.aborted || ownerSignal.aborted || notificationOfferPhase() === "departed") {
+    return;
+  }
+  setOfferPhase(current === "off" ? "offered" : "hidden");
 }
 
 let needingNow: number | undefined;
@@ -130,7 +177,7 @@ async function turnOn(): Promise<void> {
     showBadge();
     await subscribe(false);
     localStorage.removeItem(DECLINED);
-    setOffered(false);
+    setOfferPhase("hidden");
   } else {
     await lookWhetherToOffer();
   }
@@ -161,9 +208,31 @@ const PUSH_RENEWED = "push-renewed";
 // agent-default (not a user rule): 2026-12-27 — defer non-critical push registration check after initial paint.
 const DEFER_PUSH_MS = 1500;
 
+function cancelRenew(departing = false): void {
+  if (renewState.phase === "scheduled") {
+    clearTimeout(renewState.timer);
+  } else if (renewState.phase === "running") {
+    renewState.controller.abort();
+  }
+  renewState = departing ? { phase: "departed" } : { phase: "idle" };
+}
+
+onDeparture(() => {
+  cancelRenew(true);
+  setOfferPhase("departed");
+  try {
+    sessionStorage.removeItem(PUSH_RENEWED);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+  clear().catch(() => {});
+});
+
 /** Tells the Worker that a device with notifications is signed in: it says what waits only to those that are. */
-async function renew(): Promise<void> {
+async function renew(signal: AbortSignal): Promise<void> {
   if (
+    signal.aborted ||
+    ownerSignal.aborted ||
     !isSupported() ||
     Notification.permission !== "granted" ||
     sessionStorage.getItem(PUSH_RENEWED) === "1"
@@ -171,9 +240,20 @@ async function renew(): Promise<void> {
     return;
   }
   const registration = await navigator.serviceWorker.getRegistration("/notifications.js");
+  if (signal.aborted || ownerSignal.aborted) {
+    return;
+  }
   const subscription = await registration?.pushManager.getSubscription();
-  if (subscription !== undefined && subscription !== null) {
-    await subscribe(true);
+  if (
+    signal.aborted ||
+    ownerSignal.aborted ||
+    subscription === undefined ||
+    subscription === null
+  ) {
+    return;
+  }
+  await subscribe(true, signal);
+  if (!signal.aborted && !ownerSignal.aborted) {
     sessionStorage.setItem(PUSH_RENEWED, "1");
   }
 }
@@ -184,20 +264,45 @@ async function renew(): Promise<void> {
  */
 export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: boolean): void {
   useEffect(() => {
-    if (isSignedOut) {
-      sessionStorage.removeItem(PUSH_RENEWED);
+    if (isSignedOut || ownerSignal.aborted) {
+      cancelRenew(ownerSignal.aborted);
+      setOfferPhase(ownerSignal.aborted ? "departed" : "hidden");
+      try {
+        sessionStorage.removeItem(PUSH_RENEWED);
+      } catch {
+        // Storage may be unavailable in restricted contexts.
+      }
       clear().catch(() => {});
       return undefined;
     }
-    if (!isSignedIn) {
+    if (!isSignedIn || renewState.phase === "departed") {
       return undefined;
     }
+    cancelRenew(false);
     const timer = setTimeout(() => {
-      renew()
-        .then(lookWhetherToOffer)
-        .catch(() => {});
+      if (renewState.phase !== "scheduled" || renewState.timer !== timer || ownerSignal.aborted) {
+        return;
+      }
+      const controller = new AbortController();
+      renewState = { phase: "running", controller };
+      renew(controller.signal)
+        .then(() => lookWhetherToOffer(controller.signal))
+        .catch(() => {})
+        .finally(() => {
+          if (renewState.phase === "running" && renewState.controller === controller) {
+            renewState = { phase: "idle" };
+          }
+        });
     }, DEFER_PUSH_MS);
-    return () => clearTimeout(timer);
+    renewState = { phase: "scheduled", timer };
+    return () => {
+      if (
+        (renewState.phase === "scheduled" && renewState.timer === timer) ||
+        renewState.phase === "running"
+      ) {
+        cancelRenew(false);
+      }
+    };
   }, [isSignedOut, isSignedIn]);
 }
 
@@ -252,9 +357,9 @@ export function useNotificationPresses(): void {
 
 /** Offers to turn notifications on, in an app on a home screen that has none. */
 export function NotificationsOffer() {
-  const isShown = useSyncExternalStore(listen, () => isOffered);
+  const phase = useSyncExternalStore(listen, notificationOfferPhase);
   const { pending, problem, run } = useAction();
-  if (!isShown) {
+  if (phase !== "offered") {
     return null;
   }
   return (

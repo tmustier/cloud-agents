@@ -57,6 +57,12 @@ it("localises the deadline, with no decision after expiry or without permission"
 	page.render(<Approvals use={{ decide: async () => null }} approvals={[{ ...approval, until: Date.now() - 1 }]} />);
 	await page.screen.findByText("Abgelaufen");
 	assert.equal(page.screen.queryByRole("button"), null);
+	// Deadlines > 24.8 days (32-bit setTimeout overflow) must not immediately expire.
+	const farFuture = Date.now() + 30 * 24 * 60 * 60 * 1000;
+	page.render(<Approvals use={{ decide: async () => null }} approvals={[{ ...approval, until: farFuture }]} />);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal(page.screen.queryByText("Abgelaufen"), null);
+	assert.ok(page.screen.getByRole("button", { name: "Genehmigen: send_email" }));
 });
 
 it("undoes one chip while another ends, and leaves a replacement agent alone", async () => {

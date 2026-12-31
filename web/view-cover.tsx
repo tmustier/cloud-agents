@@ -7,27 +7,58 @@ export const Sizing = createContext<(() => () => void) | undefined>(undefined);
 // agent-default (not a user rule): 2026-12-30 — how long a chat that could be shown waits for the size of its views, some of which may never come.
 const SIZING_MS = 1500;
 
+export type SizingPhase = "idle" | "waiting" | "timed_out";
+
 export function useSizing(isCovered: boolean) {
   const [waiting, setWaiting] = useState(false);
   const [views] = useState(() => {
     let count = 0;
-    let isOver = false;
+    let phase: SizingPhase = "idle";
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     return {
-      hasPending: () => count > 0 && !isOver,
+      phase: (): SizingPhase => phase,
+      hasPending: () => count > 0 && phase !== "timed_out",
       hold: () => {
         count += 1;
-        setWaiting(!isOver);
+        if (phase === "idle") {
+          phase = "waiting";
+        }
+        if (!disposed) {
+          setWaiting(phase !== "timed_out");
+        }
         return () => {
-          count -= 1;
-          setWaiting(count > 0 && !isOver);
+          count = Math.max(0, count - 1);
+          if (count === 0 && phase === "waiting") {
+            phase = "idle";
+            clearTimer();
+          }
+          if (!disposed) {
+            setWaiting(count > 0 && phase !== "timed_out");
+          }
         };
       },
       limit: () => {
-        timer ??= setTimeout(() => {
-          isOver = true;
-          setWaiting(false);
+        if (disposed || phase === "timed_out" || timer !== undefined) {
+          return;
+        }
+        timer = setTimeout(() => {
+          timer = undefined;
+          phase = "timed_out";
+          if (!disposed) {
+            setWaiting(false);
+          }
         }, SIZING_MS);
+      },
+      dispose: () => {
+        disposed = true;
+        clearTimer();
       },
     };
   });
@@ -37,6 +68,7 @@ export function useSizing(isCovered: boolean) {
       views.limit();
     }
   }, [isHolding, views]);
+  useEffect(() => () => views.dispose(), [views]);
   return { waiting, views };
 }
 

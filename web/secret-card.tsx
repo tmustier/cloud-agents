@@ -25,7 +25,22 @@ export function SecretCard(props: AskCardOf<SecretAsk>) {
   const saved = useRef<string>(undefined);
   const [once] = useState(() => crypto.randomUUID());
   useEffect(() => {
-    api.allSecrets().then(setSecrets, () => setSecrets([]));
+    let active = true;
+    api.allSecrets().then(
+      (rows) => {
+        if (active) {
+          setSecrets(rows);
+        }
+      },
+      () => {
+        if (active) {
+          setSecrets([]);
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
   }, []);
   return (
     <AskCard {...props} label="Secret">

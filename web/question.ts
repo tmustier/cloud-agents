@@ -27,6 +27,38 @@ type Options<T> = {
   isFinal?: boolean;
 };
 
+/** Explicit lifecycle phase of a shared `Question<T>`. */
+export type QuestionPhase<T> =
+  | { readonly phase: "unloaded" }
+  | { readonly phase: "empty"; readonly problem: Problem | undefined; readonly isAsked: boolean }
+  | {
+      readonly phase: "cached";
+      readonly value: T;
+      readonly problem: Problem | undefined;
+      readonly isAsked: boolean;
+    }
+  | {
+      readonly phase: "ready";
+      readonly value: T;
+      readonly problem: Problem | undefined;
+      readonly isAsked: boolean;
+    }
+  | { readonly phase: "departed" };
+
+function knownFrom<T>(state: QuestionPhase<T>): Known<T> {
+  switch (state.phase) {
+    case "unloaded":
+    case "departed":
+      return { value: undefined, isWhole: false, problem: undefined, isAsked: false };
+    case "empty":
+      return { value: undefined, isWhole: false, problem: state.problem, isAsked: state.isAsked };
+    case "cached":
+      return { value: state.value, isWhole: false, problem: state.problem, isAsked: state.isAsked };
+    case "ready":
+      return { value: state.value, isWhole: true, problem: state.problem, isAsked: state.isAsked };
+  }
+}
+
 /** Something screens ask the Worker, and what it last answered. All that show it share one answer. */
 export class Question<T> {
   readonly #name: string;
@@ -36,6 +68,7 @@ export class Question<T> {
   readonly isFinal: boolean;
   readonly #listeners = new Set<() => void>();
   readonly #pending = new Set<Array<(value: T) => T>>();
+  #state: QuestionPhase<T> = { phase: "unloaded" };
   #known: Known<T> | undefined;
   #underway: Promise<void> | undefined;
   /** Counts what was asked, so that an answer to something older never takes the place of a newer one. */
@@ -57,13 +90,29 @@ export class Question<T> {
     onForget(() => this.#forget());
   }
 
+  /** Explicit current phase of this question. */
+  readonly state = (): QuestionPhase<T> => {
+    this.#ensureLoaded();
+    return this.#state;
+  };
+
+  #ensureLoaded(): void {
+    if (this.#state.phase !== "unloaded") {
+      return;
+    }
+    const value =
+      this.#device === undefined ? undefined : answerOnDevice<T>(this.#name, this.#restore);
+    this.#state =
+      value === undefined
+        ? { phase: "empty", problem: undefined, isAsked: false }
+        : { phase: "cached", value, problem: undefined, isAsked: false };
+    this.#known = knownFrom(this.#state);
+  }
+
   /** What is known now: from this page, or else from the device. */
   readonly known = (): Known<T> => {
-    if (this.#known === undefined) {
-      const value =
-        this.#device === undefined ? undefined : answerOnDevice<T>(this.#name, this.#restore);
-      this.#known = { value, isWhole: false, problem: undefined, isAsked: false };
-    }
+    this.#ensureLoaded();
+    this.#known ??= knownFrom(this.#state);
     return this.#known;
   };
 
@@ -71,9 +120,13 @@ export class Question<T> {
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
-      const { value, problem } = this.known();
-      if (this.#listeners.size === 0 && value !== undefined && problem !== undefined) {
-        this.#tell({ problem: undefined });
+      this.#ensureLoaded();
+      if (
+        this.#listeners.size === 0 &&
+        (this.#state.phase === "cached" || this.#state.phase === "ready") &&
+        this.#state.problem !== undefined
+      ) {
+        this.#setState({ ...this.#state, problem: undefined });
       }
     };
   };
@@ -84,11 +137,11 @@ export class Question<T> {
 
   /** Asks once more, once for all that want it: an answer still awaited from before the page was out of sight may never come. */
   readonly again = (): void => {
-    if (!this.#isAgain && !this.#isAnswered()) {
+    if (!this.#isAgain && !this.#isAnswered() && this.#state.phase !== "departed") {
       this.#isAgain = true;
       queueMicrotask(() => {
         this.#isAgain = false;
-        if (!this.#isAnswered()) {
+        if (!this.#isAnswered() && this.#state.phase !== "departed") {
           void this.refresh();
         }
       });
@@ -97,15 +150,16 @@ export class Question<T> {
 
   /** Asks the Worker for what is so from now on, as after a change. */
   readonly refresh = (): Promise<void> => {
-    if (!stillSignedInHere()) {
+    if (this.#state.phase === "departed" || !stillSignedInHere()) {
       return Promise.resolve();
     }
+    this.#ensureLoaded();
     this.#asked += 1;
     const turn = this.#asked;
     const patches: Array<(value: T) => T> = [];
     this.#pending.add(patches);
     const note = (value: T) => {
-      if (turn >= this.#answered) {
+      if (this.#state.phase !== "departed" && turn >= this.#answered) {
         this.#note(
           patches.reduce((next, patch) => patch(next), value),
           turn,
@@ -114,59 +168,93 @@ export class Question<T> {
     };
     const underway = this.#read(note)
       .then(note, (error: unknown) => {
-        if (turn >= this.#answered && turn >= this.#failed) {
+        if (this.#state.phase !== "departed" && turn >= this.#answered && turn >= this.#failed) {
           this.#failed = turn;
-          this.#tell({ problem: problemOf(error) });
+          this.#setProblem(problemOf(error));
         }
       })
       .finally(() => {
         this.#pending.delete(patches);
         if (this.#underway === underway) {
           this.#underway = undefined;
-          this.#tell({ isAsked: false });
+          if (this.#state.phase !== "departed") {
+            this.#setAsked(false);
+          }
         }
       });
     this.#underway = underway;
-    this.#tell({ isAsked: true });
+    this.#setAsked(true);
     return underway;
   };
 
   /** Notes a change that this page made, ahead of the Worker's word for it. */
   change(to: (value: T) => T): void {
-    const { value } = this.known();
-    if (value !== undefined) {
+    this.#ensureLoaded();
+    if (this.#state.phase === "cached" || this.#state.phase === "ready") {
       this.#asked += 1;
-      this.#note(to(value), this.#asked);
+      this.#note(to(this.#state.value), this.#asked);
     }
   }
 
   /** Applies a confirmed, idempotent edit to the cache and to answers already on their way, even when only part is cached. */
   patch(to: (value: T) => T): void {
+    if (this.#state.phase === "departed") {
+      return;
+    }
     for (const patches of this.#pending) {
       patches.push(to);
     }
-    const { value } = this.known();
-    if (value !== undefined) {
-      this.#save(to(value), {});
+    this.#ensureLoaded();
+    if (this.#state.phase === "cached" || this.#state.phase === "ready") {
+      const next = to(this.#state.value);
+      this.#setState({ ...this.#state, value: next });
+      this.#persist(next);
     }
   }
 
-  #save(value: T, change: Partial<Known<T>>): void {
-    this.#tell({ ...change, value });
-    if (this.#device !== undefined && this.#known?.value === value) {
+  #persist(value: T): void {
+    if (
+      this.#device !== undefined &&
+      (this.#state.phase === "cached" || this.#state.phase === "ready") &&
+      this.#state.value === value
+    ) {
       storeOnDevice(this.#name, this.#device(value));
     }
   }
 
   #note(value: T, turn: number): void {
-    if (turn >= this.#answered) {
-      this.#answered = turn;
-      this.#save(value, { isWhole: true, ...(turn >= this.#failed && { problem: undefined }) });
+    if (this.#state.phase === "departed" || turn < this.#answered) {
+      return;
     }
+    this.#ensureLoaded();
+    if (this.#state.phase === "unloaded") {
+      return;
+    }
+    this.#answered = turn;
+    const problem = turn >= this.#failed ? undefined : this.#state.problem;
+    this.#setState({ phase: "ready", value, problem, isAsked: this.#state.isAsked });
+    this.#persist(value);
+  }
+
+  #setProblem(problem: Problem | undefined): void {
+    this.#ensureLoaded();
+    if (this.#state.phase === "departed" || this.#state.phase === "unloaded") {
+      return;
+    }
+    this.#setState({ ...this.#state, problem });
+  }
+
+  #setAsked(isAsked: boolean): void {
+    this.#ensureLoaded();
+    if (this.#state.phase === "departed" || this.#state.phase === "unloaded") {
+      return;
+    }
+    this.#setState({ ...this.#state, isAsked });
   }
 
   #isAnswered(): boolean {
-    return this.isFinal && this.known().value !== undefined;
+    this.#ensureLoaded();
+    return this.isFinal && (this.#state.phase === "cached" || this.#state.phase === "ready");
   }
 
   /** For when the person is signed out: what was asked before is not heard any more. */
@@ -175,12 +263,12 @@ export class Question<T> {
     this.#answered = this.#asked;
     this.#underway = undefined;
     this.#pending.clear();
-    this.#known = { value: undefined, isWhole: false, problem: undefined, isAsked: false };
-    this.#tell({});
+    this.#setState({ phase: "departed" });
   }
 
-  #tell(change: Partial<Known<T>>): void {
-    this.#known = { ...this.known(), ...change };
+  #setState(next: QuestionPhase<T>): void {
+    this.#state = next;
+    this.#known = knownFrom(next);
     for (const listener of this.#listeners) {
       listener();
     }

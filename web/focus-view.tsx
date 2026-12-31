@@ -11,6 +11,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -20,9 +21,13 @@ import type { Made } from "../clients/pi-roam/shared/chat-model.ts";
 import { clockOf } from "../clients/pi-roam/shared/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import { isLivePage } from "../src/live-page.ts";
+import { canBeSeen } from "../src/since-asked.ts";
+import { MAP_VIEW_TYPE } from "../src/map-view.ts";
+import { DESKTOP_VIEW_TYPE } from "../src/work-views.ts";
 import { AgentsContext } from "./agent-mentions.tsx";
 import { ago } from "./agent-list.tsx";
-import { api } from "./api.ts";
+import { answers } from "./answers.ts";
+import { api, fileUrl } from "./api.ts";
 import type { Approval, Models } from "./api.ts";
 import { ApprovalCard } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
@@ -33,10 +38,10 @@ import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
 import { Clipped } from "./clipped.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
-import { Views } from "./decision.tsx";
+import { Small, Views } from "./decision.tsx";
 import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
-import { cardOf } from "./focus.ts";
+import { cardOf, pruneKeys, sinceOf } from "./focus.ts";
 import type { Item, Looked } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
@@ -47,22 +52,24 @@ import {
   go,
   showInstead,
   useAction,
+  useAnswer,
   useJustCounted,
   useLasting,
   useNarrow,
   useReducedMotion,
 } from "./hooks.ts";
-import { BackIcon, ChevronIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon, DesktopIcon, MapIcon, PlayIcon } from "./icons.tsx";
 import { useListWrites } from "./list-writes.ts";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import { PlainMenuButton } from "./menu.tsx";
+import { stillUrl } from "./media.ts";
 import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
 import { OffersContext, useOffered } from "./offered.ts";
 import { PLACE_PATHS } from "./places.ts";
-import { PictureViewer } from "./pictures.tsx";
+import { Picture, PictureViewer } from "./pictures.tsx";
 import { Questions } from "./questions.tsx";
 import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
@@ -175,8 +182,16 @@ function FocusViewScreen({
   const [left, setLeft] = useState<string>();
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
   const [flipped, setFlipped] = useState<{ way: Way; to: string; by: number }>();
+  const activeKeys = useMemo(() => new Set(items.map(({ key }) => key)), [items]);
+  const prunedPassed = useMemo(
+    () => (isReady ? pruneKeys(passed, activeKeys) : passed),
+    [isReady, passed, activeKeys],
+  );
+  if (prunedPassed !== passed) {
+    setPassed(prunedPassed);
+  }
   // A card taken back is the one to see, not the one that came after it.
-  const item = cardOf(items, chosen, left, passed);
+  const item = cardOf(items, chosen, left, prunedPassed);
   if (item?.key !== chosen?.key) {
     setLeft(item?.key === left ? undefined : chosen?.key);
     setChosen(item && lookedAt(item));
@@ -672,7 +687,7 @@ function Card({
       <p className="who">
         <b>{agent.name}</b>
         {agent.id !== head.id && <span>for {head.name}</span>}
-        <time>{ago(agent.needsAt ?? agent.updatedAt)}</time>
+        <time>{ago(sinceOf(item))}</time>
       </p>
       <div className="what">
         <CardReplyContext value={{ answers, hasBox, reply }}>
@@ -802,7 +817,7 @@ function Approving({ agent, approval, brief }: Briefed & { approval: Approval })
 
 /** What can be seen says at once what a question is about; its words are above it only when they are all there is. */
 function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
-  const { before, asked, made, answer = "" } = brief ?? {};
+  const { before, beforeAt, asked, made, answer = "" } = brief ?? {};
   const isShown = (agent.asks ?? []).some(hasShown);
   const { lead, rest } =
     isShown || before !== undefined || made !== undefined
@@ -811,9 +826,9 @@ function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
   return (
     <>
       <div className="context">
-        {!isShown && <Sent agent={agent} made={before} />}
+        {!isShown && <Earlier agent={agent} made={before} at={beforeAt} />}
         <Asked agent={agent} asked={asked} />
-        {!isShown && <Sent agent={agent} made={made} />}
+        {!isShown && <SentSince agent={agent} brief={brief} />}
         <Said agent={agent} text={lead} />
       </div>
       <Questions agent={agent} onAnswered={refresh} leaves />
@@ -826,9 +841,9 @@ function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
 function Told({ agent, brief }: Briefed) {
   return (
     <>
-      <Sent agent={agent} made={brief?.before} />
+      <Earlier agent={agent} made={brief?.before} at={brief?.beforeAt} />
       <Asked agent={agent} asked={brief?.asked} />
-      <Sent agent={agent} made={brief?.made} />
+      <SentSince agent={agent} brief={brief} />
       <Said agent={agent} text={brief?.answer ?? agent.activity} />
     </>
   );
@@ -921,6 +936,92 @@ function Asked({ agent, asked }: { agent: AgentRow; asked: Brief["asked"] }) {
 const NOTHING_WHOLE = () => Promise.resolve([]);
 
 const isPage = ({ contentType }: Made["files"][number]) => isLivePage(contentType);
+
+/** What the agent sent since it was asked: small once its owner has seen it and the answer brought nothing new. */
+function SentSince({ agent, brief }: Briefed) {
+  if (brief === undefined) {
+    return null;
+  }
+  const { made, madeAt, isMadeBefore } = brief;
+  const isSeen = madeAt !== undefined && madeAt <= (agent.seenAt ?? 0);
+  return isMadeBefore && isSeen ? (
+    <Earlier agent={agent} made={made} at={madeAt} />
+  ) : (
+    <Sent agent={agent} made={made} />
+  );
+}
+
+// agent-default (not a user rule): 2026-12-31 — how many of the things shown earlier are drawn small beside each other.
+const MOST_SMALL = 3;
+
+const isMap = ({ contentType }: { contentType: string }) => contentType === MAP_VIEW_TYPE;
+
+function MapTitle({ src }: { src: string }) {
+  const { value } = useAnswer(answers.mapView(src));
+  return value === undefined ? null : <b>{value.title}</b>;
+}
+
+/** What was shown before the news on this card: small and with its age, so that it reminds of the talk without passing for news. A press shows it whole. */
+function Earlier({
+  agent,
+  made,
+  at,
+}: {
+  agent: AgentRow;
+  made: Made | undefined;
+  at: number | undefined;
+}) {
+  const [isWhole, setWhole] = useState(false);
+  const seen = [...(made?.changes.map(({ after }) => after) ?? []), ...(made?.files ?? [])].filter(
+    canBeSeen,
+  );
+  if (made === undefined || at === undefined || seen.length === 0) {
+    return <Sent agent={agent} made={made} />;
+  }
+  const age = ago(at);
+  const map = seen.length === 1 ? seen.find(isMap) : undefined;
+  const reader = agent.access === undefined ? undefined : agent.id;
+  return (
+    <>
+      <button
+        type="button"
+        className="earlier"
+        aria-expanded={isWhole}
+        onClick={() => setWhole(!isWhole)}
+      >
+        {seen.slice(0, MOST_SMALL).map((file) => {
+          const Icon = isMap(file)
+            ? MapIcon
+            : file.contentType === DESKTOP_VIEW_TYPE
+              ? DesktopIcon
+              : undefined;
+          const still = file.contentType.startsWith("video/")
+            ? stillUrl(fileUrl(file.id, reader))
+            : undefined;
+          return (
+            <span key={file.id} className="thumb">
+              {Icon !== undefined ? (
+                <Icon />
+              ) : still !== undefined ? (
+                <Picture src={still} alt="" />
+              ) : file.contentType.startsWith("video/") ? (
+                <PlayIcon />
+              ) : (
+                <Small file={file} label={file.name} agent={reader} />
+              )}
+            </span>
+          );
+        })}
+        <span className="about">
+          {map !== undefined && <MapTitle src={fileUrl(map.id, reader)} />}
+          <span>{age === "now" ? "Shown just now" : `Shown ${age} ago`}</span>
+        </span>
+        <ChevronIcon />
+      </button>
+      {isWhole && <Sent agent={agent} made={made} />}
+    </>
+  );
+}
 
 /** The pictures, changes, pages and files the agent sent. */
 function Sent({ agent, made }: { agent: AgentRow; made: Made | undefined }) {

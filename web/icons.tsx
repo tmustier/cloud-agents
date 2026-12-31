@@ -62,6 +62,9 @@ export const PlayIcon = icon(<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /
 export const GrowIcon = icon(<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />);
 export const ShrinkIcon = icon(<path d="M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6" />);
 export const PenIcon = icon(<path d="M4.5 19.5l1-4L16 5l3 3L8.5 18.5zM13.8 7.2l3 3" />);
+export const MapIcon = icon(
+  <path d="M9 5L3.5 7.5v12L9 17l6 2.5 5.5-2.5V5L15 7.5zM9 5v12M15 7.5v12" />,
+);
 export const DesktopIcon = icon(
   <>
     <rect x="3.5" y="5" width="17" height="11" rx="1.5" />

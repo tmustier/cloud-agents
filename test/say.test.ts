@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { say, sendElsewhere } from "../src/say.ts";
+import { normalizeKeptSaying, normalizeSentPart, say, sendElsewhere } from "../src/say.ts";
 import type { KeptSaying, Said, Threads } from "../src/say.ts";
 import type { AgentRecord } from "../src/protocol.ts";
 
@@ -73,8 +73,8 @@ describe("saying something without choosing a thread", () => {
     ask.mockResolvedValue(TWO);
     const sent = await say(SAID, threads);
     expect(sent).toMatchObject([
-      { words: "tick louder.", agent: { id: "a", name: "Thread a" }, isNew: false },
-      { words: "fix the gutter", agent: { id: "new k:1", name: "Gutter" }, isNew: true },
+      { words: "tick louder.", state: "existing", agent: { id: "a", name: "Thread a" } },
+      { words: "fix the gutter", state: "created", agent: { id: "new k:1", name: "Gutter" } },
     ]);
     expect(send).toHaveBeenCalledWith("a", { id: "k:0", text: "tick louder.", files: [] });
     expect(start).toHaveBeenCalledWith(
@@ -96,7 +96,7 @@ describe("saying something without choosing a thread", () => {
 
   it("starts one thread with all of it when no model can sort", async () => {
     ask.mockResolvedValue(undefined);
-    expect(await say(SAID, threads)).toMatchObject([{ words: SAID.text, isNew: true }]);
+    expect(await say(SAID, threads)).toMatchObject([{ words: SAID.text, state: "created" }]);
   });
 
   it("answers what they ask about their threads, from what those last said", async () => {
@@ -107,8 +107,7 @@ describe("saying something without choosing a thread", () => {
       {
         words: "any car yet?",
         files: 0,
-        isNew: false,
-        isTakenBack: false,
+        state: "answered",
         answer: { text: "Yes, three.", about: ["b"] },
       },
     ]);
@@ -123,7 +122,7 @@ describe("saying something without choosing a thread", () => {
     ask.mockResolvedValue(TWO);
     await say(SAID, threads);
     const moved = await sendElsewhere("k", 1, { kind: "thread", id: "b" }, "new k:1", threads);
-    expect(moved?.[1]).toMatchObject({ agent: { id: "b" }, isNew: false });
+    expect(moved?.[1]).toMatchObject({ state: "existing", agent: { id: "b" } });
     expect(putAway).toHaveBeenCalledWith("new k:1");
     expect(send).toHaveBeenLastCalledWith("b", { id: "k:1:1", text: "fix the gutter", files: [] });
 
@@ -134,13 +133,83 @@ describe("saying something without choosing a thread", () => {
     expect(putAway).toHaveBeenCalledOnce();
 
     const back = await sendElsewhere("k", 0, { kind: "none" }, "a", threads);
-    expect(back?.[0]).toMatchObject({ isTakenBack: true });
-    expect(back?.[0]?.agent).toBeUndefined();
+    expect(back?.[0]).toEqual({ words: "tick louder.", files: 0, state: "retracted" });
     expect(send).toHaveBeenLastCalledWith("a", {
       id: "k:0:1:back",
       text: "This was meant for another thread, so leave it out: “tick louder.”",
       files: [],
     });
     expect(await sendElsewhere("k", 7, { kind: "none" }, undefined, threads)).toBeUndefined();
+  });
+
+  it("lazily migrates legacy stored SentPart rows with isNew/isTakenBack flags", async () => {
+    expect(
+      normalizeSentPart({
+        words: "hello",
+        files: 1,
+        agent: { id: "a", name: "A" },
+        isNew: true,
+        isTakenBack: false,
+      }),
+    ).toEqual({ words: "hello", files: 1, state: "created", agent: { id: "a", name: "A" } });
+    expect(
+      normalizeSentPart({
+        words: "hello",
+        files: 0,
+        agent: { id: "a", name: "A" },
+        isNew: false,
+        isTakenBack: false,
+      }),
+    ).toEqual({ words: "hello", files: 0, state: "existing", agent: { id: "a", name: "A" } });
+    // Illegal legacy flag mix (isNew + isTakenBack) normalizes cleanly to retracted.
+    expect(
+      normalizeSentPart({
+        words: "oops",
+        files: 0,
+        agent: { id: "a", name: "A" },
+        isNew: true,
+        isTakenBack: true,
+      }),
+    ).toEqual({ words: "oops", files: 0, state: "retracted" });
+    expect(
+      normalizeSentPart({
+        words: "status?",
+        files: 0,
+        isNew: false,
+        isTakenBack: false,
+        answer: { text: "All good.", about: ["a"] },
+      }),
+    ).toEqual({
+      words: "status?",
+      files: 0,
+      state: "answered",
+      answer: { text: "All good.", about: ["a"] },
+    });
+
+    const legacy = normalizeKeptSaying({
+      said: SAID,
+      parts: [{ words: "fix the gutter", files: [], to: { kind: "new", name: "Gutter" } }],
+      sent: [
+        {
+          words: "fix the gutter",
+          files: 0,
+          agent: { id: "new k:0", name: "Gutter" },
+          isNew: true,
+          isTakenBack: false,
+          moves: 0,
+        },
+      ],
+    });
+    kept = legacy;
+    const moved = await sendElsewhere("k", 0, { kind: "thread", id: "b" }, "new k:0", threads);
+    expect(moved).toEqual([
+      {
+        words: "fix the gutter",
+        files: 0,
+        state: "existing",
+        agent: { id: "b", name: "Thread b" },
+      },
+    ]);
+    expect(putAway).toHaveBeenCalledWith("new k:0");
   });
 });

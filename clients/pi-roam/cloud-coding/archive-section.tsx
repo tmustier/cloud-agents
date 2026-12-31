@@ -78,7 +78,7 @@ function Rows({ root, thing }: { readonly root: WorkspaceId; readonly thing: Con
 	const local = useArchived(root, SCREEN);
 	const hold = useThing(ConnectionKind, root, thing, READ);
 	const held = hold.kind === "ready" ? hold.held : undefined;
-	useFreshList(held?.can.read, true);
+	useFreshList(held?.can.read, true, thing);
 	if (local.kind === "loading" || hold.kind === "loading") return null;
 	const rows = archiveOf(local.kind === "ready" ? local.rows : [], held?.data.agents ?? [], held?.data.sessions ?? []);
 	const localMore = local.kind === "ready" && local.moreAfter ? local.more : undefined;

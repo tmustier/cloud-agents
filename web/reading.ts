@@ -2,26 +2,36 @@ import { readingPage } from "../clients/pi-roam/shared/reading-page.ts";
 import { ownerSignal } from "./owner.ts";
 
 const page = readingPage(ownerSignal);
-let call: AbortSignal | undefined;
-const calling = () => call !== undefined;
+const activeCalls = new Set<AbortSignal>();
+const calling = () => activeCalls.size > 0;
 
-/** The call needs the chat's answers even in another tab, until its controls lose the microphone. */
+ownerSignal.addEventListener(
+  "abort",
+  () => {
+    activeCalls.clear();
+  },
+  { once: true },
+);
+
+/** The call needs the chat's answers even in another tab, until all overlapping calls lose the microphone. */
 export function readDuringCall(signal: AbortSignal): void {
-  if (signal.aborted) {
+  if (signal.aborted || ownerSignal.aborted || activeCalls.has(signal)) {
     return;
   }
-  call = signal;
+  const wasCalling = calling();
+  activeCalls.add(signal);
   signal.addEventListener(
     "abort",
     () => {
-      if (call === signal) {
-        call = undefined;
+      if (activeCalls.delete(signal) && !calling()) {
         page.changed();
       }
     },
     { once: true },
   );
-  page.changed();
+  if (!wasCalling) {
+    page.changed();
+  }
 }
 
 /** Whether to start new work now, including in a hidden tab for the parts a call uses. */

@@ -64,6 +64,8 @@ export async function wordsIn(samples: Float32Array, signal: AbortSignal): Promi
   return parts.join(" ").trim();
 }
 
+export type HearingPhase = "starting" | "recording" | "finishing" | "finished";
+
 export type Hearing = {
   /** Resolves once the microphone records. */
   readonly ready: Promise<void>;
@@ -83,6 +85,7 @@ export function hear(
   const previewing = new AbortController();
   const live = liveDictation(AbortSignal.any([signal, previewing.signal]), api.transcribe, preview);
   let level = 0;
+  let phase: HearingPhase = "starting";
   let end: (() => void) | undefined;
   const feed = (samples: Float32Array) => {
     live.feed(samples);
@@ -107,9 +110,18 @@ export function hear(
     (finish) => {
       end = finish;
       ready.resolve();
+      if (phase === "finishing") {
+        phase = "finished";
+        finish();
+      } else if (phase === "starting") {
+        phase = "recording";
+      }
     },
     (stream) => void tapInto(stream),
-  ).finally(() => previewing.abort());
+  ).finally(() => {
+    phase = "finished";
+    previewing.abort();
+  });
   void recording.then(stopped, (error: unknown) => {
     stopped(undefined);
     ready.reject(error);
@@ -118,10 +130,19 @@ export function hear(
     ready: ready.promise,
     level: () => level,
     finish: async () => {
+      if (phase === "starting") {
+        phase = "finishing";
+      }
       await new Promise((resolve) => {
         setTimeout(resolve, TAIL_MS);
       });
-      end?.();
+      if (phase === "recording") {
+        phase = "finished";
+        end?.();
+      } else if (phase === "finishing" && end !== undefined) {
+        phase = "finished";
+        end();
+      }
       return voiceSamples(await recording);
     },
   };

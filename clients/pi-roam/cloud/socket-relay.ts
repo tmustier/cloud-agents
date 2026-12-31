@@ -19,6 +19,8 @@ import { WorkerAddress } from "./worker-address.ts";
 const PATH = cloudPlugin.route("desktop");
 /** A viewer this far behind is dropped; it connects again at the present picture. */
 const BACKLOG_BYTES = 4 * 1024 * 1024; // agent-default (not a user rule): 2026-12-23
+const EARLY_MAX_FRAMES = 256; // agent-default (not a user rule): 2026-12-31
+const EARLY_MAX_BYTES = 1024 * 1024; // agent-default (not a user rule): 2026-12-31
 
 const AgentId = str({ min: 1, max: 100 });
 const Channel = oneOf("stream", "control");
@@ -54,27 +56,54 @@ const connectToWorker: Connect = (url, token) => {
 	return new WebSocket(url, init);
 };
 
+export type RelayState =
+	| {
+			readonly kind: "connecting";
+			readonly early: (string | Uint8Array<ArrayBuffer>)[];
+			earlyBytes: number;
+			upstream?: Upstream;
+	  }
+	| { readonly kind: "open"; readonly upstream: Upstream }
+	| { readonly kind: "closed" };
+
 export async function relay(
 	socket: Viewer,
 	request: Pick<HttpRequest, "params">,
 	ctx: Ctx,
 	connect: Connect = connectToWorker,
 ): Promise<void> {
-	const early: (string | Uint8Array<ArrayBuffer>)[] = [];
-	let upstream: Upstream | undefined;
+	let state: RelayState = { kind: "connecting", early: [], earlyBytes: 0 };
 	socket.on("message", (data, binary) => {
+		if (state.kind === "closed") return;
 		const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
 		const frame = binary ? new Uint8Array(bytes) : bytes.toString("utf8");
-		if (upstream?.readyState === WebSocket.OPEN) upstream.send(frame);
-		else early.push(frame);
+		if (state.kind === "open") {
+			if (state.upstream.readyState === WebSocket.OPEN) state.upstream.send(frame);
+			return;
+		}
+		if (state.early.length >= EARLY_MAX_FRAMES || state.earlyBytes + bytes.byteLength > EARLY_MAX_BYTES) {
+			const opened = state.upstream;
+			socket.close(1013, "too far behind");
+			state = { kind: "closed" };
+			opened?.close();
+			return;
+		}
+		state.early.push(frame);
+		state.earlyBytes += bytes.byteLength;
 	});
 
 	const where = request.params;
-	if (checkValue(Where, where) !== undefined) return socket.close(CLOSED.forbidden, "no such agent");
+	if (checkValue(Where, where) !== undefined) {
+		state = { kind: "closed" };
+		return socket.close(CLOSED.forbidden, "no such agent");
+	}
 	const { workspace, connection, agent, channel } = where as Static<typeof Where>;
 	// A socket's context names its principal only broadly; this Pi's principals are PiRoamPrincipal.
 	const principal = ctx.principal as PiRoamPrincipal | undefined;
-	if (principal?.kind !== "person") return socket.close(CLOSED.forbidden, "forbidden");
+	if (principal?.kind !== "person") {
+		state = { kind: "closed" };
+		return socket.close(CLOSED.forbidden, "forbidden");
+	}
 	const gives = await ctx.get(Gives, { workspace, callerKey: callerKey(principal) });
 	const access = await gives.answers.watch(ctx);
 	const allowed = (given: typeof access.value) => {
@@ -82,11 +111,15 @@ export async function relay(
 		return answer?.kind === ConnectionKind.name && answer.ticks.includes("use");
 	};
 	const end = () => {
+		const prev = state;
+		if (prev.kind === "closed") return;
+		state = { kind: "closed" };
 		void access.stop();
 		gives.release();
-		upstream?.close();
+		if (prev.kind === "open") prev.upstream.close();
+		else if (prev.kind === "connecting") prev.upstream?.close();
 	};
-	if (!allowed(access.value) || socket.readyState !== socket.OPEN) {
+	if (!allowed(access.value) || socket.readyState !== socket.OPEN || state.kind !== "connecting") {
 		end();
 		return socket.close(CLOSED.forbidden, "forbidden");
 	}
@@ -96,17 +129,36 @@ export async function relay(
 		else if (!allowed(call.value)) socket.close(CLOSED.forbidden, "forbidden");
 	});
 
-	const address = await ctx.get(WorkerAddress, { connection });
-	const { url, token } = await address.read({}, ctx).finally(() => address.release());
-	if (socket.readyState !== socket.OPEN) return;
+	let url: string;
+	let token: string;
+	try {
+		const address = await ctx.get(WorkerAddress, { connection });
+		({ url, token } = await address.read({}, ctx).finally(() => address.release()));
+	} catch {
+		socket.close(1012, "upstream unavailable");
+		return;
+	}
+	if (socket.readyState !== socket.OPEN || state.kind !== "connecting") return;
 	const target = new URL(
 		`${url.replace(/^http/, "ws")}/agents/${encodeURIComponent(agent)}/desktop/${channel}?resume=1`,
 	);
-	const opened = connect(target, token);
-	upstream = opened;
+	let opened: Upstream;
+	try {
+		opened = connect(target, token);
+	} catch {
+		socket.close(1012, "upstream unavailable");
+		return;
+	}
+	state.upstream = opened;
 	opened.binaryType = "arraybuffer";
 	opened.addEventListener("open", () => {
-		for (const frame of early.splice(0)) opened.send(frame);
+		if (state.kind !== "connecting" || state.upstream !== opened) {
+			opened.close();
+			return;
+		}
+		const queued = state.early;
+		state = { kind: "open", upstream: opened };
+		for (const frame of queued) opened.send(frame);
 	});
 	opened.addEventListener("message", ({ data }) => {
 		if (socket.readyState !== socket.OPEN) return;
@@ -116,5 +168,6 @@ export async function relay(
 	opened.addEventListener("close", ({ code, reason }) => {
 		// 1005, 1006 and 1015 describe a close and can't be sent in one.
 		socket.close(code >= 3000 ? code : 1012, reason);
+		end();
 	});
 }

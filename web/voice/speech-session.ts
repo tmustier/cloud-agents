@@ -6,12 +6,15 @@ import type { TimelineEntry, TimelineLive, TimelinePart } from "../../src/timeli
 import { openMicrophone } from "../open-microphone.ts";
 import { BargeInDetector, Pcm16kResampler } from "./barge-in.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
+import type { FinalResult } from "./interruption.ts";
 import { SpeechPlayback } from "./playback.ts";
 import { bargeInPhase, echoCancellationFor } from "./policy.ts";
 import { AGENT_AUDIO, parseRoomFrame, sendMicrophone, speechParts } from "./protocol.ts";
 import type { RoomCommand } from "./protocol.ts";
 import { isStopCommand, SpeechChunker } from "./speech-text.ts";
 import type { VoicePrefs } from "./prefs.ts";
+
+export type SpeechLifecycle = "idle" | "starting" | "connected" | "stopped";
 
 export type SpeechPhase =
   | "connecting"
@@ -34,7 +37,7 @@ export type SpeechState = {
 export type SpeechSessionCallbacks = {
   roomUrl: (silence: number) => string;
   setVoiceMode: (active: boolean, language?: string) => Promise<void>;
-  send: (text: string, key: string) => Promise<void>;
+  send: (text: string, key: string, signal?: AbortSignal) => Promise<void>;
   stopAgent: () => Promise<void>;
   onState: (state: SpeechState) => void;
   onLevel: (level: number) => void;
@@ -75,6 +78,7 @@ export class SpeechSession {
   readonly #resampler = new Pcm16kResampler();
   readonly #interruption: Interruption;
   #prefs: VoicePrefs;
+  #lifecycle: SpeechLifecycle = "idle";
   #socket: WebSocket | undefined;
   #micStream: MediaStream | undefined;
   #micContext: AudioContext | undefined;
@@ -82,9 +86,7 @@ export class SpeechSession {
   #wakeLock: WakeLockSentinel | undefined;
   #requestingLock = false;
   #voiceKeepAlive: ReturnType<typeof setInterval> | undefined;
-  #stopped = false;
   #muted = false;
-  #connected = false;
   #hearing = false;
   #busy = false;
   #audioBlocked = false;
@@ -104,6 +106,7 @@ export class SpeechSession {
   >();
   readonly #recentSaid: Array<string> = [];
   #sending = Promise.resolve();
+  #sendAbort = new AbortController();
   readonly #lifetime = new AbortController();
 
   constructor(prefs: VoicePrefs, callbacks: SpeechSessionCallbacks, lastEntryId: number) {
@@ -152,6 +155,18 @@ export class SpeechSession {
     });
   }
 
+  get lifecycle(): SpeechLifecycle {
+    return this.#lifecycle;
+  }
+
+  get #stopped(): boolean {
+    return this.#lifecycle === "stopped";
+  }
+
+  get #connected(): boolean {
+    return this.#lifecycle === "connected";
+  }
+
   /** The microphone, unless the session has stopped by then. */
   async #openMicrophone(): Promise<MediaStream | undefined> {
     const open = async (echoCancellation: boolean) => {
@@ -178,6 +193,10 @@ export class SpeechSession {
 
   /** Must be called synchronously inside the user's tap gesture so iOS Safari unlocks playback. */
   async start(): Promise<void> {
+    if (this.#lifecycle !== "idle") {
+      return;
+    }
+    this.#lifecycle = "starting";
     try {
       this.#playback.unlock();
       this.#emit();
@@ -242,15 +261,23 @@ export class SpeechSession {
     }
   }
 
-  setMuted(muted: boolean): void {
+  setMuted(muted: boolean): FinalResult | undefined {
+    if (this.#stopped || this.#muted === muted) {
+      return undefined;
+    }
     this.#muted = muted;
+    let flushed: FinalResult | undefined;
     if (muted) {
       this.#hearing = false;
       this.#bargeIn.resetStreaming();
-      this.#interruption.reset();
+      flushed = this.#interruption.reset();
       this.#sendCommand({ type: "reset" });
+      if (flushed.text !== undefined) {
+        this.#handleTranscript(flushed.text);
+      }
     }
     this.#emit();
+    return flushed;
   }
 
   unblock(): void {
@@ -313,7 +340,12 @@ export class SpeechSession {
     if (this.#stopped) {
       return;
     }
-    this.#stopped = true;
+    this.#lifecycle = "stopped";
+    this.#sendAbort.abort();
+    this.#sendAbort = new AbortController();
+    this.#sending = Promise.resolve();
+    this.#interruption.reset();
+    this.#bargeIn.resetStreaming();
     if (this.#voiceKeepAlive !== undefined) {
       clearInterval(this.#voiceKeepAlive);
       this.#voiceKeepAlive = undefined;
@@ -353,7 +385,7 @@ export class SpeechSession {
       if (this.#stopped) {
         return;
       }
-      this.#connected = true;
+      this.#lifecycle = "connected";
       this.#sendCommand({
         type: "config",
         voice: this.#prefs.voice,
@@ -383,7 +415,6 @@ export class SpeechSession {
       if (this.#stopped || this.#socket !== ws) {
         return;
       }
-      this.#connected = false;
       this.#fail(event.reason || "Voice connection closed.");
     });
   }
@@ -415,7 +446,11 @@ export class SpeechSession {
         }
         this.#micLevel = Math.min(1, Math.sqrt(energy / input.length) * 8);
       }
-      this.#interruption.tick();
+      const settled = this.#interruption.tick();
+      if (settled.text !== undefined) {
+        this.#handleTranscript(settled.text);
+        this.#emit();
+      }
       if (Date.now() < this.#micBlockedUntil) {
         return;
       }
@@ -525,6 +560,16 @@ export class SpeechSession {
     this.#outstanding.clear();
   }
 
+  #handleTranscript(text: string): void {
+    this.#captions = { user: text, assistant: "" };
+    if (isStopCommand(text)) {
+      this.interruptSpeech();
+      void this.#cb.stopAgent().catch(() => {});
+    } else {
+      this.#deliverTranscript(text);
+    }
+  }
+
   #handleEvent(raw: string): void {
     let event: ReturnType<typeof parseJsonObject>;
     try {
@@ -541,6 +586,7 @@ export class SpeechSession {
         return;
       case "speech_end":
         this.#hearing = false;
+        this.#interruption.speechEnd();
         this.#bargeIn.resetStreaming();
         this.#emit();
         return;
@@ -557,13 +603,7 @@ export class SpeechSession {
         const spoken = typeof event["text"] === "string" ? event["text"] : "";
         const { text } = this.#interruption.final(spoken);
         if (text !== undefined) {
-          this.#captions = { user: text, assistant: "" };
-          if (isStopCommand(text)) {
-            this.interruptSpeech();
-            void this.#cb.stopAgent().catch(() => {});
-          } else {
-            this.#deliverTranscript(text);
-          }
+          this.#handleTranscript(text);
         }
         this.#emit();
         return;
@@ -622,20 +662,21 @@ export class SpeechSession {
 
   #deliverTranscript(text: string): void {
     const key = crypto.randomUUID();
+    const { signal } = this.#sendAbort;
     this.#sending = this.#sending
       .then(async () => {
-        if (this.#stopped) {
+        if (signal.aborted || this.#stopped) {
           return;
         }
         if (this.#busy) {
           await this.#cb.stopAgent().catch(() => {});
         }
-        if (!this.#stopped) {
-          await this.#cb.send(text, key);
+        if (!signal.aborted && !this.#stopped) {
+          await this.#cb.send(text, key, signal);
         }
       })
       .catch((error: unknown) => {
-        if (!this.#stopped) {
+        if (!signal.aborted && !this.#stopped) {
           this.#fail(error instanceof Error ? error.message : "Could not send message.");
         }
       });

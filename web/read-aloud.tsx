@@ -2,17 +2,22 @@ import { VolumeUpIcon } from "@earendil-works/elanor-icons-react/volume-up";
 import { StopIcon } from "@earendil-works/elanor-icons-react/stop";
 import { IconButton } from "@earendil-works/elanor-react";
 import { useEffect, useState } from "react";
-
-let stopReading: (() => void) | undefined;
+import {
+  currentReadAloudStop,
+  startReadAloudSession,
+  stopReadAloud,
+} from "./read-aloud-session.ts";
+import type { ReadAloudPhase } from "./read-aloud-session.ts";
 
 export function ReadAloud({ text }: { text: string }) {
-  const [reading, setReading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [phase, setPhase] = useState<ReadAloudPhase>("idle");
+  const reading = phase === "reading";
+  const failed = phase === "failed";
   useEffect(() => {
     if (reading) {
-      const stop = stopReading;
+      const stop = currentReadAloudStop();
       return () => {
-        if (stop === stopReading) {
+        if (stop === currentReadAloudStop()) {
           stop?.();
         }
       };
@@ -23,40 +28,11 @@ export function ReadAloud({ text }: { text: string }) {
     return null;
   }
   function toggle() {
-    stopReading?.();
     if (reading) {
+      stopReadAloud();
       return;
     }
-    setFailed(false);
-    setReading(true);
-    const stop = () => {
-      stopReading = undefined;
-      speechSynthesis.cancel();
-      setReading(false);
-    };
-    stopReading = stop;
-    const segmenter = new Intl.Segmenter(undefined, { granularity: "sentence" });
-    const sentences = segmenter.segment(text)[Symbol.iterator]();
-    function next() {
-      if (stopReading !== stop) {
-        return;
-      }
-      const part = sentences.next();
-      if (part.done) {
-        stop();
-        return;
-      }
-      const speech = new SpeechSynthesisUtterance(part.value.segment);
-      speech.onend = next;
-      speech.onerror = () => {
-        if (stopReading === stop) {
-          stop();
-          setFailed(true);
-        }
-      };
-      speechSynthesis.speak(speech);
-    }
-    next();
+    startReadAloudSession(text, speechSynthesis, setPhase);
   }
   return (
     <>

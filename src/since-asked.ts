@@ -14,6 +14,8 @@ export type SinceAsked = {
   asked?: TimelineEntry;
   /** The calls that sent something in the last run that did, with their results. */
   sent: Array<TimelineEntry>;
+  /** That run ended before the one that gave `answer`. */
+  isSentBefore?: true;
   /** The last answer to a person, or to an agent when no person got one. */
   answer?: TimelineEntry;
 };
@@ -32,7 +34,7 @@ const isRunsEnd = ({ role, parts, error }: TimelineEntry) =>
 export const madeIn = (entries: ReadonlyArray<TimelineEntry>): Made | undefined =>
   withTurns(rowsOf(entries, IDLE), false).findLast((row) => row.kind === "made");
 
-const canBeSeen = ({ contentType }: { contentType: string }) =>
+export const canBeSeen = ({ contentType }: { contentType: string }) =>
   /^(?:image|video)\//.test(contentType) ||
   isLivePage(contentType) ||
   [MAP_VIEW_TYPE, DESKTOP_VIEW_TYPE].includes(contentType);
@@ -142,10 +144,16 @@ export async function sinceAsked(
     }
   }
   const answer = answerIn(spoken);
+  const lastSent = sent.entries.at(-1);
+  const isSentBefore =
+    lastSent !== undefined &&
+    answer !== undefined &&
+    spoken.some((entry) => isRunsEnd(entry) && entry.id > lastSent.id && entry.id < answer.id);
   return {
     before: showsAnything(before.entries) ? before.entries : [],
     ...(asked && { asked }),
     sent: sent.entries,
+    ...(isSentBefore && { isSentBefore }),
     ...(answer && { answer }),
   };
 }

@@ -119,10 +119,10 @@ export async function tileAnswer(
   if (referer !== undefined && referer !== "") {
     headers.set("referer", referer);
   }
-  const response = await fetch(upstream, { headers });
-  if (!response.ok) {
+  const response = await fetch(upstream, { headers }).catch(() => undefined);
+  if (response === undefined || !response.ok) {
     return new Response("tile unavailable", {
-      status: response.status === 404 ? 404 : 502,
+      status: response?.status === 404 ? 404 : 502,
       headers: { "cache-control": "no-store" },
     });
   }

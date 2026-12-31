@@ -6,7 +6,7 @@ import type { TimelineFile } from "../src/timeline.ts";
 import { fileUrl } from "./api.ts";
 import type { Item } from "./focus.ts";
 import { onForget } from "./kept.ts";
-import { hearSeen, mediaNow, readMedia, seenComing, stillUrl } from "./media.ts";
+import { hearMediaClaim, hearSeen, mediaNow, readMedia, seenComing, stillUrl } from "./media.ts";
 import type { Place } from "./places.ts";
 import { askedOf, hasShown } from "./shown.ts";
 import { briefNow, readSinceAsked } from "./since-asked.ts";
@@ -114,24 +114,74 @@ function quiet(signal: AbortSignal): Promise<void> {
   });
 }
 
-let underway: { src: string; stop: AbortController } | undefined;
+export type AheadPictureState =
+  | { readonly phase: "idle" }
+  | { readonly phase: "reading"; readonly src: string; readonly stop: AbortController }
+  | {
+      readonly phase: "handing_over";
+      readonly src: string;
+      readonly stop: AbortController;
+      readonly timer: ReturnType<typeof setTimeout>;
+    };
+
+let aheadState: AheadPictureState = { phase: "idle" };
+
+export const aheadPicturePhase = (): AheadPictureState["phase"] => aheadState.phase;
+
+function abortAhead(): void {
+  const current = aheadState;
+  aheadState = { phase: "idle" };
+  if (current.phase === "handing_over") {
+    clearTimeout(current.timer);
+    current.stop.abort();
+  } else if (current.phase === "reading") {
+    current.stop.abort();
+  }
+}
+
+hearMediaClaim((src) => {
+  if (aheadState.phase === "handing_over" && aheadState.src === src) {
+    abortAhead();
+  }
+});
+
+onForget(abortAhead);
 
 /** Ends the picture read ahead, unless it is one of `pictures`: then a card that shows it now has a moment to take it over. */
 export function handOver(pictures: ReadonlyArray<string>): void {
-  if (underway === undefined) {
+  if (aheadState.phase === "idle") {
     return;
   }
-  const { src, stop } = underway;
+  const { src, stop } = aheadState;
+  if (aheadState.phase === "handing_over") {
+    clearTimeout(aheadState.timer);
+  }
   if (pictures.includes(src)) {
-    setTimeout(() => stop.abort(), TAKE_OVER_MS);
+    const timer = setTimeout(() => {
+      if (aheadState.phase === "handing_over" && aheadState.stop === stop) {
+        aheadState = { phase: "idle" };
+        stop.abort();
+      }
+    }, TAKE_OVER_MS);
+    aheadState = { phase: "handing_over", src, stop, timer };
   } else {
+    aheadState = { phase: "idle" };
     stop.abort();
   }
 }
 
 function giveWay(): void {
   if (isBusy()) {
-    underway?.stop.abort();
+    abortAhead();
+  }
+}
+
+function finishAhead(stop: AbortController): void {
+  if (aheadState.phase !== "idle" && aheadState.stop === stop) {
+    if (aheadState.phase === "handing_over") {
+      clearTimeout(aheadState.timer);
+    }
+    aheadState = { phase: "idle" };
   }
 }
 
@@ -150,12 +200,10 @@ export async function readAhead(
           return;
         }
         const stop = new AbortController();
-        underway = { src, stop };
+        aheadState = { phase: "reading", src, stop };
         await readMedia(src, stop.signal);
         wasStopped = stop.signal.aborted;
-        if (underway?.stop === stop) {
-          underway = undefined;
-        }
+        finishAhead(stop);
       }
     }
   } finally {
@@ -197,7 +245,7 @@ export function useCardsAhead(
     const read = async () => {
       stop();
       if (document.visibilityState !== "visible") {
-        underway?.stop.abort();
+        abortAhead();
         return;
       }
       const { signal } = (looking = new AbortController());

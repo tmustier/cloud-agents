@@ -1,6 +1,6 @@
 # Checks for races and recovery
 
-`npm run test:state` runs the twelve finite models and the fast implementation checks together. `npm run check:specs` runs just the models. Both sets of checks also run in CI, via `check:specs` and `npm test`.
+`npm run test:state` runs the fourteen finite models and the fast implementation checks together. `npm run check:specs` runs just the models. Both sets of checks also run in CI, via `check:specs` and `npm test`.
 
 ## What a pass means
 
@@ -17,6 +17,7 @@
 - [SpeechStartup](SpeechStartup.tla) models the Speech DO container startup and `/health` polling lifecycle (`src/speech.ts`: `stopped`, `starting`, `polling`, `ready`, `failed`), ensuring the KV auth token is written only after `/health` passes and cleared on failure. Verified by [speech startup tests](../test/speech-startup.test.ts).
 - [RemoteLease](RemoteLease.tla) models E2B/Sailbox VM leases (`src/remote-machine.ts`: `starting`, `running`, `paused`, `dead`), preventing premature `running` before `install()` finishes and distinguishing `404` dead leases, `409` paused leases, and transient renewal failures. E2B answers a renewal of a paused machine with 404, so `src/e2b-api.ts` reports it as `409`, and connect decides whether the machine is gone. At E2B’s continuous runtime limit, a capped lease stops renewing and eventually expires or stops. Verified by [remote lease tests](../test/remote-lease.test.ts) and [provider expiry tests](../test/e2b-api.test.ts).
 - [RunnerSession](RunnerSession.tla) models hibernated Runner DO daemon and agent WebSocket attachments (`src/runner.ts`: `connecting`, `ready`, `closing`), preserving `tokenHash` across hibernation and rejecting pre-ready binary frames. It leaves out whether the helper answers, which the bridge tests cover. [TerminalLifecycle](TerminalLifecycle.tla) models `SandboxTerminal` (`src/terminal.ts`: `idle`, `starting`, `live`, `detachedGrace`, `expiring`, `closed`) across attach-vs-expire races. Verified by [C5 state machine tests](../test/c5-state-machines.test.ts) and [runner bridge tests](../test/runner-bridge.test.ts).
+- [MicLease](MicLease.tla) models generation-tagged microphone ownership (`web/microphone-owner.ts`: `idle`, `owned`), proving re-entrant `own()` inside `onLost()` never overwrites the new owner or leaks observers. [VoiceInterruption](VoiceInterruption.tla) models the live-voice interruption and held-utterance arbiter (`web/voice/interruption.ts`: `idle`, `listening`, `candidate`, `confirming`, `held`), verifying bounded pending utterances and eventual settlement (`HeldEventuallySettles`) even when a server `final` never arrives. Verified by [voice state machine tests](../test/voice-state-machines.test.ts).
 
 ## Orders checked directly
 

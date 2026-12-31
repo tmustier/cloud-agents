@@ -149,20 +149,34 @@ export function serveCloudSessions(
 }
 
 /** The repositories last fetched, for the lists a person types into. */
-let known: { readonly at: number; readonly repos: Promise<readonly string[]> } | undefined;
+type RepoCacheEntry = { readonly at: number; readonly repos: Promise<readonly string[]> };
 const KNOWN_MS = 60_000; // agent-default (not a user rule): 2026-12-23
 
+export function createRepoCache(now: () => number = Date.now, ttlMs = KNOWN_MS) {
+	let known: RepoCacheEntry | undefined;
+	return {
+		get(load: () => Promise<readonly string[]>): Promise<readonly string[]> {
+			if (known !== undefined && now() - known.at < ttlMs) return known.repos;
+			const repos = load();
+			const entry: RepoCacheEntry = { at: now(), repos };
+			known = entry;
+			repos.catch(() => {
+				if (known === entry) known = undefined;
+			});
+			return repos;
+		},
+	};
+}
+
+const repoCache = createRepoCache();
+
 function repositories(host: Host<PiRoamPrincipal>, fetchImpl: FetchLike): Promise<readonly string[]> {
-	if (known !== undefined && Date.now() - known.at < KNOWN_MS) return known.repos;
-	const repos = host.root(async (root) => {
-		const connection = (await root.get(OneThing, { kind: ConnectionKind.name })).thing.value as ConnectionId;
-		return (await placementApi({ connection }, fetchImpl, root)).repositories();
-	}, BACKGROUND_CONTEXT);
-	known = { at: Date.now(), repos };
-	repos.catch(() => {
-		known = undefined;
-	});
-	return repos;
+	return repoCache.get(() =>
+		host.root(async (root) => {
+			const connection = (await root.get(OneThing, { kind: ConnectionKind.name })).thing.value as ConnectionId;
+			return (await placementApi({ connection }, fetchImpl, root)).repositories();
+		}, BACKGROUND_CONTEXT),
+	);
 }
 
 /**

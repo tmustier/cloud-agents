@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { GuestNetwork, KeptGuestNetwork } from "../src/guest-network";
+import {
+  GuestNetwork,
+  guestRelay,
+  KeptGuestNetwork,
+  relayName,
+  spread,
+} from "../src/guest-network";
+import { fake } from "./sandbox-fixture";
 
 function tunnel() {
   const cancel = vi.fn();
@@ -182,4 +189,29 @@ it("ends the tunnel of a machine it never saw open, as after its object restarte
   expect(close.mock.calls).toEqual([["a"], ["b"]]);
   await network.disconnect();
   expect(close).toHaveBeenCalledTimes(2);
+});
+
+it("places each agent's relay beside the machines, under a name an earlier relay elsewhere can't have", () => {
+  const getByName = vi.fn();
+  guestRelay(fake<Parameters<typeof guestRelay>[0]>({ getByName }), "agent");
+  expect(getByName).toHaveBeenCalledExactlyOnceWith("wnam:agent", { locationHint: "wnam" });
+  expect(relayName("agent")).toBe("wnam:agent");
+});
+
+it("opens at most six requests in one helper, and gives a freed place away again", async () => {
+  const helpers: Array<number> = [];
+  const request = spread(async (_, helper) => {
+    helpers.push(helper);
+    return new Response();
+  });
+  const ends = Array.from({ length: 13 }, () => Promise.withResolvers<void>());
+  for (const { promise } of ends) {
+    await request(new Request("https://example.com"), promise);
+  }
+  expect(helpers).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2]);
+  ends[7]?.resolve();
+  await ends[7]?.promise;
+  await Promise.resolve();
+  await request(new Request("https://example.com"), new Promise(() => {}));
+  expect(helpers.at(-1)).toBe(1);
 });

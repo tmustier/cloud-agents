@@ -3,7 +3,7 @@ import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { SentPart } from "../src/say.ts";
 import { api } from "./api.ts";
 import { letGo } from "./outbox.ts";
-import { ownerSignal } from "./owner.ts";
+import { onDeparture } from "./owner.ts";
 import type { beginStart } from "./starting.ts";
 
 export type Saying = {
@@ -13,22 +13,79 @@ export type Saying = {
   parts: ReadonlyArray<SentPart>;
 };
 
+export type SayDispatchPhase =
+  | {
+      readonly state: "sending";
+      readonly generation: number;
+      readonly key: string;
+      readonly rowId: string;
+    }
+  | {
+      readonly state: "sorted";
+      readonly generation: number;
+      readonly key: string;
+      readonly rowId: string;
+      readonly parts: ReadonlyArray<SentPart>;
+    }
+  | {
+      readonly state: "failed";
+      readonly generation: number;
+      readonly key: string;
+      readonly rowId: string;
+    };
+
 // agent-default (not a user rule): 2026-12-29 — for how long what was sent stands at the top of the list.
 const SHOWN_MS = 10 * 60_000;
 
-/** The last thing said without choosing where it goes. */
+let nextGeneration = 0;
+const dispatches = new Map<number, SayDispatchPhase>();
+/** The latest active thing said without choosing where it goes. */
 let last: Saying | undefined;
+let shownGeneration: number | undefined;
 const changes = new EventTarget();
 let ends: ReturnType<typeof setTimeout> | undefined;
 
-function show(next: Saying | undefined): void {
+function latestActive(): Extract<SayDispatchPhase, { state: "sending" | "sorted" }> | undefined {
+  let latest: Extract<SayDispatchPhase, { state: "sending" | "sorted" }> | undefined;
+  for (const entry of dispatches.values()) {
+    if (entry.state === "sending" || entry.state === "sorted") {
+      if (latest === undefined || entry.generation > latest.generation) {
+        latest = entry;
+      }
+    }
+  }
+  return latest;
+}
+
+function expireShown(generation: number): void {
+  const current = dispatches.get(generation);
+  if (current !== undefined) {
+    dispatches.delete(generation);
+    publish();
+  }
+}
+
+function publish(): void {
+  const active = latestActive();
+  const next: Saying | undefined =
+    active === undefined
+      ? undefined
+      : {
+          key: active.key,
+          rowId: active.rowId,
+          parts: active.state === "sorted" ? active.parts : [],
+        };
   last = next;
+  shownGeneration = active?.generation;
   clearTimeout(ends);
-  ends = next && setTimeout(show, SHOWN_MS, undefined);
+  ends = active === undefined ? undefined : setTimeout(expireShown, SHOWN_MS, active.generation);
   changes.dispatchEvent(new Event("change"));
 }
 
-ownerSignal.addEventListener("abort", () => show(undefined), { once: true });
+onDeparture(() => {
+  dispatches.clear();
+  publish();
+});
 
 function listen(notify: () => void) {
   changes.addEventListener("change", notify);
@@ -37,6 +94,16 @@ function listen(notify: () => void) {
 
 /** What was sent and is still to be seen in the list. */
 export const useJustSent = (): Saying | undefined => useSyncExternalStore(listen, () => last);
+
+/** The current tracked phase of a `say` dispatch by its provisional row id. */
+export function sayDispatchOf(rowId: string): SayDispatchPhase | undefined {
+  for (const entry of dispatches.values()) {
+    if (entry.rowId === rowId) {
+      return entry;
+    }
+  }
+  return undefined;
+}
 
 /** The agents that `saying` went to, each with the words it got; none for the row that waits to be sorted. */
 export function useWordsSent(
@@ -47,7 +114,7 @@ export function useWordsSent(
     if (saying !== undefined) {
       words.set(saying.rowId, undefined);
       for (const part of saying.parts) {
-        if (part.agent !== undefined) {
+        if (part.state === "created" || part.state === "existing") {
           words.set(part.agent.id, part);
         }
       }
@@ -68,28 +135,46 @@ export async function sendSaying(
   ask: () => Promise<ReadonlyArray<SentPart> | undefined>,
   refresh: () => Promise<void>,
 ): Promise<ReadonlyArray<SentPart> | undefined> {
+  const generation = ++nextGeneration;
   shown.asked(`${key}:0`);
-  show({ key, rowId: shown.id, parts: [] });
+  dispatches.set(generation, { state: "sending", generation, key, rowId: shown.id });
+  publish();
+  let parts: ReadonlyArray<SentPart> | undefined;
   try {
-    const parts = await ask();
-    if (parts !== undefined && last?.rowId === shown.id) {
-      show({ ...last, parts });
-    }
-    const [only, ...others] = parts ?? [];
-    if (only?.agent !== undefined && only.isNew && others.length === 0) {
-      shown.confirm(only.agent.id);
-    }
-    await refresh();
-    return parts;
+    parts = await ask();
   } catch (error) {
     letGo(key, error);
-    if (last?.rowId === shown.id) {
-      show(undefined);
+    if (dispatches.has(generation)) {
+      dispatches.set(generation, { state: "failed", generation, key, rowId: shown.id });
+      publish();
     }
-    throw error;
-  } finally {
     shown.fail();
+    throw error;
   }
+  if (parts === undefined) {
+    dispatches.delete(generation);
+    publish();
+    shown.fail();
+    return undefined;
+  }
+  if (dispatches.has(generation)) {
+    dispatches.set(generation, { state: "sorted", generation, key, rowId: shown.id, parts });
+    publish();
+  }
+  const [only, ...others] = parts;
+  const confirmedSingle = only?.state === "created" && others.length === 0;
+  if (confirmedSingle) {
+    shown.confirm(only.agent.id);
+  }
+  try {
+    await refresh();
+    if (!confirmedSingle) {
+      shown.fail();
+    }
+  } catch {
+    // Keep the provisional row and sorted parts if refreshing the list fails.
+  }
+  return parts;
 }
 
 /** Sends the part at `at` to the thread `to`, to a new one, or nowhere. */
@@ -100,14 +185,27 @@ export async function sendPartElsewhere(
   to: string,
 ): Promise<void> {
   const parts = await api.sendElsewhere(key, at, { to, from });
-  if (last?.key === key) {
-    show({ ...last, parts });
+  for (const [generation, entry] of dispatches) {
+    if (entry.key === key && entry.state === "sorted") {
+      dispatches.set(generation, { ...entry, parts });
+      if (shownGeneration === generation) {
+        publish();
+      }
+    }
   }
 }
 
 /** Puts an answer away. */
 export function closeAnswer(at: number): void {
-  if (last !== undefined) {
-    show({ ...last, parts: last.parts.filter((_, index) => index !== at) });
+  if (shownGeneration === undefined) {
+    return;
+  }
+  const current = dispatches.get(shownGeneration);
+  if (current?.state === "sorted") {
+    dispatches.set(shownGeneration, {
+      ...current,
+      parts: current.parts.filter((_, index) => index !== at),
+    });
+    publish();
   }
 }

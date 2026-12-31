@@ -242,6 +242,16 @@ const agents = [
     project: inProject("p-trip"),
     task: "Plan Mon 28 and Tue 29 Dec around Bondi, the harbour, and Surry Hills.",
   }),
+  agent("ferry", "Weekend on the island", 33 * MINUTE, {
+    project: inProject("p-trip"),
+    task: "We're at the port with three hours to kill. What shall we do?",
+    activity: "Restaurant confirmed 21:00",
+    unread: true,
+    saidThrough: 10,
+    needsAt: now - HOUR,
+    saidAt: now - 33 * MINUTE,
+    seenAt: now - 58 * MINUTE,
+  }),
   agent("radar-filters", "Radar map filters", 6 * MINUTE, {
     repo: APP,
     task: "Build an interactive radar map view for our weather stations with rainfall intensity, station popups, and quick filters by region so we can compare coastal and inland towns.",
@@ -1274,6 +1284,57 @@ const PREVIEW_FILES = new Map([
     },
   ],
   [
+    "map-ferry",
+    {
+      type: MAP_VIEW_TYPE,
+      body: JSON.stringify({
+        version: 1,
+        title: "Before the 15:15 ferry",
+        subtitle: "Beach walk, vineyard, then back to the port",
+        mode: "itinerary",
+        route: true,
+        days: [{ id: "today", label: "Today" }],
+        places: [
+          {
+            id: "beach",
+            name: "East Shelly Beach",
+            lat: -42.5697,
+            lng: 147.8956,
+            category: "sight",
+            area: "Orford",
+            day: "today",
+            order: 1,
+            time: "12:05",
+            duration: "1 hour",
+          },
+          {
+            id: "vineyard",
+            name: "Darlington Vineyard",
+            lat: -42.5482,
+            lng: 147.8812,
+            category: "drink",
+            area: "Orford",
+            day: "today",
+            order: 2,
+            time: "13:15",
+            duration: "1 hour",
+          },
+          {
+            id: "van",
+            name: "The Fish Van",
+            lat: -42.5096,
+            lng: 147.9145,
+            category: "food",
+            area: "Triabunna",
+            day: "today",
+            order: 3,
+            time: "14:25",
+          },
+        ],
+      }),
+    },
+  ],
+  [
     "map-sydney-itinerary",
     {
       type: MAP_VIEW_TYPE,
@@ -1429,6 +1490,39 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       ),
       said(3, "rather not. beaches, a bit of reef, nothing touristy", start + 2 * MINUTE),
       answered(4, ROUTE, updatedAt),
+    ];
+  }
+  if (id === "ferry") {
+    const wake = { source: "schedule", author: "Schedule" };
+    return [
+      said(1, task, updatedAt - 7.5 * HOUR),
+      calls(2, "map", "ui", { kind: "map" }, updatedAt - 7.5 * HOUR),
+      results(
+        3,
+        "map",
+        "ui",
+        sentAs("map-ferry", "ferry.map.json", MAP_VIEW_TYPE),
+        updatedAt - 7.5 * HOUR,
+      ),
+      answered(
+        4,
+        "Go to Orford, about 14 minutes away. The stops are on the map above.",
+        updatedAt - 7.5 * HOUR,
+      ),
+      said(5, "has the restaurant replied about 19:30 yet?", updatedAt - 6.5 * HOUR),
+      answered(6, "Not yet. I'd ring them now.", updatedAt - 6.5 * HOUR),
+      said(
+        7,
+        "we are not going to make it at 8, the ferry back came late. we are prob looking closer to 9pm",
+        updatedAt - 31 * MINUTE,
+      ),
+      answered(8, "I've emailed them that you'll be closer to 21:00.", updatedAt - 30 * MINUTE),
+      said(9, "Look for their reply.", updatedAt - MINUTE, wake),
+      answered(
+        10,
+        "**The restaurant said yes to 21:00:** “Come at 9 and we will make something work.” There's no need to ring them.\n\n**Tonight**\n- **About 19:45:** reach the hotel, with nearly an hour to change\n- **20:40:** taxi to the pier, or leave then on foot\n- **21:30 and midnight:** fireworks over the waterfront",
+        updatedAt,
+      ),
     ];
   }
   if (id === "choice") {
@@ -3722,7 +3816,16 @@ const signInServer = createServer(serveSignIn)
   .on("error", ({ message }) => console.error(`No sign-in to try: ${message}`))
   .listen(port === 0 ? 0 : port + 1);
 
-const server = createServer((request, response) => void serve(request, response));
+const server = createServer((request, response) => {
+  serve(request, response).catch((/** @type {unknown} */ error) => {
+    console.error(`The preview failed to answer ${request.method} ${request.url}:`, error);
+    if (response.headersSent) {
+      response.destroy();
+    } else {
+      response.writeHead(500, { "content-type": "text/plain" }).end(String(error));
+    }
+  });
+});
 server.listen(port, () => {
   const origin = `http://localhost:${server.address().port}`;
   if (parentPort) {

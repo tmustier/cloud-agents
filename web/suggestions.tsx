@@ -34,6 +34,15 @@ function filesFor(files: ReadonlyArray<string>, query: string): Array<Item> {
     .map((path) => ({ kind: "file", key: path, path }));
 }
 
+export type FileSuggestionsPhase =
+  | { readonly state: "idle" }
+  | { readonly state: "loading" }
+  | { readonly state: "ready"; readonly files: ReadonlyArray<string> }
+  | { readonly state: "failed"; readonly error: string };
+
+const IDLE_FILES: FileSuggestionsPhase = { state: "idle" };
+const LOADING_FILES: FileSuggestionsPhase = { state: "loading" };
+
 /** What `@` and `/` offer while a message is written. */
 export function Suggestions({
   listFiles,
@@ -45,9 +54,18 @@ export function Suggestions({
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
 }) {
   const match = Composer.useSuggestionMatch(TRIGGERS);
-  const [files, setFiles] = useState<Array<string>>();
-  const [failed, setFailed] = useState<string>();
   const wantsFiles = match?.character === "@" && listFiles !== undefined;
+  const [outcome, setOutcome] = useState<{
+    readonly listFiles: () => Promise<Array<string>>;
+    readonly phase: Extract<FileSuggestionsPhase, { state: "ready" | "failed" }>;
+  }>();
+  const [wasWantingFiles, setWasWantingFiles] = useState(wantsFiles);
+  if (wasWantingFiles !== wantsFiles) {
+    setWasWantingFiles(wantsFiles);
+    if (outcome !== undefined) {
+      setOutcome(undefined);
+    }
+  }
   useEffect(() => {
     if (!wantsFiles) {
       return undefined;
@@ -56,13 +74,12 @@ export function Suggestions({
     listFiles().then(
       (found) => {
         if (current) {
-          setFailed(undefined);
-          setFiles(found);
+          setOutcome({ listFiles, phase: { state: "ready", files: found } });
         }
       },
       (error: unknown) => {
         if (current) {
-          setFailed(problemOf(error).text);
+          setOutcome({ listFiles, phase: { state: "failed", error: problemOf(error).text } });
         }
       },
     );
@@ -71,18 +88,26 @@ export function Suggestions({
     };
   }, [wantsFiles, listFiles]);
 
+  const filePhase: FileSuggestionsPhase = useMemo(
+    () =>
+      !wantsFiles ? IDLE_FILES : outcome?.listFiles === listFiles ? outcome.phase : LOADING_FILES,
+    [wantsFiles, outcome, listFiles],
+  );
+
   const results = useMemo(() => {
     if (match === null || (match.character === "@" && listFiles === undefined)) {
       return undefined;
     }
     const items: Array<Item> =
       match.character === "@"
-        ? filesFor(files ?? [], match.query)
+        ? filePhase.state === "ready"
+          ? filesFor(filePhase.files, match.query)
+          : []
         : commands
             .filter(({ name }) => name.startsWith(match.query.toLowerCase()))
             .map((command) => ({ kind: "command", key: command.name, command }));
     return { match, items };
-  }, [match, files, commands, listFiles]);
+  }, [match, filePhase, commands, listFiles]);
 
   return (
     <Composer.Suggestions
@@ -119,8 +144,11 @@ export function Suggestions({
             </Composer.SuggestionList>
             {wantsFiles && (
               <Composer.SuggestionEmpty>
-                {failed ??
-                  (files === undefined ? "Opening the agent's machine…" : "No matching files")}
+                {filePhase.state === "failed"
+                  ? filePhase.error
+                  : filePhase.state === "ready"
+                    ? "No matching files"
+                    : "Opening the agent's machine…"}
               </Composer.SuggestionEmpty>
             )}
           </Composer.SuggestionPopup>

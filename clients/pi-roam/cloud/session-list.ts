@@ -28,7 +28,7 @@ import { isSession } from "../shared/agent-tree.ts";
 import { folderOfAgent } from "./cloud-paths.ts";
 import { type AgentRow, CloudMachine, ConnectionId, ConnectionKind } from "./contract.ts";
 import { pause } from "./pause.ts";
-import { agentOf, PlacementStore } from "./placements.ts";
+import { agentOf, decideListArchive, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { maySettle, settlingMark } from "./settling.ts";
 import { WorkerAddress } from "./worker-address.ts";
@@ -229,8 +229,9 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 						await wake(await open(agent.id, agent.name, agent.model, ctx), ctx);
 						continue;
 					}
-					if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
-						await follow(known.session, archived, ctx);
+					const archiveDecision = decideListArchive(before.get(agent.id)?.archived, known.archived, archived);
+					if (archiveDecision.kind === "follow") {
+						await follow(known.session, archiveDecision.archived, ctx);
 					}
 					if (archived) continue;
 					const was = earlier.get(agent.id);

@@ -68,7 +68,12 @@ export function useSaving(read: () => Promise<File>): Saving {
   const [state, setState] = useState<Saving["state"]>("rests");
   const [problem, setProblem] = useState<Problem>();
   const here = useRef<File>(undefined);
+  const inFlight = useRef(false);
   const save = async () => {
+    if (inFlight.current) {
+      return;
+    }
+    inFlight.current = true;
     setProblem(undefined);
     try {
       if (here.current === undefined) {
@@ -85,6 +90,8 @@ export function useSaving(read: () => Promise<File>): Saving {
       here.current = undefined;
       setState("rests");
       setProblem(problemOf(error));
+    } finally {
+      inFlight.current = false;
     }
   };
   return { state, problem, save: () => void save() };
