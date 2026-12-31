@@ -776,8 +776,8 @@ function Clock({ at }: { at: number }) {
   const full = when.toLocaleString();
   const time = (
     <time dateTime={when.toISOString()} title={full}>
-      {when.toDateString() === today ? "" : `${day.format(when)}, `}
-      {clock.format(when)}
+      {when.toDateString() !== today && <span>{day.format(when)},</span>}{" "}
+      <span>{clock.format(when)}</span>
     </time>
   );
   return touch ? (

@@ -7425,6 +7425,15 @@ dialog.later h2 {
   font-variant-numeric: tabular-nums;
 }
 
+.acts :is(time, .stamp) {
+  flex: 0 1 auto;
+  text-align: start;
+}
+
+.acts time > span {
+  white-space: nowrap;
+}
+
 .said .acts {
   justify-content: flex-end;
 }

@@ -55,6 +55,11 @@ export const SCREENS: ReadonlyArray<Screen> = [
   },
   { name: "Chat with three files and a desktop", path: "/a/parish", shows: "#view-shown-desktop" },
   { name: "Chat with a message link", path: "/a/devloop#m2-0", shows: "#m2-0[data-linked]" },
+  {
+    name: "Chat with a message link from another day",
+    path: "/a/trains#m4-0",
+    shows: "#m4-0[data-linked]",
+  },
   { name: "Chat with a long history", path: "/a/long", shows: "#m600-0" },
   { name: "Chat with an older message link", path: "/a/long#m301", shows: "#m301[data-linked]" },
   { name: "Another member's chat", path: "/a/theirs-read" },
