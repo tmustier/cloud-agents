@@ -102,6 +102,8 @@ export function watch(target: HTMLElement) {
   const change = () =>
     active() && (current(target) !== was || (still() && styleOf(target) !== style));
   const says = () => progress().some((value) => !wasShowing.has(value));
+  const composer = target.matches(".box .send") ? target.closest(".field") : null;
+  const cleared = () => composer?.matches("[data-empty]:has([contenteditable=true])") === true;
   const view = () => {
     if (location.href !== path) {
       return location.pathname;
@@ -130,7 +132,7 @@ export function watch(target: HTMLElement) {
     if (group?.matches(".portal")) {
       return group.querySelector("iframe")?.src;
     }
-    return active() ? current(target) : "gone";
+    return active() ? (cleared() ? "cleared" : current(target)) : "gone";
   };
   const before = view();
   return {
@@ -183,7 +185,10 @@ export function watch(target: HTMLElement) {
       const immediate = view();
       return {
         pending:
-          (still() && current(target) === was) ||
+          (still() && current(target) === was && !cleared()) ||
+          (composer !== null &&
+            location.href === path &&
+            document.querySelector(".said[data-leaving]") !== null) ||
           document.querySelector(".toast[data-sending]") !== null,
         same: immediate === before,
         changed: () => view() !== before,

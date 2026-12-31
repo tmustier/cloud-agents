@@ -2045,7 +2045,7 @@ const tell = (id, event) => {
 };
 function add(one, make) {
   const entries = entriesOf(one);
-  const entry = make(entries.length + 1);
+  const entry = make((entries.at(-1)?.id ?? 0) + 1);
   entries.push(entry);
   one.updatedAt = Date.now();
   tell(one.id, { type: "update", entries: [entry], live: live(one.id) });
@@ -2113,7 +2113,7 @@ function answerInBits(one, byHand) {
 }
 
 /** The agent works for three seconds, then asks something. */
-function hear(one, text, byHand = false) {
+function hear(one, text, { byHand = false, messageId } = {}) {
   Object.assign(one, {
     status: "running",
     activity: "Reading README.md",
@@ -2123,7 +2123,7 @@ function hear(one, text, byHand = false) {
     archivedAt: undefined,
   });
   const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
-  add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
+  add(one, (id) => said(id, `${envelope}${text}`, Date.now(), { messageId }));
   if (one.id === "long") {
     answerInBits(one, byHand);
     return;
@@ -2656,7 +2656,7 @@ const WRITES = {
   bit: (one, { text }) => {
     if (one.id === "long") {
       if (longAnswer === undefined) {
-        hear(one, "Go on", true);
+        hear(one, "Go on", { byHand: true });
       }
       nextBit(one, text);
     }
@@ -2686,7 +2686,7 @@ const WRITES = {
       tell(one.id, { type: "update", entries: [], live: live(one.id) });
       return;
     }
-    hear(one, spoken);
+    hear(one, spoken, { messageId: id });
   },
   project: (one, { project }) => {
     const sharing = projects.find((item) => item.id === project)?.sharing ?? workspace.sharing;
