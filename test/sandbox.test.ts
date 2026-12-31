@@ -1296,6 +1296,101 @@ describe("workspace backups", () => {
     },
   );
 
+  it.runIf(process.platform === "linux")(
+    "follows one bash across an idle alarm and restart, keeping only its merged tail",
+    async () => {
+      const { sandbox, state, restart } = setUp();
+      const root = mkdtempSync(join(tmpdir(), "wake-bash-"));
+      state.scriptRoot = root;
+      const id = "check.wake";
+      const folder = join(root, "schedules", id);
+      try {
+        writeFileSync(join(root, "sandbox-ready"), "");
+        await sandbox.startScript(
+          id,
+          `
+          test -z "$SCHEDULED_SCRIPT" || exit 1
+          head -c 5000000 /dev/zero | tr '\\0' x
+          printf stdout; printf stderr >&2
+          while [ ! -e finish ]; do sleep 0.02; done
+          printf done; exit 7`,
+          10,
+          true,
+        );
+        await vi.waitFor(async () => {
+          expect(await sandbox.lookAtCommand(id)).toEqual({
+            running: true,
+            output: "x".repeat(15988) + "stdoutstderr",
+          });
+        });
+        expect(readFileSync(join(folder, "out")).length).toBe(16000);
+        await sandbox.forgetCommand(id);
+        vi.setSystemTime(sandbox.restsAt);
+        const after = await restart();
+        expect(await after.rest()).toBeGreaterThan(Date.now());
+        expect(state.running).toBe(true);
+        expect(state.commands.at(-1)).toContain("/run/schedules/*");
+        writeFileSync(join(root, "finish"), "");
+        await vi.waitFor(async () => {
+          expect(await after.lookAtCommand(id)).toEqual({
+            running: false,
+            output: "x".repeat(15984) + "stdoutstderrdone",
+            exitCode: 7,
+            durationMs: expect.any(Number),
+          });
+        });
+        await after.startScript("check.next", "true", 10);
+        expect(await after.lookAtCommand(id)).toMatchObject({ exitCode: 7 });
+        await after.forgetCommand(id);
+        expect(await after.lookAtCommand(id)).toBe("gone");
+      } finally {
+        await sandbox.killScript(id);
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(process.platform === "linux")(
+    "times out bash without a probe and stops the session even when children ignore TERM",
+    async () => {
+      const { sandbox, state } = setUp();
+      const root = mkdtempSync(join(tmpdir(), "wake-stop-"));
+      state.scriptRoot = root;
+      try {
+        writeFileSync(join(root, "sandbox-ready"), "");
+        const script = `trap '' TERM; printf began; sleep 20 & echo $! > child; wait`;
+        for (const timeout of [true, false]) {
+          const id = timeout ? "one.timeout" : "two.stop";
+          await sandbox.startScript(id, script, timeout ? 0.3 : 20, true);
+          await vi.waitFor(() => expect(readFileSync(join(root, "child"), "utf8")).toMatch(/^\d+/));
+          const pid = readFileSync(join(root, "child"), "utf8").trim();
+          rmSync(join(root, "child"));
+          if (timeout) {
+            await vi.waitFor(() =>
+              expect(readFileSync(join(root, "schedules", id, "exit"), "utf8")).toMatch(/^124 /),
+            );
+            await vi.waitFor(async () =>
+              expect(await sandbox.lookAtCommand(id)).toMatchObject({
+                running: false,
+                exitCode: 124,
+                output: "began",
+              }),
+            );
+          }
+          await sandbox.killScript(id);
+          await vi.waitFor(() =>
+            expect(
+              execFileSync("sh", ["-c", `ps -o stat= -p ${pid} || :`], { encoding: "utf8" }),
+            ).toMatch(/^(Z|$)/),
+          );
+          expect(await sandbox.lookAtCommand(id)).toBe("gone");
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("puts a scripts-only replacement back to sleep after the old machine's idle shutdown", async () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();

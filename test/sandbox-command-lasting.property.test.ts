@@ -21,6 +21,9 @@ it("one durable command memo authorizes only one start, even if competing attemp
               return fake({});
             },
             async () => {},
+            async () => {
+              throw new Error("unexpected wake");
+            },
           );
           const bash = extension.tools?.[0];
           if (!bash) {

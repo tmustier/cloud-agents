@@ -287,6 +287,55 @@ const scriptFolder = (id: string) => `/run/schedules/${id}`;
 const scriptRunning = (folder: string) =>
   `[ -s "${folder}/pid" ] && [ ! -e "${folder}/exit" ] && ps -o stat= -s "$(cat "${folder}/pid")" | grep -q '^[^Z]'`;
 
+// agent-default (not a user rule): 2026-12-31 — publish the tail and check cancellation at least five times a second.
+const COMMAND_TICK_SECONDS = 0.2;
+
+const trackCommand = (folder: string, seconds: number) => `
+import fcntl, os, select, subprocess, sys, termios, time
+from pathlib import Path
+
+folder = Path("${folder}")
+lock = (folder / "command").open("w")
+fcntl.flock(lock, fcntl.LOCK_EX)
+os.set_inheritable(lock.fileno(), True)
+started = time.monotonic()
+deadline = started + ${seconds} if ${seconds} > 0 else float("inf")
+child = subprocess.Popen(["bash", "-c", os.environ.pop("SCHEDULED_SCRIPT")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+print("ready", flush=True)
+os.dup2(2, 1)
+output = child.stdout.fileno()
+remaining = [output]
+tail = b""
+publish = started
+while True:
+    now = time.monotonic()
+    if now >= publish:
+        (folder / "out.tmp").write_bytes(tail)
+        (folder / "out.tmp").replace(folder / "out")
+        publish = now + ${COMMAND_TICK_SECONDS}
+    stopped = (folder / "stop").exists()
+    code = child.poll()
+    if code is not None or stopped or now >= deadline:
+        break
+    if select.select(remaining, [], [], min(deadline, publish) - now)[0]:
+        chunk = os.read(output, 65536)
+        if not chunk:
+            remaining.clear()
+        tail = (tail + chunk)[-${SCRIPT_OUTPUT_BYTES}:]
+
+# A server left running can keep the pipe open and writing after bash exits.
+queued = int.from_bytes(fcntl.ioctl(output, termios.FIONREAD, bytes(4)), sys.byteorder)
+if queued:
+    tail = (tail + os.read(output, queued))[-${SCRIPT_OUTPUT_BYTES}:]
+(folder / "out.tmp").write_bytes(tail)
+(folder / "out.tmp").replace(folder / "out")
+status = 124 if code is None else 128 - code if code < 0 else code
+(folder / "exit.tmp").write_text(f"{status} {round((now-started)*1000)}\\n")
+(folder / "exit.tmp").replace(folder / "exit")
+if stopped or code is None:
+    os.execlp("pkill", "pkill", "-KILL", "-s", str(os.getpid()))
+`;
+
 function inPattern(path: string): string {
   return path.replaceAll("/", String.raw`\/`);
 }
@@ -483,7 +532,9 @@ const DESKTOP_PROGRAMS =
  */
 const READ_LEFT = [
   `for d in /run/commands/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ! flock -n "$d/lock" true && { echo working; exit 0; }; done`,
-  `for d in /run/schedules/*; do ${scriptRunning("$d")} && { echo working; exit 0; }; done`,
+  `for d in /run/schedules/*; do
+    if [ -e "$d/command" ]; then ! flock -n "$d/command" true; else ${scriptRunning("$d")}; fi && { echo working; exit 0; }
+  done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
   `awk '$1 == "oom_kill" || $1 == "workingset_refault_file" || $1 == "pgscan_direct" {print $1, $2}' /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat 2>/dev/null || :`,
   `ps -eo times=,comm= | awk -v used="$(sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat)" '$2 ~ /${DESKTOP_PROGRAMS}/ { s += $1 } END { if (used != "") printf "cpu %.0f\\n", used - s * 1000000 }'`,
@@ -1177,12 +1228,18 @@ export class Sandbox {
   }
 
   /** Starts a script that goes on by itself, waking the sandbox. */
-  async startScript(id: string, script: string, seconds: number): Promise<void> {
-    await this.#enter("script");
+  async startScript(id: string, script: string, seconds: number, command = false): Promise<void> {
+    if (command) {
+      this.#lastScript = undefined;
+      await this.ready();
+      this.noteWork();
+    } else {
+      await this.#enter("script");
+    }
     this.#taintSetup();
     const folder = scriptFolder(id);
     const schedule = scriptFolder(id.split(".", 1)[0] ?? id);
-    const prune = `for old in ${schedule} ${schedule}.*; do if [ -e "$old/exit" ]; then rm -rf "$old"; fi; done`;
+    const prune = `for old in ${schedule} ${schedule}.*; do if [ -e "$old/exit" ] && [ ! -e "$old/command" ]; then rm -rf "$old"; fi; done`;
     const run = [
       `echo $$ > ${folder}/pid.tmp && mv ${folder}/pid.tmp ${folder}/pid && echo ready || exit 1`,
       "exec > /dev/null",
@@ -1197,7 +1254,9 @@ export class Sandbox {
       [
         "sh",
         "-c",
-        `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null 2> /dev/null & } | read -r ready`,
+        command
+          ? `mkdir -p /run/schedules && mkdir ${folder} && { ${AWAIT_READY}; setsid python3 -I -c '${trackCommand(folder, seconds)}' < /dev/null 2> /dev/null & } | read -r ready`
+          : `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null 2> /dev/null & } | read -r ready`,
       ],
       { cwd: this.#folder(), env: { ...this.#machine.shellEnv, SCHEDULED_SCRIPT: script } },
     );
@@ -1241,12 +1300,64 @@ export class Sandbox {
     };
   }
 
+  async lookAtCommand(
+    id: string,
+  ): Promise<
+    | { running: true; output: string }
+    | { running: false; exitCode: number; output: string; durationMs: number }
+    | "gone"
+  > {
+    if (!this.#machine.running && this.#machine.paused) {
+      await this.ready();
+    }
+    if (!this.#machine.running) {
+      return "gone";
+    }
+    const folder = scriptFolder(id);
+    const result = await this.#read(`cd ${folder} 2>/dev/null || { echo gone; exit 0; }
+if [ -e command ] && ! flock -n command true; then echo running
+elif [ -e exit ]; then cat exit
+else echo gone; exit 0; fi
+if [ -e out ]; then tail -c ${SCRIPT_OUTPUT_BYTES} out; fi`);
+    const newline = result.indexOf("\n");
+    const status = result.slice(0, newline);
+    const output = result.slice(newline + 1);
+    if (status === "gone") {
+      return status;
+    }
+    this.noteWork();
+    if (status === "running") {
+      return { running: true, output };
+    }
+    if (newline < 0 || !/^\d+ \d+$/.test(status)) {
+      throw new Error("Could not read the bash command status");
+    }
+    const [code, duration] = status.split(" ");
+    return { running: false, exitCode: Number(code), durationMs: Number(duration), output };
+  }
+
+  async forgetCommand(id: string): Promise<void> {
+    if (this.#machine.running) {
+      const folder = scriptFolder(id);
+      await this.#read(
+        `if [ -e ${folder}/command ] && flock -n ${folder}/command true; then rm -rf ${folder}; fi`,
+      );
+    }
+  }
+
   async killScript(id: string): Promise<void> {
+    if (!this.#machine.running && this.#machine.paused) {
+      await this.ready();
+    }
     if (this.#machine.running) {
       this.#markUnsaved();
       const folder = scriptFolder(id);
       await this.#read(
-        `[ ! -e ${folder}/pid ] || pkill -KILL -s "$(cat ${folder}/pid)"; rm -rf ${folder}`,
+        `if [ -e ${folder}/command ]; then
+  touch ${folder}/stop && flock ${folder}/command rm -rf ${folder}
+else
+  [ ! -e ${folder}/pid ] || pkill -KILL -s "$(cat ${folder}/pid)"; rm -rf ${folder}
+fi`,
       );
     }
   }
