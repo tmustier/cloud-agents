@@ -659,11 +659,6 @@ main > .place {
   cursor: grabbing;
 }
 
-.flyer:is([data-held], [data-flying], :active) > .busy,
-.flyer > .busy:not([data-face="busy"]) {
-  opacity: 1;
-}
-
 .flyer-name {
   position: relative;
   overflow: hidden;
@@ -681,8 +676,6 @@ main > .place {
 .flyer > .busy {
   inline-size: 46px;
   margin: 0;
-  transition: opacity 200ms;
-  opacity: 0.5;
 }
 
 .sky > :nth-child(1) {
@@ -699,6 +692,36 @@ main > .place {
 
 .flyer:nth-child(2) > .busy {
   inline-size: 36px;
+}
+
+/* agent-default (not a user rule): 2026-12-31 — over a card the sky is the strip above it, so each has its place there, beside the big cloud, which keeps the last 150px of the cards' column. */
+.focus:not([data-clear]) .sky {
+  --column: min(100%, 560px);
+  --beside: calc(var(--column) - 150px);
+  --from: calc(50% - var(--column) / 2 - 64px);
+}
+
+.focus:not([data-clear]) .sky > :nth-child(1) {
+  inset: calc(74px + env(safe-area-inset-top)) auto auto calc(var(--from) + var(--beside) * 0.27);
+}
+
+.focus:not([data-clear]) .sky > :nth-child(2) {
+  inset: calc(80px + env(safe-area-inset-top)) auto auto calc(var(--from) + var(--beside) * 0.56);
+}
+
+.focus:not([data-clear]) .sky > :nth-child(3) {
+  inset: calc(70px + env(safe-area-inset-top)) auto auto calc(var(--from) + var(--beside) * 0.82);
+}
+
+/* agent-default (not a user rule): 2026-12-31 — a screen this narrow has room for two beside the big cloud. */
+@media (width < 360px) {
+  .focus:not([data-clear]) .sky > :nth-child(2) {
+    inset-inline-start: calc(var(--from) + var(--beside) * 0.72);
+  }
+
+  .focus:not([data-clear]) .sky > :nth-child(3) {
+    display: none;
+  }
 }
 
 .flyer:nth-child(3) > .busy {
@@ -806,6 +829,7 @@ main > .place {
   margin-block-end: -28px;
   margin-inline-end: 34px;
   touch-action: none;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;

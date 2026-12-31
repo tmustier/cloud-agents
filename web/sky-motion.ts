@@ -222,12 +222,11 @@ export class SkyMotion {
       this.#draw(flyer, seconds);
     }
     this.#watch();
-    const isMoving = this.#flyers.some((flyer) => {
-      const { at, speed, behind } = flyer;
-      return this.#isHeld(flyer)
-        ? Math.hypot(behind.x, behind.y) > NEAR_PX
-        : Math.hypot(at.x, at.y) > NEAR_PX || Math.hypot(speed.x, speed.y) > SLOW;
-    });
+    const isMoving = this.#flyers.some((flyer) =>
+      this.#isHeld(flyer)
+        ? Math.hypot(flyer.behind.x, flyer.behind.y) > NEAR_PX
+        : !this.#isHome(flyer),
+    );
     if (isMoving) {
       this.#frame = requestAnimationFrame(this.#step);
     } else if (this.#press !== undefined) {
@@ -239,6 +238,15 @@ export class SkyMotion {
 
   #isHeld(flyer: Flyer): boolean {
     return this.#wasDragged && this.#press?.flyer === flyer;
+  }
+
+  #isHome(flyer: Flyer): boolean {
+    const { at, speed } = flyer;
+    return (
+      !this.#isHeld(flyer) &&
+      Math.hypot(at.x, at.y) <= NEAR_PX &&
+      Math.hypot(speed.x, speed.y) <= SLOW
+    );
   }
 
   #fly({ element, home, radius, at, speed }: Flyer, seconds: number): void {
@@ -325,9 +333,7 @@ export class SkyMotion {
     behind.x += (within(-speed.x * 0.03, 22) - behind.x) * share;
     behind.y += (within(-speed.y * 0.03, 22) - behind.y) * share;
     flyer.lean += (within(speed.x * 0.03, 22) - flyer.lean) * share;
-    if (!element.hasAttribute("data-flying") && Math.hypot(at.x, at.y) > NEAR_PX) {
-      element.dataset["flying"] = "";
-    }
+    element.toggleAttribute("data-flying", !this.#isHome(flyer));
     element.style.translate = `${at.x}px ${at.y}px`;
     element.style.rotate = `${flyer.lean}deg`;
     if (balls !== null) {
