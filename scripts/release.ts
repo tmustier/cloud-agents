@@ -89,7 +89,7 @@ function readTurn(): Turn | undefined {
     return undefined;
   }
   if (!tryGit("cat-file", "-e", `${sha}^{commit}`)) {
-    git("fetch", "--quiet", REMOTE, `${TURN}:refs/release/turn`);
+    git("fetch", "--quiet", REMOTE, `+${TURN}:refs/release/turn`);
   }
   const text = git("log", "-1", "--format=%B", sha);
   const field = (name: string) => new RegExp(`^${name}: (.+)$`, "m").exec(text)?.[1] ?? "";

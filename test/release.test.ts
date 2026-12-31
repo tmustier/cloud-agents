@@ -140,10 +140,17 @@ describe("npm run release", () => {
     const b = clone("b");
     commit(a, "a.ts");
     commit(b, "b.ts");
-    const first = release(a, "agent-a", { SUITE_SLEEP: "0.4" });
-    const second = release(b, "agent-b", { SUITE_SLEEP: "0.4" });
+    const go = join(dir, "go");
+    const first = release(a, "agent-a", {
+      SUITE_HOOK: `while [ ! -e '${go}' ]; do sleep 0.1; done`,
+    });
+    await until(() => suiteRuns().length > 0);
+    const second = release(b, "agent-b", {});
+    await until(() => second.output().includes("waiting: the turn is held by agent-a"));
+    const turns = new Set<string>();
+    await until(() => turns.add(remote(a, "refs/heads/release-turn")).size > 3);
+    writeFileSync(go, "");
     expect([await first.status, await second.status]).toEqual([0, 0]);
-    expect(first.output() + second.output()).toContain("waiting: the turn is held by agent-");
 
     const released = remote(a, "refs/heads/release");
     git(a, "fetch", "--quiet", "origin");
