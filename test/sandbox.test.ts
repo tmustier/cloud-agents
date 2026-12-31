@@ -1299,13 +1299,14 @@ describe("workspace backups", () => {
   it.runIf(process.platform === "linux")(
     "follows one bash across an idle alarm and restart, keeping only its merged tail",
     async () => {
-      const { sandbox, state, restart } = setUp();
+      const { sandbox, state, machine, restart } = setUp();
       const root = mkdtempSync(join(tmpdir(), "wake-bash-"));
       state.scriptRoot = root;
       const id = "check.wake";
       const folder = join(root, "schedules", id);
       try {
         writeFileSync(join(root, "sandbox-ready"), "");
+        mkdirSync(join(root, "workspace"));
         await sandbox.startScript(
           id,
           `
@@ -1320,26 +1321,35 @@ describe("workspace backups", () => {
         await vi.waitFor(async () => {
           expect(await sandbox.lookAtCommand(id)).toEqual({
             running: true,
-            output: "x".repeat(15988) + "stdoutstderr",
+            output: "x".repeat(15_988) + "stdoutstderr",
           });
         });
-        expect(readFileSync(join(folder, "out")).length).toBe(16000);
+        expect(readFileSync(join(folder, "out")).length).toBe(16_000);
         await sandbox.forgetCommand(id);
         vi.setSystemTime(sandbox.restsAt);
         const after = await restart();
         expect(await after.rest()).toBeGreaterThan(Date.now());
         expect(state.running).toBe(true);
         expect(state.commands.at(-1)).toContain("/run/schedules/*");
+        state.running = false;
+        expect(await after.lookAtCommand(id)).toBe("gone");
+        expect(state.running).toBe(false);
+        Object.defineProperty(machine, "paused", { get: () => !state.running });
+        expect(await after.lookAtCommand(id)).toMatchObject({ running: true });
+        expect(state.running).toBe(true);
         writeFileSync(join(root, "finish"), "");
         await vi.waitFor(async () => {
           expect(await after.lookAtCommand(id)).toEqual({
             running: false,
-            output: "x".repeat(15984) + "stdoutstderrdone",
+            output: "x".repeat(15_984) + "stdoutstderrdone",
             exitCode: 7,
             durationMs: expect.any(Number),
           });
         });
         await after.startScript("check.next", "true", 10);
+        await vi.waitFor(async () =>
+          expect(await after.lookAtScript("check.next")).toMatchObject({ exitCode: 0 }),
+        );
         expect(await after.lookAtCommand(id)).toMatchObject({ exitCode: 7 });
         await after.forgetCommand(id);
         expect(await after.lookAtCommand(id)).toBe("gone");
@@ -1353,7 +1363,7 @@ describe("workspace backups", () => {
   it.runIf(process.platform === "linux")(
     "times out bash without a probe and stops the session even when children ignore TERM",
     async () => {
-      const { sandbox, state } = setUp();
+      const { sandbox, state, machine } = setUp();
       const root = mkdtempSync(join(tmpdir(), "wake-stop-"));
       state.scriptRoot = root;
       try {
@@ -1376,8 +1386,12 @@ describe("workspace backups", () => {
                 output: "began",
               }),
             );
+          } else {
+            Object.defineProperty(machine, "paused", { get: () => !state.running });
+            state.running = false;
           }
           await sandbox.killScript(id);
+          expect(state.running).toBe(true);
           await vi.waitFor(() =>
             expect(
               execFileSync("sh", ["-c", `ps -o stat= -p ${pid} || :`], { encoding: "utf8" }),
