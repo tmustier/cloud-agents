@@ -188,6 +188,7 @@ import { notSignedIn } from "./connection-problems";
 import type { ConnectionProblem } from "./connection-problems";
 import { addedConnectorsText, agentCatalog, gate, mailSend } from "./connector-policy";
 import { toolSearch } from "./find-tools";
+import { unusedToolsExtension } from "./loaded-tools";
 import { claudeArtifactsExtension, radiusArtifactsExtension } from "./artifact-tools";
 import type { ClaudeArtifactSessionRecord } from "./artifact-tools";
 import { encodeClaudeArtifactRpcCall } from "./claude-artifacts";
@@ -1135,6 +1136,18 @@ export class Agent extends DurableObject<Env> {
               return found;
             },
           ),
+        );
+        this.registry.install(
+          unusedToolsExtension({
+            pi: () => this.harness.pi(),
+            // The CLI was told once what a search loaded, and remembers it past a compaction here.
+            keepsAll: (provider) => provider === ANTIGRAVITY,
+            takenOut: {
+              get: (id) =>
+                this.ctx.storage.kv.get<ReadonlyArray<string>>(`toolsTakenOut:${id}`) ?? [],
+              put: (id, names) => this.ctx.storage.kv.put(`toolsTakenOut:${id}`, names),
+            },
+          }),
         );
         const artifactHost = {
           claudeArtifact: async (call: ClaudeArtifactCall) => {

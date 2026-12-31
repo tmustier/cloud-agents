@@ -25,6 +25,8 @@ Explicit platform and owner rules live in `src/agent-rules.ts` (treating outside
 
 Each connector its owner added is listed with what the agent may do there, or with why it doesn’t work and who can mend it. `tool_search` for one that doesn’t work says the same and leaves out other accounts of that service; it reads the connections anew first, so a sign-in finished meanwhile counts. Its owner can sign in from a card (`connect` in `ask_owner`), and a waiting agent has the tools at once.
 
+What `tool_search` loads is sent with every request from then on. When the conversation is compacted, the loaded tools that it hasn’t called since the compaction before are taken out, unless the search is recent enough to stay word for word. The agent is told how many of which connector went, and a search loads them again. A call under way keeps its tool. Antigravity’s agents keep them all, as the CLI remembers for itself what a search loaded.
+
 A line such as `[source=agent author=… requester=…]` identifies the delivery, separately from text a person writes. A member’s prompt still uses the owner’s budget, tools and approvals. The message visible in a bubble need not contain that line. When it lacks the small model’s interpretation, the page’s fallback drops routing text and keeps identifiers such as `user_id` intact.
 
 ### Ending at once
