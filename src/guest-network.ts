@@ -65,6 +65,9 @@ const STDERR_TAIL = 4000;
 
 const endsWithItsProcess = () => undefined;
 
+// agent-default (not a user rule): 2026-12-31 — how long stopping a tunnel waits for its proxy to exit.
+const KILL_WAIT_MS = 10_000;
+
 function tailOf(stream: ReadableStream<Uint8Array> | null): () => string {
   let tail = "";
   const decoder = new TextDecoder();
@@ -196,7 +199,16 @@ export class KeptGuestNetwork {
     if (kept !== undefined && kept.key === key) {
       this.#kept = undefined;
       const tunnel = await kept.tunnel.catch(() => undefined);
-      tunnel?.stop();
+      if (tunnel !== undefined) {
+        tunnel.stop();
+        // Returning ends the relay's call, and with it the kill still being sent to the machine.
+        await Promise.race([
+          tunnel.closed.catch(endsWithItsProcess),
+          new Promise((resolve) => {
+            setTimeout(resolve, KILL_WAIT_MS);
+          }),
+        ]);
+      }
     }
   }
 }
