@@ -1333,6 +1333,8 @@ describe("workspace backups", () => {
       preferred: { own: "medium-9", project: "compact-14" },
       memoryMib: 4096,
       diskMb: 14_000,
+      cpu: "AMD EPYC 9684X 96-Core Processor",
+      location: "fra02",
     });
     const next = await restart();
     vi.setSystemTime(start + 100_000);

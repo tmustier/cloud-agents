@@ -70,7 +70,7 @@ import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 import type { ShellDeadline } from "./terminal";
 import { expireShell, openShell } from "./kept-shell";
-import { parseUsage, READ_USAGE } from "./sandbox-usage";
+import { parseHardware, parseUsage, READ_HARDWARE, READ_USAGE } from "./sandbox-usage";
 import { longestSleep, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, SandboxStart, StartStage, WakeReason } from "./sandbox-usage";
@@ -2573,6 +2573,9 @@ CHECK`);
         const isKeeping = setups !== undefined && !this.#profile.selected;
         stage = "launch";
         const launching = Date.now();
+        const hardware = this.#read(READ_HARDWARE)
+          .then(parseHardware)
+          .catch(() => ({}));
         await this.#launch(isKeeping);
         const attempt = {
           startedAt,
@@ -2588,6 +2591,7 @@ CHECK`);
           ...(this.#machine.memoryTier
             ? { vcpu: this.#machine.memoryTier.vcpu, memoryMib: this.#machine.memoryTier.memoryMib }
             : preferred && adaptive(this.#running) && allocation(this.#running)),
+          ...(await hardware),
           hasBackup: saved?.r2Key !== undefined,
           ...(snapshotUnused !== undefined && { snapshotUnused }),
           ...(snapshotFailure !== undefined && { snapshotFailure }),

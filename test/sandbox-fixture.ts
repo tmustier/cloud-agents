@@ -229,6 +229,9 @@ export function setUp({
         env: { ...process.env, SCHEDULED_SCRIPT: script },
       });
     }
+    if (command.includes("/proc/cpuinfo")) {
+      return "cpu AMD EPYC 9684X 96-Core Processor\nlocation fra02\n";
+    }
     if (command.includes("codes=")) {
       return state.files || "\0";
     }

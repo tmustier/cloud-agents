@@ -86,6 +86,19 @@ export function parseUsage(output: string): SandboxUsage {
   };
 }
 
+/** The processor and, on Cloudflare, the place of a machine, as `key value` lines that `parseHardware` reads. */
+export const READ_HARDWARE = [
+  "sed -n '/^model name/{s/^[^:]*: */cpu /p;q;}' /proc/cpuinfo",
+  // https://developers.cloudflare.com/containers/platform-details/environment-variables/
+  String.raw`tr '\0' '\n' < /proc/1/environ | sed -n 's/^CLOUDFLARE_LOCATION=/location /p'`,
+].join("; ");
+
+export function parseHardware(output: string) {
+  const cpu = /^cpu (.{1,100})$/m.exec(output)?.[1];
+  const location = /^location (\w{1,20})$/m.exec(output)?.[1];
+  return { ...(cpu !== undefined && { cpu }), ...(location !== undefined && { location }) };
+}
+
 type Allocation = { startedAt?: number; allocationUsd?: number };
 
 type Attempt = { startedAt: number; instance: string; reason: WakeReason };
@@ -169,6 +182,9 @@ export type SandboxStart = Attempt & {
   memoryMib?: number;
   diskMb?: number;
   vcpu?: number;
+  /** The processor's name, and where Cloudflare placed the machine. */
+  cpu?: string;
+  location?: string;
   /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */
   from: "snapshot" | "setup" | "image" | "memory";
   hasBackup: boolean;

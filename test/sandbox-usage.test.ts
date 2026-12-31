@@ -1,9 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseUsage, sampleUsage } from "../src/sandbox-usage.ts";
+import { parseHardware, parseUsage, READ_HARDWARE, sampleUsage } from "../src/sandbox-usage.ts";
 
 it("reads the memory programs held apart from the file cache, and the disk used", () => {
   expect(parseUsage("peak 900\nanon 300\nfile 5000\noom 1\ndisk 4480270336\n")).toEqual({
@@ -80,5 +80,19 @@ it.runIf(process.platform === "linux")(
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "names this machine's processor, and no place outside Cloudflare",
+  () => {
+    const told = execFileSync("sh", ["-c", READ_HARDWARE], { encoding: "utf8" });
+    const name = /^model name\s*: (.+)$/m.exec(readFileSync("/proc/cpuinfo", "utf8"))?.[1];
+    expect(parseHardware(told)).toEqual(name === undefined ? {} : { cpu: name });
+    expect(parseHardware("cpu AMD EPYC 9965\nlocation iad05\n")).toEqual({
+      cpu: "AMD EPYC 9965",
+      location: "iad05",
+    });
+    expect(parseHardware("")).toEqual({});
   },
 );
