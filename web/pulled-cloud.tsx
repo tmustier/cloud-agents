@@ -3,11 +3,13 @@ import type { RefObject } from "react";
 import { Cloud, StrainingCloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { useReducedMotion } from "./hooks.ts";
-import { heave, mix, smooth } from "./tug.ts";
+import { chase, flyHome, startle } from "./startle.ts";
+import { heave } from "./tug.ts";
 
-// agent-default (not a user rule): 2027-01-01 — how far the list is pulled down before the cloud has hold of its first heading, how far back up it lets go, and how far down it leans back the most.
+// agent-default (not a user rule): 2027-01-02 — how far the list is pulled down before the cloud notices, before it runs after the first heading and takes hold of it, how far back up it lets go, and how far down it leans back the most.
+const NOTICES_PX = 14;
 const HOLDS_PX = 68;
-const LETS_GO_PX = 62;
+const LETS_GO_PX = 48;
 const TAUT_PX = 170;
 /** In how many steps it gets there, each of which the transition of `.leans` smooths. */
 const LEANS = 10;
@@ -16,8 +18,7 @@ const CLOUD = { width: 84, height: 71 };
 const HOLDING = 0.92;
 /** How far from the start of a heading the cloud takes hold of it: in its middle, where that leaves the cloud room. */
 const IN_PX = { least: 30, most: 46 };
-// agent-default (not a user rule): 2027-01-01 — how long the cloud takes back to the bar once the list is let go, and the heading back to its place.
-const HOME_MS = 460;
+// agent-default (not a user rule): 2027-01-01 — how long the heading takes back to its place once the cloud lets go.
 const DROPS_MS = 240;
 
 type Place = { readonly x: number; readonly y: number; readonly size: number };
@@ -105,9 +106,15 @@ export function TuggingCloud() {
 }
 
 /**
+ * What the cloud does about a list that is pulled down. It `rests` in the bar, is `startled` there once the list is on
+ * its way, `waits` with its eyes on it, `chases` it, `tugs` at its heading, and goes `home`.
+ */
+type Doing = "rests" | "startled" | "waits" | "chases" | "tugs" | "home";
+
+/**
  * The cloud over a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. On a phone it is that
- * of the bar. It comes down to the first heading, where the list's `TuggingCloud` takes its place and pulls for as long
- * as a finger pulls the other way; let go, the list goes up, and the cloud back to the bar.
+ * of the bar. At the heading the list's `TuggingCloud` takes its place, as what is in the list stays under a finger
+ * also while the page is busy; all else it does in its own time, whatever the finger does, for the same reason.
  */
 export function PulledCloud({
   scroller,
@@ -130,166 +137,196 @@ export function PulledCloud({
       return undefined;
     }
     const screen = place.closest(".list");
+    let doing: Doing = "rests";
     let pulled = 0;
     // A mouse or a trackpad doesn't say when it lets go.
     let isHeld = true;
     let heading: HTMLElement | null = null;
     let grip: Place = { x: 0, y: 0, size: 0 };
     let home = grip;
-    let flight: Animation | undefined;
-    let heaving: Array<Animation> | undefined;
+    let chasedFrom = 0;
+    let moving: Animation | undefined;
+    let heaving: Array<Animation> = [];
     let leaning = "";
 
-    const show = (what: "falls" | "tugs" | undefined) => {
+    const show = (what: "bar" | "list" | undefined) => {
       if (what === undefined) {
         screen?.removeAttribute("data-pulled");
-      } else {
+      } else if (screen?.getAttribute("data-pulled") !== what) {
         screen?.setAttribute("data-pulled", what);
       }
     };
-    const takeHold = () => {
-      if (heaving === undefined) {
-        tugging.style.transform = transformAt(grip);
-        show("tugs");
-        heaving = isStill ? [] : heave(tugging, heading);
-      }
-      const taut = within((pulled - HOLDS_PX) / (TAUT_PX - HOLDS_PX));
-      const lean = leanAt(Math.round(taut * LEANS) / LEANS);
-      // Not a custom property: what is in it would inherit that, and WebKit then works out each of its animations anew.
-      if (lean !== leaning) {
-        leaning = lean;
-        leans.style.transform = lean;
-      }
-    };
-    /** Returns how the cloud was leaning, for the one beside the list to go on from. */
-    const letGo = (): string | undefined => {
-      if (heaving === undefined) {
-        return undefined;
-      }
-      const up = transformOf(tugging.querySelector(".hauls")).f;
-      const pose = transformOf(leans).multiply(transformOf(tugging.querySelector(".heaves")));
-      for (const one of heaving) {
-        one.cancel();
-      }
-      heaving = undefined;
-      leaning = "";
-      leans.style.transform = "";
-      if (up !== 0) {
-        heading?.animate([{ transform: `translateY(${up}px)` }, { transform: "none" }], {
-          duration: DROPS_MS,
-          easing: "cubic-bezier(0.3, 0.9, 0.4, 1)",
-        });
-      }
-      show("falls");
-      return `translateY(${up}px) ${pose.toString()}`;
-    };
-    const leave = () => {
+    const isTaut = () => isHeld && pulled >= (doing === "waits" ? HOLDS_PX : LETS_GO_PX);
+    const measure = () => {
       const origin = place.getBoundingClientRect();
       heading = list.querySelector<HTMLElement>(".head h2 button");
       grip = gripOf(heading, pulled, origin);
       home = homeOf(list, origin) ?? { ...grip, y: 0, size: 0 };
-      show("falls");
     };
-    const rest = () => {
-      flight?.cancel();
-      flight = undefined;
-      letGo();
-      for (const one of body.getAnimations()) {
+    const stopMoving = () => {
+      moving = undefined;
+      for (const one of place.getAnimations({ subtree: true })) {
         one.cancel();
       }
+      place.style.transform = "";
+    };
+    /** What it does next once `animation` is over, unless it does something else by then. */
+    const then = (animation: Animation, next: () => void) => {
+      moving = animation;
+      animation.addEventListener("finish", () => {
+        if (moving === animation) {
+          next();
+        }
+      });
+    };
+
+    const rest = () => {
+      doing = "rests";
+      stopMoving();
       setFace(undefined);
+      place.style.setProperty("--look-y", "0");
       show(undefined);
     };
+    const wait = () => {
+      doing = "waits";
+      stopMoving();
+      setFace("open");
+      look();
+    };
+    const beStartled = () => {
+      doing = "startled";
+      measure();
+      cloud.style.transform = transformAt(home);
+      place.style.setProperty("--look-y", "1");
+      setFace("open");
+      show("bar");
+      then(
+        startle(body, body.querySelector(".look"), cloud.querySelector(":scope > .alarm")),
+        wait,
+      );
+    };
+    const lean = () => {
+      const taut = within((pulled - HOLDS_PX) / (TAUT_PX - HOLDS_PX));
+      const next = leanAt(Math.round(taut * LEANS) / LEANS);
+      // Not a custom property: what is in it would inherit that, and WebKit then works out each of its animations anew.
+      if (next !== leaning) {
+        leaning = next;
+        leans.style.transform = next;
+      }
+    };
+    const tug = () => {
+      doing = "tugs";
+      stopMoving();
+      tugging.style.transform = transformAt(grip);
+      lean();
+      show("list");
+      heaving = isStill ? [] : heave(tugging, heading);
+      look();
+    };
+    const run = () => {
+      doing = "chases";
+      measure();
+      chasedFrom = pulled;
+      then(
+        chase(cloud, body, transformAt(home), transformAt({ ...grip, y: grip.y + pulled })),
+        tug,
+      );
+    };
+    const goHome = () => {
+      let pose: string;
+      const from = new DOMMatrix();
+      if (doing === "tugs") {
+        const up = transformOf(tugging.querySelector(".hauls")).f;
+        from.setMatrixValue(transformAt({ ...grip, y: grip.y + pulled + up }));
+        pose = transformOf(leans)
+          .multiply(transformOf(tugging.querySelector(".heaves")))
+          .toString();
+        for (const one of heaving) {
+          one.cancel();
+        }
+        heaving = [];
+        leaning = "";
+        leans.style.transform = "";
+        if (up !== 0) {
+          heading?.animate([{ transform: `translateY(${up}px)` }, { transform: "none" }], {
+            duration: DROPS_MS,
+            easing: "cubic-bezier(0.3, 0.9, 0.4, 1)",
+          });
+        }
+      } else {
+        from.setMatrixValue(getComputedStyle(cloud).transform);
+        from.f += pulled - chasedFrom;
+        pose = getComputedStyle(body).transform;
+      }
+      stopMoving();
+      if (isStill) {
+        rest();
+        return;
+      }
+      doing = "home";
+      setFace("glad");
+      place.style.setProperty("--look-y", "0");
+      show("bar");
+      then(flyHome(cloud, body, pose, from.toString(), transformAt(home)), () => {
+        rest();
+        look();
+      });
+    };
+    /** Goes by where the list is and whether it is held. */
+    const look = () => {
+      switch (doing) {
+        case "rests":
+          if (!isHeld || pulled < NOTICES_PX) {
+            return;
+          }
+          if (!isStill) {
+            beStartled();
+          } else if (pulled >= HOLDS_PX) {
+            measure();
+            tug();
+          }
+          return;
+        case "waits":
+          if (isTaut()) {
+            run();
+          } else if (!isHeld || pulled === 0) {
+            rest();
+          }
+          return;
+        case "chases":
+          if (isTaut()) {
+            place.style.transform = `translateY(${pulled - chasedFrom}px)`;
+          } else {
+            goHome();
+          }
+          return;
+        case "tugs":
+          if (isTaut()) {
+            lean();
+          } else {
+            goHome();
+          }
+          return;
+        case "startled":
+        case "home":
+      }
+    };
+
     const follow = () => {
       const was = pulled;
       pulled = Math.max(0, -list.scrollTop);
-      if (pulled === was) {
-        return;
+      if (pulled !== was) {
+        look();
       }
-      if (flight !== undefined) {
-        if (pulled === 0 && flight.playState === "finished") {
-          rest();
-        }
-        return;
-      }
-      if (was === 0) {
-        leave();
-      }
-      if (pulled === 0) {
-        rest();
-        return;
-      }
-      const down = smooth(within(pulled / HOLDS_PX));
-      cloud.style.transform = transformAt({
-        x: mix(home.x, grip.x, down),
-        y: mix(home.y, grip.y + pulled, down),
-        size: mix(home.size, grip.size, down),
-      });
-      place.style.setProperty("--look-y", down.toFixed(2));
-      // One that slept wakes on the way.
-      setFace(down > 0.5 ? "open" : undefined);
-      if (isHeld && pulled >= (heaving === undefined ? HOLDS_PX : LETS_GO_PX)) {
-        takeHold();
-      } else {
-        const pose = letGo();
-        if (pose !== undefined && !isStill) {
-          body.animate([{ transform: pose }, { transform: "none" }], {
-            duration: DROPS_MS,
-            easing: "ease-out",
-          });
-        }
-      }
-    };
-    /** The list springs up faster than the page hears of it, so the cloud goes home by itself. */
-    const flyHome = () => {
-      const pose = letGo();
-      if (isStill) {
-        return;
-      }
-      const timing = { duration: HOME_MS, fill: "forwards" } as const;
-      if (pose !== undefined) {
-        setFace("glad");
-        body.animate(
-          [
-            { transform: pose, easing: "ease-out" },
-            { transform: "rotate(-5deg) scale(1.05, 0.94)", offset: 0.24, easing: "ease-in-out" },
-            { transform: "rotate(3deg) scale(0.97, 1.05)", offset: 0.55, easing: "ease-in-out" },
-            { transform: "scale(1.09, 0.9)", offset: 0.8, easing: "ease-in-out" },
-            { transform: "none" },
-          ],
-          timing,
-        );
-      }
-      const own = cloud.animate(
-        [
-          { transform: cloud.style.transform, easing: "cubic-bezier(0.3, 0.75, 0.4, 1)" },
-          { transform: transformAt(home), offset: 0.76 },
-          { transform: transformAt(home) },
-        ],
-        timing,
-      );
-      own.addEventListener("finish", () => {
-        if (flight === own && pulled === 0) {
-          rest();
-        }
-      });
-      flight = own;
     };
     const land = () => {
       isHeld = true;
-      if (flight !== undefined) {
-        rest();
-        pulled = 0;
-        follow();
-      }
+      look();
     };
     const lift = ({ touches }: TouchEvent) => {
-      if (touches.length > 0) {
-        return;
-      }
-      isHeld = false;
-      if (pulled > 0 && flight === undefined) {
-        flyHome();
+      if (touches.length === 0) {
+        isHeld = false;
+        look();
       }
     };
     list.addEventListener("scroll", follow, { passive: true });
@@ -301,6 +338,9 @@ export function PulledCloud({
       list.removeEventListener("touchstart", land);
       list.removeEventListener("touchend", lift);
       list.removeEventListener("touchcancel", lift);
+      for (const one of heaving) {
+        one.cancel();
+      }
       rest();
     };
   }, [scroller, isStill]);
@@ -308,8 +348,11 @@ export function PulledCloud({
     <div ref={ref} className="pulled" aria-hidden="true">
       <div>
         <div>
-          <Cloud mood={face ?? atRest} />
+          <Cloud mood={face ?? atRest} watches />
         </div>
+        <svg className="alarm" viewBox="0 0 12 34">
+          <path d="M6 5v13M6 29v0.01" />
+        </svg>
       </div>
     </div>
   );

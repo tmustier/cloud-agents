@@ -7968,8 +7968,8 @@ dialog.later h2 {
   pointer-events: none;
 }
 
-.list[data-pulled="falls"] > .pulled > div,
-.list[data-pulled="tugs"] .tugging {
+.list[data-pulled="bar"] > .pulled > div,
+.list[data-pulled="list"] .tugging {
   visibility: visible;
 }
 
@@ -7989,11 +7989,26 @@ dialog.later h2 {
 }
 
 .pulled .look {
-  translate: 0 calc(var(--look-y, 0) * 4px);
-  transition: none;
+  translate: 0 calc(var(--look-y, 0) * 5px);
+  transform-origin: 49.3% 48.3%;
+  transition: translate 110ms ease-out;
 }
 
-.heaves > span {
+/* Beside its head, clear of the projects in the bar. */
+.pulled .alarm {
+  position: absolute;
+  inset: -14px auto auto 84px;
+  inline-size: 19px;
+  block-size: 54px;
+  rotate: 10deg;
+  fill: none;
+  stroke: var(--asks);
+  stroke-width: 7;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+:is(.heaves, .pulled > div > div) > span {
   position: absolute;
   inset: 0;
 }
@@ -8022,7 +8037,7 @@ dialog.later h2 {
   inset-inline-start: 49px;
 }
 
-.list[data-pulled="tugs"] .grip > i {
+.list[data-pulled="list"] .grip > i {
   scale: 1;
 }
 

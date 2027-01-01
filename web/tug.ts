@@ -28,8 +28,6 @@ const SINE_OUT = "cubic-bezier(0.61, 1, 0.88, 1)";
 const SINE_IN = "cubic-bezier(0.12, 0, 0.39, 0)";
 
 const within = (value: number) => Math.min(1, Math.max(0, value));
-export const smooth = (way: number): number => way * way * (3 - 2 * way);
-export const mix = (from: number, to: number, way: number): number => from + (to - from) * way;
 
 type Move = { readonly frames: Array<Keyframe>; readonly timing: KeyframeAnimationOptions };
 type Pose = (pull: number) => Keyframe;

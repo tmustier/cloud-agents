@@ -10874,7 +10874,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has the cloud tug at a list's first heading for as long as a finger pulls the other way", async () => {
+  // Thomas, 2 January 2027: "ideally cloud shoildnt move as soon as i pull down, but notice, get alerted !; and then come after the thing that is being pulled down".
+  it("has the cloud notice a list that is pulled down, run after it and tug at its first heading until it is let go", async () => {
     await start("Mend the fence");
     const { page, until, during } = await openThreads();
     /** Chrome's lists don't bounce as those of an iPhone do. */
@@ -10896,6 +10897,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       until(
         `document.querySelector(".group h2 button").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
       );
+    const middleOf = async (which: string) => {
+      const { value } = await page.run(`(() => {
+        const { left, top, width, height } = document.querySelector(\`.list \${${JSON.stringify(which)}}\`).getBoundingClientRect();
+        return [left + width / 2, top + height / 2].map(Math.round).join();
+      })()`);
+      return String(value);
+    };
     /** The one cloud in sight: that of the bar, one on its way, or the one that holds the heading. */
     const isOut = (which: ".cloud-button" | ".pulled > div" | ".tugging") =>
       until(
@@ -10904,9 +10912,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await until(`${rowNamed("Mend the fence")} !== undefined`);
       await isOut(".cloud-button");
+      const home = await middleOf("[data-cloud-home]");
       await finger("touchstart");
+      await pull(8);
+      await isOut(".cloud-button");
       await pull(40);
       await isOut(".pulled > div");
+      await until(
+        `Number(getComputedStyle(document.querySelector(".pulled .alarm")).opacity) === 1`,
+      );
+      await until(
+        `document.querySelector(".pulled").getAnimations({ subtree: true }).length === 0`,
+      );
+      await isOut(".pulled > div");
+      expect(await middleOf(".pulled > div")).toBe(home);
       await tugs(false);
       await pull(120);
       await isOut(".tugging");
