@@ -244,6 +244,26 @@ export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined)
   cloud.style.setProperty("--look-y", (by.y / far).toFixed(2));
 }
 
+/**
+ * Has all that moves with the screen set off at the same time as it does. Chrome turns what its compositor moves, such as
+ * the screen, back at once, but begins the turn of a custom property, such as the dot's, only after the next frame it
+ * draws, which on a busy phone can be half the way later.
+ */
+function turnTogether(main: HTMLElement): void {
+  const now = document.timeline.currentTime;
+  const moves = [
+    screenOf(main),
+    cloudOf(main),
+    dotOf(main),
+    main.querySelector<HTMLElement>(":scope > .place-menu"),
+  ].flatMap((one) => one?.getAnimations() ?? []);
+  if (moves.some(({ pending, startTime }) => !pending && startTime === now)) {
+    for (const move of moves.filter(({ pending }) => pending)) {
+      move.startTime = now;
+    }
+  }
+}
+
 /** Has the menu's cloud stand in for that of the screen that moves aside, from the very place that has. */
 export function letCloudOut(main: HTMLElement): void {
   const cloud = cloudOf(main);
@@ -253,6 +273,7 @@ export function letCloudOut(main: HTMLElement): void {
   if (main.dataset["cloudOut"] !== undefined) {
     // What needs its owner may have come since the menu opened.
     placeDot(main, screenOf(main));
+    turnTogether(main);
     return;
   }
   nextGeneration(main);
@@ -281,6 +302,7 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   }
   const generation = nextGeneration(main);
   findHome(main);
+  turnTogether(main);
   const moves = [cloudOf(main), dotOf(main), screenOf(main)]
     .flatMap((one) => one?.getAnimations() ?? [])
     .filter(isFiniteAnimation);

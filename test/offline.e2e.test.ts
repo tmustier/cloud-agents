@@ -5986,6 +5986,55 @@ describe("the Worker and its page, without containers and with a stand-in model"
         menu: "open",
         least: 314,
       });
+
+      await page.run(`document.querySelector(".place-shade").click()`);
+      await until(`document.querySelector("main").dataset.cloudOut === undefined`);
+      const { value: turned } = await page.run(`(async () => {
+        const main = document.querySelector("main");
+        const frame = () => new Promise(requestAnimationFrame);
+        const way = () => ({
+          dot: Math.round(Number(getComputedStyle(document.querySelector(".menu-dot")).getPropertyValue("--menu-out")) * 100),
+          screen: Math.round((document.querySelector("main > .list").getBoundingClientRect().left / document.querySelector(".place-menu").offsetWidth) * 100),
+        });
+        const button = document.querySelector(".list [data-menu-button]");
+        const afterSlowFrame = async (press) => {
+          const before = way();
+          const turns = new Promise((resolve) => {
+            new MutationObserver((_, seen) => {
+              seen.disconnect();
+              resolve();
+            }).observe(main, { attributeFilter: ["data-menu"] });
+          });
+          press.click();
+          await turns;
+          for (const from = performance.now(); performance.now() - from < 60;);
+          await frame();
+          const { dot, screen } = way();
+          return { hasTurned: Math.abs(before.screen - screen) > 5, apart: Math.abs(dot - screen) };
+        };
+        button.click();
+        while (way().screen < 40) {
+          await frame();
+        }
+        const closes = await afterSlowFrame(document.querySelector(".place-shade"));
+        while (main.dataset.cloudOut !== undefined) {
+          await frame();
+        }
+        button.click();
+        while (way().screen < 95) {
+          await frame();
+        }
+        document.querySelector(".place-shade").click();
+        while (way().screen > 60) {
+          await frame();
+        }
+        return { closes, opens: await afterSlowFrame(button) };
+      })()`);
+      const together = { hasTurned: true, apart: expect.closeTo(0, -0.5) };
+      expect(turned, "% of the way, as the menu turns back before it is there").toEqual({
+        closes: together,
+        opens: together,
+      });
     });
   });
 
