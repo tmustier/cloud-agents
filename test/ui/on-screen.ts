@@ -78,9 +78,14 @@ export function noWayOut(document: Document, window: Window): string | null {
   const isWritingOnItsSide =
     window.matchMedia("(height < 500px)").matches &&
     document.documentElement.style.getPropertyValue("--page-height") !== "";
+  const isWritingOnACard =
+    document.activeElement?.matches(
+      ".focus-card :is(input, textarea, [contenteditable='true'])",
+    ) === true;
   if (
     main === null ||
     isWritingOnItsSide ||
+    isWritingOnACard ||
     isHere(
       document,
       `${OVERLAY}, [role=menu], [role=listbox], :popover-open, .sheet, [data-menu], .palette`,

@@ -618,6 +618,8 @@ function Card({
   useArriving(card, came);
   const [arrival] = useState(() => (came !== undefined ? "" : follows ? "next" : undefined));
   useHeroOn(card, hero);
+  const what = useRef<HTMLDivElement>(null);
+  useKeepsEnd(what);
   const [isReplying, setReplying] = useState(false);
   const [hasBegun, setBegun] = useState(() => hasBegunReply(agent.id));
   const [answers] = useState(() => new LiveAnswers());
@@ -706,7 +708,7 @@ function Card({
           Later
         </button>
       </div>
-      <div className="what">
+      <div ref={what} className="what">
         <CardReplyContext value={{ answers, hasBox, reply }}>
           <What item={item} dismiss={dismiss} refresh={refresh} />
         </CardReplyContext>
@@ -741,30 +743,84 @@ function Card({
   );
 }
 
-/** Keeps the cloud on the edge of a card that grows or shrinks, without a jump. */
+const ALONG: KeyframeAnimationOptions = {
+  duration: 260,
+  easing: "cubic-bezier(0.33, 1, 0.68, 1)",
+  fill: "backwards",
+};
+
+/**
+ * Keeps the cloud on the edge of a card that grows or shrinks, without a jump. A card that had covered it for writing
+ * slides off it. When a keyboard changes the room for both, the cloud goes along at once.
+ */
 function useHeroOn(card: RefObject<HTMLElement | null>, hero: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const element = card.current;
-    if (element === null) {
+    const deck = element?.parentElement;
+    const cloud = hero.current;
+    if (!element || !deck || cloud === null) {
       return undefined;
     }
-    let height = element.offsetHeight;
-    const resized = new ResizeObserver(() => {
-      const by = element.offsetHeight - height;
-      height = element.offsetHeight;
-      if (Math.abs(by) > 1 && !prefersReducedMotion()) {
-        hero.current?.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], {
-          duration: 260,
-          easing: "cubic-bezier(0.33, 1, 0.68, 1)",
-          fill: "backwards",
-          // It can still be on its way here.
+    const measure = () => ({ height: element.offsetHeight, cloud: cloud.offsetHeight });
+    let before = measure();
+    const resized = new ResizeObserver((entries) => {
+      const last = before;
+      before = measure();
+      const uncovered = before.cloud - last.cloud;
+      const by = before.height - last.height;
+      if (prefersReducedMotion()) {
+        return;
+      }
+      // Safari rounds a height up or down by where it stands.
+      if (uncovered > 1) {
+        element.animate([{ translate: `0 ${-uncovered}px` }, { translate: "0 0" }], ALONG);
+      } else if (Math.abs(by) > 1 && entries.every(({ target }) => target === element)) {
+        // It can still be on its way here.
+        cloud.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], {
+          ...ALONG,
           composite: "add",
         });
       }
     });
-    resized.observe(element);
+    for (const one of [element, deck, cloud]) {
+      resized.observe(one);
+    }
     return () => resized.disconnect();
   }, [card, hero]);
+}
+
+// agent-default (not a user rule): 2027-01-01 — how far from its end a card still counts as read to the end: less than a line.
+const END_PX = 16;
+
+/** Keeps the end of a card in view for who had scrolled to it, as a keyboard takes some of its height. */
+function useKeepsEnd(ref: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const scroller = ref.current;
+    if (scroller === null) {
+      return undefined;
+    }
+    let height = scroller.clientHeight;
+    let isAtEnd = false;
+    const scrolled = () => {
+      // A scroll that a new height brought about is told only after it.
+      if (scroller.clientHeight === height) {
+        const { scrollTop, scrollHeight } = scroller;
+        isAtEnd = scrollTop > 0 && scrollHeight - height - scrollTop < END_PX;
+      }
+    };
+    const resized = new ResizeObserver(() => {
+      height = scroller.clientHeight;
+      if (isAtEnd) {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+    });
+    scroller.addEventListener("scroll", scrolled, { passive: true });
+    resized.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", scrolled);
+      resized.disconnect();
+    };
+  }, [ref]);
 }
 
 function What({

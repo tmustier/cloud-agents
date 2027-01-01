@@ -38,6 +38,8 @@ With a fine pointer Enter sends and Shift+Enter writes another line. With a coar
 
 On iOS, the page lays out underneath the software keyboard and reads `visualViewport.height` for available room. Because iOS can misreport `visualViewport.height` after the device is rotated, `roomAbove` (`web/keyboard-room.ts`) cross-checks the reported height against the last trusted keyboard height (or 50% of screen height if none was observed) when no hardware keyboard is detected.
 
+While something is written on a Focus card, a phone hides the menu button, the offer of notifications, the count of cards and `+`, and a tall card covers the cloud, so that the card can reach from the clock to the keyboard (`web/places.css`). A card that was scrolled to its end stays there as the keyboard comes and goes.
+
 ### While the agent works
 
 At both widths the chat can update independently of the list. The phone’s Back label can count other agents with news. The owner can move between screens without stopping the run. Suggested replies wrap, including long words; the group can scroll vertically when it would take more than 30% of available height. “Yes” and “No” can send directly; other suggestions can populate the box for editing.

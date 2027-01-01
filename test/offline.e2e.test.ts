@@ -12554,6 +12554,60 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("gives a card of Focus all the room above an iPhone's keyboard, keeps its end in view and has the cloud come back with it", async () => {
+    const id = await start(
+      Array.from({ length: 60 }, (_, at) => `Quince ${at} is ripe.`).join("\n\n"),
+    );
+    await says(id, "assistant", "Quince 59 is ripe.");
+    const { page, until, press, during } = await openPage(
+      "/focus",
+      { width: 402, height: 874 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    await during(async () => {
+      const card = `document.querySelector(".focus-card:not([inert])")`;
+      const what = `${card}.querySelector(".what")`;
+      const toEnd = `${what}.scrollHeight - ${what}.clientHeight - ${what}.scrollTop`;
+      const isStill = `[${card}, document.querySelector(".hero")].every((one) => one.getAnimations().every((move) => move.playState !== "running"))`;
+      const places = async () =>
+        (
+          await page.run(`(() => {
+            const { top, bottom } = ${card}.getBoundingClientRect();
+            return { top: Math.round(top), bottom: Math.round(bottom) };
+          })()`)
+        ).value;
+      await until(`${card}?.querySelector(".last-said") !== null && ${isStill}`);
+      const before = await places();
+      expect(before).toMatchObject({ top: 72 });
+      await page.run(`${what}.scrollTop = ${what}.scrollHeight`);
+      await page.run(`(() => {
+        window.highest = 0;
+        const look = () => {
+          const { top } = document.querySelector(".hero").getBoundingClientRect();
+          window.highest = Math.min(window.highest, top);
+          requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+
+      await press(".focus-card:not([inert]) .reply-line");
+      await until(`document.documentElement.style.getPropertyValue("--page-height") === "478px"`);
+      await until(`${isStill} && ${toEnd} < 2`);
+      expect(await places()).toEqual({ top: 4, bottom: 470 });
+      const steppedAside = `[".bar button", ".hold-new"].map((one) => getComputedStyle(document.querySelector(".focus " + one)).visibility)`;
+      expect((await page.run(steppedAside)).value).toEqual(["hidden", "hidden"]);
+
+      await page.run(`document.activeElement.blur()`);
+      await until(`Math.round(${card}.getBoundingClientRect().top) === 72`);
+      await until(`${isStill} && ${toEnd} < 2`);
+      expect(await places()).toEqual(before);
+      expect((await page.run(steppedAside)).value).toEqual(["visible", "visible"]);
+      expect((await page.run("window.highest")).value, "the cloud's way from off the screen").toBe(
+        0,
+      );
+    });
+  });
+
   it("scrolls the results above an iPhone's keyboard, and opens one that a shaky finger presses", async () => {
     const id = await start("Prune the medlar", { name: "Medlar" });
     await says(id, "assistant", "You said: Prune the medlar");

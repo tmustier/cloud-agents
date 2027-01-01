@@ -787,8 +787,10 @@ main > .place {
   z-index: 0;
   flex: none;
   align-self: end;
+  --behind-card: 28px;
+
   inline-size: 104px;
-  margin-block-end: -28px;
+  margin-block-end: calc(-1 * var(--behind-card));
   margin-inline-end: 34px;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
@@ -1067,26 +1069,6 @@ main > .place {
     .dictation:has(~ .voice ~ .voice) {
       display: none;
     }
-  }
-}
-
-/*
- * agent-default (not a user rule): 2027-01-01 — on a screen this low, an iPad mini on its side included, a reply gets the
- * cloud's room too. Not asked of the container: iOS 27 then hides the cloud and goes on keeping its room.
- */
-@media (height <= 720px) {
-  :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) {
-    --around-writing: 32px;
-
-    .hero {
-      display: none;
-    }
-  }
-}
-
-@media (height < 500px) {
-  :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) > .bar {
-    visibility: hidden;
   }
 }
 
@@ -1867,7 +1849,10 @@ main > .place {
 
   .deck {
     padding-block: calc(56px + env(safe-area-inset-top)) var(--under-deck);
-    transition: padding-block-end 0s 400ms;
+    /* Safari takes no padding-block here. */
+    transition:
+      padding-block-start 0s 400ms,
+      padding-block-end 0s 400ms;
   }
 
   /* The cloud looks out beside the menu's button, not under it. */
@@ -1885,36 +1870,53 @@ main > .place {
     min-block-size: 56px;
   }
 
-  .focus > :is(.pager, .hold-new) {
+  .focus > :is(.bar, .pager, .hold-new) {
     transition: visibility 0s 400ms;
-  }
-
-  /* A phone closes its keyboard on the way to a press, which would miss a card that moved at once. */
-  .focus:has(.focus-card :is(input, textarea, [contenteditable="true"]):focus) {
-    --under-deck: 14px;
-
-    > :is(.deck, .pager, .hold-new) {
-      transition: none;
-    }
-
-    > :is(.pager, .hold-new) {
-      visibility: hidden;
-    }
-  }
-
-  /* Without the cloud the card would reach under the menu's button, which stays on a page this high. */
-  @media (500px <= height <= 720px) {
-    :root[style*="--page-height"]
-      .focus
-      > :not(.notifications-offer)
-      + .deck
-      > .focus-card[data-replying] {
-      margin-block-start: 44px;
-    }
   }
 
   .focus > .notifications-offer {
     margin-block-start: calc(var(--over) + 4px);
+    transition:
+      position 0s 400ms allow-discrete,
+      visibility 0s 400ms;
+  }
+
+  .hero {
+    min-block-size: var(--behind-card);
+    transition: flex-shrink 0s 400ms;
+  }
+
+  /* The sky goes on behind the bar that iOS shows above its keys. */
+  :root[style*="--page-height"] #root:has(> main > .place:not([data-under]) > .focus) {
+    background: color-mix(in srgb, var(--horizon) 94%, var(--dusk));
+  }
+
+  /* All but the card steps aside for writing. A phone closes its keyboard on the way to a press, which would miss a card that moved back at once. */
+  .focus:has(.focus-card :is(input, textarea, [contenteditable="true"]):focus) {
+    --under-deck: 8px;
+    --around-writing: 32px;
+
+    > :is(.bar, .notifications-offer, .deck, .pager, .hold-new),
+    .hero {
+      transition: none;
+    }
+
+    > :is(.bar, .notifications-offer, .pager, .hold-new) {
+      visibility: hidden;
+    }
+
+    > .notifications-offer {
+      position: absolute;
+    }
+
+    > .deck {
+      padding-block-start: calc(4px + env(safe-area-inset-top));
+    }
+
+    /* It goes behind the card before the card gives up any of its height. */
+    .hero {
+      flex-shrink: 10000;
+    }
   }
 
   .notifications-offer + .deck {
@@ -1955,5 +1957,19 @@ main > .place {
 
   :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) > .pager {
     display: none;
+  }
+
+  /*
+   * agent-default (not a user rule): 2027-01-01 — on a screen this low, such as an iPad mini on its side, a reply gets
+   * the cloud's room too. Not asked of the container: iOS 27 then hides the cloud and goes on keeping its room.
+   */
+  @media (height <= 720px) {
+    :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) {
+      --around-writing: 32px;
+
+      .hero {
+        display: none;
+      }
+    }
   }
 }
