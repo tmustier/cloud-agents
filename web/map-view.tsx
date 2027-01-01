@@ -384,6 +384,18 @@ function MapScreen({
     [focusPlace],
   );
 
+  const toggleDetail = useCallback(
+    (placeId: string) => {
+      if (placeId === detailId) {
+        setDetailId(undefined);
+        setExpanded(true);
+      } else {
+        openDetail(placeId);
+      }
+    },
+    [detailId, openDetail],
+  );
+
   const openSheet = useCallback((initialView: "map" | "list" = "map") => {
     setSheetView(initialView);
     setExpanded(true);
@@ -597,7 +609,7 @@ function MapScreen({
             if (isInside(event.target, "a, button")) {
               return;
             }
-            openDetail(place.id);
+            toggleDetail(place.id);
           }}
         >
           {firstPhoto !== undefined && (
@@ -641,7 +653,8 @@ function MapScreen({
                   type="button"
                   className="place-open-btn"
                   aria-label={`Details for ${place.name}`}
-                  onClick={() => openDetail(place.id)}
+                  aria-expanded={place.id === detailId}
+                  onClick={() => toggleDetail(place.id)}
                 >
                   ›
                 </button>
@@ -697,7 +710,7 @@ function MapScreen({
           if (isInside(event.target, "a, button")) {
             return;
           }
-          openDetail(place.id);
+          toggleDetail(place.id);
         }}
       >
         {firstPhoto !== undefined && (
@@ -741,7 +754,8 @@ function MapScreen({
                 type="button"
                 className="place-open-btn"
                 aria-label={`Details for ${place.name}`}
-                onClick={() => openDetail(place.id)}
+                aria-expanded={place.id === detailId}
+                onClick={() => toggleDetail(place.id)}
               >
                 ›
               </button>
@@ -1101,7 +1115,8 @@ function MapScreen({
             expanded={false}
             hasFilters={hasFilters}
             onSelect={(placeId) => selectFromPin(placeId, false)}
-            onOpenDetail={openDetail}
+            detailId={detailId}
+            onToggleDetail={toggleDetail}
             onExpand={() => openSheet("map")}
             onLocate={userLoc.locate}
           />
@@ -1217,7 +1232,8 @@ function MapScreen({
                           setDetailId(placeId);
                         }
                       }}
-                      onOpenDetail={openDetail}
+                      detailId={detailId}
+                      onToggleDetail={toggleDetail}
                       onLocate={userLoc.locate}
                     />
                   </div>

@@ -240,7 +240,8 @@ export function SlippyMap({
   hasFilters = false,
   hasPicked = false,
   onSelect,
-  onOpenDetail,
+  detailId,
+  onToggleDetail,
   onExpand,
   onLocate,
 }: {
@@ -266,7 +267,9 @@ export function SlippyMap({
   /** True when the picked summary footer is open below the full-screen carousel. */
   hasPicked?: boolean;
   onSelect: (id: string) => void;
-  onOpenDetail?: (id: string) => void;
+  /** The place whose details are open, also beside the map. */
+  detailId?: string | undefined;
+  onToggleDetail?: (id: string) => void;
   onExpand?: () => void;
   onLocate?: () => void;
 }) {
@@ -733,8 +736,8 @@ export function SlippyMap({
                 ["--pin-color" as string]: color,
               }}
               onClick={() => {
-                if (isSelected && onOpenDetail !== undefined) {
-                  onOpenDetail(place.id);
+                if (isSelected && onToggleDetail !== undefined) {
+                  onToggleDetail(place.id);
                 } else {
                   onSelect(place.id);
                 }
@@ -764,10 +767,11 @@ export function SlippyMap({
               style={{
                 transform: `translate(${Math.max(96, Math.min(size.width - 96, selectedScreen.x))}px, ${Math.max(pad.top + 8, selectedScreen.y - 24)}px)`,
               }}
-              onClick={() => onOpenDetail?.(selectedPin.place.id)}
+              aria-expanded={selectedPin.place.id === detailId}
+              onClick={() => onToggleDetail?.(selectedPin.place.id)}
             >
               <strong>{selectedPin.place.name}</strong>
-              {onOpenDetail !== undefined && (
+              {onToggleDetail !== undefined && (
                 <span className="pin-callout-more" aria-hidden="true">
                   ›
                 </span>

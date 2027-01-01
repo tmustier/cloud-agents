@@ -3809,6 +3809,11 @@ img[data-awaited] {
   line-height: 1;
 }
 
+.place-open-btn[aria-expanded="true"] {
+  background: var(--fill);
+  color: var(--semantic-color-text-primary);
+}
+
 .place-card-compact {
   flex-direction: row;
   align-items: stretch;

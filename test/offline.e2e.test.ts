@@ -9080,6 +9080,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".map-sheet") !== null && document.querySelector(".place-detail") === null`,
         );
+        for (const opener of [
+          '.map-sheet [aria-label="Details for Kiln"]',
+          ".map-sheet .pin-callout",
+          ".map-sheet .map-pin[data-selected]",
+        ]) {
+          await press(opener);
+          await until(`document.querySelector(".place-detail h2")?.textContent === "Kiln"`);
+          await press(opener);
+          await until(
+            `document.querySelector(".map-sheet") !== null && document.querySelector(".place-detail") === null`,
+          );
+        }
         const tileZoom = `Number(document.querySelector('.map-sheet .slippy-tiles img')?.src.split('/').at(-3))`;
         const { value: zoom } = await page.run(`(() => {
           const before = ${tileZoom};
