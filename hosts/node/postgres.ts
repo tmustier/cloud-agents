@@ -3,7 +3,8 @@ import type { BlobMeta, BlobStore, Log } from "./ports.ts";
 
 /** Any Postgres. */
 export async function postgres(pool: Pool): Promise<{ log: Log; blobs: BlobStore }> {
-  await pool.query(`CREATE TABLE IF NOT EXISTS log_entries (name text, at bigint, entry bytea, PRIMARY KEY (name, at));
+  // Postgres fails one of two servers that make the same table at the same moment.
+  await pool.query(`SELECT pg_advisory_xact_lock(7263549); CREATE TABLE IF NOT EXISTS log_entries (name text, at bigint, entry bytea, PRIMARY KEY (name, at));
     CREATE TABLE IF NOT EXISTS log_bases (name text PRIMARY KEY, at bigint, bytes bytea);
     CREATE TABLE IF NOT EXISTS blobs (key text COLLATE "C" PRIMARY KEY, bytes bytea, etag text, uploaded bigint, http jsonb, custom jsonb)`);
   const rows = async (text: string, values: Array<unknown>) => (await pool.query({ name: text.slice(0, 60), text, values })).rows;

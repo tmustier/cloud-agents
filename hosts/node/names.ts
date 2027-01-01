@@ -248,7 +248,7 @@ export function bucket(store: BlobStore) {
     return done;
   };
   const upload = (key: string, uploadId: string) => {
-    const part = (number: number) => `\0parts/${uploadId}/${String(number).padStart(5, "0")}`;
+    const part = (number: number) => `\u0001parts/${uploadId}/${String(number).padStart(5, "0")}`;
     return {
       key,
       uploadId,
@@ -257,7 +257,7 @@ export function bucket(store: BlobStore) {
         etag: (await store.write(part(partNumber), bytesOf(body), { http: {}, custom: {} })).etag,
       }),
       complete: async (parts: Array<{ partNumber: number }>) => {
-        const of = await store.head(`\0uploads/${uploadId}`);
+        const of = await store.head(`\u0001uploads/${uploadId}`);
         if (of === undefined) {
           throw new Error("completeMultipartUpload: The specified multipart upload does not exist. (10024)");
         }
@@ -269,10 +269,10 @@ export function bucket(store: BlobStore) {
           })(),
         );
         const meta = await store.write(key, whole as Any, of);
-        await store.delete([...(await store.keys(`\0parts/${uploadId}/`)), `\0uploads/${uploadId}`]);
+        await store.delete([...(await store.keys(`\u0001parts/${uploadId}/`)), `\u0001uploads/${uploadId}`]);
         return described(key, meta);
       },
-      abort: async () => store.delete([...(await store.keys(`\0parts/${uploadId}/`)), `\0uploads/${uploadId}`]),
+      abort: async () => store.delete([...(await store.keys(`\u0001parts/${uploadId}/`)), `\u0001uploads/${uploadId}`]),
     };
   };
   return {
@@ -314,7 +314,7 @@ export function bucket(store: BlobStore) {
     delete: async (keys: string | Array<string>) => store.delete([keys].flat()),
     list: async ({ prefix = "", limit = 1000, cursor, startAfter, delimiter }: Any = {}) => {
       const after = cursor ?? startAfter;
-      const all = (await store.keys(prefix)).filter((key) => !key.startsWith("\0") && (after === undefined || key > after));
+      const all = (await store.keys(prefix)).filter((key) => !key.startsWith("\u0001") && (after === undefined || key > after));
       const folders = new Set<string>();
       const plain = all.filter((key) => {
         const at = delimiter === undefined ? -1 : key.indexOf(delimiter, prefix.length);
@@ -336,7 +336,7 @@ export function bucket(store: BlobStore) {
     },
     createMultipartUpload: async (key: string, of: Any = {}) => {
       const uploadId = crypto.randomUUID();
-      await store.write(`\0uploads/${uploadId}`, new Uint8Array(), {
+      await store.write(`\u0001uploads/${uploadId}`, new Uint8Array(), {
         http: httpOf(of.httpMetadata),
         custom: { ...of.customMetadata },
       });
