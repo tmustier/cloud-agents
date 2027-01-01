@@ -8,6 +8,10 @@ if (process.env["CLOUD_AGENTS_OFFLINE"] === "1") {
 }
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
 const worker = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
+// The deploy of a test copy gives it all the settings it is to have.
+if (worker.startsWith("cloud-agents-test-")) {
+  process.exit(0);
+}
 /** Those that cloudflare.config.ts gives a value when none is set. */
 const COMPUTED = new Set(["ACCOUNT_ID", "WORKER_ORIGIN", "SANDBOX_INSTANCE", "KNOWLEDGE_BASE"]);
 /** Plain-text settings whose default value matches an unset environment variable. */

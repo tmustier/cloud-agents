@@ -413,6 +413,18 @@ describe("cloud-agents init", () => {
     expect(checkRes.stderr).toContain("CLOUD_AGENTS_OFFLINE=1");
   });
 
+  it("lets the deploy of a test copy drop a setting it had", () => {
+    const { status } = spawnSync(process.execPath, ["scripts/check-settings.mjs"], {
+      env: {
+        ...process.env,
+        CLOUD_AGENTS_OFFLINE: "",
+        CLOUD_AGENTS_WORKER: "cloud-agents-test-one",
+        CLOUDFLARE_ACCOUNT_ID: "none",
+      },
+    });
+    expect(status).toBe(0);
+  });
+
   it("rejects reserved or invalid owner handles before writing any files", async () => {
     const cwd = makeTempDir("init-bad-");
     const configDir = makeTempDir("init-bad-cfg-");
