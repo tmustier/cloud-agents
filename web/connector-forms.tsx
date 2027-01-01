@@ -200,7 +200,7 @@ export function SenderForm({
       submit={() => give(trimmed(app))}
       onClose={onClose}
     >
-      <p>Once for this Gmail account: Google gives you an ID and a secret, which go in here.</p>
+      <p>You do this once per Gmail account. Google gives you an ID and a secret to enter here.</p>
       <ol className="how-to">
         <CopyAddress address={redirectUri} />
         <li>
@@ -214,8 +214,8 @@ export function SenderForm({
       </ol>
       <AppFields app={app} onChange={change} />
       <p className="quiet">
-        This lets cloud-agents manage drafts and send, not open your other mail. If Google says the
-        app isn’t verified, press “Advanced” and go on: the app is your own.
+        cloud-agents can then manage drafts and send, but not read your other mail. If Google says
+        the app isn’t verified, press “Advanced” and continue: it’s your own app.
       </p>
     </Form>
   );

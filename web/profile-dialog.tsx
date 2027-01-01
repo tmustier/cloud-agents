@@ -144,7 +144,7 @@ export function ProfileDialog({
             )}
             <p className="quiet">
               Restores saved Chrome sign-ins when this sandbox starts. Anything in the sandbox can
-              use them; concurrent sandboxes on the same profile overwrite each other on save.
+              use them. If two sandboxes use the same profile at once, the last save wins.
             </p>
             <Notice problem={action.problem} />
           </>

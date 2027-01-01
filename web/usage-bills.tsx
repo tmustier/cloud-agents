@@ -145,7 +145,7 @@ function Report({
         {project !== undefined && ` in ${places.projectName(project)}`}
         {part !== undefined && ` for ${part.part}`}
         <span className="quiet">
-          Estimate, after what your plans include.
+          Estimate, excluding what your plans include.
           {isMonth && plans > 0 && ` ${costText(plans)} of it is fixed.`}
           {project !== undefined &&
             worth > 0 &&
@@ -387,8 +387,8 @@ function GitHubKey({ refresh, onSaved }: { refresh: () => Promise<void>; onSaved
   return (
     <>
       <p className="quiet">
-        GitHub shows charges only to a key that may read your plan. The link has it filled in: press
-        Generate token there, copy it and paste it here.
+        GitHub needs a key that can read your plan. The link fills in the form: press Generate
+        token, then paste the token here.
       </p>
       <ButtonLink href={NEW_BILLING_TOKEN} target="_blank" rel="noreferrer" hierarchy="secondary">
         Make a key on GitHub

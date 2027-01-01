@@ -219,7 +219,8 @@ function ProjectForm({
       </label>
       {size !== null && (
         <p className="quiet">
-          For its agents’ next starts. Larger sandboxes cost more on Cloudflare, also while idle.
+          Applies the next time its agents start. Larger sandboxes cost more on Cloudflare, even
+          when idle.
         </p>
       )}
       {shares && (

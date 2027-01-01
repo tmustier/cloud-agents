@@ -30,8 +30,8 @@ export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<Pr
           label="Chrome profiles"
           note={
             profiles.length === 0
-              ? "Sign in once in a sandbox Desktop, then reuse the profile across cloud agents. Anything running in a sandbox with a profile can use its sign-ins."
-              : "Anything running in a sandbox with a profile can use its sign-ins. If two sandboxes run the same profile at once, the last save wins."
+              ? "Sign in once on an agent’s desktop, then reuse those sign-ins with other agents. Anything in a sandbox with a profile can use them."
+              : "Anything in a sandbox with a profile can use its sign-ins. If two sandboxes use the same profile at once, the last save wins."
           }
         >
           {profiles.map((profile) => (
@@ -39,8 +39,7 @@ export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<Pr
               {() => (
                 <>
                   <p className="quiet">
-                    Restores cookies and site data into sandbox Chrome, and saves changes every two
-                    minutes and on stop.
+                    Saves cookies and site data every two minutes and when the sandbox stops.
                   </p>
                   <Act
                     label="Delete"

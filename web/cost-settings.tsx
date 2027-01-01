@@ -166,8 +166,7 @@ export function WarmthSetting({ isOn }: { isOn: boolean }) {
           />
           <p className="quiet">
             Claude’s cache expires after an hour, and continuing a chat then costs up to 80 times as
-            much. Warming re-reads an idle agent’s chat every 55 minutes, for as long as it is
-            likely to save money.
+            much. Warming re-reads idle chats every 55 minutes while that’s likely to save money.
           </p>
           <Notice problem={action.problem} />
         </div>
@@ -310,17 +309,17 @@ function SleepForm({
       }
     >
       <p className="quiet">
-        Sooner costs less. A stopped sandbox keeps its files, but the next command waits for it to
-        start again, and programs that ran in it have ended.
+        Stopping sooner costs less. Files are kept, but running programs end and the next command
+        waits for a restart.
       </p>
       <Amount label="Minutes after an agent’s last command" value={quiet} onChange={setQuiet} />
       <Amount
-        label="Minutes while a program still waits there"
+        label="Minutes while a program is still running"
         value={programs}
         onChange={setPrograms}
       />
       <Amount
-        label="Minutes after you used it or wrote to its agent"
+        label="Minutes after you used it or messaged its agent"
         value={used}
         onChange={setUsed}
       />

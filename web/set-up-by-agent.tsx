@@ -63,8 +63,8 @@ export function SetUpByAgent({
   return (
     <div className="fields">
       <p>
-        Google wants an app of your own for each account. An agent makes it on its desktop, and you
-        sign in to Google when it asks. There is nothing to copy.
+        Google requires your own app for each account. An agent creates it on its desktop; you just
+        sign in to Google when asked.
       </p>
       <Notice problem={action.problem} />
       <div className="does">

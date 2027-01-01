@@ -67,8 +67,7 @@ function Steps() {
         to Home Screen.
       </p>
       <p>
-        Chrome, Safari and most other browsers have it. The one inside another app may not:{" "}
-        <a href={inSafari()}>open in Safari</a>.
+        Not there? You may be in another app’s browser: <a href={inSafari()}>open in Safari</a>.
       </p>
     </>
   );

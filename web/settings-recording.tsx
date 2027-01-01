@@ -22,7 +22,7 @@ export function RecordingSettings({ workspace }: { workspace: Workspace }) {
   return (
     <Group
       label="Record app activity"
-      note="On all your devices. Your agents can read it for 30 days, to fix problems and adapt the app to how you use it. It includes what you press, the screens you open, keyboard behaviour, slow moments and errors, but never what you write."
+      note="Helps your agents fix and improve the app. Records taps, pages you open, slowdowns and errors on all your devices, never what you type. Deleted after 30 days."
     >
       <div className="item-head">
         <span className="what" role={pending ? "status" : undefined}>
