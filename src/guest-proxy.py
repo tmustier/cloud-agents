@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import asyncio
 import base64
+import errno
 import hashlib
 from email.errors import MultipartInvariantViolationDefect
 from email.parser import HeaderParser
@@ -285,6 +286,19 @@ async def replies(reader):
                 close_once(response.writer)
 
 
+async def listen(handler, port):
+    loop = asyncio.get_running_loop()
+    # agent-default (not a user rule): 2027-01-01 — a proxy that ends lets go of its lock before its ports.
+    until = loop.time() + 10
+    while True:
+        try:
+            return await asyncio.start_server(handler, '127.0.0.1', port)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE or loop.time() > until:
+                raise
+        await asyncio.sleep(0.02)
+
+
 async def main():
     global output
     loop = asyncio.get_running_loop()
@@ -295,8 +309,8 @@ async def main():
     with take_over():
         ensure_ca()
         # agent-default (not a user rule): 2026-12-30 — adjacent loopback port for browser traffic.
-        async with (await asyncio.start_server(proxy, '127.0.0.1', 18443),
-                    await asyncio.start_server(functools.partial(proxy, browser=True), '127.0.0.1', 18444)):
+        async with (await listen(proxy, 18443),
+                    await listen(functools.partial(proxy, browser=True), 18444)):
             await send(0, b'Y')
             await replies(reader)
             output.close()

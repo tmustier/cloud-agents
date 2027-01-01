@@ -60,6 +60,18 @@ it.each(["error", "eof"])(
   },
 );
 
+it("tries again when the first connection to a machine that just woke fails", async () => {
+  const connect = vi
+    .fn(async () => tunnel().response)
+    .mockRejectedValueOnce(new Error("address already in use"));
+  const network = new GuestNetwork(connect);
+  const waiting = network.ensure("a");
+  await vi.advanceTimersByTimeAsync(10);
+  await waiting;
+  expect(connect).toHaveBeenCalledTimes(2);
+  await network.disconnect();
+});
+
 it("backs off and stops even when each new tunnel reports ready then drops", async () => {
   const connect = vi.fn(async () => new Response(""));
   const network = new GuestNetwork(connect);

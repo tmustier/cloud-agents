@@ -165,10 +165,15 @@ with tempfile.TemporaryDirectory() as root:
         proxy = f'http://127.0.0.1:{sock.getsockname()[1]}'
         browser_port = browser_sock.getsockname()[1]
         source = 'import socket\n' + source
+        # As with real ports, the first tries find them still held by the proxy that is ending.
+        source = source.replace("return await asyncio.start_server(handler, '127.0.0.1', port)", """if not hasattr(listen, 'tried'):
+                listen.tried = True
+                raise OSError(errno.EADDRINUSE, 'address already in use')
+            return await asyncio.start_server(handler, sock=socket.socket(fileno=port))""")
         for old, new in [('/etc/cloudflare/certs/cloudflare-containers-ca.crt', str(ca)),
                          ('/var/lib/guest-proxy', root + '/private'),
-                         ("'127.0.0.1', 18443", f'sock=socket.socket(fileno={sock.fileno()})'),
-                         ("'127.0.0.1', 18444", f'sock=socket.socket(fileno={browser_sock.fileno()})')]:
+                         ('proxy, 18443', f'proxy, {sock.fileno()}'),
+                         ('browser=True), 18444', f'browser=True), {browser_sock.fileno()}')]:
             assert source.count(old) == 1
             source = source.replace(old, new)
         stale = start()

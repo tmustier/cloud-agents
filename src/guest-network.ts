@@ -1,6 +1,7 @@
 import type { MachineProcess } from "./sandbox-machine";
 import type { BrokenRequest } from "./guest-tunnel";
 import { guestTunnel } from "./guest-tunnel";
+import { formatError } from "./parse";
 
 /**
  * Where an agent's relay runs. Every frame crosses between it and the machine, so it belongs beside the machine, not
@@ -107,7 +108,8 @@ async function startGuestNetwork(
     ]);
   } catch (error) {
     process.kill();
-    throw error;
+    const said = stderr();
+    throw said === "" ? error : new Error(`${formatError(error)}: ${said}`, { cause: error });
   }
   void closed.catch(() => process.kill());
   return { closed, stop: () => process.kill(), stderr };
@@ -241,6 +243,7 @@ type Session = {
   ready: PromiseWithResolvers<void>;
   phase: SessionPhase;
   retries: number;
+  hasConnected: boolean;
 };
 
 export class GuestNetwork {
@@ -276,6 +279,7 @@ export class GuestNetwork {
           ),
         },
         retries: 0,
+        hasConnected: false,
       };
       this.#session = session;
       void this.#open(session);
@@ -294,11 +298,7 @@ export class GuestNetwork {
       }
       reader = response.body.getReader();
     } catch (error) {
-      if (session.retries) {
-        this.#retry(session);
-      } else {
-        this.#stop(session, error, "failed");
-      }
+      this.#retry(session, error);
       return;
     }
     if (session.phase.kind === "connecting") {
@@ -308,6 +308,7 @@ export class GuestNetwork {
       clearTimeout(session.phase.deadline);
     }
     session.phase = { kind: "connected", reader };
+    session.hasConnected = true;
     session.ready.resolve();
     const started = Date.now();
     const lost = () => {
@@ -325,7 +326,7 @@ export class GuestNetwork {
     };
     await drain().then(lost, lost);
   }
-  #retry(session: Session) {
+  #retry(session: Session, cause?: unknown) {
     if (session.failure.signal.aborted) {
       return;
     }
@@ -340,7 +341,9 @@ export class GuestNetwork {
     const failed = () =>
       this.#stop(
         session,
-        new Error("Guest network disconnected and could not reconnect"),
+        session.hasConnected || cause === undefined
+          ? new Error("Guest network disconnected and could not reconnect", { cause })
+          : cause,
         "failed",
       );
     if (delay === undefined) {

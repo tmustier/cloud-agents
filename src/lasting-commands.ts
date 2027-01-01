@@ -81,17 +81,24 @@ if flock -w ${FOLLOW_SECONDS} "$1/lock" true; then
 fi
 `;
 
-const FOLLOW = String.raw`
+/** Follows a command's output from its byte `from`, of which the first is 1. */
+const follow = (from = 1) => String.raw`
 tries=0
 while [ ! -e "$1/pid" ] && [ "$tries" -lt 100 ]; do sleep ${FOLLOW_SECONDS}; tries=$((tries + 1)); done
 flock "$1/lock" true &
-tail -c +1 -f -s ${FOLLOW_SECONDS} --pid=$! "$1/out" 2>/dev/null
+tail -c +${from} -f -s ${FOLLOW_SECONDS} --pid=$! "$1/out" 2>/dev/null
 exit "$(cat "$1/exit" 2>/dev/null || echo 137)"
 `;
 
 /** Ends everything the command started, also what outlived its shell. */
 export const killCommand = (id: string) =>
   `[ ! -e ${folderOf(id)}/pid ] || pkill -KILL -s "$(cat ${folderOf(id)}/pid)"`;
+
+/**
+ * Whether the machine is there again with its programs, for a command whose connection ended: waits while it may still
+ * come back. False when it is gone, or when something other than the connection failed since `begun`.
+ */
+export type IsBack = (begun: number) => Promise<boolean>;
 
 /**
  * Runs a command apart from the connection that asked for it, so that it goes on when a deploy restarts the agent's
@@ -101,14 +108,17 @@ export class LastingEnv extends RemoteExecutionEnv {
   readonly #run: CommandRun;
   readonly #history: CommandHistory;
   readonly #kill: (id: string) => Promise<void>;
+  readonly #isBack: IsBack;
 
   constructor(
     options: RemoteExecutionEnvOptions,
     run: CommandRun,
     kill: (id: string) => Promise<void>,
     history: CommandHistory,
+    isBack: IsBack = async () => false,
   ) {
     super(options);
+    this.#isBack = isBack;
     this.#run = run;
     this.#history = history;
     this.#kill = kill;
@@ -139,23 +149,35 @@ export class LastingEnv extends RemoteExecutionEnv {
     const seconds = timeout === undefined ? "" : String(timeout);
     const milliseconds = timeout === undefined ? "" : String(Math.floor(timeout * 1000));
     const sweep = !isRestarted && this.#history.takeSweep();
-    const script = isRestarted ? FOLLOW : (sweep ? CLEAN : "") + START + FOLLOW;
-    const result = await super.exec(
-      [
-        "sh",
-        "-c",
-        script,
-        "sh",
-        folder,
-        command,
-        seconds,
-        milliseconds,
-        RUN,
-        ...(sweep ? [this.#history.root] : []),
-      ],
-      rest,
-      context,
-    );
+    const follower = [folder, command, seconds, milliseconds, RUN];
+    let received = 0;
+    const counted: ShellExecOptions = {
+      ...rest,
+      onOutput: (text, from, info) => {
+        received += Buffer.byteLength(text) + (info.skipped?.bytes ?? 0);
+        rest.onOutput?.(text, from, info);
+      },
+    };
+    const run = async (script: string, args: ReadonlyArray<string>) => {
+      const begun = Date.now();
+      const ended = await super.exec(["sh", "-c", script, "sh", ...args], counted, context);
+      return { ended, begun };
+    };
+    let { ended: result, begun } = isRestarted
+      ? await run(follow(), follower)
+      : await run((sweep ? CLEAN : "") + START + follow(), [
+          ...follower,
+          ...(sweep ? [this.#history.root] : []),
+        ]);
+    while (
+      !result.ok &&
+      result.error.code === "unknown" &&
+      !context.abortSignal?.aborted &&
+      (await this.#isBack(begun)) &&
+      (await this.exists(folder, context).then((kept) => kept.ok && kept.value))
+    ) {
+      ({ ended: result, begun } = await run(follow(received + 1), follower));
+    }
     if (!result.ok) {
       await this.#kill(id);
       return result;

@@ -1,9 +1,12 @@
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Connection, localDaemon } from "@earendil-works/pi-env";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { CommandHistory, LastingEnv } from "../src/lasting-commands.ts";
 
 describe.runIf(process.platform === "linux")("lasting shell commands", () => {
@@ -64,6 +67,61 @@ describe.runIf(process.platform === "linux")("lasting shell commands", () => {
     expect(short).toEqual({ output: "foobar", exit: 42 });
     expect(large).toEqual({ output: "x".repeat(200_000), exit: 0 });
     expect(await run("short", "echo unexpected", true)).toEqual(short);
+  });
+
+  it("goes on with a command whose connection ends, each byte of its output once", async () => {
+    let daemon: ChildProcess | undefined;
+    const lossy = new Connection({
+      transport: async (token, events) => {
+        const started = spawn(localDaemon(), ["serve", "--token", token]);
+        daemon = started;
+        started.stdout.on("data", (bytes: Buffer) => events.data(new Uint8Array(bytes)));
+        started.on("exit", () => events.end("machine paused"));
+        return {
+          write: (bytes) => void started.stdin.write(bytes),
+          close: () => void started.kill(),
+        };
+      },
+    });
+    const isBack = vi.fn(async () => true);
+    const kill = vi.fn(async () => {});
+    const env = new LastingEnv(
+      { connection: lossy, cwd: root, id: "test" },
+      { id: "cut-off", isRestarted: false },
+      kill,
+      history,
+      isBack,
+    );
+    let output = "";
+    const script =
+      'for i in $(seq 1 6); do echo "é $i" | tee -a cut-off-runs; sleep .15; done; exit 3';
+    const result = await env.exec(
+      script,
+      {
+        onOutput: (text) => {
+          output += text;
+          if (/é [24]\n$/.test(output)) {
+            daemon?.kill("SIGKILL");
+          }
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const lines = "é 1\né 2\né 3\né 4\né 5\né 6\n";
+    expect({ result, output }).toEqual({
+      result: { ok: true, value: { exitCode: 3 } },
+      output: lines,
+    });
+    expect(await readFile(join(root, "cut-off-runs"), "utf8")).toBe(lines);
+    expect(isBack).toHaveBeenCalledTimes(2);
+    expect(kill).not.toHaveBeenCalled();
+    isBack.mockResolvedValue(false);
+    const lost = env.exec("sleep 5", {}, BACKGROUND_CONTEXT);
+    await sleep(200);
+    daemon?.kill("SIGKILL");
+    expect((await lost).ok).toBe(false);
+    expect(kill).toHaveBeenCalledOnce();
+    await lossy.close();
   });
 
   it("releases the lock on death without passing it to user processes", async () => {

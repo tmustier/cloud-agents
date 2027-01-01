@@ -130,7 +130,11 @@ it("unpins a vanished Sailbox when opening its guest tunnel fails after a Worker
     runtime: unexpected,
   });
   await machine.configure({ routed: false, egress: () => fake<Fetcher>({}) });
-  await expect(machine.ensureNetwork()).rejects.toThrow("cannot tunnel");
+  vi.useFakeTimers();
+  const failed = expect(machine.ensureNetwork()).rejects.toThrow("cannot tunnel");
+  await vi.runAllTimersAsync();
+  await failed;
+  vi.useRealTimers();
   expect(machine.running).toBe(false);
   expect(machine.paused).toBe(false);
   expect(save).toHaveBeenCalledWith(undefined);

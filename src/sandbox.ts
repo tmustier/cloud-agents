@@ -25,7 +25,7 @@ import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import { Connection, isConnectionLost, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type {
   ConnectionOptions,
   RemoteExecutionEnvOptions,
@@ -142,6 +142,9 @@ export type KnowledgeBase = Pick<R2Bucket, "head" | "get">;
 /** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
 const ENVIRONMENT = "/run/agent-environment";
 const SECRETS = "/run/agent-secrets";
+// agent-default (not a user rule): 2027-01-01 — E2B machines were back 7 to 20 seconds after E2B paused them.
+const COMEBACK_MS = 60_000;
+
 // A name that does not resolve or a connection reset is worth retrying: Cloudflare's network drops both now and then.
 const FETCH_SECRETS = `curl -fsS --retry 3 --retry-all-errors --cacert ${CA} https://${ENVIRONMENT_HOST}/`;
 /**
@@ -477,6 +480,8 @@ echo "$1" > ${KB}/image.etag`;
 type ConnectionPayload = Parameters<Connection["request"]>[1];
 
 class TrackedConnection extends Connection {
+  /** When a request last ended because the connection did. */
+  lostAt = 0;
   readonly #onStart: () => void;
   readonly #onFinish: () => void;
 
@@ -494,6 +499,11 @@ class TrackedConnection extends Connection {
     this.#onStart();
     try {
       return await super.request(op, json, options);
+    } catch (error) {
+      if (isConnectionLost(error)) {
+        this.lostAt = Date.now();
+      }
+      throw error;
     } finally {
       this.#onFinish();
     }
@@ -692,7 +702,7 @@ export class Sandbox {
   #routine: ReturnType<typeof setTimeout> | undefined;
   /** Counts what may have changed files, to notice changes made during a backup. */
   #marks = 0;
-  #current: { gen: symbol; connection: Connection; env: ExecutionEnv } | undefined;
+  #current: { gen: symbol; connection: TrackedConnection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
   #heldBy: string | undefined;
@@ -1458,8 +1468,10 @@ fi`,
 
   /** The environment for one command that outlives a restart of the agent's object. */
   envForCommand(run: CommandRun): ExecutionEnv {
+    const { connection } = this.#connect();
+    const { epoch } = this.#host;
     return new LastingEnv(
-      this.#envOptions(this.#connect().connection),
+      this.#envOptions(connection),
       run,
       async (id) => {
         if (this.#machine.running) {
@@ -1467,7 +1479,28 @@ fi`,
         }
       },
       this.#commandHistory,
+      async (begun) => connection.lostAt >= begun && this.#comesBack(epoch),
     );
+  }
+
+  /** Whether a machine that lost its connection, as one does that its provider paused, has its programs again. */
+  async #comesBack(epoch: number): Promise<boolean> {
+    const until = Date.now() + COMEBACK_MS;
+    while (
+      this.#host.epoch === epoch &&
+      (this.#machine.running || this.#machine.paused === true) &&
+      Date.now() < until
+    ) {
+      try {
+        await this.ready();
+        return true;
+      } catch {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        });
+      }
+    }
+    return false;
   }
 
   /** Changes a file in the environment made for it. */
@@ -1488,7 +1521,7 @@ fi`,
     };
   }
 
-  #connect(): { connection: Connection; env: ExecutionEnv } {
+  #connect(): { connection: TrackedConnection; env: ExecutionEnv } {
     if (this.#current === undefined) {
       const gen = Symbol();
       const epoch = this.#host.epoch;
@@ -2918,6 +2951,8 @@ CHECK`);
       Date.now() > before.at &&
       (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
     if (left?.split("\n").includes("working")) {
+      // What runs may need the network, which nobody else asks for while the agent waits.
+      await this.#machine.ensureNetwork?.().catch(() => {});
       this.#heldBy = "command or script running";
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
