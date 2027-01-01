@@ -1,3 +1,4 @@
+import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { AddIcon } from "@earendil-works/elanor-icons-react/add";
 import { AltRouteIcon } from "@earendil-works/elanor-icons-react/alt-route";

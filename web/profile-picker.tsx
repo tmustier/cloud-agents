@@ -1,3 +1,4 @@
+import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { AddIcon } from "@earendil-works/elanor-icons-react/add";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
