@@ -209,7 +209,7 @@ export type WorkspaceSnapshotRecord = {
 };
 
 /** What a save's container snapshot came to, for its log. */
-type Snapshotted = { snapshotSize?: number; snapshotError?: string };
+type Snapshotted = { snapshotSize?: number; snapshotError?: string; snapshotKept?: true };
 
 type Backup = {
   r2Key: string;
@@ -240,16 +240,16 @@ export function whySnapshotUnused(
   if (!start.canSnapshot) {
     return "unsupported";
   }
+  if (start.profile) {
+    return "profile";
+  }
   if (saved.containerSnapshotId === undefined) {
     return "none";
   }
   if (saved.image !== start.image) {
     return "image";
   }
-  if (start.moves) {
-    return "moves";
-  }
-  return start.profile ? "profile" : undefined;
+  return start.moves ? "moves" : undefined;
 }
 
 function backupOf(record: WorkspaceSnapshotRecord & { r2Key: string }): Backup {
@@ -1019,6 +1019,18 @@ export class Sandbox {
     }
   }
 
+  /**
+   * Whether the backup has no container snapshot that the next start could begin from, as after a routine save or
+   * one that couldn't take it: a machine that only runs scripts would otherwise start from the image every time.
+   */
+  async #lacksSnapshot(): Promise<boolean> {
+    if (this.#machine.snapshot === undefined || this.#profile.selected !== undefined) {
+      return false;
+    }
+    const saved = await this.#loadWorkspace();
+    return saved?.r2Key !== undefined && saved.containerSnapshotId === undefined;
+  }
+
   async #saveUnsaved(isRoutine = false): Promise<void> {
     if (this.dirty) {
       await this.saveWorkspace(isRoutine).catch(() => {});
@@ -1472,7 +1484,7 @@ fi`,
     if (last === undefined || !this.#machine.running) {
       return;
     }
-    if (this.dirty) {
+    if (this.dirty || (await this.#lacksSnapshot())) {
       await this.saveWorkspace();
     }
     // Someone may have come meanwhile.
@@ -1979,6 +1991,13 @@ fi`,
       } catch (error) {
         // Snapshot failure never discards the R2 backup or blocks container shutdown.
         snapshotted = { snapshotError: formatError(error) };
+        // Nothing in the workspace changed since the last snapshot, which still restores it; a save as the
+        // container shuts down can't take a new one.
+        const kept = reuse && existing.image === image ? existing.containerSnapshotId : undefined;
+        if (kept !== undefined) {
+          record.containerSnapshotId = kept;
+          snapshotted = { ...snapshotted, snapshotKept: true };
+        }
       }
     }
     const recording = Date.now();
@@ -3008,7 +3027,7 @@ CHECK`);
       ) {
         return Date.now() + BUSY_LOOK_MS;
       }
-    } else if (this.dirty) {
+    } else if (this.dirty || (await this.#lacksSnapshot())) {
       await this.saveWorkspace().catch(() => {});
     }
     // Someone may have come meanwhile.

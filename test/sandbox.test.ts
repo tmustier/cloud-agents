@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Observation } from "everystate";
 import { assertConforms } from "./conform";
-import { FORCED_SAVE_MS, parseNetworkWait } from "../src/sandbox";
+import { FORCED_SAVE_MS, parseNetworkWait, whySnapshotUnused } from "../src/sandbox";
 import { isJsonObject } from "../src/parse";
 import type { SandboxSleep } from "../src/cost-settings";
 import type { Size, SizeChoice, SizeSample } from "../src/sandbox-size";
@@ -505,6 +505,24 @@ describe("workspace backups", () => {
     } finally {
       log.mockRestore();
     }
+    expect(state.record?.containerSnapshotId).toBeUndefined();
+  });
+
+  it("keeps the last snapshot when a save of an unchanged workspace can't take a new one", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.takesSnapshots = true;
+    state.files = "my work";
+    await sandbox.saveWorkspace();
+    expect(state.record?.containerSnapshotId).toBe("snapshot");
+    // As the container shuts down, a second save of the same files gets no snapshot.
+    state.takesSnapshots = false;
+    state.hasChanged = false;
+    await sandbox.saveWorkspace();
+    expect(state.record?.containerSnapshotId).toBe("snapshot");
+    state.hasChanged = true;
+    state.files = "more work";
+    await sandbox.saveWorkspace();
     expect(state.record?.containerSnapshotId).toBeUndefined();
   });
 
@@ -1722,6 +1740,24 @@ describe("workspace backups", () => {
     expect(state.notices).toEqual([expect.stringContaining("later changes are gone")]);
   });
 
+  it("takes a snapshot when it rests after a routine backup, which takes none", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.takesSnapshots = true;
+    sandbox.noteWork();
+    state.files = "my work";
+    await sandbox.saveWorkspace(true);
+    expect(sandbox.dirty).toBe(false);
+    expect(state.record?.containerSnapshotId).toBeUndefined();
+    state.hasChanged = false;
+    vi.setSystemTime(sandbox.restsAt);
+    await sandbox.rest();
+    expect(state.running).toBe(false);
+    expect(state.record?.containerSnapshotId).toBe("snapshot");
+    await sandbox.ready();
+    expect(state.starts.at(-1)).toBe("snapshot");
+  });
+
   it("keeps the machine if a new script starts while the previous one's files upload", async () => {
     const { sandbox, state } = setUp();
     await sandbox.startScript("first", "true", 10);
@@ -2616,5 +2652,20 @@ describe("parseNetworkWait", () => {
   });
   it("has no wait when the machine wrote none", () => {
     expect(parseNetworkWait("")).toEqual({ ms: undefined, network: undefined, fails: undefined });
+  });
+});
+
+describe("whySnapshotUnused", () => {
+  const start = { canSnapshot: true, image: "a", moves: false, profile: false };
+  it.each([
+    [undefined, start, undefined],
+    [{ r2Key: "k", image: "a" }, { ...start, canSnapshot: false }, "unsupported"],
+    [{ r2Key: "k", image: "a" }, { ...start, profile: true }, "profile"],
+    [{ r2Key: "k", image: "a" }, start, "none"],
+    [{ r2Key: "k", image: "b", containerSnapshotId: "s" }, start, "image"],
+    [{ r2Key: "k", image: "a", containerSnapshotId: "s" }, { ...start, moves: true }, "moves"],
+    [{ r2Key: "k", image: "a", containerSnapshotId: "s" }, start, undefined],
+  ] as const)("%j at %j: %s", (saved, at, why) => {
+    expect(whySnapshotUnused(saved && { savedAt: 0, ...saved }, at)).toBe(why);
   });
 });
