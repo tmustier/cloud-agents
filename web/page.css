@@ -6759,6 +6759,8 @@ img[data-awaited] {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  /* Room for a finger beyond the buttons, which the wrap would cut off. */
+  padding-block: 4px;
 }
 
 .steps .step {

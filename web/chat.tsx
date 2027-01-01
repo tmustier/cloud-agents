@@ -374,7 +374,7 @@ export function Chat({
   }, [viewport]);
   const answered = useRef<Answers>({ keys: [], last: undefined });
   /** The answer that the chat was brought to the start of, or whose end its reader went to. */
-  const begun = useRef<{ key: string; offset: number }>(undefined);
+  const begun = useRef<{ key: string; offset: number; within?: number }>(undefined);
   const passLast = useCallback(() => {
     const key = answered.current.keys.at(-1);
     begun.current = key === undefined ? undefined : { key, offset: 0 };
@@ -613,8 +613,10 @@ export function Chat({
     const { keys, last: newest } = answered.current;
     const isNew =
       newest !== undefined && keys.indexOf(newest) > keys.indexOf(begun.current?.key ?? "");
-    const hold = (key: string, offset: number) => {
-      begun.current = { key, offset };
+    const within = (answer: Element) =>
+      element.scrollTop + answer.getBoundingClientRect().top - top;
+    const hold = (key: string, offset: number, answer: Element) => {
+      begun.current = { key, offset, within: within(answer) };
       scrolledTo.current = element.scrollTop;
       setViewport(holdViewport(!nearEnd(element)));
     };
@@ -626,8 +628,15 @@ export function Chat({
         answer !== null &&
         !(isNew && Date.now() - openedAt.current < CATCHES_UP_MS)
       ) {
-        element.scrollTop += answer.getBoundingClientRect().top - top - held.offset;
-        hold(held.key, held.offset);
+        // The reader scrolled, which the browser has not told of yet: nothing else moved the answer.
+        const isScrolled =
+          Math.abs(element.scrollTop - scrolledTo.current) > 1 &&
+          held.within !== undefined &&
+          Math.abs(within(answer) - held.within) <= 1;
+        if (!isScrolled) {
+          element.scrollTop = within(answer) - held.offset;
+          hold(held.key, held.offset, answer);
+        }
         return;
       }
     }
@@ -641,7 +650,7 @@ export function Chat({
       const start = element.scrollTop + startOfExchange(element, answer) - top;
       if (start < element.scrollHeight - element.clientHeight - 1) {
         element.scrollTop = start;
-        hold(newest, answer.getBoundingClientRect().top - top);
+        hold(newest, answer.getBoundingClientRect().top - top, answer);
         return;
       }
     }
@@ -963,6 +972,9 @@ export function Chat({
       const viewport = changes.find((change) => change.target === view);
       if (viewport !== undefined) {
         laidOutFor.current = viewport.target.clientHeight;
+        if (isHoldingMode(viewportRef.current)) {
+          scrolledTo.current = viewport.target.scrollTop;
+        }
         setRoomForArrow(viewport.contentRect.height >= TO_END_SPACE);
       }
       if (view?.clientHeight === 0) {
