@@ -650,6 +650,7 @@ function Page() {
 }
 
 function SignedOutPage({ reason }: { reason: SignedOut }) {
+  useOpening(true);
   useSignInAgain(!reason.wasWriting && !reason.elsewhere);
   useNotificationsWhileSignedIn(true, false);
   useBadge(0);
@@ -665,6 +666,7 @@ function SignedOutPage({ reason }: { reason: SignedOut }) {
 
 function Resume({ ready }: { ready: () => void }) {
   const { value, isWhole, problem, refresh } = useAnswer(answers.person);
+  useOpening(true);
   useEffect(() => {
     if (value !== undefined && isWhole) {
       noteSignedIn(value.owner);
@@ -717,6 +719,8 @@ function Account() {
 }
 
 const fastRenderReady = preloadFastRender();
+// agent-default (not a user rule): 2027-01-01 — a fetch that never settles, as on an iPhone on 1 January, kept the cloud up for good.
+const AT_MOST_BEFORE_DRAWING_MS = 3000;
 followAppearance();
 keepShell();
 ignoreRounds();
@@ -743,7 +747,12 @@ if (root !== null) {
     },
   });
   // Until then the cloud of index.html is there; without the code the page draws what it can, and why.
-  await Promise.allSettled([first, fastRenderReady]);
+  await Promise.race([
+    Promise.allSettled([first, fastRenderReady]),
+    new Promise((resolve) => {
+      setTimeout(resolve, AT_MOST_BEFORE_DRAWING_MS);
+    }),
+  ]);
   drawn.render(
     <StrictMode>
       <Account />
