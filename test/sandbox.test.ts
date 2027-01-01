@@ -2401,10 +2401,20 @@ describe("starting from a project image", () => {
 
   it("makes no other image when setup puts more on each machine than an image has", async () => {
     const { sandbox, state } = setUpProject();
+    const kept = { ...KEPT, outside: "/usr/bin/tool" };
+    Object.assign(state, { kept, setUp: "def\n/usr/bin/tool\n" });
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(openedFrom(state)).toEqual(["new"]);
+    expect(state.kept).toBe(kept);
+  });
+
+  it("makes another image once setup puts nothing more on a machine than an image has", async () => {
+    const { sandbox, state } = setUpProject();
     Object.assign(state, { kept: { ...KEPT, outside: "/usr/bin/tool" }, setUp: "def\n" });
     await sandbox.prepare();
-    await scheduler.wait(20);
-    expect([openedFrom(state), released(state)]).toEqual([["new"], false]);
+    await vi.waitFor(() => expect(state.kept).toMatchObject({ commit: "def", begunAt: 1 }));
+    expect(state.kept).not.toHaveProperty("outside");
   });
 
   it("neither keeps nor uses an image while that is switched off", async () => {

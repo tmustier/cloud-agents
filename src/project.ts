@@ -292,8 +292,8 @@ if [ -z "$problem" ]; then
     cd /
     {
       echo "$commit"
-      # Setup has to run on every machine if it puts more there than what an image has.
-      [ ! -e ${FOLDER}/begun ] || find / -xdev \\( -path /workspace -o -path "$(readlink -f /workspace)" -o -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp -o -path /var/log -o -path ${LAYERS} -o -path ${SET_UP} -o -path "$HOME/.npm" -o -name __pycache__ \\) -prune -o -type f -cnewer ${FOLDER}/begun -print -quit 2>/dev/null
+      # Setup has to run on every machine if it puts more there than what an image has. Sailbox records commands in /state.
+      [ ! -e ${FOLDER}/begun ] || find / -xdev \\( -path /workspace -o -path "$(readlink -f /workspace)" -o -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /state -o -path /tmp -o -path /var/tmp -o -path /var/log -o -path ${LAYERS} -o -path ${SET_UP} -o -path "$HOME/.npm" -o -name __pycache__ \\) -prune -o -type f -cnewer ${FOLDER}/begun -print -quit 2>/dev/null
     } > ${HELD}.tmp
     mv ${HELD}.tmp ${HELD}
     for _ in $(seq $((hold * 20))); do [ -e ${HELD} ] || break; sleep 0.05; done

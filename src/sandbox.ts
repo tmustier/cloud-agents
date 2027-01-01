@@ -2685,8 +2685,7 @@ CHECK`);
         if (lostWork) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
-        // A setup that puts more on the machine than the image has runs each time, and another image would not change that.
-        const isKeeping = images !== undefined && opened?.outside === undefined;
+        const isKeeping = images !== undefined;
         stage = "launch";
         const launching = Date.now();
         const hardware = this.#read(READ_HARDWARE)
@@ -3328,6 +3327,11 @@ CHECK`);
     try {
       const [commit, outside] = (await this.#read(AWAIT_HELD)).trim().split("\n");
       if (!commit) {
+        return;
+      }
+      // Setup would run on top of another such image again.
+      if (outside && from?.outside) {
+        await this.#read(RELEASE);
         return;
       }
       const id = crypto.randomUUID();
