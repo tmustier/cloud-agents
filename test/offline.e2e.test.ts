@@ -9609,7 +9609,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("withdraws an untouched retry when the list confirms a start whose reply was lost", async () => {
+  it("takes a start whose reply was lost for started once the list confirms it", async () => {
     const { page, until, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {
       await shows("Claude Opus");
@@ -9626,8 +9626,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
         };
       })()`);
       await send("A late receipt");
-      await shows("Can’t reach the server.");
-      expect((await page.run(`${BOX}.textContent`)).value).toBe("A late receipt");
+      await shows("Waiting for a connection");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("");
       await page.run('releaseList(); window.dispatchEvent(new Event("online"))');
       await until(`${rowNamed("A late receipt")}?.querySelector("a[data-agent]") != null`);
       await until(`${BOX}.textContent === "" && !document.querySelector(".box .notice")`);
@@ -9864,15 +9864,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
         window.fetch = (input, init) => {
           if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
           window.starts.push(JSON.parse(init.body));
-          if (window.starts.length < 3) return Promise.reject(new TypeError("lost"));
+          if (window.starts.length < 3) return Promise.resolve(Response.json({ error: "No room" }, { status: 429 }));
           return new Promise(resolve => { window.release = () => resolve(ask(input, init)); });
         };
       })()`);
       await send("Start in the background");
-      await shows("Can’t reach the server.");
+      await shows("No room");
       await press('button[aria-label="Send"]');
       await until("window.starts.length === 2");
-      await shows("Can’t reach the server.");
+      await shows("No room");
       expect((await page.run("starts[0].requestId === starts[1].requestId")).value).toBe(true);
       await until(
         `[...document.querySelectorAll('.levels button')].some(one => one.textContent === (starts[1].thinking === 'low' ? 'High' : 'Low') && (one.click(), true))`,
@@ -10426,7 +10426,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
-      await shows("That wasn’t sent: No room. What you said is in New agent.");
+      await shows("Your task wasn’t sent: No room. What you said is in New agent.");
       await until(`${rowNamed("Mend the roof")} === undefined`);
       await isGone();
       await page.run(`document.querySelector(".hold-new .new").click()`);
@@ -10800,7 +10800,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Refused");
       await until(isList);
       await goOn("refuse");
-      await shows("The new agent didn’t start: No room.");
+      await shows("Your task wasn’t sent: No room. It’s back in New agent.");
       await until(`${rowNamed("Refused")} === undefined`);
       await open();
       await until(`${BOX}?.textContent === "Refused"`);
@@ -10868,7 +10868,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
         XMLHttpRequest.prototype.send = function (body) {
           window.uploads.push({
             go: () => post.call(this, body),
-            fail: () => this.dispatchEvent(new Event("error")),
+            fail: () => {
+              Object.defineProperty(this, "status", { value: 413 });
+              Object.defineProperty(this, "responseText", { value: '{"error":"Too large"}' });
+              this.dispatchEvent(new Event("load"));
+            },
           });
         };
       })()`);
@@ -11619,7 +11623,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         };
       })()`);
       await play();
-      await shows("The server answered 503");
+      await shows("Can’t reach the server.");
       expect((await page.run("contexts[0].state")).value).toBe("closed");
       await play();
       await until('window.heard === 2 && contexts[1]?.state === "closed"');
