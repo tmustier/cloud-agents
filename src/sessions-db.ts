@@ -219,10 +219,10 @@ export class Sessions extends DurableObject<Env> {
         await gzipLines(page),
         { httpMetadata: { contentType: "application/gzip" } },
       );
-    if (batch.toolCalls.rows.length > 0) {
-      await put("tool_calls", batch.toolCalls);
-    }
-    await put("messages", { ...batch.messages, rows });
+    await Promise.all([
+      ...(batch.toolCalls.rows.length > 0 ? [put("tool_calls", batch.toolCalls)] : []),
+      put("messages", { ...batch.messages, rows }),
+    ]);
     this.#store.forgetArchived(batch);
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(

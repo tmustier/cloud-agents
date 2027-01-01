@@ -107,6 +107,30 @@ export function isAgentWaiting({
   );
 }
 
+/** Whether a single helper agent is still eligible to have its old backups deleted. */
+export function isHelperWithOldBackups(
+  sql: StoredSql,
+  owner: string,
+  id: string,
+  agent: Waiting | undefined,
+  now: number,
+): boolean {
+  if (agent === undefined || isAgentWaiting(agent)) {
+    return false;
+  }
+  return (
+    sql
+      .exec(
+        `SELECT 1 FROM agents WHERE owner = ? AND id = ? AND parent_id IS NOT NULL AND updated_at < ?
+           AND (backups_deleted_at IS NULL OR backups_deleted_at < updated_at) LIMIT 1`,
+        owner,
+        id,
+        now - HELPER_BACKUPS_KEPT_MS,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** The agents that others started and whose files are to go, archived or not, those longest quiet first. */
 export function helpersWithOldBackups(
   sql: StoredSql,

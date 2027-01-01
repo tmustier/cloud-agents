@@ -11,6 +11,9 @@ export type FetchTexts = (
  * `cells` with each trimmed tool result fetched whole from its agent's transcript, up to `budget` of them; and how many
  * it could not fetch, which keep their start and end.
  */
+// agent-default (not a user rule): 2027-01-01 — distinct agents fetched at once for trimmed texts.
+const FETCH_PARALLEL = 12;
+
 export async function wholeTexts(
   cells: ReadonlyArray<ReadonlyArray<SqlValue>>,
   fetch: FetchTexts,
@@ -24,34 +27,44 @@ export async function wholeTexts(
       if (ref !== undefined) {
         count += 1;
         if (count <= budget) {
-          wanted.set(ref.agentId, [...(wanted.get(ref.agentId) ?? []), { row: at, column, ref }]);
+          let list = wanted.get(ref.agentId);
+          if (list === undefined) {
+            list = [];
+            wanted.set(ref.agentId, list);
+          }
+          list.push({ row: at, column, ref });
         }
       }
     }),
   );
   const rows = cells.map((row) => [...row]);
   let fetched = 0;
-  for (const [agentId, places] of wanted) {
-    const texts = await fetch(
-      agentId,
-      places.map(({ ref: { entry, seq } }) => ({ entry, seq })),
-    ).catch(() => places.map(() => null));
-    places.forEach(({ row, column, ref }, at) => {
-      const whole = texts[at];
-      const cell = rows[row]?.[column];
-      if (typeof whole === "string" && typeof cell === "string") {
-        const kept = keptOf(whole, ref);
-        if (cell.includes(kept)) {
-          rows[row]?.splice(
-            column,
-            1,
-            cell.replace(kept, () => whole),
-          );
-          fetched += 1;
+  const queue = [...wanted.entries()];
+  const worker = async () => {
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      const [agentId, places] = next;
+      const texts = await fetch(
+        agentId,
+        places.map(({ ref: { entry, seq } }) => ({ entry, seq })),
+      ).catch(() => places.map(() => null));
+      places.forEach(({ row, column, ref }, at) => {
+        const whole = texts[at];
+        const cell = rows[row]?.[column];
+        if (typeof whole === "string" && typeof cell === "string") {
+          const kept = keptOf(whole, ref);
+          if (cell.includes(kept)) {
+            rows[row]?.splice(
+              column,
+              1,
+              cell.replace(kept, () => whole),
+            );
+            fetched += 1;
+          }
         }
-      }
-    });
-  }
+      });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(FETCH_PARALLEL, queue.length) }, worker));
   return { rows, notFetched: count - fetched };
 }
 

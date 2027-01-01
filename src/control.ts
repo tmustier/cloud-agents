@@ -133,6 +133,7 @@ import {
   markPageStartsByRequestId,
   PAGE_STARTS_MARKED,
   helpersWithOldBackups,
+  isHelperWithOldBackups,
   withEarlierBackups,
   withOldBackups,
   writeAsked,
@@ -427,6 +428,21 @@ const PLAN_WAIT_MS = 2000;
  * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
  * R2 file index, Slack thread bindings, and sandbox egress logs.
  */
+// agent-default (not a user rule): 2027-01-01 — concurrent agent backup cleanup passes.
+async function runBackupPool(
+  ids: ReadonlyArray<string>,
+  run: (id: string) => Promise<void>,
+): Promise<void> {
+  const queue = [...ids];
+  await Promise.all(
+    Array.from({ length: Math.min(6, queue.length) }, async () => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+        await run(id);
+      }
+    }),
+  );
+}
+
 export class Control extends DurableObject<Env> {
   readonly #askedLimits = new Map<string, { at: number }>();
   readonly #unreadLimits = new Set<string>();
@@ -472,6 +488,7 @@ export class Control extends DurableObject<Env> {
   #sailboxLedger?: SailboxLedger;
   readonly #cloudflare: CloudflareLedger;
   #readingCloudflare: Promise<void> | undefined;
+  #cfSpentCache: { key: string; map: Map<string, number> } | undefined;
   readonly #github: GitHubLedger;
   readonly #githubCopies = new GitHubCopies();
   #readingGitHub: Promise<void> | undefined;
@@ -749,6 +766,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql
         .exec(`CREATE INDEX IF NOT EXISTS idx_approvals_pending ON approvals(until)
         WHERE decision IS NULL AND withdrawn_at IS NULL`);
+      this.ctx.storage.sql
+        .exec(`CREATE INDEX IF NOT EXISTS idx_approvals_undelivered ON approvals(until)
+        WHERE decision IS NOT NULL AND delivered_at IS NULL AND withdrawn_at IS NULL`);
       ensureColumn("approvals", "slack_actor", "TEXT");
       ensureColumn("approvals", "sent_at", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
@@ -769,6 +789,9 @@ export class Control extends DurableObject<Env> {
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
 				r2_key TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL)`);
       ensureColumn("files", "part_of", "TEXT");
+      this.ctx.storage.sql.exec(
+        "CREATE INDEX IF NOT EXISTS idx_files_owner_agent ON files (owner, agent_id, created_at DESC)",
+      );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS slack_threads (
 				channel TEXT NOT NULL, thread_ts TEXT NOT NULL, owner TEXT NOT NULL, agent_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
@@ -1243,16 +1266,20 @@ export class Control extends DurableObject<Env> {
   async saveSecret(change: SecretChange): Promise<{ secret: SecretSummary } | { error: string }> {
     const named = { ...change };
     const had = this.#secrets.sharing(change.name, change.repos);
-    for (const key of ["repos", "moveTo"] as const) {
-      const asked = change[key];
-      if (asked) {
+    const keys = (["repos", "moveTo"] as const).filter((key) => change[key] !== undefined);
+    const resolved = await Promise.all(
+      keys.map(async (key) => {
+        const asked = change[key] ?? [];
         const found = await Promise.all(asked.map((repo) => this.#secretRepo(repo, had)));
-        const failed = found.find((one) => "error" in one);
-        if (failed !== undefined) {
-          return failed;
-        }
-        named[key] = found.flatMap((one) => ("repo" in one ? [one.repo] : []));
+        return { key, found };
+      }),
+    );
+    for (const { key, found } of resolved) {
+      const failed = found.find((one) => "error" in one);
+      if (failed !== undefined) {
+        return failed;
       }
+      named[key] = found.flatMap((one) => ("repo" in one ? [one.repo] : []));
     }
     try {
       const secret = this.#secrets.set(named);
@@ -1356,18 +1383,18 @@ export class Control extends DurableObject<Env> {
 
   /** For stateless Egress: what a request from the agent's sandbox gets. */
   agentSecretHeaders(agentId: string, host: string, path: string): Array<RequestHeader> {
-    return secretHeaders(this.#secrets.valuesForAgent(agentId), { host, path });
+    return secretHeaders(this.#secrets.valuesForAgent(agentId, false), { host, path });
   }
 
   /** For stateless Egress: what the agent's sandbox has in its environment. */
   agentSecretExports(agentId: string): string {
-    return secretExports(this.#secrets.valuesForAgent(agentId));
+    return secretExports(this.#secrets.valuesForAgent(agentId, false));
   }
 
   /** For stateless Egress: reads a single non-typed secret value by name without exposing it to the agent. */
   agentSecretValue(agentId: string, name: string): string | undefined {
     const found = this.#secrets
-      .valuesForAgent(agentId)
+      .valuesForAgent(agentId, false)
       .find((secret) => secret.name === name && secret.use.kind !== "typed");
     return found?.value;
   }
@@ -1973,13 +2000,13 @@ export class Control extends DurableObject<Env> {
   /** Whether a connection through its account's app is signed in, which another app would end. */
   async #isAppInUse(connector: Connector): Promise<boolean> {
     await this.lifecycle.start();
-    for (const one of this.connectorList()) {
-      const isThrough = one.client !== undefined && appKey(one) === appKey(connector);
-      if (isThrough && (await this.connectors.oauthAccessToken(one.id)) !== undefined) {
-        return true;
-      }
-    }
-    return false;
+    const matchingConnectors = this.connectorList().filter(
+      (one) => one.client !== undefined && appKey(one) === appKey(connector),
+    );
+    const tokens = await Promise.all(
+      matchingConnectors.map((one) => this.connectors.oauthAccessToken(one.id)),
+    );
+    return tokens.some((token) => token !== undefined);
   }
 
   /**
@@ -2009,9 +2036,11 @@ export class Control extends DurableObject<Env> {
   async disconnectConnector(id: string): Promise<{ removed: boolean }> {
     await this.lifecycle.start();
     const owner = this.#owner();
-    const registered = await this.connectors.disconnect(id);
-    await forgetDraftFiles(this.env.FILES, owner, id);
-    await this.#senders.disconnect(id);
+    const [registered] = await Promise.all([
+      this.connectors.disconnect(id),
+      forgetDraftFiles(this.env.FILES, owner, id),
+      this.#senders.disconnect(id),
+    ]);
     this.deleteCredential(owner, senderAppKey(id));
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
@@ -2161,6 +2190,17 @@ export class Control extends DurableObject<Env> {
   async connectorProblems(): Promise<Array<ConnectionProblem>> {
     await this.lifecycle.start();
     return this.connectors.problems();
+  }
+
+  /** For an `Agent` cold start: catalog, list and connection problems in a single RPC and discovery pass. */
+  async agentConnections(): Promise<{
+    catalog: Array<CatalogTool>;
+    connectors: Array<Connector>;
+    problems: Array<ConnectionProblem>;
+  }> {
+    await this.lifecycle.start();
+    const { catalog, problems } = await this.connectors.agentInfo();
+    return { catalog, connectors: this.connectorList(), problems };
   }
 
   async requestApproval(agentId: string, ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
@@ -2531,8 +2571,11 @@ export class Control extends DurableObject<Env> {
     const owner = this.#owner();
     const delivery = await deliverToOwner({
       post: async () => {
-        const botToken = await this.#resolveSlackBotToken(owner);
-        const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
+        const [botToken, directoryUser] = await Promise.all([
+          this.#resolveSlackBotToken(owner),
+          exports.Directory.getByName("directory").user(owner),
+        ]);
+        const user = slackPerson(directoryUser);
         if (botToken === undefined || user === undefined || active?.() === false) {
           return undefined;
         }
@@ -3640,19 +3683,16 @@ export class Control extends DurableObject<Env> {
 
   /** What `owner` is charged for `month`, this one when left out; at once, however old, when `isKept`. */
   async bills(owner: string, month?: string, isKept = false): Promise<Bills> {
-    if (!isKept) {
-      await this.#readCosts(COSTS_STALE_MS.looked);
-    }
-    const isOld = isKept && this.#areCostsOld(COSTS_STALE_MS.looked);
     const today = new Date().toISOString().slice(0, 10);
     const now = today.slice(0, 7);
     const shown = month ?? now;
     const days = daysOf(shown, today);
     const key = this.sailboxKey();
-    const spend =
+    const [, spend, e2b] = await Promise.all([
+      isKept ? Promise.resolve() : this.#readCosts(COSTS_STALE_MS.looked),
       key === undefined
-        ? undefined
-        : await (this.#sailboxLedger ??= new SailboxLedger(this.ctx.storage.sql)).bill(
+        ? Promise.resolve(undefined)
+        : (this.#sailboxLedger ??= new SailboxLedger(this.ctx.storage.sql)).bill(
             owner,
             shown,
             Date.now(),
@@ -3660,14 +3700,16 @@ export class Control extends DurableObject<Env> {
             isKept,
             key,
             sailboxAppId,
-          );
-    const e2b = await exports.Sessions.getByName(owner)
-      .e2bCosts(shown)
-      .catch((error: unknown) => {
-        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-        console.error(JSON.stringify({ event: "e2b_costs_failed", error: formatError(error) }));
-        return undefined;
-      });
+          ),
+      exports.Sessions.getByName(owner)
+        .e2bCosts(shown)
+        .catch((error: unknown) => {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.error(JSON.stringify({ event: "e2b_costs_failed", error: formatError(error) }));
+          return undefined;
+        }),
+    ]);
+    const isOld = isKept && this.#areCostsOld(COSTS_STALE_MS.looked);
     const { months, since } = this.#cloudflare.months();
     const keyed = this.#providersByKey(owner);
     const pushesSince = this.#github.pushesSince();
@@ -3778,7 +3820,12 @@ export class Control extends DurableObject<Env> {
       below.reduce((sum, one) => sum + (costOf(one) ?? 0), 0);
     const billed: Billed = {};
     if (this.#hasKey(CLOUDFLARE_KEY)) {
-      const spent = this.#cloudflare.spentByAgent((month) => this.#github.builds(month));
+      const cacheKey = `${this.#cloudflare.version}:${this.#github.version}`;
+      let spent = this.#cfSpentCache?.key === cacheKey ? this.#cfSpentCache.map : undefined;
+      if (spent === undefined) {
+        spent = this.#cloudflare.spentByAgent((month) => this.#github.builds(month));
+        this.#cfSpentCache = { key: cacheKey, map: spent };
+      }
       billed.cloudflare = { own: spent.get(id) ?? 0, below: sumBelow((one) => spent.get(one)) };
     }
     if (this.#hasKey(GITHUB_BILLING_KEY)) {
@@ -4291,14 +4338,20 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
-  async archiveQuiet(owner: string): Promise<Array<string>> {
+  async archiveQuiet(owner: string, waitForPortals = true): Promise<Array<string>> {
     this.#quietCheckedAt = Date.now();
     const quiet = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt);
     const archived = quiet.map(({ id }) => id);
     this.#markArchived(owner, archived);
-    for (const { id, portals } of quiet) {
-      if (portals !== undefined) {
-        await exports.Agent.getByName(id).closePortals();
+    const withPortals = quiet.filter(({ portals }) => portals !== undefined);
+    if (withPortals.length > 0) {
+      const closeAll = Promise.allSettled(
+        withPortals.map(({ id }) => exports.Agent.getByName(id).closePortals()),
+      ).then(() => {});
+      if (waitForPortals) {
+        await closeAll;
+      } else {
+        this.ctx.waitUntil(closeAll);
       }
     }
     return archived;
@@ -4342,32 +4395,47 @@ export class Control extends DurableObject<Env> {
     }
     this.#isDeletingBackups = true;
     try {
-      for (const id of withOldBackups(this.ctx.storage.sql, owner, Date.now())) {
+      await runBackupPool(withOldBackups(this.ctx.storage.sql, owner, Date.now()), async (id) => {
         await this.#coolAllImages(id);
         await this.#deleteBackupsOf(owner, id);
-      }
-      const helpersDue = () =>
-        helpersWithOldBackups(this.ctx.storage.sql, owner, this.#rowsById(owner), Date.now());
-      for (const id of helpersDue()) {
+      });
+      const helpers = helpersWithOldBackups(
+        this.ctx.storage.sql,
+        owner,
+        this.#rowsById(owner),
+        Date.now(),
+      );
+      await runBackupPool(helpers, async (id) => {
         // `withOldBackups` passes over an archived one from here on.
         if (this.#rowsById(owner).get(id)?.archivedAt !== undefined) {
           await this.#coolAllImages(id);
         }
         // It may have been given work while others' files were deleted.
-        if (helpersDue().includes(id)) {
-          await this.#deleteBackupsOf(owner, id);
-        }
-      }
-      for (const id of withEarlierBackups(this.ctx.storage.sql, owner, Date.now())) {
-        if (await exports.Agent.getByName(id).keepLatestBackup()) {
-          this.ctx.storage.sql.exec(
-            "UPDATE agents SET backups_thinned_at = ? WHERE owner = ? AND id = ?",
-            Date.now(),
+        if (
+          isHelperWithOldBackups(
+            this.ctx.storage.sql,
             owner,
             id,
-          );
+            this.#rowsById(owner).get(id),
+            Date.now(),
+          )
+        ) {
+          await this.#deleteBackupsOf(owner, id);
         }
-      }
+      });
+      await runBackupPool(
+        withEarlierBackups(this.ctx.storage.sql, owner, Date.now()),
+        async (id) => {
+          if (await exports.Agent.getByName(id).keepLatestBackup()) {
+            this.ctx.storage.sql.exec(
+              "UPDATE agents SET backups_thinned_at = ? WHERE owner = ? AND id = ?",
+              Date.now(),
+              owner,
+              id,
+            );
+          }
+        },
+      );
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "backups_not_deleted", error: formatError(error) }));
@@ -4409,7 +4477,7 @@ export class Control extends DurableObject<Env> {
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
   async pageList(owner: string, includeArchived = true, since?: string, compact = false) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
-      await this.archiveQuiet(owner);
+      await this.archiveQuiet(owner, false);
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
     const [from, approvalsAt] = since?.split("/") ?? [];
@@ -4725,16 +4793,37 @@ export class Control extends DurableObject<Env> {
   }
 
   async #endWakes(owner: string, result: ArchiveResult): Promise<ArchiveResult> {
-    for (const id of result.archived) {
-      await this.unwatch(id);
-      if (this.agent(owner, id)?.schedules !== undefined) {
-        await exports.Agent.getByName(id).unschedule();
-      }
-      // Without a domain for portals no agent has one open, and its object need not wake to be asked.
-      if (this.env.PORTAL_DOMAIN !== "") {
-        await exports.Agent.getByName(id).closePortals();
-      }
+    if (result.archived.length === 0) {
+      return result;
     }
+    const rows = this.ctx.storage.sql
+      .exec<{ id: string; schedules: string | null; portals: string | null }>(
+        `SELECT id, schedules, portals FROM agents
+         WHERE owner = ? AND id IN (SELECT value FROM json_each(?))`,
+        owner,
+        JSON.stringify(result.archived),
+      )
+      .toArray();
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const queue = [...result.archived];
+    // agent-default (not a user rule): 2027-01-01 — concurrent wake cleanup when archiving an agent tree.
+    await Promise.all(
+      Array.from({ length: Math.min(10, queue.length) }, async () => {
+        for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+          const row = byId.get(id);
+          const hasSchedules = row?.schedules !== null && row?.schedules !== undefined;
+          // Without a domain for portals no agent has one open, and its object need not wake to be asked.
+          const hasPortals =
+            this.env.PORTAL_DOMAIN !== "" && row?.portals !== null && row?.portals !== undefined;
+          const agent = hasSchedules || hasPortals ? exports.Agent.getByName(id) : undefined;
+          await Promise.all([
+            this.unwatch(id),
+            ...(hasSchedules && agent !== undefined ? [agent.unschedule()] : []),
+            ...(hasPortals && agent !== undefined ? [agent.closePortals()] : []),
+          ]);
+        }
+      }),
+    );
     return result;
   }
 
@@ -5457,10 +5546,12 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
-    await exports.Directory.getByName("directory").revokeRunnerToken(owner, id);
-    await exports.Runner.getByName(runnerDoName(owner, id))
-      .disconnect("runner revoked")
-      .catch(() => {});
+    await Promise.all([
+      exports.Directory.getByName("directory").revokeRunnerToken(owner, id),
+      exports.Runner.getByName(runnerDoName(owner, id))
+        .disconnect("runner revoked")
+        .catch(() => {}),
+    ]);
     return this.getRunner(owner, id) ?? existing;
   }
 

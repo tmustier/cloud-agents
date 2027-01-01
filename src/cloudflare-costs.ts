@@ -488,6 +488,11 @@ const usageKey = ({ day, meter, subject }: { day: string; meter: string; subject
 export class CloudflareLedger {
   readonly resources: CloudflareResources;
   readonly #sql: Sql;
+  #version = 0;
+
+  get version(): number {
+    return this.#version + this.resources.version;
+  }
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -510,6 +515,7 @@ export class CloudflareLedger {
 
   invalidate(): void {
     this.#sql.exec("UPDATE cloudflare_reads SET read_at = NULL");
+    this.#version += 1;
   }
 
   /** When everything was last read, whether or not it worked; undefined while something never was. */
@@ -585,7 +591,13 @@ export class CloudflareLedger {
   months(): MonthsRead {
     const rows = this.#sql
       .exec<{ month: string; first: string }>(
-        "SELECT substr(day, 1, 7) AS month, MIN(day) AS first FROM cloudflare_usage GROUP BY month ORDER BY month",
+        `WITH RECURSIVE m(day) AS (
+           SELECT MIN(day) FROM cloudflare_usage
+           UNION ALL
+           SELECT (SELECT MIN(day) FROM cloudflare_usage WHERE day > substr(m.day, 1, 7) || '-31')
+           FROM m WHERE m.day IS NOT NULL
+         )
+         SELECT substr(day, 1, 7) AS month, day AS first FROM m WHERE day IS NOT NULL`,
       )
       .toArray();
     return { months: rows.map(({ month }) => month), since: rows[0]?.first };
@@ -728,6 +740,7 @@ export class CloudflareLedger {
 
   /** Makes the rows of `meters` from `start` to `end` say what `found` adds up to, writing only rows that change. */
   #keep(meters: ReadonlyArray<MeterName>, start: string, end: string, found: Array<Reading>): void {
+    this.#version += 1;
     const totals = new Map<string, Reading>();
     for (const reading of found) {
       const key = usageKey(reading);

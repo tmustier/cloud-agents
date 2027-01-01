@@ -114,6 +114,8 @@ const NOT_READ: ReadRow = { read_at: null, good_at: null, problem: null, plan: n
 /** Control's record of what agents pushed to GitHub, the checks that ran on it, and what GitHub charged. */
 export class GitHubLedger {
   readonly #sql: Sql;
+  #version = 0;
+  #spent: { version: number; map: Map<string, { cost: number; minutes: number }> } | undefined;
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -126,11 +128,22 @@ export class GitHubLedger {
     sql.exec(`CREATE TABLE IF NOT EXISTS github_checks (
       id INTEGER PRIMARY KEY, kind TEXT NOT NULL, repo TEXT NOT NULL, day TEXT NOT NULL, agent_id TEXT NOT NULL,
       minutes REAL NOT NULL)`);
+    sql.exec("CREATE INDEX IF NOT EXISTS github_checks_kind_day ON github_checks (kind, day)");
     sql.exec(`CREATE TABLE IF NOT EXISTS github_usage (
       day TEXT NOT NULL, product TEXT NOT NULL, sku TEXT NOT NULL, repo TEXT NOT NULL, unit TEXT NOT NULL,
       quantity REAL NOT NULL, worth REAL NOT NULL, cost REAL NOT NULL, PRIMARY KEY (day, product, sku, repo, unit)) WITHOUT ROWID`);
     sql.exec(`CREATE TABLE IF NOT EXISTS github_reads (
       part TEXT PRIMARY KEY, read_at INTEGER, good_at INTEGER, problem TEXT, plan TEXT)`);
+  }
+
+  /** Monotonic counter bumped whenever checks or usage change, for memoizing derived totals. */
+  get version(): number {
+    return this.#version;
+  }
+
+  #bump(): void {
+    this.#version += 1;
+    this.#spent = undefined;
   }
 
   notePushes(agentId: string, pushes: ReadonlyArray<Push>, now: number): void {
@@ -167,6 +180,7 @@ export class GitHubLedger {
   /** Has GitHub's charges read again, from the start, as after a new key. */
   invalidate(): void {
     this.#sql.exec("DELETE FROM github_reads WHERE part = 'usage'");
+    this.#bump();
   }
 
   /** Reads the checks that ran on what agents pushed, until each commit's are finished. */
@@ -195,6 +209,7 @@ export class GitHubLedger {
               repo,
               utcDay(check.start),
             );
+            this.#bump();
           } else {
             this.#keepCheck(repo, sha, check);
           }
@@ -239,6 +254,7 @@ export class GitHubLedger {
           throw new Error("GitHub has no billing report for this key: it needs to read Plan");
         }
         this.#keepUsage(day, objects(answer["usageItems"]));
+        this.#bump();
       });
       const plan = user?.["plan"];
       return isJsonObject(plan) ? text(plan["name"]).toLowerCase() : undefined;
@@ -262,8 +278,19 @@ export class GitHubLedger {
 
   /** What each agent's pushes have cost at GitHub, by its id. */
   spentByAgent(): Map<string, { cost: number; minutes: number }> {
+    if (this.#spent?.version === this.#version) {
+      return new Map(this.#spent.map);
+    }
     const months = this.#sql
-      .exec<{ month: string }>("SELECT DISTINCT substr(day, 1, 7) AS month FROM github_usage")
+      .exec<{ month: string }>(
+        `WITH RECURSIVE m(day) AS (
+           SELECT MIN(day) FROM github_usage
+           UNION ALL
+           SELECT (SELECT MIN(day) FROM github_usage WHERE day > substr(m.day, 1, 7) || '-31')
+           FROM m WHERE m.day IS NOT NULL
+         )
+         SELECT substr(day, 1, 7) AS month FROM m WHERE day IS NOT NULL`,
+      )
       .toArray();
     const spent = new Map<string, { cost: number; minutes: number }>();
     for (const { agentId, cost, minutes = 0 } of months.flatMap(({ month }) =>
@@ -274,7 +301,8 @@ export class GitHubLedger {
         spent.set(agentId, { cost: sum.cost + cost, minutes: sum.minutes + minutes });
       }
     }
-    return spent;
+    this.#spent = { version: this.#version, map: spent };
+    return new Map(spent);
   }
 
   /** The minutes Cloudflare built what agents pushed, in `month`. */
@@ -367,6 +395,7 @@ export class GitHubLedger {
       // GitHub bills each job by the minute begun.
       kind === "action" ? Math.max(1, Math.ceil(minutes)) : minutes,
     );
+    this.#bump();
   }
 
   #keepUsage(day: string, items: ReadonlyArray<JsonObject>): void {

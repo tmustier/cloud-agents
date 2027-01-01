@@ -394,32 +394,36 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
 
       // Another port may be another service, so only the usual one gets credentials.
-      if (
+      const needsCredentials =
         credential === undefined &&
         url.protocol === "https:" &&
         url.port === "" &&
-        !isFromBrowser(request.headers)
-      ) {
-        const added = await this.#addCredentials(request, forwarded.headers, agentId);
-        if (typeof added === "object") {
-          this.#logEgress({
-            owner,
-            agentId,
-            ts: started,
-            method: request.method,
-            scheme,
-            host,
-            path,
-            status: added.status,
-            allowed: false,
-            durationMs: Date.now() - started,
-          });
-          return added;
-        }
+        !isFromBrowser(request.headers);
+      const [added, { route, runners }] = await Promise.all([
+        needsCredentials
+          ? this.#addCredentials(request, forwarded.headers, agentId)
+          : Promise.resolve(undefined),
+        this.#forwarding(agentId),
+      ]);
+      if (typeof added === "object") {
+        this.#logEgress({
+          owner,
+          agentId,
+          ts: started,
+          method: request.method,
+          scheme,
+          host,
+          path,
+          status: added.status,
+          allowed: false,
+          durationMs: Date.now() - started,
+        });
+        return added;
+      }
+      if (added !== undefined) {
         credential = added;
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
-      const { route, runners } = await this.#forwarding(agentId);
       const pushes = credential === undefined ? undefined : pushesIn(forwarded);
       const token = forwarded.headers.get("authorization");
       const response = await this.#forward(forwarded, route, runners, credential);
@@ -492,13 +496,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     authorization: string,
   ): Promise<void> {
     try {
-      const pushes: Array<Push> = [];
-      for (const one of await found) {
-        const push = "sha" in one ? one : await mergedCommit(one, authorization);
-        if (push !== undefined) {
-          pushes.push(push);
-        }
-      }
+      const resolved = await Promise.all(
+        (await found).map((one) => ("sha" in one ? one : mergedCommit(one, authorization))),
+      );
+      const pushes = resolved.filter((push): push is Push => push !== undefined);
       if (pushes.length > 0) {
         await this.#control().recordPushes(agentId, pushes);
       }
@@ -867,15 +868,20 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       { length: queries.length },
       () => undefined,
     );
-    for (let start = 0; start < queries.length; start += batch) {
-      const slice = queries.slice(start, start + batch);
-      const settled = await Promise.all(
-        slice.map((query) => enrichPlaceWithGooglePlaces(query, key, { blockedHosts })),
-      );
-      for (const [offset, item] of settled.entries()) {
-        results[start + offset] = item;
-      }
-    }
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(batch, queries.length) }, async () => {
+        for (;;) {
+          const index = next;
+          next += 1;
+          const query = queries[index];
+          if (query === undefined) {
+            return;
+          }
+          results[index] = await enrichPlaceWithGooglePlaces(query, key, { blockedHosts });
+        }
+      }),
+    );
     return results;
   }
 

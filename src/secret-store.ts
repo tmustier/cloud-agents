@@ -37,10 +37,6 @@ function summaryOf(
   };
 }
 
-/** The places of a row's secret, among all rows. */
-const placesOf = (row: SummaryRow, all: ReadonlyArray<SummaryRow>): Array<string> =>
-  all.flatMap((one) => (isSameSecret(one, row) ? [one.repo] : []));
-
 /** Of two rows with one name, the project's comes last and stays. */
 function byName<Row extends { name: string }>(rows: ReadonlyArray<Row>): Array<Row> {
   return [...new Map(rows.map((row) => [row.name, row])).values()];
@@ -76,9 +72,18 @@ export class SecretStore {
 
   all(): Array<SecretSummary> {
     const rows = this.#rows();
-    return rows
-      .filter((row, i) => rows.findIndex((one) => isSameSecret(one, row)) === i)
-      .map((row) => summaryOf(row, placesOf(row, rows)));
+    const grouped = new Map<string, { row: SummaryRow; repos: Array<string> }>();
+    for (const row of rows) {
+      const key =
+        row.shared === null ? `r:${row.repo}\0${row.name}` : `s:${row.shared}\0${row.name}`;
+      const existing = grouped.get(key);
+      if (existing === undefined) {
+        grouped.set(key, { row, repos: [row.repo] });
+      } else {
+        existing.repos.push(row.repo);
+      }
+    }
+    return [...grouped.values()].map(({ row, repos }) => summaryOf(row, repos));
   }
 
   globalSecret(name: string): StoredSecret | undefined {
@@ -128,8 +133,8 @@ export class SecretStore {
       .join(",");
   }
 
-  /** The same with their values. */
-  valuesForAgent(agentId: string): Array<StoredSecret> {
+  /** The same with their values. Pass `includeRepos = false` on hot egress paths that don't inspect `repos`. */
+  valuesForAgent(agentId: string, includeRepos = true): Array<StoredSecret> {
     const agent = this.#agent(agentId);
     if (agent === undefined) {
       return [];
@@ -140,7 +145,10 @@ export class SecretStore {
         agent.repo ?? EVERY,
       )
       .toArray();
-    return byName(rows).map((row) => ({ ...this.#summary(row), value: row.value }));
+    return byName(rows).map((row) => ({
+      ...(includeRepos ? this.#summary(row) : summaryOf(row, [row.repo])),
+      value: row.value,
+    }));
   }
 
   /** The secrets scoped specifically to `repo`, with their values (excluding global secrets). */
@@ -158,7 +166,7 @@ export class SecretStore {
 
   /** The agent's secrets that are typed into pages, with their values. */
   typedForAgent(agentId: string): Array<TypedSecret> {
-    return typedSecrets(this.valuesForAgent(agentId));
+    return typedSecrets(this.valuesForAgent(agentId, false));
   }
 
   #typed(agentId: string, name: string): (TypedSecret & { repo: string }) | undefined {

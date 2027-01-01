@@ -573,6 +573,7 @@ export class LandingBook {
     sql.exec(`CREATE TABLE IF NOT EXISTS landing_pulls (
       repo TEXT COLLATE NOCASE NOT NULL, pull INTEGER NOT NULL, state TEXT NOT NULL,
       changed_at INTEGER NOT NULL, PRIMARY KEY (repo, pull))`);
+    sql.exec("CREATE INDEX IF NOT EXISTS landings_open ON landings (reported_at) WHERE over = 0");
   }
 
   /**
@@ -749,60 +750,77 @@ export class LandingBook {
       return;
     }
     const lines = new Map<string, Promise<FinishLine>>();
-    for (const { row, state } of this.#open().filter(({ due }) => due <= now)) {
-      const line = lines.get(row.repo) ?? finishLineOf(row.repo, ask);
-      lines.set(row.repo, line);
-      const head = { repo: row.repo, branch: row.branch, head: row.head, pushed: row.pushed === 1 };
-      const at = [row.agent_id, row.repo, row.branch, row.head, row.checked_at, row.stage];
-      const unchanged =
-        "agent_id = ? AND repo = ? AND branch = ? AND head = ? AND checked_at IS ? AND stage IS ?";
-      try {
-        const found = await findLanding(head, await line, ask);
-        if (
-          (found.stage === "open" || found.stage === "closed") &&
-          found.pull !== undefined &&
-          this.#recordPull(row.repo, found.pull, found.stage, found.updatedAt ?? 0) === "stale"
-        ) {
-          const backedOff = applyLandingPollBackoff(state, now);
-          this.#sql.exec(
-            `UPDATE landings SET checked_at = ?, poll_state = ? WHERE ${unchanged}`,
-            now,
-            JSON.stringify(backedOff),
-            ...at,
-          );
-          continue;
+    const queue = this.#open().filter(({ due }) => due <= now);
+    // agent-default (not a user rule): 2027-01-01 — concurrent branch checks while staying within GitHub rate limits.
+    const workers = Math.min(6, queue.length);
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
+          const { row, state } = item;
+          const line = lines.get(row.repo) ?? finishLineOf(row.repo, ask);
+          lines.set(row.repo, line);
+          const head = {
+            repo: row.repo,
+            branch: row.branch,
+            head: row.head,
+            pushed: row.pushed === 1,
+          };
+          const at = [row.agent_id, row.repo, row.branch, row.head, row.checked_at, row.stage];
+          const unchanged =
+            "agent_id = ? AND repo = ? AND branch = ? AND head = ? AND checked_at IS ? AND stage IS ?";
+          try {
+            const found = await findLanding(head, await line, ask);
+            if (
+              (found.stage === "open" || found.stage === "closed") &&
+              found.pull !== undefined &&
+              this.#recordPull(row.repo, found.pull, found.stage, found.updatedAt ?? 0) === "stale"
+            ) {
+              const backedOff = applyLandingPollBackoff(state, now);
+              this.#sql.exec(
+                `UPDATE landings SET checked_at = ?, poll_state = ? WHERE ${unchanged}`,
+                now,
+                JSON.stringify(backedOff),
+                ...at,
+              );
+              continue;
+            }
+            const next = applyLandingPollResult(found, now);
+            const cols = columnsOf(next);
+            this.#sql.exec(
+              `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?, pushed = ?, poll_state = ?
+               WHERE ${unchanged}`,
+              cols.checkedAt,
+              cols.stage,
+              cols.pull,
+              cols.over,
+              row.pushed === 1 || next.kind === "known" ? 1 : 0,
+              JSON.stringify(next),
+              ...at,
+            );
+            if (row.stage !== cols.stage || row.pull !== cols.pull || row.over !== cols.over) {
+              this.#changed?.(row.agent_id);
+            }
+          } catch {
+            const { next, changedVisibility } = applyLandingPollFailure(
+              state,
+              row.pushed === 1,
+              now,
+            );
+            const cols = columnsOf(next);
+            if (changedVisibility) {
+              this.#changed?.(row.agent_id);
+            }
+            this.#sql.exec(
+              `UPDATE landings SET checked_at = ?, stage = ?, poll_state = ? WHERE ${unchanged}`,
+              cols.checkedAt,
+              cols.stage,
+              JSON.stringify(next),
+              ...at,
+            );
+          }
         }
-        const next = applyLandingPollResult(found, now);
-        const cols = columnsOf(next);
-        this.#sql.exec(
-          `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?, pushed = ?, poll_state = ?
-           WHERE ${unchanged}`,
-          cols.checkedAt,
-          cols.stage,
-          cols.pull,
-          cols.over,
-          row.pushed === 1 || next.kind === "known" ? 1 : 0,
-          JSON.stringify(next),
-          ...at,
-        );
-        if (row.stage !== cols.stage || row.pull !== cols.pull || row.over !== cols.over) {
-          this.#changed?.(row.agent_id);
-        }
-      } catch {
-        const { next, changedVisibility } = applyLandingPollFailure(state, row.pushed === 1, now);
-        const cols = columnsOf(next);
-        if (changedVisibility) {
-          this.#changed?.(row.agent_id);
-        }
-        this.#sql.exec(
-          `UPDATE landings SET checked_at = ?, stage = ?, poll_state = ? WHERE ${unchanged}`,
-          cols.checkedAt,
-          cols.stage,
-          JSON.stringify(next),
-          ...at,
-        );
-      }
-    }
+      }),
+    );
   }
 
   /** The branches GitHub may yet say something new about. One it said it lacks changes only when its agent works again. */

@@ -22,6 +22,11 @@ const objects = (value: JsonObject[string]): Array<JsonObject> =>
 /** Which Worker each database, bucket and namespace of the account belongs to, also once that Worker is deleted. */
 export class CloudflareResources {
   readonly #sql: Sql;
+  #version = 0;
+
+  get version(): number {
+    return this.#version;
+  }
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -42,6 +47,7 @@ export class CloudflareResources {
       resource,
       worker,
     );
+    this.#version += 1;
   }
 
   /** Notes who deployed a test copy, whose cost is then that agent's. */
@@ -53,6 +59,7 @@ export class CloudflareResources {
       agentId,
       now,
     );
+    this.#version += 1;
   }
 
   /** Who deployed `worker`, and when, if recorded. */

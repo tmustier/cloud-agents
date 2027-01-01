@@ -409,6 +409,7 @@ const SCHEMA = [
     id INTEGER PRIMARY KEY, received_at INTEGER NOT NULL, visit TEXT NOT NULL, n INTEGER NOT NULL,
     device TEXT NOT NULL, build TEXT NOT NULL, release TEXT NOT NULL, events TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS app_batches_visit ON app_batches (visit, n)",
+  "CREATE INDEX IF NOT EXISTS app_batches_received ON app_batches (received_at)",
   `CREATE VIEW IF NOT EXISTS app_events AS
     SELECT json_extract(e.value, '$[0]') AS at, json_extract(e.value, '$[1]') AS kind,
       json_extract(e.value, '$[2]') AS path, json_extract(e.value, '$[3]') AS details,
@@ -764,19 +765,38 @@ export class SessionStore {
   pageUse(window: UseWindow): string {
     const use = new PageUse(window);
     let visit: VisitEvents & { events: Array<AppEvent> } = { visit: "", device: "", events: [] };
-    for (const row of this.#sql.exec<{ visit: string; device: string; events: string }>(
-      `SELECT visit, device, events FROM app_batches WHERE received_at >= ? AND visit NOT IN (
-         SELECT visit FROM app_batches WHERE n = 0 AND events NOT LIKE '%"names":true%')
-       ORDER BY visit, n`,
+    let skipVisit = false;
+    for (const row of this.#sql.exec<{
+      visit: string;
+      n: number;
+      device: string;
+      events: string;
+    }>(
+      "SELECT visit, n, device, events FROM app_batches WHERE received_at >= ? ORDER BY visit, n",
       window.from,
     )) {
       if (row.visit !== visit.visit) {
-        use.addVisit(visit);
+        if (!skipVisit) {
+          use.addVisit(visit);
+        }
         visit = { visit: row.visit, device: row.device, events: [] };
+        skipVisit =
+          row.n === 0
+            ? !row.events.includes('"names":true')
+            : this.#sql
+                .exec(
+                  "SELECT 1 FROM app_batches WHERE visit = ? AND n = 0 AND events NOT LIKE '%\"names\":true%' LIMIT 1",
+                  row.visit,
+                )
+                .toArray().length > 0;
       }
-      visit.events.push(...readAppEvents(row.events));
+      if (!skipVisit) {
+        visit.events.push(...readAppEvents(row.events));
+      }
     }
-    use.addVisit(visit);
+    if (!skipVisit) {
+      use.addVisit(visit);
+    }
     return use.text();
   }
 
@@ -956,10 +976,11 @@ export class SessionStore {
 
   /** Keeps the start and end of each text and where the whole is, and looks on after `through` next time. */
   trim(rowids: ReadonlyArray<number>, through: { at: number; rowid: number }): void {
-    for (const rowid of rowids) {
+    for (let at = 0; at < rowids.length; at += 500) {
       this.#sql.exec(
-        `UPDATE messages SET text = ${keptSql("text", "length(text)")} WHERE rowid = ? AND length(text) > ?`,
-        rowid,
+        `UPDATE messages SET text = ${keptSql("text", "length(text)")}
+         WHERE rowid IN (SELECT value FROM json_each(?)) AND length(text) > ?`,
+        JSON.stringify(rowids.slice(at, at + 500)),
         TRIM_FROM_CHARS,
       );
     }
@@ -1008,16 +1029,29 @@ export class SessionStore {
       return undefined;
     }
     const callColumns = this.#columnsOf("tool_calls");
-    const callRows = calls.flatMap(({ agentId, entry }) =>
-      this.#sql
-        .exec<Record<string, SqlValue>>(
-          "SELECT * FROM tool_calls WHERE agent_id = ? AND entry = ?",
-          agentId,
-          entry,
-        )
-        .toArray()
-        .map((row) => callColumns.map((column) => row[column] ?? null)),
-    );
+    const entriesByAgent = new Map<string, Array<number>>();
+    for (const { agentId, entry } of calls) {
+      let list = entriesByAgent.get(agentId);
+      if (list === undefined) {
+        list = [];
+        entriesByAgent.set(agentId, list);
+      }
+      list.push(entry);
+    }
+    const callRows: Array<Array<SqlValue>> = [];
+    for (const [agentId, entries] of entriesByAgent) {
+      for (let at = 0; at < entries.length; at += 500) {
+        for (const row of this.#sql
+          .exec<Record<string, SqlValue>>(
+            "SELECT * FROM tool_calls WHERE agent_id = ? AND entry IN (SELECT value FROM json_each(?))",
+            agentId,
+            JSON.stringify(entries.slice(at, at + 500)),
+          )
+          .toArray()) {
+          callRows.push(callColumns.map((column) => row[column] ?? null));
+        }
+      }
+    }
     return {
       month,
       first,
@@ -1040,8 +1074,11 @@ export class SessionStore {
         row[call] ?? null,
       );
     }
-    for (const rowid of batch.rowids) {
-      this.#sql.exec("DELETE FROM messages WHERE rowid = ?", rowid);
+    for (let at = 0; at < batch.rowids.length; at += 500) {
+      this.#sql.exec(
+        "DELETE FROM messages WHERE rowid IN (SELECT value FROM json_each(?))",
+        JSON.stringify(batch.rowids.slice(at, at + 500)),
+      );
     }
   }
 

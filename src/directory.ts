@@ -256,9 +256,10 @@ export class Directory extends DurableObject<Env> {
 
   async resolveToken(rawToken: string): Promise<AuthPrincipal | undefined> {
     const tokenHash = await hashToken(rawToken);
+    const now = Date.now();
     const row = this.ctx.storage.sql
-      .exec<{ id: string; owner: string; role: string }>(
-        `SELECT t.id, t.owner, u.role
+      .exec<{ id: string; owner: string; role: string; last_used_at: number | null }>(
+        `SELECT t.id, t.owner, u.role, t.last_used_at
          FROM tokens t
          JOIN users u ON u.owner = t.owner
          WHERE t.token_hash = ? AND t.revoked_at IS NULL AND u.disabled_at IS NULL`,
@@ -268,11 +269,9 @@ export class Directory extends DurableObject<Env> {
     if (row === undefined) {
       return undefined;
     }
-    this.ctx.storage.sql.exec(
-      "UPDATE tokens SET last_used_at = ? WHERE id = ?",
-      Date.now(),
-      row.id,
-    );
+    if (row.last_used_at === null || now - row.last_used_at > 60_000) {
+      this.ctx.storage.sql.exec("UPDATE tokens SET last_used_at = ? WHERE id = ?", now, row.id);
+    }
     return {
       owner: row.owner,
       role: row.role === "admin" ? "admin" : "member",

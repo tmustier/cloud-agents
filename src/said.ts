@@ -97,6 +97,17 @@ export class SaidIndex {
     sql.exec(`CREATE TABLE IF NOT EXISTS said (
       id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, entry INTEGER NOT NULL, at INTEGER NOT NULL,
       part INTEGER, text TEXT NOT NULL, UNIQUE (agent_id, entry))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS said_agents (
+      agent_id TEXT PRIMARY KEY, count INTEGER NOT NULL, first_entry INTEGER NOT NULL) WITHOUT ROWID`);
+    if (
+      sql.exec("SELECT 1 FROM said_agents LIMIT 1").toArray().length === 0 &&
+      sql.exec("SELECT 1 FROM said LIMIT 1").toArray().length > 0
+    ) {
+      sql.exec(
+        `INSERT INTO said_agents (agent_id, count, first_entry)
+         SELECT agent_id, COUNT(*), MIN(entry) FROM said GROUP BY agent_id`,
+      );
+    }
     sql.exec(
       "CREATE VIRTUAL TABLE IF NOT EXISTS said_words USING fts5(text, content='said', content_rowid='id')",
     );
@@ -107,6 +118,8 @@ export class SaidIndex {
 
   /** Adds messages; those it has already count once. */
   add(agentId: string, messages: ReadonlyArray<Said>): void {
+    let addedCount = 0;
+    let minEntry = Number.POSITIVE_INFINITY;
     for (const { entry, part, at, text } of messages) {
       const added = this.#sql
         .exec<{ id: number }>(
@@ -121,7 +134,22 @@ export class SaidIndex {
         .toArray()[0];
       if (added !== undefined) {
         this.#sql.exec("INSERT INTO said_words (rowid, text) VALUES (?, ?)", added.id, text);
+        addedCount += 1;
+        if (entry < minEntry) {
+          minEntry = entry;
+        }
       }
+    }
+    if (addedCount > 0) {
+      this.#sql.exec(
+        `INSERT INTO said_agents (agent_id, count, first_entry) VALUES (?, ?, ?)
+         ON CONFLICT (agent_id) DO UPDATE SET
+           count = count + excluded.count,
+           first_entry = MIN(first_entry, excluded.first_entry)`,
+        agentId,
+        addedCount,
+        minEntry,
+      );
     }
   }
 
@@ -171,10 +199,9 @@ export class SaidIndex {
                weighed AS (
                  SELECT said.id, said.agent_id, said.at,
                    said.agent_id IN (SELECT value FROM json_each(?2)) AS is_own,
-                   times / sqrt((SELECT COUNT(*) FROM said AS one WHERE one.agent_id = matched.agent_id))
-                   + ?4 * (oldest = (SELECT MIN(entry) FROM said AS one WHERE one.agent_id = matched.agent_id))
-                   AS weight
+                   times / sqrt(sa.count) + ?4 * (oldest = sa.first_entry) AS weight
                  FROM matched
+                 JOIN said_agents sa ON sa.agent_id = matched.agent_id
                  JOIN said ON said.agent_id = matched.agent_id AND said.entry = matched.newest),
                numbered AS (
                  SELECT id, agent_id, is_own, ROW_NUMBER() OVER (PARTITION BY is_own
@@ -294,7 +321,7 @@ export class SaidIndex {
       length + most,
       COMMON,
     );
-    for (const { term } of terms.toArray()) {
+    for (const { term } of terms) {
       const apart = lettersApart(word, term, most);
       if (apart <= most) {
         likely = term;

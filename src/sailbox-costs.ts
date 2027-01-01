@@ -247,7 +247,7 @@ export class SailboxLedger {
         .toArray()
         .map((row) => [row.day, row]),
     );
-    const changed = [];
+    const due: Array<{ day: string; start: number; nanos: number }> = [];
     for (const { key: day, nanos } of days) {
       const start = Date.parse(day);
       if (start < from || start >= to) {
@@ -258,21 +258,33 @@ export class SailboxLedger {
       if (kept?.app === attributionKey && kept.nanos === nanos) {
         continue;
       }
-      const charges = new Map<string, number>();
-      for (const { key: id, nanos: cost } of await sailboxGroups(
-        key,
-        app,
-        "name",
-        start,
-        Math.min(start + DAY, to),
-        send,
-      )) {
-        if (mine.has(id)) {
-          charges.set(id, (charges.get(id) ?? 0) + cost);
-        }
-      }
-      changed.push({ day, nanos, charges: JSON.stringify(Object.fromEntries(charges)) });
+      due.push({ day, start, nanos });
     }
+    const changed: Array<{ day: string; nanos: number; charges: string }> = [];
+    // agent-default (not a user rule): 2027-01-01 — concurrent daily Sailbox usage reads during refresh.
+    const concurrency = Math.min(6, due.length);
+    const queue = [...due];
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+          const { day, start, nanos } = next;
+          const charges = new Map<string, number>();
+          for (const { key: id, nanos: cost } of await sailboxGroups(
+            key,
+            app,
+            "name",
+            start,
+            Math.min(start + DAY, to),
+            send,
+          )) {
+            if (mine.has(id)) {
+              charges.set(id, (charges.get(id) ?? 0) + cost);
+            }
+          }
+          changed.push({ day, nanos, charges: JSON.stringify(Object.fromEntries(charges)) });
+        }
+      }),
+    );
     for (const day of previous.keys()) {
       this.#sql.exec("DELETE FROM sailbox_days WHERE owner=? AND day=?", owner, day);
     }

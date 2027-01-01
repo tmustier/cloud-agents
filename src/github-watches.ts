@@ -63,6 +63,21 @@ type WatchRow = {
  * Control's part of watching GitHub: who watches what, and the webhook of each watched repository. GitHub doesn't
  * repeat a delivery that failed, so it also looks for itself from time to time.
  */
+// agent-default (not a user rule): 2027-01-01 — concurrent GitHub watch polls while staying within rate limits.
+async function runWatchPool<T>(
+  items: ReadonlyArray<T>,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: Math.min(6, queue.length) }, async () => {
+      for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
+        await run(item);
+      }
+    }),
+  );
+}
+
 export class GitHubWatches extends LifecycleCapability {
   readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: Sql;
@@ -111,21 +126,19 @@ export class GitHubWatches extends LifecycleCapability {
 
   async onJob(): Promise<LifecycleJobOutcome> {
     const watches = this.#all().map((watch) => this.#capture(watch));
-    for (const repo of new Set(watches.map((watch) => watch.repo))) {
-      await this.#attempt(repo, () =>
+    await runWatchPool([...new Set(watches.map((watch) => watch.repo))], (repo) =>
+      this.#attempt(repo, () =>
         this.#inTurn(repo, async () => {
           if (this.#all().some((watch) => watch.repo === repo)) {
             await this.#ensureHook(repo);
           }
         }),
-      );
-    }
-    for (const watch of watches) {
-      await this.#attempt(watch.url, () => this.#look(watch));
-    }
-    for (const repo of this.#unusedHookRepos()) {
-      await this.#attempt(repo, () => this.#inTurn(repo, () => this.#dropUnusedHook(repo)));
-    }
+      ),
+    );
+    await runWatchPool(watches, (watch) => this.#attempt(watch.url, () => this.#look(watch)));
+    await runWatchPool(this.#unusedHookRepos(), (repo) =>
+      this.#attempt(repo, () => this.#inTurn(repo, () => this.#dropUnusedHook(repo))),
+    );
     return this.#hasWork() ? { rescheduleAt: Date.now() + LOOK_MS } : undefined;
   }
 
@@ -244,12 +257,20 @@ export class GitHubWatches extends LifecycleCapability {
     watches: ReadonlyArray<Registration>,
     sha: string,
   ): Promise<Array<Registration>> {
-    const heads = new Map<number, string>();
+    const uniquePulls = new Map<number, string>();
     for (const watch of watches) {
-      if (watch.kind === "pull" && !heads.has(watch.number)) {
-        heads.set(watch.number, headOf(await this.#pull(watch.repo, watch.number)));
+      if (watch.kind === "pull" && !uniquePulls.has(watch.number)) {
+        uniquePulls.set(watch.number, watch.repo);
       }
     }
+    const heads = new Map(
+      await Promise.all(
+        [...uniquePulls.entries()].map(async ([number, repo]): Promise<[number, string]> => [
+          number,
+          headOf(await this.#pull(repo, number)),
+        ]),
+      ),
+    );
     return watches.filter(
       (watch) =>
         (watch.kind === "commit" && watch.sha === sha) ||
@@ -265,20 +286,21 @@ export class GitHubWatches extends LifecycleCapability {
     }
     const { repo, number } = watch;
     const isPull = watch.kind === "pull";
-    const thread = isPull
-      ? await this.#pull(repo, number)
-      : await this.#get(`/repos/${repo}/issues/${number}`);
     // GitHub's times are in whole seconds.
     const from = Math.floor(watch.createdAt / 1000) * 1000;
     const since = `since=${new Date(from).toISOString()}`;
-    const found = (await this.#list(`/repos/${repo}/issues/${number}/comments?${since}`))
+    const [thread, issueComments, reviews, reviewComments] = await Promise.all([
+      isPull ? this.#pull(repo, number) : this.#get(`/repos/${repo}/issues/${number}`),
+      this.#list(`/repos/${repo}/issues/${number}/comments?${since}`),
+      isPull ? this.#list(`/repos/${repo}/pulls/${number}/reviews?`) : Promise.resolve([]),
+      isPull ? this.#list(`/repos/${repo}/pulls/${number}/comments?${since}`) : Promise.resolve([]),
+    ]);
+    const found = issueComments
       .filter((comment) => isSince(comment["created_at"], from))
       .map((comment) =>
         readGitHubDelivery("issue_comment", { action: "created", issue: thread, comment }),
       );
     if (isPull) {
-      const reviews = await this.#list(`/repos/${repo}/pulls/${number}/reviews?`);
-      const comments = await this.#list(`/repos/${repo}/pulls/${number}/comments?${since}`);
       found.push(
         ...reviews
           .filter((review) => isSince(review["submitted_at"], from))
@@ -289,7 +311,7 @@ export class GitHubWatches extends LifecycleCapability {
               review: { ...review, state: String(review["state"]).toLowerCase() },
             }),
           ),
-        ...comments
+        ...reviewComments
           .filter((comment) => isSince(comment["created_at"], from))
           .map((comment) =>
             readGitHubDelivery("pull_request_review_comment", {

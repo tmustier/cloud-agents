@@ -268,16 +268,21 @@ export class Connectors {
 
   async status(): Promise<Array<ConnectorStatusRow>> {
     await this.mcp.waitForConnections({ timeout: 10_000 });
+    return this.#statusFrom(toMcpTools(this.mcp.listTools()));
+  }
+
+  async #statusFrom(tools: ReadonlyArray<McpTool>): Promise<Array<ConnectorStatusRow>> {
     const rows = new Map(this.mcp.listServers().map((row) => [row.id, row]));
-    const tools = toMcpTools(this.mcp.listTools());
     const all = this.#all();
-    const unsigned = new Set<string>();
-    for (const { id, client } of all) {
-      // Google's servers list their tools to anyone, so one of them is ready without a sign-in too.
-      if (client !== undefined && rows.has(id) && (await this.oauthAccessToken(id)) === undefined) {
-        unsigned.add(id);
-      }
-    }
+    const unsignedChecks = await Promise.all(
+      all.map(async ({ id, client }) =>
+        // Google's servers list their tools to anyone, so one of them is ready without a sign-in too.
+        client !== undefined && rows.has(id) && (await this.oauthAccessToken(id)) === undefined
+          ? id
+          : undefined,
+      ),
+    );
+    const unsigned = new Set(unsignedChecks.filter((id): id is string => id !== undefined));
     const status = all.map((connector) => {
       const row = rows.get(connector.id);
       const own = tools.filter((tool) => tool.serverId === connector.id);
@@ -340,20 +345,34 @@ export class Connectors {
 
   /** The connections whose tools agents can't call, and why. */
   async problems(): Promise<Array<ConnectionProblem>> {
-    const status = await this.status();
-    const catalog = await this.catalog();
-    return status.flatMap(
+    return (await this.agentInfo()).problems;
+  }
+
+  /** Catalog and connection problems together in one discovery pass for an agent cold start. */
+  async agentInfo(): Promise<{
+    catalog: Array<CatalogTool>;
+    problems: Array<ConnectionProblem>;
+  }> {
+    await this.mcp.waitForConnections({ timeout: 10_000 });
+    const listed = toMcpTools(this.mcp.listTools());
+    const status = await this.#statusFrom(listed);
+    const catalog = this.#catalogFrom(listed);
+    const problems = status.flatMap(
       (row) =>
         problemOf({
           ...row,
           offered: catalog.filter(({ connector }) => connector === row.id).length,
         }) ?? [],
     );
+    return { catalog, problems };
   }
 
   async catalog(): Promise<Array<CatalogTool>> {
     await this.mcp.waitForConnections({ timeout: 10_000 });
-    const listed = toMcpTools(this.mcp.listTools());
+    return this.#catalogFrom(toMcpTools(this.mcp.listTools()));
+  }
+
+  #catalogFrom(listed: ReadonlyArray<McpTool>): Array<CatalogTool> {
     return this.#all().flatMap((connector) =>
       this.#offered(connector, listed).flatMap((tool) => {
         const g = gate(connector, tool);
