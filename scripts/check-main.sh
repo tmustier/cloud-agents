@@ -20,6 +20,8 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/source"
 gh api "repos/$repo/tarball/$sha" | tar xz --strip-components=1 -C "$work/source"
 cd "$work/source"
+git init -q
+git add -Af
 if [[ $(node -v) != "v$(cat .node-version)" ]]; then
   echo "Check runner has $(node -v), expected $(cat .node-version)" >&2
   exit 1
