@@ -2151,6 +2151,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("sends an edited email though its page goes out of sight, or draws nothing, as its card closes", async () => {
+    const { table, chat, open, write, button } = await editsEmails();
+    const approve = async (
+      body: string,
+      before: () => Promise<void>,
+      after: () => Promise<void> = async () => {},
+    ) => {
+      const id = await gmailCall("send_message", table);
+      await asked(id);
+      await open(id);
+      await chat.during(async () => {
+        await chat.press(".letter-preview");
+        await chat.until(`document.querySelector(".letter[contenteditable]") !== null`);
+        await write(body);
+        await chat.until(
+          `document.querySelector(".approval").getAnimations({ subtree: true }).length === 0`,
+        );
+        await before();
+        await button("Approve edits");
+        await after();
+        await says(id, "assistant", "Gmail did send_message");
+      });
+      expect((await mailsSent()).at(-1)).toEqual({ ...table, body });
+    };
+    await approve("Nothing moves", () => chat.page.holdAnimations());
+    await approve(
+      "Hidden as it closes",
+      () => chat.page.holdAnimations(),
+      () => chat.page.hide(),
+    );
+    await approve("Hidden before", () => chat.page.hide());
+  });
+
   it("sends a reply, a draft and one with files as their owner edited them on the card", async () => {
     const { chat, picture, field, write, rewrite, files, withFiles } = await editsEmails();
     const all = { messageId: "m-2", body: "I will", replyAll: true };

@@ -27,6 +27,10 @@ export type ChromePage = {
     at?: number,
   ) => Promise<void>;
   resize: (size: Size) => Promise<void>;
+  /** Puts the page out of sight, as when its reader goes to another app. */
+  hide: () => Promise<void>;
+  /** Keeps what moves where it is, as while Chrome draws nothing. */
+  holdAnimations: () => Promise<void>;
   /** Pauses new script requests until the returned function lets them through. */
   holdScripts: () => Promise<() => Promise<void>>;
   /** Has the page's scripts, styles and layout take this many times as long. */
@@ -346,6 +350,20 @@ export async function openInChrome(
       });
     },
     resize,
+    hide: async () => {
+      await send("Emulation.setFocusEmulationEnabled", { enabled: false });
+      const { windowId } = await browser.send("Browser.getWindowForTarget", {
+        targetId: String(targetId),
+      });
+      await browser.send("Browser.setWindowBounds", {
+        windowId: Number(windowId),
+        bounds: { windowState: "minimized" },
+      });
+    },
+    holdAnimations: async () => {
+      await send("Animation.enable");
+      await send("Animation.setPlaybackRate", { playbackRate: 0 });
+    },
     holdScripts: async () => {
       await send("Network.setBypassServiceWorker", { bypass: true });
       await send("Fetch.enable", { patterns: [{ resourceType: "Script" }] });

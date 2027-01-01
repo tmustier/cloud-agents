@@ -120,13 +120,35 @@ export function ApprovalCards({
 
 // agent-default (not a user rule): 2026-12-30 — about as long as an iPhone's own sheets take.
 const GROW = { duration: 340, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
+// agent-default (not a user rule): 2027-01-01 — leaves a busy phone as long again to begin.
+const GROWN_MS = 2 * GROW.duration;
 
 const isKeyboardUp = () => document.documentElement.style.getPropertyValue("--page-height") !== "";
 
+/** Waits for `motion`, but not past `ms` or the page going out of sight: a browser that draws nothing ends no motion. */
+async function whileDrawn(motion: Promise<unknown>, ms: number): Promise<void> {
+  const over = new AbortController();
+  const undrawn = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    over.signal.addEventListener("abort", () => clearTimeout(timer));
+    const look = () => {
+      if (document.visibilityState === "hidden") {
+        resolve();
+      }
+    };
+    document.addEventListener("visibilitychange", look, { signal: over.signal });
+    look();
+  });
+  await Promise.race([motion, undrawn]);
+  over.abort();
+}
+
+// agent-default (not a user rule): 2026-12-30 — longer than a keyboard takes to leave.
+const KEYBOARD_MS = 500;
+
 /** The page takes its whole height back once a phone's keyboard has gone, and what is in it its place. */
 async function keyboardGone(): Promise<void> {
-  // agent-default (not a user rule): 2026-12-30 — longer than a keyboard takes to leave.
-  for (const until = Date.now() + 500; isKeyboardUp() && Date.now() < until;) {
+  for (const until = Date.now() + KEYBOARD_MS; isKeyboardUp() && Date.now() < until;) {
     await new Promise((resolve) => {
       requestAnimationFrame(resolve);
     });
@@ -175,7 +197,11 @@ function grow(card: HTMLElement, small: DOMRect, isOpening: boolean) {
   const finished = Promise.allSettled(moves.map((move) => move.finished)).then(() => {
     moves.forEach((move) => move.cancel());
   });
-  return { finished, reverse: () => moves.forEach((move) => move.reverse()) };
+  return {
+    finished,
+    reverse: () => moves.forEach((move) => move.reverse()),
+    stop: () => moves.forEach((move) => move.cancel()),
+  };
 }
 
 // agent-default (not a user rule): 2026-12-30 — within how long a second press belongs to the one before.
@@ -299,13 +325,13 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     current.inert = true;
     const isGone = pressWhileGoing();
     document.documentElement.removeAttribute("data-covered");
-    await keyboardGone();
+    await whileDrawn(keyboardGone(), KEYBOARD_MS);
     const small = shell.current?.getBoundingClientRect();
-    if (opening.current !== undefined) {
-      opening.current.reverse();
-      await opening.current.finished;
-    } else if (small !== undefined) {
-      await grow(current, small, false)?.finished;
+    opening.current?.reverse();
+    const closing = opening.current ?? (small && grow(current, small, false));
+    if (closing !== undefined) {
+      await whileDrawn(closing.finished, GROWN_MS);
+      closing.stop();
     }
     isGone();
     if (card.current !== current) {

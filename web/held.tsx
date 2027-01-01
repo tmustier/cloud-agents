@@ -398,6 +398,10 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       const timer = setTimeout(() => void send(key), ms);
       timed.current.set(key, { ...entry, send: work, timer });
       setActions((before) => holdAction(before, key, entry, now));
+      // The page went out of sight before the press was held, which `sendAll` has missed.
+      if (document.visibilityState === "hidden") {
+        void send(key);
+      }
     },
     [cancelTimer, send],
   );
