@@ -1466,6 +1466,7 @@ export function AgentLine({
   const isOneProject = useContext(OneProjectContext);
   const got = useContext(WordsContext).get(agent.id);
   const waits = useStartWaits(agent.id);
+  const isRefused = waits?.isRefused === true;
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
   const { state } = moveOf(agent);
@@ -1495,10 +1496,10 @@ export function AgentLine({
     isJustSent && kind === undefined
       ? [`${got.state === "created" ? "New: " : ""}“${got.words}”`]
       : [
-          ...(waits === undefined ? [] : [waits.why]),
+          ...(waits === undefined ? [] : [isRefused ? `Not sent: ${waits.why}` : waits.why]),
           ...(news === undefined ? [] : [`New from ${news.name}`]),
           ...(comesBack ? ["Back, as you asked"] : []),
-          ...(goesOn === undefined ? said : [goesOn]),
+          ...(isRefused ? [] : goesOn === undefined ? said : [goesOn]),
         ];
   const says =
     isJustSent ||
@@ -1525,9 +1526,9 @@ export function AgentLine({
           <span>{whose}</span>
         </span>
       )}
-      {waits !== undefined ? (
+      {waits !== undefined && !isRefused ? (
         <span className="state quiet">Waiting</span>
-      ) : isStarting(agent.id) && !isSpoken(agent.id) ? (
+      ) : isStarting(agent.id) && !isSpoken(agent.id) && !isRefused ? (
         <span className="state quiet" role="status">
           Sending…
         </span>

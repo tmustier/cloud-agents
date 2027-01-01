@@ -284,3 +284,104 @@ it("finds the picture of a draft again after the app was closed", async () => {
   await again.uploads.resumeUploads([chip], "a");
   await expect(again.uploads.arrivedIds([chip])).resolves.toEqual(["remote"]);
 });
+
+const choice = { model: "test", thinking: "low", speed: "standard" as const };
+const startOf = (key: string, task: string): Extract<Posted, { kind: "start" }> => ({
+  kind: "start",
+  key,
+  written: [task],
+  row: { task, model: "test" },
+  body: { ...choice, task, files: [], requestId: key, sendsDraft: true },
+});
+
+/** Sends `task` from New agent, which the Worker turns away. */
+async function refuseStart(page: Awaited<ReturnType<typeof openPage>>, key: string, task: string) {
+  const { startAgent } = await import("../web/start-agent.ts");
+  const { beginStart } = await import("../web/starting.ts");
+  const { row, written, body: asked } = startOf(key, task);
+  page.start.mockRejectedValueOnce(new Error("No room."));
+  const shown = beginStart(row);
+  const settle = page.drafts.keepWhileSent("new", written, key);
+  await expect(
+    startAgent(shown, async () => asked, { held: { key, now: () => ({ row, written }) } }),
+  ).resolves.toBeUndefined();
+  settle();
+  return shown;
+}
+const waitingIn = async () => {
+  const { visibleStarts } = await import("../web/starting.ts");
+  return visibleStarts().map(({ row, waits }) => [row.task, row.status, waits?.why]);
+};
+
+it("keeps each refused new agent in the list, also after the app was closed, and New agent free", async () => {
+  const first = await openPage();
+  const reported = vi.fn<(problem: { text: string }) => void>();
+  first.box.hearRefusals(reported);
+  await refuseStart(first, "one", "Mend the roof");
+  await refuseStart(first, "two", "Sweep the path");
+  const both = [
+    ["Sweep the path", "failed", "No room."],
+    ["Mend the roof", "failed", "No room."],
+  ];
+  expect(await waitingIn()).toEqual(both);
+  expect(reported.mock.calls[0]?.[0].text).toBe(
+    "Your task wasn’t sent: No room. It waits in Threads.",
+  );
+  expect(first.drafts.storedDraft("new")).toEqual([]);
+
+  tab.clear();
+  loseValues();
+  const again = await openPage();
+  again.box.sendWhatWaits();
+  await again.box.outboxRead();
+  await vi.runAllTimersAsync();
+  expect(await waitingIn()).toEqual(both);
+  expect(again.start).not.toHaveBeenCalled();
+  expect(again.drafts.recoverDraft("new", new Set())).toBeUndefined();
+});
+
+it("sends a refused new agent again as the same one, and forgets it once it started", async () => {
+  const page = await openPage();
+  await refuseStart(page, "one", "Mend the roof");
+  page.start.mockRejectedValueOnce(new Error("Still no room."));
+  await page.box.sendRefused("one");
+  expect(await waitingIn()).toEqual([["Mend the roof", "failed", "Still no room."]]);
+  await Promise.all([page.box.sendRefused("one"), page.box.sendRefused("one")]);
+  expect(page.start.mock.calls.map(([{ requestId }]) => requestId)).toEqual(["one", "one", "one"]);
+  await vi.runAllTimersAsync();
+  expect(messages()).toEqual([]);
+  expect(copies.sends.size).toBe(0);
+});
+
+it("takes a refused new agent back into New agent to edit it, or forgets it", async () => {
+  const page = await openPage();
+  await refuseStart(page, "one", "Mend the roof");
+  await refuseStart(page, "two", "Sweep the path");
+  page.box.takeBack("one");
+  await expect(page.box.dropRefused("two")).resolves.toEqual(["Sweep the path"]);
+  await vi.runAllTimersAsync();
+  expect(page.drafts.storedDraft("new")).toEqual(["Mend the roof"]);
+  expect(await waitingIn()).toEqual([]);
+  expect(messages()).toEqual([]);
+  expect(copies.sends.size).toBe(0);
+});
+
+it("does not send again what another tab sent meanwhile", async () => {
+  const page = await openPage();
+  await refuseStart(page, "one", "Mend the roof");
+  await vi.runAllTimersAsync();
+  loseValues();
+  copies.sends.clear();
+  await page.box.sendRefused("one");
+  expect(page.start).toHaveBeenCalledOnce();
+  expect(await waitingIn()).toEqual([]);
+});
+
+it("forgets a refused new agent that is in the list all the same", async () => {
+  const page = await openPage();
+  const shown = await refuseStart(page, "one", "Mend the roof");
+  shown.confirm("made");
+  await vi.runAllTimersAsync();
+  expect(messages()).toEqual([]);
+  expect(copies.sends.size).toBe(0);
+});

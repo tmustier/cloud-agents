@@ -67,6 +67,7 @@ import {
 } from "./notifications.tsx";
 import { note } from "./note.ts";
 import { followRecording } from "./recording.ts";
+import { NotSent } from "./not-sent.tsx";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette, useListNeeded } from "./palette.tsx";
 import { ignoreRounds } from "./stirring.ts";
@@ -215,7 +216,14 @@ function StartingView({ id, task }: { id: string; task: string | undefined }) {
   const waits = useStartWaits(id);
   return (
     <LoadingView title={task ?? "Starting agent…"}>
-      {task === undefined ? undefined : (
+      {task === undefined ? undefined : waits?.isRefused === true ? (
+        <div className="rows not-sent">
+          <div className="said">
+            <p>{task}</p>
+          </div>
+          <NotSent id={id} task={task} leaves={() => back(placePath())} />
+        </div>
+      ) : (
         <div className="rows">
           <div className="said" data-leaving="">
             <p>{task}</p>

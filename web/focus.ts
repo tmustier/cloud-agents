@@ -8,6 +8,7 @@ import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { isReady } from "./sections.ts";
 import type { Section } from "./sections.ts";
+import { isStarting } from "./starting.ts";
 
 type What =
   | { kind: "approval"; approval: Approval }
@@ -15,6 +16,8 @@ type What =
   /** It said something that waits for an answer, without a question to press. */
   | { kind: "said" }
   | { kind: "failure" }
+  /** A new agent that was refused, and so has no thread yet. */
+  | { kind: "unsent" }
   | { kind: "missed"; row: ScheduleRow }
   | { kind: "result" };
 
@@ -35,7 +38,12 @@ function asksOf(
           : [],
       );
     case "failure":
-      return [{ key: `${agent.id} failure ${agent.needsAt ?? 0}`, kind: "failure" }];
+      return [
+        {
+          key: `${agent.id} failure ${agent.needsAt ?? 0}`,
+          kind: isStarting(agent.id) ? "unsent" : "failure",
+        },
+      ];
     case "question": {
       const asks = agent.asks ?? [];
       return asks.length === 0
@@ -85,6 +93,9 @@ function resultsIn(node: AgentNode): ReadonlyArray<Item> {
     agent,
   }));
 }
+
+/** Whether its thread says more about it than it does itself. */
+export const hasBrief = ({ kind }: Item): boolean => kind !== "missed" && kind !== "unsent";
 
 /** Since when there is this to look at. */
 export function sinceOf({ kind, agent }: Item): number {

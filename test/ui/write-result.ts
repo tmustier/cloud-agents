@@ -86,6 +86,9 @@ function staysPut(target: HTMLElement) {
   };
 }
 
+/** A task that was refused is kept in the list, which a phone goes back to as it is sent. */
+const isInList = () => !pathIsNew() || document.body.innerText.includes("Not sent: ");
+
 /** Compared both before and after the page is allowed to read what changed. */
 export function watch(target: HTMLElement) {
   const was = current(target);
@@ -170,7 +173,7 @@ export function watch(target: HTMLElement) {
       if (still() && !waiting) {
         errors.push("still disabled after failure");
       }
-      if (!waiting && fields.length > 0 && !(retryAsNew && !pathIsNew())) {
+      if (!waiting && fields.length > 0 && !(retryAsNew && isInList())) {
         const kept = valuesOf(group?.isConnected ? group : document);
         if (!fields.every((value) => kept.includes(value))) {
           errors.push("what was entered was lost");
@@ -179,8 +182,7 @@ export function watch(target: HTMLElement) {
       return errors;
     },
     retryAsNew: () =>
-      retryAsNew && !pathIsNew() && !document.body.innerText.includes("Waiting for a connection"),
-    draftLost: () => !fields.every((value) => valuesOf(document).includes(value)),
+      retryAsNew && isInList() && !document.body.innerText.includes("Waiting for a connection"),
     saved() {
       const immediate = view();
       return {

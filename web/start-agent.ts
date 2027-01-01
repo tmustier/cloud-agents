@@ -1,6 +1,6 @@
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
-import { hold, letGo, sendHeld } from "./outbox.ts";
+import { hold, letGo, sendHeld, setAside } from "./outbox.ts";
 import type { Posted } from "./outbox.ts";
 import { ownerSignal } from "./owner.ts";
 import { sendInOrder } from "./sending.ts";
@@ -12,7 +12,8 @@ type Started = Extract<Posted, { kind: "start" }>;
 
 /**
  * Starts the agent that the list already shows as `shown`, and takes it off the list if that fails. What is `held` waits
- * for a connection, also after the app was closed. Undefined when another tab started or took back what was held.
+ * for a connection, also after the app was closed, and stays in the list when it is refused. Undefined then, and when
+ * another tab started or took back what was held.
  */
 export async function startAgent(
   shown: ReturnType<typeof beginStart>,
@@ -55,10 +56,13 @@ export async function startAgent(
     });
     return id;
   } catch (error) {
+    const listed = shown.agent();
+    if (listed === undefined && held !== undefined && setAside(held.key, error, shown)) {
+      return undefined;
+    }
     if (held !== undefined) {
       letGo(held.key, error);
     }
-    const listed = shown.agent();
     if (listed !== undefined) {
       return listed;
     }

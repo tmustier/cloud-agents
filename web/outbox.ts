@@ -33,7 +33,7 @@ import type { Stamp, Stored } from "./outbox-store.ts";
 import { checkOwner, departure, ownerSignal, session, stillSignedInHere } from "./owner.ts";
 import { sendInOrder, unlessAborted } from "./sending.ts";
 import { startWith } from "./start-body.ts";
-import { beginStart } from "./starting.ts";
+import { beginStart, hearStarted } from "./starting.ts";
 import { dropUnsent, hasUnsent, isStoredObject, putUnsent, unsentAt, unsentOf } from "./unsent.ts";
 import {
   arrivedIds,
@@ -57,7 +57,9 @@ export type Posted = { key: string; written: Message } & (
       row: Pick<AgentRow, "task" | "model">;
     }
 );
-type Kept = Posted & Stamp & { owner?: string };
+/** `refused` says why the Worker turned a new agent away, which then waits for its owner. */
+type Kept = Posted & Stamp & { owner?: string; refused?: string };
+type Shown = ReturnType<typeof beginStart>;
 
 function isPosted(value: unknown, key: string): value is Kept {
   if (
@@ -67,7 +69,8 @@ function isPosted(value: unknown, key: string): value is Kept {
     typeof value.at !== "number" ||
     !Number.isFinite(value.at) ||
     (value.generation !== undefined && typeof value.generation !== "string") ||
-    (value.owner !== undefined && typeof value.owner !== "string")
+    (value.owner !== undefined && typeof value.owner !== "string") ||
+    (value.refused !== undefined && typeof value.refused !== "string")
   ) {
     return false;
   }
@@ -131,16 +134,20 @@ type Attempt = Stamp & {
   undo: AbortController;
   signal: AbortSignal;
   phase: OutboxPhase;
+  kept?: Kept;
   releaseUpload?: () => void;
   /** What became of the second copy, which one change at a time is made to; none for what an earlier page left. */
   copy?: Promise<Stored>;
   isNoted?: true;
 };
 const going = new Map<string, Attempt>();
+/** New agents that were refused, each with its row in the list. */
+const aside = new Map<string, { kept: Kept; one: Attempt; shown: Shown }>();
 ownerSignal.addEventListener(
   "abort",
   () => {
     going.clear();
+    aside.clear();
     if (departure?.elsewhere !== true) {
       void forgetStore();
     }
@@ -210,8 +217,57 @@ export function letGo(key: string, error?: unknown): void {
   going.delete(key);
 }
 
+/** What was refused under `key`, unless another tab sent or took it since. */
+async function takeAside(key: string) {
+  const found = aside.get(key);
+  if (found === undefined) {
+    return undefined;
+  }
+  aside.delete(key);
+  if (await isHeld(key, found.one)) {
+    return found;
+  }
+  found.shown.fail();
+  return undefined;
+}
+
+/** Where the new agent that was refused under `key` was to work: a project's id, or `none`. Undefined when New agent is to say. */
+export function placeOfRefused(key: string): string | undefined {
+  const kept = aside.get(key)?.kept;
+  return kept?.kind !== "start" || (kept.row.project === undefined && kept.row.repo !== undefined)
+    ? undefined
+    : (kept.row.project?.id ?? "none");
+}
+
+/** Forgets a new agent that was refused, and gives what was written for it. */
+export async function dropRefused(key: string): Promise<Message | undefined> {
+  const found = await takeAside(key);
+  if (found === undefined) {
+    return undefined;
+  }
+  dropHeld(key, found.one);
+  found.shown.fail();
+  return withArrived(found.kept.written);
+}
+
+hearStarted((key) => {
+  const found = aside.get(key);
+  if (found !== undefined) {
+    aside.delete(key);
+    dropHeld(key, found.one);
+  }
+});
+
 /** Gives up on a message that waits; what sent it puts its text back in the box. */
 export function takeBack(key: string): void {
+  if (aside.has(key)) {
+    void dropRefused(key).then((written) => {
+      if (written !== undefined) {
+        offerRetry("new", written, key, false);
+      }
+    });
+    return;
+  }
   const reason = new Error("Taken back");
   reason.name = "TakenBack";
   const taken = going.get(key);
@@ -242,7 +298,7 @@ function withUploadLock(key: string, signal: AbortSignal, work: () => Promise<vo
   });
 }
 
-function attempt(key: string, replaying?: Stamp): Attempt {
+function attempt(key: string, replaying?: Kept): Attempt {
   checkOwner();
   const current = going.get(key);
   if (current !== undefined) {
@@ -254,6 +310,7 @@ function attempt(key: string, replaying?: Stamp): Attempt {
     undo,
     signal: AbortSignal.any([ownerSignal, undo.signal]),
     phase: { state: "held" },
+    ...(replaying !== undefined && { kept: replaying }),
     at: replaying?.at ?? lastAt,
     generation: replaying === undefined ? crypto.randomUUID() : replaying.generation,
   };
@@ -262,6 +319,19 @@ function attempt(key: string, replaying?: Stamp): Attempt {
 }
 
 const currentOwner = () => session?.owner ?? storedWorkspace()?.me.owner;
+
+/** Writes both copies of `value`. One that is missing was lost by the device or sent by another tab, and stays away. */
+function store(value: Kept, one: Attempt, isMissing: boolean): void {
+  one.kept = value;
+  if (!isMissing) {
+    putUnsent(nameOf(value.key), value);
+  }
+  const before = one.copy;
+  one.copy = (async () => {
+    const was = await before;
+    return was === "gone" ? was : keepSend(value.key, value, was === "kept");
+  })();
+}
 
 /** Keeps `posted` on the device until it is sent, and gives what tells that it was taken back. */
 export function hold(posted: Posted): AbortSignal {
@@ -287,14 +357,7 @@ export function hold(posted: Posted): AbortSignal {
     ...(generation !== undefined && { generation }),
     ...(owner !== undefined && { owner }),
   };
-  if (!isMissing) {
-    putUnsent(nameOf(posted.key), value);
-  }
-  const before = current.copy;
-  current.copy = (async () => {
-    const was = await before;
-    return was === "gone" ? was : keepSend(posted.key, value, was === "kept");
-  })();
+  store(value, current, isMissing);
   if (!uploading && current.releaseUpload !== undefined) {
     current.releaseUpload();
     delete current.releaseUpload;
@@ -347,7 +410,9 @@ export async function sendHeld<T>(
         return { answer: undefined };
       }
       current.phase = { state: "refused" };
-      dropHeld(key, current);
+      if (!isStart(current)) {
+        dropHeld(key, current);
+      }
       throw error;
     } finally {
       clearTimeout(slow);
@@ -369,10 +434,60 @@ export async function sendHeld<T>(
     signal.throwIfAborted();
     throw error;
   } finally {
-    if (going.get(key) === current) {
+    if (going.get(key) === current && !(isStart(current) && current.phase.state === "refused")) {
       going.delete(key);
     }
   }
+}
+
+const isStart = ({ kept }: Attempt): boolean => kept !== undefined && kept.kind !== "message";
+
+/**
+ * Keeps a new agent that `error` stopped in the list as `shown`, until its owner sends it again, edits it or deletes
+ * it: back in the one box of New agent it would be in the way of the next. Whether it did.
+ */
+export function setAside(key: string, error: unknown, shown: Shown): boolean {
+  const one = going.get(key);
+  if (
+    one?.kept === undefined ||
+    !isStart(one) ||
+    wasTakenBack(error) ||
+    named(error, "Gone") ||
+    !stillSignedInHere() ||
+    isReplaced(key, one)
+  ) {
+    return false;
+  }
+  const { text, signedOut } = problemOf(error);
+  const why = asSentence(text);
+  const kept = { ...one.kept, written: withArrived(one.kept.written), refused: why };
+  going.delete(key);
+  one.releaseUpload?.();
+  store(kept, one, !hasUnsent(nameOf(key)));
+  aside.set(key, { kept, one, shown });
+  shown.refused(why, key);
+  refused({
+    text: `Your task wasn’t sent: ${why} It waits in Threads.`,
+    signedOut,
+    opens: `/a/${shown.id}`,
+  });
+  return true;
+}
+
+/** Sends a new agent that was refused once more, as the same one. */
+export async function sendRefused(key: string): Promise<void> {
+  aside.get(key)?.shown.again();
+  const found = await takeAside(key);
+  if (found === undefined) {
+    return;
+  }
+  const { refused: _, ...kept } = found.kept;
+  const current = attempt(key, kept);
+  if (found.one.copy !== undefined) {
+    current.copy = found.one.copy;
+  }
+  store(kept, current, !hasUnsent(nameOf(key)));
+  await sendAgain(kept, found.shown);
 }
 
 async function replay<T>(
@@ -450,6 +565,7 @@ async function deliverAgain(
   kept: Kept,
   current: Attempt,
   prepare: (waits: HearWaits) => Promise<Kept>,
+  before: Shown | undefined,
 ): Promise<void> {
   const { key } = kept;
   const post = async <T>(ready: Kept, waits: HearWaits, ask: (signal: AbortSignal) => Promise<T>) =>
@@ -469,7 +585,7 @@ async function deliverAgain(
     );
     return;
   }
-  const shown = beginStart(kept.row);
+  const shown = before ?? beginStart(kept.row);
   const waits: HearWaits = (why) => shown.waits(why, key);
   if (kept.kind === "say") {
     await sendSaying(
@@ -499,6 +615,9 @@ async function deliverAgain(
       shown.confirm(started.id);
     }
   } catch (error) {
+    if (shown.agent() === undefined && setAside(key, error, shown)) {
+      return;
+    }
     shown.fail();
     throw error;
   }
@@ -534,13 +653,14 @@ function recoverAbandonedUpload({ key, at, owner, generation }: Kept, draft: str
   });
 }
 
-async function sendAgain(kept: Kept): Promise<void> {
+async function sendAgain(kept: Kept, shown?: Shown): Promise<void> {
   const { key } = kept;
   const draft = kept.kind === "message" ? kept.agent : "new";
   const wasUploading = isUploading(kept);
   const pending = wasUploading ? pendingMessage(draft, key) : undefined;
   const written = pending ?? kept.written;
   if (wasUploading && !keepsFiles() && (pending === undefined || !hasAllFiles(pending))) {
+    shown?.fail();
     if (pending === undefined) {
       recoverAbandonedUpload(kept, draft);
     } else {
@@ -554,8 +674,12 @@ async function sendAgain(kept: Kept): Promise<void> {
   const current = attempt(key, kept);
   const settle = keepWhileSent(draft, written, key);
   try {
-    await deliverAgain(kept, current, (waits) =>
-      wasUploading ? withFiles(kept, written, draft, current, waits) : Promise.resolve(kept),
+    await deliverAgain(
+      kept,
+      current,
+      (waits) =>
+        wasUploading ? withFiles(kept, written, draft, current, waits) : Promise.resolve(kept),
+      shown,
     );
     if (stillSignedInHere() && !going.has(key)) {
       settle();
@@ -588,14 +712,36 @@ async function sendAgain(kept: Kept): Promise<void> {
   }
 }
 
+/** Shows a new agent that an earlier page was refused, for its owner to decide on. */
+function showRefused(kept: Kept, why: string): void {
+  const { key } = kept;
+  if (kept.kind === "message" || aside.has(key)) {
+    return;
+  }
+  if (pendingMessage("new", key) !== undefined) {
+    keepWhileSent("new", kept.written, key)();
+  }
+  const shown = beginStart(kept.row, false, kept.at);
+  shown.asked(kept.kind === "say" ? `${key}:0` : kept.body.requestId);
+  const one = attempt(key, kept);
+  going.delete(key);
+  aside.set(key, { kept, one, shown });
+  shown.refused(why, key);
+}
+
 const isOwnersHere = (kept: Kept): boolean => isFor(kept, currentOwner());
 
 function sendEachAgain(found: Iterable<Kept>): void {
   const waiting = [...found].toSorted((a, b) => a.at - b.at);
   lastAt = Math.max(lastAt, waiting.at(-1)?.at ?? 0);
   for (const kept of waiting) {
-    if (isOwnersHere(kept) && !going.has(kept.key)) {
+    if (!isOwnersHere(kept) || going.has(kept.key)) {
+      continue;
+    }
+    if (kept.refused === undefined) {
       void sendAgain(kept);
+    } else {
+      showRefused(kept, kept.refused);
     }
   }
 }

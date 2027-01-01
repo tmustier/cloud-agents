@@ -29,7 +29,7 @@ The settings card offers:
 
 On a phone, tapping the bottom-right `+` opens New agent. Holding it for 260 ms or sliding 28 px by touch (8 px with a mouse) opens project choices upwards from the thumb: recent projects from the list, other projects known to this device, and “No project”. A supporting phone ticks when the menu opens and as the finger crosses each project. Lift level with a name to open New agent there; lift on `+` to leave the menu open for a tap. Arrow keys move among them; Escape, pressing outside or pressing the close button dismisses it. With no known projects, tapping still opens New agent. Swiping a list row hides `+`.
 
-Pulling `+` to the left on a phone (past 76 px) starts by voice without leaving the list or Focus. The `+` stretches into a bar and a sleeping cloud rises behind it. Held there for 500 ms once the microphone is recording, the cloud wakes with a tick and live words appear under the target’s name (the active project filter in Threads, or “Choose for me” when none is picked). Sliding back below 52 px pauses it; releasing while listening flies the cloud to the new row’s working mark and sends the whole recording. Letting go before it wakes, or after sliding back, starts nothing. Silence starts nothing and says so. If starting fails or the phone interrupts the touch, the transcribed words (or the audio recording, if transcription failed) are placed in New agent. Voice pulls use the last-picked model.
+Pulling `+` to the left on a phone (past 76 px) starts by voice without leaving the list or Focus. The `+` stretches into a bar and a sleeping cloud rises behind it. Held there for 500 ms once the microphone is recording, the cloud wakes with a tick and live words appear under the target’s name (the active project filter in Threads, or “Choose for me” when none is picked). Sliding back below 52 px pauses it; releasing while listening flies the cloud to the new row’s working mark and sends the whole recording. Letting go before it wakes, or after sliding back, starts nothing. Silence starts nothing and says so. If the start is refused, the words stay in the list as “Not sent”; if the phone interrupts the touch or transcription fails, the audio recording is placed in New agent. Voice pulls use the last-picked model.
 
 On a wide screen, `+` sits in the list bar. Dragging 8 px with a mouse or 28 px by touch lets you drop it onto a project filter pill to open New agent in that project, edge-scrolling the list once the pointer has left the edges. Escape cancels an active drag and ignores the click that follows.
 
@@ -43,13 +43,13 @@ Send commits the task, uploaded file IDs, model, thinking, speed, place, and any
 
 ### While the agent works
 
-On a phone, the list scrolls to the new temporary row if it is out of sight, showing “Sending…” (or “Waiting” with the reason, such as “Waiting for a connection”, when held offline in the outbox). Pressing a starting row opens a loading view showing the task; if it is waiting on a connection, an “Edit” link takes it back into New agent. Once confirmed, the row seamlessly adopts the real agent ID and any open starting view redirects to `/a/<id>`. A second `+` opens a fresh box for another task immediately. If a start is refused after leaving, a toast says why, returns the original draft to New agent and opens it there. On a wide screen a task that has to wait goes to the list in the same way, and New agent is free for the next one.
+On a phone, the list scrolls to the new temporary row if it is out of sight, showing “Sending…” (or “Waiting” with the reason, such as “Waiting for a connection”, when held offline in the outbox). Pressing a starting row opens a loading view showing the task; if it is waiting on a connection, an “Edit” link takes it back into New agent. Once confirmed, the row seamlessly adopts the real agent ID and any open starting view redirects to `/a/<id>`. A second `+` opens a fresh box for another task immediately. A start that is refused stays in the list under Needs you as “Not sent” with the reason, and in Focus as a card, also after the app was closed; a toast says so and opens it. Its screen and its card offer “Try again”, which sends the same request again, “Edit”, which takes it back into New agent before whatever is written there, and “Delete”, with Undo. New agent stays free meanwhile, and several can wait like this. On a wide screen a task that has to wait goes to the list in the same way, and New agent is free for the next one.
 
 The agent can already be running before its chat opens. On a wide screen, the chat replaces the New agent URL only if the user is still on that exact New agent address. Voice calls have their own path: the first spoken task starts the agent without consuming the written draft, and later speech follows it into chat.
 
 ### When it ends
 
-Success clears the submitted draft. Failure leaves it for another try. Draft sends carry a deterministic request ID (`new:<key>:<sha256>`) over the task and settings, so an unchanged retry deduplicates cleanly while changing a setting creates a new request identity. On reload, a matching accepted start clears the pending recovery entry. The initial name uses up to 60 characters of the task; a generated title can replace it while it still matches the automatic name.
+Success clears the submitted draft. What is missing on the screen itself, such as a project, leaves it in the box; a refusal by the Worker or a file that could not go up keeps the task in the list as “Not sent” (`setAside` in `web/outbox.ts`). Draft sends carry a deterministic request ID (`new:<key>:<sha256>`) over the task and settings, so an unchanged retry deduplicates cleanly while changing a setting creates a new request identity. On reload, a matching accepted start clears the pending recovery entry. The initial name uses up to 60 characters of the task; a generated title can replace it while it still matches the automatic name.
 
 ```mermaid
 stateDiagram-v2
@@ -57,7 +57,10 @@ stateDiagram-v2
     Draft --> Naming: new project or profile
     Naming --> Draft: cancel or create
     Draft --> Starting: send
-    Starting --> Draft: failed
+    Starting --> NotSent: refused
+    NotSent --> Starting: try again
+    NotSent --> Draft: edit
+    NotSent --> [*]: delete
     Starting --> Chat: accepted on wide screen or in call
     Starting --> Elsewhere: phone, or leave
     Elsewhere --> Elsewhere: accepted in background

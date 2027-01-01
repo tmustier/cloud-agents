@@ -84,7 +84,7 @@ Source: `src/voice.ts` (`liveCall`), `web/live-call.ts`, `web/voice-call.ts`, `w
 
 ### Pull-to-talk
 
-Pulling the `+` button to the left past 76 px and holding it there for 500 ms wakes the cloud and starts listening (`web/pull-to-talk.tsx`). Pulling back inside 52 px before it arms cancels it. Releasing sends the transcribed words straight into starting a new agent in the current project (or routes them via `api.say` when no single project is selected). If nothing was heard, a notice says "I didn’t hear anything, so no agent started." If starting fails after transcription, the spoken text is placed into the New agent draft with a notice: "What you said is in New agent."
+Pulling the `+` button to the left past 76 px and holding it there for 500 ms wakes the cloud and starts listening (`web/pull-to-talk.tsx`). Pulling back inside 52 px before it arms cancels it. Releasing sends the transcribed words straight into starting a new agent in the current project (or routes them via `api.say` when no single project is selected). If nothing was heard, a notice says "I didn’t hear anything, so no agent started." If starting fails after transcription, the spoken text stays in the list as “Not sent”, to [try again, edit or delete](../start/new-agent.md).
 
 ### Read answer aloud
 

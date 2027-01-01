@@ -2343,6 +2343,25 @@ p.under {
   opacity: var(--semantic-number-opacity-message-pending);
 }
 
+.not-sent {
+  gap: 12px;
+
+  > h2 {
+    margin-block-start: 8px;
+    font-size: var(--text-head);
+  }
+
+  > .buttons {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  > .buttons button {
+    min-block-size: 44px;
+    padding-inline: 20px;
+  }
+}
+
 .said:has(> .reactions) {
   position: relative;
   margin-block-end: 16px;

@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { SentPart } from "../src/say.ts";
 import { api } from "./api.ts";
-import { letGo } from "./outbox.ts";
+import { letGo, setAside } from "./outbox.ts";
 import { onDeparture } from "./owner.ts";
 import type { beginStart } from "./starting.ts";
 
@@ -143,10 +143,16 @@ export async function sendSaying(
   try {
     parts = await ask();
   } catch (error) {
-    letGo(key, error);
+    const isAside = setAside(key, error, shown);
+    if (!isAside) {
+      letGo(key, error);
+    }
     if (dispatches.has(generation)) {
       dispatches.set(generation, { state: "failed", generation, key, rowId: shown.id });
       publish();
+    }
+    if (isAside) {
+      return undefined;
     }
     shown.fail();
     throw error;

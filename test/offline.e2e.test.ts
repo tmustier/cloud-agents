@@ -10302,11 +10302,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
           return new Promise(resolve => { window.release = () => resolve(ask(input, init)); });
         };
       })()`);
+      const pressHere = (label: string) =>
+        until(
+          `[...document.querySelectorAll(".not-sent button")].some((one) => one.textContent === "${label}" && (one.click(), true))`,
+        );
       await send("Start in the background");
-      await shows("No room");
-      await press('button[aria-label="Send"]');
+      await shows("Not sent: No room.");
+      await until(`location.pathname === "/new" && ${BOX}?.textContent === ""`);
+      await press('a[data-agent^="starting-"]');
+      await pressHere("Try again");
       await until("window.starts.length === 2");
-      await shows("No room");
+      await shows("Not sent: No room.");
+      await pressHere("Edit");
+      await until(`${BOX}?.textContent === "Start in the background"`);
       expect((await page.run("starts[0].requestId === starts[1].requestId")).value).toBe(true);
       await until(
         `[...document.querySelectorAll('.levels button')].some(one => one.textContent === (starts[1].thinking === 'low' ? 'High' : 'Low') && (one.click(), true))`,
@@ -10860,11 +10868,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
-      await shows("Your task wasn’t sent: No room. What you said is in New agent.");
-      await until(`${rowNamed("Mend the roof")} === undefined`);
+      await shows("Your task wasn’t sent: No room. It waits in Threads.");
+      await until(`${rowNamed("Mend the roof")}?.innerText.includes("Not sent: No room.")`);
       await isGone();
       await page.run(`document.querySelector(".hold-new .new").click()`);
-      await until(`${BOX}?.textContent === "Mend the roof"`);
+      await until(`${BOX}?.textContent === ""`);
     });
   });
 
@@ -11253,14 +11261,54 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("asked.at(-1) === asked.at(-2)")).value).toBe(true);
       expect((await rows("/agents")).filter(({ task }) => task === "Answer lost")).toHaveLength(1);
 
-      await open();
-      await send("Refused");
-      await until(isList);
-      await goOn("refuse");
-      await shows("Your task wasn’t sent: No room. It’s back in New agent.");
-      await until(`${rowNamed("Refused")} === undefined`);
-      await open();
-      await until(`${BOX}?.textContent === "Refused"`);
+      const refuse = async (task: string) => {
+        await open();
+        await until(`${BOX}?.textContent === ""`);
+        await send(task);
+        await until(isList);
+        await goOn("refuse");
+        await until(`${rowNamed(task)}?.innerText.includes("Not sent: No room.")`);
+      };
+      const openRefused = async (task: string) => {
+        await page.run(`${rowNamed(task)}.querySelector("a").click()`);
+        await until(`document.querySelector(".not-sent .said")?.textContent === "${task}"`);
+      };
+      const pressHere = (label: string) =>
+        until(
+          `[...document.querySelectorAll(".not-sent button")].some((one) => one.textContent === "${label}" && (one.click(), true))`,
+        );
+      await refuse("Refused one");
+      await shows("Your task wasn’t sent: No room. It waits in Threads.");
+      await refuse("Refused two");
+      await refuse("Refused three");
+
+      await openRefused("Refused one");
+      await pressHere("Try again");
+      await goOn("answer");
+      await shows("You said: Refused one");
+      expect((await page.run("asked.at(-1) === asked.at(-4)")).value).toBe(true);
+      expect((await rows("/agents")).filter(({ task }) => task === "Refused one")).toHaveLength(1);
+
+      // Opened again, the app shows what needs its owner first.
+      await page.run(`location.assign("/")`);
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".focus-card:not([inert])")?.innerText.includes("Not sent")`,
+      );
+      await page.run(`location.assign("/archive")`);
+      await press(".place .cloud-button");
+      await press('.place-menu a[href="/"]');
+      await until(`${rowNamed("Refused two")}?.innerText.includes("Not sent: No room.")`);
+      await until(`${rowNamed("Refused three")}?.innerText.includes("Not sent: No room.")`);
+      await openRefused("Refused three");
+      await pressHere("Delete");
+      await until(`${isList} && ${rowNamed("Refused three")} === undefined`);
+      await page.run(
+        `[...document.querySelectorAll(".toast button")].find((one) => one.textContent === "Undo").click()`,
+      );
+      await until(`${rowNamed("Refused three")} !== undefined`);
+      await openRefused("Refused two");
+      await pressHere("Edit");
+      await until(`location.pathname === "/new" && ${BOX}?.textContent === "Refused two"`);
     });
   });
 

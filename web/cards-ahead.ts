@@ -4,6 +4,7 @@ import { filesIn } from "../clients/pi-roam/shared/chat-model.ts";
 import type { Made } from "../clients/pi-roam/shared/chat-model.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { fileUrl } from "./api.ts";
+import { hasBrief } from "./focus.ts";
 import type { Item } from "./focus.ts";
 import { onForget } from "./kept.ts";
 import { hearMediaClaim, hearSeen, mediaNow, readMedia, seenComing, stillUrl } from "./media.ts";
@@ -221,16 +222,14 @@ export async function readCards(
     return;
   }
   const [first, ...rest] = cards;
-  if (first !== undefined && first.kind !== "missed") {
+  if (first !== undefined && hasBrief(first)) {
     await readSinceAsked(first.agent, inFocus);
   }
   if (signal.aborted || rest.length === 0) {
     return;
   }
   await Promise.all(
-    rest.map((card) =>
-      card.kind !== "missed" ? readSinceAsked(card.agent, false) : Promise.resolve(),
-    ),
+    rest.map((card) => (hasBrief(card) ? readSinceAsked(card.agent, false) : Promise.resolve())),
   );
 }
 
@@ -259,20 +258,20 @@ export function useCardsAhead(
       const inFocus = place === "focus";
       handOver(inFocus ? cards.slice(0, 2).flatMap(picturesOn) : []);
       const [first, next, ...tail] = cards;
-      if (first !== undefined && first.kind !== "missed") {
+      if (first !== undefined && hasBrief(first)) {
         await readSinceAsked(first.agent, inFocus);
       }
       if (signal.aborted) {
         return;
       }
       const nextRead =
-        next !== undefined && next.kind !== "missed"
+        next !== undefined && hasBrief(next)
           ? readSinceAsked(next.agent, false).then(() =>
               inFocus && !signal.aborted ? readAhead(picturesOn(next), signal) : undefined,
             )
           : Promise.resolve();
       const tailReads = tail.map((card) =>
-        card.kind !== "missed" ? readSinceAsked(card.agent, false) : Promise.resolve(),
+        hasBrief(card) ? readSinceAsked(card.agent, false) : Promise.resolve(),
       );
       await Promise.all([nextRead, ...tailReads]);
     };

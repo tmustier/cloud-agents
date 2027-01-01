@@ -364,10 +364,10 @@ async function attempt({
       }
     }
     if (check.retryAsNew()) {
-      go("/new");
+      go("/");
       await settle();
-      if (!(await until(() => !check.draftLost(), 1000))) {
-        broken.push("the failed task was not back in New agent");
+      if (!(await until(() => document.body.innerText.includes("Not sent: "), 1000))) {
+        broken.push("the failed task was not in the list");
       }
     }
   }

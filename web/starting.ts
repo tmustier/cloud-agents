@@ -3,12 +3,14 @@ import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { withoutMarks } from "../src/image-marks.ts";
 import { onDeparture } from "./owner.ts";
 
+/** Why a start is not on its way, and by which key it can be taken back. One that `isRefused` goes again only when its owner says so. */
+export type Waits = { readonly why: string; readonly key: string; readonly isRefused?: true };
+
 /** `requestId` is what the list will have the agent under, once the page has made it. */
 export type Start = {
   readonly row: AgentRow;
   readonly requestId?: string;
-  /** Why it is not on its way yet, and by which key it can be taken back. */
-  readonly waits?: { readonly why: string; readonly key: string };
+  readonly waits?: Waits;
 };
 
 export type StartPhase =
@@ -18,7 +20,7 @@ export type StartPhase =
       readonly row: AgentRow;
       readonly spoken: boolean;
       readonly requestId?: string;
-      readonly waits?: { readonly why: string; readonly key: string };
+      readonly waits?: Waits;
     }
   | {
       readonly state: "confirmed";
@@ -105,10 +107,20 @@ function updatePending(
   publish();
 }
 
+let started: (key: string) => void = () => {};
+
+/** Has `hear` told of what was refused and is in the list all the same, as when only the answer failed. */
+export function hearStarted(hear: (key: string) => void): void {
+  started = hear;
+}
+
 function confirm(startingId: string, id: string): void {
   const current = entries.get(startingId);
   if (current?.state !== "pending") {
     return;
+  }
+  if (current.waits?.isRefused === true) {
+    started(current.waits.key);
   }
   const alreadyKnown = firstIds.has(id);
   if (!alreadyKnown) {
@@ -139,8 +151,8 @@ function fail(startingId: string): void {
 export function beginStart(
   { task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo" | "target">,
   bySpeech = false,
+  now = Date.now(),
 ) {
-  const now = Date.now();
   const id = PREFIX + crypto.randomUUID();
   const row: AgentRow = {
     ...of,
@@ -168,6 +180,24 @@ export function beginStart(
       updatePending(id, ({ waits: _, ...one }) =>
         why === undefined ? one : { ...one, waits: { why, key } },
       ),
+    /** It needs its owner from now on, as an agent does that failed. */
+    refused: (why: string, key: string) =>
+      updatePending(id, (one) => ({
+        ...one,
+        waits: { why, key, isRefused: true },
+        row: {
+          ...one.row,
+          status: "failed",
+          needsYou: "failure",
+          needsAt: Date.now(),
+          activity: why,
+        },
+      })),
+    again: () =>
+      updatePending(id, ({ waits: _, ...one }) => {
+        const { needsYou: _needs, needsAt: _at, activity: _why, ...sent } = one.row;
+        return { ...one, row: { ...sent, status: "running" } };
+      }),
     confirm: (agent: string) => confirm(id, agent),
     fail: () => fail(id),
     /** The agent, once the Worker's answer or the list has named it. */
@@ -199,6 +229,9 @@ export function withStarting(
     ? rows.map((row) => (unnamed(row) ? { ...row, name: "Unnamed agent" } : row))
     : rows;
 }
+
+/** The starts that the list shows by now. */
+export const visibleStarts = (): ReadonlyArray<Start> => starts;
 
 export function useWithStarting(
   listed: ReadonlyArray<AgentRow> | undefined,

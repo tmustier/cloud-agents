@@ -42,10 +42,11 @@ import type { Mood } from "./cloud.tsx";
 import { Small, Views } from "./decision.tsx";
 import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
-import { cardOf, pruneKeys, sinceOf } from "./focus.ts";
+import { cardOf, hasBrief, pruneKeys, sinceOf } from "./focus.ts";
 import type { Item, Looked } from "./focus.ts";
 import { focusIsAt, keptPlace } from "./focus-place.ts";
 import { ticks } from "./haptics.ts";
+import { NotSent } from "./not-sent.tsx";
 import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
@@ -205,7 +206,10 @@ function FocusViewScreen({
     setShown({ key: item?.key, follows: shown.key !== undefined });
   }
   const at = items.findIndex(({ key }) => key === item?.key);
-  const isOpen = useFirstBrief(item?.kind === "missed" ? undefined : item?.agent, isReady);
+  const isOpen = useFirstBrief(
+    item !== undefined && hasBrief(item) ? item.agent : undefined,
+    isReady,
+  );
   const cards = useCards(isOpen ? item : undefined);
   const going = useRef<Way>(undefined);
   const hasBefore = at > 0;
@@ -631,7 +635,8 @@ function Card({
   const open = () => go(`/a/${agent.id}`);
   const later = () => askLater(head);
   const isTold = item.kind === "result" || item.kind === "said";
-  const hasReply = item.kind !== "approval";
+  const isUnsent = item.kind === "unsent";
+  const hasReply = item.kind !== "approval" && !isUnsent;
   const hasBox = hasReply && (isReplying || hasBegun);
   const answersInWords = item.kind === "questions" && isLoneChoice(agent);
   const isShown = useContext(OffersContext);
@@ -686,7 +691,7 @@ function Card({
   };
   const putAway = () => archive([archivePlan(agents, head)]);
   useOffered([
-    { name: "later", label: `Hide ${head.name} until later`, run: later },
+    ...(isUnsent ? [] : [{ name: "later", label: `Hide ${head.name} until later`, run: later }]),
     ...(isTold ? [{ name: "archive", label: `Archive ${head.name}`, run: putAway }] : []),
     ...(hasReply ? [{ name: "reply", label: `Reply to ${agent.name}`, run: reply }] : []),
     { name: hasReply ? "open" : "reply", label: `Open ${agent.name}`, run: open },
@@ -715,13 +720,26 @@ function Card({
             Archive
           </button>
         )}
-        <button type="button" onClick={later}>
-          Later
-        </button>
+        {!isUnsent && (
+          <button type="button" onClick={later}>
+            Later
+          </button>
+        )}
       </div>
       <div ref={what} className="what">
         <CardReplyContext value={{ answers, hasBox, reply }}>
-          <What item={item} dismiss={dismiss} refresh={refresh} />
+          {isUnsent ? (
+            <>
+              <div className="asked">
+                <div className="said">
+                  <p>{agent.task}</p>
+                </div>
+              </div>
+              <NotSent id={agent.id} task={agent.name} />
+            </>
+          ) : (
+            <What item={item} dismiss={dismiss} refresh={refresh} />
+          )}
         </CardReplyContext>
       </div>
       {(hasReply || isTold) && (
@@ -871,6 +889,8 @@ function What({
     case "said":
     case "result":
       return <Told agent={agent} brief={brief} />;
+    case "unsent":
+      return null;
   }
 }
 
