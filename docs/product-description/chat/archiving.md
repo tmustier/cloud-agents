@@ -16,7 +16,7 @@ A chat with a daily reminder takes a different path. The choice sheet offers “
 
 ### Starting
 
-The owner can use the bar, More, a list action or a keyboard command (`E`). A settled chat with landed work can offer Archive above the box too, when there is no outstanding work, question, suggestion or resource to end. “Archive all” belongs to Done; it includes the quiet part of that section. A child’s Archive takes its descendants but not its parent or siblings. A busy child counts even when the chat on screen is idle.
+The owner can use the bar, More, a list action or a keyboard command (`E`). A settled chat with landed work can offer Archive after the last answer too, when there is no outstanding work, question, suggestion or resource to end. “Archive all” belongs to Done; it includes the quiet part of that section. A child’s Archive takes its descendants but not its parent or siblings. A busy child counts even when the chat on screen is idle.
 
 ### Ending at once
 

@@ -13,10 +13,12 @@ import {
   detachViewport,
   FOLLOWING_ASK,
   FOLLOWING_END,
+  holdViewport,
   initialViewportMode,
   isAtAskMode,
   isAtEndMode,
   isAwayMode,
+  isHoldingMode,
   isJumpingMode,
   onViewportJumpSettled,
   onViewportLeadingAsk,
@@ -328,6 +330,7 @@ function checkViewportInvariants(m: ChatViewportMode): void {
   expect(isAtAskMode(m) && isJumpingMode(m)).toBe(false);
   expect(isAtEndMode(m) && isJumpingMode(m)).toBe(false);
   expect(isAtAskMode(m) && isAwayMode(m)).toBe(false);
+  expect(isHoldingMode(m) && (isAtEndMode(m) || isAtAskMode(m) || isAwayMode(m))).toBe(false);
 }
 
 describe("ChatViewportMode", () => {
@@ -346,6 +349,7 @@ describe("ChatViewportMode", () => {
       fc.record({ op: fc.constant("jumpSettled" as const), found: fc.boolean() }),
       fc.record({ op: fc.constant("detach" as const), showToEnd: fc.boolean() }),
       fc.record({ op: fc.constant("toEnd" as const) }),
+      fc.record({ op: fc.constant("hold" as const), showToEnd: fc.boolean() }),
     );
 
     await fc.assert(
@@ -370,8 +374,14 @@ describe("ChatViewportMode", () => {
                 if (prev.kind === "jumping" || prev.kind === "reading") {
                   expect(mode).toEqual(prev);
                 }
+                if (prev.kind === "holding") {
+                  expect(mode).toEqual(ev.hasLeadingAsk ? FOLLOWING_ASK : prev);
+                }
                 break;
               }
+              case "hold":
+                mode = holdViewport(ev.showToEnd);
+                break;
               case "resizeNearEnd":
                 mode = onViewportResizeNearEnd(mode, ev.nearEnd);
                 break;
@@ -393,6 +403,15 @@ describe("ChatViewportMode", () => {
         },
       ),
     );
+  });
+
+  it("leaves the start of an answer for where its reader scrolls to", () => {
+    const scrolled = { wentUp: false, showsQuestionButtons: false };
+    const held = holdViewport(true);
+    expect(onViewportScroll(held, { ...scrolled, nearEnd: false })).toEqual(detachViewport(true));
+    expect(onViewportScroll(held, { ...scrolled, nearEnd: true })).toEqual(FOLLOWING_END);
+    expect(onViewportLeaveAsk(held, false)).toBe(held);
+    expect(onViewportResizeNearEnd(held, true)).toBe(held);
   });
 
   it("detaches from ask-framing cleanly on user interaction", () => {

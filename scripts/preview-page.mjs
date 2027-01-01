@@ -258,6 +258,27 @@ const agents = [
     task: "Build an interactive radar map view for our weather stations with rainfall intensity, station popups, and quick filters by region so we can compare coastal and inland towns.",
     activity: "Added walking-time & region filters and clustered overlapping pins",
   }),
+  agent("waits", "What the agents wait for", 3 * HOUR, {
+    repo: APP,
+    activity: "Tests are the biggest wait; one agent is on them",
+    replies: [
+      "why do the nightly runs fail at the first step?",
+      "150 of 380 hours, what are the other 230?",
+      "how long does a full test run take on a laptop?",
+    ],
+    landings: [
+      { repo: APP, branch: "station-bench", stage: "local", over: false },
+      { repo: APP, branch: "agent/image-bench", stage: "pushed", over: false },
+    ],
+  }),
+  ...["Tests: faster, and off the laptops", "Station images: design first"].map((name, at) =>
+    agent(`waits-${at}`, name, 2 * HOUR, {
+      parentId: "waits",
+      requestId: `start:waits:a${at}`,
+      repo: APP,
+      ...(at === 0 && { status: "running" }),
+    }),
+  ),
   agent("devloop", "overnight-devloop", 2 * MINUTE, {
     repo: APP,
     unread: true,
@@ -1118,6 +1139,27 @@ npm run test:e2e > /tmp/e2e.log 2>&1 &
 | smoke | 4 of 4 | 1:10 |
 
 Shall I merge [pull request 12](https://github.com/ada/weather-app/pull/12)?`;
+
+const WAITS = `Yes, and it's the biggest wait: since 26 December the agents' commands took 380 hours, and tests were 150 of them. Station images don't shorten a test, so I've started waits-0 on tests alone.
+
+**Where it stands:**
+- **GitHub now runs them for free.** With the repository public, its standard runners cost nothing.
+- **Most still run on the agents' own machines:** 93 of 109 runs since 1 January.
+- **The nightly runs keep failing** at the first step, which may be why.
+
+**What waits-0 will do:**
+1. **Find out why tests still run locally,** from what the agents wrote around those runs, and fix that.
+2. **Make GitHub the quick way:** split the slow suites over several machines, and keep installs between runs.
+3. **Make the suites faster** where the time goes: the slowest files, and the tests that are run again.
+4. **Measure before and after:** how long an agent waits for a full check, and how many hours tests take a day.
+
+**Chose for you:** I started this without asking, as it only moves work to free machines.
+
+**Left open:**
+- **The tests:** the numbers from waits-0, before and after.
+- **Releases are blocked:** the build can't see the public repository until its GitHub app is let in.
+- **Station images:** what waits-1 builds.
+- **The trial of two providers:** it runs until Saturday 2 January, 12:00.`;
 
 const HANDED = `**The charts now follow the system theme, and it is released.** Reload the page to see it.
 
@@ -2037,6 +2079,22 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         { source: "agent", author: "Faster start-up" },
       ),
       answered(72, "Yes, main is free: my release is out. Nothing of mine is waiting.", updatedAt),
+    ];
+  }
+  if (id === "waits") {
+    return [
+      said(1, task, start - 2 * HOUR),
+      answered(2, REPORT, start - 2 * HOUR + MINUTE),
+      said(3, "Start with the images, then.", start - HOUR),
+      answered(
+        4,
+        "waits-1 is building them now: one image for each station, with a small layer of its own changes on top. I'll tell you once the first one is ready.",
+        start - HOUR + MINUTE,
+      ),
+      said(5, "ok and there was a separate point on tests right?", start),
+      calls(6, "hours", "bash", { command: "node scripts/hours.ts --since 2026-12-26" }, start),
+      results(7, "hours", "bash", "380 h, of which tests 150 h", start + MINUTE),
+      answered(8, WAITS, updatedAt),
     ];
   }
   if (id === "machines") {

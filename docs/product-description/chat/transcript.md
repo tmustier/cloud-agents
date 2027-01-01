@@ -104,6 +104,9 @@ stateDiagram-v2
     [*] --> Saved: last view available
     Saved --> Following: snapshot
     [*] --> Following: first snapshot
+    Following --> AtStart: an answer outgrows the screen
+    AtStart --> Following: go to the end
+    AtStart --> Reading: scroll
     Following --> Reading: scroll away
     Reading --> Following: return to end
     Following --> Folded: work ends
@@ -115,7 +118,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening an agent can paint a saved chat or an initial page snapshot. A saved chat still awaiting a current feed after two seconds says “Reconnecting…”, beside a small cloud that gets shocks from two bolts. With no saved chat, the agent’s name and state stand in for it under a cloud that looks at the pointer and hops when poked; the message box works meanwhile. The initial view usually goes to the end. On an unread long answer the page tries to show its beginning, with some preceding context. A question or approval can take priority. A specific message link takes precedence over both. An unknown agent address shows “no such agent” instead of a usable composer once the refusal arrives.
+Opening an agent can paint a saved chat or an initial page snapshot. A saved chat still awaiting a current feed after two seconds says “Reconnecting…”, beside a small cloud that gets shocks from two bolts. With no saved chat, the agent’s name and state stand in for it under a cloud that looks at the pointer and hops when poked; the message box works meanwhile. Where the last exchange fits, the chat opens at its end. Where it doesn't, it opens at the start of the last answer, read or not, under the message that asked for it, or the news that woke the agent; of a message too long for that, the last lines show. “Scroll to the end” is there for the rest. Someone who left the chat at its end less than ten minutes ago (`openedAgainMs` in `web/habits/`), or in the middle of it, finds it as they left it, unless something new was said. An agent at work opens at the end. A question or approval can take priority. A specific message link takes precedence over both. An unknown agent address shows “no such agent” instead of a usable composer once the refusal arrives.
 
 ### Ending at once
 
@@ -127,7 +130,7 @@ See [sending](sending.md). A local “Sending…” bubble is not yet confirmed.
 
 ### While the agent works
 
-The newest turn opens. New rows and size changes follow the end while the reader stays within 60 px of it. Scrolling farther away stops following and offers “Scroll to the end”; an upward scroll is preserved even if a new layout lands ahead of its scroll event. A retry replaces ordinary work status with “Trying again…” or a countdown and can offer “Try now”; the stale retry hint clears as soon as the live run settles. A provider error containing a JSON message can be reduced to its message. An agent can wait on an approval or a child without writing.
+The newest turn opens. New rows and size changes follow the end while the reader stays within 60 px of it, until the answer being written outgrows the screen: the page then stays at its start, with the message above it, and the answer goes on below (`web/exchange.ts`). So an answer that comes while the phone is away is read from its start too. Going to the end follows it again. Scrolling farther away stops following and offers “Scroll to the end”; an upward scroll is preserved even if a new layout lands ahead of its scroll event. A retry replaces ordinary work status with “Trying again…” or a countdown and can offer “Try now”; the stale retry hint clears as soon as the live run settles. A provider error containing a JSON message can be reduced to its message. An agent can wait on an approval or a child without writing.
 
 ### When it ends
 

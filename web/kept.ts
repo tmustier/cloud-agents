@@ -27,7 +27,13 @@ import { note } from "./note.ts";
 import { isReading, whileReading } from "./reading.ts";
 import { namesIn } from "./unsent.ts";
 
-type Place = { row: string | undefined; top: number; through?: number | undefined };
+type Place = {
+  row: string | undefined;
+  top: number;
+  through?: number | undefined;
+  /** When it was left, if that was at its end. */
+  endedAt?: number;
+};
 export type KeptChat = { timeline: Timeline; known: Known; place?: Place | undefined };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
 export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };

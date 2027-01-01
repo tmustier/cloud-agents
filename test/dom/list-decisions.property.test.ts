@@ -339,7 +339,6 @@ it("does not carry a finger or a retry key to the same suggestion on a new entry
               createElement(NextSteps, {
                 about,
                 ready: true,
-                reserved: false,
                 busy: false,
                 catchingUp,
                 replies: text === "Archive" ? [] : [text],

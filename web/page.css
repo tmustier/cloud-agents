@@ -6745,25 +6745,13 @@ img[data-awaited] {
   pointer-events: auto;
 }
 
-.next-wrap[data-reserved] {
-  --loops: paused;
-
-  visibility: hidden;
-}
-
 .next-inner {
   min-block-size: 0;
   overflow: hidden;
 }
 
-.next {
-  inline-size: 100%;
-  max-inline-size: 760px;
-  margin-inline: auto;
-}
-
 .next .notice {
-  margin: 0 12px 8px;
+  margin: 0 0 8px;
 }
 
 .steps {
@@ -6771,10 +6759,6 @@ img[data-awaited] {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  /* agent-default (not a user rule): 2026-12-28 — keep part of the chat visible with the keyboard up. */
-  max-block-size: calc(var(--page-height, 100dvh) * 0.3);
-  overflow: auto;
-  padding: 2px 12px 8px;
 }
 
 .steps .step {
@@ -6837,7 +6821,7 @@ img[data-awaited] {
   padding-inline-end: 8px;
 }
 
-.dock:has(.field:not([data-empty])) .next-wrap {
+.chat:has(> .dock .field:not([data-empty])) .next-wrap {
   grid-template-rows: 0fr;
   opacity: 0;
   visibility: hidden;
@@ -10154,17 +10138,12 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     block-size: 20px;
   }
 
-  .box,
-  .steps {
+  .box {
     padding-inline: 16px;
   }
 
   .agent-plan {
     --beside: 16px;
-  }
-
-  .next .notice {
-    margin-inline: 16px;
   }
 }
 
@@ -11475,10 +11454,6 @@ fieldset.does {
   .fold > summary a {
     position: relative;
     z-index: 1;
-  }
-
-  .steps {
-    padding-block-start: 4px;
   }
 
   .letter-line .plain,

@@ -1,6 +1,7 @@
 /**
  * Explicit scroll/viewport mode for a chat transcript:
  * - `following`: pinned to the live end (optionally framing an open question via `atAsk`)
+ * - `holding`: pinned to the start of an answer that is longer than the screen, until the reader moves
  * - `reading`: detached from the end while reading earlier content (`showToEnd` controls the jump-to-end arrow)
  * - `jumping`: seeking a specific message `#m<target>` until it arrives
  *
@@ -8,11 +9,18 @@
  */
 export type ChatViewportMode =
   | { readonly kind: "following"; readonly atAsk: boolean }
+  | { readonly kind: "holding"; readonly showToEnd: boolean }
   | { readonly kind: "reading"; readonly showToEnd: boolean }
   | { readonly kind: "jumping"; readonly target: string };
 
 export const FOLLOWING_END: ChatViewportMode = { kind: "following", atAsk: false };
 export const FOLLOWING_ASK: ChatViewportMode = { kind: "following", atAsk: true };
+
+/** At the start of an answer, which `showToEnd` says goes on below. */
+export const holdViewport = (showToEnd: boolean): ChatViewportMode => ({
+  kind: "holding",
+  showToEnd,
+});
 
 export function initialViewportMode(target: string | undefined): ChatViewportMode {
   return target === undefined ? FOLLOWING_END : { kind: "jumping", target };
@@ -28,8 +36,17 @@ export const isAtEndMode = (mode: ChatViewportMode): boolean =>
 export const isAtAskMode = (mode: ChatViewportMode): boolean =>
   mode.kind === "following" && mode.atAsk;
 
+export const isHoldingMode = (mode: ChatViewportMode): boolean => mode.kind === "holding";
+
+/** Whether the page places the chat by itself as it grows. */
+export const isPinnedMode = (mode: ChatViewportMode): boolean =>
+  isFollowingMode(mode) || isHoldingMode(mode);
+
 export const isAwayMode = (mode: ChatViewportMode): boolean =>
   mode.kind === "reading" && mode.showToEnd;
+
+export const hasMoreBelow = (mode: ChatViewportMode): boolean =>
+  (mode.kind === "reading" || mode.kind === "holding") && mode.showToEnd;
 
 export const isJumpingMode = (mode: ChatViewportMode): boolean => mode.kind === "jumping";
 
@@ -40,6 +57,8 @@ export function sameViewportMode(a: ChatViewportMode, b: ChatViewportMode): bool
   switch (a.kind) {
     case "following":
       return b.kind === "following" && a.atAsk === b.atAsk;
+    case "holding":
+      return b.kind === "holding" && a.showToEnd === b.showToEnd;
     case "reading":
       return b.kind === "reading" && a.showToEnd === b.showToEnd;
     case "jumping":
@@ -78,6 +97,9 @@ export function onViewportLeadingAsk(
   mode: ChatViewportMode,
   hasLeadingAsk: boolean,
 ): ChatViewportMode {
+  if (mode.kind === "holding") {
+    return hasLeadingAsk ? FOLLOWING_ASK : mode;
+  }
   if (mode.kind !== "following") {
     return mode;
   }

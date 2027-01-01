@@ -7040,13 +7040,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start("Moved the backups. Left open: the second backup. Done");
     const offered = ["now do the second backup too", "why is the second backup left open?"];
     await vi.waitFor(async () => expect((await listing(id))?.["replies"]).toEqual(offered), WAIT);
-    const { page, press, until, during } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const { press, until, during } = await openPage(`/a/${id}`, { width: 402, height: 780 });
     await during(async () => {
       await until(`document.querySelectorAll(".chat .next .step").length === 2`);
-      await page.resize({ width: 874, height: 201 });
-      await until(`document.querySelector(".chat .next .step") === null`);
-      await page.resize({ width: 402, height: 780 });
-      await until(`document.querySelectorAll(".chat .next .step").length === 2`);
+      await until(
+        `document.querySelector(".chat > .scroll .rows > .next-wrap:last-child") !== null`,
+      );
       await press(".chat .next .step");
       await until(`document.querySelector(".dock .field")?.innerText.includes("${offered[0]}")`);
     });
@@ -9760,7 +9759,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("keeps the reply strip at the same height but inert while the chat catches up", async () => {
+  it("keeps the replies under an answer at the same height but inert while the chat catches up", async () => {
     const id = await start("One more line to look back at.\n\n".repeat(40));
     await says(id, "assistant", "You said: One more line");
     await worker.api("POST", `/agents/${id}/messages`, { text: "Shall I merge it?" });

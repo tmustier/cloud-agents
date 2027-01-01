@@ -127,6 +127,55 @@ export async function writeAtTheEnd(url: string): Promise<string> {
   }
 }
 
+/** An answer that came while the phone was away is read from what was asked, not from its end. */
+export async function returnToAnswer(url: string): Promise<string> {
+  const page = await openInChrome(`${url}/a/long`, { width: 402, height: 874 }, "", false);
+  const deliver = (text?: string) =>
+    page.run(
+      `fetch("/api/agents/long/bit", { method: "POST", body: ${JSON.stringify(JSON.stringify({ text }))} }).then(({ ok }) => ok)`,
+    );
+  const look = (state: "hidden" | "visible") =>
+    page.run(`{
+      Object.defineProperty(document, "visibilityState", { value: "${state}", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }`);
+  const scroll = `document.querySelector(".agent > .chat > .scroll")`;
+  const isAtStart = `(() => {
+    const view = ${scroll};
+    const top = view.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(view).scrollPaddingTop);
+    const asked = [...view.querySelectorAll(".rows > .said")].at(-1);
+    const answer = [...view.querySelectorAll(".rows > .spoken")].at(-1);
+    const below = asked.getBoundingClientRect().top - top;
+    return asked.innerText.startsWith("Go on") && answer.innerText.includes("The last line") &&
+      below >= 0 && below < 40 && answer.getBoundingClientRect().top < view.getBoundingClientRect().bottom - 200;
+  })()`;
+  const isAtEnd = `Math.abs(${scroll}.scrollHeight - ${scroll}.clientHeight - ${scroll}.scrollTop) < 2`;
+  try {
+    await until(
+      page,
+      `document.querySelector(".rows:not([data-cover]) #m600-0")?.checkVisibility()`,
+    );
+    await deliver("Looking into it.");
+    await until(page, `document.querySelector("#mlive-0") !== null && ${isAtEnd}`);
+    await look("hidden");
+    await deliver(`${"\n\nAnother line of the answer.".repeat(60)}\n\nThe last line`);
+    await deliver();
+    await look("visible");
+    await until(page, isAtStart);
+    // Its end is a press away, and stays when a reader went there.
+    await until(page, `document.querySelector(".to-end[data-visible]") !== null`);
+    await page.run(`document.querySelector(".to-end[data-visible]").click()`);
+    await until(page, isAtEnd);
+    await look("hidden");
+    await look("visible");
+    await page.run("new Promise((done) => setTimeout(done, 300))");
+    await until(page, isAtEnd);
+    return "an answer that came meanwhile opens under what was asked";
+  } finally {
+    await page.close();
+  }
+}
+
 const MORE = `document.querySelector('.agent [aria-label=More]')`;
 /** The server never says that it is done, so that the button stays busy for all of the walk. */
 const COMPACTS = `{

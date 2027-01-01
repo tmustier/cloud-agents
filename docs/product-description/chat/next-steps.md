@@ -16,9 +16,9 @@ An agent can put a specific decision to its owner with `ask_owner`. This makes a
 | Several questions | One group. Each has its own choices or a text field | Select or clear a choice. “Take the agent’s picks” fills unanswered questions with recommendations, if any. It does **not** send. |
 | The agent’s `plan` | One line above the message box while it works: the step in hand and “2 of 5” | A press opens all its steps over the chat. Read-only; it goes when the work stops. |
 | The agent’s `where_it_stands` | A “Topics” strip at the top of the chat (from two topics on) | Opens a panel grouped by state with “Reply” buttons on active topics. |
-| An answer that ends on a yes/no question | “Yes” and “No” above the message box | Sends at once. |
-| Any other answer to the owner | Up to three messages they may want to send next, above the message box, written as they write | Goes into the message box to edit or send. |
-| Finished work on a tracked branch | Archive can appear above the box | The same action as Archive in the header. See [Archiving](archiving.md). |
+| An answer that ends on a yes/no question | “Yes” and “No” after the answer | Sends at once. |
+| Any other answer to the owner | Up to three messages they may want to send next, after the answer, written as they write | Goes into the message box to edit or send. |
+| Finished work on a tracked branch | Archive can appear after the answer | The same action as Archive in the header. See [Archiving](archiving.md). |
 
 There are no reply buttons in the list. A list row can say what is being asked; open the chat or Focus to answer.
 
@@ -30,7 +30,7 @@ Source: `web/questions.tsx`, `web/ask-card.tsx`, `web/decision.tsx`, `web/shown.
 
 ## Deciding by looking
 
-A question belongs to the answer that led to it. Once the agent has finished, the chat shows the first paragraph of that answer, the question right under it, then the rest of the answer. It opens at that paragraph, or at the question where the screen can't hold both. The pictures take the height that the words leave, between 150 and 420 pixels, so that on a phone the picture, its meaning and the button are seen together. The same card stands in Focus.
+A question belongs to the answer that led to it. Once the agent has finished, the chat shows the first paragraph of that answer, the question right under it, then the rest of the answer. It opens at that paragraph, with what was asked above it where all of it fits, or at the question where the screen can't hold both. The pictures take the height that the words leave, between 150 and 420 pixels, so that on a phone the picture, its meaning and the button are seen together. The same card stands in Focus.
 
 - **What an agent gives.** `shows` on a question or an option is a png, jpg, webp, gif or html file, by its path or by the ID of one it sent. Options can share one html page, which `pi.onShow` tells the option that is looked at. A page shared without that is refused, as is any other type; then nothing is asked. A file that a question shows is not repeated among the things the agent made.
 - **An option without a picture** says so in its place.
@@ -117,7 +117,7 @@ Answering is sending a message, not an interruption of a tool call. The agent ca
 
 If there is no explicit question, suggestions can arrive a few seconds after the answer. A small model says what the answer came to, and whether a bare “Yes” or “No” settles what it asks. Otherwise the agent’s own model, at low effort, reads the last few messages and the answer, not the work, and writes up to three messages: a question about something the answer leaves unexplained, something it left open, or a step further. It may write none. An answer to another agent gets no suggestions, as that agent is the one it speaks to; an earlier question to the owner stays in the list without its buttons. After a wake that ended without a word, the suggestions for the answer before it stay.
 
-Suggestions require a live, settled conversation, its last entry in view and the same entry number in the list. Writing in the box hides that row, not the question card. So does a chat less than 320 pixels high, such as on a phone on its side with the keyboard up. Erasing the draft can reveal it again. Sending a suggested Yes or No hides sending actions for that answer at once. The press names the outcome that offered it. If a different question has arrived, even another Yes/No question, the Worker refuses the old press. An edited draft instead belongs to the person writing it. On failure they can return with an error. Unlike an explicit question the model’s guess that the owner is needed is not a durable request to decide something. Reading clears that guess.
+Suggestions are the last thing in the conversation, so they come into view once the answer was read and take no room from it before. They require a live, settled conversation and the same entry number in the list. Writing in the box hides them, not the question card. Erasing the draft can reveal it again. Sending a suggested Yes or No hides sending actions for that answer at once. The press names the outcome that offered it. If a different question has arrived, even another Yes/No question, the Worker refuses the old press. An edited draft instead belongs to the person writing it. On failure they can return with an error. Unlike an explicit question the model’s guess that the owner is needed is not a durable request to decide something. Reading clears that guess.
 
 Source: `web/settled.ts`, `web/next-steps.tsx`, `src/next-messages.ts`, `src/outcome.ts` (`judge`, `attentionOf`), `src/agent.ts` (`#judgeRun`, `#suggestNext`).
 

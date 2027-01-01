@@ -27,7 +27,7 @@ Many screens combine facts held in different places. The list can already say a 
 | ID | States and transitions | Where to follow them |
 | --- | --- | --- |
 | P1 | Empty, saved chat (up to 40 in memory, 12 recent on device), fresh stream, reconnecting or failed (`TimelineStreamPhase`, `ListPollState`, `QuestionPhase`). Only a fresh stream can establish the settled end. | `web/hooks.ts`, `web/kept.ts`, `web/question.ts` |
-| P2 | Newest turn open or folded; following the end, reading away or jumping to a `#m<entry>` link (`ChatViewportMode`: `following`, `reading`, `jumping`). A finish can wait to fold until the reader returns. | `web/chat.tsx`, `web/chat-viewport.ts`, [Transcript](chat/transcript.md) |
+| P2 | Newest turn open or folded; following the end, held at the start of a long answer, reading away or jumping to a `#m<entry>` link (`ChatViewportMode`: `following`, `holding`, `reading`, `jumping`). A finish can wait to fold until the reader returns. | `web/chat.tsx`, `web/chat-viewport.ts`, [Transcript](chat/transcript.md) |
 | P3 | Unsettled → settled end visible in a visible document → optimistic read (via `listWrites`) → acknowledged or retried. A later answer needs a new receipt. | `web/settled.ts`, `web/list-writes.ts`, `web/hooks.ts` (`useEndSeen`, `useSeen`) |
 | P4 | Draft → Sending… → Waiting for a connection (offline outbox retry with Edit to take back) → queued or in history. Failure returns words unless already observed. Identity is the submission id, not matching words. | `web/sending.ts`, `web/outbox.ts`, `web/chat.tsx` |
 | P5 | Send disabled, Send, Queue after this run (380 ms hold), running Stop. Stop remains available while typing. | `web/message-box.tsx` |

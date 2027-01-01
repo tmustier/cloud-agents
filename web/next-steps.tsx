@@ -20,7 +20,6 @@ type StepsSnapshot = {
 export function NextSteps({
   replies,
   about,
-  reserved,
   ready,
   catchingUp,
   busy,
@@ -31,9 +30,7 @@ export function NextSteps({
   replies: ReadonlyArray<string>;
   /** The entry they answer, which tells one question from the next. */
   about: number | undefined;
-  /** Space while the first view is placed, before the end may count as seen. */
-  reserved: boolean;
-  /** The live feed confirms that this is still the visible end. */
+  /** The live feed confirms that this is still the end. */
   ready: boolean;
   catchingUp: boolean;
   busy: boolean;
@@ -77,12 +74,7 @@ export function NextSteps({
     return null;
   }
   return (
-    <div
-      className="next-wrap"
-      data-open={shown ? "" : undefined}
-      data-reserved={reserved ? "" : undefined}
-      inert={!hasContent || reserved || catchingUp}
-    >
+    <div className="next-wrap" data-open={shown ? "" : undefined} inert={!hasContent || catchingUp}>
       <div className="next-inner">
         <div className="next">
           <Notice problem={problem} />

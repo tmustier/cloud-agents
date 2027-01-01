@@ -1,6 +1,6 @@
 # Composing a message
 
-What the message box holds before the press: text, the five kinds of chip, attachments, `@` and `/`, and the draft that keeps it all. Speaking to an agent—dictation, voice messages, live voice and Codex Live—is in [voice.md](voice.md). What happens from the press on is in [sending.md](sending.md). The row of buttons above the box is in [next-steps.md](next-steps.md). The new-agent screen uses the same box with different words; what differs is noted here and described in [start/new-agent.md](../start/new-agent.md).
+What the message box holds before the press: text, the five kinds of chip, attachments, `@` and `/`, and the draft that keeps it all. Speaking to an agent—dictation, voice messages, live voice and Codex Live—is in [voice.md](voice.md). What happens from the press on is in [sending.md](sending.md). The buttons after the last answer are in [next-steps.md](next-steps.md). The new-agent screen uses the same box with different words; what differs is noted here and described in [start/new-agent.md](../start/new-agent.md).
 
 Words in *italics* are in the [glossary](../glossary.md).
 
@@ -113,7 +113,7 @@ The text is plain. Markdown typed by the owner is sent as typed and shown as typ
 
 While the box holds any non-space character, the page's shortcuts that start, archive or leave an agent are swallowed (the key press does nothing); ⌘K still opens the palette. See [global/palette-and-shortcuts.md](../global/palette-and-shortcuts.md).
 
-While the box holds anything at all, **the whole row of next steps above it is hidden** (suggested replies, "Ship", "Review", "Archive", "Next *name* ›"), by a style rule, not only the "Next" button. One character is enough; deleting it brings the row back.
+While the box holds anything at all, **the next steps after the last answer are hidden** (suggested replies, "Ship", "Review", "Archive", "Next *name* ›"), by a style rule, not only the "Next" button. One character is enough; deleting it brings the row back.
 
 ### Dictation, recordings and calls
 
@@ -254,7 +254,7 @@ Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/keyboard-room
 | Variant | Set before | Changed during |
 | --- | --- | --- |
 | Device | Narrow: no pickers or figures under the box; Changes covers the chat, so line comments land unseen. Wide: pickers and figures under the box; Changes beside the chat. Touch: Enter is a new line, ⌘/Ctrl+Enter sends. Pointer: Enter sends, ⌘/Ctrl+Enter does nothing. | Width change: the footer appears or disappears; the draft and caret stay. The pointer kind is read once at load; plugging in a mouse changes nothing until reload. |
-| The agent's state | Working: Stop stays beside the editor; `/` offers `/stop` in place of `/compact`. At rest: Send; next steps show above an empty box. Needs you: the same as at rest; with an approval waiting the chat counts as busy (Stop remains available). Stopped: as at rest. Archived: placeholder says "Send to restore"; `/restore` is offered. | The controls and the `/` list follow the state live. The draft is untouched. Next steps appear above the box when the run ends and vanish at the first character. |
+| The agent's state | Working: Stop stays beside the editor; `/` offers `/stop` in place of `/compact`. At rest: Send; next steps show after the answer while the box is empty. Needs you: the same as at rest; with an approval waiting the chat counts as busy (Stop remains available). Stopped: as at rest. Archived: placeholder says "Send to restore"; `/restore` is offered. | The controls and the `/` list follow the state live. The draft is untouched. Next steps appear above the box when the run ends and vanish at the first character. |
 | Whose agent | Own: everything. Shared to prompt: placeholder "Message *Name*’s agent"; attach, `@`, quote and line comments work; `/` offers only `/usage`; no model pickers. Shared to read: no box; "Read-only. This is *Name*’s agent, shared with the workspace to read." | If sharing changes from prompt to read while a draft is in the box, the box is replaced by the read-only words at the next list read; the draft stays in the tab and on the Worker, unreachable. |
 | Kind of agent | A child: no difference. On a runner: `@` lists nothing. In no repository: `@` lists whatever is in `/workspace`. | No effect. |
 | Keys held | See [Text and keys](#text-and-keys). | No effect. |
