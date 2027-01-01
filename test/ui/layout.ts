@@ -97,7 +97,7 @@ async function ready(expected?: string) {
           item.effect?.getComputedTiming().iterations !== Infinity &&
           moves(item.effect) &&
           item.effect.target?.matches(
-            ".deck, .focus-card, .sheet, .place, .list, .picker, dialog, [role=dialog]",
+            ".deck, .focus-card, .sheet, .place, .list, .list .group *, .picker, dialog, [role=dialog]",
           ),
       );
     if (expected?.includes(".live-page") && !has(expected)) {
