@@ -11279,6 +11279,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         );
       await refuse("Refused one");
       await shows("Your task wasn’t sent: No room. It waits in Threads.");
+      await open();
+      await until(`document.querySelector(".toast [role=alert]") === null`);
+      await press('button[aria-label="Back"]');
+      await until(isList);
       await refuse("Refused two");
       await refuse("Refused three");
 

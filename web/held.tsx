@@ -30,6 +30,7 @@ import type { HeldAction, HeldTarget, Press } from "./held-machine.ts";
 import { CloseIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
+import { isStarting } from "./starting.ts";
 
 import type { PendingAnswer } from "./list-motion.ts";
 import { Stillness } from "./still.ts";
@@ -257,8 +258,13 @@ function without<T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<strin
   return new Map([...map].filter(([other]) => other !== key));
 }
 
-/** Whether the place that the problem names is on screen, which has it from there. */
-const isOpen = ({ opens }: Failed): boolean => opens === location.pathname;
+/**
+ * Whether the place that the problem names is on screen, which has it from there. New agent covers the list, which
+ * keeps a task that wasn’t sent: the next one is written there, and nothing is to lie over it.
+ */
+const isOpen = ({ opens }: Failed): boolean =>
+  opens === location.pathname ||
+  (location.pathname === "/new" && opens !== undefined && isStarting(opens.replace("/a/", "")));
 
 /** Holds presses for the whole page, so that one outlasts the view it was made in. */
 export function HeldPresses({ children }: { children: React.ReactNode }) {
