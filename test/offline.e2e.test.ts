@@ -8831,7 +8831,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }
         await desk.write("From desk");
         await desk.until(
-          `JSON.parse(sessionStorage.getItem("draft/${id}"))?.isSaved && ${BOX}.textContent === "From desk"`,
+          `(({ isSaved, message }) => isSaved && message.join("") === "From desk")(JSON.parse(sessionStorage.getItem("draft/${id}")))`,
         );
         await phone.write("From phone");
         await phone.shows("2 drafts saved");
