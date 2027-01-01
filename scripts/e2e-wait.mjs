@@ -63,7 +63,8 @@ for (;;) {
       /Tests\s+.*\bfailed\b/.test(ended.slice(ended.lastIndexOf(" Test Files "))) ? 1 : 0,
     );
   }
-  if (Date.now() - statSync(log).mtimeMs > STALL_MS) {
+  const isInLine = text.trimEnd().split("\n").at(-1)?.startsWith("release: waiting: ");
+  if (!isInLine && Date.now() - statSync(log).mtimeMs > STALL_MS) {
     console.log(
       `${log} has not changed for ${STALL_MS / 60_000} minutes. Its end:\n${text.slice(-3000)}`,
     );

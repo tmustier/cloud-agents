@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vite-plus/test";
@@ -60,6 +60,30 @@ it("ends with a release's result, after the sign-in it asked for", () => {
     expect(failed.stdout).toContain("not released");
     writeFileSync(join(cwd, "release.log"), "release: released: release moved from a to b\n");
     expect(run("release.log").status).toBe(0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("waits on in the line for a release, however long it is quiet, and not on a run that stopped", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "e2e-log-"));
+  const log = join(cwd, "release.log");
+  const runQuietFor20Minutes = (text: string) => {
+    writeFileSync(log, text);
+    const then = Date.now() / 1000 - 20 * 60;
+    utimesSync(log, then, then);
+    return spawnSync(process.execPath, [resolve("scripts/e2e-wait.mjs"), log], {
+      encoding: "utf8",
+      timeout: 1500,
+    });
+  };
+  try {
+    expect(
+      runQuietFor20Minutes("release: waiting: the turn is held by a; 3 ahead of us in line\n"),
+    ).toMatchObject({ status: null, stdout: "" });
+    const stopped = runQuietFor20Minutes("release: running test:e2e on 1234abcd\n");
+    expect(stopped.status).toBe(1);
+    expect(stopped.stdout).toContain("has not changed for 10 minutes");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
