@@ -1640,6 +1640,8 @@ export function Chat({
               isFollowingMode(viewportRef.current)
             ) {
               scrolledTo.current = element.scrollTop;
+              // No observer hears of a height that is back to what it was before the next frame.
+              toEnd();
               return;
             }
             // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.

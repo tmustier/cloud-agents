@@ -108,14 +108,19 @@ export async function writeAtTheEnd(url: string): Promise<string> {
   try {
     const isAtEnd = `(({ scrollTop, clientHeight, scrollHeight }) => scrollTop > 0 && scrollHeight - clientHeight - scrollTop < 2)(document.querySelector('.agent > .chat > .scroll'))`;
     await until(page, `document.querySelector('.agent > .chat > .scroll .answer') && ${isAtEnd}`);
-    await page.run(`{
-      const scroll = document.querySelector('.agent > .chat > .scroll');
-      document.documentElement.style.setProperty('--page-height', '154px');
-      scroll.scrollTop = 0;
-      scroll.dispatchEvent(new Event('scroll'));
-    }`);
-    await page.run("new Promise((done) => setTimeout(done, 300))");
-    await until(page, isAtEnd);
+    // The page measures the keyboard by itself too, and can put its height back before the next frame.
+    for (const isBackAtOnce of [true, false]) {
+      await page.run(`{
+        const scroll = document.querySelector('.agent > .chat > .scroll');
+        const { style } = document.documentElement;
+        style.setProperty('--page-height', '154px');
+        scroll.scrollTop = 0;
+        scroll.dispatchEvent(new Event('scroll'));
+        if (${isBackAtOnce}) style.removeProperty('--page-height');
+      }`);
+      await page.run("new Promise((done) => setTimeout(done, 300))");
+      await until(page, isAtEnd);
+    }
     return "a chat on its side stays at its end as the keyboard comes";
   } finally {
     await page.close();
