@@ -1,10 +1,9 @@
 import { VisibleImage } from "./pictures.tsx";
-import { Markdown } from "@earendil-works/elanor-markdown/react";
+import { FastMarkdown } from "./fast-markdown.tsx";
 import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { DesktopSession } from "../clients/pi-roam/shared/desktop-session.ts";
 import type { FileView } from "../src/work-views.ts";
-import { answerComponents } from "./agent-mentions.tsx";
 import { answers } from "./answers.ts";
 import { desktopSocket, fileUrl } from "./api.ts";
 import { measureView, ViewCover } from "./view-cover.tsx";
@@ -191,11 +190,7 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
           <Diff patch={lines.slice(0, count).join("\n")} />
         ) : isMarkdown(view.path) ? (
           <div className="answer" data-text-context="prose">
-            <Markdown
-              text={lines.slice(0, count).join("\n")}
-              writing={false}
-              components={answerComponents}
-            />
+            <FastMarkdown text={lines.slice(0, count).join("\n")} writing={false} mode="answer" />
           </div>
         ) : (
           <Numbered lines={lines.slice(0, count)} from={view.from} />

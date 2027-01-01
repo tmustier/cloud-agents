@@ -1,0 +1,211 @@
+import { Markdown } from "@earendil-works/elanor-markdown/react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  findSettledMarkdownSplit,
+  isFastRenderReady,
+  renderDiffHtml,
+  renderMarkdownHtml,
+} from "../web/fast-render.ts";
+
+describe("fast-render Rust/Wasm engine", () => {
+  it("loads synchronously in Node/Vitest", () => {
+    expect(isFastRenderReady()).toBe(true);
+  });
+
+  it("matches Elanor CSS classes and semantic tags across markdown features", () => {
+    const sample = [
+      "# Heading 1",
+      "",
+      "Hello **bold** *em* ~~del~~ `code` <kbd>K</kbd> <sub>a</sub> <sup>b</sup> <u>u</u> <mark>m</mark> <small>s</small> [link](https://example.com) [mail](mailto:a@b.com)",
+      "",
+      "> Quoted text",
+      "",
+      "---",
+      "",
+      "- item 1",
+      "- [x] done",
+      "- [ ] todo",
+      "",
+      "1. first",
+      "2. second",
+      "",
+      "| A | B |",
+      "| :--- | ---: |",
+      "| 1 | 2 |",
+      "",
+      "```ts",
+      "const x = 1 < 2 && true;",
+      "```",
+      "",
+      "Inline $x^2$ and",
+      "",
+      "$$",
+      "y = mx + b",
+      "$$",
+    ].join("\n");
+
+    const rendered = renderMarkdownHtml(sample, {
+      breaks: true,
+      writing: false,
+      mode: "answer",
+    });
+    expect(rendered).toBeDefined();
+    const html = rendered?.html ?? "";
+
+    const elanor = renderToStaticMarkup(
+      createElement(Markdown, { text: sample, breaks: true, writing: false }),
+    );
+    // Verify all Elanor CSS module classes match the installed version.
+    for (const cls of [
+      "markdown-module_root__NUlU6",
+      "prose-module_root__6zj86",
+      "heading-module_heading__CZjhE",
+      "heading-module_app1__s-BUP",
+      "text-module_text__qwd2n",
+      "strong-module_root__kt1aC",
+      "emphasis-module_root__0qt46",
+      "inline-code-module_root__fGvLx",
+      "keyboard-shortcut-module_key__iEH6U",
+      "link-module_root__svb26",
+      "blockquote-module_root__P4cs1",
+      "separator-module_root__pojq5",
+      "list-module_root__FWPeS",
+      "list-module_item__MwCeX",
+      "markdown-module_task__y-CSz",
+      "table-module_container__rHptw",
+      "table-module_table__l4qQP",
+      "table-module_cell__sXC14",
+      "table-module_headerCell__AUCk3",
+      "code-snippet-module_root__tK5do",
+      "code-snippet-module_code__a51dG",
+      "copy-button-module_button__O-CK9",
+      "markdown-module_formula__nmucm",
+      "markdown-module_display__DczJx",
+    ]) {
+      expect(elanor).toContain(cls);
+      expect(html).toContain(cls);
+    }
+
+    expect(html).toContain("const x = 1 &lt; 2 &amp;&amp; true;");
+    expect(html).toContain('data-elanor="copy-button"');
+    expect(html).toContain('data-align="start"');
+    expect(html).toContain('data-align="end"');
+    expect(html).toContain('aria-checked="true"');
+    expect(html).toContain('aria-checked="false"');
+    expect(html).not.toContain("<script");
+  });
+
+  it("blocks unsafe link and image URLs and strips machine file links", () => {
+    const sample =
+      "[bad](javascript:alert(1)) [data](data:text/html,hi) [machine](/workspace/a.ts) [file](file:///root/x) ![pic](https://example.com/a.png)";
+    const rendered = renderMarkdownHtml(sample, {
+      breaks: true,
+      mode: "chat",
+      agents: [],
+    });
+    const html = rendered?.html ?? "";
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("data:text/html");
+    expect(html).not.toContain('href="/workspace/a.ts"');
+    expect(html).not.toContain('href="file:///root/x"');
+    expect(html).toContain('title="A file on the agent’s own machine"');
+    expect(html).toContain('href="https://example.com/a.png"');
+    expect(html).not.toContain("<img");
+  });
+
+  it("links full UUIDs and unique 8-hex agent prefixes in chat mode without false positives", () => {
+    const id = "1fa9d438-db64-4a43-811b-c97a9ec9ee6f";
+    const twin = "1fa9d438-0000-4a43-811b-c97a9ec9ee6f";
+    const short = id.slice(0, 8);
+
+    const unique = renderMarkdownHtml(`Agent ${short} and \`${short}\` finished.`, {
+      breaks: true,
+      mode: "chat",
+      agents: [{ id }],
+      origin: "https://agents.example",
+    });
+    expect(unique?.hasChips).toBe(true);
+    expect(unique?.html.match(/data-agent-chip="/g)?.length).toBe(2);
+    expect(unique?.html).toContain(`href="/a/${id}"`);
+
+    const ambiguous = renderMarkdownHtml(`Agent ${short} finished.`, {
+      breaks: true,
+      mode: "chat",
+      agents: [{ id }, { id: twin }],
+      origin: "https://agents.example",
+    });
+    expect(ambiguous?.hasChips).toBe(false);
+    expect(ambiguous?.html).not.toContain("data-agent-chip");
+
+    const negative = renderMarkdownHtml(
+      [
+        "```",
+        id,
+        "```",
+        `[Read ${id}](https://example.com/results)`,
+        `https://example.com/a/${id}`,
+        `/workspace/${id}`,
+        `name${short}`,
+        `${short}.json`,
+        `${short}@example.com`,
+      ].join("\n\n"),
+      {
+        breaks: true,
+        mode: "chat",
+        agents: [{ id }],
+        origin: "https://agents.example",
+      },
+    );
+    expect(negative?.hasChips).toBe(false);
+    expect(negative?.html).not.toContain("data-agent-chip");
+  });
+
+  it("splits settled streaming blocks and repairs open trailing syntax", () => {
+    const doc =
+      "First paragraph with enough text to be settled.\n\nSecond paragraph also settled cleanly.\n\nThird block still **streaming";
+    const split = findSettledMarkdownSplit(doc);
+    expect(split).toBeGreaterThan(0);
+    expect(doc.slice(0, split)).toContain("First paragraph");
+
+    const tail = renderMarkdownHtml(doc.slice(split), {
+      breaks: true,
+      writing: true,
+      mode: "chat",
+    });
+    expect(tail?.html).toContain("<strong");
+    expect(tail?.html).toContain("streaming</strong>");
+  });
+
+  it("renders unified diffs matching web/diff.tsx DOM contract", () => {
+    const patch = [
+      "diff --git a/a.ts b/a.ts",
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -10,3 +10,3 @@ function demo()",
+      " const a = 1;",
+      "-const b = 2 < 3;",
+      "+const b = 4;",
+      String.raw`\ No newline at end of file`,
+    ].join("\n");
+
+    const askable = renderDiffHtml(patch, { canAsk: true }) ?? "";
+    expect(askable).toContain('<div data-kind="hunk">');
+    expect(askable).toContain(
+      '<div data-kind="same" data-asks="" data-row-index="1"><button type="button" class="number" aria-label="Comment on line 10">10</button>',
+    );
+    expect(askable).toContain(
+      '<div data-kind="remove" data-asks="" data-row-index="2"><button type="button" class="number" aria-label="Comment on removed line 11">11</button><span class="sign">−</span><span class="line">const b = 2 &lt; 3;</span></div>',
+    );
+    expect(askable).toContain(
+      '<div data-kind="add" data-asks="" data-row-index="3"><button type="button" class="number" aria-label="Comment on line 11">11</button><span class="sign">+</span><span class="line">const b = 4;</span></div>',
+    );
+    expect(askable).toContain('<div data-kind="note">');
+
+    const readonly = renderDiffHtml(patch, { canAsk: false }) ?? "";
+    expect(readonly).not.toContain("data-asks");
+    expect(readonly).not.toContain("<button");
+    expect(readonly).toContain('<span class="number">11</span>');
+  });
+});

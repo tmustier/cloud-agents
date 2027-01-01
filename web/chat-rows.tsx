@@ -4,7 +4,7 @@ import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
-import { Markdown } from "@earendil-works/elanor-markdown/react";
+import { FastMarkdown } from "./fast-markdown.tsx";
 import { Chip, CopyButton, FileCard, IconButton, Popover } from "@earendil-works/elanor-react";
 import {
   createContext,
@@ -39,7 +39,7 @@ import { answeredIn, isSavedSecret } from "./answered.ts";
 import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
-import { agentsById, AgentsContext, chatComponents } from "./agent-mentions.tsx";
+import { agentsById, AgentsContext } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
@@ -1060,7 +1060,7 @@ function AnswerRow({
 const Answer = memo(function Answer({ text, writing }: { text: string; writing: boolean }) {
   return (
     <div className="answer" data-text-context="prose">
-      <Markdown breaks text={text} writing={writing} components={chatComponents} />
+      <FastMarkdown breaks text={text} writing={writing} mode="chat" />
     </div>
   );
 });

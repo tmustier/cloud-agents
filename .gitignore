@@ -15,3 +15,4 @@ container/skills/
 .test-copy-*.env
 .revyl/
 .cloud-agents-downloads/
+web/fast-render/target/

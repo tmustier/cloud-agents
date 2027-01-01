@@ -1,7 +1,7 @@
 import { VisibleImage } from "./pictures.tsx";
 import { DownloadIcon } from "@earendil-works/elanor-icons-react/download";
-import { Markdown } from "@earendil-works/elanor-markdown/react";
 import type { MarkdownComponents, MarkdownLinkProps } from "@earendil-works/elanor-markdown/react";
+import { FastMarkdown } from "./fast-markdown.tsx";
 import { Button, CopyButton, Prose } from "@earendil-works/elanor-react";
 import { lazy, memo, Suspense, useMemo, useState } from "react";
 import { AGENT_PATH } from "./agent-ids.ts";
@@ -298,7 +298,12 @@ const Look = memo(function Look({ look, first }: { look: FileLook; first: number
   if (look.kind === "markdown") {
     return (
       <div className="answer" data-text-context="prose">
-        <Markdown text={look.text} writing={false} components={COMPONENTS} />
+        <FastMarkdown
+          text={look.text}
+          writing={false}
+          mode="file"
+          fallbackComponents={COMPONENTS}
+        />
       </div>
     );
   }
