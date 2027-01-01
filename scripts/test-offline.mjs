@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -45,7 +45,7 @@ process.once("exit", () => {
 });
 const build = await buildOffline();
 const ends = await Promise.all(
-  Array.from({ length: runs }, async () => {
+  Array.from({ length: runs }, async (_, at) => {
     const run = spawn(
       join(import.meta.dirname, "../node_modules/.bin/vp"),
       [
@@ -54,6 +54,9 @@ const ends = await Promise.all(
         "--test-timeout=300000",
         "--hook-timeout=240000",
         "--sequence.shuffle.tests",
+        "--reporter=default",
+        "--reporter=json",
+        `--outputFile.json=${join(taken, `run-${at}.json`)}`,
         `--sequence.seed=${seed}`,
         ...some,
       ],
@@ -88,8 +91,25 @@ const ends = await Promise.all(
     return { code, passed: Number(passed) };
   }),
 );
+if (some.length === 0) {
+  console.log(`The slowest:\n${slowest().join("\n")}`);
+}
 const passed = ends.reduce((sum, end) => sum + end.passed, 0);
 console.log(`${passed} offline tests passed in ${seconds()} s`);
 const status = ends.every(({ code }) => code === 0) ? 0 : 1;
+
+/** The tests to look at first when the suite gets slow. */
+function slowest() {
+  // agent-default (not a user rule): 2027-01-01
+  const SHOWN = 5;
+  return readdirSync(taken)
+    .filter((name) => name.endsWith(".json"))
+    .flatMap((name) => JSON.parse(readFileSync(join(taken, name), "utf8")).testResults)
+    .flatMap(({ assertionResults }) => assertionResults)
+    .filter(({ duration }) => duration > 0)
+    .toSorted((a, b) => b.duration - a.duration)
+    .slice(0, SHOWN)
+    .map(({ duration, title }) => `  ${Math.round(duration / 1000)} s ${title}`);
+}
 // What is written to a pipe goes out later, and `process.exit` drops the rest of it: https://nodejs.org/api/process.html#a-note-on-process-io
 process.stdout.write("", () => process.exit(status));

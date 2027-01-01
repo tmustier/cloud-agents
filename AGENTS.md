@@ -35,7 +35,13 @@ When a rule is needed all the same, it goes in `src/agent-rules.ts`, with a mark
 
 ## Checks and tests
 
-`tmustier/cloud-agents` is a public repository (commits, branches, pull requests, issues, and comments are public). On a public repository, GitHub's free standard runners can run the heavy suites: from a committed checkout `npm run ci -- check unit offline` pushes HEAD to `agent-ci/<sha>` and dispatches just those suites. Add `ui loads layout` for a page change, `clients` for Pi, or `specs` for the models. Call `github_watch` on the printed `owner/repo@sha` and end the turn; on wake check the printed run with `gh run view <id>` (`--log-failed` for failures), then delete the temporary branch with the command it printed. The run covers that SHA, not later edits. On private forks, use the local commands below. Live `e2e` or `smoke` on Actions needs a separate GitHub Actions test environment; without it use the sandbox sign-in below.
+`tmustier/cloud-agents` is a public repository (commits, branches, pull requests, issues, and comments are public), so GitHub runs its tests for nothing, on many machines at once: every suite of a page change in about 3 minutes, where a sandbox takes 30 to 50.
+
+- **While you edit**, run here what you are at: `npm run check`, `npx vp test run test/<file>.test.ts`, `npm run test:offline -- -t "<words of a test>"`.
+- **For whole suites**, `npm run ci`. It takes the files as they are here, committed or not (untracked ones aside, which it names), and picks the suites that the changes since `main` ask for; or name them: `npm run ci -- check unit offline`, and `ui loads layout` for the page, `clients` for Pi, `specs` for the models. Call `github_watch` on the `owner/repo@sha` it prints, and go on or end your turn.
+- **When the news says that something failed**, `npm run ci -- result` prints each failure once with its error, what is known of the case, and the time of each part. It puts receipts and traces in `.wrangler/checks`, where `npm run failing` and `test:ui -- --reproduce` find them. When all passed there is nothing to look up or clean up.
+
+A private fork pays GitHub for these minutes; there, run the commands below instead. Live `e2e` or `smoke` on Actions needs a separate GitHub Actions test environment; without it use the sandbox sign-in below.
 
 ```sh
 npm run check       # regenerates cf types, runs oxfmt check + type-aware oxlint + tsc via Vite+
@@ -57,13 +63,13 @@ npm run test:e2e:delete # deletes the test copy the live tests kept in this chec
 npm run fmt         # formats code with oxfmt via Vite+
 ```
 
-In a cloud sandbox, run what takes minutes (`npm test`, `test:offline`, `test:ui`, `test:loads`, `test:layout`, `test:e2e`) with `wake: true` in the bash tool and end your turn once nothing else is left to do. The machine stays up for it, and one message brings the exit code, the duration and the end of the output. A program left behind with `&` has neither: its machine may stop under it, and nobody tells you.
+In a cloud sandbox, run what takes minutes, such as `test:e2e`, with `wake: true` in the bash tool and end your turn once nothing else is left to do. The machine stays up for it, and one message brings the exit code, the duration and the end of the output. A program left behind with `&` has neither: its machine may stop under it, and nobody tells you.
 
 There `npm run test:e2e` finds the account and owner without `.env`. From the checkout, with `wake: true`: `mkdir -p .wrangler; set -o pipefail; npm run test:e2e 2>&1 | tee .wrangler/e2e.log`. Then, as an ordinary command, `node scripts/e2e-wait.mjs --until-signed-in` (pass the log path if different). If it prints a request for `test_copy_login`, call that. The end of the run wakes you. It keeps its test copy for the next run in the checkout, which deploys over it; `npm run test:e2e:delete` deletes it, at the end of your work. For Wrangler in that shell, `. scripts/test-cloudflare.sh` sets the login placeholder and account.
 
 A test that fails without your change being the cause gets one issue and one thread, not a feedback report, which is read once a day: `npm run failing -- "<case, or a part of it>"` says who is on it, or what to start. Such failures have often been real faults of the product.
 
-Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui`, `npm run test:loads` and `npm run test:layout` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
+After a change, have `check` and `unit` pass; `offline` too after one to the Worker or page, and `ui`, `loads` and `layout` after one to the page. `npm run ci` picks these by itself. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
 On a phone's width `npm run test:ui` puts `test/ui/iphone.js` in the page, a stand-in for an iPhone's keyboard and for how its page follows a finger. One of its rules, `nothingShakes`, follows where things stand in every frame. Another, `noTimerHoldsATap`, finds a `setTimeout` of up to 400 ms that begins as a finger lands: iOS holds the click back for it, so use `whenRested` (`web/rest-timer.ts`). What iOS turns out to do besides belongs in that stand-in, so that the explorer finds it from then on.
 
@@ -80,7 +86,7 @@ To release, commit your work and run, with `wake: true` and a timeout that leave
 - The turn is the branch `release-turn`, whose commit names its holder and since when. The holder renews it every minute; one not renewed for 10 minutes (agent default, not requested) passes on. Those waiting line up in `release-queue/<checkout>` branches and get the turn in the order they came.
 - If your commits reached `release` in someone else's turn while you waited, you are done and nothing more runs.
 - Each suite that passes is kept as a receipt in the git notes `refs/notes/releases` on the commit, so a turn that tests the same commit again skips it. `npm run release -- --status` shows the turn and the receipts of the released commit.
-- The suites run in their own checkout, `.wrangler/release`, which keeps its own test copy for the live tests. The live suite runs beside the others, and the log says how long each took.
+- In a public repository all but the live suite run on GitHub as `npm run ci` does, and those that passed there on the same commit before count. `RELEASE_SUITES=here` runs them on your machine, as in a private fork. The live suite runs beside them from a checkout of its own, `.wrangler/release`, which keeps its own test copy. The log says how long each took.
 - When cases fail that each have an open issue someone is on (`npm run failing`), they run once more alone on the same commit; if they pass, the release goes on and its receipt names them with their issues. Other failures stop it, and the next turn on the same commit starts with the suites that hadn't passed.
 
 In an emergency, `git push origin <commit>:refs/heads/release` still moves it by hand; a release in progress then stops without moving it. See `docs/reference.md` ("Deploy") for verification steps and rollback. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and other Workers in that account, never `cloud-agents` itself.

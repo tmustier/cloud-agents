@@ -11,6 +11,7 @@ import type { Device } from "../test/ui/devices.ts";
 import { OPENED } from "../test/ui/written.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { previewPage } from "./preview.ts";
+import { ours } from "./shard.ts";
 
 const root = join(import.meta.dirname, "../test/ui");
 const phone = readFileSync(join(root, "iphone.js"), "utf8");
@@ -34,8 +35,10 @@ const nameOf = ({
       ? `${screen.name}, on devices${more}`
       : `${screen.name}, ${width}×${height} ${Math.round(scale * 100)}% ${scheme} ${answers}${more}`;
 };
-const remaining = (await examples()).filter((one) =>
-  words.every((word) => nameOf(one).toLowerCase().includes(word)),
+const remaining = ours(
+  (await examples()).filter((one) =>
+    words.every((word) => nameOf(one).toLowerCase().includes(word)),
+  ),
 );
 if (remaining.length === 0) {
   throw new Error(`No screen matches ${words.join(" ")}.`);
@@ -100,12 +103,21 @@ async function arrive(page: Page, { screen, keyboard, draft }: Example): Promise
   }
 }
 
+/** What is wrong on a page at rest: news can move its rows again between the wait for that and the look. */
 async function faultsIn(page: Page, expression: string): Promise<Array<string>> {
-  const { value } = await page.run(expression);
-  if (!Array.isArray(value)) {
-    throw new Error("Missing checks");
+  const look = async () => {
+    const { value } = await page.run(expression);
+    if (!Array.isArray(value)) {
+      throw new Error("Missing checks");
+    }
+    return value.map(String);
+  };
+  const found = await look();
+  if (found.length === 0) {
+    return found;
   }
-  return value.map(String);
+  await readyIn(page)();
+  return look();
 }
 
 const errorsIn = (page: Page) => page.said().filter((line) => line.includes("s: error:"));

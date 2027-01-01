@@ -3,7 +3,7 @@ import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf, until, Workspace } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
-import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { builtInPlugin, type KindServer, kindServer, pluginFacet, within } from "@earendil-works/pi-roam/v1/testing";
 import { ArchiveSync } from "../cloud-archive.ts";
 import { SessionPlacement } from "../cloud-sessions.ts";
 import type { TokenVault } from "../connection.ts";
@@ -107,6 +107,7 @@ beforeEach(async () => {
 		{ name: cloudPlugin.name, root: ROOT, server: connectionServer(fakeFetch, memoryVault) },
 		ConnectionKind,
 		context,
+		[await pluginFacet(builtInPlugin("providers"), "server", context)],
 	);
 });
 afterEach(() => k.close());

@@ -184,16 +184,19 @@ npm run test:state     # specs plus race, replay and recovery checks
 npm run check:clients  # lint & tests for clients/pi-roam
 npm run test:offline   # full Worker + page integration tests with stand-in model
 npm run test:ui        # Bombadil finger-exploration UI property tests
+npm run ci             # the suites your changes call for, on GitHub Actions, in about 3 minutes
 ```
+
+`npm run ci` takes the files as they are, committed or not, and starts `.github/workflows/agent-ci.yml` on them. `scripts/ci-plan.ts` says how many machines share each suite; each runs its part with `SHARD`, as `SHARD=2/4 npm run test:offline` does here. `npm run ci -- result` prints the failures of the last run with their errors. GitHub charges nothing for this in a public repository.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for contributor setup, Chrome requirements, and optional live tests (`npm run test:e2e`).
 
-To run a self-hosted hourly check on your own fork, set `CLOUD_AGENTS_REPO=<owner>/<repo>` and run [`scripts/hourly.sh`](../scripts/hourly.sh) from a local checkout (it runs your local `scripts/check-main.sh` against your configured repository).
+To run a self-hosted hourly check on your own fork, set `CLOUD_AGENTS_REPO=<owner>/<repo>` and run [`scripts/hourly.sh`](../scripts/hourly.sh) from a local checkout (it runs your local `scripts/check-main.sh` against your configured repository; for a public one that reads the result of `.github/workflows/ci.yml`).
 
 ## Local development
 
 - `npm run dev:offline` runs the Worker and page at `http://localhost:8788` with no Docker, sign-in or network. The stand-in model echoes your message and calls tools named on lines such as `/schedule {"action":"list"}`.
-- `npm run test:offline` tests that Worker and page in about two minutes (`OFFLINE_SEED=123` reproduces a run order; `-- -t "email"` filters tests).
+- `npm run test:offline` tests that Worker and page (`OFFLINE_SEED=123` reproduces a run order; `-- -t "email"` filters tests).
 - `npm run dev:pi` runs a Pi instance with the `clients/pi-roam` plugin against the local offline Worker.
 - `npm run test:ui -- [seconds] [width] [height]` runs [Bombadil](https://github.com/antithesishq/bombadil) UI rules (`test/ui/page.rules.ts`) against the preview.
 - `node scripts/preview-page.mjs` serves the page with sample agents.

@@ -338,6 +338,8 @@ export default defineConfig((run) => ({
         maxConcurrency: 100,
       }
     : {
+        // On GitHub Vitest would otherwise add a reporter that says each failure once more; scripts/ci.ts does it for all suites.
+        reporters: ["default"],
         include: [
           process.env["PROPERTY_SECONDS"] ? "test/**/*.property.test.ts" : "test/**/*.test.ts",
         ],

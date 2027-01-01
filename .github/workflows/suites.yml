@@ -1,0 +1,63 @@
+name: Suites
+
+# Runs each job of scripts/ci-plan.ts on a machine of its own.
+on:
+  workflow_call:
+    inputs:
+      jobs:
+        description: Jobs, as a JSON list
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(inputs.jobs) }}
+    runs-on: ubuntu-latest
+    # agent-default (not a user rule): 2027-01-01 — several times what any job takes, as GitHub would let one that hangs run for six hours.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install
+        env:
+          JOB: ${{ matrix.job }}
+        run: |
+          beside() {
+            case "$JOB" in
+              unit*|offline*) sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends python3-pil ;;
+              clients*) npm ci --prefix clients/pi-roam --ignore-scripts --no-audit --no-fund ;;
+            esac > /dev/null
+          }
+          beside & npm ci --ignore-scripts --no-audit --no-fund
+          wait "$!"
+      - run: node scripts/ci.ts
+        env:
+          CI_JOB: ${{ matrix.job }}
+          CHECK_DIR: ${{ runner.temp }}/checks
+          # agent-default (not a user rule): 2027-01-01 — its tests wait for part of their time, so six at once keep four CPUs busy.
+          OFFLINE_RUNS: 6
+      - if: failure()
+        id: name
+        env:
+          JOB: ${{ matrix.job }}
+        run: echo "name=evidence-${JOB//[ \/]/-}" >> "$GITHUB_OUTPUT"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: ${{ runner.temp }}/checks
+          if-no-files-found: ignore
+          # agent-default (not a user rule): 2026-12-30
+          retention-days: 3

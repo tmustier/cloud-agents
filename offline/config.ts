@@ -65,12 +65,13 @@ function withoutContainers(config: CloudflareConfig): CloudflareConfig {
   };
 }
 
-// agent-default (not a user rule): 2026-12-28 — how long what waits a minute waits here.
+// agent-default (not a user rule): 2026-12-28 — how long what waits half a minute or a minute waits here.
 const MINUTE_MS = 2000;
 const MINUTES = [
   { file: "/src/schedule.ts", minute: /(const MINUTE_MS = )60_000/ },
   { file: "/src/slack-card-store.ts", minute: /(const RETRY_MS = )60_000/ },
   { file: "/src/outcome.ts", minute: /(const TELL_AGAIN_MS = \{ first: )60_000/ },
+  { file: "/src/runner.ts", minute: /(const FAILED_RECHECK_MS = )30_000/ },
 ];
 
 /** A build for the tests waits seconds for a minute, so that a test sees a schedule come due or an alert go out again. */

@@ -5,10 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: Space-separated check unit clients specs offline ui loads layout, or none
+        description: What to call the run
         type: string
-        required: true
         default: check unit offline
+      jobs:
+        description: Jobs of scripts/ci-plan.ts, as a JSON list
+        type: string
+        default: '["check", "unit 1/2", "unit 2/2", "offline 1/4", "offline 2/4", "offline 3/4", "offline 4/4"]'
       live:
         description: Deployment in the live-tests environment
         type: choice
@@ -20,38 +23,11 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    if: inputs.suites != 'none' || inputs.live == 'none'
-    runs-on: ubuntu-latest
-    concurrency:
-      group: agent-tests-${{ github.sha }}
-      queue: max
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Install system packages
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-pil
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - if: contains(inputs.suites, 'clients')
-        run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: clients/pi-roam
-      - run: scripts/ci.sh
-        env:
-          CI_SUITES: ${{ inputs.suites }}
-          CHECK_DIR: ${{ runner.temp }}/checks
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: receipts-and-ui-traces
-          path: ${{ runner.temp }}/checks
-          if-no-files-found: ignore
-          # agent-default (not a user rule): 2026-12-30
-          retention-days: 3
+  tests:
+    if: inputs.jobs != '[]'
+    uses: ./.github/workflows/suites.yml
+    with:
+      jobs: ${{ inputs.jobs }}
 
   live:
     if: inputs.live != 'none'

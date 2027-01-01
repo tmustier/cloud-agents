@@ -123,6 +123,44 @@ it.runIf(process.platform === "linux")(
   },
 );
 
+it.runIf(process.platform === "linux")(
+  "takes GitHub's word for main in a public repository, and tells of a failure once",
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), "hourly-"));
+    try {
+      const hourly = (commit: string, run: string) =>
+        spawnSync(
+          "bash",
+          [
+            "-ec",
+            `gh() { case "$2" in */commits/main) echo "$sha";; */runs*) echo "$run";; *) echo public;; esac; }
+             export -f gh; bash "$fixture/scripts/check-main.sh"`,
+          ],
+          {
+            cwd,
+            env: {
+              ...process.env,
+              CLOUD_AGENTS_REPO: "example/cloud-agents",
+              fixture: join(import.meta.dirname, ".."),
+              sha: commit.repeat(40),
+              run,
+            },
+            encoding: "utf8",
+          },
+        );
+      expect(hourly("a", "6 null").status).toBe(1);
+      expect(hourly("a", "6 success")).toMatchObject({ status: 0, stdout: "" });
+      const failed = hourly("b", "7 failure");
+      expect(failed.status, failed.stderr).toBe(0);
+      expect(failed.stdout).toContain(`compare/${"a".repeat(40)}...${"b".repeat(40)}`);
+      expect(failed.stdout).toContain("npm run ci -- result 7");
+      expect(hourly("c", "8 failure").stdout).toBe("");
+    } finally {
+      rmSync(cwd, { recursive: true });
+    }
+  },
+);
+
 it("keeps replayable layout and write cases without paths, browser errors or duplicate summaries", () => {
   const root = mkdtempSync(join(tmpdir(), "daily-"));
   const checks = join(root, "history");

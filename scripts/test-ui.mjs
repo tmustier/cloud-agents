@@ -11,6 +11,7 @@ import process from "node:process";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { SCREENS } from "../test/ui/screens.ts";
+import { shard } from "./shard.ts";
 
 const compare = (a, b) => a.localeCompare(b);
 const root = join(import.meta.dirname, "..");
@@ -54,7 +55,9 @@ async function preview(phone) {
   throw new Error("The preview failed to start");
 }
 
-if (seed !== undefined || process.argv.length === 2) {
+// Two machines share it as the seeded walk, and the explorer, whose presses and time no other machine can take over.
+const { part, parts } = shard();
+if (seed !== undefined || (process.argv.length === 2 && part === 1)) {
   if (
     seed !== undefined &&
     (!/^\d+$/.test(seed) || !Number.isSafeInteger(Number(seed)) || reproduce || press.length > 0)
@@ -74,7 +77,7 @@ if (seed !== undefined || process.argv.length === 2) {
     first.page.kill();
   }
 }
-if (seed !== undefined) {
+if (seed !== undefined || (parts > 1 && part === 1)) {
   process.exit(process.exitCode);
 }
 

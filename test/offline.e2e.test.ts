@@ -47,6 +47,7 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { DESKTOP_VIEW_TYPE } from "../src/work-views.ts";
 import { wav } from "../web/record.ts";
+import { ours } from "../scripts/shard.ts";
 import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { chromeAddress, closeChrome, closeChromePages, openInChrome } from "./chrome.ts";
@@ -60,6 +61,8 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** A watch of a runner takes it to stay once it has pinged, which it otherwise does every 25 s. */
+const QUICK_PINGS = { CLOUD_AGENTS_RUNNER_PING_MS: "1000" };
 /** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
 const EXPIRES_AS_REPLACED = `
   const { setTimeout: later, clearTimeout: forget } = window;
@@ -315,6 +318,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   };
 
   beforeEach(async ({ skip, task }) => {
+    skip(!ours(task.suite?.tasks ?? []).includes(task), "Another machine has it");
     if (TAKEN !== undefined) {
       const name = createHash("sha256").update(task.name).digest("hex");
       // Undefined when another run made the folder before.
@@ -1725,10 +1729,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const library = scriptNamed("sandbox-chrome.mjs")
       .replace("http://127.0.0.1:9222", await chromeAddress())
       .replace("https://environment.cloud-agents.internal", `http://127.0.0.1:${port}`);
-    const script = scriptNamed("take-secret.mjs").replace(
-      '"./sandbox-chrome.mjs"',
-      JSON.stringify(`data:text/javascript,${encodeURIComponent(library)}`),
-    );
+    const script = scriptNamed("take-secret.mjs")
+      .replace(
+        '"./sandbox-chrome.mjs"',
+        JSON.stringify(`data:text/javascript,${encodeURIComponent(library)}`),
+      )
+      .replace("APPEARS_MS = 30_000", "APPEARS_MS = 3000");
+    expect(script).toContain("APPEARS_MS = 3000");
     const take = async (of: JsonObject) => {
       const run = spawn(process.execPath, ["--input-type=module", "-e", script]);
       run.stdin.end(JSON.stringify({ site: "keys.localhost", ticket: "t", ...of }));
@@ -1858,7 +1865,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("sends an email as its owner edited it on the card, and tells the agent", async () => {
+  /** An agent's Gmail, and what an owner does on the card of an email it sends. */
+  const editsEmails = async (access = "ask") => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toContainEqual(
@@ -1870,9 +1878,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       subject: "Our table tonight",
       body: "Hi,\n\nWe can’t make our table at 8:15pm.\n\nThomas",
     };
-    const id = await gmailCall("send_message", table);
-    await asked(id);
-    let chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    if (access === "open") {
+      await worker.api("PUT", "/connectors/gmail", { access });
+    }
+    let opened: Awaited<ReturnType<typeof openPage>>;
+    const open = async (id: string) => {
+      opened = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    };
+    /** The page of the last card that was opened. */
+    const chat: Pick<typeof opened, "until" | "shows" | "press" | "during" | "page"> = {
+      until: (...of) => opened.until(...of),
+      shows: (...of) => opened.shows(...of),
+      press: (...of) => opened.press(...of),
+      during: (...of) => opened.during(...of),
+      get page() {
+        return opened.page;
+      },
+    };
     const field = (label: string, text: string) =>
       chat.until(`(() => {
         const field = [...document.querySelectorAll(".letter-line textarea")].find(
@@ -1907,43 +1929,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         writeFileSync(join(PICTURES, name), await chat.page.picture());
       }
     };
-    await chat.during(async () => {
-      await chat.until(`document.querySelector(".chat .approval") !== null`);
-      await picture("edit-card.png");
-      // Back again while it still grows.
-      await chat.page.run(`(async () => {
-        document.querySelector(".letter-preview").click();
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        document.querySelector('.approval button[aria-label="Back to the small card"]').click();
-      })()`);
-      await chat.until(
-        `document.querySelector(".approval:popover-open") === null && document.querySelector(".letter-preview") !== null`,
-      );
-      await chat.press(".letter-preview");
-      await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
-      await field("Cc", "masha@example.com, nobody");
-      await button("Approve edits");
-      await chat.shows("“nobody” is not an email address.");
-      await field("Cc", "masha@example.com");
-      await write("Sorry, we overslept.\n\nThomas");
-      await chat.until(`!document.body.innerText.includes("is not an email address")`);
-      await chat.until(`document.querySelector(".approval").matches(":popover-open")`);
-      await picture("edit-fields.png");
-      await button("Approve edits");
-      await chat.shows("Approved as you edited it");
-      await picture("edit-held.png");
-      await says(id, "assistant", "Gmail did send_message");
-    });
-    const body = "Sorry, we overslept.\n\nThomas";
-    expect(await mailsSent()).toEqual([{ ...table, cc: ["masha@example.com"], body }]);
-    const { json } = await worker.api("GET", `/agents/${id}/entries?through=9999`);
-    expect(JSON.stringify(json)).toContain("Your owner edited this email on the card");
 
     /** Opens the call's card, has `act` change the email there, approves it, and gives what Gmail was asked to do. */
     const rewrite = async (tool: string, args: JsonObject, act: () => Promise<void>, name = "") => {
       const agent = await gmailCall(tool, args);
       await asked(agent);
-      chat = await openPage(`/a/${agent}`, { width: 390, height: 844 });
+      await open(agent);
       await chat.during(async () => {
         await chat.until(`(() => {
           document.querySelector(".letter-preview")?.click();
@@ -1983,6 +1974,102 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
     const styled = `<div style="color: #222; font-family: Georgia" onclick="alert(1)"><p class="x">See <b>you</b> at eight.</p><table cellpadding="4"><tbody><tr><td bgcolor="#eee">Two people</td></tr></tbody></table><img src="https://example.com/logo.png" alt="Logo" width="80"><p>Thomas</p></div>`;
     const html = { to: table.to, subject: table.subject, htmlBody: styled };
+    const files = [
+      { filename: "menu.txt", mimeType: "text/plain", content: "SGVsbG8gbWVudQo=" },
+      { filename: "menu.txt", mimeType: "text/plain", content: "U2Vjb25kIG1lbnUK" },
+    ];
+    const withFiles = async (
+      change: JsonObject = {},
+      text: JsonObject = { body: "Hi Marco,\n\nThe menu for eight is attached." },
+    ) => {
+      const writer = await gmailCall("create_draft", {
+        to: ["marco@example.com"],
+        subject: "The menu",
+        ...text,
+        attachments: files,
+        ...change,
+      });
+      let draftId = "";
+      await vi.waitFor(async () => {
+        const said = (await rows(`/agents/${writer}/transcript`)).findLast(
+          ({ role }) => role === "assistant",
+        );
+        draftId = /"id":"([^"]+)"/.exec(String(said?.["text"]))?.[1] ?? "";
+        expect(draftId).not.toBe("");
+      }, WAIT);
+      return draftId;
+    };
+    return {
+      table,
+      styled,
+      html,
+      listed: "<p>Hi</p><ul><li>One</li><li>Two</li></ul><p>Thomas</p>",
+      chat,
+      open,
+      picture,
+      field,
+      write,
+      button,
+      rewrite,
+      select,
+      type,
+      format,
+      files,
+      withFiles,
+    };
+  };
+
+  it("sends an email as its owner edited it on the card, and tells the agent", async () => {
+    const {
+      table,
+      styled,
+      html,
+      chat,
+      open,
+      picture,
+      field,
+      write,
+      button,
+      rewrite,
+      select,
+      type,
+      format,
+    } = await editsEmails();
+    const id = await gmailCall("send_message", table);
+    await asked(id);
+    await open(id);
+    await chat.during(async () => {
+      await chat.until(`document.querySelector(".chat .approval") !== null`);
+      await picture("edit-card.png");
+      // Back again while it still grows.
+      await chat.page.run(`(async () => {
+        document.querySelector(".letter-preview").click();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        document.querySelector('.approval button[aria-label="Back to the small card"]').click();
+      })()`);
+      await chat.until(
+        `document.querySelector(".approval:popover-open") === null && document.querySelector(".letter-preview") !== null`,
+      );
+      await chat.press(".letter-preview");
+      await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
+      await field("Cc", "masha@example.com, nobody");
+      await button("Approve edits");
+      await chat.shows("“nobody” is not an email address.");
+      await field("Cc", "masha@example.com");
+      await write("Sorry, we overslept.\n\nThomas");
+      await chat.until(`!document.body.innerText.includes("is not an email address")`);
+      await chat.until(`document.querySelector(".approval").matches(":popover-open")`);
+      await picture("edit-fields.png");
+      await button("Approve edits");
+      await chat.shows("Approved as you edited it");
+      await picture("edit-held.png");
+      await says(id, "assistant", "Gmail did send_message");
+    });
+    const body = "Sorry, we overslept.\n\nThomas";
+    expect(await mailsSent()).toEqual([{ ...table, cc: ["masha@example.com"], body }]);
+    const { json } = await worker.api("GET", `/agents/${id}/entries?through=9999`);
+    expect(JSON.stringify(json)).toContain("Your owner edited this email on the card");
+
     const kept = await rewrite(
       "send_message",
       html,
@@ -2019,6 +2106,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       htmlBody:
         '<div>Hi,</div><div><br></div><div>We can’t make our table at <b>8:15pm</b>.</div><div><br></div><div><a href="https://example.com">Thomas</a></div>',
     });
+  });
+
+  it("sends a reply, a draft and one with files as their owner edited them on the card", async () => {
+    const { chat, picture, field, write, rewrite, files, withFiles } = await editsEmails();
     const all = { messageId: "m-2", body: "I will", replyAll: true };
     const answered = await rewrite("reply", all, async () => {
       await field("Cc", "guest@example.com");
@@ -2052,31 +2143,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       mail: { plaintextBody: "See you at 9", subject: "Saturday" },
     });
 
-    const files = [
-      { filename: "menu.txt", mimeType: "text/plain", content: "SGVsbG8gbWVudQo=" },
-      { filename: "menu.txt", mimeType: "text/plain", content: "U2Vjb25kIG1lbnUK" },
-    ];
-    const withFiles = async (
-      change: JsonObject = {},
-      text: JsonObject = { body: "Hi Marco,\n\nThe menu for eight is attached." },
-    ) => {
-      const writer = await gmailCall("create_draft", {
-        to: ["marco@example.com"],
-        subject: "The menu",
-        ...text,
-        attachments: files,
-        ...change,
-      });
-      let draftId = "";
-      await vi.waitFor(async () => {
-        const said = (await rows(`/agents/${writer}/transcript`)).findLast(
-          ({ role }) => role === "assistant",
-        );
-        draftId = /"id":"([^"]+)"/.exec(String(said?.["text"]))?.[1] ?? "";
-        expect(draftId).not.toBe("");
-      }, WAIT);
-      return draftId;
-    };
     const attached = await withFiles();
     const resent = await rewrite("send_message", { draftId: attached }, async () => {
       await chat.shows("menu.txt · 11 bytes");
@@ -2088,9 +2154,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       args: { draftId: attached },
       mail: { files, subject: "The menu", htmlBody: expect.stringContaining("nine") },
     });
+  });
 
-    // With full access only Gmail itself asks, and its question is on the same card.
-    await worker.api("PUT", "/connectors/gmail", { access: "open" });
+  it("asks once for an edited email with full access, where only Gmail itself asks", async () => {
+    const { styled, html, listed, chat, picture, field, rewrite, select, type, format } =
+      await editsEmails("open");
+    // Its question is on the same card.
     const both = await gmailCall("reply", { messageId: "m-1", body: "We will", replyAll: true });
     const question = await asked(both);
     expect(question["draft"]).toMatchObject({
@@ -2103,17 +2172,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       action: "sent",
       args: { messageId: "m-1", replyAll: true, body: "We will" },
     });
-    const open = await rewrite("send_message", html, async () => {
+    const again = await rewrite("send_message", html, async () => {
       await select("eight");
       await type("nine");
       await field("Subject", "Tonight");
       await picture("open-edit.png");
     });
-    expect(open).toMatchObject({
+    expect(again).toMatchObject({
       args: { subject: "Tonight", htmlBody: styled.replace("eight", "nine") },
     });
     // Google lays a list out in its own way, which is no reason to ask twice.
-    const listed = "<p>Hi</p><ul><li>One</li><li>Two</li></ul><p>Thomas</p>";
     const beforeList = (await gmailCalls()).filter((row) => row["action"] === "sent").length;
     const list = await rewrite("send_message", { ...html, htmlBody: listed }, async () => {
       await chat.until(`!document.body.innerText.includes("Gmail asks")`);
@@ -2148,6 +2216,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await gmailCalls()).filter((row) => row["action"] === "sent")).toHaveLength(
       beforeList + 1,
     );
+  });
+
+  it("makes links in an email on its card", async () => {
+    const { html, listed, chat, rewrite, select, type, format } = await editsEmails("open");
     // With nothing chosen, a link goes to the word at the cursor, or brings words of its own.
     const link = async (address: string) => {
       await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
@@ -2198,6 +2270,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(one).toMatchObject({
       args: { htmlBody: `<p>Hi</p><p><b>See our</b> menu</p>${"<p>More</p>".repeat(12)}` },
     });
+  });
+
+  it("keeps the files and links of a draft edited on its card", async () => {
+    const { table, chat, field, write, rewrite, select, type, files, withFiles } =
+      await editsEmails("open");
     // Google saves each link as one through its own page, which is no new version to ask about.
     const linked = await withFiles(
       {},
@@ -2236,8 +2313,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await asked(signedOpen))["draft"]).not.toHaveProperty("mail");
     await decideGmail(signedOpen, { allow: true });
     await says(signedOpen, "assistant", "Gmail did send_message");
-    await worker.api("PUT", "/connectors/gmail", { access: "write" });
+  });
 
+  it("refuses an edit to a draft that another connection changed, or to nobody", async () => {
+    const { table, files, withFiles } = await editsEmails();
     // The same mailbox, changed where this connection doesn't see it.
     await signInGmail(await setUpGmail("gmail-work", { account: "Work" }, { app: "other" }));
     const changed = await withFiles();
@@ -3834,7 +3913,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const runner = spawn(
       process.execPath,
       ["cli/cloud-agents.ts", "runner", "start", name, "--token", token, "--cwd", cwd],
-      { cwd: ROOT, env: { ...process.env, CLOUD_AGENTS_URL: worker.url }, stdio: "inherit" },
+      {
+        cwd: ROOT,
+        env: { ...process.env, CLOUD_AGENTS_URL: worker.url, ...QUICK_PINGS },
+        stdio: "inherit",
+      },
     );
     try {
       await vi.waitUntil(
@@ -3973,6 +4056,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           HOME: home,
           CLOUD_AGENTS_URL: worker.url,
           CLOUD_AGENTS_RUNNER_TOKEN: token,
+          ...QUICK_PINGS,
         },
         stdio: "inherit",
       });

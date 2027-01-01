@@ -14,7 +14,7 @@ import {
 } from "../src/runner-protocol.ts";
 
 // agent-default (not a user rule): 2026-12-09 — heartbeat interval and reconnect backoff caps for the outbound runner daemon.
-const PING_INTERVAL_MS = 25_000;
+const PING_INTERVAL_MS = Number(process.env["CLOUD_AGENTS_RUNNER_PING_MS"] ?? 25_000);
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
 // agent-default (not a user rule): 2026-12-31 — for the Worker to answer a goodbye; over a dead connection none comes.

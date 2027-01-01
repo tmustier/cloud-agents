@@ -9,7 +9,21 @@ import { hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { scriptOf, suiteOf } from "./ci-plan.ts";
+import type { Suite } from "./ci-plan.ts";
+import {
+  fetchEvidence,
+  isPublic,
+  readIfThere,
+  repositoryIn,
+  runsOf,
+  startRun,
+  stateOf,
+  verdictOn,
+} from "./ci-run.ts";
+import type { RunState } from "./ci-run.ts";
 import { casesIn, ownedIssues } from "./failing.ts";
+import { savedFailures, shown } from "./failures.ts";
 import { covers, isLive, retryArgs, suitesFor } from "./release-plan.ts";
 
 const REMOTE = process.env["RELEASE_REMOTE"] ?? "origin";
@@ -332,10 +346,13 @@ function moveRelease(before: string, commit: string): boolean {
   return now === commit;
 }
 
+function repositoryHere(): string | undefined {
+  return repositoryIn(run("git", ["config", `remote.${REMOTE}.url`]).stdout);
+}
+
 /** How many checks of Workers Builds `commit` has; undefined where GitHub can't say, as for another kind of remote. */
 function buildChecks(commit: string): number | undefined {
-  const url = run("git", ["config", `remote.${REMOTE}.url`]).stdout.trim();
-  const repository = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?$/.exec(url)?.[1];
+  const repository = repositoryHere();
   if (repository === undefined) {
     return undefined;
   }
@@ -685,6 +702,81 @@ async function retryKnown(
     : undefined;
 }
 
+/** The repository whose suites run on GitHub's machines, which cost nothing there; undefined where they run here. */
+async function repositoryOnActions(): Promise<string | undefined> {
+  const repo = process.env["RELEASE_SUITES"] === "here" ? undefined : repositoryHere();
+  try {
+    return repo !== undefined && (await isPublic(repo)) ? repo : undefined;
+  } catch (error) {
+    say(`GitHub can't say whether ${repo} is public: ${String(error)}`);
+    return undefined;
+  }
+}
+
+/** The run on GitHub for each suite: one that `commit` has already, if it passed or is at it, else a new one. */
+async function runsFor(
+  repo: string,
+  commit: string,
+  suites: ReadonlyArray<Suite>,
+): Promise<Map<Suite, number>> {
+  const runs = new Map<Suite, number>();
+  for (const { id, url } of await runsOf(repo, commit)) {
+    const state = await stateOf(repo, id);
+    for (const suite of suites) {
+      const isIn = state.jobs.some(({ job }) => job?.suite === suite);
+      if (!runs.has(suite) && isIn && verdictOn(suite, state) !== false) {
+        say(`${scriptOf(suite)} on ${short(commit)} is in a run from before: ${url}`);
+        runs.set(suite, id);
+      }
+    }
+  }
+  const rest = suites.filter((suite) => !runs.has(suite));
+  if (rest.length > 0) {
+    const { id, url } = await startRun({ repo, remote: REMOTE, sha: commit, suites: rest });
+    say(`running ${rest.map(scriptOf).join(", ")} on ${short(commit)} on GitHub: ${url}`);
+    for (const suite of rest) {
+      runs.set(suite, id);
+    }
+  }
+  return runs;
+}
+
+/** What a suite's run on GitHub says of it, once it is known. */
+async function outcomeOf(
+  suite: Suite,
+  repo: string,
+  id: number,
+  state: RunState,
+): Promise<Outcome | undefined> {
+  const script = scriptOf(suite);
+  const ok = verdictOn(suite, state);
+  const mine = state.jobs.filter(({ job }) => job?.suite === suite);
+  const minutes = Math.round(Math.max(0, ...mine.map(({ seconds }) => seconds)) / 6) / 10;
+  if (ok === undefined) {
+    return undefined;
+  }
+  if (ok) {
+    say(`${script} passed on ${short(state.sha)} in ${minutes} min`);
+    return { ok, cases: [], minutes };
+  }
+  const into = join(root, ".wrangler/ci", `${id}-${suite}`);
+  let folders: Array<string> = [];
+  try {
+    folders = (await fetchEvidence(repo, id, into)).filter((folder) =>
+      basename(folder).startsWith(`evidence-${suite}`),
+    );
+  } catch (error) {
+    say(`could not fetch what ${script} left: ${String(error)}`);
+  }
+  say(
+    `${script} failed on ${short(state.sha)} after ${minutes} min: ${state.url}\n${shown(folders.flatMap(savedFailures))}`,
+  );
+  const receipts = folders.map((folder) =>
+    readIfThere(join(folder, `${script.replaceAll(":", "-")}.log`)),
+  );
+  return { ok, cases: [...new Set(receipts.flatMap(casesIn))], minutes };
+}
+
 function status(): void {
   const turn = readTurn();
   const { main, release } = fetch();
@@ -757,6 +849,20 @@ async function release(full: boolean): Promise<number> {
           ? `; receipts already cover ${suites.filter((s) => !due.includes(s)).join(", ")}`
           : ""),
     );
+    const local = due.filter((one) => !isLive(one));
+    const repo = local.length === 0 ? undefined : await repositoryOnActions();
+    let onActions: Map<Suite, number> | undefined;
+    if (repo !== undefined) {
+      try {
+        onActions = await runsFor(
+          repo,
+          commit,
+          local.flatMap((script) => suiteOf(script) ?? []),
+        );
+      } catch (error) {
+        say(`the suites run here, as GitHub didn't start them: ${String(error)}`);
+      }
+    }
     if (due.length > 0) {
       await prepareWorktree(commit);
     }
@@ -768,31 +874,60 @@ async function release(full: boolean): Promise<number> {
         if (lostTurn || failed !== undefined) {
           return;
         }
-        const outcome = await runSuite(suite, commit);
-        if (failed !== undefined) {
-          return;
-        }
-        const retried =
-          outcome.ok || lostTurn || outcome.cases.length === 0
-            ? undefined
-            : await retryKnown(suite, commit, outcome.cases);
-        if (!outcome.ok && retried === undefined) {
-          failed ??= suite;
-          stopChildren();
-          if (!lostTurn) {
-            await keepReceipt(
-              commit,
-              `${when(Date.now())} ${suite} failed on ${commit} by ${holder} after ${outcome.minutes} min`,
-            );
-          }
-          return;
-        }
-        passes.push(
-          `${when(Date.now())} ${suite} passed on ${commit} by ${holder} in ${outcome.minutes} min${retried === undefined ? "" : `; ${retried}`}`,
-        );
+        await settle(suite, await runSuite(suite, commit));
       }
     };
-    await Promise.all([lane(due.filter((one) => !isLive(one))), lane(due.filter(isLive))]);
+    const settle = async (suite: string, outcome: Outcome, by = "") => {
+      if (failed !== undefined) {
+        return;
+      }
+      const retried =
+        outcome.ok || lostTurn || outcome.cases.length === 0
+          ? undefined
+          : await retryKnown(suite, commit, outcome.cases);
+      if (!outcome.ok && retried === undefined) {
+        failed ??= suite;
+        stopChildren();
+        if (!lostTurn) {
+          await keepReceipt(
+            commit,
+            `${when(Date.now())} ${suite} failed on ${commit} by ${holder} after ${outcome.minutes} min`,
+          );
+        }
+        return;
+      }
+      passes.push(
+        `${when(Date.now())} ${suite} passed on ${commit} by ${holder} in ${outcome.minutes} min${by}${retried === undefined ? "" : `; ${retried}`}`,
+      );
+    };
+    /** Follows the runs on GitHub until each suite is settled. */
+    const follow = async (repo: string, runs: Map<Suite, number>) => {
+      const open = new Map(runs);
+      let told = Date.now();
+      while (open.size > 0 && !lostTurn && failed === undefined) {
+        for (const id of new Set(open.values())) {
+          const state = await reach(() => stateOf(repo, id), "asking GitHub about the suites");
+          for (const [suite] of [...open].filter(([, run]) => run === id)) {
+            const outcome = await outcomeOf(suite, repo, id, state);
+            if (outcome !== undefined) {
+              open.delete(suite);
+              await settle(scriptOf(suite), outcome, ` (${state.url})`);
+            }
+          }
+        }
+        if (Date.now() - told >= PROGRESS_MS) {
+          told = Date.now();
+          say(`still running ${[...open.keys()].map(scriptOf).join(", ")} on GitHub`);
+        }
+        if (open.size > 0) {
+          await sleep(POLL_MS);
+        }
+      }
+    };
+    await Promise.all([
+      repo !== undefined && onActions !== undefined ? follow(repo, onActions) : lane(local),
+      lane(due.filter(isLive)),
+    ]);
     const changes = due.length === 0 ? "" : changesTo(commit);
     if (changes !== "") {
       say(`not released: the release checkout is no longer exactly ${short(commit)}:\n${changes}`);

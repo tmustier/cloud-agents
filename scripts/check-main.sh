@@ -15,6 +15,26 @@ if [[ -f $state/status ]]; then
   if [[ $sha == "$last" ]]; then exit 0; fi
 fi
 
+range() {
+  if [[ $good && $good != - ]]; then echo "compare/$good...$sha"; else echo "commit/$sha"; fi
+}
+
+# GitHub tests each push to main of a public repository (.github/workflows/ci.yml).
+if [[ $(gh api "repos/$repo" --jq .visibility 2>/dev/null) == public ]]; then
+  read -r run conclusion < <(gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha" \
+    --jq '.workflow_runs[0] | "\(.id) \(.conclusion)"') || true
+  case "${conclusion:-}" in
+    success) echo "$sha $sha passed" > "$state/status" ;;
+    failure|timed_out|startup_failure)
+      echo "$sha ${good:--} failed" > "$state/status"
+      if [[ $result != failed ]]; then
+        echo "Check failed on GitHub: https://github.com/$repo/$(range). See npm run ci -- result $run"
+      fi ;;
+    *) echo "GitHub has no result for $sha yet" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/source"
@@ -65,9 +85,7 @@ else
   echo "$sha ${good:--} failed" > "$state/next"
   if [[ $result != failed ]]; then
     cp "$log" "$state/first-failure.log"
-    range=commit/$sha
-    if [[ $good && $good != - ]]; then range=compare/$good...$sha; fi
-    echo "Check failed: $(grep '^+ ' "$log" | tail -1) https://github.com/$repo/$range. Investigate $state/first-failure.log"
+    echo "Check failed: $(grep '^+ ' "$log" | tail -1) https://github.com/$repo/$(range). Investigate $state/first-failure.log"
   fi
 fi
 mv "$state/next" "$state/status"

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { jobsFor } from "../scripts/ci-plan.ts";
 import { covers, retryArgs, suitesFor } from "../scripts/release-plan.ts";
 
 const SCRIPT = resolve("scripts/release.ts");
@@ -189,6 +190,52 @@ function onGitHub(cwd: string, builds: string): string {
   mkdirSync(bin);
   writeFileSync(join(bin, "gh"), `#!/bin/sh\n${builds}\n`, { mode: 0o755 });
   return `${bin}:${process.env["PATH"] ?? ""}`;
+}
+
+/** A public repository whose suites run on GitHub: `verdicts` holds what each ended with, from when it is there. */
+function withActions(cwd: string) {
+  const verdicts = join(dir, "verdicts");
+  const asked = join(dir, "asked");
+  const runs = join(dir, "runs");
+  writeFileSync(asked, "");
+  writeFileSync(runs, '{"workflow_runs": []}');
+  const answer = join(dir, "answer.cjs");
+  writeFileSync(
+    answer,
+    `const { readFileSync, appendFileSync, existsSync, mkdirSync, writeFileSync } = require("node:fs");
+    const args = process.argv.slice(2);
+    const path = args[1] ?? "";
+    const sha = () => /head_sha=(\\w+)|\\/commits\\/(\\w+)/.exec(path)?.[1];
+    const verdicts = existsSync(${JSON.stringify(verdicts)}) ? JSON.parse(readFileSync(${JSON.stringify(verdicts)}, "utf8")) : undefined;
+    const say = (value) => console.log(JSON.stringify(value));
+    if (args.includes(".visibility")) console.log("public");
+    else if (path.includes("check-runs")) console.log("0");
+    else if (path.includes("/dispatches")) {
+      appendFileSync(${JSON.stringify(asked)}, args.join(" ") + "\\n");
+      say({ workflow_run_id: 7, html_url: "https://runs/7" });
+    } else if (path.includes("/runs?")) console.log(readFileSync(${JSON.stringify(runs)}, "utf8"));
+    else if (path.includes("/jobs")) {
+      const jobs = Object.entries(verdicts ?? { check: null }).map(([name, conclusion]) => ({
+        name: "tests / " + name, conclusion, status: conclusion === null ? "queued" : "completed",
+        started_at: "2027-01-01T08:00:00Z", completed_at: "2027-01-01T08:02:00Z" }));
+      say({ jobs });
+    } else if (path.includes("/actions/runs/")) say({ status: verdicts ? "completed" : "in_progress", head_sha: "${"c".repeat(40)}", html_url: "https://runs/7" });
+    else if (args[0] === "run") {
+      const into = args.at(-1) + "/evidence-unit-1-2";
+      mkdirSync(into, { recursive: true });
+      writeFileSync(into + "/test.log", 'x test failed (1) "test/a.test.ts: adds"\\n');
+      writeFileSync(into + "/failures.json", JSON.stringify([{ title: "adds", text: "1, not 2" }]));
+    } else process.exit(1);`,
+  );
+  return {
+    path: onGitHub(cwd, `exec '${process.execPath}' '${answer}' "$@"`),
+    asked: () => readFileSync(asked, "utf8"),
+    has: () => writeFileSync(runs, '{"workflow_runs": [{"id": 7, "html_url": "https://runs/7"}]}'),
+    end: (changes: Record<string, string> = {}) => {
+      const passed = jobsFor(["check", "unit", "offline"]).map((name) => [name, "success"]);
+      writeFileSync(verdicts, JSON.stringify({ ...Object.fromEntries(passed), ...changes }));
+    },
+  };
 }
 
 const remote = (cwd: string, ref: string) =>
@@ -431,6 +478,49 @@ describe("npm run release", () => {
     expect(await built.status, built.output()).toBe(0);
     expect(built.output()).toMatch(/^release: released: /m);
     expect(built.output()).not.toContain("IT ISN'T LIVE");
+  });
+
+  describe("on GitHub's machines", () => {
+    it("releases what passed there, running only the live suite here", async () => {
+      const a = clone("a");
+      const work = commit(a, "a.ts");
+      const actions = withActions(a);
+      const run = release(a, "agent-a", { PATH: actions.path, RELEASE_BUILD_SECONDS: "1" });
+      await until(() => testedSuites(work).has("test:e2e"));
+      expect(remote(a, "refs/heads/release")).not.toBe(work);
+      actions.end();
+      expect(await run.status, run.output()).toBe(0);
+      expect(remote(a, "refs/heads/release")).toBe(work);
+      expect([...testedSuites(work)]).toEqual(["test:e2e"]);
+      expect(actions.asked()).toContain(`ref=agent-ci/${work}`);
+      expect(actions.asked()).toContain("inputs[suites]=check unit offline");
+      git(a, "fetch", "--quiet", "origin", "+refs/notes/releases:refs/notes/releases");
+      expect(git(a, "notes", "--ref=releases", "show", work)).toMatch(
+        /test:offline passed on [\da-f]{40} by agent-a in 2 min \(https:\/\/runs\/7\)/,
+      );
+    });
+
+    it("takes a run that the commit has already, and releases nothing that failed there", async () => {
+      const a = clone("a");
+      const work = commit(a, "a.ts");
+      const actions = withActions(a);
+      actions.has();
+      actions.end({ "unit 2/2": "failure" });
+      const before = remote(a, "refs/heads/release");
+      // The run is from before and didn't pass, so unit gets a new one; the others count.
+      const run = release(a, "agent-a", { PATH: actions.path });
+      expect(await run.status, run.output()).toBe(1);
+      expect(actions.asked()).toContain("inputs[suites]=unit ");
+      expect(run.output()).toContain("not released: test didn't pass");
+      expect(run.output()).toContain("1, not 2");
+      expect(remote(a, "refs/heads/release")).toBe(before);
+
+      actions.end();
+      const again = release(a, "agent-a", { PATH: actions.path, RELEASE_BUILD_SECONDS: "1" });
+      expect(await again.status, again.output()).toBe(0);
+      expect(actions.asked().trim().split("\n")).toHaveLength(1);
+      expect(remote(a, "refs/heads/release")).toBe(work);
+    });
   });
 
   it("answers --status to a reader that stops reading", () => {

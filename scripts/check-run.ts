@@ -7,6 +7,8 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { INVESTIGATE_FAILED_CHECK } from "../src/agent-rules.ts";
 import { serializeChecks } from "./test-workers.ts";
+import { sayOfGitHub } from "./ci-plan.ts";
+import { isPublic, repositoryIn } from "./ci-run.ts";
 import { casesIn, lookUp } from "./failing.ts";
 
 const git = (...args: Array<string>) => spawnSync("git", args, { encoding: "utf8" });
@@ -28,7 +30,8 @@ const check = process.env["npm_lifecycle_event"];
 if (!command || !check || !/^[\w:-]+$/.test(check)) {
   throw new Error("Run through npm");
 }
-const started = `${new Date().toISOString()} ${revision()} ${check}${args.length ? " (with arguments)" : ""}`;
+const startedAt = performance.now();
+const started = `${new Date().toISOString()} ${revision()} ${check}${args.length ? " (with arguments)" : ""}${process.env["SHARD"] ? ` (${process.env["SHARD"]})` : ""}`;
 const lock =
   process.platform === "linux" &&
   !process.env["CHECK_LOCKED"] &&
@@ -201,4 +204,18 @@ if (isUnplayed) {
   process.stderr.write(
     `\n${known.map((one) => `${one}\n`).join("")}${path}: ${INVESTIGATE_FAILED_CHECK}\n${about}\n`,
   );
+}
+
+// Not for a part of a suite, nor for a machine whose job it is: GitHub's, the hourly check's and a release's.
+const isForAll =
+  args.length === 0 &&
+  !process.env["SHARD"] &&
+  !process.env["CI"] &&
+  !process.env["CHECK_REVISION"];
+const hint = isForAll ? sayOfGitHub(check, performance.now() - startedAt) : undefined;
+if (hint !== undefined) {
+  const repo = repositoryIn(git("config", "remote.origin.url").stdout);
+  if (repo !== undefined && (await isPublic(repo).catch(() => false))) {
+    process.stderr.write(`\n${hint}\n`);
+  }
 }

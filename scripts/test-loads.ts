@@ -2,6 +2,7 @@
 // npm run test:loads -- [words in the name of a screen]
 import process from "node:process";
 import { previewPage } from "./preview.ts";
+import { ours } from "./shard.ts";
 import { closeChrome, openInChrome } from "../test/chrome.ts";
 import type { ChromePage } from "../test/chrome.ts";
 import { SCREENS } from "../test/ui/screens.ts";
@@ -105,13 +106,15 @@ async function check(screen: Screen, device: keyof typeof DEVICES): Promise<numb
 
 // agent-default (not a user rule): 2026-12-30 — how many screens load side by side.
 const SIDE_BY_SIDE = 4;
-const left = SCREENS.filter(({ name }) => name.toLowerCase().includes(words)).flatMap((screen) =>
-  // What lies over a chat on a wide screen is behind the chat's title on a phone, and the same.
-  (screen.open === undefined ? (["phone", "wide"] as const) : (["wide"] as const)).map(
-    (device) => ({
-      screen,
-      device,
-    }),
+const left = ours(
+  SCREENS.filter(({ name }) => name.toLowerCase().includes(words)).flatMap((screen) =>
+    // What lies over a chat on a wide screen is behind the chat's title on a phone, and the same.
+    (screen.open === undefined ? (["phone", "wide"] as const) : (["wide"] as const)).map(
+      (device) => ({
+        screen,
+        device,
+      }),
+    ),
   ),
 );
 let broken = 0;
