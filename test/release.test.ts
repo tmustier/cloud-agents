@@ -220,7 +220,10 @@ function withActions(cwd: string) {
         started_at: "2027-01-01T08:00:00Z", completed_at: "2027-01-01T08:02:00Z" }));
       say({ jobs });
     } else if (path.includes("/actions/runs/")) say({ status: verdicts ? "completed" : "in_progress", head_sha: "${"c".repeat(40)}", html_url: "https://runs/7" });
-    else if (args[0] === "run") {
+    else if (path.includes("/issues")) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+      process.exit(1);
+    } else if (args[0] === "run") {
       const into = args.at(-1) + "/evidence-unit-1-2";
       mkdirSync(into, { recursive: true });
       writeFileSync(into + "/test.log", 'x test failed (1) "test/a.test.ts: adds"\\n');
@@ -507,8 +510,12 @@ describe("npm run release", () => {
       actions.has();
       actions.end({ "unit 2/2": "failure" });
       const before = remote(a, "refs/heads/release");
-      // The run is from before and didn't pass, so unit gets a new one; the others count.
-      const run = release(a, "agent-a", { PATH: actions.path });
+      // The run is from before and didn't pass, so unit gets a new one; the others count. The live suite ends
+      // while GitHub is asked about the failed case, and something it started keeps its output open.
+      const run = release(a, "agent-a", {
+        PATH: actions.path,
+        SUITE_HOOK: '[ "$1" = test:e2e ] && setsid sleep 2 & true',
+      });
       expect(await run.status, run.output()).toBe(1);
       expect(actions.asked()).toContain("inputs[suites]=unit ");
       expect(run.output()).toContain("not released: test didn't pass");

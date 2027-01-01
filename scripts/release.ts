@@ -595,8 +595,16 @@ const children = new Set<ReturnType<typeof spawn>>();
 
 function stopChildren(): void {
   for (const one of children) {
-    if (one.pid !== undefined) {
+    if (one.pid === undefined) {
+      continue;
+    }
+    try {
       process.kill(-one.pid, "SIGTERM");
+    } catch (error) {
+      // Node reaps a suite before its pipes close, so its group can be gone before "close" takes it out of the set.
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+        throw error;
+      }
     }
   }
 }
