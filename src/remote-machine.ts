@@ -10,6 +10,7 @@ import type {
   MachineNetwork,
   MachineProcess,
   ProcessOptions,
+  RangeSource,
   SandboxMachine,
 } from "./sandbox-machine";
 
@@ -211,6 +212,8 @@ export type RemoteOptions = {
   daemon: () => Promise<Response>;
   proxy?: boolean;
   renewal?: { seconds: number; renew: (id: string) => Promise<Response> };
+  /** To measure which way a large file gets there soonest; removed once that is decided. */
+  measured?: { route: string; lanes: number };
 };
 export type RemoteExec = (
   request: (path: string, init: RequestInit) => Promise<Response>,
@@ -463,6 +466,66 @@ export abstract class RemoteMachine implements SandboxMachine {
     const { exitCode, stderr } = await install.output();
     if (exitCode !== 0) {
       throw new Error(`${this.label} setup failed: ${new TextDecoder().decode(stderr)}`);
+    }
+  }
+  /** Writes a file in parts, several at once, and joins them there: neither provider's file API writes at an offset. */
+  protected async uploadParts(
+    path: string,
+    source: RangeSource,
+    { bytes, lanes }: { bytes: number; lanes: number },
+    upload: (path: string, body: ReadableStream<Uint8Array>, length: number) => Promise<void>,
+  ) {
+    const count = Math.ceil(source.size / bytes);
+    const pieces =
+      count > 1 ? Array.from({ length: count }, (_, index) => `${path}.${index}`) : [path];
+    const begun = Date.now();
+    let next = 0;
+    const lane = async () => {
+      for (let index = next++; index < pieces.length; index = next++) {
+        const offset = index * bytes;
+        const length = Math.min(source.size - offset, bytes);
+        try {
+          await upload(pieces[index] ?? path, await source.read(offset, length), length);
+        } catch (error) {
+          next = pieces.length;
+          throw error;
+        }
+      }
+    };
+    const writes = await Promise.allSettled(Array.from({ length: lanes }, lane));
+    const uploaded = Date.now();
+    const failed = writes.find((result) => result.status === "rejected");
+    const join = count > 1 ? `trap 'rm -f -- "$@"' EXIT; umask 077; cat -- "$@" > "$0"; ` : "";
+    const finish = await this.process(
+      failed
+        ? ["rm", "-f", "--", ...pieces]
+        : [
+            "sh",
+            "-ec",
+            `${join}chmod 600 "$0"; [ "$(stat -c %s "$0")" = ${source.size} ]`,
+            path,
+            ...(count > 1 ? pieces : []),
+          ],
+    );
+    const code = await finish.exitCode;
+    if (failed) {
+      throw failed.reason;
+    }
+    if (code !== 0) {
+      throw new Error(`${this.label} got another size of file than was sent`);
+    }
+    if (this.options.measured) {
+      const timed = { uploadMs: uploaded - begun, joinMs: Date.now() - uploaded };
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "file_parts",
+          provider: this.instance,
+          lanes,
+          size: source.size,
+          ...timed,
+        }),
+      );
     }
   }
   protected daemonScript() {

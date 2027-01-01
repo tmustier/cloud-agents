@@ -343,3 +343,27 @@ it.each([404, 409])(
     }
   },
 );
+it("streams a file to the machine as root, and lets nothing else of envd's through", async () => {
+  const control = authority();
+  await control.e2bAccess("files", { id: "vm", token: "private", domain: "e2b.app" });
+  const sent: Array<Request> = [];
+  const send: typeof fetch = async (input, init) => {
+    sent.push(new Request(input, init));
+    return Response.json([]);
+  };
+  const call = async (path: string) => {
+    const body = new Blob(["data"]).stream();
+    const init = { method: "POST", body, duplex: "half" };
+    const request = new Request(`https://envd.internal${path}`, init);
+    return (await e2bRequest("files", { action: "process", id: "vm", request }, control, send))
+      .status;
+  };
+  expect(await call("/files?path=%2Ftmp%2Fa%26b&username=user&signature=x")).toBe(200);
+  expect(sent[0]?.url).toBe("https://49983-vm.e2b.app/files?path=%2Ftmp%2Fa%26b&username=root");
+  expect(sent[0]?.headers.get("x-access-token")).toBe("private");
+  expect(await sent[0]?.text()).toBe("data");
+  expect([await call("/files"), await call("/files/compose?path=a"), await call("/init")]).toEqual([
+    403, 403, 403,
+  ]);
+  expect(sent).toHaveLength(1);
+});

@@ -80,48 +80,10 @@ ${this.daemonScript()}`,
     );
   }
   async stageFile(path: string, source: RangeSource) {
-    if (source.size <= PART_BYTES) {
-      await this.#upload(path, await source.read(0, source.size), source.size);
-      return;
-    }
-    const pieces = Array.from(
-      { length: Math.ceil(source.size / PART_BYTES) },
-      (_, i) => `${path}.${i}`,
+    const lanes = this.options.measured?.lanes ?? UPLOAD_LANES;
+    await this.uploadParts(path, source, { bytes: PART_BYTES, lanes }, (...part) =>
+      this.#upload(...part),
     );
-    let next = 0;
-    const lane = async () => {
-      while (next < pieces.length) {
-        const index = next++;
-        const offset = index * PART_BYTES;
-        const length = Math.min(source.size - offset, PART_BYTES);
-        try {
-          await this.#upload(`${path}.${index}`, await source.read(offset, length), length);
-        } catch (error) {
-          next = pieces.length;
-          throw error;
-        }
-      }
-    };
-    const writes = await Promise.allSettled(Array.from({ length: UPLOAD_LANES }, lane));
-    const failed = writes.find((result) => result.status === "rejected");
-    const finish = await this.process(
-      failed
-        ? ["rm", "-f", "--", ...pieces]
-        : [
-            "sh",
-            "-ec",
-            `trap 'rm -f -- "$@"' EXIT; umask 077; cat -- "$@" > "$0"`,
-            path,
-            ...pieces,
-          ],
-    );
-    const code = await finish.exitCode;
-    if (failed) {
-      throw failed.reason;
-    }
-    if (code !== 0) {
-      throw new Error("Could not join Sailbox file parts");
-    }
   }
   async #upload(path: string, body: BodyInit, length?: number) {
     const lease = this.execLease;

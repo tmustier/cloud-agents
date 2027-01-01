@@ -60,6 +60,18 @@ async function machineAccess(agentId: string, id: string, isInput: boolean, cont
   return access;
 }
 
+/** What envd may be asked for, or undefined. */
+function envdRoute(url: string): string | undefined {
+  const { pathname, searchParams } = new URL(url);
+  if (/^\/process\.Process\/(Start|SendInput|StreamInput|CloseStdin|SendSignal)$/.test(pathname)) {
+    return pathname;
+  }
+  const path = searchParams.get("path");
+  return pathname === "/files" && path
+    ? `/files?${new URLSearchParams({ path, username: "root" })}`
+    : undefined;
+}
+
 /** Only Egress sees the account key and the token envd requires on each process stream. */
 export async function e2bRequest(
   agentId: string,
@@ -68,14 +80,10 @@ export async function e2bRequest(
   send: typeof fetch = fetch,
 ): Promise<Response> {
   if (call.action === "process") {
-    const path = new URL(call.request.url).pathname;
-    const isInput = /\/(StreamInput|SendInput)$/.test(path);
+    const path = envdRoute(call.request.url);
+    const isInput = path !== undefined && /\/(StreamInput|SendInput)$/.test(path);
     const access = await machineAccess(agentId, call.id, isInput, control);
-    if (
-      !access ||
-      access.id !== call.id ||
-      !/^\/process\.Process\/(Start|SendInput|StreamInput|CloseStdin|SendSignal)$/.test(path)
-    ) {
+    if (path === undefined || !access || access.id !== call.id) {
       return new Response("No E2B process session", { status: 403 });
     }
     const headers = new Headers(call.request.headers);
@@ -83,7 +91,9 @@ export async function e2bRequest(
     const init = {
       method: "POST",
       headers,
-      body: path.endsWith("/StreamInput") ? call.request.body : await call.request.arrayBuffer(),
+      body: /^\/files|\/StreamInput$/.test(path)
+        ? call.request.body
+        : await call.request.arrayBuffer(),
       duplex: "half",
       redirect: "manual" as const,
       signal: call.request.signal,

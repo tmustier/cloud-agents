@@ -17,6 +17,8 @@ const LEASE_SECONDS = 300;
 
 // agent-default (not a user rule): 2026-12-30 — four independent envd streams delivered 128 MiB in 9.5s, vs 37s serially.
 const UPLOAD_LANES = 4;
+// agent-default (not a user rule): 2027-01-01 — as on Sailbox.
+const PART_BYTES = 64 * 1024 * 1024;
 const WRITE_RANGE = `import os, shutil, sys
 path, offset, length = sys.argv[1:]
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -31,8 +33,10 @@ export class E2bMachine extends RemoteMachine {
   readonly image = "e2b/base";
   readonly sizes = E2B;
   readonly label = "E2B";
-  // Eight ranges through the guest's tunnel took 9 s for 422 MB, where `stageFile` took 37 s for 486 MB.
-  readonly fetchesFaster = true;
+  // Eight ranges through the guest's tunnel took 19 to 31 s for 422 MB, where `stageFile` took 37 s for 486 MB.
+  get fetchesFaster() {
+    return this.options.measured === undefined;
+  }
   readonly unsupported = E2B_UNSUPPORTED;
   protected readonly run = e2bExec;
   constructor(options: E2bOptions) {
@@ -64,9 +68,37 @@ ${this.daemonScript()}`,
       await this.options.daemon(),
     );
   }
+  async #upload(path: string, body: ReadableStream<Uint8Array>) {
+    const lease = this.execLease;
+    if (!lease) {
+      throw new Error("The E2B sandbox is asleep");
+    }
+    const init = {
+      method: "POST",
+      body,
+      headers: { "content-type": "application/octet-stream" },
+      duplex: "half",
+    };
+    const response = await this.options.call({
+      action: "process",
+      id: lease.id,
+      request: new Request(`https://guest.internal/files?path=${encodeURIComponent(path)}`, init),
+    });
+    await response.body?.cancel();
+    if (!response.ok) {
+      throw new Error(`E2B file upload failed (HTTP ${response.status})`);
+    }
+  }
   async stageFile(path: string, { size, read }: RangeSource) {
-    const span = Math.ceil(size / UPLOAD_LANES);
-    const writes = Array.from({ length: UPLOAD_LANES }, async (_, index) => {
+    const { route, lanes } = this.options.measured ?? { route: "stdin", lanes: UPLOAD_LANES };
+    if (route === "files") {
+      await this.uploadParts(path, { size, read }, { bytes: PART_BYTES, lanes }, (part, body) =>
+        this.#upload(part, body),
+      );
+      return;
+    }
+    const span = Math.ceil(size / lanes);
+    const writes = Array.from({ length: lanes }, async (_, index) => {
       const offset = index * span;
       if (index !== 0 && offset >= size) {
         return;

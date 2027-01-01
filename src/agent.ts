@@ -857,6 +857,7 @@ export class Agent extends DurableObject<Env> {
         return new CloudflareMachine(container, sandboxInstance(env.SANDBOX_INSTANCE));
       }
       const key = `${provider}Lease`;
+      const measured = /^Project image probe, (files|stdin) (\d)$/.exec(of.name ?? "");
       const egress = () => ctx.exports.Egress({ props: { owner: of.owner, agentId: of.id } });
       const remote = {
         load: () => ctx.storage.kv.get<RemoteLease>(key),
@@ -868,6 +869,7 @@ export class Agent extends DurableObject<Env> {
           }
         },
         daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
+        ...(measured?.[1] && { measured: { route: measured[1], lanes: Number(measured[2]) } }),
       };
       return provider === "sailbox"
         ? new SailboxMachine({
@@ -1061,8 +1063,7 @@ export class Agent extends DurableObject<Env> {
           images: async () => {
             const project = ctx.storage.kv.get<Project>("project");
             const provider = of?.sandboxProvider ?? "cloudflare";
-            const isMeasured = provider !== "sailbox" || of?.name === "Project image probe";
-            if (project === undefined || env.PROJECT_IMAGES === "off" || !isMeasured) {
+            if (project === undefined || env.PROJECT_IMAGES === "off") {
               return undefined;
             }
             try {
