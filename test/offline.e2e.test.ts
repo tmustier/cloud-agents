@@ -6610,14 +6610,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await until(`${row}.querySelector('input') === null`);
     });
-    expect(await misses()).toMatchObject({ alerts: { then: "report", below: 94, least: 0.01 } });
+    expect(await misses()).toMatchObject({ alerts: { then: "report", below: 95, least: 0.01 } });
     for (const times of [2, 3]) {
       await worker.api("POST", `/agents/${id}/messages`, { text: "/forgotten" });
       await expect.poll(misses, { timeout: 30_000 }).toMatchObject({ rows: [{ times }] });
     }
     await expect.poll(looks, { timeout: 30_000 }).toHaveLength(1);
     await worker.api("PUT", "/cost-settings", {
-      cache: { then: "nothing", below: 94, least: 100 },
+      cache: { then: "nothing", below: 95, least: 100 },
     });
   });
 

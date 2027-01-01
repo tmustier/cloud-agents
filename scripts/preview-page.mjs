@@ -2907,7 +2907,7 @@ const costProjects = new Map();
 const costSettings = {
   alerts: { then: "fix", times: 3, least: 3, day: 10 },
   sleep: { quiet: 1, programs: 5, used: 20 },
-  cache: { then: "report", below: 94, least: 100 },
+  cache: { then: "report", below: 95, least: 100 },
 };
 
 function bills(asked) {
