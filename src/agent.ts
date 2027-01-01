@@ -1060,15 +1060,13 @@ export class Agent extends DurableObject<Env> {
           },
           images: async () => {
             const project = ctx.storage.kv.get<Project>("project");
-            if (
-              project === undefined ||
-              (env.PROJECT_IMAGES !== "on" && of?.name !== "Project image probe")
-            ) {
+            const provider = of?.sandboxProvider ?? "cloudflare";
+            const isMeasured = provider !== "sailbox" || of?.name === "Project image probe";
+            if (project === undefined || env.PROJECT_IMAGES === "off" || !isMeasured) {
               return undefined;
             }
             try {
               const control = await this.#control();
-              const provider = of?.sandboxProvider ?? "cloudflare";
               return await control.projectImages(this.#selfId(), project, provider);
             } catch (error) {
               // Cloudflare can keep Control on the release before for an hour.

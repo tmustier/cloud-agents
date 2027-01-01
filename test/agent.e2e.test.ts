@@ -467,7 +467,6 @@ describe.concurrent("ephemeral deployment e2e", () => {
         ...process.env,
         VITEST: "",
         CLOUD_AGENTS_WORKER: workerName,
-        PROJECT_IMAGES: "on",
         E2E_INTERRUPT: "1",
         E2E_DEPLOY_ID: deployId,
         // No test uses the knowledge base, which agents mount on first use.
