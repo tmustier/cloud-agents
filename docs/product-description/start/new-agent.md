@@ -6,7 +6,7 @@
 
 ## The simple case
 
-Type a task. Open Project, press “New project”, enter “Garden” and press “Make it”. The picker says “Garden”, the task is still there and no run has begun. Press Send. A phone returns to the list at once, with the new agent under Working and “Sending…” beside it until the Worker confirms it. On a wide screen the same row appears in the list, and “Starting agent…” stays on screen until the chat takes over. Opening another chat on a slow connection keeps that other chat open.
+Type a task. Open Project, press “New project”, enter “Garden” and press “Create”. The picker says “Garden”, the task is still there and no run has begun. Press Send. A phone returns to the list at once, with the new agent under Working and “Sending…” beside it until the Worker confirms it. On a wide screen the same row appears in the list, and “Starting agent…” stays on screen until the chat takes over. Opening another chat on a slow connection keeps that other chat open.
 
 ## The interaction, event by event
 

@@ -100,7 +100,7 @@ export const messages = lookPlugin.messages({
 		summary: "Earlier conversation, summarized",
 		reset: "New context",
 		image: "Picture",
-		showAll: "Show all of it",
+		showAll: "Show all",
 		showLess: "Show less",
 		noOutput: "No output",
 		parked: "waiting",

@@ -208,7 +208,7 @@ function Ending({
   const title = busy
     ? alone
       ? `${name} is still working`
-      : `Work is still going on in “${first.name}”`
+      : `Work is still in progress in “${first.name}”`
     : `${name} ${alone ? "has" : "have"} ${loss}`;
   const stop = alone
     ? "Stop it"
@@ -235,7 +235,7 @@ function Ending({
         {plans.length === 1 && first.canHide && (
           <Choice
             icon={<NotificationsIcon />}
-            label="Hide until it has news"
+            label="Hide until there’s news"
             onPick={() => choose(() => putOff(first, "news"))}
           />
         )}
@@ -284,7 +284,7 @@ function Choices({
   };
   return (
     <Sheet title="Later" about={agent.name} isOpen={isOpen}>
-      <div className="setup" role="group" aria-label="Until a time">
+      <div className="setup" role="group" aria-label="Until a set time">
         {choices.map(({ name, label, at }) => (
           <Choice
             key={name}
@@ -301,7 +301,7 @@ function Choices({
           {hasNewsToCome && (
             <Choice
               icon={<NotificationsIcon />}
-              label="When it has news"
+              label="When there’s news"
               onPick={() => pick("news")}
             />
           )}

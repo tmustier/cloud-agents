@@ -14,6 +14,12 @@ Durable Pi agents on Cloudflare Workers, Durable Objects and Containers (`cf 1.0
 
 `page_use` (load it with `tool_search`) says how your owner uses the page: where their time goes, which ways they take most and what each costs them, and which presses lead nowhere. It tells a hot path from a guess before a change to a screen, and whether the change helped after it. What would suit one person and get in another's way goes in `web/habits/`, so that other deployments can choose otherwise. Both are in `docs/habits.md`.
 
+## Words on screen
+
+<!-- user-rule: 2027-01-01 — "pls can we use proper language in our menus" -->
+
+Menus, buttons, headings and notes use proper, idiomatic English. Thomas has asked for it three times: also "“what gmail says” is not proper language" and "just call it cache warming jesus". What he means is labels that describe a thing in a roundabout way where a usual name exists: “All of what it is told” is “Instructions”, “What it used” is “Usage”, “Take it back” is “Unsend”. The name that other apps use for the same thing is mostly the right one, and the same thing has one name on every screen, in Slack and in Pi.
+
 ## Comments
 
 Delete narration, banners, commented-out code, and prose explaining our own code. Keep comments only for:

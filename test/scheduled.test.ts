@@ -120,13 +120,13 @@ describe("what runs by itself", () => {
       slots.map(({ entry }) => (entry.kind === "job" ? entry.row.id : entry.agent.id)),
     ]);
     expect(parts).toEqual([
-      ["Through the day", ["kept", "hourly"]],
+      ["Throughout the day", ["kept", "hourly"]],
       ["Today", ["morning", "missed", "weekly", "daily", "putOff", "evening"]],
       ["Tomorrow", ["new"]],
       ["Later", ["report", "one", "someDay"]],
-      ["When something fails", ["keeper"]],
+      ["On failure", ["keeper"]],
       ["Paused", ["off"]],
-      ["Agents’ own checks", ["retry", "back"]],
+      ["Agent checks", ["retry", "back"]],
     ]);
     expect(timelineOf(agents, NOW).filter(({ isFolded }) => isFolded)).toHaveLength(1);
   });
@@ -305,10 +305,10 @@ it("says that a script runs, rather than that its agent looks again now", () => 
   const check = row("check", { time: { everyMinutes: 2 }, script: "tail log", nextAt: NOW - 1 });
   expect(lookWords([check, release], NOW)).toBe("Running a script since 11:42");
   // One that only just began may be a look of a second, and one that has not begun is due.
-  expect(lookWords([{ ...check, startedAt: NOW - 1000 }], NOW)).toBe("Looks again now");
-  expect(lookWords([row("late", script)], NOW)).toBe("Looks again now");
+  expect(lookWords([{ ...check, startedAt: NOW - 1000 }], NOW)).toBe("Checking again now");
+  expect(lookWords([row("late", script)], NOW)).toBe("Checking again now");
   expect(lookWords([row("later", { nextAt: NOW + 5 * 60_000 }), row("next")], NOW)).toBe(
-    "Looks again in 5 min",
+    "Checks again in 5 min",
   );
   expect(lookWords([], NOW)).toBeUndefined();
 });

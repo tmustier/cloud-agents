@@ -1076,7 +1076,7 @@ function Resting({
             onLayoutChange();
           }}
         >
-          {nodes.length} quiet for days
+          {nodes.length} inactive
           <ChevronIcon />
         </button>
       </div>
@@ -1102,9 +1102,9 @@ const MARK_WORDS: Record<Exclude<ShownMark, "none">, string> = {
   failed: "failed",
   missed: "missed a scheduled run",
   working: "working",
-  retrying: "held up by its model, tries again by itself",
+  retrying: "model unavailable, retrying automatically",
   unread: "unread",
-  waiting: "waiting, goes on by itself",
+  waiting: "waiting, continues automatically",
   done: "done",
 };
 
@@ -1498,7 +1498,7 @@ export function AgentLine({
       : [
           ...(waits === undefined ? [] : [isRefused ? `Not sent: ${waits.why}` : waits.why]),
           ...(news === undefined ? [] : [`New from ${news.name}`]),
-          ...(comesBack ? ["Back, as you asked"] : []),
+          ...(comesBack ? ["Back from Later"] : []),
           ...(isRefused ? [] : goesOn === undefined ? said : [goesOn]),
         ];
   const says =

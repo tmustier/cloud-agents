@@ -3388,7 +3388,7 @@ async function handleSlackInteractions(
       ctx.waitUntil(
         slackRespondToInteraction({
           responseUrl: action.responseUrl,
-          text: `${allow ? "Approved" : "Refused"}: ${viewOf(approval).title}`,
+          text: `${allow ? "Approved" : "Declined"}: ${viewOf(approval).title}`,
           blocks: resolvedBlocks,
         }).catch(() => {}),
       );

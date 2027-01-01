@@ -5,7 +5,7 @@ person is kept apart from what suits everybody, so that another deployment can c
 
 ## Seeing how it is used
 
-With "Record how the app runs" on (Settings), the page keeps what its person presses, where they go, what led there and
+With "Record app activity" on (Settings), the page keeps what its person presses, where they go, what led there and
 what took effect, for 30 days. It stays in their own deployment, only their own agents read it, and it holds nothing
 they wrote. An agent gets it in two forms:
 

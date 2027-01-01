@@ -141,7 +141,8 @@ function WarmTable({
       </Figures>
       {rules.length > 0 && (
         <p className="quiet">
-          How long is set every day, by how many agents came back in time over the last four weeks.
+          Warming time is set daily, based on how many agents resumed in time over the last four
+          weeks.
         </p>
       )}
     </>

@@ -59,7 +59,7 @@ export const OPENED: ReadonlyArray<Written> = [
   {
     name: "Email to edit",
     path: "/a/approval",
-    open: press("Read all of it, or edit"),
+    open: press("Show all or edit"),
     shows: ".approval[data-full] textarea",
     on: "phone",
   },

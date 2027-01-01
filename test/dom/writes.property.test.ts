@@ -190,7 +190,7 @@ it("a secret survives taking Skip back and refusing it, but not a completed answ
             expect(input()?.value).toBe("sample");
           }
           if (fill) {
-            await act(() => click("Fill it in"));
+            await act(() => click("Fill in"));
             expect(gave).toHaveBeenCalledOnce();
             expect(answer).toHaveBeenCalledOnce();
           } else {

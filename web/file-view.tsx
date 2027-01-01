@@ -60,7 +60,7 @@ export function FileView({
     <section className="file-page" aria-label={name}>
       <PanelHead title={name} onBack={() => back(`/a/${agent}`)}>
         {file?.kind === "text" && !file.isCut && file.text !== undefined && (
-          <CopyButton value={file.text} aria-label="Copy all of it" hierarchy="tertiary" />
+          <CopyButton value={file.text} aria-label="Copy all" hierarchy="tertiary" />
         )}
         {file !== undefined && (
           <button
@@ -80,7 +80,7 @@ export function FileView({
           saving.problem ??
           (file === undefined ? problem : undefined) ??
           (saving.state === "ready"
-            ? { text: "The file is ready. Press Share once more.", signedOut: false, isHint: true }
+            ? { text: "The file is ready. Press Share again.", signedOut: false, isHint: true }
             : undefined)
         }
       />
@@ -173,7 +173,7 @@ function Elsewhere({
       </p>
       {why !== undefined && <p className="quiet">{why}</p>}
       <Button disabled={saving.state === "reads"} onClick={saving.save}>
-        {saving.state === "reads" ? "Getting it…" : isIPhoneOrIPad ? "Open or save…" : "Download"}
+        {saving.state === "reads" ? "Downloading…" : isIPhoneOrIPad ? "Open or save…" : "Download"}
       </Button>
     </div>
   );
@@ -210,7 +210,7 @@ function TextView({
           file={file}
           pressed={comments === undefined || isEmpty ? undefined : PRESSED[file.look.kind]}
         />
-        {isEmpty && <p className="quiet file-about">It’s empty.</p>}
+        {isEmpty && <p className="quiet file-about">This file is empty.</p>}
         <div
           ref={setBody}
           className="file-text"
@@ -223,8 +223,8 @@ function TextView({
         {file.isCut && (
           <p className="quiet file-about">
             {file.isExcerpt
-              ? "This is the part the agent showed."
-              : "This is its beginning. Save the file to read the rest."}
+              ? "This is the excerpt the agent showed."
+              : "Only the beginning is shown. Save the file to read the rest."}
           </p>
         )}
       </div>
@@ -390,7 +390,9 @@ function Sheet({ sheet: { name, columns, rows, isCut } }: { sheet: SheetLook }) 
         </div>
       )}
       {isCut && (
-        <p className="quiet file-about">This is its beginning. Save the file for the rest.</p>
+        <p className="quiet file-about">
+          Only the beginning is shown. Save the file to see the rest.
+        </p>
       )}
     </section>
   );

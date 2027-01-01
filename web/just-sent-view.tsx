@@ -111,12 +111,7 @@ export function ChangeSent({
     part.state === "created" || part.state === "existing" ? [{ part, at }] : [],
   );
   return sent.length === 0 ? null : (
-    <Picker
-      label="Change where it went"
-      title="Where should it go?"
-      className="sweep"
-      opener="Change"
-    >
+    <Picker label="Move message" title="Where should it go?" className="sweep" opener="Change">
       <Change saying={saying} sent={sent} agents={agents} refresh={refresh} />
     </Picker>
   );
@@ -126,7 +121,7 @@ type Placed = { part: Extract<SentPart, { state: "created" | "existing" }>; at: 
 type GoalRow = PickRow & { to: string };
 
 const NEW: GoalRow = { key: "new", label: "A new thread", icon: <NewIcon />, to: "new" };
-const NONE: GoalRow = { key: "none", label: "Take it back", icon: <CloseIcon />, to: "none" };
+const NONE: GoalRow = { key: "none", label: "Unsend", icon: <CloseIcon />, to: "none" };
 
 function Change({
   saying,
@@ -199,7 +194,7 @@ function Change({
             {moving === undefined
               ? part.words
               : moving.to === "none"
-                ? "Taking it back…"
+                ? "Unsending…"
                 : `Moving to ${moving.label}…`}
           </p>
           <Notice problem={action.problem} />
@@ -221,7 +216,7 @@ function Change({
             .then((done) => done && close());
         }
       }}
-      empty="No thread like that."
+      empty="No matching threads."
     />
   );
 }

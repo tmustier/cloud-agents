@@ -20,12 +20,12 @@ import { PictureStrip } from "./pictures.tsx";
 // agent-default (not a user rule): 2026-12-22 — a longer diff starts closed.
 const OPEN_CHARS = 8000;
 
-const NOTHING = "No files yet. What the agent changes or sends you is here.";
+const NOTHING = "No files yet. Files the agent changes or sends you appear here.";
 const EMPTY = {
   live: NOTHING,
   saved: NOTHING,
   none: NOTHING,
-  runner: "This agent works on one of your own machines, so the files it changes are there.",
+  runner: "This agent works on one of your own machines, so the files it changes stay there.",
 };
 
 /** Read once `isWanted`, and then again whenever `when` changes. */
@@ -85,15 +85,15 @@ export function Changes({
   const readAt =
     age === undefined
       ? ""
-      : ` (${changes?.state === "saved" ? "saved" : "read"} ${age}${age === "now" ? "" : " ago"})`;
+      : ` (${changes?.state === "saved" ? "saved" : "updated"} ${age}${age === "now" ? "" : " ago"})`;
   return (
     <section className="changes" aria-label="Files">
       <PanelHead title="Files">
         <button
           type="button"
           className="icon"
-          aria-label="Read again"
-          title={`Read again${readAt}`}
+          aria-label="Refresh"
+          title={`Refresh${readAt}`}
           disabled={pending}
           onClick={() => void refresh()}
         >

@@ -431,12 +431,12 @@ export function ApprovalCard({
     void shrink(() =>
       press(key, {
         said: !allow
-          ? "Refused"
+          ? "Declined"
           : isOwnSend
             ? "Sending"
             : edit === undefined
               ? "Approved"
-              : "Approved as you edited it",
+              : "Approved with your edits",
         ms: allow ? HOLD_MS.yes : HOLD_MS.no,
         ...(leaves && { about }),
         send: async () => {
@@ -495,7 +495,7 @@ export function ApprovalCard({
       </Button>
     ) : wanted === "" ? (
       <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
-        Don’t {hasKeys && <KeyHint name="refuse" />}
+        Decline {hasKeys && <KeyHint name="refuse" />}
       </Button>
     ) : (
       <Button ref={ticks} aria-label="Send back with this change" onClick={sendBack}>
@@ -506,7 +506,7 @@ export function ApprovalCard({
     hasKeys
       ? [
           { name: "approve", label: `${yes}: ${title}`, run: () => decide(true) },
-          { name: "refuse", label: `Don’t: ${title}`, run: () => decide(false) },
+          { name: "refuse", label: `Decline: ${title}`, run: () => decide(false) },
         ]
       : [],
   );
@@ -638,7 +638,7 @@ export function ApprovalCard({
             )}
             {isLong && narrow && !isFull && editable === undefined && (
               <button type="button" className="plain read-all" onClick={fill}>
-                Read all of it
+                Show all
               </button>
             )}
             {isLong && !narrow && asker !== undefined && written === undefined && (
@@ -648,7 +648,7 @@ export function ApprovalCard({
                 aria-expanded={isOpen}
                 onClick={() => setOpen(!isOpen)}
               >
-                {isOpen ? "Show less" : "Read all of it"}
+                {isOpen ? "Show less" : "Show all"}
               </button>
             )}
             {warning !== undefined && <p className="warning">{warning}</p>}

@@ -28,7 +28,7 @@ An app opened from a home screen shows the opening cloud while it loads. It floa
 
 Pressing a section heading folds it (except “Needs you”, which does not remember being folded across reloads). Only non-empty sections appear; **Done** starts closed. When folded, a section’s heading shows the distinct marks hidden inside it. Open, **Done** is laid out by day like the Archive (`Today`, `Yesterday`, `Last 7 days`, then months) by the family’s last news, and under each name shows its project (unless filtered to that project) and what came of it.
 
-“N quiet for days” folds Done families with neither activity nor a read in over three days. The small number on a parent expands its active children. Opening a child or a quiet agent reveals its fold; the owner can close it again.
+“N inactive” folds Done families with neither activity nor a read in over three days. The small number on a parent expands its active children. Opening a child or a quiet agent reveals its fold; the owner can close it again.
 
 ### Becoming a run
 

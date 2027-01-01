@@ -1160,9 +1160,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.close();
       const settings = await openPage("/settings/connections", { width: 390, height: 844 });
       await settings.press(`${connection("Gmail")} .item-head`);
-      await settings.until(
-        `document.querySelector('[aria-label="What agents may do there"]') !== null`,
-      );
+      await settings.until(`document.querySelector('[aria-label="Agent access"]') !== null`);
       await settings.page.run(
         "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
       );
@@ -1456,7 +1454,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const settings = await openPage("/settings/connections", { width: 390, height: 844 });
       await settings.during(async () => {
         await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
-        await settings.shows("goes out from ada@example.com");
+        await settings.shows("sent from ada@example.com");
         writeFileSync(join(PICTURES, "own-settings.png"), await settings.page.picture());
       });
     }
@@ -1555,7 +1553,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "Signed in as ada@example.com.");
     await until(`${card} === undefined`);
     await until(`document.querySelector(".signed-in")?.innerText.includes("ada@example.com")`);
-    await until(`document.querySelector(".signed-in").innerText.includes("By you, from the card")`);
+    await until(`document.querySelector(".signed-in").innerText.includes("By you, on the card")`);
     if (PICTURES !== undefined) {
       writeFileSync(join(PICTURES, "signed-in.png"), await page.picture());
     }
@@ -2106,7 +2104,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await chat.until(`document.querySelector(".approval").matches(":popover-open")`);
       await picture("edit-fields.png");
       await button("Approve edits");
-      await chat.shows("Approved as you edited it");
+      await chat.shows("Approved with your edits");
       await picture("edit-held.png");
       await says(id, "assistant", "Gmail did send_message");
     });
@@ -2139,7 +2137,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await format("Bold");
         await select("Thomas");
         await format("Link");
-        await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
+        await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
         await type("example.com");
         await chat.until(`(document.querySelector("form.letter-link").requestSubmit(), true)`);
       },
@@ -2244,7 +2242,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await select("Two");
       await format("Link");
-      await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
+      await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
       await type("example.com");
       // As on an iPhone, where the press takes the focus from the field.
       await chat.until(`(document.activeElement.blur(), true)`);
@@ -2267,7 +2265,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { html, listed, chat, rewrite, select, type, format } = await editsEmails("open");
     // With nothing chosen, a link goes to the word at the cursor, or brings words of its own.
     const link = async (address: string) => {
-      await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
+      await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
       await type(address);
       await chat.until(
         `(() => { const add = document.querySelector('form.letter-link [type="submit"]'); add.click(); return !add.disabled; })()`,
@@ -2286,7 +2284,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await chat.until(`(document.getSelection().collapseToEnd(), true)`);
       await type(", see ");
       await format("Link");
-      await chat.until(`(document.querySelector('[aria-label="Words to show"]').focus(), true)`);
+      await chat.until(`(document.querySelector('[aria-label="Link text"]').focus(), true)`);
       await type("our menu");
       await chat.page.enter();
       await link("example.com");
@@ -2853,7 +2851,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         );
         expect(sorted(replaced.map(({ ts }) => ts))).toEqual(sorted(times));
         for (const card of replaced) {
-          expect(card["text"]).toContain("Refused");
+          expect(card["text"]).toContain("Declined");
           expect(JSON.stringify(card)).not.toContain("approval_allow");
         }
       }, WAIT);
@@ -7028,7 +7026,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       ).toBe(false);
       await history.until(`(() => {
         for (const fold of document.querySelectorAll(".chat details.fold:not([open])")) fold.open = true;
-        return document.body.innerText.includes("Approved by you") && document.body.innerText.includes("Refused by you");
+        return document.body.innerText.includes("Approved by you") && document.body.innerText.includes("Declined by you");
       })()`);
       await history.until(
         `document.querySelector('.chat .fold a[href="/a/${id}#m${String(writer?.["id"])}"]')?.textContent === "Alex"`,
@@ -7104,7 +7102,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await during(async () => {
       await press(`${connection("leaves")} .item-head`);
-      const choices = '[aria-label="What agents may do there"]';
+      const choices = '[aria-label="Agent access"]';
       await page.run(holdWrite("/connectors/leaves"));
       await press(`${choices} button:last-child`);
       await until(`typeof window.resumeWrite === "function"`);
@@ -7135,7 +7133,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("changes a built-in connector's access mode in Settings and persists across reload", async () => {
-    const choices = `${connection("Superhuman")} [aria-label="What agents may do there"]`;
+    const choices = `${connection("Superhuman")} [aria-label="Agent access"]`;
     try {
       const first = await openPage("/settings/connections", { width: 390, height: 844 });
       await first.during(async () => {
@@ -8229,7 +8227,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await until(
       `document.querySelector(${JSON.stringify(line)}).querySelector('[href="/a/${id}"]') !== null`,
     );
-    await press(`${line} .buttons button`, "Bring back");
+    await press(`${line} .buttons button`, "Move back to Threads");
     await isIn("needsYou");
 
     await worker.api("POST", `/agents/${id}/later`, { until: Date.now() + 3_600_000 });
@@ -8379,7 +8377,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
     await during(async () => {
       await open();
-      await shows("Has not run yet");
+      await shows("Not run yet");
       await button("Pause");
       await button("Run now");
       await says(id, "user", "Time for tea");
@@ -8390,15 +8388,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
           runs: { all: 1, woke: 1 },
         });
       }, WAIT);
-      await shows("Ran once");
+      await shows("1 run");
       await button("Resume");
       await vi.waitFor(async () => expect(await only()).not.toHaveProperty("isPaused"), WAIT);
-      await button("End");
-      await until(`document.querySelector(".toast")?.innerText.startsWith("Ended")`);
+      await button("Delete");
+      await until(`document.querySelector(".toast")?.innerText.startsWith("Deleted")`);
       await press(".toast button");
       expect(await only()).toBeDefined();
       await open();
-      await button("End");
+      await button("Delete");
       await vi.waitFor(async () => expect(await only()).toBeUndefined(), WAIT);
     });
     const path = `/agents/${id}/schedules`;
@@ -8546,7 +8544,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(second, "assistant", "Tea");
 
       await key("?");
-      await shows("They work while you aren’t writing.");
+      await shows("Shortcuts work when you aren’t typing.");
       await key("j");
       await at(`/a/${second}`);
       await page.run(`document.querySelector(".keys button").click()`);
@@ -8583,7 +8581,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(() => { const head = ${plants}?.querySelector(".slot-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
       );
       await until(
-        `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+        `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "Delete"); end?.click(); return end !== undefined; })()`,
       );
     };
     await during(async () => {
@@ -9313,7 +9311,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(`document.querySelectorAll(".whole .live-page").length === 1`);
         const remaining = await page.run(`(() => {
           const dialog = document.querySelector(".whole");
-          const back = dialog.querySelector('[aria-label="Option before"]');
+          const back = dialog.querySelector('[aria-label="Previous option"]');
           const {x, y, width, height} = back.getBoundingClientRect();
           dialog.querySelector(".less").click();
           const target = document.elementFromPoint(x + width / 2, y + height / 2);
@@ -9385,7 +9383,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await second.until(
           `document.querySelector(".place-of")?.textContent === "Question 2 of 3"`,
         );
-        await second.press('[aria-label="Question before"]');
+        await second.press('[aria-label="Previous question"]');
         await second.until(
           `document.querySelector(".place-of")?.textContent === "Question 1 of 3"`,
         );
@@ -9393,7 +9391,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await second.until(
           `document.querySelector(".place-of")?.textContent === "Question 2 of 3"`,
         );
-        await second.press('[aria-label="Question before"]');
+        await second.press('[aria-label="Previous question"]');
         await second.until(`document.querySelector(".option")?.ariaPressed === "true"`);
         await second.press(".option");
         await second.press(".questions .skip");
@@ -9431,7 +9429,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(second);
         await page.run("location.reload()");
         await until(`performance.getEntriesByType("navigation")[0].type === "reload" && ${second}`);
-        await press('[aria-label="Question before"]');
+        await press('[aria-label="Previous question"]');
         await until(`document.querySelector(".place-of")?.textContent === "Question 1 of 2"`);
         await press(".more-words");
         await until(`document.activeElement === ${field}`);
@@ -10610,7 +10608,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left &&
           [...head.querySelectorAll(".marks svg")].every((svg) => getComputedStyle(svg).opacity === "1");
       })()`);
-      await press('[aria-label="Change where it went"]');
+      await press('[aria-label="Move message"]');
       await pressed(".said-parts button", "Mend the kite");
       await pressed("[role=option]", "Water the beans");
       await says(beans, "assistant", "You said: Mend the kite.");
@@ -10621,13 +10619,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }, WAIT);
       await until(`document.querySelector(".picker") === null`);
 
-      await press('[aria-label="Change where it went"]');
+      await press('[aria-label="Move message"]');
       await pressed(".said-parts button", "Mend the kite");
       await page.run(holdWrite("/said/"));
-      await pressed("[role=option]", "Take it back");
+      await pressed("[role=option]", "Unsend");
       await until(`typeof window.resumeWrite === "function"`);
       expect((await page.run(`document.querySelector(".picker").innerText`)).value).toContain(
-        "Taking it back…",
+        "Unsending…",
       );
       await page.run("window.resumeWrite()");
       await says(beans, "assistant", "leave it out: “Mend the kite.”");
@@ -11749,15 +11747,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
         performance.getEntriesByType("navigation")[0].workerStart > 0 &&
         performance.getEntriesByType("resource").some(({ name }) => name.includes("/recorder-"))`);
       await page.run(`location.assign("/settings")`);
-      await until(`document.querySelector('[aria-label="Record how the app runs"]') !== null`);
+      await until(`document.querySelector('[aria-label="Record app activity"]') !== null`);
       const refused = () => worker.api("POST", "/app-events", {}).then(() => "", String);
       expect(await refused()).toContain("answered 400");
       await page.run(
-        `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
+        `[...document.querySelectorAll('[aria-label="Record app activity"] button')]
           .find((one) => one.textContent === "Off").click()`,
       );
       await until(
-        `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
+        `[...document.querySelectorAll('[aria-label="Record app activity"] button')]
           .map((one) => one.getAttribute("aria-pressed")).join() === "false,true"`,
       );
       await vi.waitUntil(async () => (await refused()).includes("answered 410"), WAIT);
@@ -13862,7 +13860,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await until(`document.querySelector(".later") === null`);
       await press(".around button.icon");
-      await shows("Ended the schedule");
+      await shows("Deleted the schedule");
       await press(".toast button");
       await until(`!!document.querySelector('.around button.icon')`);
       await press('.tools [aria-label="Archive"]');

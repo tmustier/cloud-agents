@@ -104,7 +104,7 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
             />
           )}
           <SaveForm
-            label="Fill it in"
+            label="Fill in"
             isReady={values.every((value) => value.trim() !== "")}
             save={save}
             onSaved={onSaved}
@@ -123,7 +123,7 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
             <p className="quiet">
               For <b>{site}</b>.{" "}
               {hides &&
-                `What is hidden is typed there once and deleted after 15 minutes. The agent isn’t shown it. `}
+                `Hidden fields are typed in once and deleted after 15 minutes. The agent can’t see them. `}
               <button type="button" className="inline" onClick={() => go(`/a/${agent.id}/desktop`)}>
                 Use the desktop instead
               </button>

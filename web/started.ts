@@ -19,7 +19,7 @@ export function startedSummary(below: ReadonlyArray<AgentRow>) {
   const asking = below.filter((agent) => agent.needsYou !== undefined).length;
   const about = [
     ...count((agent) => agent.status === "running" && agent.retry === undefined, "working"),
-    ...count((agent) => agent.retry !== undefined, "held up"),
+    ...count((agent) => agent.retry !== undefined, "retrying"),
     ...(asking === 0 ? [] : [`${asking} ${asking === 1 ? "asks" : "ask"} you`]),
   ].join(" · ");
   return {

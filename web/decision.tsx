@@ -360,7 +360,7 @@ export function Views({
               }}
             >
               {shows === undefined ? (
-                <span className="no-view">No picture for this one</span>
+                <span className="no-view">No picture for this option</span>
               ) : (
                 <>
                   <Small
@@ -575,7 +575,7 @@ export function Whole({
         {leaves.map(({ key, file, at: shown }) => (
           <div key={key} className="leaf">
             {file === undefined ? (
-              <p className="quiet">No picture for this one</p>
+              <p className="quiet">No picture for this option</p>
             ) : isLivePage(file.contentType) ? (
               <LiveAnswersContext value={undefined}>
                 <LivePage
@@ -611,7 +611,7 @@ export function Whole({
           <button
             type="button"
             className="turn"
-            aria-label="Option before"
+            aria-label="Previous option"
             disabled={look === 0}
             onClick={() => step(-1)}
           >

@@ -113,7 +113,11 @@ const Archived = memo(function Archived({
       <AgentLink agent={agent.id} className="archived-link">
         <span className="name">{agent.name}</span>
         <span className="quiet">
-          {[agent.project?.name, agent.activity, ...(below === 0 ? [] : [`${below} started by it`])]
+          {[
+            agent.project?.name,
+            agent.activity,
+            ...(below === 0 ? [] : [`Started ${below} ${below === 1 ? "agent" : "agents"}`]),
+          ]
             .filter(Boolean)
             .join(" · ")}
         </span>

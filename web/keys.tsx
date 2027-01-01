@@ -34,34 +34,34 @@ const hideKeys = () => showKeys(false);
 
 const GROUPS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [string, string]> }> = [
   {
-    title: "Move",
+    title: "Navigate",
     keys: [
       ["next", "Next agent in the list"],
       ["previous", "Previous agent"],
       ["focus", "Open Focus"],
       ["new", "New agent"],
-      ["changes", "Show or hide the changes"],
-      ["keys", "Show or hide these keys"],
+      ["changes", "Show or hide files"],
+      ["keys", "Show or hide shortcuts"],
     ],
   },
   {
     title: "Answer",
     keys: [
       ["answer-1", "Pick the first answer, 2 the second, and so on"],
-      ["send-answers", "Send what you picked, when there are several questions"],
+      ["send-answers", "Send all answers, when there are several questions"],
       ["approve", "Approve"],
-      ["refuse", "Don’t approve"],
-      ["reply", "Write a message; Esc leaves the box"],
+      ["refuse", "Decline"],
+      ["reply", "Write a message (Esc to leave the box)"],
     ],
   },
   {
-    title: "Tidy",
+    title: "Organise",
     keys: [
       ["archive", "Archive"],
       ["pin", "Pin or unpin"],
       ["later", "Hide until later"],
       ["unread", "Mark as unread"],
-      ["undo", "Undo, while it can be"],
+      ["undo", "Undo"],
     ],
   },
 ];
@@ -82,9 +82,9 @@ export function AllKeys() {
         <Modal.Backdrop />
         <Modal.Viewport>
           <Modal.Popup className="keys">
-            <Modal.Title>Keys</Modal.Title>
+            <Modal.Title>Keyboard shortcuts</Modal.Title>
             <Modal.Body>
-              <p className="quiet">They work while you aren’t writing.</p>
+              <p className="quiet">Shortcuts work when you aren’t typing.</p>
               {GROUPS.map(({ title, keys }) => (
                 <section key={title}>
                   <h3>{title}</h3>

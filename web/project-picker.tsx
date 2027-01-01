@@ -233,13 +233,13 @@ function NewProject({
           autoFocus
         />
         <p className="quiet">
-          A project groups agents, with or without a repository. You can share it, name it anew and
-          give it a repository in Settings.
+          A project groups agents, with or without a repository. You can share it, rename it and add
+          a repository in Settings.
         </p>
         <Notice problem={action.problem} />
         <div className="share-acts">
           <Button type="submit" disabled={action.pending || name.trim() === ""}>
-            Make it
+            Create
           </Button>
           <button type="button" className="plain" onClick={onClose}>
             Cancel

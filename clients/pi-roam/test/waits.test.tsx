@@ -159,7 +159,7 @@ it("offers the chat and refusal, never approval, for an id alone or a partial dr
 	assert.equal(chats.length, 4);
 	assert.ok(chats.every((link) => link.getAttribute("href") === "https://worker.example/a/a"));
 	assert.equal(page.screen.queryByRole("button", { name: /Approve/ }), null);
-	const [no] = page.screen.getAllByRole("button", { name: "Don’t: gmail__send_draft" });
+	const [no] = page.screen.getAllByRole("button", { name: "Decline: gmail__send_draft" });
 	assert.ok(no);
 	await page.user.click(no);
 	assert.deepEqual(calls, [{ key: "k", agentId: "a", taskId: "0", allow: false }]);

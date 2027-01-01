@@ -175,9 +175,7 @@ export function ModelSignIns({
         {...namesOf(row)}
         {...(row === radius && {
           detail:
-            plan?.limits.plan === undefined
-              ? "By the people who make Pi"
-              : `${plan.limits.plan} plan`,
+            plan?.limits.plan === undefined ? "From the makers of Pi" : `${plan.limits.plan} plan`,
         })}
         icon={icon}
         value={plan === undefined ? stateOf(row) : backText(plan.limits)}

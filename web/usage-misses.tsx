@@ -73,8 +73,8 @@ export function CacheUse({
       <p className="total">
         <strong>{fineShare(all.cached, all.tokens)}</strong> read from cache
         <span className="quiet">
-          {countText(total.tokens)} tokens were sent before and read again, {costText(total.cost)}{" "}
-          at API prices. Such misses are recorded since {date.format(since)}.
+          {countText(total.tokens)} tokens were sent before but had to be read again,{" "}
+          {costText(total.cost)} at API prices. Recorded since {date.format(since)}.
         </span>
       </p>
       {providers.length > 0 && (

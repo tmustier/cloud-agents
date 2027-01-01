@@ -410,7 +410,7 @@ export function buildApprovalBlocks(
         },
         {
           type: "button",
-          text: { type: "plain_text", text: "Don’t" },
+          text: { type: "plain_text", text: "Decline" },
           style: "danger",
           action_id: "approval_refuse",
           value,
@@ -425,7 +425,7 @@ export type SlackResolution =
   | { ended: "Withdrawn" | "Expired" };
 
 export function slackVerdict(input: SlackResolution): string {
-  return "ended" in input ? input.ended : input.allow ? "Approved" : "Refused";
+  return "ended" in input ? input.ended : input.allow ? "Approved" : "Declined";
 }
 
 export function buildApprovalResolvedBlocks(
@@ -589,7 +589,7 @@ export async function slackRespondToInteraction(input: {
 const MAX_SECTION = 3000;
 // agent-default (not a user rule): 2026-12-26 — leaves room for the arguments beside a long name.
 const MAX_NAME = 200;
-const CUT = "\n*Cut short here.* Read all of it on the page before you approve.";
+const CUT = "\n*Cut short here.* Read the full text on the page before you approve.";
 
 function cardName(text: string): string {
   const escaped = slackEscape(text.replaceAll(/[\r\n\u2028\u2029`]/g, " "));

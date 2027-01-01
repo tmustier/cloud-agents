@@ -1182,7 +1182,7 @@ export function Chat({
   const isHideable = currentHead(agents, id) !== undefined;
   const isHidden = agent !== undefined && isPutOffIn(agents, agent);
   const laterItem = isHidden
-    ? { name: "later", label: "Show in the list again", run: () => bringBack.show(id) }
+    ? { name: "later", label: "Move back to Threads", run: () => bringBack.show(id) }
     : {
         name: "later",
         label: "Later…",
@@ -1212,7 +1212,7 @@ export function Chat({
       : []),
     {
       name: "move",
-      label: agent?.project === undefined ? "Put in a project" : "Move to another project",
+      label: agent?.project === undefined ? "Add to project" : "Move to another project",
       run: async () => setMoving(true),
     },
     ...(archived || agent?.target?.startsWith("runner:") === true

@@ -1276,7 +1276,7 @@ function CallWords({ call }: { call: Call }) {
     return <b>{isGoing(call) ? "Asking you" : "Asked you"}</b>;
   }
   if (call.name === "plan") {
-    return <b>{call.arguments["steps"] === undefined ? "Ticked off a step" : "Made a plan"}</b>;
+    return <b>{call.arguments["steps"] === undefined ? "Completed a step" : "Made a plan"}</b>;
   }
   if (call.name === "ui") {
     const kind = call.arguments["kind"] ?? "view";
@@ -1359,7 +1359,7 @@ function CallRow({ agent, call, whole }: { agent: string; call: Call; whole: Who
       )}
       {call.clippedIn.length > 0 && (
         <button type="button" className="plain" disabled={pending} onClick={() => void run(toggle)}>
-          {shown.clippedIn.length > 0 ? "Show all of it" : "Show less"}
+          {shown.clippedIn.length > 0 ? "Show all" : "Show less"}
         </button>
       )}
       <Notice problem={problem} />

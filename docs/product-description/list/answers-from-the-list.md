@@ -12,7 +12,7 @@ In the list, “Rain alerts” shows “Open a pull request for the rain alerts?
 
 ### Starting
 
-A row shows the first waiting approval’s title (or “Approved/Refused · …” while held in its undo window) or the first explicit question, with a count when several are open. When a child is the one asking, the head’s row prefixes the line with the child’s name. Pressing the family row still opens the head; expand its child count to go straight to the asking child, or open Focus to answer the child’s card directly.
+A row shows the first waiting approval’s title (or “Approved/Declined · …” while held in its undo window) or the first explicit question, with a count when several are open. When a child is the one asking, the head’s row prefixes the line with the child’s name. Pressing the family row still opens the head; expand its child count to go straight to the asking child, or open Focus to answer the child’s card directly.
 
 ### Ending at once
 
@@ -22,13 +22,13 @@ Folding a section or scrolling past a row does not answer it. Reading an inferre
 
 Both chat and Focus render the same interactive cards, owned only by the account owner:
 
-- **Choice questions.** A lone choice question submits in one press. With multiple choice questions, the owner can pick across them, press “Take the agent’s picks” to fill recommended options, write “Something else…”, and submit together (“Send N of M” or “Send all”, leaving unanswered ones open) or “Skip all”. In-progress picks and typed text are saved on the device per agent so they survive reload and tab switches.
+- **Choice questions.** A lone choice question submits in one press. With multiple choice questions, the owner can pick across them, press “Use the agent’s picks” to fill recommended options, write “Something else…”, and submit together (“Send N of M” or “Send all”, leaving unanswered ones open) or “Skip all”. In-progress picks and typed text are saved on the device per agent so they survive reload and tab switches.
 - **Visual and paged questions.** When any open question has attached visuals (a picture, before-and-after, or live page), questions step one at a time (“1 of N”) with “Your answers so far” rows to jump back and change an earlier answer. Questions whose options each have their own visual let the owner switch between them, press “Choose this”, or press the pen button to add words (“\<Option\>, but…”).
 - **Secret, sign-in and fill cards.** Rendered individually above choice questions, each with a Skip button:
   - **Secret (`SecretCard`)**: prefilled secret form (with a link to the provider page where supplied); saves the secret directly to the Worker’s store and sends only the secret’s name as the answer.
   - **Sign-in (`ConnectCard`)**: one-button OAuth flow (“Sign in to \<service\>”); the question closes automatically once the service returns.
   - **Fill (`FillCard`)**: cropped screenshot of the page and its fields (text, password or one-time code). Hidden values (passwords and codes) go straight to a one-use, 15-minute Worker store for that site; the agent receives only the token names, never the values. Includes “Use the desktop instead”.
-- **Approvals (`ApprovalCard`)**. Offers Approve / Send / Approve edits (with inline or full-screen email editing where supported), Don’t, or “Or say what to change” (sent immediately; unsent change text is preserved if delivery fails).
+- **Approvals (`ApprovalCard`)**. Offers Approve / Send / Approve edits (with inline or full-screen email editing where supported), Decline, or “Or say what to change” (sent immediately; unsent change text is preserved if delivery fails).
 
 ### While the agent works
 

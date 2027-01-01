@@ -222,7 +222,9 @@ export function Connections({
         <p role="status">{names.get(arrived) ?? arrived} is connected. New agents can use it.</p>
       )}
       {typeof sender === "string" && (
-        <p role="status">What you approve now goes out from {sender}, with its links as written.</p>
+        <p role="status">
+          Emails you approve are now sent from {sender}, with their links unchanged.
+        </p>
       )}
       <Group label="Connections">
         <GitHub credentials={credentials} />
@@ -475,7 +477,9 @@ function Sender({ id, address }: { id: string; address: string | undefined }) {
     </>
   ) : (
     <>
-      <p className="quiet">What you approve goes out from {address}, with its links as written.</p>
+      <p className="quiet">
+        Emails you approve are sent from {address}, with their links unchanged.
+      </p>
       <div className="does">
         <Act label="Sign in again" run={() => signIn()} />
         <Act

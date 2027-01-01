@@ -83,7 +83,7 @@ function ScheduledViewScreen({
           <div className="nothing-scheduled">
             <DayCloud isShown={isShown} />
             <h2>Nothing scheduled</h2>
-            <p className="quiet">Ask an agent to do something every day, or at a time.</p>
+            <p className="quiet">Ask an agent to do something every day or at a set time.</p>
           </div>
         ) : (
           <div className="rows scheduled">
@@ -464,7 +464,7 @@ function LaterDetails({
           disabled={pending}
           onClick={() => void run(() => bringBack.show(agent.id))}
         >
-          Bring back now
+          Move back to Threads
         </Button>
       </div>
     </div>

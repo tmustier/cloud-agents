@@ -54,7 +54,7 @@ const call = fc.record({
   agentId: fc.constantFrom("a", "b"),
   taskId: fc.constantFrom("1", "2"),
   key: fc.constantFrom("x", "y"),
-  verdict: fc.constantFrom("Approved", "Refused", "Expired", "Withdrawn"),
+  verdict: fc.constantFrom("Approved", "Declined", "Expired", "Withdrawn"),
   copies: fc.array(fc.record({ late: fc.boolean(), failures: fc.nat(2) }), {
     minLength: 1,
     maxLength: 3,
@@ -100,7 +100,7 @@ it("retires every posted Slack copy for the right call and retries only failed e
             }
           };
           await sendCopies(false);
-          const decided = verdict === "Approved" || verdict === "Refused";
+          const decided = verdict === "Approved" || verdict === "Declined";
           sql.exec(
             `UPDATE approvals SET decision=?, delivered_at=?, withdrawn_at=? WHERE agent_id=? AND task_id=? AND key=?`,
             decided ? JSON.stringify({ allow: verdict === "Approved" }) : null,

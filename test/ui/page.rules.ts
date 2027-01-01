@@ -84,7 +84,7 @@ const fingerPress = registerCustomAction(
   ) => {
     // A device's files, microphone, voice and place, which a test browser has none of, its own dialog, and what may be where it leads already.
     const MOOT =
-      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, .install, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Share or save'], [aria-label='Share'], [href^='tel:'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
+      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, .install, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Share or save'], [aria-label='Share'], [href^='tel:'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label='Refresh'], [aria-label='Read answer aloud']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
     // iOS 27 at times clicks this long after a finger landed and never says that it left, as Thomas's iPhone recorded on

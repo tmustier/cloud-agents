@@ -65,12 +65,7 @@ export function LetterPreview({
 }) {
   const people = [["From", from ?? ""], ...HEAD.map(([key, label]) => [label, letter[key] ?? ""])];
   return (
-    <button
-      type="button"
-      className="letter-preview"
-      aria-label="Read all of it, or edit"
-      onClick={onOpen}
-    >
+    <button type="button" className="letter-preview" aria-label="Show all or edit" onClick={onOpen}>
       {letter.subject !== undefined && <strong>{letter.subject || "No subject"}</strong>}
       <span className="letter-people">
         {people.map(([label, value]) =>
@@ -175,12 +170,7 @@ export function LetterEditor({
       )}
       <Files names={attached} />
       {isCut ? (
-        <button
-          type="button"
-          className="letter-opener"
-          aria-label="Read all of it"
-          onClick={onOpen}
-        >
+        <button type="button" className="letter-opener" aria-label="Show all" onClick={onOpen}>
           <LetterBody text={letter.text} isCut />
         </button>
       ) : (
@@ -634,8 +624,8 @@ function LinkForm({
         {over === undefined ? (
           <input
             type="text"
-            aria-label="Words to show"
-            placeholder="Words to show, if not the link itself"
+            aria-label="Link text"
+            placeholder="Link text (optional)"
             enterKeyHint="next"
             value={words}
             onChange={(event) => onChange({ ...link, words: event.target.value })}
@@ -648,7 +638,7 @@ function LinkForm({
           />
         ) : (
           <p>
-            <span className="quiet">{isNew ? "Link" : "Change the link of"}</span> “{over}”
+            <span className="quiet">{isNew ? "Link" : "Edit the link for"}</span> “{over}”
           </p>
         )}
         <button
@@ -673,7 +663,7 @@ function LinkForm({
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            aria-label="Where it leads"
+            aria-label="Link address"
             placeholder="Paste or type a link"
             value={address}
             onChange={(event) => onChange({ ...link, address: event.target.value })}

@@ -72,7 +72,7 @@ it("replaces an undelivered decision with withdrawal, including while the edit i
     return Response.json({ ok: true });
   });
   await store.retireOne(token, 15);
-  expect(post.mock.calls[0]?.[1].body).toContain("*Refused* by <@U1>");
+  expect(post.mock.calls[0]?.[1].body).toContain("*Declined* by <@U1>");
   expect(store.next()).toBe(0);
   await store.retireOne(token, 17);
   expect(post.mock.calls[1]?.[1].body).toContain("*Withdrawn*");

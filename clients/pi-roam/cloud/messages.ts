@@ -28,7 +28,7 @@ export const messages = cloudPlugin.messages({
 		save: "Save",
 		notConfigured: "Not connected to a cloud-agents Worker yet.",
 		approve: "Approve",
-		refuse: "Don’t",
+		refuse: "Decline",
 		sendEmail: "Send this email?",
 		missingDraft: "Pi can’t show this draft.",
 		openChat: "Open the chat",

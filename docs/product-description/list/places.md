@@ -37,7 +37,7 @@ Focus gathers every active family that needs the owner (including pinned ones) f
 
 | Card | When | What it shows | What can be pressed |
 | --- | --- | --- | --- |
-| Tool call | An approval waits | The owner’s message, the approval card (with inline or full-screen email editing where supported) | Approve / Send / Approve edits, Don’t, or what to change |
+| Tool call | An approval waits | The owner’s message, the approval card (with inline or full-screen email editing where supported) | Approve / Send / Approve edits, Decline, or what to change |
 | Questions | Explicit questions are open | What was sent (when the questions have no visuals of their own), the question cards (choice, visual/paged, secret, sign-in or fill), then under “Latest in the thread” the owner’s message and the answer | Answer, Skip, or fill/connect/save; plus Reply, the thread’s name, Later |
 | Said | Its answer asks something without options | The owner’s message, what was sent, the answer | Reply, Got it, Archive, the thread’s name, Later |
 | Failure | A run failed | The owner’s message, “Stopped with an error” and the error text | Try again, Reply, the thread’s name, Later |
@@ -78,14 +78,14 @@ Scheduled lists everything that wakes by itself, ordered through the day, then u
 | Today | What ran today and what is still to come, for jobs that run daily or less often, and families put off until later today | The time (24-hour local clock) |
 | Tomorrow | What starts tomorrow, unless it already ran today | The time |
 | Later | What starts after tomorrow, and families put off until they have news | Short weekday within 6 days, else date |
-| Through the day | Jobs that run more often than daily, most frequent first | Next run time |
-| When something fails | Cloudflare Worker failure watches | Nothing |
+| Throughout the day | Jobs that run more often than daily, most frequent first | Next run time |
+| On failure | Cloudflare Worker failure watches | Nothing |
 | Paused | Jobs paused by the owner | The time, for daily/weekly ones |
-| Agents’ own checks | Unnamed one-shot or sub-daily jobs created by child agents. Folded unless one missed or failed | When next |
+| Agent checks | Unnamed one-shot or sub-daily jobs created by child agents. Folded unless one missed or failed | When next |
 
-Today runs along a vertical line tinted with the sky’s colours for each hour, and automatically scrolls on open so the current time (plus 80 px below it) is in view. The app’s cloud sits on the line at the present time with a countdown to the next run (or “Nothing more today”); tapping it pokes the cloud. A daily job that already ran today keeps its place with a filled dot, quiet name, and outcome (“Done”, “Nothing new”, or “Skipped, it was busy”). A run that failed or did not happen is amber. Repeating sub-daily jobs show a ring that fills toward their next run.
+Today runs along a vertical line tinted with the sky’s colours for each hour, and automatically scrolls on open so the current time (plus 80 px below it) is in view. The app’s cloud sits on the line at the present time with a countdown to the next run (or “Nothing more today”); tapping it pokes the cloud. A daily job that already ran today keeps its place with a filled dot, quiet name, and outcome (“Done”, “Nothing new”, or “Skipped, agent was busy”). A run that failed or did not happen is amber. Repeating sub-daily jobs show a ring that fills toward their next run.
 
-Each row has the job’s name and a one-line summary. Without a name, a repeating job uses its thread’s name and the opening clause of its instructions; a one-shot job reverses them. Pressing a row expands its instructions, last and next run, a link to its thread, and controls (“Run now”, “Pause” / “Resume”, “End” for jobs; “Stop watching” for watches; “Bring back now” for Later).
+Each row has the job’s name and a one-line summary. Without a name, a repeating job uses its thread’s name and the opening clause of its instructions; a one-shot job reverses them. Pressing a row expands its instructions, last and next run, a link to its thread, and controls (“Run now”, “Pause” / “Resume”, “Delete” for jobs; “Stop watching” for watches; “Move back to Threads” for Later).
 
 An agent’s checks on work it is in the middle of stay under Working in Threads instead of Scheduled: GitHub watches, one-shots due within an hour of the agent’s last activity, and unnamed sub-hourly repeating jobs that have run for less than a day.
 

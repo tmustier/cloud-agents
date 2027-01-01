@@ -188,13 +188,13 @@ function ScheduleDetails({ row, when }: { row: ScheduleRow; when: string }) {
             )}
             <p className="quiet">
               {row.isCommand === true
-                ? "The agent goes on when it ends. Its time limit: "
-                : "Next: "}
+                ? "The agent continues when it ends. Time limit: "
+                : "Next run: "}
               {moment(row.nextAt, "en")}
               {row.last !== undefined && (
                 <>
                   <br />
-                  {`Last: ${moment(row.last.at, "en")}, ${RESULTS.en[row.last.result] ?? row.last.result}`}
+                  {`Last run: ${moment(row.last.at, "en")}, ${RESULTS.en[row.last.result] ?? row.last.result}`}
                 </>
               )}
             </p>

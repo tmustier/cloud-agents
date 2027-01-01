@@ -12,7 +12,7 @@ Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in th
 
 ### Starting
 
-With nothing typed, “Recent” shows up to five non-archived threads other than the current one, most recently updated first. It leaves out children, and can include shared agents not recently visited. “Actions” includes New agent, Show all keys, Focus (`F`), Scheduled, Archive, Models, Cost and Settings; next and previous are omitted from the narrow palette. The current chat can add actions such as pinning or unpinning, changing the name, the sharing or the project, showing changed files and opening the desktop. An offered answer, approval or undo can be time-sensitive.
+With nothing typed, “Recent” shows up to five non-archived threads other than the current one, most recently updated first. It leaves out children, and can include shared agents not recently visited. “Actions” includes New agent, Show keyboard shortcuts, Focus (`F`), Scheduled, Archive, Models, Cost and Settings; next and previous are omitted from the narrow palette. The current chat can add actions such as pinning or unpinning, changing the name, the sharing or the project, showing changed files and opening the desktop. An offered answer, approval or undo can be time-sensitive.
 
 Typing adds each part of Settings (`Settings: Connections`, `Settings: Sandbox`, `Settings: Appearance`, and the rest) and projects with active owned agents (`New agent in …`). Each agent occurs once, in the first of these sections that has it. “Threads” has those whose name has every word, the owner’s own before children, newest first. “Actions” matches label and internal command name. “Said in” has other threads in which it was said, with a highlighted excerpt that opens at that message, then those that only match by task, activity, project or repository. “Started by agents” has the same for children, each with the agent that started it. A shared agent cannot match on its owner’s private project label; the shared row has no project field.
 
@@ -36,7 +36,7 @@ A result closes Search. “Searching…”, “Nothing found.” or a server pro
 
 | Keys | What they do when offered |
 | --- | --- |
-| ? | Show Keys: Move, Answer, Tidy. |
+| ? | Show Keyboard shortcuts: Navigate, Answer, Organise. |
 | J / K, Ctrl+Alt+↓ / ↑ | Next / previous rendered agent; on Focus, the next / previous card. |
 | N, Alt+Enter | New agent. With an available queue, Alt+Enter in a written message queues it instead. |
 | Alt+Shift+Enter | Start in this owned chat’s project, including explicitly no project. |
@@ -113,4 +113,4 @@ Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.
 
 ## Edge cases
 
-A matching agent and a matching message are separate destinations even under the same name. Some popovers have a dialog role, so Ctrl+K can be unavailable until dismissed. The Keys dialog (`?`) lists Move, Answer and Tidy single-key shortcuts (`J`, `K`, `N`, `C`, `1`–`9`, `Enter`, `Y`, `D`, `R`, `E`, `P`, `H`, `U`, `Z`), and omits `F` (Focus), `?` itself, and modified shortcuts.
+A matching agent and a matching message are separate destinations even under the same name. Some popovers have a dialog role, so Ctrl+K can be unavailable until dismissed. The Keyboard shortcuts dialog (`?`) lists Navigate, Answer and Organise single-key shortcuts (`J`, `K`, `N`, `C`, `1`–`9`, `Enter`, `Y`, `D`, `R`, `E`, `P`, `H`, `U`, `Z`), and omits `F` (Focus), `?` itself, and modified shortcuts.

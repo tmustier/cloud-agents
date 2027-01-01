@@ -93,13 +93,13 @@ function entriesOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Entry> {
 }
 
 const PARTS: ReadonlyArray<{ name: PartName; heading: string }> = [
-  { name: "often", heading: "Through the day" },
+  { name: "often", heading: "Throughout the day" },
   { name: "today", heading: "Today" },
   { name: "tomorrow", heading: "Tomorrow" },
   { name: "ahead", heading: "Later" },
-  { name: "fails", heading: "When something fails" },
+  { name: "fails", heading: "On failure" },
   { name: "paused", heading: "Paused" },
-  { name: "checks", heading: "Agents’ own checks" },
+  { name: "checks", heading: "Agent checks" },
 ];
 
 const isOwnCheck = ({ agent, row }: Job): boolean => isHelperCheck(agent, row);
@@ -261,7 +261,7 @@ export function titleOf(entry: Entry): Called {
     case "later":
       return {
         title: agent.name,
-        detail: entry.at === undefined ? "You put it off until it has news" : "You put it off",
+        detail: entry.at === undefined ? "Saved for later, until there’s news" : "Saved for later",
       };
     case "watch":
       return { title: watchLabel(entry.url), detail: `Wakes ${agent.name}` };
@@ -304,7 +304,7 @@ function outcomeOf({ last }: ScheduleRow): string {
     case "quiet":
       return "Nothing new";
     case "skipped":
-      return "Skipped, it was busy";
+      return "Skipped, agent was busy";
     default:
       return "Done";
   }
@@ -337,9 +337,10 @@ export function lineOf(slot: Slot, now: number): { text: string; isAmiss: boolea
   return first === undefined
     ? undefined
     : {
-        text: [first, ...rest.map((part) => part.replace(/^(?:Every|Weekdays|You)\b/, lower))].join(
-          " · ",
-        ),
+        text: [
+          first,
+          ...rest.map((part) => part.replace(/^(?:Every|Weekdays|Saved)\b/, lower)),
+        ].join(" · "),
         isAmiss: false,
       };
 }
@@ -420,7 +421,7 @@ export function lookWords(rows: ReadonlyArray<ScheduleRow>, now: number): string
   if (next === undefined) {
     return undefined;
   }
-  return next.nextAt <= now ? "Looks again now" : `Looks again ${nextWords(next, now)}`;
+  return next.nextAt <= now ? "Checking again now" : `Checks again ${nextWords(next, now)}`;
 }
 
 function dayWords(at: number, now: number): string {

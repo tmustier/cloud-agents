@@ -78,13 +78,13 @@ it("An approval has the same ways to answer on its card and on the whole screen,
         let note = "";
         let isEdited = false;
         const check = () => {
-          const shown = ["Send back", "Don’t", "Discard edits"].filter((one) => button(one));
+          const shown = ["Send back", "Decline", "Discard edits"].filter((one) => button(one));
           const hasYes = [...box.querySelectorAll("button")].some((one) =>
             /^(?:Send|Approve)(?! back)/.test(one.textContent),
           );
           const isNoted = !isEdited && note !== "";
           expect({ shown, hasYes, note: field()?.value }).toEqual({
-            shown: [isEdited ? "Discard edits" : isNoted ? "Send back" : "Don’t"],
+            shown: [isEdited ? "Discard edits" : isNoted ? "Send back" : "Decline"],
             hasYes: !isNoted,
             note: isEdited ? undefined : note,
           });
@@ -127,7 +127,7 @@ it("An approval has the same ways to answer on its card and on the whole screen,
                 (
                   find(".letter-preview") ??
                   find("[aria-label='Full screen']") ??
-                  button("Read all of it")
+                  button("Show all")
                 )?.click();
               } else {
                 find("[aria-label='Back to the small card']")?.click();

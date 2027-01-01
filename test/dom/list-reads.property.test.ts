@@ -573,7 +573,7 @@ it("tells the owner when a thread returns, without empty details or extra separa
           const returned = !read && !interrupted;
           expect(host.querySelector(".name")?.hasAttribute("data-unread")).toBe(returned);
           const expected = [
-            ...(returned ? ["Back, as you asked"] : []),
+            ...(returned ? ["Back from Later"] : []),
             ...((done || returned) && activity ? [activity] : []),
           ];
           expect(host.querySelector(".line")?.textContent?.split(" · ") ?? []).toEqual(expected);

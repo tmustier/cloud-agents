@@ -24,7 +24,7 @@ Opening and dismissing More does not change the agent. The wide menu’s current
 | --- | --- |
 | Plan ring, figures or “Tokens and cost” | Inspect a subscription window, context, cache or usage. They are [different measurements](model-context-cost.md). |
 | Pin / Unpin (header button on desktop, top row of phone sheet, More menu, `/pin`, or `P`) | Pins or unpins an active top-level chat at the top of Threads. |
-| “Rename”, sharing, “Put in a project” or “Move to another project” | Open a separate form. Moving can affect parents and siblings too. See [projects](projects.md) and [sharing](sharing.md). |
+| “Rename”, sharing, “Add to project” or “Move to another project” | Open a separate form. Moving can affect parents and siblings too. See [projects](projects.md) and [sharing](sharing.md). |
 | “Mark as unread” | At rest with an answer, resets reading and leaves the chat. If the owner has moved elsewhere, a late response does not move them back. |
 | “Later…” | Postpone the whole head. “Show again” reverses it. Not a control on an individual child. |
 | “Compact the conversation” | At rest, requests a shorter context. The old conversation remains readable. A short conversation can be refused immediately. A [later failure](model-context-cost.md) shows its reason in chat, including after reopening. |

@@ -127,8 +127,8 @@ function HitAlertsForm({
       onSaved={onSaved}
     >
       <p className="quiet">
-        Each provider’s rate of the day, checked as your agents work. While it stays low, one look
-        is enough; the next comes once it was up again and falls.
+        Each provider’s daily hit rate is checked as your agents work. A low rate is looked into
+        once, and again only if it recovers and drops.
       </p>
       <Pick
         label="When a provider’s cache hits are low"
@@ -140,7 +140,7 @@ function HitAlertsForm({
         <>
           <Amount label="Below this share of hits, in %" value={typedBelow} onChange={setBelow} />
           <Amount
-            label="Once it was sent this many million tokens that day"
+            label="After this many million tokens that day"
             value={typedLeast}
             onChange={setLeast}
           />
@@ -158,16 +158,16 @@ export function WarmthSetting({ isOn }: { isOn: boolean }) {
       <div className="item">
         <div className="item-body">
           <SwitchLine
-            label="Keep resting chats cached"
+            label="Keep idle chats cached"
             isOn={action.pending ? !isOn : isOn}
             isPending={action.pending}
             disabled={action.pending}
             onChange={(next) => void action.run(() => saveSettings({ warm: { isOn: next } }))}
           />
           <p className="quiet">
-            Claude’s cache forgets a chat after an hour, and going on with it then costs up to 80
-            times as much. Warming reads the chat of a resting agent again every 55 minutes, for as
-            long as it is likely to pay.
+            Claude’s cache expires after an hour, and continuing a chat then costs up to 80 times as
+            much. Warming re-reads an idle agent’s chat every 55 minutes, for as long as it is
+            likely to save money.
           </p>
           <Notice problem={action.problem} />
         </div>
@@ -231,10 +231,10 @@ function AlertsForm({
       onSaved={onSaved}
     >
       <p className="quiet">
-        Cloudflare’s costs of each day are checked once it is over, at list price.
+        Each day’s Cloudflare costs are checked once the day is over, at list price.
       </p>
       <Pick
-        label="When they jump"
+        label="When costs jump"
         value={after}
         options={AFTER}
         onChange={(next) => setAfter(AFTER.find(({ value }) => value === next)?.value ?? after)}
@@ -242,7 +242,7 @@ function AlertsForm({
       {after !== "nothing" && (
         <>
           <Pick
-            label="A service jumps at"
+            label="Alert when a service costs"
             value={times}
             options={withKept(TIMES, kept.times).map((value) => ({
               value,
@@ -251,12 +251,12 @@ function AlertsForm({
             onChange={(next) => setTimes(Number(next))}
           />
           <Amount
-            label="and at least, in US dollars a day"
+            label="And at least, in US dollars a day"
             value={typedLeast}
             onChange={setLeast}
           />
           <Amount
-            label="Or all of Cloudflare, in US dollars a day"
+            label="Or when all of Cloudflare costs, in US dollars a day"
             value={typedDay}
             onChange={setDay}
           />

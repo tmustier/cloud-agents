@@ -110,14 +110,14 @@ export function ChatSheet({
               {pin.pinned ? <PinnedIcon /> : <KeepIcon />}
               <span className="gist">{pin.pinned ? "Pinned" : "Pin"}</span>
               <span className="from">
-                {pin.pinned ? "At the top of Threads" : "Keep at the top"}
+                {pin.pinned ? "At the top of Threads" : "Keep at the top of Threads"}
               </span>
               {pin.pinned && <span className="pin-act">Unpin</span>}
             </button>
           </div>
         )}
         {(project !== undefined || sharing !== undefined || picks !== undefined) && (
-          <div className="setup" role="group" aria-label="Where it works, and with what">
+          <div className="setup" role="group" aria-label="Project, sharing and model">
             {project !== undefined && lineOf(<FolderIcon />, project)}
             {sharing !== undefined && lineOf(<GroupIcon />, sharing)}
             {picks !== undefined && <ModelPicker inCard {...picks} />}
@@ -125,13 +125,13 @@ export function ChatSheet({
         )}
         {modelNotice}
         {figures !== undefined && (
-          <div className="setup" role="group" aria-label="What it used">
+          <div className="setup" role="group" aria-label="Usage">
             <div className="setup-line">
               <LayersIcon />
               {figures.context === undefined ? (
                 <>
                   <span className="gist">Context</span>
-                  <span className="from">known after its next answer</span>
+                  <span className="from">available after the next reply</span>
                 </>
               ) : (
                 <>

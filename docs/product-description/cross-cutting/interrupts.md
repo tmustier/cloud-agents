@@ -40,7 +40,7 @@ An approval is not an email recall. Once the service has acted, neither Stop nor
 
 1. Let an agent propose sending a draft. Type a correction in the ordinary box. The card goes and the agent answers it.
 2. Let it propose again and hold Send to queue something behind it, then stop the run. The waiting card disappears; the queued words are back in the box, and remain as a withdrawal. A stale press from another tab cannot send the draft.
-3. Ask again with the same arguments. The new call is distinct. Type the change **on this card**. It replaces Approve and Don’t with “Send back with this change”. It refuses the original call at once, with no Undo.
+3. Ask again with the same arguments. The new call is distinct. Type the change **on this card**. It replaces Approve and Decline with “Send back with this change”. It refuses the original call at once, with no Undo.
 4. If this agent is also watching a pull request, the square did not end that watch. Archive now names the consequence. Hide until news keeps the subscription.
 
 Source: `src/agent.ts`, `src/agent-stop.ts`, `src/agent-retry-now.ts`, `src/approvals.ts`, `src/sandbox-trial.ts`, `web/held.tsx`, `web/away.ts`, `web/outbox.ts`, `web/sending.ts`, `web/replies-kept.ts`, `web/swipe.ts`.

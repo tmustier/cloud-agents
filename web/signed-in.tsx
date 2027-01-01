@@ -35,10 +35,10 @@ export function SignedInShown(shown: Shown) {
         <dd>{account ?? `${service} doesn’t say`}</dd>
         <dt>Allows</dt>
         <dd>{allows}</dd>
-        <dt>Allowed</dt>
-        <dd>{where === "desktop" ? "On the agent’s desktop" : "By you, from the card"}</dd>
-        <dt>Lasts</dt>
-        <dd>Until you remove it in Connections</dd>
+        <dt>Approved</dt>
+        <dd>{where === "desktop" ? "On the agent’s desktop" : "By you, on the card"}</dd>
+        <dt>Expires</dt>
+        <dd>When you remove it in Connections</dd>
       </dl>
     </figure>
   );

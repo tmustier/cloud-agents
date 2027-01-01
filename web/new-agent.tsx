@@ -443,7 +443,7 @@ export function NewAgent({
                 inert={busy}
                 className="setup"
                 role="group"
-                aria-label="Where it works, and with what"
+                aria-label="Project, sandbox and model"
               >
                 <ProjectPicker
                   className="setup-line"

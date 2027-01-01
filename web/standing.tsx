@@ -108,20 +108,20 @@ export function JobDetails({
       <p className="gist-of-job">{message}</p>
       <dl>
         <div>
-          <dt>Last</dt>
+          <dt>Last run</dt>
           <dd>
-            {receipt === undefined ? "Has not run yet" : capital(receipt)}
+            {receipt === undefined ? "Not run yet" : capital(receipt)}
             {last?.why !== undefined && <span className="why">{last.why}</span>}
           </dd>
         </div>
         {runs !== undefined && (
           <div>
-            <dt>So far</dt>
+            <dt>Total</dt>
             <dd>{countWords(runs, script !== undefined)}</dd>
           </div>
         )}
         <div>
-          <dt>Next</dt>
+          <dt>Next run</dt>
           <dd>{nextWords(row, now)}</dd>
         </div>
         {thread !== undefined && (
@@ -132,11 +132,13 @@ export function JobDetails({
         )}
       </dl>
       {(isLong || script !== undefined) && (
-        <Fold title={isLong ? "All of what it is told" : "Script"}>
+        <Fold title={foldTitle(isLong, script !== undefined)}>
           {isLong && <p className="instructions">{message}</p>}
           {script !== undefined && (
             <>
-              <p className="quiet">The agent is woken only if this prints something or fails:</p>
+              <p className="quiet">
+                Wakes the agent only if this script prints something or fails:
+              </p>
               <pre className="code">{script}</pre>
             </>
           )}
@@ -157,30 +159,29 @@ export function JobDetails({
           </Button>
         )}
         <Button hierarchy="tertiary" disabled={pending} onClick={() => endSchedule(id)}>
-          End
+          Delete
         </Button>
       </div>
     </div>
   );
 }
 
+const foldTitle = (isLong: boolean, hasScript: boolean) =>
+  !isLong ? "Script" : hasScript ? "Instructions and script" : "Full instructions";
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function nextWords(row: ScheduleRow, now: number): string {
   if (row.isPaused === true) {
-    return "Not until you resume it";
+    return "Paused";
   }
   if (isMissed(row, now)) {
-    return "Unclear, as it should have run. Run now starts it again.";
+    return "Overdue. Press Run now to start it again.";
   }
   return row.startedAt !== undefined ? "Running now" : clockOf(row.nextAt, now);
 }
 
-const times = (count: number) => (count === 1 ? "once" : count === 2 ? "twice" : `${count} times`);
-
 function countWords({ all, woke }: { all: number; woke: number }, hasScript: boolean): string {
-  const ran = `Ran ${times(all)}`;
-  return hasScript
-    ? `${ran}, ${woke === 0 ? "found nothing yet" : `found something ${times(woke)}`}`
-    : ran;
+  const ran = `${all} ${all === 1 ? "run" : "runs"}`;
+  return hasScript ? `${ran}, ${woke === 0 ? "none" : woke} woke the agent` : ran;
 }

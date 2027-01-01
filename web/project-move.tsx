@@ -53,8 +53,7 @@ export function MoveDialog({
       onClose={onClose}
       note={(target, isChanged) => (
         <>
-          The whole family moves together, including parents and children. Each keeps its
-          repository.{" "}
+          The agent moves with its parents and children. Each keeps its repository.{" "}
           {isChanged && hasOthers(workspace) && (
             <>This replaces their sharing settings. {sharedAs(workspace, target)}</>
           )}

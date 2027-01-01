@@ -164,14 +164,14 @@ Source: `web/suggestions.tsx`, `src/agent.ts` (`files`), `src/sandbox.ts` (`list
 | --- | --- |
 | `/rename` Rename | `/rename` Rename |
 | `/share` *the sharing label* (only if the workspace has other members or the agent is shared) | the same |
-| `/move` Put in a project / Move to another project | the same |
+| `/move` Add to project / Move to another project | the same |
 | `/pin` Pin, or `/unpin` Unpin | the same |
 | `/unread` Mark as unread | the same |
 | `/usage` Tokens and cost | the same |
 | `/compact` Compact the conversation | `/stop` Stop this agent and those it started |
 | `/restore` Restore (archived only) | `/restore` if archived |
 | `/archive` Archive unless archived | the same, with the busy-family choice |
-| `/later` Later… or Show in the list again, for active top-level agents | the same |
+| `/later` Later… or Move back to Threads, for active top-level agents | the same |
 
 On another member's agent the only command is `/usage`. The new-agent screen has none.
 

@@ -10,7 +10,7 @@ Archive is not a permanent file store. A sandbox backup becomes eligible for del
 
 Finish reading a result. Press the tray button in the chat bar. The chat leaves the active list at once and the next one in the list opens in its place, or the one before when it was the last. If the chat was opened from a notification and the successor chat is already directly beneath it in browser history, the page pops back to that preceding chat rather than pushing a duplicate history entry. A small “Archived” notice names it and offers Undo. Open [Archive](../list/places.md) to read it again. The bar now offers “Restore” and the box says “Send to restore”.
 
-A chat with a daily reminder takes a different path. The choice sheet offers “End the schedule and archive” or “Hide until it has news”. Closing the sheet does neither. The second choice moves the family to Scheduled, under Later. It does not stop the schedule.
+A chat with a daily reminder takes a different path. The choice sheet offers “End the schedule and archive” or “Hide until there’s news”. Closing the sheet does neither. The second choice moves the family to Scheduled, under Later. It does not stop the schedule.
 
 ## The interaction, event by event
 

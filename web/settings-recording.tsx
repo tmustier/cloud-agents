@@ -21,16 +21,16 @@ export function RecordingSettings({ workspace }: { workspace: Workspace }) {
     });
   return (
     <Group
-      label="Record how the app runs"
-      note="On all your devices. Your agents can read it for 30 days, to find out why the app misbehaved and to fit it to how you use it: what you press and where you go, the keyboard, slow moments and errors. Never what you write."
+      label="Record app activity"
+      note="On all your devices. Your agents can read it for 30 days, to fix problems and adapt the app to how you use it. It includes what you press, the screens you open, keyboard behaviour, slow moments and errors, but never what you write."
     >
       <div className="item-head">
         <span className="what" role={pending ? "status" : undefined}>
-          {pending ? "Saving recording choice…" : "Record how the app runs"}
+          {pending ? "Saving recording choice…" : "Record app activity"}
         </span>
         <Choices
           disabled={pending}
-          label="Record how the app runs"
+          label="Record app activity"
           options={SWITCH}
           value={workspace.me.recordsUse === true ? "on" : "off"}
           onChange={(to) => set(to === "on")}

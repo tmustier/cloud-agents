@@ -8,7 +8,7 @@ export function Tracks({ landings }: { landings: ReadonlyArray<AgentLanding> }) 
   }
   const repos = new Set(landings.map(({ repo }) => repo));
   return (
-    <ul className="tracks" aria-label="How far the work has got">
+    <ul className="tracks" aria-label="Work progress">
       {landings.map((landing) => {
         const steps = trackOf(landing);
         const last = steps.findLast(({ state }) => state !== "next");

@@ -137,8 +137,8 @@ function Used({ usage, family }: { usage: AgentUsage; family: number }) {
           ["At API prices", costText(total.cost)],
           ...(family > 0 ? [["Agents it started, at API prices", costText(family)] as const] : []),
           ["Tokens", countText(tokensOf(total))],
-          ["Cached over all requests", percentText(cachedShare(total))],
-          ["Written", countText(total.output)],
+          ["Cached, all requests", percentText(cachedShare(total))],
+          ["Output", countText(total.output)],
         ]}
       />
       {billed.length > 0 && <FactList title="Billed" facts={billed} />}
@@ -156,7 +156,7 @@ function Used({ usage, family }: { usage: AgentUsage; family: number }) {
             <tr>
               <th scope="col">Tool</th>
               <th scope="col">Calls</th>
-              <th scope="col">Output, about</th>
+              <th scope="col">Output (approx.)</th>
             </tr>
           </thead>
           <tbody>

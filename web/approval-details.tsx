@@ -50,8 +50,8 @@ export function ApprovalDetails({
     const label = {
       approved: `Approved by ${name}`,
       edited: `Edited and approved by ${name}`,
-      overtaken: `Put aside when ${name} wrote a message`,
-      refused: `Refused by ${name}`,
+      overtaken: `Set aside when ${name} sent a message`,
+      refused: `Declined by ${name}`,
       expired: "Approval expired",
       withdrawn: "Approval withdrawn",
     }[outcome];

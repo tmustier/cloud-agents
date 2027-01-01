@@ -24,7 +24,7 @@ export function useEndings(agent: string) {
       return action === undefined || !isActiveAction(action);
     },
     endSchedule: (id: string) =>
-      end(id, "Ended", "the schedule", async () => {
+      end(id, "Deleted", "the schedule", async () => {
         await writes.schedule(agent, "stop", id);
       }),
     endWatch: (url: string) =>

@@ -418,7 +418,7 @@ function Choices({
                   hierarchy="secondary"
                   onClick={() => setPicked(new Map([...picked, ...picks]))}
                 >
-                  Take the agent’s picks
+                  Use the agent’s picks
                 </Button>
               )}
               <button type="button" className="skip" onClick={skip}>
@@ -480,7 +480,7 @@ function Paged({
     <div className="stepline">
       <span className="place-of">
         {at > 0 && (
-          <button type="button" aria-label="Question before" onClick={() => onTurn(at - 1)}>
+          <button type="button" aria-label="Previous question" onClick={() => onTurn(at - 1)}>
             <BackIcon />
           </button>
         )}
@@ -656,7 +656,7 @@ function Weighed({
         <button
           type="button"
           className="more-words"
-          aria-label={isWriting ? "Choose it without more words" : "Choose it and say more"}
+          aria-label={isWriting ? "Choose without a comment" : "Choose and add a comment"}
           aria-expanded={onMore === undefined ? isWriting : undefined}
           onClick={() => {
             if (onMore === undefined) {
@@ -747,7 +747,7 @@ function Question({
                 <button
                   type="button"
                   className="tells"
-                  aria-label={`What it sets off: ${label}`}
+                  aria-label={`What happens next: ${label}`}
                   aria-expanded={told.has(label)}
                   onClick={() =>
                     setTold(
@@ -783,7 +783,7 @@ function Question({
           <input
             type="text"
             aria-label={`Your answer to: ${question}`}
-            placeholder="In your words"
+            placeholder="In your own words"
             ref={input}
             value={answer}
             onChange={(event) => onWrite(event.target.value)}
@@ -810,7 +810,7 @@ function Weighing({ about, against }: { about: string | undefined; against: stri
       )}
       {against !== undefined && (
         <span className="against">
-          <span className="sr-only">Against it: </span>
+          <span className="sr-only">Downside: </span>
           {against}
         </span>
       )}

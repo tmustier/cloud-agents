@@ -60,7 +60,7 @@ export function partsOf(url: string, size: number, start: Promise<Uint8Array>): 
       }
       signal.throwIfAborted();
       if (tries === TRIES) {
-        throw new Error("Part of a file didn’t come");
+        throw new Error("Part of a file didn’t load");
       }
       await new Promise((resolve) => {
         setTimeout(resolve, AGAIN_MS);

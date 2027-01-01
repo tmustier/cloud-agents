@@ -12,7 +12,7 @@ Make “Garden” from [New agent](../start/new-agent.md). It is immediately sel
 
 ### Starting
 
-The owner’s menu says “Put in a project” or “Move to another project”. “Move to a project” opens with the current choice. It offers “No project”, named projects with repository notes and “New project”. The latter asks for a name. On a phone, More also shows the project and agent’s own repository when available. The list filters by project but does not put project names on rows. The chat title is not a project label.
+The owner’s menu says “Add to project” or “Move to another project”. “Move to a project” opens with the current choice. It offers “No project”, named projects with repository notes and “New project”. The latter asks for a name. On a phone, More also shows the project and agent’s own repository when available. The list filters by project but does not put project names on rows. The chat title is not a project label.
 
 ### Ending at once
 
