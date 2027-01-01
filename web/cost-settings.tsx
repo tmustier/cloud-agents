@@ -157,21 +157,20 @@ const MOST_RULES = 10;
 export function WarmthSetting({ isOn, rules }: { isOn: boolean; rules: ReadonlyArray<WarmRule> }) {
   const [next, setNext] = useState(isOn);
   return (
-    <Group label="Keep Claude’s cache warm">
-      <Item name="Keep warm" value={isOn ? "While it pays" : "Off"}>
+    <Group label="Cache warming">
+      <Item name="Warm resting agents" value={isOn ? "While it pays" : "Off"}>
         {(close): ReactNode => (
           <SaveForm isReady save={() => saveSettings({ warm: { isOn: next } })} onSaved={close}>
             <p className="quiet">
-              Claude’s cache lasts an hour, and reading it starts the hour anew. Each day your last
-              four weeks say how likely agents of each kind are to go on, and so for how long that
-              pays.
+              Claude’s cache lasts an hour unless it is read again. How long it is kept warm depends
+              on how often agents of that kind went on in the last four weeks.
             </p>
             <Pick
-              label="Renew the cache"
+              label="Cache warming"
               value={next ? "on" : "off"}
               options={[
                 { value: "on", label: "While it pays" },
-                { value: "off", label: "Never" },
+                { value: "off", label: "Off" },
               ]}
               onChange={(value) => setNext(value === "on")}
             />

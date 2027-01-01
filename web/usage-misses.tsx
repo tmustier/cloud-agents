@@ -137,7 +137,7 @@ const warmthOf = (rows: ReadonlyArray<WarmRow>) => ({
   saved: sumOfMisses(rows.filter(({ kind }) => kind === "saved")),
 });
 
-/** What renewing the cache of resting agents cost, and what it saved once they went on. */
+/** What cache warming cost, and what it saved once they went on. */
 function Warmth({
   warm,
   rows,
@@ -156,11 +156,11 @@ function Warmth({
           .toSorted((a, b) => b.renewed.cost - a.renewed.cost);
   return (
     <>
-      <h3>Kept warm</h3>
+      <h3>Cache warming</h3>
       <p>
         {renewed.times === 0
-          ? "No cache was renewed in this time."
-          : `Renewing Claude’s cache ${countText(renewed.times)} times cost ${costText(renewed.cost)} at API prices. Agents that went on saved ${costText(saved.cost)}.`}
+          ? "None in this time."
+          : `Cost ${costText(renewed.cost)} and saved ${costText(saved.cost)}, at API prices.`}
       </p>
       {projects.length > 0 && (
         <Figures>
@@ -168,7 +168,7 @@ function Warmth({
             <tr>
               <th scope="col">Project</th>
               <th scope="col" className="cached">
-                Renewals
+                Times
               </th>
               <th scope="col" className="cached">
                 Went on
