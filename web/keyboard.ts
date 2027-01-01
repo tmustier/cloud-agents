@@ -163,13 +163,31 @@ export function writeInFrame(frame: Element, at: Span | undefined): void {
 export const isIPhoneOnItsSide = (): boolean => isIPhoneOrIPad && root.clientHeight < LOW;
 
 /** A key was pressed that no keyboard on the glass has, or as only a real one can be. */
-let hasRealKeys = false;
+let pressedRealKey = false;
+/** Kept between visits: whether the last key pressed on this device was a real one. */
+const REAL = "keyboard/real";
+/** An iPad has nothing that hovers but a mouse or a trackpad, as of a keyboard it is attached to. */
+const HOVERS = window.matchMedia("(any-hover: hover)");
+/** A phone is mostly written on without one, and its keyboard on the glass covers far more. It has to show one each time. */
+function hasRealKeys(): boolean {
+  if (pressedRealKey || Math.min(root.clientWidth, root.clientHeight) < LOW) {
+    return pressedRealKey;
+  }
+  const kept = localStorage.getItem(REAL);
+  return kept === null ? isIPhoneOrIPad && HOVERS.matches : kept === "true";
+}
+function keepRealKeys(areReal: boolean): void {
+  pressedRealKey = areReal;
+  if (localStorage.getItem(REAL) !== String(areReal)) {
+    localStorage.setItem(REAL, String(areReal));
+  }
+}
 /** What a browser takes of the height of an iPhone's screen on its side. iOS gives the screen as it is upright. */
 const browserBars = (): number =>
   isIPhoneOnItsSide() ? Math.max(0, Math.min(screen.width, screen.height) - root.clientHeight) : 0;
 /** Not in a browser on an iPhone on its side, where nothing is left between its bars and the keyboard. */
 const canWrite = (): boolean =>
-  !isIPhoneOnItsSide() || hasRealKeys || isRoomToWrite(root.clientHeight, browserBars());
+  !isIPhoneOnItsSide() || hasRealKeys() || isRoomToWrite(root.clientHeight, browserBars());
 
 /** Where the height of this device's keyboard is kept, for a page as large as now: a turned phone has another one. */
 const KEPT = "keyboard/";
@@ -192,6 +210,7 @@ const REAL_KEY = /^(?:Escape|Meta|Control|Alt|F\d)/;
 const SHIFTS = /^(?:Shift|CapsLock)/;
 // agent-default (not a user rule): 2027-01-01 — how long a key is down that is a real one. On the glass of an iPad simulator it was 0 ms, however long a finger held it.
 const REAL_MS = 20;
+const GLASS_MS = 1;
 
 function press(event: MouseEvent): void {
   const box = boxOf(event.target);
@@ -376,12 +395,12 @@ export function followKeyboard(viewport: VisualViewport): void {
       bars: browserBars(),
       left,
       kept: keptHeight(),
-      hasRealKeys,
+      hasRealKeys: hasRealKeys(),
       wasTurned: isTurned,
       hasFocus: document.hasFocus() || isAwaited,
     });
     if (isOnGlass) {
-      hasRealKeys = false;
+      keepRealKeys(false);
       if (!isTurned) {
         keepOnceItRests(whole - left);
       }
@@ -497,9 +516,10 @@ export function followKeyboard(viewport: VisualViewport): void {
     follow();
   };
   window.addEventListener("orientationchange", turn);
-  const findRealKeys = () => {
-    if (!hasRealKeys) {
-      hasRealKeys = true;
+  const heedKeys = (areReal: boolean) => {
+    const before = hasRealKeys();
+    keepRealKeys(areReal);
+    if (before !== hasRealKeys()) {
       follow();
     }
   };
@@ -508,7 +528,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     "keydown",
     ({ key, code, repeat, timeStamp }) => {
       if (REAL_KEY.test(key)) {
-        findRealKeys();
+        heedKeys(true);
       } else if (!repeat) {
         pressed.set(code, timeStamp);
       }
@@ -520,8 +540,12 @@ export function followKeyboard(viewport: VisualViewport): void {
     ({ key, code, timeStamp }) => {
       const since = pressed.get(code);
       pressed.delete(code);
-      if (since !== undefined && timeStamp - since >= REAL_MS && !SHIFTS.test(key)) {
-        findRealKeys();
+      if (since === undefined || SHIFTS.test(key)) {
+        return;
+      }
+      const held = timeStamp - since;
+      if (held >= REAL_MS || held < GLASS_MS) {
+        heedKeys(held >= REAL_MS);
       }
     },
     { capture: true },

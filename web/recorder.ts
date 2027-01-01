@@ -797,6 +797,15 @@ export function record(): () => void {
     add("focused", { on: describe(document.activeElement), ...measured() });
   }
   document.addEventListener("focusin", focus, heard);
+  document.addEventListener(
+    "toggle",
+    ({ target }) => {
+      if (elementOf(target)?.matches(".turn-to-write:popover-open") === true) {
+        odd("no room to write, told to turn upright");
+      }
+    },
+    heard,
+  );
   document.addEventListener("focusout", focus, heard);
   let isDrawing = false;
   document.addEventListener(

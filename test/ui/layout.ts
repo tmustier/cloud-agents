@@ -294,11 +294,7 @@ Object.assign(window, {
     checkOn,
     aimAt,
     checkNotWritten,
-    checkWritten: async () => [
-      ...(await checkWritten()),
-      // Cut short by a height that isn't so, what scrolls in a card ends near a corner of it.
-      ...(one.wasTurned ? [] : checkCorners()),
-    ],
+    checkWritten: async () => [...(await checkWritten()), ...checkCorners()],
     isWriting,
     countWritable: () => writable().length,
   },

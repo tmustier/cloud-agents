@@ -7,7 +7,7 @@ const SUITES = {
   offline: { script: "test:offline", machines: 4 },
   ui: { script: "test:ui", machines: 2 },
   loads: { script: "test:loads", machines: 3 },
-  layout: { script: "test:layout", machines: 6 },
+  layout: { script: "test:layout", machines: 8 },
 } as const;
 
 export type Suite = keyof typeof SUITES;

@@ -119,6 +119,13 @@ function checkKinds(): Array<string> {
   return [...faults];
 }
 
+/** What scrolls past a corner is near it just for now. At the start and the end of its way it is there to stay. */
+function isPassing(scroller: Element, { overflowY }: CSSStyleDeclaration, [, , y]: Corner) {
+  const { scrollTop, scrollHeight, clientHeight } = scroller;
+  const end = scrollHeight - clientHeight;
+  return /auto|scroll/.test(overflowY) && (y === "top" ? scrollTop > 1 : scrollTop < end - 1);
+}
+
 /** A shape that lies close in the corner of another has the same centre to its corner, so that the gap is as wide all the way round. */
 export function checkCorners(): Array<string> {
   const faults = new Set(checkKinds());
@@ -150,6 +157,9 @@ export function checkCorners(): Array<string> {
       }
       for (let up = one.parentElement; up !== null && up !== document.body; up = up.parentElement) {
         const around = getComputedStyle(up);
+        if (isPassing(up, around, corner)) {
+          break;
+        }
         const outer = up.getBoundingClientRect();
         const gaps = [Math.abs(box[x] - outer[x]), Math.abs(box[y] - outer[y])];
         const gap = Math.max(...gaps);

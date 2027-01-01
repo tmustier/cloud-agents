@@ -228,12 +228,8 @@ async function write(one: Example, device: Device): Promise<boolean> {
   const reports = one.wasTurned
     ? [...ONCE_TURNED, undefined]
     : [undefined, ...(isPhone ? MISREPORTS : [])];
-  let seen = 0;
   const see = async (field: string) => {
-    // How high a form is laid out doesn't hang on its field: the first is tried with each, the others take turns.
-    const tried = one.wasTurned && seen > 0 ? [reports[seen % reports.length]] : reports;
-    seen += 1;
-    for (const misreport of tried) {
+    for (const misreport of reports) {
       await page.run(
         `dispatchEvent(new CustomEvent("misreport", { detail: ${JSON.stringify(misreport)} }))`,
       );

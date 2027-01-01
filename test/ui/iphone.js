@@ -58,9 +58,17 @@
   const askMedia = window.matchMedia.bind(window);
   window.matchMedia = (query) => {
     const list = askMedia(query);
-    if (query === "(pointer: coarse)" || query === "(hover: hover) and (pointer: fine)") {
+    if (
+      query === "(pointer: coarse)" ||
+      query === "(hover: hover) and (pointer: fine)" ||
+      query === "(any-hover: hover)"
+    ) {
       return {
-        matches: query === "(pointer: coarse)",
+        get matches() {
+          return query === "(any-hover: hover)"
+            ? window.trackpad === true
+            : query === "(pointer: coarse)";
+        },
         media: list.media,
         onchange: null,
         addEventListener: (...args) => list.addEventListener(...args),
@@ -96,7 +104,7 @@
     nonsense: () => -33_554_432,
   };
   let covered = 0;
-  let misreport;
+  let misreport = sessionStorage.getItem("misreport") ?? undefined;
   let turns = 0;
   const keyboardHere = () =>
     KEYBOARDS.get(window.innerWidth) ??

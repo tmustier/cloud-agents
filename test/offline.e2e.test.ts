@@ -13458,6 +13458,59 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("leaves no strip for a keyboard on the glass of a turned iPad that has a real one", async () => {
+    const width = 1376;
+    const height = 1000;
+    const { page, until, during } = await openPage(
+      "/new",
+      { width, height },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    const given = (px: string) =>
+      until(
+        `document.documentElement.style.getPropertyValue("--page-height") === "${px}" && document.activeElement.matches("main [role=textbox]")`,
+      );
+    /** A key on the glass says at once that it was let go, however long it was held. */
+    const pressKey = (ms: number) =>
+      page.run(`(() => {
+        const tell = (type) => document.activeElement.dispatchEvent(
+          new KeyboardEvent(type, { key: "a", code: "KeyA", bubbles: true }),
+        );
+        tell("keydown");
+        if (${ms} === 0) tell("keyup"); else setTimeout(() => tell("keyup"), ${ms});
+      })()`);
+    const write = async (told: string | undefined) => {
+      await until(`document.querySelector("main [role=textbox]") !== null`);
+      await page.run(`document.activeElement.blur()`);
+      await until(`document.documentElement.style.getPropertyValue("--page-height") === ""`);
+      await page.run(
+        `dispatchEvent(new CustomEvent("misreport", { detail: ${JSON.stringify(told)} })); ${BOX}.focus()`,
+      );
+    };
+    await during(async () => {
+      await until(`document.querySelector("main [role=textbox]") !== null`);
+      await page.resize({ width: height, height: width });
+      await until(`sessionStorage.getItem("keyboard/turned") !== null`);
+      await page.resize({ width, height });
+      const strip = `${height - Math.ceil(width * 0.365)}px`;
+      await write("none");
+      await given(strip);
+      await pressKey(60);
+      await given("");
+      // Another visit knows it from before.
+      await page.run(`sessionStorage.setItem("misreport", "none")`);
+      await page.reload();
+      await write("none");
+      await given("");
+      await pressKey(0);
+      await given(strip);
+      // With a trackpad there is a real one before any key was pressed.
+      await page.run(`localStorage.removeItem("keyboard/real"); window.trackpad = true`);
+      await write("none");
+      await given("");
+    });
+  });
+
   it("keeps the bar of a screen in sight after a jump to a heading, whatever overflows the page meanwhile", async () => {
     const { page, until, during } = await openPage("/settings", { width: 402, height: 812 });
     await during(async () => {
