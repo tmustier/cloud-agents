@@ -263,10 +263,48 @@ export class Speech extends DurableObject<Env> {
     if (isSample && sample === undefined) {
       return Response.json({ error: "Invalid voice sample request." }, { status: 400 });
     }
+    const isRoom =
+      url.pathname === "/room" && request.headers.get("upgrade")?.toLowerCase() === "websocket";
+    const room = isRoom ? (request.headers.get("x-room") ?? "") : "";
+    const participantId = isRoom ? (request.headers.get("x-participant-id") ?? "") : "";
+    const participantName = isRoom
+      ? (request.headers.get("x-participant-name-encoded") ??
+        encodeURIComponent(request.headers.get("x-participant-name") ?? participantId))
+      : "";
+    const sessionId = isRoom ? (request.headers.get("x-web-session-id") ?? undefined) : undefined;
+    if (isRoom && (!/^p2-[A-Za-z0-9_-]{3,160}$/.test(room) || participantId === "")) {
+      return Response.json({ error: "Invalid voice room parameters." }, { status: 400 });
+    }
     if (this.ctx.container === undefined) {
       return Response.json(
         { error: "Voice requires the speech container, unavailable offline." },
         { status: 503, headers: { "cache-control": "no-store" } },
+      );
+    }
+    if (isRoom && sessionId !== undefined) {
+      const [sessionActive, startedToken] = await Promise.all([
+        this.#isWebSessionActive(sessionId),
+        this.#ensureStarted().then(
+          (value) => ({ ok: true as const, value }),
+          (error: unknown) => ({ ok: false as const, error }),
+        ),
+      ]);
+      if (!sessionActive) {
+        return Response.json({ error: "session revoked" }, { status: 401 });
+      }
+      if (!startedToken.ok) {
+        return Response.json(
+          { error: formatError(startedToken.error) },
+          { status: 503, headers: { "cache-control": "no-store" } },
+        );
+      }
+      return this.#connectRoom(
+        url,
+        startedToken.value,
+        room,
+        participantId,
+        participantName,
+        sessionId,
       );
     }
     let token: string;
@@ -308,89 +346,89 @@ export class Speech extends DurableObject<Env> {
         headers: { "content-type": "audio/wav", "cache-control": "no-store" },
       });
     }
-    if (url.pathname === "/room" && request.headers.get("upgrade")?.toLowerCase() === "websocket") {
-      const room = request.headers.get("x-room") ?? "";
-      const participantId = request.headers.get("x-participant-id") ?? "";
-      const participantName =
-        request.headers.get("x-participant-name-encoded") ??
-        encodeURIComponent(request.headers.get("x-participant-name") ?? participantId);
-      const sessionId = request.headers.get("x-web-session-id") ?? undefined;
-      if (!/^p2-[A-Za-z0-9_-]{3,160}$/.test(room) || participantId === "") {
-        return Response.json({ error: "Invalid voice room parameters." }, { status: 400 });
-      }
-      if (sessionId !== undefined && !(await this.#isWebSessionActive(sessionId))) {
-        return Response.json({ error: "session revoked" }, { status: 401 });
-      }
-      const silence = parseSilence(url.searchParams.get("silence"));
-      const upstreamUrl =
-        silence === undefined
-          ? `http://127.0.0.1:${PORT}/room`
-          : `http://127.0.0.1:${PORT}/room?silence=${silence}`;
-      const upstreamResponse = await port.fetch(upstreamUrl, {
-        headers: {
-          upgrade: "websocket",
-          authorization: `Bearer ${token}`,
-          "x-room": room,
-          "x-participant-id": participantId,
-          "x-participant-name": participantName,
-          "x-participant-role": "owner",
-        },
-      });
-      const upstream = upstreamResponse.webSocket;
-      if (upstream === null) {
-        return Response.json(
-          { error: "Speech server refused the voice room connection." },
-          { status: 502 },
-        );
-      }
-      const { 0: client, 1: server } = new WebSocketPair();
-      let lastSessionCheck = Date.now();
-      let sessionPoll: ReturnType<typeof setInterval> | undefined;
-      const stopPoll = () => {
-        if (sessionPoll !== undefined) {
-          clearInterval(sessionPoll);
-          sessionPoll = undefined;
-        }
-      };
-      const closeIfRevoked = async () => {
-        if (sessionId === undefined) {
-          return;
-        }
-        if (!(await this.#isWebSessionActive(sessionId))) {
-          stopPoll();
-          try {
-            server.close(1008, "session revoked");
-          } catch {
-            // Ignore already-closed socket.
-          }
-          try {
-            upstream.close(1000, "session revoked");
-          } catch {
-            // Ignore already-closed socket.
-          }
-        }
-      };
-      if (sessionId !== undefined) {
-        sessionPoll = setInterval(() => {
-          lastSessionCheck = Date.now();
-          void closeIfRevoked();
-        }, SESSION_POLL_MS);
-      }
-      this.ctx.waitUntil(
-        joinSockets(server, upstream, (frame) => {
-          this.#touch();
-          if (sessionId !== undefined && Date.now() - lastSessionCheck >= 3000) {
-            lastSessionCheck = Date.now();
-            void closeIfRevoked();
-          }
-          if (typeof frame === "string") {
-            return filterRoomCommand(frame);
-          }
-          return frame.byteLength <= MAX_CLIENT_BYTES ? frame : undefined;
-        }).finally(stopPoll),
-      );
-      return new Response(null, { status: 101, webSocket: client });
+    if (isRoom) {
+      return this.#connectRoom(url, token, room, participantId, participantName, sessionId);
     }
     return Response.json({ error: "not found" }, { status: 404 });
+  }
+
+  async #connectRoom(
+    url: URL,
+    token: string,
+    room: string,
+    participantId: string,
+    participantName: string,
+    sessionId: string | undefined,
+  ): Promise<Response> {
+    const port = this.#container().getTcpPort(PORT);
+    const silence = parseSilence(url.searchParams.get("silence"));
+    const upstreamUrl =
+      silence === undefined
+        ? `http://127.0.0.1:${PORT}/room`
+        : `http://127.0.0.1:${PORT}/room?silence=${silence}`;
+    const upstreamResponse = await port.fetch(upstreamUrl, {
+      headers: {
+        upgrade: "websocket",
+        authorization: `Bearer ${token}`,
+        "x-room": room,
+        "x-participant-id": participantId,
+        "x-participant-name": participantName,
+        "x-participant-role": "owner",
+      },
+    });
+    const upstream = upstreamResponse.webSocket;
+    if (upstream === null) {
+      return Response.json(
+        { error: "Speech server refused the voice room connection." },
+        { status: 502 },
+      );
+    }
+    const { 0: client, 1: server } = new WebSocketPair();
+    let lastSessionCheck = Date.now();
+    let sessionPoll: ReturnType<typeof setInterval> | undefined;
+    const stopPoll = () => {
+      if (sessionPoll !== undefined) {
+        clearInterval(sessionPoll);
+        sessionPoll = undefined;
+      }
+    };
+    const closeIfRevoked = async () => {
+      if (sessionId === undefined) {
+        return;
+      }
+      if (!(await this.#isWebSessionActive(sessionId))) {
+        stopPoll();
+        try {
+          server.close(1008, "session revoked");
+        } catch {
+          // Ignore already-closed socket.
+        }
+        try {
+          upstream.close(1000, "session revoked");
+        } catch {
+          // Ignore already-closed socket.
+        }
+      }
+    };
+    if (sessionId !== undefined) {
+      sessionPoll = setInterval(() => {
+        lastSessionCheck = Date.now();
+        void closeIfRevoked();
+      }, SESSION_POLL_MS);
+    }
+    this.ctx.waitUntil(
+      joinSockets(server, upstream, (frame) => {
+        this.#touch();
+        if (sessionId !== undefined && Date.now() - lastSessionCheck >= 3000) {
+          lastSessionCheck = Date.now();
+          void closeIfRevoked();
+        }
+        if (typeof frame === "string") {
+          return filterRoomCommand(frame);
+        }
+        return frame.byteLength <= MAX_CLIENT_BYTES ? frame : undefined;
+      }).finally(stopPoll),
+    );
+    return new Response(null, { status: 101, webSocket: client });
   }
 }

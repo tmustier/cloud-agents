@@ -246,7 +246,7 @@ export function runnerReads(
         if (queued === batch) {
           queued = undefined;
         }
-        for (const group of [batch.ordinary, batch.prepared]) {
+        const groups = [batch.ordinary, batch.prepared].flatMap((group) => {
           const live = group.filter((item) => {
             if (item.signal?.aborted) {
               item.reject(new FileError("aborted", "aborted", item.request.args.path));
@@ -255,10 +255,9 @@ export function runnerReads(
             return true;
           });
           group.length = 0;
-          if (live.length > 0) {
-            await readBatch(connection, cwd, live);
-          }
-        }
+          return live.length > 0 ? [live] : [];
+        });
+        await Promise.all(groups.map((live) => readBatch(connection, cwd, live)));
       });
     }
     const reply = Promise.withResolvers<ToolExecutionResult | undefined>();

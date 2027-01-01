@@ -405,10 +405,13 @@ export class Runner extends DurableObject<Env> {
         return new Response(null, { status: 400 });
       }
       const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
-      if ((await this.#daemonIfAuthorized(this.#meta())) === undefined) {
+      const [authorized, { runners }] = await Promise.all([
+        this.#daemonIfAuthorized(this.#meta()),
+        control.forwarding(agentId),
+      ]);
+      if (authorized === undefined) {
         return new Response(null, { status: 503 });
       }
-      const { runners } = await control.forwarding(agentId);
       const daemon = this.#sharing(true);
       if (!daemon || !runners.includes(runnerId)) {
         return new Response(null, { status: 503 });

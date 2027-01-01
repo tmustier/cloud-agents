@@ -14,9 +14,12 @@ export async function selectTunnel<T extends { sharesNetwork(tunnel: boolean): P
   if (route === "off") {
     return "direct";
   }
-  for (const id of runners) {
-    const runner = getRunner(id);
-    if (await runner.sharesNetwork(true)) {
+  const candidates = runners.map((id) => getRunner(id));
+  const ready = await Promise.all(candidates.map((runner) => runner.sharesNetwork(true)));
+  const index = ready.indexOf(true);
+  if (index !== -1) {
+    const runner = candidates[index];
+    if (runner !== undefined) {
       return isTunnelPort(port) ? runner : 403;
     }
   }

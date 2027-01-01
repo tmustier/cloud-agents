@@ -264,19 +264,20 @@ export async function answerContent(
   if (!hasImage) {
     return undefined;
   }
-  const blocks: Array<ResultBlock> = [];
-  for (const part of result.content) {
-    if (part.type === "text") {
-      blocks.push({ type: "text", text: part.text });
-    } else if (part.mimeType.startsWith("audio/")) {
-      blocks.push({
-        type: "text",
-        text: "[Audio omitted: this model does not accept inline audio.]",
-      });
-    } else {
-      blocks.push({ type: "image", data: await dataOf(part), mimeType: part.mimeType });
-    }
-  }
+  const blocks: Array<ResultBlock> = await Promise.all(
+    result.content.map(async (part): Promise<ResultBlock> => {
+      if (part.type === "text") {
+        return { type: "text", text: part.text };
+      }
+      if (part.mimeType.startsWith("audio/")) {
+        return {
+          type: "text",
+          text: "[Audio omitted: this model does not accept inline audio.]",
+        };
+      }
+      return { type: "image", data: await dataOf(part), mimeType: part.mimeType };
+    }),
+  );
   const addon = toolSearchAddon(result, tools);
   if (addon !== undefined) {
     blocks.push({ type: "text", text: addon });

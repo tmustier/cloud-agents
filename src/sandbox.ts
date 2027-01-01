@@ -1582,12 +1582,20 @@ fi`,
     if (!this.#machine.running) {
       return undefined;
     }
-    const changes = parseWorkspaceChanges(await this.#askPython(script, "changes"), Date.now());
-    try {
-      changes.branches = parseBranchHeads(await this.#askPython(branchesScript, "branches"));
-    } catch (error: unknown) {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "branches_failed", error: formatError(error) }));
+    const [rawChanges, branches] = await Promise.all([
+      this.#askPython(script, "changes"),
+      this.#askPython(branchesScript, "branches").then(
+        (raw) => parseBranchHeads(raw),
+        (error: unknown) => {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "branches_failed", error: formatError(error) }));
+          return undefined;
+        },
+      ),
+    ]);
+    const changes = parseWorkspaceChanges(rawChanges, Date.now());
+    if (branches !== undefined) {
+      changes.branches = branches;
     }
     await this.#saveChanges(changes);
     return changes;
@@ -1665,8 +1673,10 @@ fi`,
     if (busy()) {
       throw new Error("Sandbox still in use. Try again when the other work finishes.");
     }
-    const warning = await this.#profile.saveWithWarning(true);
-    const saved = await this.saveWorkspace();
+    const [warning, saved] = await Promise.all([
+      this.#profile.saveWithWarning(true),
+      this.saveWorkspace(),
+    ]);
     if (!saved || saved.changedWhilePacked) {
       throw new Error("No stable workspace backup. Try again once files stop changing.");
     }
@@ -1682,21 +1692,34 @@ fi`,
       await this.ready();
     }
     const force = options?.force === true;
-    const profile = this.#isRestoring() ? undefined : this.#profile.saveWithWarning(true);
-    let warning = force
-      ? (await inTime(profile ?? Promise.resolve(undefined), FORCED_SAVE_MS))?.value
-      : await profile;
-    try {
+    const profileWork = this.#isRestoring()
+      ? Promise.resolve(undefined)
+      : this.#profile.saveWithWarning(true);
+    const profilePromise = force
+      ? inTime(profileWork, FORCED_SAVE_MS).then((res) => res?.value)
+      : profileWork;
+    const workspacePromise = (async () => {
       if (!force) {
         await this.saveWorkspace();
       } else if ((await inTime(this.saveWorkspace(), FORCED_SAVE_MS)) === undefined) {
         throw new Error(`the machine did not answer within ${FORCED_SAVE_MS / MINUTE_MS} minutes`);
       }
-    } catch (error) {
+    })();
+    const [profileResult, workspaceResult] = await Promise.allSettled([
+      profilePromise,
+      workspacePromise,
+    ]);
+    if (profileResult.status === "rejected") {
+      throw profileResult.reason;
+    }
+    let warning = profileResult.value;
+    if (workspaceResult.status === "rejected") {
       if (!force) {
-        throw error;
+        throw workspaceResult.reason;
       }
-      warning = [warning, `Workspace not saved: ${formatError(error)}`].filter(Boolean).join("\n");
+      warning = [warning, `Workspace not saved: ${formatError(workspaceResult.reason)}`]
+        .filter(Boolean)
+        .join("\n");
     }
     await this.#destroy("stopped by owner", "asked");
     return warning;
@@ -2147,23 +2170,32 @@ fi`,
   /** Deletes `objects`, noted first so that the next backup finishes the job if this object is reset meanwhile. */
   async #deleteLoose(objects: Array<Loose>, keeping = new Set<string>()): Promise<void> {
     this.#loose.set(objects);
-    for (const { key, uploadId } of objects) {
-      if (uploadId !== undefined) {
-        // R2 leaves an object whose upload was completed as it is.
-        await this.#files
-          .resumeMultipartUpload(key, uploadId)
-          .abort()
-          .catch((error: unknown) => {
-            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-            console.log(
-              JSON.stringify({ event: "upload_not_aborted", key, error: formatError(error) }),
-            );
-          });
-      }
+    const uploads = objects.filter(
+      (item): item is Loose & { uploadId: string } => item.uploadId !== undefined,
+    );
+    if (uploads.length > 0) {
+      await Promise.all(
+        uploads.map(({ key, uploadId }) =>
+          // R2 leaves an object whose upload was completed as it is.
+          this.#files
+            .resumeMultipartUpload(key, uploadId)
+            .abort()
+            .catch((error: unknown) => {
+              // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+              console.log(
+                JSON.stringify({ event: "upload_not_aborted", key, error: formatError(error) }),
+              );
+            }),
+        ),
+      );
     }
     const keys = objects.flatMap(({ key }) => (keeping.has(key) ? [] : [key]));
+    const batches: Array<Array<string>> = [];
     for (let at = 0; at < keys.length; at += 1000) {
-      await this.#files.delete(keys.slice(at, at + 1000));
+      batches.push(keys.slice(at, at + 1000));
+    }
+    if (batches.length > 0) {
+      await Promise.all(batches.map((batch) => this.#files.delete(batch)));
     }
     this.#loose.set([]);
   }
@@ -2249,8 +2281,7 @@ CHECK`);
     if (this.#machine.paused) {
       await this.#machine.destroy("its files were deleted");
     }
-    const saved = await this.#loadWorkspace();
-    const owner = await this.#loadOwner();
+    const [saved, owner] = await Promise.all([this.#loadWorkspace(), this.#loadOwner()]);
     const folder = `workspaces/${owner}/${this.#agentId}`;
     const keys = new Set<string>([...backupKeys(folder), memoryKey(owner, this.#agentId)]);
     for (const key of [
@@ -2263,16 +2294,18 @@ CHECK`);
         keys.add(key);
       }
     }
-    for (const prefix of [`${folder}/backups/`, `${folder}/pieces/`]) {
-      let cursor: string | undefined;
-      do {
-        const page = await this.#files.list({ prefix, ...(cursor !== undefined && { cursor }) });
-        for (const { key } of page.objects) {
-          keys.add(key);
-        }
-        cursor = page.truncated ? page.cursor : undefined;
-      } while (cursor !== undefined);
-    }
+    await Promise.all(
+      [`${folder}/backups/`, `${folder}/pieces/`].map(async (prefix) => {
+        let cursor: string | undefined;
+        do {
+          const page = await this.#files.list({ prefix, ...(cursor !== undefined && { cursor }) });
+          for (const { key } of page.objects) {
+            keys.add(key);
+          }
+          cursor = page.truncated ? page.cursor : undefined;
+        } while (cursor !== undefined);
+      }),
+    );
     await this.#saveWorkspaceRecord(undefined);
     this.#writeWorkspaceSync({ kind: "clean" });
     const loose = this.#loose.get();
@@ -2399,9 +2432,16 @@ CHECK`);
         if (this.#machine.running || (this.#isRestoring() && this.#machine.paused)) {
           await this.#machine.destroy("its files were not restored");
         }
-        const settings =
-          this.#usesSettings() || this.#profile.selected ? await this.#loadSettings() : undefined;
-        const owner = await this.#loadOwner();
+        const needsPreferred = this.#machine.memoryTier || this.managedNetwork;
+        const [settings, owner, allowedDomains, preferred, saved] = await Promise.all([
+          this.#usesSettings() || this.#profile.selected
+            ? this.#loadSettings()
+            : Promise.resolve(undefined),
+          this.#loadOwner(),
+          this.#loadAllowedDomains(),
+          needsPreferred ? this.#size.preferred() : Promise.resolve(undefined),
+          this.#loadWorkspace(),
+        ]);
         if (settings) {
           this.#profile.select(settings.profile);
         }
@@ -2411,33 +2451,27 @@ CHECK`);
         ) {
           throw new Error("This machine cannot load a repository or Chrome profile");
         }
-        const allowedDomains = await this.#loadAllowedDomains();
         this.#routingEnabled ||= settings !== undefined && settings.route !== "off";
-        await this.#intercept(owner, allowedDomains, this.#routingEnabled);
+        await Promise.all([
+          this.#intercept(owner, allowedDomains, this.#routingEnabled),
+          this.#awake(),
+        ]);
         if (epoch !== this.#host.epoch) {
           return;
         }
         const image = this.#machine.image;
         const minimum = this.#machine.instance;
-        let preferred;
         let target = minimum;
         if (this.#machine.memoryTier) {
-          preferred = await this.#size.preferred();
-          if (!hasLostWork || !this.#machine.paused) {
+          if (preferred !== undefined && (!hasLostWork || !this.#machine.paused)) {
             target = within(preferredSize(preferred), this.#machine.sizes);
           }
           this.#running = minimum;
         } else {
-          preferred = this.managedNetwork ? await this.#size.preferred() : undefined;
           this.#running = startSize(minimum, preferred);
           target = this.#running;
         }
-        const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
-        await this.#awake();
-        if (epoch !== this.#host.epoch) {
-          return;
-        }
         this.#cpu = undefined;
         this.#startedAt = startedAt;
         this.#allocatedAt = Date.now();
@@ -3009,6 +3043,7 @@ CHECK`);
   /** Starts the machine, if need be, for something that may use the agent's code and secrets as they are now. */
   async #enter(reason: WakeReason): Promise<void> {
     await this.#start(this.#host.epoch, reason);
+    let checkoutWait: Promise<void> | undefined;
     if (this.#project.get() !== undefined) {
       if (!this.#checkout) {
         const checkout = this.#readProject(READ_CHECKOUT).then((result) =>
@@ -3021,9 +3056,9 @@ CHECK`);
           }
         });
       }
-      await this.#checkout;
+      checkoutWait = this.#checkout;
     }
-    await this.#refreshSecrets();
+    await Promise.all([checkoutWait, this.#refreshSecrets()]);
   }
 
   async #readProject(command: typeof READ_CHECKOUT | typeof AWAIT_PROJECT): Promise<string> {

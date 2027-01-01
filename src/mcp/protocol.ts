@@ -203,12 +203,7 @@ export function isValidRasterImage(bytes: Uint8Array, mimeType: string): boolean
 }
 
 function decodeBase64Bytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
+  return new Uint8Array(Buffer.from(b64, "base64"));
 }
 
 function scrubBase64Payloads(text: string, extraSecrets?: ReadonlyArray<string>): string {

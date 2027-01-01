@@ -1643,7 +1643,13 @@ export class Agent extends DurableObject<Env> {
         });
         const baseOnWake = instrumented.onWake;
         const pi = await Harness.open(
-          withStoredImages(storage, images),
+          withStoredImages(storage, images, {
+            // Agents created after externalized images shipped (22 Dec 2026) store only small `stored:` refs in SQLite.
+            fastScan: () => {
+              const record = this.ctx.storage.kv.get<AgentRecord>("record");
+              return record === undefined || record.createdAt >= Date.UTC(2026, 11, 24);
+            },
+          }),
           {
             ...instrumented,
             onWake: (wake: Wake) => {
@@ -2002,12 +2008,31 @@ export class Agent extends DurableObject<Env> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
         const control = this.#controlFor(owner);
-        const [tools, connectors, problems] = await Promise.all([
-          control.connectorCatalog(),
-          control.connectorList(),
-          // A Control from before 30 December 2026 can't say.
-          control.connectorProblems().catch(() => []),
-        ]);
+        const fallback = async () => {
+          const [fallbackTools, fallbackConnectors, fallbackProblems] = await Promise.all([
+            control.connectorCatalog(),
+            control.connectorList(),
+            // A Control from before 30 December 2026 can't say.
+            control.connectorProblems().catch(() => []),
+          ]);
+          return {
+            catalog: fallbackTools,
+            connectors: fallbackConnectors,
+            problems: fallbackProblems,
+          };
+        };
+        const {
+          catalog: tools,
+          connectors,
+          problems,
+        } = await (typeof control.agentConnections === "function"
+          ? control.agentConnections().catch(async (error: unknown) => {
+              if (!missingMethod(error, "agentConnections")) {
+                throw error;
+              }
+              return fallback();
+            })
+          : fallback());
         return { catalog: agentCatalog(tools, connectors), connectors, problems };
       } catch (error) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -2064,15 +2089,22 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     const owner = await this.#owner();
-    for (const id of ids) {
-      const file = await this.#controlFor(owner).getFile(owner, id);
-      const problem =
-        file &&
-        (await this.#attachments.bring(this.env.FILES, file, this.#executionEnv(), context));
-      if (problem !== undefined) {
-        throw new Error(problem);
-      }
-    }
+    const control = this.#controlFor(owner);
+    const env = this.#executionEnv();
+    const queue = [...ids];
+    // agent-default (not a user rule): 2027-01-01 — bounded concurrency keeps DO memory below 128 MiB when copying attachments.
+    await Promise.all(
+      Array.from({ length: Math.min(4, queue.length) }, async () => {
+        for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+          const file = await control.getFile(owner, id);
+          const problem =
+            file && (await this.#attachments.bring(this.env.FILES, file, env, context));
+          if (problem !== undefined) {
+            throw new Error(problem);
+          }
+        }
+      }),
+    );
   }
 
   loadKnowledgeBase(): Promise<boolean> {
@@ -2223,36 +2255,58 @@ export class Agent extends DurableObject<Env> {
     const chunks: Array<{ key: string; etag: string; table: string; path: string }> = [];
     let bytes = 0;
     const months = new Set<string>();
-    for (const table of ARCHIVED_TABLES) {
-      let cursor: string | undefined;
-      do {
-        const listed = await this.env.FILES.list({
-          prefix: `${archivePrefix(owner)}${table}/`,
-          ...(cursor !== undefined && { cursor }),
-        });
-        for (const object of listed.objects) {
-          const part = partOf(object.key);
-          if (part === undefined || !wanted(part.month)) {
-            continue;
+    const pendingDownloads: Array<{
+      key: string;
+      etag: string;
+      table: (typeof ARCHIVED_TABLES)[number];
+      path: string;
+    }> = [];
+    await Promise.all(
+      ARCHIVED_TABLES.map(async (table) => {
+        let cursor: string | undefined;
+        do {
+          const listed = await this.env.FILES.list({
+            prefix: `${archivePrefix(owner)}${table}/`,
+            ...(cursor !== undefined && { cursor }),
+          });
+          for (const object of listed.objects) {
+            const part = partOf(object.key);
+            if (part === undefined || !wanted(part.month)) {
+              continue;
+            }
+            months.add(part.month);
+            if (have.get(object.key) === object.etag) {
+              continue;
+            }
+            const path = `${dir}/raw/${object.key.slice(archivePrefix(owner).length)}`;
+            pendingDownloads.push({ key: object.key, etag: object.etag, table, path });
           }
-          months.add(part.month);
-          if (have.get(object.key) === object.etag) {
-            continue;
-          }
-          const body = await this.env.FILES.get(object.key);
+          cursor = listed.truncated ? listed.cursor : undefined;
+        } while (cursor !== undefined);
+      }),
+    );
+    const parentDirs = [
+      ...new Set(pendingDownloads.map(({ path }) => path.slice(0, path.lastIndexOf("/")))),
+    ];
+    if (parentDirs.length > 0) {
+      await run(["mkdir", "-p", ...parentDirs]);
+    }
+    const downloadQueue = [...pendingDownloads];
+    // agent-default (not a user rule): 2027-01-01 — bounded concurrency keeps archive chunk transfers within DO memory.
+    await Promise.all(
+      Array.from({ length: Math.min(4, downloadQueue.length) }, async () => {
+        for (let item = downloadQueue.shift(); item !== undefined; item = downloadQueue.shift()) {
+          const body = await this.env.FILES.get(item.key);
           if (body === null) {
             continue;
           }
-          const path = `${dir}/raw/${object.key.slice(archivePrefix(owner).length)}`;
-          await run(["mkdir", "-p", path.slice(0, path.lastIndexOf("/"))]);
           const content = new Uint8Array(await body.arrayBuffer());
-          written(await machine.writeFile(path, content, context), path);
+          written(await machine.writeFile(item.path, content, context), item.path);
           bytes += content.byteLength;
-          chunks.push({ key: object.key, etag: object.etag, table, path });
+          chunks.push(item);
         }
-        cursor = listed.truncated ? listed.cursor : undefined;
-      } while (cursor !== undefined);
-    }
+      }),
+    );
     const schema = await sessions.exportSchema();
     const wholeRows = `${dir}/whole.jsonl`;
     written(await machine.writeFile(wholeRows, "", context), wholeRows);
@@ -4655,14 +4709,10 @@ export class Agent extends DurableObject<Env> {
             };
           }
           const ids = args["tree"] === true ? await ctrl.agentTree(owner, id) : [id];
-          const stopped: Array<string> = [];
-          for (const targetId of ids) {
-            if (targetId === self) {
-              continue;
-            }
-            await exports.Agent.getByName(targetId).stop(self, owner);
-            stopped.push(targetId);
-          }
+          const stopped = ids.filter((targetId) => targetId !== self);
+          await Promise.all(
+            stopped.map((targetId) => exports.Agent.getByName(targetId).stop(self, owner)),
+          );
           return {
             output: [
               {
@@ -4698,38 +4748,44 @@ export class Agent extends DurableObject<Env> {
           }
           const owner = await this.#owner();
           const ctrl = this.#controlFor(owner);
-          const lines: Array<string> = [];
-          let isError = false;
-          for (const id of new Set(ids)) {
-            const agent = await ctrl.agent(owner, id);
-            if (agent === undefined) {
-              isError = true;
-              lines.push(`No agent ${id}. Use agents_list.`);
-              continue;
-            }
-            const { archived, busy, waiting } =
-              id === self
-                ? { archived: [], ...(await this.#archiveOnceDone(owner)) }
-                : await ctrl.archiveAtRest(owner, id);
-            if (busy.length > 0) {
-              isError = true;
-              lines.push(`Not archived: ${agent.name} (${id}). Still at work: ${busy.join(", ")}.`);
-            } else if (waiting.length > 0) {
-              isError = true;
-              lines.push(
-                `Not archived: ${agent.name} (${id}). Not finished, a watch or a schedule will wake: ${waiting.join(", ")}. If that is to end, the agent that has it stops it first.`,
-              );
-            } else if (id === self) {
-              lines.push(
-                "You will be archived once this turn has ended if it succeeds with nothing left for your owner to answer.",
-              );
-            } else {
+          const uniqueIds = [...new Set(ids)];
+          const outcomes = await Promise.all(
+            uniqueIds.map(async (id) => {
+              const agent = await ctrl.agent(owner, id);
+              if (agent === undefined) {
+                return { isError: true, line: `No agent ${id}. Use agents_list.` };
+              }
+              const { archived, busy, waiting } =
+                id === self
+                  ? { archived: [], ...(await this.#archiveOnceDone(owner)) }
+                  : await ctrl.archiveAtRest(owner, id);
+              if (busy.length > 0) {
+                return {
+                  isError: true,
+                  line: `Not archived: ${agent.name} (${id}). Still at work: ${busy.join(", ")}.`,
+                };
+              }
+              if (waiting.length > 0) {
+                return {
+                  isError: true,
+                  line: `Not archived: ${agent.name} (${id}). Not finished, a watch or a schedule will wake: ${waiting.join(", ")}. If that is to end, the agent that has it stops it first.`,
+                };
+              }
+              if (id === self) {
+                return {
+                  isError: false,
+                  line: "You will be archived once this turn has ended if it succeeds with nothing left for your owner to answer.",
+                };
+              }
               const below = archived.length - 1;
-              lines.push(
-                `Archived ${agent.name} (${id})${below > 0 ? ` and ${below} below it` : ""}.`,
-              );
-            }
-          }
+              return {
+                isError: false,
+                line: `Archived ${agent.name} (${id})${below > 0 ? ` and ${below} below it` : ""}.`,
+              };
+            }),
+          );
+          const isError = outcomes.some((outcome) => outcome.isError);
+          const lines = outcomes.map((outcome) => outcome.line);
           return {
             output: [{ type: "text", text: lines.join("\n") || "No agents to archive." }],
             isError,
@@ -5476,35 +5532,39 @@ export class Agent extends DurableObject<Env> {
       return text;
     }
     const control = this.#controlFor(envelope.owner);
-    const images: Array<ImageContent> = [];
-    for (const { id } of envelope.files) {
-      const file = await control.getFile(envelope.owner, id);
-      if (
-        file !== undefined &&
-        (/^audio\/(?:x-)?wav(?:;|$)/i.test(file.contentType) || /\.wav$/i.test(file.name))
-      ) {
-        const isHeard = file.size <= MOST_HEARD;
-        const bytes = isHeard ? await this.env.FILES.get(file.r2Key) : null;
-        const block = !isHeard
-          ? TOO_LONG_TO_HEAR
-          : bytes === null
-            ? "Missing WAV file."
-            : audioBlock(new Uint8Array(await bytes.arrayBuffer()), "audio/wav");
-        if (typeof block === "string") {
-          text += `\n${file.name}: ${block}`;
-        } else {
-          images.push(storedBlock(block, this.#images()));
+    const items = await Promise.all(
+      envelope.files.map(async ({ id }) => {
+        const file = await control.getFile(envelope.owner, id);
+        if (
+          file !== undefined &&
+          (/^audio\/(?:x-)?wav(?:;|$)/i.test(file.contentType) || /\.wav$/i.test(file.name))
+        ) {
+          const isHeard = file.size <= MOST_HEARD;
+          const bytes = isHeard ? await this.env.FILES.get(file.r2Key) : null;
+          const block = !isHeard
+            ? TOO_LONG_TO_HEAR
+            : bytes === null
+              ? "Missing WAV file."
+              : audioBlock(new Uint8Array(await bytes.arrayBuffer()), "audio/wav");
+          return typeof block === "string"
+            ? { note: `\n${file.name}: ${block}` }
+            : { image: storedBlock(block, this.#images()) };
         }
-        continue;
-      }
-      const image =
-        file === undefined
-          ? undefined
-          : await imageBlock(file, async () =>
-              (await this.env.FILES.get(file.r2Key))?.arrayBuffer(),
-            );
-      if (image !== undefined) {
-        images.push(image);
+        const image =
+          file === undefined
+            ? undefined
+            : await imageBlock(file, async () =>
+                (await this.env.FILES.get(file.r2Key))?.arrayBuffer(),
+              );
+        return image === undefined ? {} : { image };
+      }),
+    );
+    const images: Array<ImageContent> = [];
+    for (const item of items) {
+      if ("note" in item && item.note !== undefined) {
+        text += item.note;
+      } else if ("image" in item && item.image !== undefined) {
+        images.push(item.image);
       }
     }
     return images.length === 0 ? text : [{ type: "text", text }, ...images];
@@ -5871,11 +5931,13 @@ export class Agent extends DurableObject<Env> {
         this.#applyTurn({ kind: "selfArchiveCancelled" });
       });
       await this.#abortRun(by);
-      await this.#runnerTarget?.stop();
-      await this.schedules.remove();
-      await this.portals.close();
+      await Promise.all([
+        this.#runnerTarget?.stop(),
+        this.schedules.remove(),
+        this.portals.close(),
+        this.#owner().then((resolved) => this.#controlFor(resolved).unwatch(this.#selfId())),
+      ]);
       const stopped = await this.sandbox.stop({ force: true });
-      await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
       return stopped;
     });
     await this.#reconcile();
@@ -6538,18 +6600,23 @@ export class Agent extends DurableObject<Env> {
   }
 
   async status(): Promise<AgentStatus> {
-    const record = await this.ctx.storage.get<AgentRecord>("record");
-    const workspace = await this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace");
-    const pi = await this.harness.pi();
-    const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-    const usage = await pi.usage(BACKGROUND_CONTEXT);
+    const [record, workspace, pi] = await Promise.all([
+      this.ctx.storage.get<AgentRecord>("record"),
+      this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
+      this.harness.pi(),
+    ]);
+    const [live, usage, pending] = await Promise.all([
+      pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT),
+      pi.usage(BACKGROUND_CONTEXT),
+      this.harness.pending(),
+    ]);
     const totals = sumUsage(usage.models);
     const result: AgentStatus = {
       id: this.#selfId(),
       target: record?.target ?? "sandbox",
       busy: live?.run !== undefined,
       sandbox: this.#runnerTarget !== undefined ? this.#runnerTarget.running : this.sandbox.running,
-      pending: (await this.harness.pending()).map(({ operationId, status }) => ({
+      pending: pending.map(({ operationId, status }) => ({
         operationId,
         status,
       })),
@@ -6644,10 +6711,16 @@ export class Agent extends DurableObject<Env> {
   }
 
   async usage(): Promise<AgentUsage> {
-    const { models } = await (await this.harness.pi()).usage(BACKGROUND_CONTEXT);
-    const { requests, tools } = await historyCounts(this.ctx.storage.kv, (after) =>
-      this.#history(after),
-    );
+    const recordPromise = this.ctx.storage.get<AgentRecord>("record");
+    const [{ models }, { requests, tools }, billed] = await Promise.all([
+      this.harness.pi().then((pi) => pi.usage(BACKGROUND_CONTEXT)),
+      historyCounts(this.ctx.storage.kv, (after) => this.#history(after)),
+      recordPromise.then((record) =>
+        record === undefined
+          ? undefined
+          : this.#controlFor(record.owner).billedOf(record.owner, record.id),
+      ),
+    ]);
     const usage: AgentUsage = {
       models: Object.entries(usageByModel(models)).map(([model, used]) => ({
         model,
@@ -6655,11 +6728,8 @@ export class Agent extends DurableObject<Env> {
         ...used,
       })),
       tools: [...tools.values()],
+      ...(billed !== undefined && { billed }),
     };
-    const record = await this.ctx.storage.get<AgentRecord>("record");
-    if (record !== undefined) {
-      usage.billed = await this.#controlFor(record.owner).billedOf(record.owner, record.id);
-    }
     return usage;
   }
 

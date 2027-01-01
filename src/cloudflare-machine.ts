@@ -109,8 +109,10 @@ export class CloudflareMachine implements SandboxMachine {
   }
   async configure({ egress, routed, allowedDomains }: MachineNetwork) {
     const binding = egress();
-    await this.#container.interceptAllOutboundHttp(binding);
-    await this.#container.interceptOutboundHttps("*", binding);
+    await Promise.all([
+      this.#container.interceptAllOutboundHttp(binding),
+      this.#container.interceptOutboundHttps("*", binding),
+    ]);
     this.#routed = routed;
     this.#internet = allowedDomains === undefined;
   }

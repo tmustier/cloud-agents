@@ -175,21 +175,11 @@ function obj(args: JsonObject, key: string): JsonObject | undefined {
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x80_00;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
 function base64ToBytes(encoded: string): Uint8Array {
-  const binary = atob(encoded);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
+  return new Uint8Array(Buffer.from(encoded, "base64"));
 }
 
 async function apiJson(
@@ -618,15 +608,19 @@ export function createRemoteSurface(
           params.set("shared", "1");
         }
         const qs = params.size > 0 ? `?${params.toString()}` : "";
-        let rows = await apiArray(api, "GET", `/agents${qs}`);
+        const [fetchedRows, searchResult, resolvedProjectId] = await Promise.all([
+          apiArray(api, "GET", `/agents${qs}`),
+          query !== undefined && query !== ""
+            ? apiObject(api, "GET", `/search?q=${encodeURIComponent(query)}&tasks=include`)
+            : Promise.resolve(undefined),
+          projectFilter !== undefined && projectFilter !== ""
+            ? resolveProjectId(api, projectFilter).catch(() => projectFilter)
+            : Promise.resolve(undefined),
+        ]);
+        let rows = fetchedRows;
 
         let searchMatches: JsonObject | undefined;
-        if (query !== undefined && query !== "") {
-          const searchResult = await apiObject(
-            api,
-            "GET",
-            `/search?q=${encodeURIComponent(query)}&tasks=include`,
-          );
+        if (searchResult !== undefined) {
           searchMatches = searchResult;
           const ids = new Set<string>();
           if (Array.isArray(searchResult["ids"])) {
@@ -648,9 +642,8 @@ export function createRemoteSurface(
           rows = rows.filter((row) => typeof row["id"] === "string" && ids.has(row["id"]));
         }
 
-        if (projectFilter !== undefined && projectFilter !== "") {
-          const resolvedId = await resolveProjectId(api, projectFilter).catch(() => projectFilter);
-          rows = rows.filter((row) => row["project"] === resolvedId);
+        if (resolvedProjectId !== undefined) {
+          rows = rows.filter((row) => row["project"] === resolvedProjectId);
         }
         if (statusFilter !== undefined) {
           rows = rows.filter((row) => row["status"] === statusFilter);
@@ -754,79 +747,89 @@ export function createRemoteSurface(
         );
         const wakeSandbox = bool(args, "wakeSandbox") === true;
 
-        const out = new Map<string, unknown>([["agentId", agentId]]);
-
+        const validSections = new Set([
+          "status",
+          "transcript",
+          "changes",
+          "usage",
+          "watches",
+          "schedules",
+          "egress",
+          "entries",
+          "since_asked",
+          "sandbox_files",
+        ]);
         for (const section of sections) {
-          switch (section) {
-            case "status":
-              out.set("status", await apiObject(api, "GET", `/agents/${encodedId}`));
-              break;
-            case "transcript": {
-              const { data } = await apiJson(api, "GET", `/agents/${encodedId}/transcript`);
-              out.set(
-                "transcript",
-                wrapUntrustedData("transcript", summarizeTranscript(data, transcriptTail), {
-                  agentId,
-                }),
-              );
-              break;
-            }
-            case "changes": {
-              const raw = await apiObject(api, "GET", `/agents/${encodedId}/changes`);
-              out.set(
-                "changes",
-                wrapUntrustedData("changes", summarizeChanges(raw, maxDiffChars), { agentId }),
-              );
-              break;
-            }
-            case "usage":
-              out.set("usage", (await apiJson(api, "GET", `/agents/${encodedId}/usage`)).data);
-              break;
-            case "watches":
-              out.set("watches", (await apiJson(api, "GET", `/agents/${encodedId}/watches`)).data);
-              break;
-            case "schedules":
-              out.set(
-                "schedules",
-                (await apiJson(api, "GET", `/agents/${encodedId}/schedules`)).data,
-              );
-              break;
-            case "egress":
-              out.set(
-                "egress",
-                (await apiJson(api, "GET", `/agents/${encodedId}/egress?limit=${egressLimit}`))
-                  .data,
-              );
-              break;
-            case "entries": {
-              const path =
-                throughEntry !== undefined
-                  ? `/agents/${encodedId}/entries?through=${throughEntry}`
-                  : `/agents/${encodedId}/snapshot`;
-              const { data } = await apiJson(api, "GET", path);
-              out.set("entries", wrapUntrustedData("entries", data, { agentId }));
-              break;
-            }
-            case "since_asked": {
-              const { data } = await apiJson(api, "GET", `/agents/${encodedId}/since-asked`);
-              out.set("since_asked", wrapUntrustedData("since_asked", data, { agentId }));
-              break;
-            }
-            case "sandbox_files": {
-              if (!wakeSandbox) {
-                throw new Error(
-                  'Including "sandbox_files" wakes a stopped sandbox. Pass wakeSandbox: true to confirm.',
-                );
-              }
-              const { data } = await apiJson(api, "GET", `/agents/${encodedId}/files`);
-              out.set("sandbox_files", wrapUntrustedData("sandbox_files", data, { agentId }));
-              break;
-            }
-            default:
-              throw new Error(`Unknown inspect section: ${section}`);
+          if (!validSections.has(section)) {
+            throw new Error(`Unknown inspect section: ${section}`);
+          }
+          if (section === "sandbox_files" && !wakeSandbox) {
+            throw new Error(
+              'Including "sandbox_files" wakes a stopped sandbox. Pass wakeSandbox: true to confirm.',
+            );
           }
         }
-        return jsonResult(Object.fromEntries(out));
+        const entries = await Promise.all(
+          sections.map(async (section): Promise<[string, unknown]> => {
+            switch (section) {
+              case "status":
+                return ["status", await apiObject(api, "GET", `/agents/${encodedId}`)];
+              case "transcript": {
+                const { data } = await apiJson(api, "GET", `/agents/${encodedId}/transcript`);
+                return [
+                  "transcript",
+                  wrapUntrustedData("transcript", summarizeTranscript(data, transcriptTail), {
+                    agentId,
+                  }),
+                ];
+              }
+              case "changes": {
+                const raw = await apiObject(api, "GET", `/agents/${encodedId}/changes`);
+                return [
+                  "changes",
+                  wrapUntrustedData("changes", summarizeChanges(raw, maxDiffChars), { agentId }),
+                ];
+              }
+              case "usage":
+                return ["usage", (await apiJson(api, "GET", `/agents/${encodedId}/usage`)).data];
+              case "watches":
+                return [
+                  "watches",
+                  (await apiJson(api, "GET", `/agents/${encodedId}/watches`)).data,
+                ];
+              case "schedules":
+                return [
+                  "schedules",
+                  (await apiJson(api, "GET", `/agents/${encodedId}/schedules`)).data,
+                ];
+              case "egress":
+                return [
+                  "egress",
+                  (await apiJson(api, "GET", `/agents/${encodedId}/egress?limit=${egressLimit}`))
+                    .data,
+                ];
+              case "entries": {
+                const path =
+                  throughEntry !== undefined
+                    ? `/agents/${encodedId}/entries?through=${throughEntry}`
+                    : `/agents/${encodedId}/snapshot`;
+                const { data } = await apiJson(api, "GET", path);
+                return ["entries", wrapUntrustedData("entries", data, { agentId })];
+              }
+              case "since_asked": {
+                const { data } = await apiJson(api, "GET", `/agents/${encodedId}/since-asked`);
+                return ["since_asked", wrapUntrustedData("since_asked", data, { agentId })];
+              }
+              case "sandbox_files": {
+                const { data } = await apiJson(api, "GET", `/agents/${encodedId}/files`);
+                return ["sandbox_files", wrapUntrustedData("sandbox_files", data, { agentId })];
+              }
+              default:
+                throw new Error(`Unknown inspect section: ${section}`);
+            }
+          }),
+        );
+        return jsonResult(Object.fromEntries([["agentId", agentId], ...entries]));
       },
     },
     {
@@ -1216,73 +1219,107 @@ export function createRemoteSurface(
         const results: JsonObject = { agentId };
 
         const name = str(args, "name");
-        if (name !== undefined) {
-          results["name"] = await apiObject(api, "POST", `/agents/${encodedId}/name`, { name });
-        }
         const model = str(args, "model");
         const thinking = str(args, "thinking");
         const speed = str(args, "speed");
-        if (model !== undefined || thinking !== undefined || speed !== undefined) {
-          results["settings"] = await apiObject(api, "POST", `/agents/${encodedId}/settings`, {
-            ...(model !== undefined && { model }),
-            ...(thinking !== undefined && { thinking }),
-            ...(speed !== undefined && { speed }),
-          });
-        }
-        if (Object.hasOwn(args, "project")) {
-          const rawProject = args["project"];
-          const projectId =
-            rawProject === null
-              ? null
-              : typeof rawProject === "string"
-                ? await resolveProjectId(api, rawProject)
-                : undefined;
-          if (projectId === undefined) {
-            throw new Error("project must be a string or null");
-          }
-          results["project"] = await apiObject(api, "POST", `/agents/${encodedId}/project`, {
-            project: projectId,
-          });
+        const hasProject = Object.hasOwn(args, "project");
+        const rawProject = args["project"];
+        if (hasProject && rawProject !== null && typeof rawProject !== "string") {
+          throw new Error("project must be a string or null");
         }
         const sharing = str(args, "sharing");
-        if (sharing !== undefined) {
-          results["sharing"] = await apiObject(api, "POST", `/agents/${encodedId}/sharing`, {
-            sharing,
-          });
-        }
-        if (Object.hasOwn(args, "profile")) {
-          const rawProfile = args["profile"];
-          if (rawProfile !== null && typeof rawProfile !== "string") {
-            throw new Error("profile must be a string or null");
-          }
-          results["profile"] = await apiObject(api, "PUT", `/agents/${encodedId}/profile`, {
-            profile: rawProfile,
-          });
+        const hasProfile = Object.hasOwn(args, "profile");
+        const rawProfile = args["profile"];
+        if (hasProfile && rawProfile !== null && typeof rawProfile !== "string") {
+          throw new Error("profile must be a string or null");
         }
         const network = str(args, "network");
-        if (network !== undefined) {
-          results["network"] = await apiObject(api, "PUT", `/agents/${encodedId}/network`, {
-            route: network,
-          });
-        }
         const pinned = bool(args, "pinned");
-        if (pinned !== undefined) {
-          results["pinned"] = await apiObject(api, "POST", `/agents/${encodedId}/pin`, { pinned });
-        }
         const seenThrough = int(args, "seenThrough");
+        const hasLater = Object.hasOwn(args, "later");
+
+        const tasks: Array<Promise<void>> = [];
+        if (name !== undefined) {
+          tasks.push(
+            apiObject(api, "POST", `/agents/${encodedId}/name`, { name }).then((res) => {
+              results["name"] = res;
+            }),
+          );
+        }
+        if (model !== undefined || thinking !== undefined || speed !== undefined) {
+          tasks.push(
+            apiObject(api, "POST", `/agents/${encodedId}/settings`, {
+              ...(model !== undefined && { model }),
+              ...(thinking !== undefined && { thinking }),
+              ...(speed !== undefined && { speed }),
+            }).then((res) => {
+              results["settings"] = res;
+            }),
+          );
+        }
+        if (hasProject) {
+          tasks.push(
+            (async () => {
+              const projectId =
+                rawProject === null ? null : await resolveProjectId(api, String(rawProject));
+              results["project"] = await apiObject(api, "POST", `/agents/${encodedId}/project`, {
+                project: projectId,
+              });
+            })(),
+          );
+        }
+        if (sharing !== undefined) {
+          tasks.push(
+            apiObject(api, "POST", `/agents/${encodedId}/sharing`, { sharing }).then((res) => {
+              results["sharing"] = res;
+            }),
+          );
+        }
+        if (hasProfile || network !== undefined) {
+          tasks.push(
+            (async () => {
+              if (hasProfile) {
+                results["profile"] = await apiObject(api, "PUT", `/agents/${encodedId}/profile`, {
+                  profile: rawProfile,
+                });
+              }
+              if (network !== undefined) {
+                results["network"] = await apiObject(api, "PUT", `/agents/${encodedId}/network`, {
+                  route: network,
+                });
+              }
+            })(),
+          );
+        }
+        if (pinned !== undefined) {
+          tasks.push(
+            apiObject(api, "POST", `/agents/${encodedId}/pin`, { pinned }).then((res) => {
+              results["pinned"] = res;
+            }),
+          );
+        }
         if (seenThrough !== undefined) {
-          results["seen"] = await apiObject(api, "POST", `/agents/${encodedId}/seen`, {
-            through: seenThrough,
-          });
+          tasks.push(
+            apiObject(api, "POST", `/agents/${encodedId}/seen`, { through: seenThrough }).then(
+              (res) => {
+                results["seen"] = res;
+              },
+            ),
+          );
         }
-        if (Object.hasOwn(args, "later")) {
-          results["later"] = await apiObject(api, "POST", `/agents/${encodedId}/later`, {
-            until: args["later"],
-          });
+        if (hasLater) {
+          tasks.push(
+            apiObject(api, "POST", `/agents/${encodedId}/later`, { until: args["later"] }).then(
+              (res) => {
+                results["later"] = res;
+              },
+            ),
+          );
         }
-        if (Object.keys(results).length === 1) {
+        if (tasks.length === 0) {
           throw new Error("Provide at least one configuration field to update.");
         }
+        await Promise.all(tasks);
         return jsonResult(results);
       },
     },
@@ -1644,32 +1681,53 @@ export function createRemoteSurface(
         const id = String(begun["id"]);
         const upload = String(begun["upload"]);
         const partSize = typeof begun["partSize"] === "number" ? begun["partSize"] : PART_SIZE;
-        const parts: Array<{ part: number; etag: string }> = [];
+        const chunks: Array<{ partNum: number; chunk: Uint8Array }> = [];
         for (
           let offset = 0, partNum = 1;
           offset < bytes.byteLength;
           offset += partSize, partNum++
         ) {
-          const chunk = bytes.subarray(offset, Math.min(offset + partSize, bytes.byteLength));
-          const partRes = await api.request(
-            "PUT",
-            `/files/${encodePathSegment(id, "fileId")}/parts/${partNum}?upload=${encodeURIComponent(upload)}${agentParam}`,
-            {
-              body: chunk,
-              contentType: "application/octet-stream",
-              headers: { "content-length": String(chunk.byteLength) },
-            },
-          );
-          const partText = TEXT_DECODER.decode(partRes.body);
-          if (partRes.status >= 400) {
-            throw new Error(`PUT part ${partNum}: ${partRes.status} ${partText}`);
-          }
-          const partJson: unknown = JSON.parse(partText);
-          if (!isJsonObject(partJson) || typeof partJson["etag"] !== "string") {
-            throw new Error(`Invalid part ${partNum} response`);
-          }
-          parts.push({ part: partNum, etag: partJson["etag"] });
+          chunks.push({
+            partNum,
+            chunk: bytes.subarray(offset, Math.min(offset + partSize, bytes.byteLength)),
+          });
         }
+        const parts: Array<{ part: number; etag: string }> = Array.from({ length: chunks.length });
+        let nextIndex = 0;
+        const encodedFileId = encodePathSegment(id, "fileId");
+        const encodedUpload = encodeURIComponent(upload);
+        // agent-default (not a user rule): 2027-01-01 — concurrent multipart file upload chunks.
+        await Promise.all(
+          Array.from({ length: Math.min(4, chunks.length) }, async () => {
+            for (;;) {
+              const index = nextIndex;
+              nextIndex += 1;
+              const entry = chunks[index];
+              if (entry === undefined) {
+                return;
+              }
+              const { partNum, chunk } = entry;
+              const partRes = await api.request(
+                "PUT",
+                `/files/${encodedFileId}/parts/${partNum}?upload=${encodedUpload}${agentParam}`,
+                {
+                  body: chunk,
+                  contentType: "application/octet-stream",
+                  headers: { "content-length": String(chunk.byteLength) },
+                },
+              );
+              const partText = TEXT_DECODER.decode(partRes.body);
+              if (partRes.status >= 400) {
+                throw new Error(`PUT part ${partNum}: ${partRes.status} ${partText}`);
+              }
+              const partJson: unknown = JSON.parse(partText);
+              if (!isJsonObject(partJson) || typeof partJson["etag"] !== "string") {
+                throw new Error(`Invalid part ${partNum} response`);
+              }
+              parts[index] = { part: partNum, etag: partJson["etag"] };
+            }
+          }),
+        );
         return jsonResult(
           await apiObject(
             api,

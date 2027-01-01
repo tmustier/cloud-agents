@@ -128,14 +128,16 @@ export class Schedules extends LifecycleCapability {
 
   /** Has each schedule that rests without being paused come due again at its time, as when the agent runs again. */
   async resume(): Promise<void> {
-    for (const schedule of this.#all()) {
-      if (
+    const due = this.#all().filter(
+      (schedule) =>
         (schedule.isPaused !== true || inProgress(schedule)) &&
-        this.lifecycleServices?.jobs.get(schedule.id) === undefined
-      ) {
-        await this.#push(schedule.id, inProgress(schedule) ? Date.now() : schedule.nextAt);
-      }
-    }
+        this.lifecycleServices?.jobs.get(schedule.id) === undefined,
+    );
+    await Promise.all(
+      due.map((schedule) =>
+        this.#push(schedule.id, inProgress(schedule) ? Date.now() : schedule.nextAt),
+      ),
+    );
   }
 
   list(): Array<Schedule> {
@@ -153,8 +155,7 @@ export class Schedules extends LifecycleCapability {
       kept.id,
       JSON.stringify(kept),
     );
-    await this.#push(kept.id, kept.nextAt);
-    await this.#publish();
+    await Promise.all([this.#push(kept.id, kept.nextAt), this.#publish()]);
     return publicPart(kept);
   }
 
@@ -181,8 +182,7 @@ export class Schedules extends LifecycleCapability {
       command: { seconds, output: "", ...(doing && { doing }) },
     };
     this.#sql.exec("INSERT INTO schedules (id, schedule) VALUES (?, ?)", id, JSON.stringify(kept));
-    await this.#push(id, now);
-    await this.#publishQuietly();
+    await Promise.all([this.#push(id, now), this.#publishQuietly()]);
   }
 
   deliveringCommand(id: string): boolean {
@@ -250,8 +250,7 @@ export class Schedules extends LifecycleCapability {
     const time = "once" in schedule.time ? { once: now } : schedule.time;
     const run = requestScheduleRun({ id: crypto.randomUUID(), resumeAt: schedule.nextAt });
     this.#write({ ...schedule, time, nextAt: now, run });
-    await this.#push(id, now);
-    await this.#publishQuietly();
+    await Promise.all([this.#push(id, now), this.#publishQuietly()]);
     return "started";
   }
 

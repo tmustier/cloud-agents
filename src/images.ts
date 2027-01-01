@@ -96,6 +96,8 @@ export type ImageStore = {
   save(id: string, data: string, again?: boolean): void;
   /** The image in pieces, each read when asked for; none when it is not stored. */
   read(id: string): AsyncIterable<string>;
+  /** Raw decoded bytes of the image, avoiding base64 round-trips when stored as BLOB/binary. */
+  readBytes?(id: string): AsyncIterable<Uint8Array>;
   /** Has the images a request is about to send where they are read fastest. */
   warm(ids: Iterable<string>): Promise<void>;
   /** Notes the images a request of the agent carries, of all it has. */
@@ -326,6 +328,68 @@ export class SqlImageStore implements ImageStore {
     }
   }
 
+  async *readBytes(id: string): AsyncIterable<Uint8Array> {
+    const place = this.#place(id);
+    const pieces = Math.ceil((place?.size ?? Infinity) / CHUNK);
+    for (let seq = 0; seq < pieces; seq++) {
+      const [chunk] = this.#storage.sql
+        .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", id, seq)
+        .toArray();
+      const raw = chunk?.["data"];
+      if (raw === undefined) {
+        const cold = this.#place(id)?.cold;
+        if (cold !== undefined) {
+          if (!cold.text) {
+            const skipped = seq * PIECE_BYTES;
+            if (skipped < cold.length) {
+              if (this.#cold === undefined) {
+                throw new Error(`Image ${id} is in R2, which this store can't reach`);
+              }
+              const body = await this.#cold.get(
+                cold.object,
+                cold.start + skipped,
+                cold.length - skipped,
+              );
+              if (body === undefined) {
+                throw new Error(`R2 lacks object ${cold.object}, which holds image ${id}`);
+              }
+              const reader = body.getReader();
+              try {
+                for (;;) {
+                  const { done, value } = await reader.read();
+                  if (done) {
+                    break;
+                  }
+                  if (value.byteLength > 0) {
+                    yield value;
+                  }
+                }
+              } finally {
+                reader.releaseLock();
+              }
+            }
+          } else {
+            for await (const piece of this.#readCold(id, cold, seq)) {
+              yield new Uint8Array(Buffer.from(piece, "base64"));
+            }
+          }
+        } else if (place !== undefined) {
+          throw new Error(`Stored image ${id} lacks piece ${seq}`);
+        }
+        return;
+      }
+      if (typeof raw === "string") {
+        yield new Uint8Array(Buffer.from(raw, "base64"));
+      } else if (ArrayBuffer.isView(raw)) {
+        yield new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+      } else if (typeof raw === "object" && raw !== null && "byteLength" in raw) {
+        yield new Uint8Array(raw);
+      } else {
+        yield new Uint8Array(Buffer.from(String(raw), "base64"));
+      }
+    }
+  }
+
   async warm(ids: Iterable<string>): Promise<void> {
     const asked = [...ids];
     const waiting = [...new Set(asked)].filter((id) => {
@@ -371,17 +435,37 @@ export class SqlImageStore implements ImageStore {
     let seq = 0;
     let size = 0;
     try {
-      for await (const piece of this.#readCold(id, cold, 0)) {
-        this.#storage.sql.exec(
-          "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
-          id,
-          seq++,
-          packed(piece),
-        );
-        size += piece.length;
-      }
-      if (size !== expected) {
-        throw new Error(`Image ${id} came back from R2 with ${size} of ${expected} characters`);
+      if (!cold.text) {
+        let totalBytes = 0;
+        for await (const chunk of this.#readColdChunks(id, cold)) {
+          this.#storage.sql.exec(
+            "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+            id,
+            seq++,
+            chunk,
+          );
+          totalBytes += chunk.byteLength;
+        }
+        if (totalBytes !== cold.length) {
+          throw new Error(`R2 gave ${totalBytes} of ${cold.length} bytes`);
+        }
+        size = Math.ceil(totalBytes / 3) * 4;
+        if (size !== expected) {
+          throw new Error(`Image ${id} came back from R2 with ${size} of ${expected} characters`);
+        }
+      } else {
+        for await (const piece of this.#readCold(id, cold, 0)) {
+          this.#storage.sql.exec(
+            "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+            id,
+            seq++,
+            packed(piece),
+          );
+          size += piece.length;
+        }
+        if (size !== expected) {
+          throw new Error(`Image ${id} came back from R2 with ${size} of ${expected} characters`);
+        }
       }
     } catch (error: unknown) {
       if (this.#place(id)?.hot !== true) {
@@ -416,6 +500,48 @@ export class SqlImageStore implements ImageStore {
           cold: { object, start, length, text: row["text"] === 1 },
         }),
     };
+  }
+
+  async *#readColdChunks(id: string, cold: NonNullable<Place["cold"]>): AsyncIterable<Uint8Array> {
+    if (this.#cold === undefined) {
+      throw new Error(`Image ${id} is in R2, which this store can't reach`);
+    }
+    const body = await this.#cold.get(cold.object, cold.start, cold.length);
+    if (body === undefined) {
+      throw new Error(`R2 lacks object ${cold.object}, which holds image ${id}`);
+    }
+    let carried: Uint8Array = new Uint8Array(0);
+    const reader = body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value.byteLength === 0) {
+          continue;
+        }
+        let combined: Uint8Array;
+        if (carried.byteLength === 0) {
+          combined = value;
+        } else {
+          combined = new Uint8Array(carried.byteLength + value.byteLength);
+          combined.set(carried, 0);
+          combined.set(value, carried.byteLength);
+        }
+        let offset = 0;
+        while (combined.byteLength - offset >= PIECE_BYTES) {
+          yield combined.slice(offset, offset + PIECE_BYTES);
+          offset += PIECE_BYTES;
+        }
+        carried = combined.slice(offset);
+      }
+      if (carried.byteLength > 0) {
+        yield carried;
+      }
+    } finally {
+      reader.releaseLock();
+    }
   }
 
   async *#readCold(
@@ -813,7 +939,11 @@ async function storeEntryImages(entry: EntryRecord, store: ImageStore): Promise<
  * `storage`, reading transcript entries a few at a time and moving any image they still hold to `store`. Agents from
  * before images were stored apart have them in their entries, more than fits in memory at once.
  */
-export function withStoredImages(storage: Storage, store: ImageStore): Storage {
+export function withStoredImages(
+  storage: Storage,
+  store: ImageStore,
+  options?: { fastScan?: () => boolean },
+): Storage {
   type Found = Awaited<ReturnType<Storage["entry"]>>;
   const lean = async (found: Found): Promise<Found> =>
     found && { ...found, entry: await storeEntryImages(found.entry, store) };
@@ -833,6 +963,14 @@ export function withStoredImages(storage: Storage, store: ImageStore): Storage {
       cursor: Cursor | undefined,
       context: Context,
     ): Promise<Page<EntryRecord, Cursor>> {
+      if (options?.fastScan?.() === true) {
+        const page = await storage.scanEntries(query, limit, cursor, context);
+        const items: Array<EntryRecord> = [];
+        for (const item of page.items) {
+          items.push(await storeEntryImages(item, store));
+        }
+        return page.next === undefined ? { items } : { items, next: page.next };
+      }
       const items: Array<EntryRecord> = [];
       let next = cursor;
       do {
@@ -1541,6 +1679,21 @@ function failedPreparation(reason: string, original?: ToolExecutionResult): Tool
 /** The bytes of an image block, read a piece at a time: a page may ask for dozens at once, which do not fit in memory. */
 export function imageBytes(image: ImageContent, store: ImageStore): ReadableStream<Uint8Array> {
   const ref = parseRef(image.data);
+  if (ref !== undefined && store.readBytes !== undefined) {
+    const chunks = store.readBytes(ref.id)[Symbol.asyncIterator]();
+    return new ReadableStream({
+      type: "bytes",
+      async pull(controller) {
+        const next = await chunks.next();
+        if (next.done === true) {
+          controller.close();
+          controller.byobRequest?.respond(0);
+        } else {
+          controller.enqueue(next.value);
+        }
+      },
+    });
+  }
   const pieces = (ref === undefined ? toAsync([image.data]) : store.read(ref.id))[
     Symbol.asyncIterator
   ]();
@@ -1580,15 +1733,14 @@ async function withData<M extends Message>(message: M, store: ImageStore): Promi
   if (!holdsBlocks(message)) {
     return message;
   }
-  const content: Array<Content> = [];
   const blocks: ReadonlyArray<Content> = message.content;
-  for (const block of blocks) {
-    if (block.type === "image" && parseRef(block.data) !== undefined) {
-      content.push({ ...block, data: await imageData(block, store) });
-    } else {
-      content.push(block);
-    }
-  }
+  const content = await Promise.all(
+    blocks.map(async (block) =>
+      block.type === "image" && parseRef(block.data) !== undefined
+        ? { ...block, data: await imageData(block, store) }
+        : block,
+    ),
+  );
   return { ...message, content };
 }
 
@@ -1600,10 +1752,7 @@ export async function withImageData<E extends Pick<EntryRecord, "model">>(
   if (entry.model === undefined) {
     return entry;
   }
-  const model: Array<Message> = [];
-  for (const message of entry.model) {
-    model.push(await withData(message, store));
-  }
+  const model = await Promise.all(entry.model.map((message) => withData(message, store)));
   return { ...entry, model };
 }
 

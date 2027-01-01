@@ -153,6 +153,8 @@ export class BridgeMachine {
     return this.#boot?.ready;
   }
 
+  #sourceVersion: Promise<string> | undefined;
+
   /** The bridge for the next turn, once a stop that is under way is over: started if it does not run as it should. */
   async bridge(): Promise<Bridge> {
     await this.#waitForStop();
@@ -160,7 +162,7 @@ export class BridgeMachine {
     if (firstBoot !== undefined) {
       return firstBoot;
     }
-    const version = await versionOf(source);
+    const version = await (this.#sourceVersion ??= versionOf(source));
     const kept = this.#host.kept.get();
     if (kept !== undefined && kept.isStale !== true) {
       const bridge = this.#bridgeOf(kept);
