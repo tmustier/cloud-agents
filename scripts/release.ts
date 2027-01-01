@@ -4,11 +4,19 @@
 // receipt, a git note on the commit, so whoever releases that commit next needn't run it again.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 import { scriptOf, suiteOf } from "./ci-plan.ts";
 import type { Suite } from "./ci-plan.ts";
 import {
@@ -558,6 +566,121 @@ function keepTurn(first: string, since: number, lost: () => void): Kept {
   };
 }
 
+const DEPENDENCY_PROJECTS = [".", "clients/pi-roam"];
+
+type LockPackage = { version?: string; integrity?: string; optional: boolean };
+
+function lockPackages(file: string): Map<string, LockPackage> | undefined {
+  const parsed = parseJsonObject(readFileSync(file, "utf8"));
+  const packages = parsed["packages"];
+  if (!isJsonObject(packages)) {
+    return undefined;
+  }
+  const result = new Map<string, LockPackage>();
+  for (const [name, entry] of Object.entries(packages)) {
+    if (!isJsonObject(entry)) {
+      continue;
+    }
+    result.set(name, {
+      version: typeof entry["version"] === "string" ? entry["version"] : undefined,
+      integrity: typeof entry["integrity"] === "string" ? entry["integrity"] : undefined,
+      optional: entry["optional"] === true,
+    });
+  }
+  return result;
+}
+
+function installedMatchesLock(lockFile: string, installedFile: string): boolean {
+  try {
+    const locked = lockPackages(lockFile);
+    const installed = lockPackages(installedFile);
+    if (locked === undefined || installed === undefined) {
+      return false;
+    }
+    for (const [name, entry] of locked) {
+      if (name === "" || entry.optional) {
+        continue;
+      }
+      const found = installed.get(name);
+      if (
+        found === undefined ||
+        found.version !== entry.version ||
+        found.integrity !== entry.integrity
+      ) {
+        return false;
+      }
+    }
+    for (const [name, found] of installed) {
+      const entry = locked.get(name);
+      if (
+        entry === undefined ||
+        found.version !== entry.version ||
+        found.integrity !== entry.integrity
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function copyTree(from: string, to: string): Promise<boolean> {
+  rmSync(to, { recursive: true, force: true });
+  const args =
+    process.platform === "darwin" ? ["-cR", from, to] : ["-a", "--reflink=auto", from, to];
+  const copied = await runAside("cp", args, worktree);
+  if (copied.status === 0) {
+    return true;
+  }
+  if (process.platform === "darwin") {
+    rmSync(to, { recursive: true, force: true });
+    const fallback = await runAside("cp", ["-a", from, to], worktree);
+    if (fallback.status === 0) {
+      return true;
+    }
+  }
+  rmSync(to, { recursive: true, force: true });
+  return false;
+}
+
+async function reuseDependencies(): Promise<boolean> {
+  if (process.env["RELEASE_SETUP"] !== undefined) {
+    return false;
+  }
+  const projects = DEPENDENCY_PROJECTS.filter((project) =>
+    existsSync(join(worktree, project, "package-lock.json")),
+  );
+  if (projects.length === 0) {
+    return false;
+  }
+  for (const project of projects) {
+    const worktreeLock = join(worktree, project, "package-lock.json");
+    const rootLock = join(root, project, "package-lock.json");
+    const rootInstalled = join(root, project, "node_modules", ".package-lock.json");
+    if (
+      !existsSync(rootLock) ||
+      !existsSync(rootInstalled) ||
+      !readFileSync(worktreeLock).equals(readFileSync(rootLock)) ||
+      !installedMatchesLock(worktreeLock, rootInstalled)
+    ) {
+      return false;
+    }
+  }
+  say("reusing matching node_modules in the release checkout");
+  for (const project of projects) {
+    const ok = await copyTree(
+      join(root, project, "node_modules"),
+      join(worktree, project, "node_modules"),
+    );
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function prepareWorktree(commit: string): Promise<void> {
   if (!existsSync(join(worktree, ".git"))) {
     tryGit("worktree", "prune");
@@ -573,10 +696,12 @@ async function prepareWorktree(commit: string): Promise<void> {
   const stamp = createHash("sha256").update(Buffer.concat(locks)).digest("hex");
   const stampFile = join(worktree, ".wrangler", "release-deps");
   if (!existsSync(stampFile) || readFileSync(stampFile, "utf8") !== stamp) {
-    say("installing dependencies in the release checkout");
-    const setup = await runAside("sh", ["-c", SETUP], worktree);
-    if (setup.status !== 0) {
-      throw new Error(`${SETUP} failed in ${worktree}: ${setup.stderr.trim().slice(-2000)}`);
+    if (!(await reuseDependencies())) {
+      say("installing dependencies in the release checkout");
+      const setup = await runAside("sh", ["-c", SETUP], worktree);
+      if (setup.status !== 0) {
+        throw new Error(`${SETUP} failed in ${worktree}: ${setup.stderr.trim().slice(-2000)}`);
+      }
     }
     mkdirSync(join(worktree, ".wrangler"), { recursive: true });
     writeFileSync(stampFile, stamp);
