@@ -11,3 +11,5 @@
 2027-01-01T19:34:30Z test:e2e passed on 32432ef1be9b6d7218eeff82239ec1d940229055 by 925a2f2a-1585-4a2c-98c9-aed60d68d1b6 in 2.9 min
 
 2027-01-01T19:35:03Z test:layout passed on 32432ef1be9b6d7218eeff82239ec1d940229055 by 925a2f2a-1585-4a2c-98c9-aed60d68d1b6 in 4.2 min (https://github.com/tmustier/cloud-agents/actions/runs/53188202883)
+
+2027-01-01T19:35:23Z released on 32432ef1be9b6d7218eeff82239ec1d940229055 by 925a2f2a-1585-4a2c-98c9-aed60d68d1b6
