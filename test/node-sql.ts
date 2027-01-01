@@ -1,6 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Sql } from "../src/sql.ts";
 
+function onlyOne<Row>([row, ...others]: Array<Row>): Row {
+  if (row === undefined || others.length > 0) {
+    throw new Error("Expected exactly one row");
+  }
+  return row;
+}
+
 /** Node's SQLite as a Durable Object offers its own. */
 export function nodeSql(database = new DatabaseSync(":memory:")): Sql {
   return {
@@ -9,6 +16,7 @@ export function nodeSql(database = new DatabaseSync(":memory:")): Sql {
       ...bindings: Array<string | number | null | ArrayBuffer>
     ): Iterable<Row> & {
       toArray(): Array<Row>;
+      one(): Row;
       raw(): Iterable<Array<SqlStorageValue>>;
       readonly columnNames: Array<string>;
       readonly rowsRead: number;
@@ -25,6 +33,7 @@ export function nodeSql(database = new DatabaseSync(":memory:")): Sql {
         const rowsWritten = Number(statement.run(...values).changes);
         return Object.assign(empty.values(), {
           toArray: () => empty,
+          one: () => onlyOne(empty),
           raw: () => emptyRaw.values(),
           columnNames: [],
           rowsRead: 0,
@@ -53,6 +62,7 @@ export function nodeSql(database = new DatabaseSync(":memory:")): Sql {
       );
       return Object.assign(rows.values(), {
         toArray: () => rows,
+        one: () => onlyOne(rows),
         raw: () => rawRows.values(),
         columnNames,
         rowsRead: rows.length,
