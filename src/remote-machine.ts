@@ -199,7 +199,7 @@ export function transitionRemoteLease(
 
 // Sailbox's edge answers 413 to a whole knowledge base.
 // agent-default (not a user rule): 2027-01-01 — each connection carried 4 to 5 MB/s from Europe to E2B: 422 MB took 25 s
-// over four and 15 s over seven.
+// over four, 15 to 18 s over seven, and no less over fourteen of 32 MiB.
 const PART_BYTES = 64 * 1024 * 1024;
 const UPLOAD_LANES = 8;
 
@@ -218,8 +218,6 @@ export type RemoteOptions = {
   daemon: () => Promise<Response>;
   proxy?: boolean;
   renewal?: { seconds: number; renew: (id: string) => Promise<Response> };
-  /** To measure whether smaller parts, more at once, get there sooner; removed once that is decided. */
-  measured?: { bytes: number; lanes: number };
 };
 export type RemoteExec = (
   request: (path: string, init: RequestInit) => Promise<Response>,
@@ -480,16 +478,15 @@ export abstract class RemoteMachine implements SandboxMachine {
   ): Promise<void>;
   /** Sends a file in parts, several at once, and joins them there: neither provider's file API writes at an offset. */
   async stageFile(path: string, source: RangeSource) {
-    const { bytes, lanes } = this.options.measured ?? { bytes: PART_BYTES, lanes: UPLOAD_LANES };
-    const count = Math.ceil(source.size / bytes);
+    const count = Math.ceil(source.size / PART_BYTES);
     const pieces =
       count > 1 ? Array.from({ length: count }, (_, index) => `${path}.${index}`) : [path];
     const begun = Date.now();
     let next = 0;
     const lane = async () => {
       for (let index = next++; index < pieces.length; index = next++) {
-        const offset = index * bytes;
-        const length = Math.min(source.size - offset, bytes);
+        const offset = index * PART_BYTES;
+        const length = Math.min(source.size - offset, PART_BYTES);
         try {
           await this.upload(pieces[index] ?? path, await source.read(offset, length), length);
         } catch (error) {
@@ -498,7 +495,7 @@ export abstract class RemoteMachine implements SandboxMachine {
         }
       }
     };
-    const writes = await Promise.allSettled(Array.from({ length: lanes }, lane));
+    const writes = await Promise.allSettled(Array.from({ length: UPLOAD_LANES }, lane));
     const uploaded = Date.now();
     const failed = writes.find((result) => result.status === "rejected");
     const join = count > 1 ? `trap 'rm -f -- "$@"' EXIT; umask 077; cat -- "$@" > "$0"; ` : "";

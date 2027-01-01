@@ -62,6 +62,15 @@ function store(
 }
 
 describe("reading a secret", () => {
+  it("says which a project's setup may have used", () => {
+    const all = store();
+    all.set({ name: "TOKEN", value: "one", use: proxy(["api.example.com"]) });
+    all.set({ name: "API_KEY", value: "two", use: { kind: "env" }, repos: ["me/shop"] });
+    all.set({ name: "NOTE", value: "three", use: { kind: "typed", form: "text" } });
+    const names = ["TOKEN", "API_KEY", "NOTE", "NONE"];
+    expect(names.filter((name) => all.reachesSetups(name))).toEqual(["TOKEN", "API_KEY"]);
+  });
+
   it("refuses an add over the same name and scope, leaving replacement explicit", () => {
     const all = store();
     const use = proxy(["api.example.com"]);

@@ -86,6 +86,11 @@ export class SecretStore {
     return [...grouped.values()].map(({ row, repos }) => summaryOf(row, repos));
   }
 
+  /** Whether a project's setup may have used it: a card, or text for a web form, is only ever typed into a page. */
+  reachesSetups(name: string): boolean {
+    return this.all().some((secret) => secret.name === name && secret.use.kind !== "typed");
+  }
+
   globalSecret(name: string): StoredSecret | undefined {
     const [row] = this.#sql
       .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? AND name = ?", EVERY, name)

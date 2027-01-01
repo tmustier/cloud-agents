@@ -1303,8 +1303,11 @@ export class Control extends DurableObject<Env> {
       named[key] = found.flatMap((one) => ("repo" in one ? [one.repo] : []));
     }
     try {
+      const hadForSetups = this.#secrets.reachesSetups(change.name);
       const secret = this.#secrets.set(named);
-      this.#forgetSetups([...had, ...(secret.repos ?? [""])]);
+      if (hadForSetups || this.#secrets.reachesSetups(change.name)) {
+        this.#forgetSetups([...had, ...(secret.repos ?? [""])]);
+      }
       return { secret };
     } catch (error) {
       return { error: formatError(error) };
@@ -1333,8 +1336,11 @@ export class Control extends DurableObject<Env> {
   }
 
   takeSecret(name: string, repos?: Array<string>): boolean {
+    const hadForSetups = this.#secrets.reachesSetups(name);
     const isRemoved = this.#secrets.remove(name, repos);
-    this.#forgetSetups(repos ?? [""]);
+    if (hadForSetups) {
+      this.#forgetSetups(repos ?? [""]);
+    }
     return isRemoved;
   }
 
