@@ -532,9 +532,7 @@ export function NewAgent({
             try {
               const [, id] = await Promise.all([
                 inCall ? loadChat() : Promise.resolve(),
-                place.kind === "any"
-                  ? sayIt(message, waited)
-                  : start(message, true, { waited }),
+                place.kind === "any" ? sayIt(message, waited) : start(message, true, { waited }),
               ]);
               if (stays && id !== undefined) {
                 show(id, from, follow);

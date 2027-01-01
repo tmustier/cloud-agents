@@ -179,7 +179,13 @@ export async function sendsKept(): Promise<Map<string, unknown>> {
   return found?.value ?? new Map<string, unknown>();
 }
 
+/** Files that came from here, and so are here already. */
+const fromHere = new WeakSet<File>();
+
 export async function keepFile(id: string, stored: StoredFile): Promise<void> {
+  if (fromHere.has(stored.file)) {
+    return;
+  }
   await within<void>(FILES, "readwrite", (store) => void store.put(stored, id), undefined);
 }
 
@@ -209,7 +215,18 @@ export async function fileAt(
     undefined,
   );
   const stored = found?.value;
-  return isStoredFile(stored) && isFor(stored, owner) ? stored : undefined;
+  if (!isStoredFile(stored) || !isFor(stored, owner)) {
+    return undefined;
+  }
+  // WebKit's File reads from the record, and an upload of one whose record was replaced or dropped hangs without an error.
+  const { name, type, lastModified } = stored.file;
+  const bytes = await stored.file.arrayBuffer().catch(() => undefined);
+  if (bytes === undefined) {
+    return undefined;
+  }
+  const file = new File([bytes], name, { type, lastModified });
+  fromHere.add(file);
+  return { ...stored, file };
 }
 
 export async function dropFile(id: string): Promise<void> {
