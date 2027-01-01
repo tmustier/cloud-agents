@@ -10804,6 +10804,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector(".reply-box") !== null`);
       await pressCard();
       await until(`document.querySelector(".reply-line")?.innerText === "Reply…"`);
+
+      // The tick above an iPhone's keyboard only takes the focus away.
+      const gotIt = `[...document.querySelectorAll(".focus-card:not([inert]) footer button")].some((one) => one.textContent?.trim() === "Got it" && one.checkVisibility())`;
+      await until(gotIt);
+      await press(".reply-line");
+      await until(`document.activeElement?.matches(".reply-box [role=textbox]") === true`);
+      await until(`!(${gotIt})`);
+      await page.run(`document.activeElement.blur()`);
+      await until(`document.querySelector(".reply-line") !== null && ${gotIt}`);
+
+      // The focus also leaves for a button of the box, which then stays.
+      await press(".reply-line");
+      await until(`document.activeElement?.matches(".reply-box [role=textbox]") === true`);
+      await page.run(`(() => {
+        const button = document.querySelector(".reply-box .field > button");
+        button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        document.activeElement.blur();
+        button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      })()`);
+      await until(`document.querySelector(".reply-box") !== null && ${gotIt}`);
+      await pressCard();
+      await until(`document.querySelector(".reply-line") !== null`);
+
       await press(".reply-line");
       await write("And the plums");
       await until(`document.querySelector(".focus-card[data-replying]") !== null`);

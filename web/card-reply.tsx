@@ -119,7 +119,8 @@ export function ReplyBox({
   /** Whether it is being written in, rather than only there for what was begun. */
   isReplying: boolean;
   onReply: () => void;
-  onRest: () => void;
+  /** Told once nothing is written in it any more, and whether something else in it is in use, such as its `+`. */
+  onRest: (isInUse: boolean) => void;
 }) {
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -131,25 +132,63 @@ export function ReplyBox({
   }, [onRest]);
   const rest = useCallback(() => {
     box.current?.querySelector<HTMLElement>("[role='textbox']")?.blur();
-    latest.current();
+    latest.current(false);
   }, []);
   useEffect(() => {
+    const element = box.current;
+    if (element === null) {
+      return undefined;
+    }
     let shutting: ReturnType<typeof setTimeout> | undefined;
+    let isHeld = false;
+    let usedAt = -Infinity;
+    const isSpokenTo = () => element.querySelector(".voice") !== null;
+    const soon = (shut: () => void) => {
+      clearTimeout(shutting);
+      shutting = setTimeout(shut, SHUT_MS);
+    };
+    const held = ({ target }: PointerEvent) => {
+      isHeld = element.contains(elementOf(target));
+    };
     // A finger that scrolls the card to read it again makes no `pointerup`.
     const pressed = ({ target }: PointerEvent) => {
+      letGoOf();
       const at = elementOf(target);
       const isBeside =
         at?.matches(".focus :not(.reply-box, .reply-box *)") === true &&
         at.closest(CONTROLS) === null;
-      if (isBeside && box.current?.querySelector(".voice") === null) {
-        clearTimeout(shutting);
-        shutting = setTimeout(rest, SHUT_MS);
+      if (isBeside && !isSpokenTo()) {
+        soon(rest);
       }
     };
+    const letGoOf = () => {
+      usedAt = isHeld ? performance.now() : usedAt;
+      isHeld = false;
+    };
+    // The tick above an iPhone's keyboard takes the focus away and tells the page of no press.
+    const left = ({ target }: FocusEvent) => {
+      const text = elementOf(target);
+      if (text?.matches("[role='textbox']") !== true) {
+        return;
+      }
+      const isForButton = isHeld || performance.now() - usedAt < SHUT_MS;
+      soon(() => {
+        // An app that is put away keeps what has its focus.
+        if (document.activeElement !== text) {
+          latest.current(isForButton || isSpokenTo());
+        }
+      });
+    };
+    document.addEventListener("pointerdown", held);
     document.addEventListener("pointerup", pressed);
+    document.addEventListener("pointercancel", letGoOf);
+    element.addEventListener("focusout", left);
     return () => {
       clearTimeout(shutting);
+      document.removeEventListener("pointerdown", held);
       document.removeEventListener("pointerup", pressed);
+      document.removeEventListener("pointercancel", letGoOf);
+      element.removeEventListener("focusout", left);
     };
   }, [rest]);
   const send = async (message: Sent) => {

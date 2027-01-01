@@ -725,8 +725,8 @@ function Card({
               dismiss={(isGone) => dismiss(item.key, isGone)}
               isReplying={isReplying}
               onReply={reply}
-              onRest={() => {
-                setBegun(hasBegunReply(agent.id));
+              onRest={(isInUse) => {
+                setBegun(isInUse || hasBegunReply(agent.id));
                 setReplying(false);
               }}
             />
