@@ -1918,14 +1918,18 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     shell.type(
       "echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger\r",
     );
-    const listing = await vi.waitUntil(
-      async () =>
-        (await transcript(id))
-          .map((entry) => String(entry["text"]))
-          .find((text) => text.includes("was replaced")),
+    const texts = await vi.waitUntil(
+      async () => {
+        const said = (await transcript(id)).map((entry) => String(entry["text"]));
+        const listed = said.findIndex((text) => text.startsWith('bash {"command":"ls /workspace'));
+        return listed !== -1 && listed + 1 < said.length && said;
+      },
       { timeout: 180_000, interval: POLL_MS },
     );
     shell.close();
+    const lists = texts.findIndex((text) => text.startsWith('bash {"command":"ls /workspace'));
+    const listing = texts[lists + 1];
+    expect(texts.slice(0, lists + 2).join("\n")).toContain("was replaced");
     expect(listing).toMatch(/^early$/m);
     expect(listing).not.toMatch(/^late$/m);
     expect(listing).toMatch(/^heron$/m);
