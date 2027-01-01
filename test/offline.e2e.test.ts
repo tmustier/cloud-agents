@@ -13431,6 +13431,74 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps what went wrong off the message box of a phone on its side while it is written in", async () => {
+    const ids = [
+      await start("Water the medlar"),
+      await start("Water the quince"),
+      await start("Water the fig"),
+    ];
+    for (const [at, tree] of ["medlar", "quince", "fig"].entries()) {
+      await says(ids[at] ?? "", "assistant", `You said: Water the ${tree}`);
+    }
+    const { page, until, during } = await openPage(
+      `/a/${ids[0]}`,
+      { width: 874, height: 402 },
+      `${readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8")}
+      const send = window.fetch;
+      window.fetch = (to, how) =>
+        /archive/.test(String(to.url ?? to)) && (how?.method ?? to.method ?? "GET") !== "GET"
+          ? Promise.resolve(Response.json({ error: "The agent could not be archived, as its machine gave no answer for a long time" }, { status: 500 }))
+          : send(to, how);`,
+    );
+    const archive = `[...document.querySelectorAll('.chat button[aria-label="Archive"], .agent button[aria-label="Archive"]')].find((one) => one.checkVisibility() && one.closest("[inert]") === null)`;
+    const inTheWay = `(() => {
+      const shown = [...document.querySelectorAll(".toast")].filter((one) => one.checkVisibility());
+      const field = document.querySelector(".chat .field").getBoundingClientRect();
+      const uncovered = ['[aria-label="Attach files"]', "[role=textbox]"].map((name) => {
+        const one = document.querySelector(".chat .field " + name);
+        const { left, top, width, height } = one.getBoundingClientRect();
+        return one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+      const dismiss = shown[0]?.querySelector('[aria-label="Dismiss"]').getBoundingClientRect();
+      return {
+        shown: shown.length,
+        uncovered,
+        overlap: Math.max(0, shown[0]?.getBoundingClientRect().bottom - field.top) <= 4,
+        canGo: dismiss.right <= shown[0].getBoundingClientRect().right,
+      };
+    })()`;
+    const clear = { shown: 1, uncovered: [true, true], overlap: true, canGo: true };
+    await during(async () => {
+      for (const failures of [1, 2]) {
+        await until(`${archive} !== undefined && (${archive}.click(), true)`);
+        await until(
+          `(() => { const go = document.querySelector('.toast:has(> .countdown) [aria-label="Dismiss"]'); go?.click(); return go !== null; })()`,
+        );
+        await until(`document.querySelectorAll(".toast .notice").length === ${failures}`);
+      }
+      await page.run(`${BOX}.focus()`);
+      await until(`document.querySelector("main").clientHeight < 200`);
+      await vi.waitFor(async () => {
+        expect((await page.run(inTheWay)).value).toEqual(clear);
+      }, WAIT);
+      await page.run(`${BOX}.blur()`);
+      await until(
+        `[...document.querySelectorAll(".toast")].filter((one) => one.checkVisibility()).length === 2`,
+      );
+      await page.run(
+        `history.pushState({}, "", "/new"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+      );
+      await until(
+        `document.querySelectorAll(".chat").length === 1 && document.querySelector(".chat > .box [role=textbox]") !== null`,
+      );
+      await page.run(`${BOX}.focus()`);
+      await until(`document.querySelector("main").clientHeight < 200`);
+      await vi.waitFor(async () => {
+        expect((await page.run(inTheWay)).value).toEqual(clear);
+      }, WAIT);
+    });
+  });
+
   it("leaves the simulated page in place when a keyboard opens just after a swipe", async () => {
     const { page, until, during } = await openPage(
       "/archive",

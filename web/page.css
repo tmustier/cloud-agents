@@ -11654,10 +11654,39 @@ fieldset.does {
 }
 
 @media (height < 500px) {
-  :root[style*="--page-height"] main[data-inside]:has(.chat > .dock) ~ .toasts {
+  :root[style*="--page-height"] main[data-inside]:has(.chat > :is(.dock, .box)) ~ .toasts {
     inset-block-start: calc(env(safe-area-inset-top) + 8px);
     inset-inline-end: calc(50% + 32px);
     align-items: flex-start;
+
+    /* agent-default (not a user rule): 2027-01-02 — one line fits above the message box: the newest, the others after it. */
+    > .toast:has(~ .toast) {
+      display: none;
+    }
+
+    .notice {
+      flex-wrap: nowrap;
+      align-items: center;
+      min-inline-size: 0;
+      padding-block: 0;
+    }
+
+    .notice > svg {
+      align-self: center;
+    }
+
+    .notice > p {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .notice-does {
+      flex-basis: auto;
+      margin: 0;
+      padding: 0;
+    }
   }
 }
 

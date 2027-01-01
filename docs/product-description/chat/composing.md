@@ -245,6 +245,7 @@ Source: `web/draft.ts`, `web/message-box.tsx`, `web/kept.ts`, `src/drafts.ts`, `
 - Pressing anything inside the rounded field that is not the text (the "+", Send, Stop, the padding) does not take the caret out of the text, so the keyboard stays up after a send.
 - Opening the new-agent screen from a press focuses a hidden stand-in field during the press so that the keyboard opens, and the real box takes the caret over when the screen has slid in; the stand-in gives up after 2 s. Opening a chat does not open the keyboard.
 - Enter on the on-screen keyboard is a new line. The only way to send is the Send button.
+- On a phone on its side there is room for one line above the box: of several notices, such as “Archived … Undo”, only the newest shows, and an error is cut to one line. The others show once it has gone or the keyboard closes.
 - A right swipe can go back from an unfocused box, but not from the box being edited ([navigation](../foundations/navigation.md)).
 
 Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/keyboard-room.ts`, `src/live-page.ts`, `web/hooks.ts` (`go`).
