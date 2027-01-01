@@ -58,6 +58,9 @@ const amountLeft = (window: LimitWindow): string =>
     ? percentText(shareLeft(window))
     : costText(Math.max(0, window.dollars.of - window.dollars.used));
 
+const leftText = (window: LimitWindow): string =>
+  window.dollars === undefined ? "left" : `of ${roundDollars(window.dollars.of)} left`;
+
 const byLeft = (windows: ReadonlyArray<LimitWindow>): Array<LimitWindow> =>
   windows.toSorted((a, b) => shareLeft(a) - shareLeft(b));
 
@@ -107,7 +110,7 @@ function Windows({ limits, now }: { limits: PlanLimits; now: number }) {
               : windowName(window.hours).toLowerCase()}
           </dt>
           <dd>
-            {amountLeft(window)} {window.dollars && `of ${roundDollars(window.dollars.of)} `}left
+            {amountLeft(window)} {leftText(window)}
             {window.used > 0 && <span className="quiet">, {resetText(window)}</span>}
           </dd>
         </div>
@@ -163,20 +166,22 @@ export function backText({ windows }: PlanLimits): string | undefined {
   return last && `Back ${whenReset(last)}`;
 }
 
-/** Every window of a subscription in words, with when each resets. */
-export const PlanDetail = ({ limits, now }: { limits: PlanLimits; now: number }) => (
-  <dl className="detail">
-    <Windows limits={limits} now={now} />
-  </dl>
-);
+/** How old the figures of a subscription are, once they are a minute old. */
+export function usageAge({ limits, now }: { limits: PlanLimits; now: number }): string | undefined {
+  const asOf = ago(limits.at, now);
+  return asOf === "now" ? undefined : `Usage from ${asOf} ago`;
+}
 
 function PlanMeter({
   window,
   isMinor = false,
+  isOpen,
   children,
 }: {
   window: LimitWindow;
   isMinor?: boolean;
+  /** Whether all there is to know of the window stands under its bar. */
+  isOpen: boolean;
   children?: ReactNode;
 }) {
   const left = shareLeft(window);
@@ -191,18 +196,23 @@ function PlanMeter({
       </span>
       <span className="quiet">
         {shortName(window)} <b>{amountLeft(window)}</b>
-        {children}
+        {isOpen ? ` ${leftText(window)}` : children}
       </span>
+      {isOpen && window.used > 0 && (
+        <span className="quiet resets">Resets {whenReset(window)}</span>
+      )}
     </div>
   );
 }
 
-/** The leading window of a subscription as a bar, and beside it those of single models and of hours. */
+/** The leading window of a subscription as a bar, and beside it those of single models and of hours. Open, each has a line of its own. */
 export function PlanBar({
   limits: { windows },
+  isOpen = false,
   isUnread,
 }: {
   limits: PlanLimits;
+  isOpen?: boolean;
   /** Its provider didn't say when last asked. */
   isUnread: boolean;
 }) {
@@ -212,9 +222,9 @@ export function PlanBar({
     ...windows.filter((window) => ofAllModels(window) && isShort(window)),
   ].filter((window) => window !== leading);
   return (
-    <div className="plan-bar">
+    <div className="plan-bar" data-open={isOpen ? "" : undefined}>
       {leading !== undefined && (
-        <PlanMeter window={leading}>
+        <PlanMeter window={leading} isOpen={isOpen}>
           {" left"}
           {leading.used > 0 && `, ${resetText(leading)}`}
         </PlanMeter>
@@ -226,6 +236,7 @@ export function PlanBar({
               key={`${window.hours} ${window.models}`}
               window={window}
               isMinor={isShort(window)}
+              isOpen={isOpen}
             />
           ))}
         </div>

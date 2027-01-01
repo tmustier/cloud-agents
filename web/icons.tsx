@@ -119,6 +119,10 @@ export const KeyIcon = icon(
     <path d="M11 12.5l8-8M15.5 8l3 3" />
   </>,
 );
+export const AgainIcon = icon(<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5L19.5 8.5M19.5 4v4.5H15" />);
+export const SignOutIcon = icon(
+  <path d="M14 4.5H7.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H14M10.5 12H20M16.5 8.5L20 12l-3.5 3.5" />,
+);
 export const DetailsIcon = icon(
   <>
     <rect x="3.5" y="5" width="17" height="14" rx="2.5" />

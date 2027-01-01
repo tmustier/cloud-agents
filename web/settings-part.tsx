@@ -63,13 +63,14 @@ export function Item({
   /** Whether it is open when the page is. */
   startsOpen?: boolean;
   onToggle?: () => void;
-  /** Shows whether it is open or not. */
-  below?: ReactNode;
+  /** Shows whether it is open or not, and may show more once it is. */
+  below?: ReactNode | ((isOpen: boolean) => ReactNode);
   children?: (close: () => void) => ReactNode;
 }) {
   const [isOpened, setOpened] = useState(startsOpen);
   const shows = isOpen ?? isOpened;
   const toggle = onToggle ?? (() => setOpened(!shows));
+  const shown = typeof below === "function" ? below(shows) : below;
   const inside = (
     <>
       {isAdd ? <NewIcon /> : icon}
@@ -94,7 +95,7 @@ export function Item({
           {!isAdd && <ChevronIcon />}
         </button>
       )}
-      {below !== undefined && below !== false && <div className="item-body">{below}</div>}
+      {shown !== undefined && shown !== false && <div className="item-body">{shown}</div>}
       {shows && children !== undefined && (
         <div className="item-body">{children(() => (shows ? toggle() : undefined))}</div>
       )}
@@ -135,12 +136,14 @@ const FormWrite = createContext<ReturnType<typeof useAction> | undefined>(undefi
 /** A button that changes something at once and says so when it can't. */
 export function Act({
   label,
+  icon,
   run,
   isRisky = false,
   confirmLabel,
   warning,
 }: {
   label: string;
+  icon?: ReactNode;
   run: () => Promise<void>;
   /** Asks once more before it runs. */
   isRisky?: boolean;
@@ -200,6 +203,7 @@ export function Act({
         disabled={action.pending}
         onClick={() => (isRisky ? setAsking(true) : void action.run(run))}
       >
+        {icon}
         {label}
       </button>
       <Notice problem={own.problem} />

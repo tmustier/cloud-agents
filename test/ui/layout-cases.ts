@@ -57,6 +57,12 @@ const phone: Array<Screen> = [
     open: click('.agent [aria-label="More"]'),
     shows: ".sheet .setup",
   },
+  {
+    name: "Models, a provider open",
+    path: "/settings/models",
+    open: click('.models-page .item[aria-label="Anthropic"] > .item-head'),
+    shows: ".ways",
+  },
 ];
 const more: Array<Screen> = [
   { name: "Chat with an agent's brief", path: "/a/child", shows: ".from-agent" },

@@ -12,9 +12,10 @@ import { api } from "./api.ts";
 import { signInsChanged, useAction } from "./hooks.ts";
 
 import { RowsCover } from "./in-order.tsx";
+import { AgainIcon, KeyIcon, SignOutIcon } from "./icons.tsx";
 import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
-import { backText, PlanBar, PlanBarCover, PlanDetail, PlanUnread } from "./plan-limits.tsx";
+import { backText, PlanBar, PlanBarCover, PlanUnread, usageAge } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm } from "./settings-part.tsx";
 import type { usePlansLeft } from "./plan-limits.tsx";
 import type { Answered } from "./question.ts";
@@ -182,10 +183,10 @@ export function ModelSignIns({
         value={plan === undefined ? stateOf(row) : backText(plan.limits)}
         isUsedUp={plan !== undefined}
         startsOpen={row.provider === initialProvider}
-        below={
+        below={(isOpen) =>
           hasPlan &&
           (plan !== undefined ? (
-            <PlanBar limits={plan.limits} isUnread={isUnread(row.provider)} />
+            <PlanBar limits={plan.limits} isOpen={isOpen} isUnread={isUnread(row.provider)} />
           ) : (
             isUnread(row.provider) && (
               <div className="plan-bar">
@@ -196,12 +197,7 @@ export function ModelSignIns({
         }
         isToDo={row.signedIn === undefined}
       >
-        {(close) => (
-          <>
-            {plan !== undefined && <PlanDetail {...plan} />}
-            <Provider row={row} onClose={close} />
-          </>
-        )}
+        {(close) => <Provider row={row} usage={plan && usageAge(plan)} onClose={close} />}
       </Item>
     );
   };
@@ -401,10 +397,13 @@ function NewProvider({ onAdded }: { onAdded: () => void }) {
 /** One provider: at once its sign-in when there is none yet, else the ways to change it. */
 function Provider({
   row,
+  usage,
   onClose,
   onStarting,
 }: {
   row: SignInRow;
+  /** How old what it says of its plan is. */
+  usage?: string | undefined;
   onClose: () => void;
   onStarting?: (starting: boolean) => void;
 }) {
@@ -414,11 +413,13 @@ function Provider({
   );
   const toKey = takesKey && (
     <button type="button" className="plain" onClick={() => setForm("key")}>
+      {form === undefined && <KeyIcon />}
       {signedIn?.type === "api_key" ? "Replace key" : "Use an API key"}
     </button>
   );
   const toSignIn = signsIn && (
     <button type="button" className="plain" onClick={() => setForm("sign-in")}>
+      {form === undefined && <AgainIcon />}
       {signedIn?.type === "oauth" ? "Sign in again" : "Sign in"}
     </button>
   );
@@ -443,17 +444,21 @@ function Provider({
   return (
     <>
       {signedIn !== undefined && (
-        <p className="quiet">
-          {signedIn.type === "oauth" ? "Signed in" : "Key added"} {dayOf(signedIn.updatedAt)}.
+        <p className="quiet since">
+          <span>
+            {signedIn.type === "oauth" ? "Signed in" : "Key added"} {dayOf(signedIn.updatedAt)}
+          </span>
+          {usage !== undefined && <span>{usage}</span>}
         </p>
       )}
-      <div className="does">
+      <div className="ways">
         {toSignIn}
         {toKey}
         <Act
           label={
             isCustom ? "Remove provider" : signedIn?.type === "api_key" ? "Remove key" : "Sign out"
           }
+          icon={<SignOutIcon />}
           isRisky
           run={async () => {
             await (isCustom ? api.removeProvider(provider) : api.removeCredential(provider));

@@ -7543,6 +7543,25 @@ button.chip-picture {
   font-size: var(--text-label);
 }
 
+.plan-bar[data-open],
+.plan-bar[data-open] > .plan-beside {
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+.plan-bar[data-open] .plan-meter {
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+}
+
+.plan-bar[data-open] .bar-left {
+  grid-column: 1 / -1;
+}
+
+.plan-meter > .resets {
+  font-variant-numeric: tabular-nums;
+}
+
 .models-page > h2 {
   margin: 16px 0 0;
   font-size: var(--text-title);
@@ -10872,6 +10891,80 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .item-body > .quiet {
   font-size: var(--text-dense);
+}
+
+.item-body > .since {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  inline-size: 100%;
+  font-size: var(--text-label);
+}
+
+/* Rows from one edge of the card to the other, whose words begin below the provider's name. */
+.ways {
+  align-self: stretch;
+  margin: 0 -16px -16px;
+}
+
+.ways,
+.item-body > .since,
+.plan-meter > .resets {
+  transition: opacity var(--semantic-transition-fade);
+}
+
+@starting-style {
+  .ways,
+  .item-body > .since,
+  .plan-meter > .resets {
+    opacity: 0;
+  }
+}
+
+.ways > .notice {
+  margin: 0 16px 12px;
+}
+
+.ways > :is(.plain, .does)::before {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 56px 0;
+  border-block-start: var(--line);
+  content: "";
+}
+
+.ways > .plain {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 46px;
+  padding: 0 16px;
+  border-radius: 0;
+  color: inherit;
+  font-size: var(--text-dense);
+  text-align: start;
+}
+
+.ways > .plain > svg {
+  box-sizing: border-box;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 4px;
+  color: var(--quiet);
+}
+
+.ways > .plain[data-risky],
+.ways > .plain[data-risky] > svg {
+  color: var(--semantic-color-text-negative);
+}
+
+.ways > .does {
+  position: relative;
+  min-block-size: 46px;
+  padding-inline: 16px;
 }
 
 .switch {
