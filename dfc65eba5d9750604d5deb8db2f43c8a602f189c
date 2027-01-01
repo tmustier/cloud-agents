@@ -9,3 +9,5 @@
 2027-01-01T09:24:08Z test:ui passed on dfc65eba5d9750604d5deb8db2f43c8a602f189c by 87a75666-5007-482c-ab7b-23cf181aefda in 2.4 min (https://github.com/tmustier/cloud-agents/actions/runs/53118639801)
 
 2027-01-01T09:24:24Z test:layout passed on dfc65eba5d9750604d5deb8db2f43c8a602f189c by 87a75666-5007-482c-ab7b-23cf181aefda in 2.7 min (https://github.com/tmustier/cloud-agents/actions/runs/53118639801)
+
+2027-01-01T09:27:10Z test:e2e passed on dfc65eba5d9750604d5deb8db2f43c8a602f189c by 87a75666-5007-482c-ab7b-23cf181aefda in 5.2 min
