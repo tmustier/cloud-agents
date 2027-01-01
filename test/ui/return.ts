@@ -230,6 +230,65 @@ export async function turnWhileCompacting(url: string): Promise<string> {
   }
 }
 
+const FOLDED = { width: 466, height: 657 };
+const OPEN = { width: 951, height: 648 };
+
+/** In every frame, as the explorer can look at any of them. */
+export async function foldWhileWriting(url: string): Promise<string> {
+  const page = await openInChrome(
+    `${url}/a/asks`,
+    PORTRAIT,
+    "window.missed = window.saved = 0",
+    false,
+  );
+  const height = `document.documentElement.style.getPropertyValue("--page-height")`;
+  try {
+    await until(page, `${BOX}?.checkVisibility()`);
+    for (const misreport of ["bar", "screen", "other side", "nonsense"]) {
+      await page.resize(SIDEWAYS);
+      await until(page, `innerWidth === 874 && sessionStorage.getItem("keyboard/turned") !== null`);
+      await page.resize(PORTRAIT);
+      await focus(page);
+      await until(page, "keyboardTop() === 416");
+      await page.run(`{
+        dispatchEvent(new CustomEvent("misreport", { detail: ${JSON.stringify(misreport)} }));
+        window.sunk = [];
+        const look = () => {
+          const { bottom } = ${BOX}.getBoundingClientRect();
+          if (bottom > keyboardTop()) {
+            sunk.push(Math.round(bottom) + " of " + keyboardTop() + ", a page of " + innerHeight);
+          }
+          window.looking = requestAnimationFrame(look);
+        };
+        look();
+      }`);
+      await page.resize(FOLDED);
+      await until(page, "innerHeight === 657");
+      await page.run("new Promise((done) => setTimeout(done, 300))");
+      const { value } = await page.run(
+        `cancelAnimationFrame(looking); dispatchEvent(new CustomEvent("misreport")); sunk`,
+      );
+      if (!Array.isArray(value) || value.length > 0) {
+        throw new Error(`The box under the keyboard, iOS says ${misreport}: ${String(value)}`);
+      }
+    }
+
+    await page.resize(OPEN);
+    await page.run(`dispatchEvent(new Event("lose-focus"))`);
+    await until(page, `keyboardTop() === innerHeight && ${height} === ""`);
+    await page.resize(FOLDED);
+    await page.run(`dispatchEvent(new CustomEvent("report-room", { detail: -33554432 }))`);
+    await until(page, `innerHeight === 657 && ${height} === ""`);
+    await page.run("new Promise((done) => setTimeout(done, 300))");
+    await until(page, `${height} === ""`);
+    await page.run(`dispatchEvent(new Event("regain-focus"))`);
+    await aboveKeyboard(page, 337);
+    return "a folding iPhone keeps the box above its keyboard, and the page whole once that has gone";
+  } finally {
+    await page.close();
+  }
+}
+
 /** A short walk away from an unsent message, in an order printed with every failure. */
 export async function returnToDraft(url: string, seed: number): Promise<string> {
   const [one] = await fc.sample(walk, { seed, numRuns: 1 });

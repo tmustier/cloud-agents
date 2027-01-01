@@ -17,6 +17,7 @@ const told = (more: Partial<Told> & Pick<Told, "whole" | "left">): Told => ({
   kept: undefined,
   hasRealKeys: false,
   wasTurned: false,
+  hasFocus: true,
   ...more,
 });
 
@@ -82,6 +83,20 @@ describe("the room a page takes above a phone's keyboard", () => {
         expect(isOnGlass).toBe(left > 0 && whole - left >= whole / 4);
       }
     }
+  });
+
+  it("gives the page all its height once the app lost the focus, and the keyboard with it", () => {
+    // An iPhone Duo on 1 January 2027, opened and closed again with the caret in a reply; then turned on its side.
+    for (const one of [
+      { whole: 657, left: -33_554_432 },
+      { whole: 657, left: 589 },
+      { whole: 445, left: 377 },
+    ]) {
+      const { height } = roomAbove(told({ ...one, kept: 320, wasTurned: true, hasFocus: false }));
+      expect(height).toBeUndefined();
+    }
+    // As it opens, the keyboard is still on its way out.
+    expect(roomAbove(told({ whole: 648, left: 353, hasFocus: false })).height).toBe(353);
   });
 
   it("takes the bar alone for what it is once a key was pressed that no keyboard on the glass has", () => {

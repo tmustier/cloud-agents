@@ -312,7 +312,8 @@ export function followKeyboard(viewport: VisualViewport): void {
     const isWriting = isWritten(focused);
     const whole = root.clientHeight;
     const left = viewport.height * (isZoomed() ? viewport.scale : 1);
-    if (left >= whole && isWriting && awaited !== undefined && performance.now() < awaited.until) {
+    const isAwaited = awaited !== undefined && performance.now() < awaited.until;
+    if (left >= whole && isWriting && awaited !== undefined && isAwaited) {
       return awaited.height;
     }
     if (!isWriting) {
@@ -326,6 +327,7 @@ export function followKeyboard(viewport: VisualViewport): void {
       kept: keptHeight(),
       hasRealKeys,
       wasTurned: isTurned,
+      hasFocus: document.hasFocus() || isAwaited,
     });
     if (isOnGlass) {
       hasRealKeys = false;
@@ -435,6 +437,9 @@ export function followKeyboard(viewport: VisualViewport): void {
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", refocus);
   document.addEventListener("focusout", refocus);
+  // An iPhone Duo that is opened or closed takes the focus from the app, not from the field in it.
+  window.addEventListener("focus", refocus);
+  window.addEventListener("blur", refocus);
   document.addEventListener("visibilitychange", comeOrGo);
   window.addEventListener("pageshow", follow);
   fit();

@@ -93,8 +93,17 @@
   const misreports = () =>
     misreport !== undefined && Math.min(window.innerWidth, window.innerHeight) < 500;
   let turns = 0;
-  /** Where the keyboard truly begins, which no page on a phone can ask. */
-  window.keyboardTop = () => window.innerHeight - covered;
+  const keyboardHere = () =>
+    KEYBOARDS.get(window.innerWidth) ??
+    (window.innerWidth > window.innerHeight
+      ? Math.round(window.innerHeight * SIDEWAYS_SHARE)
+      : KEYBOARD_PX);
+  /**
+   * Where the keyboard truly begins, which no page on a phone can ask. As a device turns, the keys of one side fade into
+   * those of the other, while iOS goes on telling of the first: for 112 ms on a simulator of an iPhone Duo with iOS 27.1.
+   * Until then, the lower of the two is what a page can be held against.
+   */
+  window.keyboardTop = () => window.innerHeight - Math.min(covered, keyboardHere());
   let pushed = 0;
   let reported;
   let sideways = window.innerWidth > window.innerHeight;
@@ -121,13 +130,11 @@
 
   const follow = () =>
     setTimeout(() => {
-      const size =
-        KEYBOARDS.get(window.innerWidth) ??
-        (sideways ? Math.round(window.innerHeight * SIDEWAYS_SHARE) : KEYBOARD_PX);
       const isWritten =
-        document.activeElement?.matches(WRITTEN) === true ||
-        (document.activeElement?.localName === "iframe" && isWrittenInFrame);
-      const next = isWritten ? size : 0;
+        document.hasFocus() &&
+        (document.activeElement?.matches(WRITTEN) === true ||
+          (document.activeElement?.localName === "iframe" && isWrittenInFrame));
+      const next = isWritten ? keyboardHere() : 0;
       if (next !== covered) {
         covered = next;
         push(pushed);
@@ -153,6 +160,17 @@
   window.addEventListener("misreport", ({ detail }) => {
     misreport = detail ?? undefined;
     viewport.dispatchEvent(new Event("resize"));
+  });
+  // An iPhone Duo that is opened takes the focus from the app and its keyboard with it, and leaves `activeElement` as it was.
+  window.addEventListener("lose-focus", () => {
+    document.hasFocus = () => false;
+    window.dispatchEvent(new Event("blur"));
+    follow();
+  });
+  window.addEventListener("regain-focus", () => {
+    delete document.hasFocus;
+    window.dispatchEvent(new Event("focus"));
+    follow();
   });
   document.addEventListener("focusin", follow);
   // A page sees nothing of what is written in a frame of another origin, but its keyboard comes all the same.

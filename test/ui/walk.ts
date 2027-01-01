@@ -4,7 +4,13 @@ import { dragMenu } from "./drag-menu.ts";
 import { backToSchedule, backWhileLoading, leaveAfterViews, swipeWhileLoading } from "./history.ts";
 import { pressAfterLostLift, pressRow } from "./press-row.ts";
 import { readChat } from "./read-chat.ts";
-import { returnToAnswer, returnToDraft, turnWhileCompacting, writeAtTheEnd } from "./return.ts";
+import {
+  foldWhileWriting,
+  returnToAnswer,
+  returnToDraft,
+  turnWhileCompacting,
+  writeAtTheEnd,
+} from "./return.ts";
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
 
@@ -21,6 +27,7 @@ export async function walk(url: string, seed: number): Promise<boolean> {
     writeAtTheEnd,
     returnToAnswer,
     turnWhileCompacting,
+    foldWhileWriting,
     backToSchedule,
     swipeWhileLoading,
     backWhileLoading,

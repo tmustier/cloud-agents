@@ -24,6 +24,8 @@ export type Told = {
   hasRealKeys: boolean;
   /** The device was turned on its side or back since the app began. */
   wasTurned: boolean;
+  /** `document.hasFocus()`. Without it a field stays the `activeElement`, but no keyboard comes for it. */
+  hasFocus: boolean;
 };
 
 export type Room = {
@@ -40,9 +42,17 @@ export type Room = {
  * another time for the bar above the keys alone, which leaves nearly all. Nothing else tells a page where the keyboard
  * is, so iOS is believed only as far as it agrees with the height kept from before. A phone on its side has always been
  * turned, and has none to keep: there iOS isn't asked at all.
+ *
+ * An iPhone Duo that is opened takes the focus from the app and puts the keyboard away. Closed again it says
+ * -33,554,432. Then there is a keyboard only where iOS tells of one that can be.
  * https://bugs.webkit.org/show_bug.cgi?id=323322
  */
-export function roomAbove({ isIPhone, whole, left, kept, hasRealKeys, wasTurned }: Told): Room {
+export function roomAbove(told: Told): Room {
+  const room = roomWithFocus(told);
+  return told.hasFocus || room.isOnGlass ? room : { height: undefined, isOnGlass: false };
+}
+
+function roomWithFocus({ isIPhone, whole, left, kept, hasRealKeys, wasTurned }: Told): Room {
   if (isIPhone && whole < LOW && !hasRealKeys) {
     return { height: Math.floor(whole * LEFT_ON_ITS_SIDE), isOnGlass: false };
   }
