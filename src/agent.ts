@@ -25,7 +25,7 @@ import { logEgress } from "./egress-log";
 import { connectEntry, leavesUntouched } from "./egress-policy";
 import { webSocketTunnel } from "./worker-tunnel";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels } from "@earendil-works/pi-ai";
+import { createModels, isCacheWarmingReplayable } from "@earendil-works/pi-ai";
 import { registerLazyBedrockProvider } from "@earendil-works/pi-ai/lazy-bedrock-provider";
 import type {
   AssistantMessage,
@@ -7255,6 +7255,10 @@ export class Agent extends DurableObject<Env> {
       return false;
     }
     const { pi, model, thinking } = chat;
+    const reasoning = thinking === "off" ? undefined : thinking;
+    if (!isCacheWarmingReplayable(model, { reasoning })) {
+      return false;
+    }
     const [provider, conversation] = await Promise.all([
       pi.snapshot(ProviderDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT),
       pi.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT),
@@ -7268,8 +7272,9 @@ export class Agent extends DurableObject<Env> {
       { messages: [...messages, { role: "user", content: RENEWAL, timestamp: Date.now() }] },
       {
         sessionId: provider.sessionId,
-        ...(thinking !== undefined && thinking !== "off" && { reasoning: thinking }),
+        ...(reasoning !== undefined && { reasoning }),
         maxTokens: 1,
+        maxRetries: 0,
       },
     );
     if (answer.stopReason === "error") {

@@ -165,7 +165,7 @@ export function WarmthSetting({ isOn }: { isOn: boolean }) {
             onChange={(next) => void action.run(() => saveSettings({ warm: { isOn: next } }))}
           />
           <p className="quiet">
-            Claude’s cache forgets a chat after an hour, and going on with it then costs up to 40
+            Claude’s cache forgets a chat after an hour, and going on with it then costs up to 80
             times as much. Warming reads the chat of a resting agent again every 55 minutes, for as
             long as it is likely to pay.
           </p>
