@@ -1022,6 +1022,11 @@ main > .place {
   scrollbar-width: none;
 }
 
+.focus-card > .what:last-child {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+
 /* The offer waits in Threads, or here until the phone is upright: it would leave the card no room for its question. */
 @media (height < 500px) {
   .focus > .notifications-offer {

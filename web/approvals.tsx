@@ -162,7 +162,7 @@ function grow(card: HTMLElement, small: DOMRect, isOpening: boolean) {
         [
           {
             transform: `translateY(${gap(small.top - whole.top)})`,
-            ...(part.matches(".approval-rest") && { opacity: 0 }),
+            ...(part.matches(".approval-rest, .approval-foot") && { opacity: 0 }),
           },
           { transform: "none", opacity: 1 },
         ],
@@ -448,9 +448,11 @@ export function ApprovalCard({
   };
   const sendBack = () => {
     unsentChanges.set(key, change);
-    void sendAtOnce(key, async () => {
-      await api.decide(approval, false, { reason: wanted });
-      unsentChanges.delete(key);
+    void shrink(() => {
+      void sendAtOnce(key, async () => {
+        await api.decide(approval, false, { reason: wanted });
+        unsentChanges.delete(key);
+      });
     });
   };
   const hasKeys =
@@ -469,6 +471,37 @@ export function ApprovalCard({
   const about = (written ?? editable)?.subject || title.replace(/\?$/, "");
   const from = valueOf("From") ?? valueOf("Connection");
   const notice = <Notice problem={refused} />;
+  const until = <span className="quiet">Until {moment(approval.until, "en")}</span>;
+  const changeBox = (
+    <textarea
+      className="to-change"
+      rows={1}
+      aria-label={`What to change: ${title}`}
+      placeholder="Or say what to change"
+      value={change}
+      onChange={(event) => setChange(event.target.value)}
+    />
+  );
+  const otherwise =
+    written !== undefined ? (
+      <Button
+        hierarchy="secondary"
+        onClick={() => {
+          write(undefined);
+          setDiscards(discards + 1);
+        }}
+      >
+        Discard edits
+      </Button>
+    ) : wanted === "" ? (
+      <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
+        Don’t {hasKeys && <KeyHint name="refuse" />}
+      </Button>
+    ) : (
+      <Button ref={ticks} aria-label="Send back with this change" onClick={sendBack}>
+        {isFull ? "Send back" : "Send back with this change"}
+      </Button>
+    );
   useOffered(
     hasKeys
       ? [
@@ -517,7 +550,7 @@ export function ApprovalCard({
             )}
             <h3>{title}</h3>
             {isFull
-              ? wanted === "" && (
+              ? (written !== undefined || wanted === "") && (
                   <Button ref={ticks} onClick={() => decide(true)}>
                     {yes}
                   </Button>
@@ -626,56 +659,28 @@ export function ApprovalCard({
               </a>
             )}
             {!isFull && notice}
-            {written === undefined && !(isFull && editable !== undefined) && (
-              <textarea
-                className="to-change"
-                rows={1}
-                aria-label={`What to change: ${title}`}
-                placeholder="Or say what to change"
-                value={change}
-                onChange={(event) => setChange(event.target.value)}
-              />
-            )}
-            {!(isFull && editable !== undefined && written === undefined) && (
+            {isFull && written === undefined && editable === undefined && until}
+            {!isFull && written === undefined && changeBox}
+            {!isFull && (
               <div className="buttons">
-                {written !== undefined ? (
-                  <>
-                    {!isFull && (
-                      <Button ref={ticks} onClick={() => decide(true)}>
-                        {yes}
-                      </Button>
-                    )}
-                    <Button
-                      hierarchy="secondary"
-                      onClick={() => {
-                        write(undefined);
-                        setDiscards(discards + 1);
-                      }}
-                    >
-                      Discard edits
-                    </Button>
-                  </>
-                ) : wanted === "" ? (
-                  <>
-                    {!isFull && (
-                      <Button ref={ticks} onClick={() => decide(true)}>
-                        {yes} {hasKeys && <KeyHint name="approve" />}
-                      </Button>
-                    )}
-                    <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
-                      Don’t {hasKeys && <KeyHint name="refuse" />}
-                    </Button>
-                  </>
-                ) : (
-                  <Button ref={ticks} onClick={sendBack}>
-                    Send back with this change
+                {(written !== undefined || wanted === "") && (
+                  <Button ref={ticks} onClick={() => decide(true)}>
+                    {yes} {hasKeys && <KeyHint name="approve" />}
                   </Button>
                 )}
-                <span className="quiet">Until {moment(approval.until, "en")}</span>
+                {otherwise}
+                {until}
               </div>
             )}
           </div>
           {isFull && editable !== undefined && <div ref={setTools} className="letter-bar" />}
+          {isFull && (
+            <div className="approval-foot">
+              {written === undefined && changeBox}
+              {otherwise}
+              {written !== undefined && until}
+            </div>
+          )}
         </section>
       )}
     </div>

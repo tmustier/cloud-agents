@@ -4638,7 +4638,7 @@ img[data-awaited] {
   > .approval-rest {
     flex: 1;
     min-block-size: 0;
-    padding: 4px 16px 0;
+    padding: 4px 16px 12px;
     overflow: hidden auto;
     overscroll-behavior: contain;
   }
@@ -4648,8 +4648,28 @@ img[data-awaited] {
     overflow: visible;
   }
 
-  .buttons {
-    padding-block-end: calc(env(safe-area-inset-bottom) + 24px);
+  > .approval-foot {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    align-items: end;
+    padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
+    border-block-start: var(--line);
+
+    > .to-change {
+      flex: 1;
+      min-inline-size: 0;
+      max-block-size: min(8lh, max(44px, var(--page-height, 100dvh) * 0.4));
+    }
+
+    > button {
+      flex: none;
+      min-block-size: 44px;
+    }
+
+    > .quiet {
+      align-self: center;
+    }
   }
 
   .letter-editor {
@@ -4706,6 +4726,21 @@ img[data-awaited] {
     --loops: paused;
 
     animation-play-state: paused;
+  }
+}
+
+/* The email has the room above a phone's keyboard to itself, with the formatting buttons. */
+@media (width < 860px), (height < 500px) {
+  .approval[data-full]:is(
+      :has(> .approval-rest :is(textarea, [contenteditable]):focus),
+      :has(.letter-tools)
+    )
+    > .approval-foot {
+    display: none;
+  }
+
+  :root[style*="--page-height"] .approval[data-full] > .approval-foot {
+    padding-block-end: 8px;
   }
 }
 

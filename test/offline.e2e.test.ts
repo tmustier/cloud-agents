@@ -1833,6 +1833,41 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the field for what to change in sight under a long email on the whole screen", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    const id = await gmailCall("send_message", {
+      to: ["info@example.com"],
+      subject: "Dinner",
+      body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n"),
+    });
+    await asked(id);
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const full = ".approval[data-full]";
+    const field = `document.querySelector("${full} .to-change")`;
+    const isInSight = `(() => {
+      const box = ${field}?.getBoundingClientRect();
+      return box !== undefined && box.height > 0 && box.top > 0 && box.bottom <= innerHeight;
+    })()`;
+    await during(async () => {
+      await until(`document.querySelector(".letter-preview") !== null`);
+      await press(".letter-preview");
+      await until(`document.querySelector("${full}")?.getAnimations().length === 0`);
+      await until(isInSight);
+      await page.run(`document.querySelector("${full} [contenteditable]").focus()`);
+      await until(`!${isInSight}`);
+      await page.run(`document.activeElement.blur()`);
+      await until(isInSight);
+      await page.run(`(() => {
+        ${field}.focus();
+        document.execCommand("insertText", false, "Say it in two lines");
+      })()`);
+      await until(`document.querySelectorAll("${full} header button").length === 1`);
+      await press(`${full} [aria-label="Send back with this change"]`);
+      await until(`document.querySelector(".approval") === null`);
+    });
+    await says(id, "assistant", "Say it in two lines");
+  });
+
   it("takes a tap on what shows as an email's card closes, and none for a second one on what closed it", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     const id = await gmailCall("send_message", {
