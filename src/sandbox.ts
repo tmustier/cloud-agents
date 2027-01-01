@@ -148,11 +148,19 @@ const FETCH_SECRETS = `curl -fsS --retry 3 --retry-all-errors --cacert ${CA} htt
  * Once for a command and all it starts, so that `NAME=other command` holds. /run is in memory, so the secrets are in no
  * snapshot or backup. When loading fails none are left, as an old one may have been changed or deleted.
  */
+/**
+ * `pkill -f x` finds the shell it runs in too, as that one's command line has the x, and with -A it leaves out the
+ * shells above it. Only procps has -A.
+ */
+export const SPARE_OWN_SHELL = `pkill() { command pkill -A "$@"; }
+pgrep() { command pgrep -A "$@"; }`;
+
 const LOAD_ENVIRONMENT = `
 umask 077
 if cat > ${ENVIRONMENT} <<'EOF' && ${FETCH_SECRETS} -o ${SECRETS}.new && mv ${SECRETS}.new ${SECRETS}
 [ ! -f ${PROJECT_ENV} ] || . ${PROJECT_ENV}
 [ -n "\${AGENT_SECRETS:-}" ] || [ ! -f ${SECRETS} ] || { export AGENT_SECRETS=1; . ${SECRETS}; }
+${SPARE_OWN_SHELL}
 EOF
 then
   exit 0

@@ -1,7 +1,7 @@
 import { sandboxInstance, WAIT_FOREVER } from "../src/cloudflare-machine";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { scheduler } from "node:timers/promises";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -2220,6 +2220,16 @@ describe("the sandbox's environment", () => {
     };
     lost("down");
     lost("mv");
+    const hasProcps = spawnSync("pkill", ["--version"]).stdout?.includes("procps");
+    if (hasProcps) {
+      const other = `sleep 3${process.pid}`;
+      expect(
+        run(
+          `${other} & bash -c 'pgrep -fc "${other}"; pkill -f "${other}" && echo "still here"; true'; ` +
+            `wait $!; echo "ended by $?"; pkill -f "${other}" || echo "found none"`,
+        ),
+      ).toBe("1\nstill here\nended by 143\nfound none");
+    }
     rmSync(folder, { recursive: true });
   });
 });
