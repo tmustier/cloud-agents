@@ -1,0 +1,778 @@
+namespace vt_wasm
+
+extern service WasmAlloc {
+    fn alloc(size: u32, align: u32) -> u32 = "blood_alloc"
+    fn free(ptr: u32, size: u32) = "blood_free"
+}
+
+const HEADER_WORDS: u32 = 16u32
+const CELL_WORDS: u32 = 4u32
+const TEXT_POOL_FLAG: u32 = 0x8000_0000u32
+const HAS_COLOR: u32 = 0x0100_0000u32
+const LINK_SHIFT: u32 = 20u32
+const MAX_LINKS: u32 = 4095u32
+const INITIAL_REPLIES_CAP: u32 = 4096u32
+
+// Ghostty's default 16-color palette (Tomorrow Night), matching ghosttyvt.wasm.
+const GHOSTTY_DEFAULT_ANSI: [vt.Rgb; 16] = [
+    vt.Rgb { r: 0x1Du8, g: 0x1Fu8, b: 0x21u8 },
+    vt.Rgb { r: 0xCCu8, g: 0x66u8, b: 0x66u8 },
+    vt.Rgb { r: 0xB5u8, g: 0xBDu8, b: 0x68u8 },
+    vt.Rgb { r: 0xF0u8, g: 0xC6u8, b: 0x74u8 },
+    vt.Rgb { r: 0x81u8, g: 0xA2u8, b: 0xBEu8 },
+    vt.Rgb { r: 0xB2u8, g: 0x94u8, b: 0xBBu8 },
+    vt.Rgb { r: 0x8Au8, g: 0xBEu8, b: 0xB7u8 },
+    vt.Rgb { r: 0xC5u8, g: 0xC8u8, b: 0xC6u8 },
+    vt.Rgb { r: 0x66u8, g: 0x66u8, b: 0x66u8 },
+    vt.Rgb { r: 0xD5u8, g: 0x4Eu8, b: 0x53u8 },
+    vt.Rgb { r: 0xB9u8, g: 0xCAu8, b: 0x4Au8 },
+    vt.Rgb { r: 0xE7u8, g: 0xC5u8, b: 0x47u8 },
+    vt.Rgb { r: 0x7Au8, g: 0xA6u8, b: 0xDAu8 },
+    vt.Rgb { r: 0xC3u8, g: 0x97u8, b: 0xD8u8 },
+    vt.Rgb { r: 0x70u8, g: 0xC0u8, b: 0xB1u8 },
+    vt.Rgb { r: 0xEAu8, g: 0xEAu8, b: 0xEAu8 },
+]
+
+priv struct RvState {
+    term: vt.Terminal,
+    has_term: bool,
+    buf_ptr: u32,
+    buf_cap: u32,
+    rep_ptr: u32,
+    rep_cap: u32,
+    rep_len: u32,
+    has_theme_cursor: bool,
+    events_scratch: Vec<vt.Event>,
+    links: Vec<u32>,
+}
+
+priv fn default_ghostty_palette() -> vt.Palette {
+    vt.Palette {
+        base_ansi: GHOSTTY_DEFAULT_ANSI,
+        base_fg: vt.Rgb { r: 0xFFu8, g: 0xFFu8, b: 0xFFu8 },
+        base_bg: vt.Rgb { r: 0x00u8, g: 0x00u8, b: 0x00u8 },
+        base_cursor: vt.Rgb { r: 0xFFu8, g: 0xFFu8, b: 0xFFu8 },
+        overrides: Vec.new<Option<vt.Rgb>>(),
+        fg_override: .None,
+        bg_override: .None,
+        cursor_override: .None,
+    }
+}
+
+@inline(always)
+priv fn rgb_u24(c: vt.Rgb) -> u32 {
+    (c.r.to_u32() << 16u32) | (c.g.to_u32() << 8u32) | c.b.to_u32()
+}
+
+@inline(always)
+priv fn rgb_from_u32(v: u32) -> vt.Rgb {
+    vt.Rgb {
+        r: ((v >> 16u32) & 0xFFu32).to_u8(),
+        g: ((v >> 8u32) & 0xFFu32).to_u8(),
+        b: (v & 0xFFu32).to_u8(),
+    }
+}
+
+@inline(always)
+priv fn read_box_id(rv: u32) -> u64 needs { std.Unsafe } {
+    if rv == 0u32 {
+        return 0u64
+    }
+    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw<u64>(rv.to_u64())
+    p.read()
+}
+
+priv fn ensure_buf_cap(mut st: RvState, words: u32, used_words: u32) -> bool needs { std.Unsafe, WasmAlloc } {
+    if words <= st.buf_cap {
+        return true
+    }
+    let cap: u32 = if st.buf_cap == 0u32 { 4096u32 } else { st.buf_cap }
+    while cap < words {
+        if cap > 0x1FFF_FFFFu32 {
+            cap = words
+            break
+        }
+        cap = cap * 2u32
+    }
+    let bytes: u32 = cap * 4u32
+    let next_ptr: u32 = WasmAlloc.alloc(bytes, 4u32)
+    if next_ptr == 0u32 {
+        return false
+    }
+    if st.buf_ptr != 0u32 {
+        if used_words > 0u32 {
+            let src: std.ffi.Ptr<u32> = std.ffi.Ptr.from_raw<u32>(st.buf_ptr.to_u64())
+            let dst: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw<u32>(next_ptr.to_u64())
+            let i: u64 = 0u64
+            let n: u64 = used_words.to_u64()
+            while i < n {
+                dst.write_at(i, src.read_at(i))
+                i += 1u64
+            }
+        }
+        WasmAlloc.free(st.buf_ptr, st.buf_cap * 4u32)
+    }
+    st.buf_ptr = next_ptr
+    st.buf_cap = cap
+    true
+}
+
+priv fn append_reply_bytes(mut st: RvState, src: [u8]) needs { std.Unsafe, WasmAlloc } {
+    let n: u32 = src.len().to_u32()
+    if n == 0u32 {
+        return
+    }
+    let need: u32 = st.rep_len + n
+    if need > st.rep_cap {
+        let cap: u32 = if st.rep_cap == 0u32 { INITIAL_REPLIES_CAP } else { st.rep_cap }
+        while cap < need {
+            if cap > 0x3FFF_FFFFu32 {
+                return
+            }
+            cap = cap * 2u32
+        }
+        let next_ptr: u32 = WasmAlloc.alloc(cap, 1u32)
+        if next_ptr == 0u32 {
+            return
+        }
+        if st.rep_ptr != 0u32 {
+            if st.rep_len > 0u32 {
+                let old_p: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw<u8>(st.rep_ptr.to_u64())
+                let new_p: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw<u8>(next_ptr.to_u64())
+                let i: u64 = 0u64
+                let old_n: u64 = st.rep_len.to_u64()
+                while i < old_n {
+                    new_p.write_at(i, old_p.read_at(i))
+                    i += 1u64
+                }
+            }
+            WasmAlloc.free(st.rep_ptr, st.rep_cap)
+        }
+        st.rep_ptr = next_ptr
+        st.rep_cap = cap
+    }
+    let dst: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw<u8>((st.rep_ptr + st.rep_len).to_u64())
+    let i: u64 = 0u64
+    let m: u64 = src.len()
+    while i < m {
+        dst.write_at(i, src[i])
+        i += 1u64
+    }
+    st.rep_len = need
+}
+
+priv fn drain_term_replies(mut st: RvState) needs { std.Unsafe, WasmAlloc } {
+    if !st.has_term {
+        return
+    }
+    st.term.drain_events(mut st.events_scratch)
+    let n: u64 = st.events_scratch.len()
+    let i: u64 = 0u64
+    while i < n {
+        if st.events_scratch.get_view(i) is .Some(ev) {
+            if ev is .Reply(bytes) {
+                append_reply_bytes(mut st, bytes.view_of())
+            }
+        }
+        i += 1u64
+    }
+    st.events_scratch.clear()
+}
+
+@inline(always)
+priv fn resolve_color_word(c: vt.Color, pal: vt.Palette) -> u32 {
+    match c {
+        .Default => 0u32,
+        .Indexed(idx) => rgb_u24(pal.get(.Palette(idx))) | HAS_COLOR,
+        .Rgb { r, g, b } => ((r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32()) | HAS_COLOR,
+    }
+}
+
+@inline(always)
+priv fn pack_ghostty_attrs(st: vt.Style, width_bits: u64) -> u32 {
+    let a: u16 = st.attrs
+    let out: u32 = 0u32
+    if (a & vt.ATTR_BOLD) != 0u16 { out = out | 1u32 }
+    if (a & vt.ATTR_ITALIC) != 0u16 { out = out | 2u32 }
+    if (a & vt.ATTR_DIM) != 0u16 { out = out | 4u32 }
+    if (a & vt.ATTR_BLINK) != 0u16 { out = out | 8u32 }
+    if (a & vt.ATTR_REVERSE) != 0u16 { out = out | 16u32 }
+    if (a & vt.ATTR_HIDDEN) != 0u16 { out = out | 32u32 }
+    if (a & vt.ATTR_STRIKE) != 0u16 { out = out | 64u32 }
+    if (a & vt.ATTR_OVERLINE) != 0u16 { out = out | 128u32 }
+    let ul: u32 = st.underline.to_u64().to_u32() & 7u32
+    out = out | (ul << 8u32)
+    out = out | ((width_bits.to_u32() & 3u32) << 16u32)
+    out
+}
+
+priv fn intern_frame_link(mut st: RvState, uri: str, mut pool: u32) -> u32 needs { std.Unsafe, WasmAlloc } {
+    let len: u32 = uri.len().to_u32()
+    if len == 0u32 {
+        return 0u32
+    }
+    let count: u64 = st.links.len()
+    let li: u64 = 0u64
+    let base: std.ffi.Ptr<u32> = std.ffi.Ptr.from_raw<u32>(st.buf_ptr.to_u64())
+    while li < count {
+        let seen_off: u32 = st.links[li]
+        if base.read_at(seen_off.to_u64()) == len {
+            let seen_bytes: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw<u8>((st.buf_ptr + (seen_off + 1u32) * 4u32).to_u64())
+            let eq: bool = true
+            let bi: u64 = 0u64
+            let bn: u64 = len.to_u64()
+            while bi < bn {
+                if seen_bytes.read_at(bi) != uri.byte(bi) {
+                    eq = false
+                    break
+                }
+                bi += 1u64
+            }
+            if eq {
+                return (li + 1u64).to_u32()
+            }
+        }
+        li += 1u64
+    }
+    if count >= MAX_LINKS.to_u64() {
+        return 0u32
+    }
+    let words: u32 = 1u32 + (len + 3u32) / 4u32
+    if !ensure_buf_cap(mut st, pool + words, pool) {
+        return 0u32
+    }
+    let dst_u32: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw<u32>(st.buf_ptr.to_u64())
+    dst_u32.write_at(pool.to_u64(), len)
+    dst_u32.write_at((pool + words - 1u32).to_u64(), 0u32)
+    let dst_u8: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw<u8>((st.buf_ptr + (pool + 1u32) * 4u32).to_u64())
+    let bi: u64 = 0u64
+    let bn: u64 = len.to_u64()
+    while bi < bn {
+        dst_u8.write_at(bi, uri.byte(bi))
+        bi += 1u64
+    }
+    st.links.push(pool)
+    pool = pool + words
+    st.links.len().to_u32()
+}
+
+priv fn render_screen(mut st: RvState) -> u32 needs { std.Unsafe, WasmAlloc } {
+    if !st.has_term {
+        return 0u32
+    }
+    let cols: u64 = st.term.cols()
+    let rows: u64 = st.term.rows()
+    let ncells: u32 = (cols * rows).to_u32()
+    let pool_start: u32 = HEADER_WORDS + ncells * CELL_WORDS
+    if !ensure_buf_cap(mut st, pool_start + 1024u32, 0u32) {
+        return 0u32
+    }
+
+    let modes: vt.Modes = st.term.modes()
+    let cur: vt.Cursor = st.term.cursor()
+    let scroll_off: u64 = st.term.viewport_offset()
+    let cur_vis_in_vp: bool = cur.visible && modes.cursor_visible && (cur.row + scroll_off < rows)
+    let cur_wide_tail: bool = if cur_vis_in_vp && cur.col < cols {
+        st.term.cell(cur.row + scroll_off, cur.col).width_bits() == vt.WIDE_TAIL
+    } else {
+        false
+    }
+    let flags: u32 = (if cur_vis_in_vp { 1u32 } else { 0u32 })
+        | (if cur.blink { 2u32 } else { 0u32 })
+        | (if cur_wide_tail { 4u32 } else { 0u32 })
+    let vis_style: u32 = match cur.shape {
+        .Bar => 0u32,
+        .Block => 1u32,
+        .Underline => 2u32,
+    }
+    let bg_rgb: vt.Rgb = st.term.palette.get(.Background)
+    let fg_rgb: vt.Rgb = st.term.palette.get(.Foreground)
+    let eff_bg: u32 = if modes.reverse_video { rgb_u24(fg_rgb) } else { rgb_u24(bg_rgb) }
+    let eff_fg: u32 = if modes.reverse_video { rgb_u24(bg_rgb) } else { rgb_u24(fg_rgb) }
+    let has_cur_col: bool = st.has_theme_cursor || st.term.palette.cursor_override.is_some()
+    let cur_word: u32 = if has_cur_col { rgb_u24(st.term.palette.get(.Cursor)) | HAS_COLOR } else { 0u32 }
+
+    let h: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw<u32>(st.buf_ptr.to_u64())
+    h.write_at(0u64, cols.to_u32())
+    h.write_at(1u64, rows.to_u32())
+    h.write_at(2u64, flags)
+    h.write_at(3u64, cur.col.to_u32())
+    h.write_at(4u64, if cur_vis_in_vp { (cur.row + scroll_off).to_u32() } else { 0u32 })
+    h.write_at(5u64, vis_style)
+    h.write_at(6u64, eff_bg)
+    h.write_at(7u64, eff_fg)
+    h.write_at(8u64, cur_word)
+    h.write_at(9u64, 0u32)
+    h.write_at(10u64, if scroll_off == 0u64 { 1u32 } else { 0u32 })
+    h.write_at(11u64, 0u32)
+    h.write_at(12u64, 0u32)
+    h.write_at(13u64, 0u32)
+    h.write_at(14u64, 0u32)
+    h.write_at(15u64, 0u32)
+
+    let pool: u32 = pool_start
+    st.links.clear()
+
+    let is_alt: bool = st.term.is_alt_screen()
+    let y: u64 = 0u64
+    while y < rows {
+        let abs_row: u64 = if is_alt {
+            st.term.alt.viewport_abs_row(y)
+        } else {
+            st.term.primary.viewport_abs_row(y)
+        }
+        let loc: vt.RowLoc = if is_alt {
+            st.term.alt.pages.locate(abs_row)
+        } else {
+            st.term.primary.pages.locate(abs_row)
+        }
+        let pid: u64 = loc.page_id.to_u64()
+        let row_meta: vt.RowMeta = if is_alt {
+            st.term.alt.row_meta(abs_row)
+        } else {
+            st.term.primary.row_meta(abs_row)
+        }
+        let row_has_link: bool = (row_meta.flags & vt.ROW_HAS_HYPERLINK) != 0u16
+        let row_wrapped: bool = row_meta.is_wrapped()
+        let row_base_word: u64 = HEADER_WORDS.to_u64() + y * cols * CELL_WORDS.to_u64()
+
+        let x: u64 = 0u64
+        while x < cols {
+            let cell_idx: u64 = loc.cell_off + x
+            let raw: u64 = if is_alt {
+                std.buf.get<u64>(st.term.alt.pages.pages[pid].cells, cell_idx)
+            } else {
+                std.buf.get<u64>(st.term.primary.pages.pages[pid].cells, cell_idx)
+            }
+            let c: vt.Cell = vt.Cell.from_raw(raw)
+            let tag: u64 = c.tag_bits()
+            let cp_word: u32 = 0u32
+            let fg_word: u32 = 0u32
+            let bg_word: u32 = 0u32
+            let attrs_word: u32 = 0u32
+
+            if raw != 0u64 {
+                if tag == vt.TAG_CODEPOINT {
+                    cp_word = c.codepoint()
+                    let sid: u16 = c.style_id()
+                    if sid != 0u16 {
+                        let style: vt.Style = if is_alt {
+                            st.term.alt.pages.pages[pid].styles.get(sid)
+                        } else {
+                            st.term.primary.pages.pages[pid].styles.get(sid)
+                        }
+                        fg_word = resolve_color_word(style.fg(), st.term.palette)
+                        bg_word = resolve_color_word(style.bg(), st.term.palette)
+                        attrs_word = pack_ghostty_attrs(style, c.width_bits())
+                    } else {
+                        attrs_word = (c.width_bits().to_u32() & 3u32) << 16u32
+                    }
+                } else if tag == vt.TAG_GRAPHEME {
+                    let gidx: u32 = c.grapheme_index()
+                    let sc: [u32] = if is_alt {
+                        st.term.alt.pages.pages[pid].graphemes.get(gidx)
+                    } else {
+                        st.term.primary.pages.pages[pid].graphemes.get(gidx)
+                    }
+                    let gn: u32 = sc.len().to_u32()
+                    if gn == 1u32 {
+                        cp_word = sc[0u64]
+                    } else if gn > 1u32 {
+                        // Copy scalars before ensure_buf_cap (which borrows mut st)
+                        let tmp: Vec<u32> = sc.to_vec()
+                        if ensure_buf_cap(mut st, pool + gn + 1u32, pool) {
+                            cp_word = TEXT_POOL_FLAG | pool
+                            let pbuf: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw<u32>(st.buf_ptr.to_u64())
+                            pbuf.write_at(pool.to_u64(), gn)
+                            let gi: u64 = 0u64
+                            while gi < gn.to_u64() {
+                                pbuf.write_at((pool + 1u32).to_u64() + gi, tmp[gi])
+                                gi += 1u64
+                            }
+                            pool = pool + 1u32 + gn
+                        }
+                    }
+                    let sid: u16 = c.style_id()
+                    if sid != 0u16 {
+                        let style: vt.Style = if is_alt {
+                            st.term.alt.pages.pages[pid].styles.get(sid)
+                        } else {
+                            st.term.primary.pages.pages[pid].styles.get(sid)
+                        }
+                        fg_word = resolve_color_word(style.fg(), st.term.palette)
+                        bg_word = resolve_color_word(style.bg(), st.term.palette)
+                        attrs_word = pack_ghostty_attrs(style, c.width_bits())
+                    } else {
+                        attrs_word = (c.width_bits().to_u32() & 3u32) << 16u32
+                    }
+                } else if tag == vt.TAG_BG_PALETTE {
+                    let pidx: u8 = (raw & 0xFFu64).to_u8()
+                    bg_word = rgb_u24(st.term.palette.get(.Palette(pidx))) | HAS_COLOR
+                    attrs_word = (c.width_bits().to_u32() & 3u32) << 16u32
+                } else {
+                    bg_word = (raw & 0x00FF_FFFFu64).to_u32() | HAS_COLOR
+                    attrs_word = (c.width_bits().to_u32() & 3u32) << 16u32
+                }
+
+                if row_has_link && c.has_hyperlink() {
+                    let hl: Option<vt.Hyperlink> = if is_alt {
+                        st.term.alt.pages.pages[pid].links.get_for_cell(cell_idx.to_u32())
+                    } else {
+                        st.term.primary.pages.pages[pid].links.get_for_cell(cell_idx.to_u32())
+                    }
+                    if hl is .Some(link) {
+                        let lidx: u32 = intern_frame_link(mut st, link.uri, mut pool)
+                        attrs_word = attrs_word | (lidx << LINK_SHIFT)
+                    }
+                }
+            }
+
+            if row_wrapped && x + 1u64 == cols {
+                attrs_word = attrs_word | (1u32 << 19u32)
+            }
+
+            let out: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw<u32>(st.buf_ptr.to_u64())
+            let off: u64 = row_base_word + x * CELL_WORDS.to_u64()
+            out.write_at(off, cp_word)
+            out.write_at(off + 1u64, fg_word)
+            out.write_at(off + 2u64, bg_word)
+            out.write_at(off + 3u64, attrs_word)
+            x += 1u64
+        }
+        y += 1u64
+    }
+
+    let lcount: u32 = st.links.len().to_u32()
+    if lcount > 0u32 && ensure_buf_cap(mut st, pool + lcount, pool) {
+        let out: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw<u32>(st.buf_ptr.to_u64())
+        out.write_at(11u64, pool)
+        out.write_at(12u64, lcount)
+        let li: u64 = 0u64
+        while li < lcount.to_u64() {
+            out.write_at(pool.to_u64() + li, st.links[li])
+            li += 1u64
+        }
+        pool = pool + lcount
+    }
+
+    let out_final: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw<u32>(st.buf_ptr.to_u64())
+    out_final.write_at(9u64, pool - pool_start)
+    st.buf_ptr
+}
+
+@export("ghostty_wasm_alloc")
+pub fn ghostty_wasm_alloc(len: u32) -> u32 {
+    provide { WasmAlloc } {
+        let n: u32 = if len == 0u32 { 1u32 } else { len }
+        WasmAlloc.alloc(n, 16u32)
+    }
+}
+
+@export("ghostty_wasm_free")
+pub fn ghostty_wasm_free(ptr: u32, len: u32) {
+    provide { WasmAlloc } {
+        if ptr != 0u32 {
+            let n: u32 = if len == 0u32 { 1u32 } else { len }
+            WasmAlloc.free(ptr, n)
+        }
+    }
+}
+
+@export("rv_new")
+pub fn rv_new() -> u32 {
+    provide { std.Unsafe, WasmAlloc } {
+        let rep_ptr: u32 = WasmAlloc.alloc(INITIAL_REPLIES_CAP, 1u32)
+        if rep_ptr == 0u32 {
+            return 0u32
+        }
+        let state: RvState = RvState {
+            term: vt.Terminal.with_config(vt.Config {
+                size: vt.GridSize.new(1u64, 1u64),
+                scrollback: .Disabled,
+                color_scheme: .Dark,
+            }),
+            has_term: false,
+            buf_ptr: 0u32,
+            buf_cap: 0u32,
+            rep_ptr,
+            rep_cap: INITIAL_REPLIES_CAP,
+            rep_len: 0u32,
+            has_theme_cursor: false,
+            events_scratch: Vec.new<vt.Event>(),
+            links: Vec.new<u32>(),
+        }
+        let .Ok(box_id) = std.hot.try_box_new(move state) else {
+            WasmAlloc.free(rep_ptr, INITIAL_REPLIES_CAP)
+            return 0u32
+        }
+        let handle: u32 = WasmAlloc.alloc(8u32, 8u32)
+        if handle == 0u32 {
+            let _ = std.hot.try_box_drop<RvState>(box_id)
+            return 0u32
+        }
+        let slot: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw<u64>(handle.to_u64())
+        slot.write(box_id)
+        handle
+    }
+}
+
+@export("rv_free")
+pub fn rv_free(rv: u32) {
+    provide { std.Unsafe, WasmAlloc } {
+        if rv == 0u32 {
+            return
+        }
+        let box_id: u64 = read_box_id(rv)
+        if box_id != 0u64 {
+            let _ = std.hot.try_with_box_mut<RvState, ()>(box_id, { mut st =>
+                if st.buf_ptr != 0u32 {
+                    WasmAlloc.free(st.buf_ptr, st.buf_cap * 4u32)
+                    st.buf_ptr = 0u32
+                    st.buf_cap = 0u32
+                }
+                if st.rep_ptr != 0u32 {
+                    WasmAlloc.free(st.rep_ptr, st.rep_cap)
+                    st.rep_ptr = 0u32
+                    st.rep_cap = 0u32
+                    st.rep_len = 0u32
+                }
+            })
+            let _ = std.hot.try_box_drop<RvState>(box_id)
+        }
+        WasmAlloc.free(rv, 8u32)
+    }
+}
+
+@export("rv_init_blank")
+pub fn rv_init_blank(rv: u32, cols: u16, rows: u16) -> i32 {
+    provide { std.Unsafe } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return -2i32
+        }
+        let res = std.hot.try_with_box_mut<RvState, i32>(box_id, { mut st =>
+            let t: vt.Terminal = vt.Terminal.with_config(vt.Config.new(rows.to_u64(), cols.to_u64()))
+            t.set_palette(default_ghostty_palette())
+            st.term = move t
+            st.has_term = true
+            st.rep_len = 0u32
+            st.has_theme_cursor = false
+            0i32
+        })
+        res ?? -2i32
+    }
+}
+
+@export("rv_write")
+pub fn rv_write(rv: u32, data: [u8]) {
+    provide { std.Unsafe, WasmAlloc } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return
+        }
+        let _ = std.hot.try_with_box_mut<RvState, ()>(box_id, { mut st =>
+            if st.has_term {
+                st.term.feed(data)
+                drain_term_replies(mut st)
+            }
+        })
+    }
+}
+
+@export("rv_take_replies")
+pub fn rv_take_replies(rv: u32, mut out_len: u32) -> u32 {
+    provide { std.Unsafe } {
+        out_len = 0u32
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return 0u32
+        }
+        let pair = std.hot.try_with_box_mut<RvState, (u32, u32)>(box_id, { mut st =>
+            let len: u32 = st.rep_len
+            st.rep_len = 0u32
+            (st.rep_ptr, len)
+        })
+        if pair is .Some((ptr, len)) {
+            out_len = len
+            ptr
+        } else {
+            0u32
+        }
+    }
+}
+
+@export("rv_resize")
+pub fn rv_resize(rv: u32, cols: u16, rows: u16, cw: u32, ch: u32) -> i32 {
+    provide { std.Unsafe, WasmAlloc } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return -2i32
+        }
+        let res = std.hot.try_with_box_mut<RvState, i32>(box_id, { mut st =>
+            if !st.has_term {
+                return -2i32
+            }
+            let px: Option<vt.PixelSize> = if cw > 0u32 && ch > 0u32 {
+                .Some(vt.PixelSize.new(cols.to_u32() * cw, rows.to_u32() * ch))
+            } else {
+                .None
+            }
+            st.term.resize_with_pixels(vt.GridSize.new(rows.to_u64(), cols.to_u64()), px)
+            drain_term_replies(mut st)
+            0i32
+        })
+        res ?? -2i32
+    }
+}
+
+@export("rv_scroll")
+pub fn rv_scroll(rv: u32, delta: i32) {
+    provide { std.Unsafe } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return
+        }
+        let _ = std.hot.try_with_box_mut<RvState, ()>(box_id, { mut st =>
+            if st.has_term {
+                if delta == 0i32 {
+                    st.term.scroll(.Bottom)
+                } else {
+                    st.term.scroll(.Delta(-delta.to_i64()))
+                }
+            }
+        })
+    }
+}
+
+@export("rv_scrollback_rows")
+pub fn rv_scrollback_rows(rv: u32) -> u32 {
+    provide { std.Unsafe } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return 0u32
+        }
+        let res = std.hot.try_with_box<RvState, u32>(box_id, { st =>
+            if st.has_term {
+                st.term.scrollback_len().to_u32()
+            } else {
+                0u32
+            }
+        })
+        res ?? 0u32
+    }
+}
+
+@export("rv_mode")
+pub fn rv_mode(rv: u32, mode: u16, is_ansi: bool) -> i32 {
+    provide { std.Unsafe } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return -1i32
+        }
+        let res = std.hot.try_with_box<RvState, i32>(box_id, { st =>
+            if !st.has_term {
+                return -1i32
+            }
+            let m: vt.Modes = st.term.modes()
+            let code: u64 = mode.to_u64()
+            if is_ansi {
+                match code {
+                    4u64 => if m.insert_mode { 1i32 } else { 0i32 },
+                    8u64 => if m.bidi_implicit { 1i32 } else { 0i32 },
+                    20u64 => if m.newline_mode { 1i32 } else { 0i32 },
+                    _ => -1i32,
+                }
+            } else {
+                match code {
+                    1u64 => if m.app_cursor { 1i32 } else { 0i32 },
+                    5u64 => if m.reverse_video { 1i32 } else { 0i32 },
+                    6u64 => if m.origin { 1i32 } else { 0i32 },
+                    7u64 => if m.autowrap { 1i32 } else { 0i32 },
+                    9u64 | 1000u64 | 1002u64 | 1003u64 => if m.has_mouse_tracking_bit(code) { 1i32 } else { 0i32 },
+                    12u64 => if m.cursor_blink { 1i32 } else { 0i32 },
+                    25u64 => if m.cursor_visible { 1i32 } else { 0i32 },
+                    47u64 | 1047u64 | 1049u64 => if m.screen is .Alternate { 1i32 } else { 0i32 },
+                    69u64 => if m.left_right_margin { 1i32 } else { 0i32 },
+                    80u64 => if m.sixel_display { 1i32 } else { 0i32 },
+                    1004u64 => if m.focus_events { 1i32 } else { 0i32 },
+                    1005u64 | 1006u64 | 1015u64 | 1016u64 => if m.has_mouse_encoding_bit(code) { 1i32 } else { 0i32 },
+                    1007u64 => if m.alt_scroll { 1i32 } else { 0i32 },
+                    2004u64 => if m.bracketed_paste { 1i32 } else { 0i32 },
+                    2026u64 => if m.sync_output { 1i32 } else { 0i32 },
+                    2027u64 => if m.grapheme_cluster { 1i32 } else { 0i32 },
+                    2031u64 => if m.color_scheme_reports { 1i32 } else { 0i32 },
+                    2048u64 => if m.in_band_resize { 1i32 } else { 0i32 },
+                    9001u64 => if m.win32_input { 1i32 } else { 0i32 },
+                    _ => -1i32,
+                }
+            }
+        })
+        res ?? -1i32
+    }
+}
+
+@export("rv_render")
+pub fn rv_render(rv: u32) -> u32 {
+    provide { std.Unsafe, WasmAlloc } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return 0u32
+        }
+        let res = std.hot.try_with_box_mut<RvState, u32>(box_id, { mut st =>
+            render_screen(mut st)
+        })
+        res ?? 0u32
+    }
+}
+
+@export("rv_set_theme")
+pub fn rv_set_theme(
+    rv: u32,
+    fg: u32,
+    bg: u32,
+    cursor: u32,
+    palette: Option<std.ffi.Ptr<u32>>,
+    palette_len: u32,
+) -> i32 {
+    provide { std.Unsafe } {
+        let box_id: u64 = read_box_id(rv)
+        if box_id == 0u64 {
+            return -2i32
+        }
+        let res = std.hot.try_with_box_mut<RvState, i32>(box_id, { mut st =>
+            if !st.has_term {
+                return -2i32
+            }
+            let pal: vt.Palette = default_ghostty_palette()
+            if (fg & HAS_COLOR) != 0u32 {
+                pal.base_fg = rgb_from_u32(fg)
+            }
+            if (bg & HAS_COLOR) != 0u32 {
+                pal.base_bg = rgb_from_u32(bg)
+            }
+            if (cursor & HAS_COLOR) != 0u32 {
+                pal.base_cursor = rgb_from_u32(cursor)
+                st.has_theme_cursor = true
+            } else {
+                st.has_theme_cursor = false
+            }
+            if palette is .Some(p) {
+                let i: u64 = 0u64
+                let n: u64 = palette_len.to_u64()
+                while i < n {
+                    let idx: u32 = p.read_at(i * 2u64)
+                    let col: u32 = p.read_at(i * 2u64 + 1u64)
+                    if idx < 16u32 {
+                        pal.base_ansi[idx.to_u64()] = rgb_from_u32(col)
+                    } else if idx < 256u32 {
+                        pal.set(.Palette(idx.to_u8()), rgb_from_u32(col))
+                    }
+                    i += 1u64
+                }
+            }
+            st.term.set_palette(move pal)
+            0i32
+        })
+        res ?? -2i32
+    }
+}

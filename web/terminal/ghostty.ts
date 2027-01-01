@@ -17,9 +17,10 @@ export const MODE = {
   bracketedPaste: 2004,
 } as const;
 
-/** What `vt/src/ghosttyvt.c` exports. */
+/** What `vt-blood/lib.blood` exports. */
 type Exports = {
   memory: WebAssembly.Memory;
+  __wasm_call_ctors?: () => void;
   ghostty_wasm_alloc: (length: number) => number;
   ghostty_wasm_free: (at: number, length: number) => void;
   rv_new: () => number;
@@ -92,6 +93,7 @@ export class GhosttyTerminal {
     if (!isExports(exports)) {
       throw new Error("The terminal's code is incomplete");
     }
+    exports.__wasm_call_ctors?.();
     return new GhosttyTerminal(exports);
   }
 

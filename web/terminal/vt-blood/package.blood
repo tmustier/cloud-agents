@@ -1,0 +1,13 @@
+Package {
+    name: "vt_wasm"
+    version: "0.1.0"
+    deps: [Dep { name: "vt", source: .Blood }]
+    ffi: Ffi {
+        symbols: [
+            "blood_alloc",
+            "blood_free",
+            "ghostty_wasm_*",
+            "rv_*",
+        ]
+    }
+}

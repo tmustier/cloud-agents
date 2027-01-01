@@ -44,10 +44,8 @@ service shown in the connector directory.
   https://github.com/IgorWarzocha/howaboua-agent-stuff).
 - Waymote browser SDK: MIT License (Copyright (c) 2026 Tim Culverhouse,
   https://github.com/rockorager/waymote).
-- Ghostty (libghostty-vt / ghosttyvt.wasm): MIT License (Copyright (c) 2024 Mitchell Hashimoto,
-  Ghostty contributors, https://github.com/ghostty-org/ghostty).
-- tailrex terminal wrapper (web/terminal/vt/): MIT License (Copyright (c) 2026 akameco,
-  https://github.com/akameco/tailrex).
+- Anomaly Blood (`pkg/vt` / `pkg/image` / `ghosttyvt.wasm`): MIT License (Copyright (c) Anomaly,
+  https://github.com/anomalyco/blood).
 - Google Material Symbols: Apache License 2.0 (Copyright Google LLC,
   https://github.com/google/material-design-icons).
 - LobeHub Lobe Icons: MIT License (Copyright (c) 2023 LobeHub, https://github.com/lobehub/lobe-icons).
