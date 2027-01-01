@@ -2,6 +2,7 @@ import { BLINK, BLINK_MS } from "./cloud-acts.ts";
 import { spotOf } from "./flight.ts";
 import { prefersReducedMotion } from "./held.tsx";
 import { endSlide } from "./hooks.ts";
+import { hasJustBegun } from "./just-begun.ts";
 
 const SLIDE_ID = "menu-slide";
 // agent-default (not a user rule): 2026-12-31 — Thomas picked "Puffs up" of four ways for the cloud to go to the menu. How far it swells past its size and settles there, how it tucks itself in again, and how soon before it is there the swell begins, are those of the mock-up he picked it in.
@@ -256,9 +257,7 @@ function turnTogether(main: HTMLElement): void {
     dotOf(main),
     main.querySelector<HTMLElement>(":scope > .place-menu"),
   ].flatMap((one) => one?.getAnimations() ?? []);
-  const turned = moves.find(
-    ({ pending, startTime, timeline }) => !pending && startTime === timeline?.currentTime,
-  );
+  const turned = moves.find(hasJustBegun);
   if (typeof turned?.startTime === "number") {
     for (const move of moves.filter(({ pending }) => pending)) {
       move.startTime = turned.startTime;

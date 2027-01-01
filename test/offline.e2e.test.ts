@@ -5820,16 +5820,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".list .cloud-button > i") !== null && document.querySelector("main").dataset.cloudOut === undefined`,
       );
       await listDotShows(true);
+      // The menu takes the cloud from where it is, which on its flight here from Focus is not yet beside its dot.
+      await until(
+        `document.querySelector(".list .cloud-button [data-cloud-home]").getAnimations().length === 0`,
+      );
       await until(`getComputedStyle(document.querySelector(".menu-dot")).visibility === "hidden"`);
       await page.run(
         `(() => { const box = document.querySelector(".list .cloud-button > i").getBoundingClientRect(); window.dotFrom = [box.x + box.width / 2, box.y + box.height / 2]; })()`,
       );
       await page.touch("touchStart", 40, 600);
-      for (const x of [80, 160]) {
-        await page.touch("touchMove", x, 600);
-      }
-      await until(`document.querySelector("main").hasAttribute("data-menu-peek")`);
-      await listDotShows(false);
+      await page.touch("touchMove", 80, 600);
       const dotNow = async () => {
         const { value } = await page.run(`(() => {
           const middle = (one) => {
@@ -5840,6 +5840,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const cloud = document.querySelector(".menu-cloud").getBoundingClientRect();
           const dot = middle(".menu-dot");
           return {
+            isHeld: document.querySelector("main").hasAttribute("data-menu-peek"),
             isShown: getComputedStyle(document.querySelector(".menu-dot")).visibility === "visible" && dot.width > 8,
             isOnCloud: Math.hypot(dot.x - cloud.right, dot.y - cloud.top) < 14,
             isBesideList: dot.x + dot.width / 2 < list.left,
@@ -5847,17 +5848,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
         })()`);
         return value;
       };
-      await vi.waitFor(async () => {
-        expect(await dotNow()).toMatchObject({ isShown: true, isOnCloud: true });
-      }, WAIT);
-      await page.touch("touchMove", 260, 600);
-      await vi.waitFor(async () => {
+      // The page opens the menu all the way under a finger it hears nothing of for a while, which here is half a second.
+      const trembles = async (x: number, seen: () => Promise<void>) => {
+        let isAside = false;
+        await vi.waitFor(async () => {
+          isAside = !isAside;
+          await page.touch("touchMove", isAside ? x + 1 : x, 600);
+          await seen();
+        }, WAIT);
+      };
+      await trembles(160, async () => {
+        expect(await dotNow()).toMatchObject({ isHeld: true, isShown: true, isOnCloud: true });
+      });
+      await listDotShows(false);
+      await trembles(260, async () => {
         expect(await dotNow()).toMatchObject({
           isShown: true,
           isOnCloud: false,
           isBesideList: true,
         });
-      }, WAIT);
+      });
       await page.touch("touchMove", 380, 600);
       await areSizes(0, 1);
       await page.touch("touchEnd");
