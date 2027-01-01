@@ -218,6 +218,9 @@ main > .place {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  margin-inline-end: -10px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 60px;
 }
 
 .archived > .notice {
@@ -241,7 +244,7 @@ main > .place {
 }
 
 .archived > .icon {
-  margin-inline-end: -10px;
+  margin-inline-end: 0;
   color: var(--quiet);
 }
 

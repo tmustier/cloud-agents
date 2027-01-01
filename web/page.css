@@ -9135,6 +9135,11 @@ form.file-dock > q {
   overflow-wrap: anywhere;
 }
 
+.diff > [data-kind]:not([data-asks]) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1.5em;
+}
+
 .diff > [data-kind="add"] {
   background: var(--semantic-color-background-fill-ghost-positive-active);
 }
