@@ -55,9 +55,71 @@ const nameOf = (one: Element): string =>
 const clips = (style: CSSStyleDeclaration) =>
   style.overflowX !== "visible" && style.overflowY !== "visible";
 
+/** The corner that each kind of thing has, by its name at the top of `web/page.css`, whoever made it. */
+const KINDS = [
+  {
+    what: "what opens over the page",
+    name: "--round-card",
+    // A tooltip or popup of the component library has its module in its class.
+    selector:
+      'dialog, [role="dialog"], [role="menu"], [popover]:not(video, .recording), [class*="-module_popup__"]',
+  },
+  {
+    what: "a field",
+    name: "--round-field",
+    // Writing an answer of one's own is one of the answers, which are cards.
+    selector:
+      'textarea, select, input:not([type="range"], [type="radio"], [type="checkbox"], [type="file"], .own-words *)',
+  },
+  {
+    what: "a switch",
+    name: "--round-full",
+    selector:
+      '[class*="segmented-control-module_root__"], [class*="segmented-control-module_item__"]',
+  },
+  {
+    what: "a card in a chat",
+    name: "--round-card",
+    selector: ".made > :is(article, figure, section)",
+  },
+] as const;
+
+function checkKinds(): Array<string> {
+  const faults = new Set<string>();
+  const root = getComputedStyle(document.documentElement);
+  // A sheet stands flat on the keyboard, as it does on the bottom of the screen.
+  const bottom = window.visualViewport?.height ?? innerHeight;
+  for (const { what, name, selector } of KINDS) {
+    const wanted = Number.parseFloat(root.getPropertyValue(name));
+    for (const one of document.querySelectorAll(selector)) {
+      const style = getComputedStyle(one);
+      if (
+        !one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+        !isPainted(one, style)
+      ) {
+        continue;
+      }
+      const box = one.getBoundingClientRect();
+      const expected = Math.min(wanted, box.width / 2, box.height / 2);
+      for (const corner of CORNERS) {
+        const [, x, y] = corner;
+        const radius = radiusOf(box, style, corner);
+        const isAtEdge =
+          box[x] <= 1 || box[x] >= innerWidth - 1 || box[y] <= 1 || box[y] >= bottom - 1;
+        if (Math.abs(radius - expected) > 0.5 && !(isAtEdge && radius === 0)) {
+          faults.add(
+            `${nameOf(one)} is ${what} with a corner of ${Math.round(radius)} px, not ${name} (${Math.round(expected)})`,
+          );
+        }
+      }
+    }
+  }
+  return [...faults];
+}
+
 /** A shape that lies close in the corner of another has the same centre to its corner, so that the gap is as wide all the way round. */
 export function checkCorners(): Array<string> {
-  const faults = new Set<string>();
+  const faults = new Set(checkKinds());
   for (const one of document.querySelectorAll("body *")) {
     if (
       one.closest("svg, [inert], [aria-hidden=true]") !== null ||

@@ -71,6 +71,8 @@ A test that fails without your change being the cause gets one issue and one thr
 
 After a change, have `check` and `unit` pass; `offline` too after one to the Worker or page, and `ui`, `loads` and `layout` after one to the page. `npm run ci` picks these by itself. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
+Corners and text sizes have names at the top of `web/page.css`, with what each is for. `test/style-values.test.ts` and `npm run test:layout` fail for a corner that isn't that of its kind of thing, or that doesn't follow the one it lies close to ([layout](docs/properties/layout.md)).
+
 On a phone's width `npm run test:ui` puts `test/ui/iphone.js` in the page, a stand-in for an iPhone's keyboard and for how its page follows a finger. One of its rules, `nothingShakes`, follows where things stand in every frame. Another, `noTimerHoldsATap`, finds a `setTimeout` of up to 400 ms that begins as a finger lands: iOS holds the click back for it, so use `whenRested` (`web/rest-timer.ts`). What iOS turns out to do besides belongs in that stand-in, so that the explorer finds it from then on.
 
 Nobody here uses an iPad, an iPhone Duo or a phone on its side day to day, so `npm run test:layout` looks at those: it takes every screen through the shapes in `test/ui/devices.ts`. `LAYOUT_SHOTS=/tmp/shots npm run test:layout -- "on devices"` saves a picture of each. How many panes a page has comes from `web/panes.ts` alone (docs/properties/layout.md).

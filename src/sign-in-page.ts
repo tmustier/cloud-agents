@@ -56,7 +56,7 @@ main > svg { inline-size: clamp(120px, 25lvh, 208px); overflow: visible; }
 h1 { margin: 24px 0 0; font-size: 26px; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
 main p { max-inline-size: 34ch; margin: 8px 0 0; color: var(--quiet); text-wrap: pretty; }
 main a {
-  margin-block-start: 24px; padding: 11px 20px; border-radius: 99px; background: var(--accent); color: var(--on-accent);
+  margin-block-start: 24px; padding: 11px 20px; border-radius: 999px; background: var(--accent); color: var(--on-accent);
   font-weight: 600; text-decoration: none;
 }
 .face { display: none; fill: none; stroke: var(--cloud-eyes); stroke-linecap: round; }
@@ -73,7 +73,7 @@ main a {
 }
 .ring, .ripple {
   position: absolute; inset: calc(var(--bar) - 61px) auto auto 6px; inline-size: 64px; block-size: 64px;
-  border: 4px solid var(--accent); border-radius: 50%;
+  border: 4px solid var(--accent); border-radius: 999px;
 }
 .ripple { opacity: 0; border-width: 3px; }
 .arrow { position: absolute; inset: calc(var(--bar) + 8px) auto auto 56px; inline-size: 84px; overflow: visible; }
@@ -244,7 +244,7 @@ input {
 }
 input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 button.primary {
-  width: 100%; padding: 12px 18px; border: 0; border-radius: 99px;
+  width: 100%; padding: 12px 18px; border: 0; border-radius: 999px;
   background: var(--accent); color: var(--on-accent);
   font: 600 16px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer;
 }
@@ -257,7 +257,7 @@ button.plain {
 .error:empty { display: none; }
 .hint { font-size: 13px; color: var(--quiet); text-align: center; }
 code {
-  padding: 2px 6px; border-radius: 6px; background: var(--canvas);
+  padding: 2px 6px; border-radius: 8px; background: var(--canvas);
   border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12.5px;
 }

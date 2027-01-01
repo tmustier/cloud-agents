@@ -2,7 +2,7 @@ import process from "node:process";
 import { fc } from "../property.ts";
 import { DEVICES } from "./devices.ts";
 import type { Device } from "./devices.ts";
-import { SCREENS } from "./screens.ts";
+import { press, SCREENS } from "./screens.ts";
 import { lists } from "./layout-data.ts";
 import type { Screen } from "./screens.ts";
 import { WRITTEN } from "./written.ts";
@@ -102,6 +102,13 @@ const over: Array<Screen> = [
     open: click(".footer .level"),
     shows: '[class*="dropdown-module_popup"]',
   },
+  {
+    name: "Share",
+    path: "/a/merged",
+    open: press("More", "Share with the workspace"),
+    shows: "dialog[open]",
+  },
+  { name: "Later", path: "/focus", open: press("Later"), shows: "dialog[open]" },
   {
     name: "Search over the page",
     path: "/",

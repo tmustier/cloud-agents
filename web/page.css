@@ -1407,6 +1407,7 @@ p.under {
 
 .list ul > li[data-lifted] {
   z-index: 1;
+  border-radius: var(--round-small);
   box-shadow: var(--semantic-shadow-popup);
   transition: none;
 }
