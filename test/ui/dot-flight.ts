@@ -80,6 +80,22 @@ export function watchDotFlights(window: Window): Set<string> {
     }
   };
 
+  /**
+   * Runs `look` with the frame as it is drawn. The page moves the cut along with the card once the frame is laid out, by a
+   * size it is told of; what is deeper in the page is told of its size only after that.
+   */
+  const onceDrawn = (shallow: HTMLElement, deeper: HTMLElement, look: () => void) => {
+    const last = new ResizeObserver(() => {
+      last.disconnect();
+      look();
+    });
+    const first = new ResizeObserver(() => {
+      first.disconnect();
+      last.observe(deeper);
+    });
+    first.observe(shallow);
+  };
+
   const lookAtFrame = () => {
     const main = mainNow();
     const screen = main === null ? null : screenOf(main);
@@ -102,7 +118,7 @@ export function watchDotFlights(window: Window): Set<string> {
         }
       }
     }
-    lookAtCut(main, screen);
+    onceDrawn(main, screen, () => lookAtCut(main, screen));
     const width = main.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
     const on = screen.getBoundingClientRect();
     const out = (on.left - main.getBoundingClientRect().left) / width;

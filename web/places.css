@@ -1572,6 +1572,13 @@ main > .place {
         pointer-events 0s var(--pressed-after, 0s) allow-discrete;
     }
 
+    /* Its place goes by --cloud-way alone: a transition of its own would begin anew each time the card moves it. */
+    > .menu-cloud[data-behind] {
+      transition:
+        --cloud-way 240ms var(--slide-ease, ease-out),
+        pointer-events 0s var(--pressed-after, 0s) allow-discrete;
+    }
+
     > .menu-dot {
       transition: --menu-out 240ms var(--slide-ease, ease-out);
     }
@@ -1643,6 +1650,15 @@ main > .place {
         var(--size)
     );
 
+    translate: calc(
+        var(--home-x, 13px) * (1 - var(--cloud-way)) + (22px + env(safe-area-inset-left)) *
+          var(--cloud-way)
+      )
+      calc(
+        var(--home-y, 14px) * (1 - var(--cloud-way)) + (20px + env(safe-area-inset-top)) *
+          var(--cloud-way)
+      );
+    scale: var(--size);
     clip-path: polygon(
       -60px -60px,
       calc(100% + 60px) -60px,

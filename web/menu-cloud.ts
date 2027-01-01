@@ -163,19 +163,14 @@ function findHome(main: HTMLElement): void {
     home?.getAttribute("data-cloud-home") === "behind"
       ? screen.querySelector<HTMLElement>(".focus-card:not([inert])")
       : null;
-  const deck = card?.offsetParent?.getBoundingClientRect();
-  const isBehind =
-    card !== null &&
-    deck !== undefined &&
-    home !== null &&
-    home !== undefined &&
-    home.getBoundingClientRect().bottom > deck.top + card.offsetTop;
+  const isBehind = card !== null && home !== undefined && home !== null;
   cloud.toggleAttribute("data-behind", isBehind);
   if (isBehind) {
     const looks = getComputedStyle(home);
     const on = screen.getBoundingClientRect();
-    const cardX = offsetLeft + deck.left - on.left + card.offsetLeft;
-    const cardY = offsetTop + deck.top - on.top + card.offsetTop;
+    const at = card.getBoundingClientRect();
+    const cardX = offsetLeft + at.left - on.left;
+    const cardY = offsetTop + at.top - on.top;
     cloud.style.setProperty("--card-x", `${cardX}px`);
     cloud.style.setProperty("--card-y", `${cardY}px`);
     cloud.style.setProperty("--home-look-x", looks.getPropertyValue("--look-x") || "0");
@@ -185,6 +180,35 @@ function findHome(main: HTMLElement): void {
       cloud.style.removeProperty(name);
     }
   }
+}
+
+/**
+ * Tells it again in every frame of the cloud's way to the menu or back, as the card of Focus can move meanwhile: once a
+ * reply is left, the page's height, the bars that made way for it and the line that opens it each come back in their own time.
+ */
+function followCard(main: HTMLElement): void {
+  const generation = cloudGeneration.get(main);
+  const isOnItsWay = () =>
+    cloudGeneration.get(main) === generation &&
+    (main.dataset["menuPeek"] !== undefined ||
+      cloudOf(main)?.getAnimations().some(isFiniteAnimation) === true);
+  const follow = () => {
+    const screen = screenOf(main);
+    const isBehind = screen?.querySelector("[data-cloud-home='behind']") !== null;
+    if (screen === null || !isBehind || !isOnItsWay()) {
+      return;
+    }
+    // Told of a size only once the frame is laid out, and after Focus, which then has the card set off from where it was.
+    const laidOut = new ResizeObserver(() => {
+      laidOut.disconnect();
+      if (main.dataset["cloudOut"] === "over" && isOnItsWay()) {
+        findHome(main);
+      }
+    });
+    laidOut.observe(screen);
+    requestAnimationFrame(follow);
+  };
+  requestAnimationFrame(follow);
 }
 
 const framesOf = (scales: ReadonlyArray<string>, origin?: string): Array<Keyframe> =>
@@ -294,6 +318,7 @@ export function letCloudOut(main: HTMLElement): void {
     one.style.removeProperty("transition");
     one.style.removeProperty("transition-duration");
   }
+  followCard(main);
 }
 
 /** Has it go to where the screen now on top has its cloud, which is itself again once it is there. */
@@ -304,6 +329,7 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   const generation = nextGeneration(main);
   findHome(main);
   turnTogether(main);
+  followCard(main);
   const moves = [cloudOf(main), dotOf(main), screenOf(main)]
     .flatMap((one) => one?.getAnimations() ?? [])
     .filter(isFiniteAnimation);

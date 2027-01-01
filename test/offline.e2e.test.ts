@@ -5553,6 +5553,91 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the big cloud of Focus with its card, which moves as the menu opens from a reply and closes again", async () => {
+    const id = await start("Quick summary for Focus.");
+    await vi.waitFor(async () => expect((await agent(id))?.["status"]).toBe("idle"), WAIT);
+    for (const size of [
+      { width: 402, height: 780 },
+      { width: 678, height: 445 },
+    ]) {
+      const { page, until, during } = await openPage(
+        "/focus",
+        size,
+        readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+      );
+      await during(async () => {
+        await until(`document.querySelector(".hero")?.checkVisibility() === true`);
+        for (const closesAfter of [100, 150, 200]) {
+          await until(`(() => {
+            const box = document.querySelector(".reply-box [role=textbox]");
+            if (box !== null && box === document.activeElement) {
+              return keyboardTop() < innerHeight && document.querySelector("main").clientHeight < ${size.height};
+            }
+            box === null ? document.querySelector(".reply-line")?.click() : box.focus();
+            return false;
+          })()`);
+          const { value } = await page.run(`(async () => {
+            const main = document.querySelector("main");
+            const cloud = main.querySelector(":scope > .menu-cloud");
+            const menuButton = document.querySelector(".focus [data-menu-button]");
+            const off = { frames: 0, cut: 0, cloud: 0 };
+            const look = () => {
+              const drawn = new ResizeObserver(() => {
+                drawn.disconnect();
+                if (main.dataset.cloudOut !== "over") return;
+                const screen = document.querySelector(".place:not([data-under])").getBoundingClientRect();
+                const card = document.querySelector(".focus-card:not([inert])").getBoundingClientRect();
+                const hero = document.querySelector(".hero").getBoundingClientRect();
+                const box = cloud.getBoundingClientRect();
+                const { clipPath } = getComputedStyle(cloud);
+                const way = Number(getComputedStyle(cloud).getPropertyValue("--cloud-way"));
+                off.frames += 1;
+                off.cloud = Math.max(
+                  off.cloud,
+                  Math.abs(box.left - (hero.left - screen.left) * (1 - way) - 22 * way),
+                  Math.abs(box.top - hero.top * (1 - way) - 20 * way),
+                );
+                if (cloud.hasAttribute("data-behind") && box.right > card.left && box.bottom > card.top) {
+                  const [x, y] = clipPath.split(",")[3].trim().split(" ").map(parseFloat);
+                  const size = box.width / cloud.offsetWidth;
+                  off.cut = Math.max(
+                    off.cut,
+                    Math.abs(box.left + x * size - card.left),
+                    Math.abs(box.top + y * size - card.top),
+                  );
+                }
+              });
+              // What is deeper in the page is told of its size after the page itself, which moves the cut by what it is told.
+              const laidOut = new ResizeObserver(() => {
+                laidOut.disconnect();
+                drawn.observe(cloud);
+              });
+              laidOut.observe(main);
+              looking = requestAnimationFrame(look);
+            };
+            let looking = requestAnimationFrame(look);
+            document.activeElement.blur();
+            menuButton.click();
+            await new Promise((resolve) => setTimeout(resolve, ${closesAfter}));
+            menuButton.click();
+            while (main.dataset.menu !== undefined || main.dataset.cloudOut !== undefined) {
+              await new Promise(requestAnimationFrame);
+            }
+            cancelAnimationFrame(looking);
+            return off;
+          })()`);
+          if (!isJsonObject(value)) {
+            throw new Error("Nothing seen of the cloud's way");
+          }
+          const when = `at ${size.width} by ${size.height}, closed after ${closesAfter} ms`;
+          expect(Number(value["frames"]), when).toBeGreaterThan(0);
+          expect(Number(value["cut"]), `px between the card and the cut ${when}`).toBeLessThan(3);
+          expect(Number(value["cloud"]), `px from where its home is now ${when}`).toBeLessThan(3);
+        }
+      });
+    }
+  });
+
   it("squishes the big cloud on Focus after opening with a delayed first card brief and clearing to All clear", async () => {
     const id = await start("Quick summary for Focus.");
     await vi.waitFor(async () => expect((await agent(id))?.["status"]).toBe("idle"), WAIT);
