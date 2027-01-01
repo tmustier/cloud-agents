@@ -13473,8 +13473,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     /** A key on the glass says at once that it was let go, however long it was held. */
     const pressKey = (ms: number) =>
       page.run(`(() => {
+        const began = performance.now();
+        // Made one after the other, two events are some time apart, which iOS gives the same time.
         const tell = (type) => document.activeElement.dispatchEvent(
-          new KeyboardEvent(type, { key: "a", code: "KeyA", bubbles: true }),
+          Object.defineProperty(
+            new KeyboardEvent(type, { key: "a", code: "KeyA", bubbles: true }),
+            "timeStamp",
+            { value: ${ms} === 0 ? began : performance.now() },
+          ),
         );
         tell("keydown");
         if (${ms} === 0) tell("keyup"); else setTimeout(() => tell("keyup"), ${ms});
