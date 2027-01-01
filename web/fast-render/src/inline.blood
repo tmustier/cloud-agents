@@ -1,0 +1,1633 @@
+namespace fast_render
+
+pub const OPT_BREAKS: u32 = 1u32
+pub const OPT_WRITING: u32 = 2u32
+pub const OPT_LINK_MENTIONS: u32 = 4u32
+pub const OPT_IMAGE_LINKS: u32 = 8u32
+pub const OPT_LOCAL_AS_SPAN: u32 = 16u32
+pub const OPT_LINK_AGENTS: u32 = 32u32
+
+pub struct RefEntry {
+    pub url: str
+    pub title: Option<str>
+}
+
+@derive(Copy)
+pub struct InlineState {
+    pub opts: u32
+    pub in_link: bool
+    pub depth: u64
+    pub has_chips: bool
+}
+
+pub fn InlineState.breaks(st: InlineState) -> bool {
+    (st.opts & OPT_BREAKS) != 0u32
+}
+
+pub fn InlineState.link_mentions(st: InlineState) -> bool {
+    !st.in_link && (st.opts & OPT_LINK_MENTIONS) != 0u32
+}
+
+pub fn InlineState.link_agents(st: InlineState) -> bool {
+    !st.in_link && (st.opts & OPT_LINK_AGENTS) != 0u32
+}
+
+pub fn InlineState.image_links(st: InlineState) -> bool {
+    (st.opts & OPT_IMAGE_LINKS) != 0u32
+}
+
+pub fn InlineState.local_as_span(st: InlineState) -> bool {
+    (st.opts & OPT_LOCAL_AS_SPAN) != 0u32
+}
+
+pub fn trim_ws_bounds(s: str, from: u64, to: u64) -> (u64, u64) {
+    let lo = from
+    while lo < to {
+        let d = std.text.decode_char(s, lo)
+        if !std.text.is_whitespace(d.c) {
+            break
+        }
+        lo += d.len
+    }
+    let hi = to
+    while hi > lo {
+        let prev = std.text.char_start_before(s, hi)
+        let d = std.text.decode_char(s, prev)
+        if !std.text.is_whitespace(d.c) {
+            break
+        }
+        hi = prev
+    }
+    (lo, hi)
+}
+
+pub fn normalize_ref_label_range(s: str, from: u64, to: u64) -> str {
+    let (lo, hi) = trim_ws_bounds(s, from, to)
+    let out = std.bytes.Bytes.with_capacity(hi - lo)
+    let prev_ws = false
+    let i = lo
+    while i < hi {
+        let d = std.text.decode_char(s, i)
+        i += d.len
+        if std.text.is_whitespace(d.c) {
+            if !prev_ws {
+                out.push_byte(B_SPACE)
+                prev_ws = true
+            }
+        } else {
+            let lc: u32 = std.text.lower_char(d.c)
+            let _ = out.push_scalar(lc)
+            prev_ws = false
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn normalize_ref_label(label: str) -> str {
+    normalize_ref_label_range(label, 0u64, label.len())
+}
+
+/// Renders inline Markdown into `out`. If `keep_last_words` is true, wraps the final two words
+/// of a complete paragraph in `markdown-module_together__MvZ0x` (matching Elanor).
+pub fn render_inline(
+    mut out: std.bytes.Bytes,
+    input: str,
+    index: AgentIndex,
+    refs: Map<str, RefEntry>,
+    mut st: InlineState,
+    keep_last_words: bool,
+) {
+    if st.depth > 32u64 || input.len() > 100000u64 {
+        let chips = st.has_chips
+        emit_text_with_mentions_range(mut out, input, 0u64, input.len(), index, st.link_mentions(), mut chips)
+        st.has_chips = chips
+        return
+    }
+    let start_len = out.len()
+    render_inline_range(mut out, input, 0u64, input.len(), index, refs, mut st)
+    if keep_last_words && (st.opts & OPT_WRITING) == 0u32 {
+        apply_last_words_together(mut out, start_len)
+    }
+}
+
+fn flush_inline_text(
+    mut out: std.bytes.Bytes,
+    s: str,
+    from: u64,
+    to: u64,
+    index: AgentIndex,
+    mut st: InlineState,
+) {
+    if from < to {
+        let chips = st.has_chips
+        emit_text_with_mentions_range(mut out, s, from, to, index, st.link_mentions(), mut chips)
+        st.has_chips = chips
+    }
+}
+
+@overflow(wrap)
+fn render_inline_range(
+    mut out: std.bytes.Bytes,
+    s: str,
+    from: u64,
+    to: u64,
+    index: AgentIndex,
+    refs: Map<str, RefEntry>,
+    mut st: InlineState,
+) {
+    let i = from
+    let text_start = from
+
+    while i < to {
+        let b = s.byte(i)
+        if b == B_BSLASH {
+            if i + 1 < to {
+                let next = s.byte(i + 1)
+                if next == B_LF {
+                    flush_inline_text(mut out, s, text_start, i, index, mut st)
+                    out.push_str("<br>")
+                    i += 2
+                    while i < to && s.byte(i) == B_SPACE {
+                        i += 1
+                    }
+                    text_start = i
+                    continue
+                }
+                if next == B_LPAREN {
+                    if match_paren_math(s, i, to) is .Some(m) {
+                        flush_inline_text(mut out, s, text_start, i, index, mut st)
+                        push_inline_math(mut out, s, i, m.end, m.tex_from, m.tex_to)
+                        i = m.end
+                        text_start = i
+                        continue
+                    }
+                }
+                if is_ascii_punct(next) {
+                    flush_inline_text(mut out, s, text_start, i, index, mut st)
+                    escape_text_range(mut out, s, i + 1, i + 2)
+                    i += 2
+                    text_start = i
+                    continue
+                }
+            }
+            i += 1
+        } else if b == B_LF {
+            let back = i
+            while back > text_start && s.byte(back - 1) == B_SPACE {
+                back -= 1
+            }
+            let spaces = i - back
+            flush_inline_text(mut out, s, text_start, back, index, mut st)
+            if spaces >= 2u64 || st.breaks() {
+                out.push_str("<br>")
+            } else {
+                out.push_byte(B_LF)
+            }
+            i += 1
+            while i < to && s.byte(i) == B_SPACE {
+                i += 1
+            }
+            text_start = i
+        } else if b == B_BACKTICK {
+            if match_code_span(s, i, to) is .Some(cs) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                emit_inline_code(mut out, cs.code, index, mut st)
+                i = cs.end
+                text_start = i
+                continue
+            }
+            while i < to && s.byte(i) == B_BACKTICK {
+                i += 1
+            }
+        } else if b == B_DOLLAR {
+            if match_dollar_math(s, i, from, to) is .Some(end) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                push_inline_math(mut out, s, i, end, i + 1, end - 1)
+                i = end
+                text_start = i
+                continue
+            }
+            while i < to && s.byte(i) == B_DOLLAR {
+                i += 1
+            }
+        } else if b == B_STAR || b == B_UNDER {
+            if match_emphasis(s, i, from, to, b) is .Some(em) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                st.depth += 1
+                if em.level == 3u8 {
+                    out.push_str(r#"<em class=""#)
+                    out.push_str(CLS_EM)
+                    out.push_str(r#""><strong class=""#)
+                    out.push_str(CLS_STRONG)
+                    out.push_str(r#"">"#)
+                    render_inline_range(mut out, s, em.inner_from, em.inner_to, index, refs, mut st)
+                    out.push_str("</strong></em>")
+                } else if em.level == 2u8 {
+                    out.push_str(r#"<strong class=""#)
+                    out.push_str(CLS_STRONG)
+                    out.push_str(r#"">"#)
+                    render_inline_range(mut out, s, em.inner_from, em.inner_to, index, refs, mut st)
+                    out.push_str("</strong>")
+                } else {
+                    out.push_str(r#"<em class=""#)
+                    out.push_str(CLS_EM)
+                    out.push_str(r#"">"#)
+                    render_inline_range(mut out, s, em.inner_from, em.inner_to, index, refs, mut st)
+                    out.push_str("</em>")
+                }
+                st.depth -= 1
+                i = em.end
+                text_start = i
+                continue
+            }
+            i += 1
+        } else if b == B_TILDE && i + 1 < to && s.byte(i + 1) == B_TILDE {
+            if match_strikethrough(s, i, from, to) is .Some(sm) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                out.push_str(r#"<del data-reveal="with-next">"#)
+                st.depth += 1
+                render_inline_range(mut out, s, sm.inner_from, sm.inner_to, index, refs, mut st)
+                st.depth -= 1
+                out.push_str("</del>")
+                i = sm.end
+                text_start = i
+                continue
+            }
+            while i < to && s.byte(i) == B_TILDE {
+                i += 1
+            }
+        } else if b == B_BANG && i + 1 < to && s.byte(i + 1) == B_LBRACK {
+            if match_link_or_image(s, i + 1, to, refs) is .Some(lm) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                emit_image(mut out, s, lm.label_from, lm.label_to, lm.url, lm.title, mut st)
+                i = lm.end
+                text_start = i
+                continue
+            }
+            i += 1
+        } else if b == B_LBRACK && !st.in_link {
+            if match_link_or_image(s, i, to, refs) is .Some(lm) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                emit_link(mut out, s, lm.label_from, lm.label_to, lm.url, lm.title, index, refs, mut st)
+                i = lm.end
+                text_start = i
+                continue
+            }
+            i += 1
+        } else if b == B_LT {
+            if !st.in_link {
+                if match_angle_autolink(s, i, to) is .Some(al) {
+                    flush_inline_text(mut out, s, text_start, i, index, mut st)
+                    emit_web_link_open(mut out, al.href, al.is_mailto, .None)
+                    escape_text_range(mut out, s, al.label_from, al.label_to)
+                    out.push_str("</a>")
+                    i = al.end
+                    text_start = i
+                    continue
+                }
+            }
+            if try_inline_html(s, i, to, index, refs, mut st) is .Some(hr) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                out.push_bytes(hr.html.view_of())
+                i = hr.end
+                text_start = i
+                continue
+            }
+            i += 1
+        } else if b == B_AMP {
+            let max_semi = if i + 33u64 < to { i + 33u64 } else { to }
+            let semi = find_byte_in_str(s, i + 1, max_semi, B_SEMI)
+            if semi < max_semi && semi - i <= 32u64 {
+                if decode_entity_body(s[i + 1..semi]) is .Some(decoded) {
+                    flush_inline_text(mut out, s, text_start, i, index, mut st)
+                    escape_text(mut out, decoded)
+                    i = semi + 1
+                    text_start = i
+                    continue
+                }
+                if decode_numeric_entity(s, i + 1, semi) is .Some(cp) {
+                    flush_inline_text(mut out, s, text_start, i, index, mut st)
+                    if cp == B_AMP.to_u32() {
+                        out.push_str("&amp;")
+                    } else if cp == B_LT.to_u32() {
+                        out.push_str("&lt;")
+                    } else if cp == B_GT.to_u32() {
+                        out.push_str("&gt;")
+                    } else {
+                        let _ = out.push_scalar(cp)
+                    }
+                    i = semi + 1
+                    text_start = i
+                    continue
+                }
+            }
+            i += 1
+        } else if !st.in_link && (b == B_H_LOWER || b == B_H_UPPER || b == B_W_LOWER || b == B_W_UPPER) {
+            if match_bare_url(s, i, from, to) is .Some(bu) {
+                flush_inline_text(mut out, s, text_start, i, index, mut st)
+                emit_web_link_open(mut out, bu.href, false, .None)
+                escape_text_range(mut out, s, i, bu.end)
+                out.push_str("</a>")
+                i = bu.end
+                text_start = i
+                continue
+            }
+            i += 1
+        } else if b == B_AT && !st.in_link && i > text_start {
+            if match_bare_email(s, i, text_start, from, to) is .Some(em_span) {
+                flush_inline_text(mut out, s, text_start, em_span.start, index, mut st)
+                let href = std.bytes.Bytes.with_capacity(7u64 + (em_span.end - em_span.start))
+                href.push_str("mailto:")
+                href.push_str_range(s, em_span.start, em_span.end - em_span.start)
+                let href_str = href.into_str_lossy()
+                emit_web_link_open(mut out, href_str, true, .None)
+                escape_text_range(mut out, s, em_span.start, em_span.end)
+                out.push_str("</a>")
+                i = em_span.end
+                text_start = i
+                continue
+            }
+            i += 1
+        } else if b < 128u8 {
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            i += d.len
+        }
+    }
+    flush_inline_text(mut out, s, text_start, to, index, mut st)
+}
+
+fn emit_inline_code(mut out: std.bytes.Bytes, code: str, index: AgentIndex, mut st: InlineState) {
+    if st.link_agents() {
+        if index.resolve_code(code) is .Some(id) {
+            let chips = st.has_chips
+            push_agent_chip(mut out, id, code, mut chips)
+            st.has_chips = chips
+            return
+        }
+    }
+    out.push_str(r#"<code class=""#)
+    out.push_str(CLS_CODE)
+    out.push_str(r#"" data-reveal="with-next" data-variant="soft">"#)
+    escape_text(mut out, code)
+    out.push_str("</code>")
+}
+
+fn emit_image(
+    mut out: std.bytes.Bytes,
+    s: str,
+    alt_from: u64,
+    alt_to: u64,
+    raw_url: str,
+    title: Option<str>,
+    mut st: InlineState,
+) {
+    let empty_alt = alt_from == alt_to
+    if st.image_links() {
+        if sanitize_image(raw_url) is .Some(href) {
+            if st.in_link {
+                if empty_alt {
+                    escape_text(mut out, raw_url)
+                } else {
+                    escape_text_range(mut out, s, alt_from, alt_to)
+                }
+                return
+            }
+            emit_web_link_open(mut out, href, false, title)
+            if empty_alt {
+                escape_text(mut out, raw_url)
+            } else {
+                escape_text_range(mut out, s, alt_from, alt_to)
+            }
+            out.push_str("</a>")
+            return
+        }
+    }
+    escape_text_range(mut out, s, alt_from, alt_to)
+}
+
+fn emit_link(
+    mut out: std.bytes.Bytes,
+    s: str,
+    label_from: u64,
+    label_to: u64,
+    raw_url: str,
+    title: Option<str>,
+    index: AgentIndex,
+    refs: Map<str, RefEntry>,
+    mut st: InlineState,
+) {
+    let unescaped_url = unescape_md(raw_url)
+    let target = sanitize_link(unescaped_url)
+    let link_agents = st.link_agents()
+    let local_as_span = st.local_as_span()
+    let prev_in_link = st.in_link
+    st.in_link = true
+    st.depth += 1
+
+    match target {
+        .None => {
+            render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+        }
+        .Some(SafeTarget.Local { raw }) => {
+            if link_agents && is_on_machine(raw) {
+                out.push_str(r#"<span title="A file on the agent’s own machine">"#)
+                render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                out.push_str("</span>")
+            } else if link_agents {
+                if index.agent_of_local_path(raw) is .Some(id) {
+                    let chips = st.has_chips
+                    push_agent_chip_range(mut out, id, 0u64, id.len(), 8u64, mut chips)
+                    st.has_chips = chips
+                } else if local_as_span {
+                    out.push_str(r#"<span title=""#)
+                    escape_attr(mut out, raw)
+                    out.push_str(r#"">"#)
+                    render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                    out.push_str("</span>")
+                } else {
+                    out.push_str(r#"<a href=""#)
+                    escape_attr(mut out, raw)
+                    out.push_str(r#"" data-reveal="whole" data-variant="default" class=""#)
+                    out.push_str(CLS_LINK)
+                    out.push_str(r#"">"#)
+                    render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                    out.push_str("</a>")
+                }
+            } else if local_as_span {
+                out.push_str(r#"<span title=""#)
+                escape_attr(mut out, raw)
+                out.push_str(r#"">"#)
+                render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                out.push_str("</span>")
+            } else {
+                out.push_str(r#"<a href=""#)
+                escape_attr(mut out, raw)
+                out.push_str(r#"" data-reveal="whole" data-variant="default" class=""#)
+                out.push_str(CLS_LINK)
+                out.push_str(r#"">"#)
+                render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                out.push_str("</a>")
+            }
+        }
+        .Some(SafeTarget.Web { href, is_mailto }) => {
+            if link_agents && is_on_machine(href) {
+                out.push_str(r#"<span title="A file on the agent’s own machine">"#)
+                render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                out.push_str("</span>")
+            } else if link_agents {
+                if index.agent_of_web_href(href) is .Some(id) {
+                    let chips = st.has_chips
+                    push_agent_chip_range(mut out, id, 0u64, id.len(), 8u64, mut chips)
+                    st.has_chips = chips
+                } else {
+                    emit_web_link_open(mut out, href, is_mailto, title)
+                    render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                    out.push_str("</a>")
+                }
+            } else {
+                emit_web_link_open(mut out, href, is_mailto, title)
+                render_inline_range(mut out, s, label_from, label_to, index, refs, mut st)
+                out.push_str("</a>")
+            }
+        }
+    }
+
+    st.depth -= 1
+    st.in_link = prev_in_link
+}
+
+fn emit_web_link_open(mut out: std.bytes.Bytes, href: str, is_mailto: bool, title: Option<str>) {
+    out.push_str(r#"<a href=""#)
+    escape_attr(mut out, href)
+    out.push_str(r#"" data-reveal="whole""#)
+    if !is_mailto {
+        out.push_str(r#" target="_blank" rel="noreferrer noopener""#)
+    }
+    if title is .Some(t) {
+        if !t.is_empty() {
+            out.push_str(r#" title=""#)
+            let unescaped = unescape_md(t)
+            escape_attr(mut out, unescaped)
+            out.push_byte(B_DQUOTE)
+        }
+    }
+    out.push_str(r#" data-variant="default" class=""#)
+    out.push_str(CLS_LINK)
+    out.push_str(r#"">"#)
+}
+
+struct CodeSpanMatch {
+    code: str
+    end: u64
+}
+
+fn match_code_span(s: str, start: u64, to: u64) -> Option<CodeSpanMatch> {
+    let ticks: u64 = 0
+    while start + ticks < to && s.byte(start + ticks) == B_BACKTICK {
+        ticks += 1
+    }
+    let i = start + ticks
+    while i < to {
+        if s.byte(i) == B_BACKTICK {
+            let close: u64 = 0
+            while i + close < to && s.byte(i + close) == B_BACKTICK {
+                close += 1
+            }
+            if close == ticks {
+                let raw_from = start + ticks
+                let raw_to = i
+                let norm = std.bytes.Bytes.with_capacity(raw_to - raw_from)
+                let has_non_space = false
+                let k = raw_from
+                while k < raw_to {
+                    let b = s.byte(k)
+                    if b == B_LF {
+                        norm.push_byte(B_SPACE)
+                    } else {
+                        if b != B_SPACE {
+                            has_non_space = true
+                        }
+                        norm.push_byte(b)
+                    }
+                    k += 1
+                }
+                let nlen = norm.len()
+                let code_str = if nlen >= 2u64
+                    && norm.byte(0u64) == B_SPACE
+                    && norm.byte(nlen - 1) == B_SPACE
+                    && has_non_space
+                {
+                    let trimmed = std.bytes.Bytes.with_capacity(nlen - 2u64)
+                    trimmed.push_bytes(norm.view_range(1u64, nlen - 1))
+                    trimmed.into_str_lossy()
+                } else {
+                    norm.into_str_lossy()
+                }
+                return .Some(CodeSpanMatch { code: move code_str, end: i + close })
+            }
+            i += close
+        } else {
+            i += 1
+        }
+    }
+    .None
+}
+
+@derive(Copy)
+struct ParenMathMatch {
+    tex_from: u64
+    tex_to: u64
+    end: u64
+}
+
+fn match_paren_math(s: str, start: u64, to: u64) -> Option<ParenMathMatch> {
+    let base = start + 2u64
+    let i = base
+    while i + 1 < to {
+        if s.byte(i) == B_BSLASH && s.byte(i + 1) == B_RPAREN {
+            let (tlo, thi) = trim_ws_bounds(s, base, i)
+            if tlo < thi && find_byte_in_str(s, tlo, thi, B_BACKTICK) == thi {
+                return .Some(ParenMathMatch { tex_from: tlo, tex_to: thi, end: i + 2u64 })
+            }
+            return .None
+        }
+        i += 1
+    }
+    .None
+}
+
+fn match_dollar_math(s: str, start: u64, from: u64, to: u64) -> Option<u64> {
+    if start + 1 >= to || s.byte(start + 1) == B_DOLLAR {
+        return .None
+    }
+    if start > from && s.byte(start - 1) == B_BSLASH {
+        return .None
+    }
+    if is_ascii_ws(s.byte(start + 1)) {
+        return .None
+    }
+    let i = start + 1
+    while i < to {
+        let b = s.byte(i)
+        if b == B_BACKTICK || b == B_LF {
+            return .None
+        }
+        if b == B_BSLASH {
+            i += 2
+            continue
+        }
+        if b == B_DOLLAR {
+            if i == start + 1 || is_ascii_ws(s.byte(i - 1)) {
+                return .None
+            }
+            if i + 1 < to && is_ascii_digit(s.byte(i + 1)) {
+                return .None
+            }
+            let all_num = true
+            let k = start + 1
+            while k < i {
+                let c = s.byte(k)
+                if !(is_ascii_digit(c) || c == B_COMMA || c == B_DOT) {
+                    all_num = false
+                    break
+                }
+                k += 1
+            }
+            if all_num {
+                return .None
+            }
+            return .Some(i + 1)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn push_inline_math(mut out: std.bytes.Bytes, s: str, src_from: u64, src_to: u64, tex_from: u64, tex_to: u64) {
+    out.push_str(r#"<span class=""#)
+    out.push_str(CLS_FORMULA)
+    out.push_str(r#"" data-tex=""#)
+    escape_attr_range(mut out, s, src_from, src_to)
+    out.push_str(r#"" data-state="source" data-reveal="whole"><code class=""#)
+    out.push_str(CLS_CODE)
+    out.push_str(r#"" data-variant="soft">"#)
+    escape_text_range(mut out, s, tex_from, tex_to)
+    out.push_str("</code></span>")
+}
+
+fn is_cjk(cp: u32) -> bool {
+    (cp >= 0x3000u32 && cp <= 0x30FFu32)
+        || (cp >= 0x3400u32 && cp <= 0x9FFFu32)
+        || (cp >= 0xF900u32 && cp <= 0xFAFFu32)
+        || (cp >= 0xFF00u32 && cp <= 0xFFEFu32)
+        || (cp >= 0xAC00u32 && cp <= 0xD7AFu32)
+}
+
+fn is_char_alphanumeric(c: std.text.Char) -> bool {
+    let cp: u32 = c
+    if cp < 128u32 {
+        is_ascii_alnum(cp.to_u8())
+    } else {
+        std.text.is_alphanumeric(c)
+    }
+}
+
+@derive(Copy)
+struct EmphMatch {
+    level: u8
+    inner_from: u64
+    inner_to: u64
+    end: u64
+}
+
+fn match_emphasis(s: str, start: u64, from: u64, to: u64, marker: u8) -> Option<EmphMatch> {
+    let run: u64 = 0
+    while start + run < to && s.byte(start + run) == marker {
+        run += 1
+    }
+    if run > 3u64 || start + run >= to {
+        return .None
+    }
+    let next_d = std.text.decode_char(s, start + run)
+    if std.text.is_whitespace(next_d.c) {
+        return .None
+    }
+    if marker == B_UNDER && start > from {
+        let prev_at = std.text.char_start_before(s, start)
+        let prev_d = std.text.decode_char(s, prev_at)
+        let prev_cp: u32 = prev_d.c
+        if is_char_alphanumeric(prev_d.c) && !is_cjk(prev_cp) {
+            return .None
+        }
+    }
+    let limit_candidate = start + run + 2000u64
+    let max_end = if limit_candidate < to { limit_candidate } else { to }
+    let i = start + run
+    let backticks: u64 = 0
+    while i < max_end {
+        let b = s.byte(i)
+        if b == B_BSLASH && i + 1 < max_end {
+            i += 2
+            continue
+        }
+        if b == B_BACKTICK {
+            let n: u64 = 0
+            while i + n < max_end && s.byte(i + n) == B_BACKTICK {
+                n += 1
+            }
+            if backticks == 0u64 {
+                backticks = n
+            } else if backticks == n {
+                backticks = 0u64
+            }
+            i += n
+            continue
+        }
+        if backticks == 0u64 && b == marker {
+            let close: u64 = 0
+            while i + close < to && s.byte(i + close) == marker {
+                close += 1
+            }
+            if close >= run && i > start + run {
+                let prev_at = std.text.char_start_before(s, i)
+                let prev_d = std.text.decode_char(s, prev_at)
+                let after_ok = if marker == B_UNDER && i + run < to {
+                    let after_d = std.text.decode_char(s, i + run)
+                    let after_cp: u32 = after_d.c
+                    !is_char_alphanumeric(after_d.c) || is_cjk(after_cp)
+                } else {
+                    true
+                }
+                if !std.text.is_whitespace(prev_d.c) && after_ok {
+                    return .Some(EmphMatch {
+                        level: run.to_u8(),
+                        inner_from: start + run,
+                        inner_to: i,
+                        end: i + run,
+                    })
+                }
+            }
+            i += close
+            continue
+        }
+        i += 1
+    }
+    .None
+}
+
+@derive(Copy)
+struct StrikeMatch {
+    inner_from: u64
+    inner_to: u64
+    end: u64
+}
+
+fn match_strikethrough(s: str, start: u64, from: u64, to: u64) -> Option<StrikeMatch> {
+    if start + 2u64 >= to || s.byte(start + 2u64) == B_TILDE || is_ascii_ws(s.byte(start + 2u64)) {
+        return .None
+    }
+    if start > from && s.byte(start - 1) == B_TILDE {
+        return .None
+    }
+    let limit_candidate = start + 2002u64
+    let max_end = if limit_candidate < to { limit_candidate } else { to }
+    let i = start + 2u64
+    while i + 1 < max_end {
+        if s.byte(i) == B_BSLASH {
+            i += 2
+            continue
+        }
+        if s.byte(i) == B_TILDE && s.byte(i + 1) == B_TILDE {
+            let extra = i + 2u64 < to && s.byte(i + 2u64) == B_TILDE
+            if !extra && i > start + 2u64 && !is_ascii_ws(s.byte(i - 1)) {
+                return .Some(StrikeMatch {
+                    inner_from: start + 2u64,
+                    inner_to: i,
+                    end: i + 2u64,
+                })
+            }
+            while i < max_end && s.byte(i) == B_TILDE {
+                i += 1
+            }
+            continue
+        }
+        i += 1
+    }
+    .None
+}
+
+struct LinkMatch {
+    label_from: u64
+    label_to: u64
+    url: str
+    title: Option<str>
+    end: u64
+}
+
+fn match_link_or_image(s: str, open_bracket: u64, to: u64, refs: Map<str, RefEntry>) -> Option<LinkMatch> {
+    let depth: u64 = 0
+    let i = open_bracket + 1u64
+    let close_bracket: Option<u64> = .None
+    while i < to {
+        let b = s.byte(i)
+        if b == B_BSLASH {
+            i += 2
+        } else if b == B_BACKTICK {
+            if match_code_span(s, i, to) is .Some(cs) {
+                i = cs.end
+            } else {
+                while i < to && s.byte(i) == B_BACKTICK {
+                    i += 1
+                }
+            }
+        } else if b == B_LBRACK {
+            depth += 1
+            i += 1
+        } else if b == B_RBRACK {
+            if depth == 0u64 {
+                close_bracket = .Some(i)
+                break
+            }
+            depth -= 1
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    let .Some(close) = close_bracket else {
+        return .None
+    }
+    let label_from = open_bracket + 1u64
+    let label_to = close
+    let after = close + 1u64
+
+    // Inline link: `[label](dest "title")`
+    if after < to && s.byte(after) == B_LPAREN {
+        if parse_inline_dest(s, after + 1u64, to) is .Some(dm) {
+            return .Some(LinkMatch {
+                label_from: label_from,
+                label_to: label_to,
+                url: move dm.dest,
+                title: move dm.title,
+                end: dm.end,
+            })
+        }
+    }
+
+    // Reference link: `[label][ref]` or `[label][]`
+    if after < to && s.byte(after) == B_LBRACK {
+        let ref_close = find_byte_in_str(s, after + 1u64, to, B_RBRACK)
+        if ref_close < to {
+            let key = if ref_close == after + 1u64 {
+                normalize_ref_label_range(s, label_from, label_to)
+            } else {
+                normalize_ref_label_range(s, after + 1u64, ref_close)
+            }
+            if refs.get_view(key) is .Some(entry) {
+                return .Some(LinkMatch {
+                    label_from: label_from,
+                    label_to: label_to,
+                    url: entry.url.clone(),
+                    title: entry.title.clone(),
+                    end: ref_close + 1u64,
+                })
+            }
+        }
+    }
+
+    // Shortcut reference link `[label]`
+    if label_to > label_from && label_to - label_from <= 1024u64 {
+        let key = normalize_ref_label_range(s, label_from, label_to)
+        if refs.get_view(key) is .Some(entry) {
+            return .Some(LinkMatch {
+                label_from: label_from,
+                label_to: label_to,
+                url: entry.url.clone(),
+                title: entry.title.clone(),
+                end: after,
+            })
+        }
+    }
+    .None
+}
+
+struct DestMatch {
+    dest: str
+    title: Option<str>
+    end: u64
+}
+
+fn slice_to_str(s: str, from: u64, to: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(to - from)
+    if to > from {
+        b.push_str_range(s, from, to - from)
+    }
+    b.into_str_lossy()
+}
+
+fn parse_inline_dest(s: str, start: u64, to: u64) -> Option<DestMatch> {
+    let i = start
+    while i < to && is_ascii_ws(s.byte(i)) {
+        i += 1
+    }
+    if i >= to {
+        return .None
+    }
+    if s.byte(i) == B_RPAREN {
+        return .Some(DestMatch { dest: "", title: .None, end: i + 1u64 })
+    }
+    let dest: str = ""
+    if s.byte(i) == B_LT {
+        i += 1
+        let d_from = i
+        while i < to && s.byte(i) != B_GT && s.byte(i) != B_LF {
+            if s.byte(i) == B_BSLASH && i + 1 < to {
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+        if i >= to || s.byte(i) != B_GT {
+            return .None
+        }
+        dest = slice_to_str(s, d_from, i)
+        i += 1
+    } else {
+        let d_from = i
+        let parens: u64 = 0
+        while i < to && !is_ascii_ws(s.byte(i)) {
+            let b = s.byte(i)
+            if b == B_BSLASH && i + 1 < to {
+                i += 2
+            } else if b == B_LPAREN {
+                parens += 1
+                i += 1
+            } else if b == B_RPAREN {
+                if parens == 0u64 {
+                    break
+                }
+                parens -= 1
+                i += 1
+            } else {
+                i += 1
+            }
+        }
+        dest = slice_to_str(s, d_from, i)
+    }
+
+    while i < to && is_ascii_ws(s.byte(i)) {
+        i += 1
+    }
+    let title: Option<str> = .None
+    if i < to && (s.byte(i) == B_DQUOTE || s.byte(i) == B_SQUOTE || s.byte(i) == B_LPAREN) {
+        let close_q = if s.byte(i) == B_LPAREN { B_RPAREN } else { s.byte(i) }
+        i += 1
+        let t_start = i
+        while i < to && s.byte(i) != close_q {
+            if s.byte(i) == B_BSLASH && i + 1 < to {
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+        if i >= to {
+            return .None
+        }
+        title = .Some(slice_to_str(s, t_start, i))
+        i += 1
+        while i < to && is_ascii_ws(s.byte(i)) {
+            i += 1
+        }
+    }
+    if i < to && s.byte(i) == B_RPAREN {
+        .Some(DestMatch { dest: move dest, title: move title, end: i + 1u64 })
+    } else {
+        .None
+    }
+}
+
+struct AngleAutolink {
+    href: str
+    is_mailto: bool
+    label_from: u64
+    label_to: u64
+    end: u64
+}
+
+fn starts_with_at(s: str, at: u64, to: u64, prefix: str) -> bool {
+    let n = prefix.len()
+    if to - at < n {
+        return false
+    }
+    let k: u64 = 0
+    while k < n {
+        if s.byte(at + k) != prefix.byte(k) {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+fn match_angle_autolink(s: str, start: u64, to: u64) -> Option<AngleAutolink> {
+    let close = find_byte_in_str(s, start + 1u64, to, B_GT)
+    if close >= to || close - start > 2048u64 {
+        return .None
+    }
+    let inner_from = start + 1u64
+    let inner_to = close
+    let k = inner_from
+    while k < inner_to {
+        let b = s.byte(k)
+        if b <= B_SPACE || b == B_LT {
+            return .None
+        }
+        k += 1
+    }
+    if starts_with_at(s, inner_from, inner_to, "http://")
+        || starts_with_at(s, inner_from, inner_to, "https://")
+        || starts_with_at(s, inner_from, inner_to, "mailto:")
+    {
+        let inner = slice_to_str(s, inner_from, inner_to)
+        if sanitize_link(inner) is .Some(SafeTarget.Web { href, is_mailto }) {
+            return .Some(AngleAutolink {
+                href: move href,
+                is_mailto: is_mailto,
+                label_from: inner_from,
+                label_to: inner_to,
+                end: close + 1u64,
+            })
+        }
+        return .None
+    }
+    let at = find_byte_in_str(s, inner_from, inner_to, B_AT)
+    if at < inner_to {
+        let local_len = at - inner_from
+        let has_dot = find_byte_in_str(s, at + 1u64, inner_to, B_DOT) < inner_to
+        let has_at2 = find_byte_in_str(s, at + 1u64, inner_to, B_AT) < inner_to
+        if local_len > 0u64 && local_len <= 64u64 && has_dot && !has_at2 {
+            let b = std.bytes.Bytes.with_capacity(7u64 + (inner_to - inner_from))
+            b.push_str("mailto:")
+            b.push_str_range(s, inner_from, inner_to - inner_from)
+            return .Some(AngleAutolink {
+                href: b.into_str_lossy(),
+                is_mailto: true,
+                label_from: inner_from,
+                label_to: inner_to,
+                end: close + 1u64,
+            })
+        }
+    }
+    .None
+}
+
+struct BareUrlMatch {
+    href: str
+    end: u64
+}
+
+fn is_cjk_punct(cp: u32) -> bool {
+    cp == 0x3002u32 // 。
+        || cp == 0xFF0Cu32 // ，
+        || cp == 0x3001u32 // 、
+        || cp == 0xFF1Bu32 // ；
+        || cp == 0xFF1Au32 // ：
+        || cp == 0xFF1Fu32 // ？
+        || cp == 0xFF01u32 // ！
+        || cp == 0xFF08u32 // （
+        || cp == 0xFF09u32 // ）
+        || cp == 0x3010u32 // 【
+        || cp == 0x3011u32 // 】
+        || cp == 0x300Au32 // 《
+        || cp == 0x300Bu32 // 》
+        || cp == 0x300Cu32 // 「
+        || cp == 0x300Du32 // 」
+        || cp == 0x300Eu32 // 『
+        || cp == 0x300Fu32 // 』
+}
+
+fn match_bare_url(s: str, start: u64, from: u64, to: u64) -> Option<BareUrlMatch> {
+    if start > from {
+        let prev_at = std.text.char_start_before(s, start)
+        let prev_d = std.text.decode_char(s, prev_at)
+        let prev_cp: u32 = prev_d.c
+        if is_char_alphanumeric(prev_d.c)
+            || prev_cp == B_UNDER.to_u32()
+            || prev_cp == B_SLASH.to_u32()
+            || prev_cp == B_AT.to_u32()
+        {
+            return .None
+        }
+    }
+    let prefix_len: u64 = if starts_with_at(s, start, to, "https://") {
+        8u64
+    } else if starts_with_at(s, start, to, "http://") {
+        7u64
+    } else if starts_with_at(s, start, to, "www.") {
+        4u64
+    } else {
+        return .None
+    }
+    let end = start + prefix_len
+    while end < to && end - start < 2048u64 {
+        let d = std.text.decode_char(s, end)
+        let cp: u32 = d.c
+        if std.text.is_whitespace(d.c)
+            || cp == B_LT.to_u32()
+            || cp == B_GT.to_u32()
+            || cp == B_DQUOTE.to_u32()
+            || is_cjk_punct(cp)
+        {
+            break
+        }
+        end += d.len
+    }
+    // Trim trailing GFM punctuation.
+    while end > start + prefix_len {
+        let prev_at = std.text.char_start_before(s, end)
+        let d = std.text.decode_char(s, prev_at)
+        let cp: u32 = d.c
+        if cp == B_QUEST.to_u32()
+            || cp == B_BANG.to_u32()
+            || cp == B_DOT.to_u32()
+            || cp == B_COMMA.to_u32()
+            || cp == B_COLON.to_u32()
+            || cp == B_STAR.to_u32()
+            || cp == B_UNDER.to_u32()
+            || cp == B_TILDE.to_u32()
+            || cp == B_SQUOTE.to_u32()
+            || cp == B_SEMI.to_u32()
+        {
+            end = prev_at
+        } else if cp == B_RPAREN.to_u32() {
+            let opens: u64 = 0
+            let closes: u64 = 0
+            let k = start
+            while k < end {
+                let bk = s.byte(k)
+                if bk == B_LPAREN {
+                    opens += 1
+                } else if bk == B_RPAREN {
+                    closes += 1
+                }
+                k += 1
+            }
+            if closes > opens {
+                end -= 1
+            } else {
+                break
+            }
+        } else {
+            break
+        }
+    }
+    if end <= start + prefix_len || find_byte_in_str(s, start + prefix_len, end, B_DOT) >= end {
+        return .None
+    }
+    let candidate = if prefix_len == 4u64 {
+        let b = std.bytes.Bytes.with_capacity(7u64 + (end - start))
+        b.push_str("http://")
+        b.push_str_range(s, start, end - start)
+        b.into_str_lossy()
+    } else {
+        slice_to_str(s, start, end)
+    }
+    match sanitize_link(candidate) {
+        .Some(SafeTarget.Web { href, is_mailto }) => {
+            if !is_mailto {
+                .Some(BareUrlMatch { href: move href, end: end })
+            } else {
+                .None
+            }
+        }
+        _ => .None,
+    }
+}
+
+@derive(Copy)
+struct EmailSpan {
+    start: u64
+    end: u64
+}
+
+fn is_email_local(b: u8) -> bool {
+    is_ascii_alnum(b) || b == B_DOT || b == B_UNDER || b == B_PLUS || b == B_MINUS
+}
+
+fn match_bare_email(s: str, at: u64, floor: u64, from: u64, to: u64) -> Option<EmailSpan> {
+    let start = at
+    while start > floor && is_email_local(s.byte(start - 1)) {
+        start -= 1
+    }
+    let local_len = at - start
+    if local_len == 0u64 || local_len > 64u64 {
+        return .None
+    }
+    if start > from {
+        let prev_at = std.text.char_start_before(s, start)
+        let prev_d = std.text.decode_char(s, prev_at)
+        let prev_cp: u32 = prev_d.c
+        if is_char_alphanumeric(prev_d.c)
+            || prev_cp == B_UNDER.to_u32()
+            || prev_cp == B_SLASH.to_u32()
+            || prev_cp == B_COLON.to_u32()
+        {
+            return .None
+        }
+    }
+    let end = at + 1u64
+    while end < to {
+        let b = s.byte(end)
+        if is_ascii_alnum(b) || b == B_DOT || b == B_MINUS || b == B_UNDER {
+            end += 1
+        } else {
+            break
+        }
+    }
+    while end > at + 1u64 && s.byte(end - 1) == B_DOT {
+        end -= 1
+    }
+    let dom_from = at + 1u64
+    if dom_from >= end
+        || s.byte(dom_from) == B_DOT
+        || find_byte_in_str(s, dom_from, end, B_DOT) >= end
+        || find_byte_in_str(s, dom_from, end, B_UNDER) < end
+    {
+        return .None
+    }
+    .Some(EmailSpan { start: start, end: end })
+}
+
+struct InlineHtmlResult {
+    end: u64
+    html: std.bytes.Bytes
+}
+
+struct MappedTag {
+    out_tag: str
+    attrs: str
+    is_code: bool
+}
+
+fn map_inline_html_tag(tag_name: str) -> Option<MappedTag> {
+    if tag_name == "b" || tag_name == "strong" {
+        return .Some(MappedTag { out_tag: "strong", attrs: r#" class="strong-module_root__kt1aC""#, is_code: false })
+    }
+    if tag_name == "i" || tag_name == "em" {
+        return .Some(MappedTag { out_tag: "em", attrs: r#" class="emphasis-module_root__0qt46""#, is_code: false })
+    }
+    if tag_name == "s" || tag_name == "del" {
+        return .Some(MappedTag { out_tag: "del", attrs: r#" data-reveal="with-next""#, is_code: false })
+    }
+    if tag_name == "kbd" {
+        return .Some(MappedTag {
+            out_tag: "kbd",
+            attrs: r#" data-reveal="whole" class="keyboard-shortcut-module_key__iEH6U""#,
+            is_code: false,
+        })
+    }
+    if tag_name == "sub" {
+        return .Some(MappedTag { out_tag: "sub", attrs: "", is_code: false })
+    }
+    if tag_name == "sup" {
+        return .Some(MappedTag { out_tag: "sup", attrs: "", is_code: false })
+    }
+    if tag_name == "u" {
+        return .Some(MappedTag { out_tag: "u", attrs: r#" data-reveal="with-next""#, is_code: false })
+    }
+    if tag_name == "mark" {
+        return .Some(MappedTag { out_tag: "mark", attrs: r#" data-reveal="with-next""#, is_code: false })
+    }
+    if tag_name == "small" {
+        return .Some(MappedTag { out_tag: "small", attrs: "", is_code: false })
+    }
+    if tag_name == "code" {
+        return .Some(MappedTag { out_tag: "code", attrs: "", is_code: true })
+    }
+    .None
+}
+
+/// Handles Elanor's 14 default inline HTML formatting tags (`b strong i em s del kbd sub sup u mark small code br`).
+fn try_inline_html(
+    s: str,
+    start: u64,
+    to: u64,
+    index: AgentIndex,
+    refs: Map<str, RefEntry>,
+    mut st: InlineState,
+) -> Option<InlineHtmlResult> {
+    if start + 2u64 >= to || s.byte(start + 1u64) == B_SLASH {
+        return .None
+    }
+    let close_gt = find_byte_in_str(s, start + 1u64, to, B_GT)
+    if close_gt >= to || close_gt - start > 128u64 {
+        return .None
+    }
+    let (in_lo, in_hi) = trim_ws_bounds(s, start + 1u64, close_gt)
+    if in_lo >= in_hi {
+        return .None
+    }
+    let self_closing = s.byte(in_hi - 1) == B_SLASH
+    let tag_hi = in_hi
+    while tag_hi > in_lo && s.byte(tag_hi - 1) == B_SLASH {
+        tag_hi -= 1
+    }
+    let (tp_lo, tp_hi) = trim_ws_bounds(s, in_lo, tag_hi)
+    let name_end = tp_lo
+    while name_end < tp_hi && !is_ascii_ws(s.byte(name_end)) {
+        name_end += 1
+    }
+    if name_end == tp_lo {
+        return .None
+    }
+    let name_bytes = std.bytes.Bytes.with_capacity(name_end - tp_lo)
+    let k = tp_lo
+    while k < name_end {
+        name_bytes.push_byte(std.text.ascii_lower(s.byte(k)))
+        k += 1
+    }
+    let tag_name = name_bytes.into_str_lossy()
+
+    if tag_name == "br" {
+        let out = std.bytes.Bytes.with_capacity(4u64)
+        out.push_str("<br>")
+        return .Some(InlineHtmlResult { end: close_gt + 1u64, html: move out })
+    }
+    if self_closing {
+        return .None
+    }
+    let .Some(mapped) = map_inline_html_tag(tag_name) else {
+        return .None
+    }
+
+    let tag_len = tag_name.len()
+    let close_pat_len = tag_len + 3u64 // `</` + tag + `>`
+    let open_pat_len = tag_len + 1u64 // `<` + tag
+    let body_start = close_gt + 1u64
+    let depth: u64 = 1
+    let i = body_start
+    let close_pos: Option<u64> = .None
+
+    while i < to {
+        let b = s.byte(i)
+        if b == B_LT {
+            if i + close_pat_len <= to
+                && s.byte(i + 1) == B_SLASH
+                && s.byte(i + close_pat_len - 1) == B_GT
+                && eq_ascii_icase_range(s, i + 2, i + 2 + tag_len, tag_name)
+            {
+                depth -= 1
+                if depth == 0u64 {
+                    close_pos = .Some(i)
+                    break
+                }
+                i += close_pat_len
+                continue
+            }
+            if i + open_pat_len < to
+                && eq_ascii_icase_range(s, i + 1, i + open_pat_len, tag_name)
+            {
+                let after_name = s.byte(i + open_pat_len)
+                if after_name == B_GT || after_name == B_SPACE || after_name == B_TAB || after_name == B_LF {
+                    depth += 1
+                }
+            }
+        }
+        if b < 128u8 {
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            i += d.len
+        }
+    }
+    let .Some(body_end) = close_pos else {
+        return .None
+    }
+    let total_end = body_end + close_pat_len
+    let out = std.bytes.Bytes.with_capacity((body_end - body_start) + 64u64)
+    if mapped.is_code {
+        let raw_body = slice_to_str(s, body_start, body_end)
+        let decoded = decode_entities(raw_body)
+        emit_inline_code(mut out, decoded, index, mut st)
+    } else {
+        out.push_byte(B_LT)
+        out.push_str(mapped.out_tag)
+        out.push_str(mapped.attrs)
+        out.push_byte(B_GT)
+        st.depth += 1
+        render_inline_range(mut out, s, body_start, body_end, index, refs, mut st)
+        st.depth -= 1
+        out.push_str("</")
+        out.push_str(mapped.out_tag)
+        out.push_byte(B_GT)
+    }
+    .Some(InlineHtmlResult { end: total_end, html: move out })
+}
+
+fn count_utf8_chars_bytes(buf: [u8], from: u64, to: u64) -> u64 {
+    let count: u64 = 0
+    let i = from
+    while i < to {
+        if (buf[i] & 0xC0u8) != 0x80u8 {
+            count += 1
+        }
+        i += 1
+    }
+    count
+}
+
+/// Wraps the final two words of a trailing plain-text segment inside `<span class="markdown-module_together__MvZ0x">`.
+fn apply_last_words_together(mut out: std.bytes.Bytes, start_len: u64) {
+    let total = out.len()
+    if total <= start_len || out.byte(total - 1) == B_GT {
+        return
+    }
+    let tail_offset = start_len
+    let p = total
+    while p > start_len {
+        p -= 1
+        if out.byte(p) == B_GT {
+            tail_offset = p + 1u64
+            break
+        }
+    }
+    let trimmed_end = total
+    while trimmed_end > tail_offset && out.byte(trimmed_end - 1) == B_SPACE {
+        trimmed_end -= 1
+    }
+    if trimmed_end <= tail_offset {
+        return
+    }
+    let found_last = false
+    let last_space = tail_offset
+    let q = trimmed_end
+    while q > tail_offset {
+        q -= 1
+        if out.byte(q) == B_SPACE {
+            last_space = q
+            found_last = true
+            break
+        }
+    }
+    if !found_last {
+        return
+    }
+    let last_word_from = last_space + 1u64
+    let last_word_to = trimmed_end
+    let prev_word_from = tail_offset
+    let r = last_space
+    while r > tail_offset {
+        r -= 1
+        if out.byte(r) == B_SPACE {
+            prev_word_from = r + 1u64
+            break
+        }
+    }
+    let prev_word_to = last_space
+    if prev_word_from >= prev_word_to || last_word_from >= last_word_to {
+        return
+    }
+    let v = out.view_of()
+    let last_chars = count_utf8_chars_bytes(v, last_word_from, last_word_to)
+    let prev_chars = count_utf8_chars_bytes(v, prev_word_from, prev_word_to)
+    let pair_chars = prev_chars + 1u64 + last_chars
+    if last_chars <= 12u64 && pair_chars <= 24u64 {
+        let insert_at = prev_word_from
+        let suffix = out.view_range(insert_at, total).to_vec()
+        out.truncate(insert_at)
+        out.push_str(r#"<span class=""#)
+        out.push_str(CLS_TOGETHER)
+        out.push_str(r#"">"#)
+        out.push_bytes(suffix.view_of())
+        out.push_str("</span>")
+    }
+}
+
+pub struct RepairedTail {
+    pub text: str
+    pub held: bool
+}
+
+fn rfind_byte_in_str(s: str, from: u64, to: u64, target: u8) -> Option<u64> {
+    let i = to
+    while i > from {
+        i -= 1
+        if s.byte(i) == target {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn find_sub_bytes(s: str, from: u64, to: u64, a: u8, b: u8) -> Option<u64> {
+    if to < from + 2u64 {
+        return .None
+    }
+    let i = from
+    let lim = to - 1u64
+    while i < lim {
+        if s.byte(i) == a && s.byte(i + 1) == b {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Streaming repair for an open tail block: trims incomplete trailing syntax and auto-closes unclosed inline formatting.
+@overflow(wrap)
+pub fn repair_open_tail(raw: str) -> RepairedTail {
+    let end = raw.len()
+    let held = false
+
+    // Trim incomplete trailing link/image `[text](...` or trailing `[text`
+    if rfind_byte_in_str(raw, 0u64, end, B_LBRACK) is .Some(open_sq) {
+        let has_close = find_byte_in_str(raw, open_sq, end, B_RBRACK) < end
+        if !has_close && (end - open_sq) <= 200u64 && find_byte_in_str(raw, open_sq, end, B_LF) >= end {
+            end = open_sq
+            held = true
+        } else if find_sub_bytes(raw, open_sq, end, B_RBRACK, B_LPAREN) is .Some(mid) {
+            if find_byte_in_str(raw, mid + 2u64, end, B_RPAREN) >= end
+                && find_byte_in_str(raw, mid + 2u64, end, B_LF) >= end
+            {
+                end = open_sq
+                held = true
+            }
+        }
+    }
+
+    // Trim trailing unfinished `<tag`
+    if rfind_byte_in_str(raw, 0u64, end, B_LT) is .Some(lt) {
+        if find_byte_in_str(raw, lt, end, B_GT) >= end
+            && find_byte_in_str(raw, lt, end, B_LF) >= end
+            && (end - lt) <= 64u64
+        {
+            end = lt
+            held = true
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(end + 8u64)
+    if end > 0u64 {
+        out.push_str_range(raw, 0u64, end)
+    }
+
+    // Auto-close unclosed inline code span
+    let in_code: u64 = 0
+    let i: u64 = 0
+    while i < end {
+        if raw.byte(i) == B_BACKTICK {
+            let n: u64 = 0
+            while i + n < end && raw.byte(i + n) == B_BACKTICK {
+                n += 1
+            }
+            if in_code == 0u64 {
+                in_code = n
+            } else if in_code == n {
+                in_code = 0u64
+            }
+            i += n
+        } else {
+            i += 1
+        }
+    }
+    if in_code > 0u64 {
+        let c: u64 = 0
+        while c < in_code {
+            out.push_byte(B_BACKTICK)
+            c += 1
+        }
+        return RepairedTail { text: out.into_str_lossy(), held: held }
+    }
+
+    // Auto-close unclosed `**`, `*`, `~~`
+    let bold = false
+    let italic = false
+    let strike = false
+    let k: u64 = 0
+    while k < end {
+        let bk = raw.byte(k)
+        if bk == B_BSLASH {
+            k += 2
+            continue
+        }
+        if bk == B_BACKTICK {
+            if match_code_span(raw, k, end) is .Some(cs) {
+                k = cs.end
+                continue
+            }
+            k += 1
+            continue
+        }
+        if k + 1 < end && bk == B_STAR && raw.byte(k + 1) == B_STAR {
+            bold = !bold
+            k += 2
+            continue
+        }
+        if bk == B_STAR {
+            if (k == 0u64 || raw.byte(k - 1) != B_SPACE) || (k + 1 < end && raw.byte(k + 1) != B_SPACE) {
+                italic = !italic
+            }
+            k += 1
+            continue
+        }
+        if k + 1 < end && bk == B_TILDE && raw.byte(k + 1) == B_TILDE {
+            strike = !strike
+            k += 2
+            continue
+        }
+        k += 1
+    }
+    if strike {
+        out.push_str("~~")
+    }
+    if italic {
+        out.push_byte(B_STAR)
+    }
+    if bold {
+        out.push_str("**")
+    }
+    RepairedTail { text: out.into_str_lossy(), held: held }
+}

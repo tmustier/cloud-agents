@@ -1,0 +1,143 @@
+namespace fast_render
+
+extern service Abi {
+    fn get_state() -> u64 = "fr_get_state"
+    fn set_state(h: u64) = "fr_set_state"
+    fn set_result(ptr: u32, len: u32, flags: u32) = "fr_set_result"
+    fn res_ptr() -> u32 = "fr_res_ptr"
+    fn res_len() -> u32 = "fr_res_len"
+    fn res_flags() -> u32 = "fr_res_flags"
+    fn alloc(len: u32) -> u32 = "fr_alloc"
+    fn dealloc(ptr: u32, len: u32) = "fr_dealloc"
+    fn slice_ptr(data: [u8]) -> u32 = "fr_slice_ptr"
+}
+
+struct State {
+    index: AgentIndex
+    output: std.bytes.Bytes
+}
+
+fn take_state() -> State needs { Abi } {
+    let h = Abi.get_state()
+    if h == 0u64 {
+        State {
+            index: AgentIndex.new(),
+            output: std.bytes.Bytes.new(),
+        }
+    } else {
+        std.hot.box_take<State>(h)
+    }
+}
+
+fn put_state(move s: State) needs { Abi } {
+    let h = Abi.get_state()
+    if h == 0u64 {
+        let nh = std.hot.box_new<State>(move s)
+        Abi.set_state(nh)
+    } else {
+        std.hot.box_put<State>(h, move s)
+    }
+}
+
+@export("alloc")
+pub fn wasm_alloc(len: u32) -> u32 {
+    provide { Abi } { Abi.alloc(len) }
+}
+
+@export("dealloc")
+pub fn wasm_dealloc(ptr: u32, len: u32) {
+    provide { Abi } { Abi.dealloc(ptr, len) }
+}
+
+@export("result_ptr")
+pub fn result_ptr() -> u32 {
+    provide { Abi } { Abi.res_ptr() }
+}
+
+@export("result_len")
+pub fn result_len() -> u32 {
+    provide { Abi } { Abi.res_len() }
+}
+
+@export("result_flags")
+pub fn result_flags() -> u32 {
+    provide { Abi } { Abi.res_flags() }
+}
+
+@export("set_agent_ids")
+pub fn set_agent_ids(data: [u8]) {
+    let text = std.text.from_utf8_slice(data) ?? ""
+    if text.is_empty() && data.len() > 0u64 {
+        return
+    }
+    provide { Abi } {
+        let s = take_state()
+        s.index.set_ids(text)
+        put_state(move s)
+    }
+}
+
+@export("set_origin")
+pub fn set_origin(data: [u8]) {
+    let text = std.text.from_utf8_slice(data) ?? ""
+    if text.is_empty() && data.len() > 0u64 {
+        return
+    }
+    provide { Abi } {
+        let s = take_state()
+        s.index.set_origin(text)
+        put_state(move s)
+    }
+}
+
+/// Renders Markdown to HTML.
+/// `wrap_root`: 1 wraps in `<div class="markdown-module_root__... prose-module_root__...">`, 0 emits bare blocks.
+/// Sets `result_flags()` bit 0 (`1`) if any `.agent-chip` anchors were emitted.
+@export("render_markdown")
+pub fn render_markdown(data: [u8], opts: u32, wrap_root: u32) -> u32 {
+    let text = std.text.from_utf8_slice(data) ?? ""
+    provide { Abi } {
+        let s = take_state()
+        s.output.clear()
+        let has_chips = render_document_into(mut s.output, text, opts, s.index, wrap_root != 0u32)
+        let len = s.output.len().to_u32()
+        let ptr = Abi.slice_ptr(s.output.view_of())
+        let flags = if has_chips { 1u32 } else { 0u32 }
+        Abi.set_result(ptr, len, flags)
+        put_state(move s)
+        len
+    }
+}
+
+/// Returns the UTF-8 byte offset where settled blocks end (0 if nothing is settled yet).
+@export("find_settled_split")
+pub fn find_settled_split(data: [u8]) -> u32 {
+    if !std.bytes.is_valid_utf8(data) {
+        return 0u32
+    }
+    find_settled_split_bytes(data).to_u32()
+}
+
+/// Renders unified diff rows in `[from_row..to_row)` (`to_row < 0` means to end) directly to HTML.
+@export("render_diff")
+pub fn render_diff(data: [u8], can_ask: u32, from_row: u32, to_row: i32) -> u32 {
+    if !std.bytes.is_valid_utf8(data) {
+        provide { Abi } {
+            let s = take_state()
+            s.output.clear()
+            Abi.set_result(0u32, 0u32, 0u32)
+            put_state(move s)
+        }
+        return 0u32
+    }
+    provide { Abi } {
+        let s = take_state()
+        s.output.clear()
+        render_diff_into(mut s.output, data, can_ask != 0u32, from_row.to_u64(), to_row.to_i64())
+        let len = s.output.len().to_u32()
+        let ptr = Abi.slice_ptr(s.output.view_of())
+        Abi.set_result(ptr, len, 0u32)
+        put_state(move s)
+        len
+    }
+}

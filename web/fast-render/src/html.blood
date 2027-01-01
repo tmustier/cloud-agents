@@ -1,0 +1,664 @@
+namespace fast_render
+
+// ASCII byte constants shared across the crate
+pub const B_TAB: u8 = 9u8
+pub const B_LF: u8 = 10u8
+pub const B_CR: u8 = 13u8
+pub const B_SPACE: u8 = 32u8
+pub const B_BANG: u8 = 33u8
+pub const B_DQUOTE: u8 = 34u8
+pub const B_HASH: u8 = 35u8
+pub const B_DOLLAR: u8 = 36u8
+pub const B_PERCENT: u8 = 37u8
+pub const B_AMP: u8 = 38u8
+pub const B_SQUOTE: u8 = 39u8
+pub const B_LPAREN: u8 = 40u8
+pub const B_RPAREN: u8 = 41u8
+pub const B_STAR: u8 = 42u8
+pub const B_PLUS: u8 = 43u8
+pub const B_COMMA: u8 = 44u8
+pub const B_MINUS: u8 = 45u8
+pub const B_DOT: u8 = 46u8
+pub const B_SLASH: u8 = 47u8
+pub const B_0: u8 = 48u8
+pub const B_9: u8 = 57u8
+pub const B_COLON: u8 = 58u8
+pub const B_SEMI: u8 = 59u8
+pub const B_LT: u8 = 60u8
+pub const B_EQ: u8 = 61u8
+pub const B_GT: u8 = 62u8
+pub const B_QUEST: u8 = 63u8
+pub const B_AT: u8 = 64u8
+pub const B_A_UPPER: u8 = 65u8
+pub const B_F_UPPER: u8 = 70u8
+pub const B_H_UPPER: u8 = 72u8
+pub const B_W_UPPER: u8 = 87u8
+pub const B_X_UPPER: u8 = 88u8
+pub const B_Z_UPPER: u8 = 90u8
+pub const B_LBRACK: u8 = 91u8
+pub const B_BSLASH: u8 = 92u8
+pub const B_RBRACK: u8 = 93u8
+pub const B_CARET: u8 = 94u8
+pub const B_UNDER: u8 = 95u8
+pub const B_BACKTICK: u8 = 96u8
+pub const B_A_LOWER: u8 = 97u8
+pub const B_F_LOWER: u8 = 102u8
+pub const B_H_LOWER: u8 = 104u8
+pub const B_W_LOWER: u8 = 119u8
+pub const B_X_LOWER: u8 = 120u8
+pub const B_Z_LOWER: u8 = 122u8
+pub const B_LBRACE: u8 = 123u8
+pub const B_PIPE: u8 = 124u8
+pub const B_RBRACE: u8 = 125u8
+pub const B_TILDE: u8 = 126u8
+pub const B_DEL: u8 = 127u8
+
+/// Elanor CSS module class names (verified against `@earendil-works/elanor-markdown`).
+pub const CLS_ROOT: str = "markdown-module_root__NUlU6 prose-module_root__6zj86"
+pub const CLS_P: str = "text-module_text__qwd2n"
+pub const CLS_HEADING: str = "heading-module_heading__CZjhE"
+pub const CLS_H1: str = "heading-module_app1__s-BUP"
+pub const CLS_H2: str = "heading-module_app2__spn5C"
+pub const CLS_H3: str = "heading-module_app3__iuofZ"
+pub const CLS_H4: str = "heading-module_app4__pw0xy"
+pub const CLS_H5: str = "heading-module_app5__vhE7P"
+pub const CLS_H6: str = "heading-module_app6__NAJir"
+pub const CLS_STRONG: str = "strong-module_root__kt1aC"
+pub const CLS_EM: str = "emphasis-module_root__0qt46"
+pub const CLS_CODE: str = "inline-code-module_root__fGvLx"
+pub const CLS_LINK: str = "link-module_root__svb26"
+pub const CLS_QUOTE: str = "blockquote-module_root__P4cs1"
+pub const CLS_SEP: str = "separator-module_root__pojq5"
+pub const CLS_LIST: str = "list-module_root__FWPeS"
+pub const CLS_LI: str = "list-module_item__MwCeX"
+pub const CLS_TASK_LI: str = "list-module_item__MwCeX markdown-module_task__y-CSz"
+pub const CLS_TASK_BOX: str = "checkbox-module_root__vadAx markdown-module_checkbox__VAHs4"
+pub const CLS_TASK_IND: str = "checkbox-module_indicator__ODwXy"
+pub const CLS_TABLE_WRAP: str = "native-scroll-module_viewport__iav1A table-module_container__rHptw"
+pub const CLS_TABLE: str = "table-module_table__l4qQP"
+pub const CLS_TR: str = "table-module_row__KzOjz"
+pub const CLS_TD: str = "table-module_cell__sXC14"
+pub const CLS_TH: str = "table-module_cell__sXC14 table-module_headerCell__AUCk3"
+pub const CLS_SNIPPET: str = "code-snippet-module_root__tK5do"
+pub const CLS_SNIPPET_SCROLL: str = "native-scroll-module_viewport__iav1A code-snippet-module_scroller__iLdbO"
+pub const CLS_SNIPPET_PRE: str = "code-snippet-module_content__xM4-y"
+pub const CLS_SNIPPET_CODE: str = "code-snippet-module_code__a51dG"
+pub const CLS_SNIPPET_ACTS: str = "code-snippet-module_actions__UvgoN"
+pub const CLS_COPY_BTN: str = "icon-button-module_root__eSrKF copy-button-module_button__O-CK9"
+pub const CLS_FORMULA: str = "markdown-module_formula__nmucm"
+pub const CLS_FORMULA_DISPLAY: str = "markdown-module_formula__nmucm markdown-module_display__DczJx"
+pub const CLS_TOGETHER: str = "markdown-module_together__MvZ0x"
+
+pub const COPY_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" focusable="false"><path d="M360-240q-29.7 0-50.85-21.15Q288-282.3 288-312v-480q0-29.7 21.15-50.85Q330.3-864 360-864h384q29.7 0 50.85 21.15Q816-821.7 816-792v480q0 29.7-21.15 50.85Q773.7-240 744-240H360Zm0-72h384v-480H360v480ZM216-96q-29.7 0-50.85-21.15Q144-138.3 144-168v-552h72v552h456v72H216Zm144-216v-480 480Z"></path></svg><svg class="copy-button-module_copiedIcon__-xEW0" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" focusable="false"><path d="M389-267 195-460l51-52 143 143 325-324 51 51-376 375Z"></path></svg><svg class="copy-button-module_errorIcon__gGjtF" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" focusable="false"><path d="M479.79-288q15.21 0 25.71-10.29t10.5-25.5q0-15.21-10.29-25.71t-25.5-10.5q-15.21 0-25.71 10.29t-10.5 25.5q0 15.21 10.29 25.71t25.5 10.5ZM444-432h72v-240h-72v240Zm36.28 336Q401-96 331-126t-122.5-82.5Q156-261 126-330.96t-30-149.5Q96-560 126-629.5q30-69.5 82.5-122T330.96-834q69.96-30 149.5-30t149.04 30q69.5 30 122 82.5T834-629.28q30 69.73 30 149Q864-401 834-331t-82.5 122.5Q699-156 629.28-126q-69.73 30-149 30Zm-.28-72q130 0 221-91t91-221q0-130-91-221t-221-91q-130 0-221 91t-91 221q0 130 91 221t221 91Zm0-312Z"></path></svg>"#
+
+pub const CHECK_SVG: str = r#"<svg class="checkbox-module_check__3ZnhW" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" focusable="false"><path d="M389-267 195-460l51-52 143 143 325-324 51 51-376 375Z"></path></svg>"#
+
+@overflow(wrap)
+pub fn push_u64_dec(mut out: std.bytes.Bytes, value: u64) {
+    let buf: [u8; 20] = [0u8; 20]
+    let i: u64 = 20u64
+    let v = value
+    loop () {
+        i -= 1u64
+        buf[i] = B_0 + (v % 10u64).to_u8()
+        v /= 10u64
+        if v == 0u64 {
+            break
+        }
+    }
+    out.push_bytes(buf[i..20u64])
+}
+
+pub fn heading_level_class(idx: u64) -> str {
+    if idx == 0 {
+        CLS_H1
+    } else if idx == 1 {
+        CLS_H2
+    } else if idx == 2 {
+        CLS_H3
+    } else if idx == 3 {
+        CLS_H4
+    } else if idx == 4 {
+        CLS_H5
+    } else {
+        CLS_H6
+    }
+}
+
+pub fn is_ascii_alpha(b: u8) -> bool {
+    (b >= B_A_UPPER && b <= B_Z_UPPER) || (b >= B_A_LOWER && b <= B_Z_LOWER)
+}
+
+pub fn is_ascii_digit(b: u8) -> bool {
+    b >= B_0 && b <= B_9
+}
+
+pub fn is_ascii_alnum(b: u8) -> bool {
+    is_ascii_alpha(b) || is_ascii_digit(b)
+}
+
+pub fn is_ascii_ws(b: u8) -> bool {
+    b == B_SPACE || b == B_TAB || b == B_LF || b == 12u8 || b == B_CR
+}
+
+pub fn is_ascii_punct(b: u8) -> bool {
+    (b >= 33u8 && b <= 47u8)
+        || (b >= 58u8 && b <= 64u8)
+        || (b >= 91u8 && b <= 96u8)
+        || (b >= 123u8 && b <= 126u8)
+}
+
+@overflow(wrap)
+pub fn escape_text_range(mut out: std.bytes.Bytes, s: str, from: u64, to: u64) {
+    let start: u64 = from
+    let i: u64 = from
+    while i < to {
+        let b = s.byte(i)
+        if b == B_AMP {
+            if start < i {
+                out.push_str_range(s, start, i - start)
+            }
+            out.push_str("&amp;")
+            start = i + 1
+        } else if b == B_LT {
+            if start < i {
+                out.push_str_range(s, start, i - start)
+            }
+            out.push_str("&lt;")
+            start = i + 1
+        } else if b == B_GT {
+            if start < i {
+                out.push_str_range(s, start, i - start)
+            }
+            out.push_str("&gt;")
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < to {
+        out.push_str_range(s, start, to - start)
+    }
+}
+
+pub fn escape_text(mut out: std.bytes.Bytes, s: str) {
+    escape_text_range(mut out, s, 0u64, s.len())
+}
+
+@overflow(wrap)
+pub fn escape_text_bytes(mut out: std.bytes.Bytes, buf: [u8], from: u64, to: u64) {
+    let start: u64 = from
+    let i: u64 = from
+    while i < to {
+        let b = buf[i]
+        if b == B_AMP {
+            if start < i {
+                out.push_bytes(buf[start..i])
+            }
+            out.push_str("&amp;")
+            start = i + 1
+        } else if b == B_LT {
+            if start < i {
+                out.push_bytes(buf[start..i])
+            }
+            out.push_str("&lt;")
+            start = i + 1
+        } else if b == B_GT {
+            if start < i {
+                out.push_bytes(buf[start..i])
+            }
+            out.push_str("&gt;")
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < to {
+        out.push_bytes(buf[start..to])
+    }
+}
+
+@overflow(wrap)
+pub fn escape_attr_range(mut out: std.bytes.Bytes, s: str, from: u64, to: u64) {
+    let start: u64 = from
+    let i: u64 = from
+    while i < to {
+        let b = s.byte(i)
+        if b == B_AMP {
+            if start < i {
+                out.push_str_range(s, start, i - start)
+            }
+            out.push_str("&amp;")
+            start = i + 1
+        } else if b == B_LT {
+            if start < i {
+                out.push_str_range(s, start, i - start)
+            }
+            out.push_str("&lt;")
+            start = i + 1
+        } else if b == B_GT {
+            if start < i {
+                out.push_str_range(s, start, i - start)
+            }
+            out.push_str("&gt;")
+            start = i + 1
+        } else if b == B_DQUOTE {
+            if start < i {
+                out.push_str_range(s, start, i - start)
+            }
+            out.push_str("&quot;")
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < to {
+        out.push_str_range(s, start, to - start)
+    }
+}
+
+pub fn escape_attr(mut out: std.bytes.Bytes, s: str) {
+    escape_attr_range(mut out, s, 0u64, s.len())
+}
+
+pub fn push_code_block(mut out: std.bytes.Bytes, code: str, language: str) {
+    out.push_str(r#"<div data-reveal="with-next" data-code-snippet="" data-variant="block" class=""#)
+    out.push_str(CLS_SNIPPET)
+    out.push_str(r#""><div dir="ltr" data-fade="" class=""#)
+    out.push_str(CLS_SNIPPET_SCROLL)
+    out.push_str(r#""><pre class=""#)
+    out.push_str(CLS_SNIPPET_PRE)
+    out.push_str(r#""><code class=""#)
+    out.push_str(CLS_SNIPPET_CODE)
+    if !language.is_empty() {
+        out.push_str(r#"" data-language=""#)
+        escape_attr(mut out, language)
+    }
+    out.push_str(r#"">"#)
+    escape_text(mut out, code)
+    out.push_str(r#"</code></pre></div><span class=""#)
+    out.push_str(CLS_SNIPPET_ACTS)
+    out.push_str(r#""><button type="button" tabindex="0" aria-label="Copy" title="Copy" data-copy-state="idle" data-elanor="copy-button" data-elanor-copy-value=""#)
+    escape_attr(mut out, code)
+    out.push_str(r#"" data-elanor-copied-label="Copied." data-elanor-error-label="Could not copy. Try again or copy manually." data-icon-button="" data-density="compact" data-hierarchy="tertiary" data-semantic="neutral" class=""#)
+    out.push_str(CLS_COPY_BTN)
+    out.push_str(r#"">"#)
+    out.push_str(COPY_SVG)
+    out.push_str("</button></span></div>")
+}
+
+pub enum SafeTarget {
+    Web { href: str, is_mailto: bool }
+    Local { raw: str }
+}
+
+pub fn sanitize_link(raw: str) -> Option<SafeTarget> {
+    let cleaned = clean_url(raw)
+    if cleaned.is_empty() || cleaned.len() > 2048u64 {
+        return .None
+    }
+    if cleaned.starts_with("//") {
+        return .None
+    }
+    let colon = find_byte_in_str(cleaned, 0u64, cleaned.len(), B_COLON)
+    if colon < cleaned.len() {
+        if colon == 1u64
+            && is_ascii_alpha(cleaned.byte(0u64))
+            && cleaned.len() > 2u64
+            && (cleaned.byte(2u64) == B_BSLASH || cleaned.byte(2u64) == B_SLASH)
+        {
+            return .Some(SafeTarget.Local { raw: move cleaned })
+        }
+        if is_valid_scheme(cleaned, colon) {
+            if eq_ascii_icase_range(cleaned, 0u64, colon, "http")
+                || eq_ascii_icase_range(cleaned, 0u64, colon, "https")
+            {
+                let encoded = encode_url(cleaned)
+                return .Some(SafeTarget.Web { href: move encoded, is_mailto: false })
+            }
+            if eq_ascii_icase_range(cleaned, 0u64, colon, "mailto") {
+                let encoded = encode_url(cleaned)
+                return .Some(SafeTarget.Web { href: move encoded, is_mailto: true })
+            }
+            return .None
+        }
+    }
+    .Some(SafeTarget.Local { raw: move cleaned })
+}
+
+pub fn sanitize_image(raw: str) -> Option<str> {
+    match sanitize_link(raw) {
+        .Some(SafeTarget.Web { href, is_mailto }) => {
+            if !is_mailto {
+                .Some(move href)
+            } else {
+                .None
+            }
+        }
+        _ => .None,
+    }
+}
+
+fn clean_url(raw: str) -> str {
+    let len = raw.len()
+    let lo: u64 = 0
+    while lo < len && raw.byte(lo) <= B_SPACE {
+        lo += 1
+    }
+    let hi: u64 = len
+    while hi > lo && raw.byte(hi - 1) <= B_SPACE {
+        hi -= 1
+    }
+    let out = std.bytes.Bytes.with_capacity(hi - lo)
+    let start = lo
+    let i = lo
+    while i < hi {
+        let b = raw.byte(i)
+        if b == B_TAB || b == B_LF || b == B_CR {
+            if start < i {
+                out.push_str_range(raw, start, i - start)
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < hi {
+        out.push_str_range(raw, start, hi - start)
+    }
+    out.into_str_lossy()
+}
+
+fn is_valid_scheme(s: str, end: u64) -> bool {
+    if end == 0u64 || !is_ascii_alpha(s.byte(0u64)) {
+        return false
+    }
+    let i: u64 = 1
+    while i < end {
+        let b = s.byte(i)
+        if !(is_ascii_alnum(b) || b == B_PLUS || b == B_MINUS || b == B_DOT) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn hex_upper_byte(n: u8) -> u8 {
+    if n < 10u8 { B_0 + n } else { B_A_UPPER + (n - 10u8) }
+}
+
+fn encode_url(s: str) -> str {
+    let len = s.len()
+    let out = std.bytes.Bytes.with_capacity(len)
+    let i: u64 = 0
+    while i < len {
+        let b = s.byte(i)
+        if b <= B_SPACE
+            || b == B_DEL
+            || b == B_DQUOTE
+            || b == B_LT
+            || b == B_GT
+            || b == B_BSLASH
+            || b == B_CARET
+            || b == B_BACKTICK
+            || b == B_LBRACE
+            || b == B_PIPE
+            || b == B_RBRACE
+        {
+            out.push_byte(B_PERCENT)
+            out.push_byte(hex_upper_byte(b >> 4u8))
+            out.push_byte(hex_upper_byte(b & 15u8))
+        } else if b < 128u8 {
+            out.push_byte(b)
+        } else {
+            // Matches Rust's `out.push(b as char)` on UTF-8 bytes
+            let _ = out.push_scalar(b.to_u32())
+        }
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+@overflow(wrap)
+pub fn find_byte_in_str(s: str, from: u64, to: u64, target: u8) -> u64 {
+    let i = from
+    while i < to {
+        if s.byte(i) == target {
+            return i
+        }
+        i += 1
+    }
+    to
+}
+
+pub fn eq_ascii_icase_range(s: str, from: u64, to: u64, lower_lit: str) -> bool {
+    let n = lower_lit.len()
+    if to - from != n {
+        return false
+    }
+    let i: u64 = 0
+    while i < n {
+        let a = std.text.ascii_lower(s.byte(from + i))
+        let b = lower_lit.byte(i)
+        if a != b {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Decodes common HTML entities and numeric character references (`&#...;` / `&#x...;`).
+pub fn decode_entities(s: str) -> str {
+    let len = s.len()
+    if find_byte_in_str(s, 0u64, len, B_AMP) == len {
+        return s.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(len)
+    let i: u64 = 0
+    while i < len {
+        if s.byte(i) == B_AMP {
+            let max_semi = if i + 33u64 < len { i + 33u64 } else { len }
+            let semi = find_byte_in_str(s, i + 1, max_semi, B_SEMI)
+            if semi < max_semi && semi - i <= 32u64 {
+                let body = s[i + 1..semi]
+                if decode_entity_body(body) is .Some(decoded) {
+                    out.push_str(decoded)
+                    i = semi + 1
+                    continue
+                }
+                if decode_numeric_entity(s, i + 1, semi) is .Some(cp) {
+                    let _ = out.push_scalar(cp)
+                    i = semi + 1
+                    continue
+                }
+            }
+        }
+        let d = std.text.decode_char(s, i)
+        out.push_str_range(s, i, d.len)
+        i += d.len
+    }
+    out.into_str_lossy()
+}
+
+pub fn decode_numeric_entity(s: str, from: u64, to: u64) -> Option<u32> {
+    if from >= to || s.byte(from) != B_HASH {
+        return .None
+    }
+    let p = from + 1
+    if p >= to {
+        return .None
+    }
+    let first = s.byte(p)
+    let cp: u64 = 0
+    if first == B_X_LOWER || first == B_X_UPPER {
+        let hex_start = p + 1
+        let hex_len = to - hex_start
+        if hex_len == 0u64 || hex_len > 6u64 {
+            return .None
+        }
+        let k = hex_start
+        while k < to {
+            let b = s.byte(k)
+            let d: u64 = if b >= B_0 && b <= B_9 {
+                (b - B_0).to_u64()
+            } else if b >= B_A_LOWER && b <= B_F_LOWER {
+                (b - B_A_LOWER + 10u8).to_u64()
+            } else if b >= B_A_UPPER && b <= B_F_UPPER {
+                (b - B_A_UPPER + 10u8).to_u64()
+            } else {
+                return .None
+            }
+            cp = cp * 16u64 + d
+            k += 1
+        }
+    } else {
+        let dec_len = to - p
+        if dec_len == 0u64 || dec_len > 7u64 {
+            return .None
+        }
+        let k = p
+        while k < to {
+            let b = s.byte(k)
+            if b < B_0 || b > B_9 {
+                return .None
+            }
+            cp = cp * 10u64 + (b - B_0).to_u64()
+            k += 1
+        }
+    }
+    if cp == 0u64 || cp >= 0x110000u64 || (cp >= 0xD800u64 && cp <= 0xDFFFu64) {
+        return .Some(0xFFFDu32)
+    }
+    .Some(cp.to_u32())
+}
+
+pub fn decode_entity_body(body: view str) -> Option<str> {
+    match body {
+        "amp" | "AMP" => .Some("&"),
+        "lt" | "LT" => .Some("<"),
+        "gt" | "GT" => .Some(">"),
+        "quot" | "QUOT" => .Some("\""),
+        "apos" => .Some("'"),
+        "nbsp" => .Some("\u{00A0}"),
+        "ndash" => .Some("\u{2013}"),
+        "mdash" => .Some("\u{2014}"),
+        "lsquo" => .Some("\u{2018}"),
+        "rsquo" => .Some("\u{2019}"),
+        "ldquo" => .Some("\u{201C}"),
+        "rdquo" => .Some("\u{201D}"),
+        "hellip" => .Some("\u{2026}"),
+        "bull" => .Some("\u{2022}"),
+        "middot" => .Some("\u{00B7}"),
+        "copy" | "COPY" => .Some("\u{00A9}"),
+        "reg" | "REG" => .Some("\u{00AE}"),
+        "trade" => .Some("\u{2122}"),
+        "times" => .Some("\u{00D7}"),
+        "divide" => .Some("\u{00F7}"),
+        "plusmn" => .Some("\u{00B1}"),
+        "minus" => .Some("\u{2212}"),
+        "ne" => .Some("\u{2260}"),
+        "le" => .Some("\u{2264}"),
+        "ge" => .Some("\u{2265}"),
+        "larr" => .Some("\u{2190}"),
+        "uarr" => .Some("\u{2191}"),
+        "rarr" => .Some("\u{2192}"),
+        "darr" => .Some("\u{2193}"),
+        "harr" => .Some("\u{2194}"),
+        "deg" => .Some("\u{00B0}"),
+        "euro" => .Some("\u{20AC}"),
+        "pound" => .Some("\u{00A3}"),
+        "yen" => .Some("\u{00A5}"),
+        "cent" => .Some("\u{00A2}"),
+        "sect" => .Some("\u{00A7}"),
+        "para" => .Some("\u{00B6}"),
+        "laquo" => .Some("\u{00AB}"),
+        "raquo" => .Some("\u{00BB}"),
+        _ => .None,
+    }
+}
+
+/// Unescapes CommonMark backslash-escaped ASCII punctuation and HTML entities.
+pub fn unescape_md(s: str) -> str {
+    let len = s.len()
+    if find_byte_in_str(s, 0u64, len, B_BSLASH) == len && find_byte_in_str(s, 0u64, len, B_AMP) == len {
+        return s.clone()
+    }
+    let tmp = std.bytes.Bytes.with_capacity(len)
+    let i: u64 = 0
+    while i < len {
+        if s.byte(i) == B_BSLASH && i + 1 < len && is_ascii_punct(s.byte(i + 1)) {
+            tmp.push_byte(s.byte(i + 1))
+            i += 2
+        } else {
+            let d = std.text.decode_char(s, i)
+            tmp.push_str_range(s, i, d.len)
+            i += d.len
+        }
+    }
+    let unescaped = tmp.into_str_lossy()
+    decode_entities(unescaped)
+}
+
+/// Approximate monospace cell width (ASCII = 1, wide/CJK/emoji = 2) for table `data-measure`.
+pub fn display_width(s: str) -> u64 {
+    let width: u64 = 0
+    let len = s.len()
+    let i: u64 = 0
+    while i < len {
+        let d = std.text.decode_char(s, i)
+        let cp: u32 = d.c
+        i += d.len
+        if cp < 0x20u32 || (cp >= 0x7fu32 && cp < 0xa0u32) {
+            continue
+        }
+        if is_combining_mark(cp) {
+            continue
+        }
+        width += if is_wide_char(cp) { 2u64 } else { 1u64 }
+    }
+    width
+}
+
+pub fn is_combining_mark(cp: u32) -> bool {
+    if cp < 0x0300u32 {
+        return false
+    }
+    (cp >= 0x0300u32 && cp <= 0x036Fu32)
+        || (cp >= 0x0483u32 && cp <= 0x0489u32)
+        || (cp >= 0x0591u32 && cp <= 0x05BDu32)
+        || cp == 0x05BFu32
+        || (cp >= 0x05C1u32 && cp <= 0x05C2u32)
+        || (cp >= 0x05C4u32 && cp <= 0x05C5u32)
+        || cp == 0x05C7u32
+        || (cp >= 0x0610u32 && cp <= 0x061Au32)
+        || (cp >= 0x064Bu32 && cp <= 0x065Fu32)
+        || cp == 0x0670u32
+        || (cp >= 0x06D6u32 && cp <= 0x06DCu32)
+        || (cp >= 0x06DFu32 && cp <= 0x06E4u32)
+        || (cp >= 0x06E7u32 && cp <= 0x06E8u32)
+        || (cp >= 0x06EAu32 && cp <= 0x06EDu32)
+        || (cp >= 0x0900u32 && cp <= 0x0903u32)
+        || (cp >= 0x093Au32 && cp <= 0x094Fu32)
+        || (cp >= 0x0951u32 && cp <= 0x0957u32)
+        || (cp >= 0x1AB0u32 && cp <= 0x1AFFu32)
+        || (cp >= 0x1DC0u32 && cp <= 0x1DFFu32)
+        || (cp >= 0x20D0u32 && cp <= 0x20FFu32)
+        || (cp >= 0xFE00u32 && cp <= 0xFE0Fu32)
+        || (cp >= 0xFE20u32 && cp <= 0xFE2Fu32)
+}
+
+fn is_wide_char(cp: u32) -> bool {
+    if cp < 0x1100u32 {
+        return false
+    }
+    (cp >= 0x1100u32 && cp <= 0x115Fu32)
+        || (cp >= 0x2329u32 && cp <= 0x232Au32)
+        || (cp >= 0x2E80u32 && cp <= 0x303Eu32)
+        || (cp >= 0x3040u32 && cp <= 0xA4CFu32)
+        || (cp >= 0xAC00u32 && cp <= 0xD7A3u32)
+        || (cp >= 0xF900u32 && cp <= 0xFAFFu32)
+        || (cp >= 0xFE10u32 && cp <= 0xFE19u32)
+        || (cp >= 0xFE30u32 && cp <= 0xFE6Fu32)
+        || (cp >= 0xFF00u32 && cp <= 0xFF60u32)
+        || (cp >= 0xFFE0u32 && cp <= 0xFFE6u32)
+        || (cp >= 0x1F300u32 && cp <= 0x1FAFFu32)
+        || (cp >= 0x20000u32 && cp <= 0x3FFFDu32)
+}

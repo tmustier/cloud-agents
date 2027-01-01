@@ -1,0 +1,439 @@
+namespace fast_render
+
+@derive(Copy)
+pub struct AgentEntry {
+    pub prefix: u64
+    pub full: [u8; 36]
+}
+
+/// Sorted table of unique 8-char hex prefixes mapped to their full 36-char UUIDs.
+pub struct AgentIndex {
+    pub entries: Vec<AgentEntry>
+    pub origin: str
+}
+
+pub fn AgentIndex.new() -> AgentIndex {
+    AgentIndex {
+        entries: Vec.new<AgentEntry>(),
+        origin: "",
+    }
+}
+
+fn pack_prefix_u64(s: str, from: u64) -> u64 {
+    (s.byte(from).to_u64() << 56u64)
+        | (s.byte(from + 1).to_u64() << 48u64)
+        | (s.byte(from + 2).to_u64() << 40u64)
+        | (s.byte(from + 3).to_u64() << 32u64)
+        | (s.byte(from + 4).to_u64() << 24u64)
+        | (s.byte(from + 5).to_u64() << 16u64)
+        | (s.byte(from + 6).to_u64() << 8u64)
+        | s.byte(from + 7).to_u64()
+}
+
+fn full_eq(a: [u8; 36], b: [u8; 36]) -> bool {
+    let i: u64 = 0
+    while i < 36u64 {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn entry_to_str(full: [u8; 36]) -> str {
+    let b = std.bytes.Bytes.with_capacity(36u64)
+    let i: u64 = 0
+    while i < 36u64 {
+        b.push_byte(full[i])
+        i += 1
+    }
+    b.into_str_lossy()
+}
+
+@overflow(wrap)
+fn sift_down(mut v: Vec<AgentEntry>, start: u64, end: u64) {
+    let root = start
+    while root * 2u64 + 1u64 < end {
+        let child = root * 2u64 + 1u64
+        let swap_idx = if child + 1u64 < end && v[child].prefix < v[child + 1u64].prefix {
+            child + 1u64
+        } else {
+            child
+        }
+        if v[root].prefix < v[swap_idx].prefix {
+            let tmp = v[root]
+            v[root] = v[swap_idx]
+            v[swap_idx] = tmp
+            root = swap_idx
+        } else {
+            break
+        }
+    }
+}
+
+@overflow(wrap)
+fn sort_agent_entries(mut v: Vec<AgentEntry>) {
+    let n = v.len()
+    if n < 2u64 {
+        return
+    }
+    let start = n / 2u64
+    while start > 0u64 {
+        start -= 1u64
+        sift_down(mut v, start, n)
+    }
+    let end = n
+    while end > 1u64 {
+        end -= 1u64
+        let tmp = v[0u64]
+        v[0u64] = v[end]
+        v[end] = tmp
+        sift_down(mut v, 0u64, end)
+    }
+}
+
+/// Loads newline-delimited 36-char UUIDs into a deduplicated unique-prefix table.
+pub fn AgentIndex.set_ids(mut idx: AgentIndex, data: str) {
+    idx.entries.clear()
+    let raw = Vec.new<AgentEntry>()
+    let len = data.len()
+    let pos: u64 = 0
+    while pos < len {
+        let nl = find_byte_in_str(data, pos, len, B_LF)
+        let line_end = if nl > pos && data.byte(nl - 1) == B_CR { nl - 1 } else { nl }
+        if line_end - pos == 36u64 && is_uuid_range(data, pos) {
+            let full: [u8; 36] = [0u8; 36]
+            let k: u64 = 0
+            while k < 36u64 {
+                full[k] = data.byte(pos + k)
+                k += 1
+            }
+            raw.push(AgentEntry {
+                prefix: pack_prefix_u64(data, pos),
+                full: full,
+            })
+        }
+        pos = if nl < len { nl + 1 } else { len }
+    }
+    sort_agent_entries(mut raw)
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        let p = raw[i].prefix
+        let j = i + 1
+        while j < n && raw[j].prefix == p {
+            j += 1
+        }
+        let unique = true
+        let k = i + 1
+        while k < j {
+            if !full_eq(raw[k].full, raw[i].full) {
+                unique = false
+                break
+            }
+            k += 1
+        }
+        if unique {
+            idx.entries.push(raw[i])
+        }
+        i = j
+    }
+}
+
+pub fn AgentIndex.set_origin(mut idx: AgentIndex, origin: str) {
+    let end = origin.len()
+    while end > 0u64 && origin.byte(end - 1) == B_SLASH {
+        end -= 1
+    }
+    let b = std.bytes.Bytes.with_capacity(end)
+    if end > 0u64 {
+        b.push_str_range(origin, 0u64, end)
+    }
+    idx.origin = b.into_str_lossy()
+}
+
+pub fn AgentIndex.resolve_short_entry(idx: AgentIndex, s: str, from: u64) -> Option<AgentEntry> {
+    if from + 8u64 > s.len() {
+        return .None
+    }
+    let k: u64 = 0
+    while k < 8u64 {
+        if !is_lower_hex(s.byte(from + k)) {
+            return .None
+        }
+        k += 1
+    }
+    let key = pack_prefix_u64(s, from)
+    let lo: u64 = 0
+    let hi = idx.entries.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        let mp = idx.entries[mid].prefix
+        if mp < key {
+            lo = mid + 1
+        } else if mp > key {
+            hi = mid
+        } else {
+            return .Some(idx.entries[mid])
+        }
+    }
+    .None
+}
+
+pub fn AgentIndex.resolve_code(idx: AgentIndex, code: str) -> Option<str> {
+    let n = code.len()
+    if n == 36u64 && is_uuid_range(code, 0u64) {
+        return .Some(code.clone())
+    }
+    if n == 8u64 {
+        if idx.resolve_short_entry(code, 0u64) is .Some(e) {
+            return .Some(entry_to_str(e.full))
+        }
+    }
+    .None
+}
+
+pub fn AgentIndex.agent_of_local_path(idx: AgentIndex, raw: str) -> Option<str> {
+    extract_agent_path(raw)
+}
+
+pub fn AgentIndex.agent_of_web_href(idx: AgentIndex, href: str) -> Option<str> {
+    if idx.origin.is_empty() {
+        return .None
+    }
+    if !href.starts_with(idx.origin) {
+        return .None
+    }
+    let start = idx.origin.len()
+    let len = href.len()
+    if find_byte_in_str(href, start, len, B_QUEST) < len || find_byte_in_str(href, start, len, B_HASH) < len {
+        return .None
+    }
+    extract_agent_path_range(href, start, len)
+}
+
+pub fn extract_agent_path(path: str) -> Option<str> {
+    extract_agent_path_range(path, 0u64, path.len())
+}
+
+fn extract_agent_path_range(s: str, from: u64, to: u64) -> Option<str> {
+    if to - from < 3u64 {
+        return .None
+    }
+    if s.byte(from) != B_SLASH || s.byte(from + 1) != B_A_LOWER || s.byte(from + 2) != B_SLASH {
+        return .None
+    }
+    let start = from + 3u64
+    let end = if to > start && s.byte(to - 1) == B_SLASH { to - 1 } else { to }
+    if end - start == 36u64 && is_uuid_range(s, start) {
+        let b = std.bytes.Bytes.with_capacity(36u64)
+        b.push_str_range(s, start, 36u64)
+        return .Some(b.into_str_lossy())
+    }
+    .None
+}
+
+pub fn is_on_machine(address: str) -> bool {
+    address.starts_with("file:")
+        || address.starts_with("/cloud/")
+        || address.starts_with("/workspace/")
+        || address.starts_with("/tmp/")
+        || address.starts_with("/root/")
+        || address.starts_with("/home/")
+}
+
+pub fn is_lower_hex(b: u8) -> bool {
+    (b >= B_0 && b <= B_9) || (b >= B_A_LOWER && b <= B_F_LOWER)
+}
+
+pub fn is_uuid_range(s: str, from: u64) -> bool {
+    if from + 36u64 > s.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < 36u64 {
+        let c = s.byte(from + i)
+        if i == 8u64 || i == 13u64 || i == 18u64 || i == 23u64 {
+            if c != B_MINUS {
+                return false
+            }
+        } else if !is_lower_hex(c) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+pub fn push_agent_chip(mut out: std.bytes.Bytes, id: str, written: str, mut has_chips: bool) {
+    has_chips = true
+    out.push_str(r#"<a href="/a/"#)
+    escape_attr(mut out, id)
+    out.push_str(r#"" class="agent-chip" title=""#)
+    escape_attr(mut out, id)
+    out.push_str(r#"" data-agent-chip=""#)
+    escape_attr(mut out, id)
+    out.push_str(r#"">"#)
+    escape_text(mut out, written)
+    out.push_str("</a>")
+}
+
+pub fn push_agent_chip_range(mut out: std.bytes.Bytes, s: str, id_from: u64, id_to: u64, written_to: u64, mut has_chips: bool) {
+    has_chips = true
+    out.push_str(r#"<a href="/a/"#)
+    escape_attr_range(mut out, s, id_from, id_to)
+    out.push_str(r#"" class="agent-chip" title=""#)
+    escape_attr_range(mut out, s, id_from, id_to)
+    out.push_str(r#"" data-agent-chip=""#)
+    escape_attr_range(mut out, s, id_from, id_to)
+    out.push_str(r#"">"#)
+    escape_text_range(mut out, s, id_from, written_to)
+    out.push_str("</a>")
+}
+
+fn push_agent_chip_entry(mut out: std.bytes.Bytes, full: [u8; 36], mut has_chips: bool) {
+    has_chips = true
+    out.push_str(r#"<a href="/a/"#)
+    out.push_bytes(full[0..36])
+    out.push_str(r#"" class="agent-chip" title=""#)
+    out.push_bytes(full[0..36])
+    out.push_str(r#"" data-agent-chip=""#)
+    out.push_bytes(full[0..36])
+    out.push_str(r#"">"#)
+    out.push_bytes(full[0..8])
+    out.push_str("</a>")
+}
+
+fn is_char_alnum(c: std.text.Char) -> bool {
+    let cp: u32 = c
+    if cp < 128u32 {
+        is_ascii_alnum(cp.to_u8())
+    } else {
+        std.text.is_alphanumeric(c)
+    }
+}
+
+fn is_disallowed_before(c: std.text.Char) -> bool {
+    let cp: u32 = c
+    if is_char_alnum(c) || is_combining_mark(cp) {
+        return true
+    }
+    cp == B_UNDER.to_u32()
+        || cp == B_SLASH.to_u32()
+        || cp == B_MINUS.to_u32()
+        || cp == B_LBRACK.to_u32()
+        || cp == B_DOT.to_u32()
+        || cp == B_HASH.to_u32()
+        || cp == B_AT.to_u32()
+        || cp == B_EQ.to_u32()
+        || cp == B_QUEST.to_u32()
+        || cp == B_AMP.to_u32()
+        || cp == B_COLON.to_u32()
+}
+
+fn is_disallowed_after(c: std.text.Char, s: str, after_c: u64, to: u64) -> bool {
+    let cp: u32 = c
+    if is_char_alnum(c) || is_combining_mark(cp) {
+        return true
+    }
+    if cp == B_UNDER.to_u32()
+        || cp == B_SLASH.to_u32()
+        || cp == B_AT.to_u32()
+        || cp == B_MINUS.to_u32()
+        || cp == B_RBRACK.to_u32()
+    {
+        return true
+    }
+    if cp == B_DOT.to_u32() && after_c < to {
+        let next = std.text.decode_char(s, after_c)
+        if is_char_alnum(next.c) {
+            return true
+        }
+    }
+    false
+}
+
+/// Emits plain text in `text[from..to]`, turning standalone UUIDs and unique 8-char hex prefixes into `.agent-chip` links.
+pub fn emit_text_with_mentions_range(
+    mut out: std.bytes.Bytes,
+    text: str,
+    from: u64,
+    to: u64,
+    index: AgentIndex,
+    link_mentions: bool,
+    mut has_chips: bool,
+) {
+    if !link_mentions || to - from < 8u64 {
+        escape_text_range(mut out, text, from, to)
+        return
+    }
+    let emitted = from
+    let i = from
+    while i + 8u64 <= to {
+        if !is_lower_hex(text.byte(i)) {
+            i += 1
+            continue
+        }
+        if i > from {
+            let prev_at = std.text.char_start_before(text, i)
+            let prev = std.text.decode_char(text, prev_at)
+            if is_disallowed_before(prev.c) {
+                i += 1
+                continue
+            }
+        }
+        let all_hex = true
+        let h: u64 = 0
+        while h < 8u64 {
+            if !is_lower_hex(text.byte(i + h)) {
+                all_hex = false
+                break
+            }
+            h += 1
+        }
+        if !all_hex {
+            i += 1
+            continue
+        }
+        if i + 36u64 <= to && is_uuid_range(text, i) {
+            let end = i + 36u64
+            let after_ok = if end < to {
+                let next = std.text.decode_char(text, end)
+                !is_disallowed_after(next.c, text, end + next.len, to)
+            } else {
+                true
+            }
+            if after_ok {
+                if emitted < i {
+                    escape_text_range(mut out, text, emitted, i)
+                }
+                push_agent_chip_range(mut out, text, i, end, i + 8u64, mut has_chips)
+                emitted = end
+                i = end
+                continue
+            }
+        } else if index.resolve_short_entry(text, i) is .Some(entry) {
+            let end = i + 8u64
+            let after_ok = if end < to {
+                let next = std.text.decode_char(text, end)
+                !is_disallowed_after(next.c, text, end + next.len, to)
+            } else {
+                true
+            }
+            if after_ok {
+                if emitted < i {
+                    escape_text_range(mut out, text, emitted, i)
+                }
+                push_agent_chip_entry(mut out, entry.full, mut has_chips)
+                emitted = end
+                i = end
+                continue
+            }
+        }
+        i += 1
+    }
+    if emitted < to {
+        escape_text_range(mut out, text, emitted, to)
+    }
+}

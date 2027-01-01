@@ -1,10 +1,15 @@
 # fast-render
 
-Zero-dependency Rust/Wasm renderer for chat/file Markdown and unified diffs, emitting Elanor-classed HTML directly so React avoids allocating thousands of fibers for static prose and diff lines.
+Zero-dependency Blood (`v0.0.30`) Wasm module (`wasm32-unknown-unknown`, 0 host imports) that renders chat Markdown, streaming block splits, `@agent`/UUID mentions, and unified diffs directly to HTML.
 
-## Build
+## Rebuild
 
 ```sh
-cargo build --manifest-path web/fast-render/Cargo.toml --target wasm32-unknown-unknown --release
-cp web/fast-render/target/wasm32-unknown-unknown/release/fast_render.wasm web/fast-render/fast_render.wasm
+BLOOD_TOOLCHAIN=local blood build fast_render \
+  --emit cdylib \
+  --target wasm32-unknown-unknown \
+  --opt z --lto full \
+  -o web/fast-render/fast_render.wasm
 ```
+
+Requires Blood `v0.0.30` and `wasm-ld` (`lld`).

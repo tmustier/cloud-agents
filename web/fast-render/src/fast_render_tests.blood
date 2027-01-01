@@ -1,0 +1,37 @@
+namespace fast_render
+
+test "diff renders hunks, adds, removes, notes identically" {
+    let sample = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -10,3 +10,3 @@ function demo()\n const a = 1;\n-const b = 2 < 3;\n+const b = 4;\n\\ No newline at end of file"
+    let bytes = std.bytes.of_str(sample)
+    let out = std.bytes.Bytes.new()
+    render_diff_into(mut out, bytes.view_of(), true, 0u64, -1i64)
+    let html = out.to_str() ?? ""
+    assert html.contains(r#"<div data-kind="hunk"><span class="number"></span><span class="sign"></span><span class="line">function demo()</span></div>"#)
+    assert html.contains(r#"<div data-kind="remove" data-asks="" data-row-index="2"><button type="button" class="number" aria-label="Comment on removed line 11">11</button><span class="sign">−</span><span class="line">const b = 2 &lt; 3;</span></div>"#)
+    assert html.contains(r#"<div data-kind="add" data-asks="" data-row-index="3"><button type="button" class="number" aria-label="Comment on line 11">11</button><span class="sign">+</span><span class="line">const b = 4;</span></div>"#)
+    assert html.contains(r#"<div data-kind="note">"#)
+}
+
+test "markdown renders Elanor classes, mentions, tables, and streaming tail repair" {
+    let idx = AgentIndex.new()
+    let id = "1fa9d438-db64-4a43-811b-c97a9ec9ee6f"
+    idx.set_ids(id)
+    idx.set_origin("https://agents.example")
+
+    let out = std.bytes.Bytes.new()
+    let opts = OPT_BREAKS | OPT_IMAGE_LINKS | OPT_LINK_AGENTS | OPT_LINK_MENTIONS
+    let has_chips = render_document_into(mut out, "Agent 1fa9d438 and `1fa9d438` finished.", opts, idx, true)
+    let html = out.to_str() ?? ""
+    assert has_chips
+    assert html.contains(r#"class="markdown-module_root__NUlU6 prose-module_root__6zj86""#)
+    assert html.contains(r#"href="/a/1fa9d438-db64-4a43-811b-c97a9ec9ee6f""#)
+
+    let doc = "First paragraph settled.\n\nSecond paragraph settled.\n\nThird **streaming"
+    let b = std.bytes.of_str(doc)
+    let split = find_settled_split_bytes(b.view_of())
+    assert split > 0u64
+    let tail_out = std.bytes.Bytes.new()
+    let _ = render_document_into(mut tail_out, doc[split..doc.len()].clone(), opts | OPT_WRITING, idx, true)
+    let tail_html = tail_out.to_str() ?? ""
+    assert tail_html.contains("streaming</strong>")
+}

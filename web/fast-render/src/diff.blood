@@ -1,0 +1,249 @@
+namespace fast_render
+
+@derive(Copy)
+struct HunkHeader {
+    old_start: u32
+    new_start: u32
+    trail_start: u64
+    trail_end: u64
+}
+
+fn parse_u32_bytes(buf: [u8], from: u64, to: u64) -> Option<u32> {
+    if from >= to {
+        return .None
+    }
+    let val: u64 = 0
+    let i: u64 = from
+    while i < to {
+        let b = buf[i]
+        if b < B_0 || b > B_9 {
+            return .None
+        }
+        val = val * 10u64 + (b - B_0).to_u64()
+        if val > 4294967295u64 {
+            return .None
+        }
+        i += 1
+    }
+    .Some(val.to_u32())
+}
+
+fn find_byte_slice(buf: [u8], from: u64, to: u64, target: u8) -> Option<u64> {
+    let i: u64 = from
+    while i < to {
+        if buf[i] == target {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn find_hunk_close(buf: [u8], from: u64, to: u64) -> Option<u64> {
+    if to < from + 3u64 {
+        return .None
+    }
+    let limit = to - 2u64
+    let i: u64 = from
+    while i < limit {
+        if buf[i] == B_SPACE && buf[i + 1] == B_AT && buf[i + 2] == B_AT {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn is_diff_ws(b: u8) -> bool {
+    b == B_SPACE || b == B_TAB || b == B_CR || b == B_LF || b == 11u8 || b == 12u8
+}
+
+/// Parses `@@ -<old>(,<len>)? +<new>(,<len>)? @@<rest>` matching `web/fast-render/src/diff.rs`.
+fn parse_hunk_header(buf: [u8], start: u64, end: u64) -> Option<HunkHeader> {
+    if end - start < 4u64 {
+        return .None
+    }
+    if buf[start] != B_AT || buf[start + 1] != B_AT || buf[start + 2] != B_SPACE || buf[start + 3] != B_MINUS {
+        return .None
+    }
+    let rest_start = start + 4u64
+    let .Some(space) = find_byte_slice(buf, rest_start, end, B_SPACE) else {
+        return .None
+    }
+    let old_num_end = match find_byte_slice(buf, rest_start, space, B_COMMA) {
+        .Some(c) => c,
+        .None => space,
+    }
+    let .Some(old_num) = parse_u32_bytes(buf, rest_start, old_num_end) else {
+        return .None
+    }
+    let plus_at = space + 1u64
+    if plus_at >= end || buf[plus_at] != B_PLUS {
+        return .None
+    }
+    let new_start = plus_at + 1u64
+    let .Some(end_at) = find_hunk_close(buf, new_start, end) else {
+        return .None
+    }
+    let new_num_end = match find_byte_slice(buf, new_start, end_at, B_COMMA) {
+        .Some(c) => c,
+        .None => end_at,
+    }
+    let .Some(new_num) = parse_u32_bytes(buf, new_start, new_num_end) else {
+        return .None
+    }
+    let ts: u64 = end_at + 3u64
+    let te: u64 = end
+    while ts < te && is_diff_ws(buf[ts]) {
+        ts += 1
+    }
+    while te > ts && is_diff_ws(buf[te - 1]) {
+        te -= 1
+    }
+    .Some(HunkHeader {
+        old_start: old_num,
+        new_start: new_num,
+        trail_start: ts,
+        trail_end: te,
+    })
+}
+
+/// Renders unified diff rows in `[from_row..to_row)` directly into `out`.
+@overflow(wrap)
+pub fn render_diff_into(mut out: std.bytes.Bytes, patch: [u8], can_ask: bool, from_row: u64, to_row: i64) {
+    let want_cap = patch.len() * 2u64 + 64u64
+    if out.cap() < want_cap {
+        out.reserve(want_cap - out.len())
+    }
+    let has_hunk = false
+    let old_line: u32 = 0u32
+    let new_line: u32 = 0u32
+    let row_index: u64 = 0u64
+    let limit: u64 = if to_row < 0 { std.u64.MAX } else { to_row.to_u64() }
+
+    let patch_len = patch.len()
+    let pos: u64 = 0u64
+    let done = false
+
+    while !done {
+        if row_index >= limit {
+            break
+        }
+        let nl = find_byte_slice(patch, pos, patch_len, B_LF)
+        let raw_end: u64 = match nl {
+            .Some(idx) => idx,
+            .None => {
+                done = true
+                patch_len
+            }
+        }
+        let line_end: u64 = if raw_end > pos && patch[raw_end - 1] == B_CR {
+            raw_end - 1
+        } else {
+            raw_end
+        }
+        let line_start = pos
+        if !done {
+            pos = raw_end + 1u64
+        }
+
+        // kind: 0 = hunk, 1 = remove, 2 = add, 3 = note, 4 = same
+        let kind: u8 = 4u8
+        let text_start: u64 = line_start
+        let text_end: u64 = line_end
+        let has_num = false
+        let line_num: u32 = 0u32
+
+        if parse_hunk_header(patch, line_start, line_end) is .Some(hdr) {
+            old_line = hdr.old_start
+            new_line = hdr.new_start
+            has_hunk = true
+            kind = 0u8
+            text_start = hdr.trail_start
+            text_end = hdr.trail_end
+        } else if has_hunk {
+            if line_start < line_end && patch[line_start] == B_MINUS {
+                line_num = old_line
+                old_line += 1u32
+                kind = 1u8
+                text_start = line_start + 1u64
+                has_num = true
+            } else if line_start < line_end && patch[line_start] == B_PLUS {
+                line_num = new_line
+                new_line += 1u32
+                kind = 2u8
+                text_start = line_start + 1u64
+                has_num = true
+            } else if line_start < line_end && patch[line_start] == B_BSLASH {
+                kind = 3u8
+            } else {
+                line_num = new_line
+                old_line += 1u32
+                new_line += 1u32
+                kind = 4u8
+                if line_start < line_end && patch[line_start] == B_SPACE {
+                    text_start = line_start + 1u64
+                }
+                has_num = true
+            }
+        } else {
+            continue
+        }
+
+        if row_index >= from_row {
+            let askable = can_ask && has_num
+            if kind == 0u8 {
+                out.push_str(r#"<div data-kind="hunk""#)
+            } else if kind == 1u8 {
+                out.push_str(r#"<div data-kind="remove""#)
+            } else if kind == 2u8 {
+                out.push_str(r#"<div data-kind="add""#)
+            } else if kind == 3u8 {
+                out.push_str(r#"<div data-kind="note""#)
+            } else {
+                out.push_str(r#"<div data-kind="same""#)
+            }
+            if askable {
+                out.push_str(r#" data-asks="" data-row-index=""#)
+                push_u64_dec(mut out, row_index)
+                out.push_byte(B_DQUOTE)
+            }
+            out.push_byte(B_GT)
+
+            if has_num {
+                if askable {
+                    if kind == 1u8 {
+                        out.push_str(r#"<button type="button" class="number" aria-label="Comment on removed line "#)
+                    } else {
+                        out.push_str(r#"<button type="button" class="number" aria-label="Comment on line "#)
+                    }
+                    push_u64_dec(mut out, line_num.to_u64())
+                    out.push_str(r#"">"#)
+                    push_u64_dec(mut out, line_num.to_u64())
+                    out.push_str("</button>")
+                } else {
+                    out.push_str(r#"<span class="number">"#)
+                    push_u64_dec(mut out, line_num.to_u64())
+                    out.push_str("</span>")
+                }
+            } else {
+                out.push_str(r#"<span class="number"></span>"#)
+            }
+
+            out.push_str(r#"<span class="sign">"#)
+            if kind == 2u8 {
+                out.push_byte(B_PLUS)
+            } else if kind == 1u8 {
+                // U+2212 MINUS SIGN
+                out.push_byte(0xe2u8)
+                out.push_byte(0x88u8)
+                out.push_byte(0x92u8)
+            }
+            out.push_str(r#"</span><span class="line">"#)
+            escape_text_bytes(mut out, patch, text_start, text_end)
+            out.push_str("</span></div>")
+        }
+
+        row_index += 1u64
+    }
+}

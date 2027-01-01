@@ -1,0 +1,23 @@
+Package {
+    name: "fast_render"
+    version: "0.1.0"
+    src: "src"
+    ffi: Ffi {
+        symbols: [
+            "alloc",
+            "dealloc",
+            "result_ptr",
+            "result_len",
+            "result_flags",
+            "set_agent_ids",
+            "set_origin",
+            "render_markdown",
+            "find_settled_split",
+            "render_diff",
+            "fr_*",
+        ]
+        common: Link {
+            c_sources: ["abi_slot.c"]
+        }
+    }
+}
