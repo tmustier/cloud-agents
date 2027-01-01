@@ -1644,7 +1644,7 @@ main > .place {
   }
 
   main[data-cloud-out="over"] > :is(.list, .place) [data-cloud-home],
-  main[data-cloud-out] > :is(.list, .place) [data-menu-button] > :is(i, .dot) {
+  main[data-cloud-out][data-dot-out] > :is(.list, .place) [data-menu-button] > :is(i, .dot) {
     visibility: hidden;
   }
 
@@ -1699,7 +1699,7 @@ main > .place {
     pointer-events: none;
   }
 
-  main[data-cloud-out] > .menu-dot[data-leaves] {
+  main[data-cloud-out][data-dot-out] > .menu-dot {
     visibility: visible;
   }
 

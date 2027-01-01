@@ -13,9 +13,10 @@ export function watchDotFlights(window: Window): Set<string> {
   const { document } = window;
   // agent-default (not a user rule): 2026-12-31 — how far the flying dot may be from the screen's own as one takes over from the other.
   const APART_PX = 2;
-  // agent-default (not a user rule): 2027-01-01 — between which shares of its way the screen shows the dot, how small it may be, how near the cloud or the button it still lies on them, and how far off the card's edge the cloud may be cut.
+  // agent-default (not a user rule): 2027-01-01 — between which shares of its way the dot is in sight, how small it may be, how far behind or ahead of the screen that moves by itself, how near the cloud or the button it still lies on them, and how far off the card's edge the cloud may be cut.
   const BETWEEN = [0.1, 0.85] as const;
   const SEEN_PX = 4;
+  const APART_SHARE = 0.3;
   const NEAR_PX = 12;
   const CUT_PX = 3;
   const OWN = "[data-menu-button] > :is(i, .dot)";
@@ -57,7 +58,8 @@ export function watchDotFlights(window: Window): Set<string> {
     const box = cloud.getBoundingClientRect();
     const at = card.getBoundingClientRect();
     const isCut = cloud.hasAttribute("data-behind");
-    if (card.getAnimations().length > 0 || !isCut) {
+    // Chrome can begin the motions of the cloud and the screen a frame apart, so this asks while a finger moves both or neither moves.
+    if ([card, screen].some((one) => one.getAnimations().length > 0) || !isCut) {
       return;
     }
     const [x = 0, y = 0] = (getComputedStyle(cloud).clipPath.split(",")[3] ?? "")
@@ -104,15 +106,25 @@ export function watchDotFlights(window: Window): Set<string> {
     const width = main.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
     const on = screen.getBoundingClientRect();
     const out = (on.left - main.getBoundingClientRect().left) / width;
-    const isBetween = out > BETWEEN[0] && out < BETWEEN[1];
+    const own = screen.querySelector(OWN);
     if (dot === null || !flies(dot)) {
-      if (isBetween && screen.querySelector(OWN) !== null) {
-        note("the menu button has a dot, and none flies");
+      if (own !== null && !flies(own)) {
+        note("the menu button's dot is hidden, and none flies");
       }
       return;
     }
+    if (own !== null && flies(own)) {
+      note("the dot flies, and the one on the menu button shows too");
+    }
     const at = dot.getBoundingClientRect();
-    if (isBetween && at.width < SEEN_PX) {
+    const dotOut = Number(getComputedStyle(dot).getPropertyValue("--menu-out"));
+    if (Math.abs(dotOut - out) > APART_SHARE) {
+      note(
+        "the dot goes another way than the screen",
+        `: ${Math.round(dotOut * 100)}% with the screen ${Math.round(out * 100)}% aside`,
+      );
+    }
+    if (dotOut > BETWEEN[0] && dotOut < BETWEEN[1] && at.width < SEEN_PX) {
       note(
         "the dot is too small to see",
         `: ${Math.round(at.width)} px wide with the screen ${Math.round(out * 100)}% aside`,

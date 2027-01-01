@@ -109,6 +109,7 @@ export function slideScreenIn(
 function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
   const dot = dotOf(main);
   if (dot === null) {
+    delete main.dataset["dotOut"];
     return;
   }
   const count = main.querySelector<HTMLElement>(":scope > .place-menu .count[data-asks]");
@@ -123,10 +124,10 @@ function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
   const from = screen?.querySelector("[data-menu-button] > :is(i, .dot)");
   const spot = from ? spotOf(from) : undefined;
   if (screen === null || !from || spot === undefined || spot.width === 0) {
-    dot.removeAttribute("data-leaves");
+    delete main.dataset["dotOut"];
     return;
   }
-  dot.setAttribute("data-leaves", "");
+  main.dataset["dotOut"] = "";
   const ring = Number.parseFloat(getComputedStyle(from).borderTopWidth) || 0;
   dot.style.setProperty("--dot-from-x", `${screen.offsetLeft + spot.x + spot.width / 2}px`);
   dot.style.setProperty("--dot-from-y", `${screen.offsetTop + spot.y + spot.width / 2}px`);
