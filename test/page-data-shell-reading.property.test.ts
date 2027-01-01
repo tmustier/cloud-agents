@@ -59,12 +59,12 @@ it("runs each reader once per connected visit, only carrying a live call through
         let subscribed = true;
         let signedIn = true;
         let active = false;
-        let calling = false;
+        const calling = () => calls.some(({ signal }) => !signal.aborted);
         function check() {
           const ready = signedIn && here && online;
           expect(isReading()).toBe(ready && visible);
-          expect(isReading(true)).toBe(ready && (visible || calling));
-          const next = subscribed && ready && (visible || (throughCalls && calling));
+          expect(isReading(true)).toBe(ready && (visible || calling()));
+          const next = subscribed && ready && (visible || (throughCalls && calling()));
           if (active !== next) {
             wanted.push(next ? "start" : "stop");
           }
@@ -106,12 +106,10 @@ it("runs each reader once per connected visit, only carrying a live call through
             case "call": {
               const call = new AbortController();
               calls.push(call);
-              calling = true;
               readDuringCall(call.signal);
               break;
             }
             case "end call":
-              calling = false;
               calls.at(-1)?.abort();
               break;
             case "end previous":
