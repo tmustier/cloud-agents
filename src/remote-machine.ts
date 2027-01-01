@@ -197,6 +197,12 @@ export function transitionRemoteLease(
   }
 }
 
+// Sailbox's edge answers 413 to a whole knowledge base.
+// agent-default (not a user rule): 2027-01-01 — each connection carried 4 to 5 MB/s from Europe to E2B: 422 MB took 25 s
+// over four and 15 s over seven.
+const PART_BYTES = 64 * 1024 * 1024;
+const UPLOAD_LANES = 8;
+
 export type RemoteSize = { cpu: number; memoryMib: number; diskGb: number };
 
 export type RemoteOptions = {
@@ -212,8 +218,8 @@ export type RemoteOptions = {
   daemon: () => Promise<Response>;
   proxy?: boolean;
   renewal?: { seconds: number; renew: (id: string) => Promise<Response> };
-  /** To measure which way a large file gets there soonest; removed once that is decided. */
-  measured?: { route: string; lanes: number };
+  /** To measure whether smaller parts, more at once, get there sooner; removed once that is decided. */
+  measured?: { bytes: number; lanes: number };
 };
 export type RemoteExec = (
   request: (path: string, init: RequestInit) => Promise<Response>,
@@ -226,7 +232,6 @@ export abstract class RemoteMachine implements SandboxMachine {
   abstract readonly image: string;
   abstract readonly label: string;
   abstract readonly unsupported: string;
-  abstract readonly fetchesFaster: boolean;
   abstract readonly sizes: Ladder;
   /** Whether a machine that exists can be given a larger size. */
   protected readonly resizes: boolean = false;
@@ -468,13 +473,14 @@ export abstract class RemoteMachine implements SandboxMachine {
       throw new Error(`${this.label} setup failed: ${new TextDecoder().decode(stderr)}`);
     }
   }
-  /** Writes a file in parts, several at once, and joins them there: neither provider's file API writes at an offset. */
-  protected async uploadParts(
+  protected abstract upload(
     path: string,
-    source: RangeSource,
-    { bytes, lanes }: { bytes: number; lanes: number },
-    upload: (path: string, body: ReadableStream<Uint8Array>, length: number) => Promise<void>,
-  ) {
+    body: ReadableStream<Uint8Array>,
+    length: number,
+  ): Promise<void>;
+  /** Sends a file in parts, several at once, and joins them there: neither provider's file API writes at an offset. */
+  async stageFile(path: string, source: RangeSource) {
+    const { bytes, lanes } = this.options.measured ?? { bytes: PART_BYTES, lanes: UPLOAD_LANES };
     const count = Math.ceil(source.size / bytes);
     const pieces =
       count > 1 ? Array.from({ length: count }, (_, index) => `${path}.${index}`) : [path];
@@ -485,7 +491,7 @@ export abstract class RemoteMachine implements SandboxMachine {
         const offset = index * bytes;
         const length = Math.min(source.size - offset, bytes);
         try {
-          await upload(pieces[index] ?? path, await source.read(offset, length), length);
+          await this.upload(pieces[index] ?? path, await source.read(offset, length), length);
         } catch (error) {
           next = pieces.length;
           throw error;

@@ -2495,7 +2495,6 @@ touch -d '2022-02-02' src
   async function agent(from?: ReturnType<typeof setUp>) {
     const made = setUpProject();
     Object.assign(made.machine, {
-      fetchesFaster: false,
       async stageFile(path: string, { size, read }: RangeSource) {
         const bytes = await new Response(await read(0, size)).arrayBuffer();
         writeFileSync(path.startsWith("/var/lib/") ? join(root, path) : path, Buffer.from(bytes));

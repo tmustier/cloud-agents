@@ -158,7 +158,6 @@ function setUpPausable() {
     image: "e2b/test",
     instance: "e2b",
     sizes: CLOUDFLARE,
-    fetchesFaster: false,
     network: "proxy",
     builtInSkills: false,
     antigravity: false,

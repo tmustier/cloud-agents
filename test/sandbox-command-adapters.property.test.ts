@@ -90,53 +90,46 @@ it("stages exactly one copy of each byte and drains delayed ranges before report
         const writes: Array<Range> = [];
         let pending = 0;
 
-        class E2b extends E2bMachine {
-          protected override async process(argv: Array<string>, opts?: ProcessOptions) {
-            const [, offset, length] = argv.slice(-3);
-            const range = ranges[Number(await new Response(opts?.stdin).text())];
-            expect(range).toEqual({ offset: Number(offset), length: Number(length) });
-            if (range) {
+        const join = async (argv: Array<string>) => {
+          if (argv[0] === "sh") {
+            for (const name of argv.slice(argv.indexOf(path) + 1)) {
+              const range = files.get(name);
+              if (!range) {
+                throw new Error("missing piece");
+              }
               writes.push(range);
             }
-            return machineProcess();
+          }
+          return machineProcess();
+        };
+        class E2b extends E2bMachine {
+          protected override async process(argv: Array<string>) {
+            return join(argv);
           }
         }
         class Sailbox extends SailboxMachine {
           protected override async process(argv: Array<string>) {
-            if (argv[0] === "sh") {
-              for (const name of argv.slice(argv.indexOf(path) + 1)) {
-                const range = files.get(name);
-                if (!range) {
-                  throw new Error("missing piece");
-                }
-                writes.push(range);
-              }
-            }
-            return machineProcess();
+            return join(argv);
           }
         }
+        const call = async (asked: { action: string; request?: Request }) => {
+          if (asked.request === undefined) {
+            throw new Error("unexpected request");
+          }
+          const name = new URL(asked.request.url).searchParams.get("path");
+          const range = ranges[Number(await asked.request.text())];
+          if (!name || !range) {
+            throw new Error("bad upload");
+          }
+          if (name === path) {
+            writes.push(range);
+          } else {
+            files.set(name, range);
+          }
+          return Response.json({ size_bytes: range.length });
+        };
         const machine =
-          provider === "e2b"
-            ? new E2b(options)
-            : new Sailbox({
-                ...options,
-                async call(call) {
-                  if (call.action !== "process") {
-                    throw new Error("unexpected request");
-                  }
-                  const name = new URL(call.request.url).searchParams.get("path");
-                  const range = ranges[Number(await call.request.text())];
-                  if (!name || !range) {
-                    throw new Error("bad upload");
-                  }
-                  if (name === path) {
-                    writes.push(range);
-                  } else {
-                    files.set(name, range);
-                  }
-                  return Response.json({ size_bytes: range.length });
-                },
-              });
+          provider === "e2b" ? new E2b({ ...options, call }) : new Sailbox({ ...options, call });
         const staging = machine
           .stageFile(path, {
             size,
@@ -169,9 +162,6 @@ it("stages exactly one copy of each byte and drains delayed ranges before report
         }
         expect(result.failed).toBe(false);
         expect(writes.length).toBeGreaterThan(0);
-        if (provider === "e2b") {
-          writes.sort((a, b) => a.offset - b.offset);
-        }
         let next = 0;
         for (const range of writes) {
           expect(range.offset).toBe(next);

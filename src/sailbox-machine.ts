@@ -2,17 +2,11 @@ import { parseJsonObject } from "./parse";
 import { RUNTIME_ASSETS, RUNTIME_INSTALL } from "./remote-runtime";
 import { RemoteMachine } from "./remote-machine";
 import type { RemoteExec, RemoteOptions } from "./remote-machine";
-import type { RangeSource } from "./sandbox-machine";
 import { SAILBOX_UNSUPPORTED } from "./sandbox-provider";
 import { SAILBOX_INSTALL } from "./sailbox-bootstrap";
 import { sailboxExec } from "./sailbox-process";
 import type { OpenInput } from "./sailbox-stdin";
 import { SAILBOX } from "./sandbox-size";
-
-// The provider's Cloudflare edge rejects a whole KB image with HTTP 413.
-// agent-default (not a user rule): 2026-12-30 — verified 64 MiB uploads; two streams leave room for the guest proxy and Pi.
-const PART_BYTES = 64 * 1024 * 1024;
-const UPLOAD_LANES = 2;
 
 type SailboxOptions = Omit<RemoteOptions, "proxy" | "renewal"> & {
   squashfuse: () => Promise<Response>;
@@ -27,7 +21,6 @@ export class SailboxMachine extends RemoteMachine {
   readonly sizes = SAILBOX;
   protected override readonly resizes = true;
   readonly label = "Sailbox";
-  readonly fetchesFaster = false;
   readonly unsupported = SAILBOX_UNSUPPORTED;
   protected readonly run: RemoteExec = (request, argv, options) => {
     const id = this.execLease?.id;
@@ -57,13 +50,13 @@ export class SailboxMachine extends RemoteMachine {
     }
     const path = `/tmp/pi-env-${crypto.randomUUID()}.gz`;
     const transfers = await Promise.allSettled([
-      this.#upload(path, daemon.body),
+      this.upload(path, daemon.body),
       ...RUNTIME_ASSETS.map(async ({ name, size }) => {
         const asset = await this.#runtime(name);
         if (!asset.ok || !asset.body) {
           throw new Error(`Missing Sailbox runtime asset: ${name}`);
         }
-        await this.#upload(`/tmp/${name}`, asset.body, size);
+        await this.upload(`/tmp/${name}`, asset.body, size);
       }),
     ]);
     const failed = transfers.find((transfer) => transfer.status === "rejected");
@@ -79,13 +72,7 @@ ${this.daemonScript()}`,
       await this.#squashfuse(),
     );
   }
-  async stageFile(path: string, source: RangeSource) {
-    const lanes = this.options.measured?.lanes ?? UPLOAD_LANES;
-    await this.uploadParts(path, source, { bytes: PART_BYTES, lanes }, (...part) =>
-      this.#upload(...part),
-    );
-  }
-  async #upload(path: string, body: BodyInit, length?: number) {
+  protected async upload(path: string, body: BodyInit, length?: number) {
     const lease = this.execLease;
     if (!lease) {
       throw new Error("The Sailbox sandbox is asleep");

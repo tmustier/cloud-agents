@@ -3291,7 +3291,7 @@ CHECK`);
   }
 
   async #fetchImage({ id, size }: ProjectImage): Promise<void> {
-    if (this.#machine.stageFile !== undefined && !this.#machine.fetchesFaster) {
+    if (this.#machine.stageFile !== undefined) {
       const key = projectImageKey(await this.#loadOwner(), id);
       await this.#machine.stageFile(IMAGE_FILE, {
         size,

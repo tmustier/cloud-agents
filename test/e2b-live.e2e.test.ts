@@ -333,7 +333,7 @@ curl --max-time 10 -sS https://denied.example.test/`,
         read: async (offset, length) =>
           new Blob([fixture.subarray(offset, offset + length - (offset === 0 ? 1 : 0))]).stream(),
       }),
-    ).rejects.toThrow("E2B could not write a file range");
+    ).rejects.toThrow("E2B got another size of file than was sent");
     await check();
     await machine.pause();
     expect(await machine.start()).toBe("resumed");
