@@ -281,12 +281,28 @@ export function MessageBox({
   const field = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prompt = field.current?.querySelector('[role="textbox"]');
-    const over = document.querySelector('dialog:modal, [role="dialog"]');
-    const isBehind = over !== null && !over.contains(field.current);
     // One that a press focused has its caret where that was, and `focus` would put it at the end.
-    if (focused && !isBehind && prompt !== document.activeElement) {
-      actionsRef.current?.focus();
+    if (!focused || prompt === document.activeElement) {
+      return undefined;
     }
+    const over = document.querySelector('dialog:modal, [role="dialog"]');
+    if (over === null || over.contains(field.current)) {
+      actionsRef.current?.focus();
+      return undefined;
+    }
+    // Turning an iPad makes the box anew behind Search, which is still written in.
+    let soon = 0;
+    const closing = new MutationObserver(() => {
+      if (!over.isConnected) {
+        closing.disconnect();
+        soon = requestAnimationFrame(() => actionsRef.current?.focus());
+      }
+    });
+    closing.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      closing.disconnect();
+      cancelAnimationFrame(soon);
+    };
   }, [focused, actionsRef]);
 
   const attach = ({ chip, file }: ReturnType<typeof chipsOf>[number]) =>
