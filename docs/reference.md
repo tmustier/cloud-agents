@@ -198,7 +198,7 @@ To run a self-hosted hourly check on your own fork, set `CLOUD_AGENTS_REPO=<owne
 - `npm run test:ui -- [seconds] [width] [height]` runs [Bombadil](https://github.com/antithesishq/bombadil) UI rules (`test/ui/page.rules.ts`) against the preview.
 - `node scripts/preview-page.mjs` serves the page with sample agents.
 - `npm run speed:page` benchmarks typing and scrolling with 900 agents under 6× CPU throttling.
-- `npm run phone -- help` controls an optional remote iOS simulator via [Revyl](https://docs.revyl.ai) (`REVYL_API_KEY`, sent to `backend.revyl.ai` alone: its tunnel signs in elsewhere with a token of its own).
+- `npm run phone -- help` controls an optional remote iOS simulator via [Revyl](https://docs.revyl.ai) (`REVYL_API_KEY`, sent to `backend.revyl.ai` alone: its tunnel signs in elsewhere with a token of its own). `npm run phone -- compare` needs no key: it starts `.github/workflows/phone.yml`, where `scripts/phone-mac.sh` opens the page on an iPhone simulator of a GitHub Mac and `test/iphone/Steps.swift` takes the steps. The run, its pictures and the steps are as public as the repository.
 
 ## Deploy
 

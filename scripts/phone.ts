@@ -16,6 +16,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, tryParseJsonObject } from "../src/parse.ts";
+import { COMPARE_HELP, compare, stepsIn } from "./phone-compare.ts";
 
 const HELP = `npm run phone -- <command>
 
@@ -33,10 +34,11 @@ const HELP = `npm run phone -- <command>
   shot <file.png>  a picture
   record           starts a recording of at most 3 minutes; stop <file.mp4> ends and saves it
   end              gives the iPhone back and says how long it was used and how many minutes are left
+  compare          the same steps before and after a change, on GitHub's Macs, without these minutes: compare --help
 
 Places are in points on the screen as it is held, 402 by 874 on an iPhone 18 Pro; a picture has three pixels to a
 point, and two on an iPad. A finger can't rest before
-it drags, as for reordering, or stay down after it. Anything else goes to \`revyl device\`, such as home, key ENTER, set-appearance light, navigate <address> or --help.`;
+it drags, as for reordering, or stay down after it: it can with compare. Anything else goes to \`revyl device\`, such as home, key ENTER, set-appearance light, navigate <address> or --help.`;
 
 const STATE = ".wrangler/phone.json";
 const TUNNEL_LOG = ".wrangler/phone-tunnel.log";
@@ -282,7 +284,7 @@ export async function pageAt(address: string): Promise<string | undefined> {
 }
 
 export const noneLeft = (port: string, from: string) =>
-  `No iPhone: Revyl's free minutes are used up for every agent until ${from}, so another try or a report changes nothing. Look at the page in Chrome at 402 by 874 instead, served with PREVIEW_IPHONE=1 node scripts/preview-page.mjs ${port}, and say in your answer that it was Chrome and not an iPhone.`;
+  `No iPhone: Revyl's free minutes are used up for every agent until ${from}, so another try or a report changes nothing. Use compare, which takes none (compare --help), or look at the page in Chrome at 402 by 874, served with PREVIEW_IPHONE=1 node scripts/preview-page.mjs ${port}, and say in your answer that it was Chrome and not an iPhone.`;
 
 /** What every agent shares, from what `revyl billing status --json` prints. */
 export function minutesIn(
@@ -467,6 +469,26 @@ async function main(args: ReadonlyArray<string>): Promise<void> {
         throw new Error(`Say which device: ${Object.keys(MODELS).join(", ")}`);
       }
       return start(port, values.device, values.browser === true, values.light === true);
+    }
+    case "compare": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          help: { type: "boolean" },
+          light: { type: "boolean" },
+          preview: { type: "string" },
+        },
+      });
+      const [file, before, after = "HEAD"] = positionals;
+      if (values.help === true || file === undefined || before === undefined) {
+        process.stdout.write(`${COMPARE_HELP}\n`);
+        return;
+      }
+      const { preview = "", light: isLight = false } = values;
+      const steps = stepsIn(readFileSync(file, "utf8"));
+      process.stdout.write(`${compare(steps, { before, after, preview, isLight })}\n`);
+      return;
     }
     case "keep":
       return keep(rest);
