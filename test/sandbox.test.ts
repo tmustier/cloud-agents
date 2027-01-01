@@ -813,7 +813,9 @@ describe("workspace backups", () => {
   it("closes Pi cleanly when the machine drops both daemon streams during a request", async () => {
     const { sandbox, state } = setUp();
     state.daemonFailure = "E2B SendSignal (502)";
-    const result = await sandbox.env().exists("lost", BACKGROUND_CONTEXT);
+    const asked = sandbox.env().exists("lost", BACKGROUND_CONTEXT);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await asked;
     expect(result.ok).toBe(false);
     expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(true);
   });
@@ -2009,6 +2011,29 @@ describe("the sandbox's environment", () => {
 
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it("asks about secrets while the model writes its next call, and again for a call after that", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    const before = state.environments.length;
+    let asked = 0;
+    const answer = Promise.withResolvers<void>();
+    state.whileLoading = () => {
+      asked++;
+      return answer.promise;
+    };
+    state.secrets = "one";
+    sandbox.expectTools();
+    expect(asked).toBe(1);
+    answer.resolve();
+    await Promise.all([sandbox.ready(), sandbox.ready()]);
+    expect(asked).toBe(1);
+    expect(state.environments).toHaveLength(before + 1);
+    state.secrets = "two";
+    await sandbox.ready();
+    expect(asked).toBe(2);
+    expect(state.environments).toHaveLength(before + 2);
+  });
 
   it("is loaded with each machine, and again only when the secrets changed", async () => {
     const { sandbox, state } = setUp();

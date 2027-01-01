@@ -46,6 +46,8 @@ import { desktopFields } from "../clients/pi-roam/shared/desktop-fields.ts";
 import { parseWorkspaceChanges } from "./changes";
 import { parseBranchHeads } from "./landing";
 import type { WorkspaceChanges } from "./changes";
+import { FileChanges } from "./file-changes";
+import { frameWriter } from "./frame-writer";
 import { CommandHistory, LastingEnv, killCommand } from "./lasting-commands";
 import type { CommandRun } from "./lasting-commands";
 import type { EgressProps } from "./egress";
@@ -631,6 +633,7 @@ export class Sandbox {
   readonly #machine: SandboxMachine;
   readonly #profile: SandboxProfile;
   readonly #commandHistory = new CommandHistory();
+  readonly #fileChanges = new FileChanges();
   readonly #id: string;
   readonly #agentId: string;
   readonly #usesSettings: () => boolean;
@@ -659,6 +662,8 @@ export class Sandbox {
   /** Which secrets the running machine has loaded; undefined when that failed or is not known. */
   #loadedSecrets: string | undefined;
   #loading: Promise<void> | undefined;
+  /** The answer, asked for ahead, for the next tool that waits for the machine. */
+  #nextSecrets: Promise<string | undefined> | undefined;
   #setupSharing: SetupSharingPhase = INITIAL_SETUP_SHARING_PHASE;
   #projectInterrupted = false;
   #projectLaunch: "started" | "reused" | undefined;
@@ -1455,6 +1460,11 @@ fi`,
       },
       this.#commandHistory,
     );
+  }
+
+  /** Changes a file in the environment made for it. */
+  changeFile<T>(change: (env: ExecutionEnv) => Promise<T>): Promise<T> {
+    return this.#fileChanges.run(this.#envOptions(this.#connect().connection), change);
   }
 
   get #shellEnv() {
@@ -3066,21 +3076,31 @@ CHECK`);
     return this.#setup;
   }
 
+  /** Has the next tool not wait to hear whether the secrets changed: asks while the model still writes the call. */
+  expectTools(): void {
+    this.#nextSecrets =
+      this.managedNetwork && this.#loadedSecrets !== undefined ? this.#askSecrets() : undefined;
+  }
+
+  /** Without an answer the machine asks for itself, and has none if it gets none either. */
+  #askSecrets(): Promise<string | undefined> {
+    return this.#secrets().catch(() => undefined);
+  }
+
   /** One at a time, as tools that run side by side all ask for it. */
-  #refreshSecrets(): Promise<void> {
-    this.#loading ??= this.#loadSecrets().finally(() => {
+  #refreshSecrets(asked?: Promise<string | undefined>): Promise<void> {
+    this.#loading ??= this.#loadSecrets(asked).finally(() => {
       this.#loading = undefined;
     });
     return this.#loading;
   }
 
-  async #loadSecrets(): Promise<void> {
+  async #loadSecrets(asked?: Promise<string | undefined>): Promise<void> {
     if (!this.managedNetwork) {
       return;
     }
     await this.#machine.ensureNetwork?.();
-    // Without an answer the machine asks for itself, and has none if it gets none either.
-    const version = await this.#secrets().catch(() => undefined);
+    const version = await (asked ?? this.#askSecrets());
     if (version !== undefined && version === this.#loadedSecrets) {
       return;
     }
@@ -3103,13 +3123,15 @@ CHECK`);
     this.#waiting++;
     try {
       const host = this.#syncHost();
+      const asked = this.#nextSecrets;
+      this.#nextSecrets = undefined;
       if (
         this.#transition === undefined &&
         host.phase === "running" &&
         host.prepared &&
         !this.#isRestoring()
       ) {
-        await this.#refreshSecrets();
+        await this.#refreshSecrets(asked);
         this.noteActivity();
         return;
       }
@@ -3482,7 +3504,7 @@ CHECK`);
     if (process.stdin === null || process.stdout === null || process.stderr === null) {
       throw new Error("Container exec did not expose stdio streams");
     }
-    const writer = process.stdin.getWriter();
+    const input = frameWriter(process.stdin, () => events.end("pi-env stdin closed"));
     const failed = (error: unknown) => events.end(`pi-env failed: ${formatError(error)}`);
     void pump(process.stdout, (chunk) => events.data(chunk), drain).then(
       () => events.end("pi-env stdout closed"),
@@ -3491,11 +3513,9 @@ CHECK`);
     void pump(process.stderr, (chunk) => events.log(new TextDecoder().decode(chunk))).catch(failed);
     void process.exitCode.then((code) => events.end(`pi-env exited with code ${code}`), failed);
     return {
-      write: (bytes) => {
-        void writer.write(bytes).catch(() => events.end("pi-env stdin closed"));
-      },
+      write: (bytes) => input.write(bytes),
       close: () => {
-        void writer.close().catch(() => {});
+        void input.close().catch(() => {});
         process.kill();
       },
     };

@@ -391,6 +391,7 @@ import { saidIn } from "./said";
 import { bookJudgeSpent, historyCounts, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
+import { withFileChanges } from "./file-changes";
 import { withLastingCommands, withWakeParameter } from "./lasting-commands";
 import { isDaemonToken, isDesktopBookkeeping, isDaemonBookkeeping, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
@@ -1119,7 +1120,7 @@ export class Agent extends DurableObject<Env> {
               () => this.#takeSandboxNotice(),
               target.kind === "sandbox"
                 ? withLastingCommands(
-                    codingTools,
+                    withFileChanges(codingTools, (work) => this.sandbox.changeFile(work)),
                     (run) => this.sandbox.envForCommand(run),
                     () => this.sandbox.checkMemory(),
                     (request) => this.schedules.command(request),
@@ -1475,6 +1476,12 @@ export class Agent extends DurableObject<Env> {
             ],
             hooks: [
               hook(GenerationTask, {
+                beforeRequest: () => {
+                  if (this.#runnerTarget === undefined) {
+                    this.sandbox.expectTools();
+                  }
+                  return undefined;
+                },
                 afterResponse: (message, { taskId }) => {
                   this.#retries.answered(String(taskId), message, Date.now());
                   this.#afterFailedRun.modelAnswered();

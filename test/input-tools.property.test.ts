@@ -158,6 +158,7 @@ async function setup() {
     ready: async () => {},
     env: () => env,
     envForCommand: () => env,
+    changeFile: async <T>(change: (machine: typeof env) => Promise<T>) => change(env),
     checkMemory: async () => {},
     enableRouting: async () => {},
     stopForAgent: change("stop"),
