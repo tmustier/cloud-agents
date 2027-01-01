@@ -156,6 +156,31 @@ export function onMoved(heard: () => void): () => void {
   return () => moved.removeEventListener("move", heard);
 }
 
+/** Calls `close` on a press outside `root` and on Escape, while `isOpen`. `close` stays the same between renders. */
+export function useDismissal(
+  isOpen: boolean,
+  root: RefObject<Element | null>,
+  close: () => void,
+): void {
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined;
+    }
+    const heard = (event: PointerEvent | KeyboardEvent) => {
+      const isInside = root.current !== null && event.composedPath().includes(root.current);
+      if ("key" in event ? event.key === "Escape" : !isInside) {
+        close();
+      }
+    };
+    document.addEventListener("pointerdown", heard);
+    document.addEventListener("keydown", heard);
+    return () => {
+      document.removeEventListener("pointerdown", heard);
+      document.removeEventListener("keydown", heard);
+    };
+  }, [isOpen, root, close]);
+}
+
 /** Closes what lies over every screen, such as Search, when the browser goes back or forward to another one. */
 export function useClosedByBack(close: () => void): void {
   useEffect(() => {

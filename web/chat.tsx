@@ -170,7 +170,7 @@ import { PanelContext, PanelHead, Views } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
 import { lastPlace } from "./places.ts";
-import { PlanCard } from "./plan.tsx";
+import { PinnedPlan } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
 import { stopNow, useSending } from "./sending.ts";
@@ -1848,7 +1848,6 @@ export function Chat({
                   </AgentIdsContext>
                 </AgentsContext>
               </LiveAnswersContext>
-              {agent !== undefined && <PlanCard agent={agent} />}
               <ApprovalCards approvals={asked} />
               {agent !== undefined && !archived && (
                 <Questions
@@ -2054,6 +2053,7 @@ export function Chat({
               <ArrowDownwardIcon />
             </button>
           )}
+          {agent !== undefined && !archived && <PinnedPlan key={`plan-${id}`} agent={agent} />}
           {isMine && !archived && (
             <NextSteps
               key={opened === undefined ? "space" : "ready"}

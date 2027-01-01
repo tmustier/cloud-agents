@@ -2260,8 +2260,8 @@ p.under {
   }
 }
 
-/* Beside what it asks or plans, which says more, it takes one line. */
-.cover:has(~ :is(.agent-plan, .questions, .approval), ~ * :is(.questions, .approval)) {
+/* Beside what it asks, which says more, it takes one line. */
+.cover:has(~ :is(.questions, .approval), ~ * :is(.questions, .approval)) {
   grid-template-columns: auto 1fr;
   justify-items: start;
   align-items: center;
@@ -5175,45 +5175,117 @@ img[data-awaited] {
 }
 
 .agent-plan {
-  padding: 14px 18px 12px;
-  border-radius: var(--round-card);
-  background: var(--fill);
+  --beside: 12px;
+
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: 0fr;
+  inline-size: 100%;
+  max-inline-size: 760px;
+  margin-inline: auto;
+  padding-inline: var(--beside);
+  opacity: 0;
+  transition:
+    grid-template-rows var(--semantic-transition-movement-indicator),
+    opacity var(--semantic-transition-fade);
 }
 
-.agent-plan header {
+.agent-plan[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.plan-inner {
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.plan-line {
   display: flex;
-  justify-content: space-between;
-  margin-block-end: 6px;
-  color: var(--quiet);
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 2px 14px 8px;
   font-size: var(--text-dense);
+  text-align: start;
+}
+
+.plan-line .gist {
+  flex: 1;
+}
+
+.plan-line .quiet {
+  flex: none;
   font-variant-numeric: tabular-nums;
 }
 
+.plan-line > svg:last-child {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--quiet);
+  rotate: -90deg;
+  transition: rotate var(--semantic-transition-movement-indicator);
+}
+
+.plan-line[aria-expanded="true"] > svg:last-child {
+  rotate: 90deg;
+}
+
 .agent-plan ol {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: var(--beside);
+  max-block-size: min(480px, calc(var(--page-height, 100dvh) * 0.5));
   margin: 0;
-  padding: 0;
+  padding: 8px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 0.5px solid var(--glass-edge);
+  border-radius: var(--round-card);
+  background: var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-popup);
+  font-size: var(--text-dense);
   list-style: none;
+  opacity: 0;
+  translate: 0 6px;
+  pointer-events: none;
+  transition:
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup);
+}
+
+.agent-plan ol[data-open] {
+  opacity: 1;
+  translate: 0 0;
+  pointer-events: auto;
 }
 
 .agent-plan li {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 12px;
-  padding-block: 7px;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  padding-block: 5px;
   color: var(--quiet);
   overflow-wrap: anywhere;
   transition: color var(--semantic-transition-feedback);
 }
 
-.agent-plan li:is([data-state="now"], [data-state="next"]) {
+.agent-plan li[data-state="now"] {
   color: var(--semantic-color-text-primary);
 }
 
-.agent-plan :is(svg, i) {
+.agent-plan :is(li > svg, i, .plan-line > svg:first-child) {
   box-sizing: border-box;
-  inline-size: 20px;
-  block-size: 20px;
-  margin-block-start: 2px;
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.agent-plan li > :is(svg, i) {
+  margin-block-start: 1px;
 }
 
 .agent-plan .tick {
@@ -5226,9 +5298,9 @@ img[data-awaited] {
   border-radius: var(--round-full);
 }
 
-.agent-plan [data-state="now"] > i {
+.agent-plan i[data-state="now"] {
   border-style: solid;
-  background: radial-gradient(circle, currentColor 4px, transparent 4.5px);
+  background: radial-gradient(circle, currentColor 3.5px, transparent 4px);
 }
 
 .questions[hidden] {
@@ -7213,6 +7285,10 @@ button.chip-picture {
   }
 
   :root[style*="--page-height"] .dock {
+    .agent-plan {
+      display: none;
+    }
+
     .box {
       padding-block-end: 6px;
     }
@@ -10145,6 +10221,10 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .box,
   .steps {
     padding-inline: 16px;
+  }
+
+  .agent-plan {
+    --beside: 16px;
   }
 
   .next .notice {

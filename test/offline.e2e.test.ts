@@ -8123,8 +8123,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
     const { page, press, shows, during, until } = await openPage(`/a/${id}`);
     await during(async () => {
-      await shows("1 of 3");
-      await shows("Boil the water");
       await press(".questions .skip");
       await press(".chat .held button");
       await press(".questions .skip");
@@ -8134,6 +8132,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await listing(id)).toMatchObject({ status: "idle" });
       expect(await listing(id)).not.toHaveProperty("needsYou");
       await until(`document.querySelector(".questions, .agent-plan") === null`);
+
+      const held = crypto.randomUUID();
+      await worker.api("POST", `/agents/${id}/messages`, {
+        text: `/refuse ${JSON.stringify({ times: 1, status: 400, until: held })}`,
+      });
+      const line = ".dock .agent-plan .plan-line";
+      await until(`document.querySelector(${JSON.stringify(line)})?.innerText.includes("Pour it")`);
+      await shows("1 of 3");
+      expect(await page.run(`document.querySelector(".agent-plan ol") === null`)).toEqual({
+        value: true,
+      });
+      await press(line);
+      await until(
+        `document.querySelector(".agent-plan [aria-current=step]")?.innerText === "Pour it"`,
+      );
+      await shows("Boil the water");
+      await press(line);
+      await until(`document.querySelector(".agent-plan ol") === null`);
+      await worker.api("POST", "/offline/release", { name: held });
+      await until(`document.querySelector(".agent-plan") === null`);
     });
     await page.close();
     await worker.api("POST", `/agents/${id}/messages`, { text: "Go on" });

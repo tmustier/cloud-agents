@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { AgentRow, AgentTopic } from "../clients/pi-roam/shared/agent-row.ts";
 import { clockOf } from "../clients/pi-roam/shared/schedule-label.ts";
 import { usePresence } from "./held.tsx";
+import { useDismissal } from "./hooks.ts";
 import { ChevronIcon, DoneIcon } from "./icons.tsx";
 import { GROUPS, hasTopics, topicsLine } from "./topics-line.ts";
 
@@ -20,25 +21,11 @@ export function Topics({
   const { mounted, shown } = usePresence(isOpen, POPUP_MS);
   const [now] = useState(Date.now);
   const root = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!isOpen) {
-      return undefined;
-    }
-    const close = (event: PointerEvent | KeyboardEvent) => {
-      const isInside = event
-        .composedPath()
-        .some((one) => root.current !== null && one === root.current);
-      if ("key" in event ? event.key === "Escape" : !isInside) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [isOpen]);
+  useDismissal(
+    isOpen,
+    root,
+    useCallback(() => setOpen(false), []),
+  );
   if (!hasTopics(topics)) {
     return null;
   }
