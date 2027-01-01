@@ -1548,8 +1548,17 @@ export function readImagesSafely<Tool extends ToolRegistration>(
             : prepared;
         }
       }
+      const path = isJsonObject(args) && typeof args.path === "string" ? args.path : undefined;
+      if (region === undefined && (path === undefined || !PICTURE.test(path))) {
+        const read = local ?? (await tool.execute(args, api, context));
+        if (read.kind !== undefined || !tooLarge(read) || path === undefined) {
+          return read;
+        }
+        const result = last.then(() => preparedRead(path, undefined, api, context, read));
+        last = result.catch(() => {});
+        return result;
+      }
       const result = last.then(async () => {
-        const path = isJsonObject(args) && typeof args.path === "string" ? args.path : undefined;
         if (region !== undefined && path !== undefined) {
           return preparedRead(path, region, api, context);
         }

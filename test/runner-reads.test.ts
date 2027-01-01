@@ -267,7 +267,7 @@ print(json.dumps([len(opened), sent]))`;
     ]);
   });
 
-  it("uses the serial reader on old daemons without process support", async () => {
+  it("reads text concurrently and avoids process on old daemons without process support", async () => {
     const info = await connection.info();
     vi.spyOn(connection, "info").mockResolvedValue({ ...info, features: [] });
     const sent = vi.spyOn(connection, "request");
@@ -280,12 +280,9 @@ print(json.dumps([len(opened), sent]))`;
     );
     expect(results.map((r) => r?.structuredOutput)).toEqual(["line 1", "last"]);
     const ops = sent.mock.calls.map(([op]) => op);
-    expect(ops.filter((op) => ["process", "open", "close"].includes(op))).toEqual([
-      "open",
-      "close",
-      "open",
-      "close",
-    ]);
+    expect(ops).not.toContain("process");
+    expect(ops.filter((op) => op === "open")).toHaveLength(2);
+    expect(ops.filter((op) => op === "close")).toHaveLength(2);
   });
 
   it("keeps completed results and falls back only for unread files on a broken stream", async () => {

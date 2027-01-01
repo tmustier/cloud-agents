@@ -51,7 +51,7 @@ pub fn render_diff_html(patch: &str, can_ask: bool, from_row: usize, to_row: isi
             out.push('"');
             if askable {
                 out.push_str(r#" data-asks="" data-row-index=""#);
-                out.push_str(&row_index.to_string());
+                push_usize(&mut out, row_index);
                 out.push('"');
             }
             out.push('>');
@@ -63,13 +63,13 @@ pub fn render_diff_html(patch: &str, can_ask: bool, from_row: usize, to_row: isi
                         out.push_str("removed ");
                     }
                     out.push_str("line ");
-                    out.push_str(&n.to_string());
+                    push_u32(&mut out, n);
                     out.push_str(r#"">"#);
-                    out.push_str(&n.to_string());
+                    push_u32(&mut out, n);
                     out.push_str("</button>");
                 } else {
                     out.push_str(r#"<span class="number">"#);
-                    out.push_str(&n.to_string());
+                    push_u32(&mut out, n);
                     out.push_str("</span>");
                 }
             } else {
@@ -107,4 +107,30 @@ fn parse_hunk_header(line: &str) -> Option<(u32, u32, &str)> {
     let new_num = new_num_str.parse::<u32>().ok()?;
     let trailing = &after_space[end_at + 3..];
     Some((old_num, new_num, trailing))
+}
+
+fn push_u64(out: &mut String, mut value: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if let Ok(digits) = std::str::from_utf8(&buf[i..]) {
+        out.push_str(digits);
+    }
+}
+
+#[inline]
+fn push_u32(out: &mut String, value: u32) {
+    push_u64(out, value as u64);
+}
+
+#[inline]
+fn push_usize(out: &mut String, value: usize) {
+    push_u64(out, value as u64);
 }

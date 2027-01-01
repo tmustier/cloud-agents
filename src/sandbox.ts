@@ -3234,19 +3234,26 @@ CHECK`);
   }
 
   /** Resolves once the machine is up with its files, and its project set up or that failed. */
-  async ready(): Promise<void> {
+  async ready(options?: { refreshSecrets?: boolean }): Promise<void> {
     this.#waiting++;
     try {
       const host = this.#syncHost();
-      const asked = this.#nextSecrets;
-      this.#nextSecrets = undefined;
+      const refreshSecrets = options?.refreshSecrets ?? true;
+      const asked = refreshSecrets ? this.#nextSecrets : undefined;
+      if (refreshSecrets) {
+        this.#nextSecrets = undefined;
+      }
       if (
         this.#transition === undefined &&
         host.phase === "running" &&
         host.prepared &&
         !this.#isRestoring()
       ) {
-        await this.#refreshSecrets(asked);
+        if (refreshSecrets) {
+          await this.#refreshSecrets(asked);
+        } else if (this.managedNetwork) {
+          await this.#machine.ensureNetwork?.();
+        }
         this.noteActivity();
         return;
       }
@@ -3654,6 +3661,52 @@ CHECK`);
         await cleanup.exitCode;
         await this.#failKb("downloading or mounting the snapshot failed");
         return undefined;
+      }
+    }
+    if (published.key === KB_OBJECT && typeof published.size === "number" && published.size > 0) {
+      const path = `${KB}/stage-${crypto.randomUUID()}.sqfs`;
+      try {
+        await this.#machine.ensureNetwork?.();
+        const url = `https://${ENVIRONMENT_HOST}/knowledge-base-image`;
+        const fetched = await this.#machine.exec(
+          [
+            "sh",
+            "-c",
+            'mkdir -p "$1" && exec python3 -I -c "$2" "$3" "$4" "$5" "$6"',
+            "kb-fetch",
+            KB,
+            fetchFile,
+            url,
+            String(published.size),
+            path,
+            CA,
+          ],
+          { cwd: "/" },
+        );
+        const { exitCode } = await fetched.output();
+        if (exitCode !== 0) {
+          throw new Error("KB parallel download failed");
+        }
+        const current = await this.#kb.head(KB_OBJECT);
+        if (current?.etag !== published.etag) {
+          throw new Error("The published KB changed during download");
+        }
+        const load = await this.#machine.exec([
+          "sh",
+          "-c",
+          KB_REPLACE,
+          "kb",
+          published.etag,
+          String(published.size),
+          path,
+        ]);
+        if ((await load.exitCode) !== 0) {
+          throw new Error("KB mount failed");
+        }
+        return published.size;
+      } catch {
+        const cleanup = await this.#machine.exec(["rm", "-f", path]);
+        await cleanup.exitCode;
       }
     }
     const object = await this.#kb.get(published.key);

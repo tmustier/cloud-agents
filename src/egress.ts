@@ -51,7 +51,7 @@ import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { projectImageKey } from "./project-image";
-import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox";
+import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST, KB_OBJECT, NETWORK_CHECK_PATH } from "./sandbox";
 import { webSocketTunnel } from "./worker-tunnel";
 import {
   memoryKey,
@@ -598,6 +598,24 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
       const mounted = await exports.Agent.getByName(caller).loadKnowledgeBase();
       return new Response(null, { status: mounted ? 204 : 503 });
+    }
+    if (url.pathname === "/knowledge-base-image") {
+      const { target, owner, agentId: caller } = this.ctx.props;
+      if (
+        target !== "sandbox" ||
+        !caller ||
+        owner !== this.env.OWNER ||
+        this.env.KNOWLEDGE_BASE === "off" ||
+        url.port ||
+        url.search ||
+        request.method !== "GET"
+      ) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const object = await this.env.KB.get(KB_OBJECT, { range: request.headers });
+      return object === null
+        ? new Response("No knowledge base image", { status: 404 })
+        : new Response(object.body, { status: 206, headers: { "cache-control": "no-store" } });
     }
     if (url.pathname === "/choice") {
       const { target, owner, agentId: caller } = this.ctx.props;

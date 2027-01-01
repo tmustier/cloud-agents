@@ -96,17 +96,32 @@ STATUS = {"A": "added", "D": "deleted", "R": "renamed", "C": "added"}
 
 def tracked(repo, base):
     options = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--diff-filter=u"]
-    names = git(repo, *options, "--name-status", "-z", base).split("\0")
-    counts = git(repo, *options, "--numstat", "-z", base).split("\0")
-    patches = re.split(r"^diff --git .*\n", git(repo, *options, "--patch", base), flags=re.M)[1:]
+    out = git(repo, *options, "--raw", "--numstat", "--patch", "-z", base)
+    if out == "":
+        return []
+    pos = 0
+    raw = []
+    while pos < len(out) and out[pos] == ":":
+        end = out.index("\0", pos)
+        letter = out[pos:end].rsplit(" ", 1)[1][0]
+        pos = end + 1
+        old = None
+        if letter in "RC":
+            end = out.index("\0", pos)
+            old = out[pos:end]
+            pos = end + 1
+        end = out.index("\0", pos)
+        path = out[pos:end]
+        pos = end + 1
+        raw.append((letter, old, path))
     files = []
-    while len(names) > 1:
-        letter = names.pop(0)[0]
-        old = names.pop(0) if letter in "RC" else None
-        path = names.pop(0)
-        additions, deletions, inline = counts.pop(0).split("\t")
+    for letter, old, path in raw:
+        end = out.index("\0", pos)
+        additions, deletions, inline = out[pos:end].split("\t", 2)
+        pos = end + 1
         if inline == "":
-            del counts[:2]
+            pos = out.index("\0", pos) + 1
+            pos = out.index("\0", pos) + 1
         file = {
             "path": path,
             "status": STATUS.get(letter, "modified"),
@@ -118,10 +133,18 @@ def tracked(repo, base):
         if additions == "-":
             file["binary"] = True
         files.append(file)
-    for file, patch in zip(files, patches, strict=True):
-        start = 0 if patch.startswith("@@ ") else patch.find("\n@@ ") + 1
-        if start > 0 or patch.startswith("@@ "):
-            file["patch"] = patch[start:].removesuffix("\n")
+    if pos < len(out) and out[pos] == "\0":
+        pos += 1
+    patches = iter(re.split(r"^diff --git .*\n", out[pos:], flags=re.M)[1:])
+    for (letter, _, _), file in zip(raw, files, strict=True):
+        blocks = [next(patches), next(patches)] if letter == "T" else [next(patches)]
+        hunks = []
+        for patch in blocks:
+            start = 0 if patch.startswith("@@ ") else patch.find("\n@@ ") + 1
+            if start > 0 or patch.startswith("@@ "):
+                hunks.append(patch[start:].removesuffix("\n"))
+        if hunks:
+            file["patch"] = "\n".join(hunks)
     return files
 
 

@@ -35,6 +35,10 @@ const header = compile(
 const MAX_HEADER = 512 * 1024;
 // agent-default (not a user rule): 2026-12-28 — on a live Worker a single event-loop turn split four parallel reads into two processes.
 const COLLECT_MS = 10;
+// agent-default (not a user rule): 2027-01-01 — shorter coalescing window once a persistent node read worker is warm.
+const WARM_COLLECT_MS = 2;
+// agent-default (not a user rule): 2027-01-01 — chunk stdin writes below pi-env's 16 MiB frame limit.
+const WRITE_CHUNK = 1024 * 1024;
 
 type Request = {
   args: ReadToolInput;
@@ -59,7 +63,20 @@ type ResponseParseState =
       readonly result: (data: string) => ToolExecutionResult;
     };
 
-function responses(waiting: Array<Waiting>) {
+type ReadWorker = {
+  readonly connection: Connection;
+  readonly cwd: string | undefined;
+  readonly cancel: AbortController;
+  readonly waiting: Array<Waiting>;
+  id: number | undefined;
+  session: number | undefined;
+  started: boolean;
+  alive: boolean;
+  onSettled: () => void;
+  onClosed: () => void;
+};
+
+function responses(waiting: Array<Waiting>, onSettled?: () => void) {
   let state: ResponseParseState = { kind: "header", pieces: [], length: 0 };
   return (bytes: Uint8Array) => {
     while (bytes.length > 0) {
@@ -121,11 +138,22 @@ function responses(waiting: Array<Waiting>) {
         }
       }
       waiting.shift();
+      onSettled?.();
     }
   };
 }
 
-async function readBatch(
+function settleUnfinished(items: ReadonlyArray<Waiting>) {
+  for (const item of items) {
+    if (item.signal?.aborted) {
+      item.reject(new FileError("aborted", "aborted", item.request.args.path));
+    } else {
+      item.resolve(undefined);
+    }
+  }
+}
+
+async function readPreparedBatch(
   connection: Connection,
   cwd: string | undefined,
   waiting: Array<Waiting>,
@@ -153,9 +181,7 @@ async function readBatch(
       "process",
       {
         cwd: cwd ?? info.cwd,
-        argv: waiting[0]?.request.preparation
-          ? ["python3", "-I", "-c", prepare, batch]
-          : ["node", "--input-type=module", "-e", reader, "--", batch],
+        argv: ["python3", "-I", "-c", prepare, batch],
         inheritEnv: true,
       },
       {
@@ -177,22 +203,223 @@ async function readBatch(
     for (const signal of signals) {
       signal?.removeEventListener("abort", stop);
     }
-    for (const item of waiting) {
-      if (item.signal?.aborted) {
-        item.reject(new FileError("aborted", "aborted", item.request.args.path));
-      } else {
-        item.resolve(undefined);
+    settleUnfinished(waiting);
+  }
+}
+
+function isWarmWorker(
+  worker: ReadWorker | undefined,
+  connection: Connection,
+  cwd: string | undefined,
+): boolean {
+  return (
+    worker !== undefined &&
+    worker.alive &&
+    worker.started &&
+    worker.id !== undefined &&
+    worker.session !== undefined &&
+    worker.connection === connection &&
+    worker.cwd === cwd
+  );
+}
+
+function takeLive(group: Array<Waiting>): Array<Waiting> {
+  const live = group.filter((item) => {
+    if (item.signal?.aborted) {
+      item.reject(new FileError("aborted", "aborted", item.request.args.path));
+      return false;
+    }
+    return true;
+  });
+  group.length = 0;
+  return live;
+}
+
+async function spawnReadWorker(
+  connection: Connection,
+  cwd: string | undefined,
+  live: Array<Waiting>,
+): Promise<ReadWorker | undefined> {
+  const cancel = new AbortController();
+  const waiting = [...live];
+  let remaining = waiting.length;
+  const batchDone = Promise.withResolvers<void>();
+  const worker: ReadWorker = {
+    connection,
+    cwd,
+    cancel,
+    waiting,
+    id: undefined,
+    session: undefined,
+    started: false,
+    alive: true,
+    onSettled: () => {
+      remaining--;
+      if (remaining === 0) {
+        batchDone.resolve();
       }
+    },
+    onClosed: () => {
+      batchDone.resolve();
+    },
+  };
+  // Pi aborts each invocation's signal as soon as it settles, while the same process is still reading its siblings.
+  const stop = () => {
+    if (worker.waiting.some(({ signal }) => signal?.aborted)) {
+      cancel.abort();
+    }
+  };
+  const signals = new Set(live.map(({ signal }) => signal));
+  for (const signal of signals) {
+    signal?.addEventListener("abort", stop, { once: true });
+  }
+  stop();
+  try {
+    const info = await connection.info(cancel.signal);
+    if (!info.features?.includes("process")) {
+      worker.alive = false;
+      settleUnfinished(worker.waiting.splice(0));
+      return undefined;
+    }
+    const receive = responses(worker.waiting, () => worker.onSettled());
+    const batch = JSON.stringify(live.map(({ request }) => request));
+    // pi-env's `exec` decodes output as UTF-8. Only `process` keeps the image bytes intact.
+    void connection
+      .request(
+        "process",
+        {
+          cwd: cwd ?? info.cwd,
+          argv: ["node", "--input-type=module", "-e", reader, "--", batch, "--serve"],
+          inheritEnv: true,
+        },
+        {
+          signal: cancel.signal,
+          onStart: (id, session) => {
+            worker.id = id;
+            worker.session = session;
+          },
+          onEvent: (event, bytes) => {
+            if (event.kind === "started") {
+              worker.started = true;
+            } else if (
+              event.kind === "output" &&
+              event.stream === "stdout" &&
+              !cancel.signal.aborted
+            ) {
+              try {
+                receive(bytes);
+              } catch {
+                cancel.abort();
+              }
+            }
+          },
+        },
+      )
+      .catch(() => {
+        cancel.abort();
+      })
+      .finally(() => {
+        worker.alive = false;
+        settleUnfinished(worker.waiting.splice(0));
+        worker.onClosed();
+      });
+    await batchDone.promise;
+    return worker.alive ? worker : undefined;
+  } catch {
+    cancel.abort();
+    worker.alive = false;
+    settleUnfinished(worker.waiting.splice(0));
+    return undefined;
+  } finally {
+    for (const signal of signals) {
+      signal?.removeEventListener("abort", stop);
     }
   }
 }
 
-/** One process per group of parallel calls. A result of undefined asks Pi to read over the remote filesystem instead. */
+async function runOnWarmWorker(
+  worker: ReadWorker,
+  live: Array<Waiting>,
+): Promise<ReadWorker | "retry" | undefined> {
+  if (worker.id === undefined || worker.session === undefined || !worker.alive) {
+    return "retry";
+  }
+  const done = new Set<Waiting>();
+  let remaining = live.length;
+  const batchDone = Promise.withResolvers<void>();
+  worker.onSettled = () => {
+    remaining--;
+    if (remaining === 0) {
+      batchDone.resolve();
+    }
+  };
+  worker.onClosed = () => {
+    batchDone.resolve();
+  };
+  const proxied: Array<Waiting> = live.map((item) => ({
+    request: item.request,
+    signal: item.signal,
+    resolve: (reply) => {
+      if (reply !== undefined) {
+        done.add(item);
+        item.resolve(reply);
+      }
+    },
+    reject: (error) => {
+      if (worker.alive || item.signal?.aborted) {
+        done.add(item);
+        item.reject(error);
+      }
+    },
+  }));
+  worker.waiting.push(...proxied);
+  const stop = () => {
+    if (worker.waiting.some(({ signal }) => signal?.aborted)) {
+      worker.cancel.abort();
+    }
+  };
+  const signals = new Set(live.map(({ signal }) => signal));
+  for (const signal of signals) {
+    signal?.addEventListener("abort", stop, { once: true });
+  }
+  stop();
+  try {
+    const payload = new TextEncoder().encode(
+      `${JSON.stringify(live.map(({ request }) => request))}\n`,
+    );
+    for (let offset = 0; offset < payload.length; offset += WRITE_CHUNK) {
+      await worker.connection.request(
+        "processWrite",
+        { target: worker.id },
+        { session: worker.session, payload: payload.subarray(offset, offset + WRITE_CHUNK) },
+      );
+    }
+    await batchDone.promise;
+  } catch {
+    worker.cancel.abort();
+    await batchDone.promise;
+  } finally {
+    for (const signal of signals) {
+      signal?.removeEventListener("abort", stop);
+    }
+  }
+  if (remaining === 0) {
+    return worker.alive ? worker : undefined;
+  }
+  if (done.size === 0 && !live.some(({ signal }) => signal?.aborted)) {
+    return "retry";
+  }
+  settleUnfinished(live.filter((item) => !done.has(item)));
+  return undefined;
+}
+
+/** One persistent worker per connection for ordinary reads. A result of undefined asks Pi to read over the remote filesystem instead. */
 export function runnerReads(
   current: () => Connection | undefined,
   target: "runner" | "sandbox" = "runner",
 ) {
   let active: Promise<void> = Promise.resolve();
+  let worker: ReadWorker | undefined;
   let queued:
     | {
         connection: Connection;
@@ -201,6 +428,31 @@ export function runnerReads(
         prepared: Array<Waiting>;
       }
     | undefined;
+  const runOrdinary = async (
+    connection: Connection,
+    cwd: string | undefined,
+    live: Array<Waiting>,
+  ) => {
+    if (worker !== undefined && isWarmWorker(worker, connection, cwd)) {
+      const result = await runOnWarmWorker(worker, live);
+      if (result !== "retry") {
+        worker = result;
+        return;
+      }
+      worker = undefined;
+      const fresh = takeLive(live);
+      if (fresh.length === 0) {
+        return;
+      }
+      worker = await spawnReadWorker(connection, cwd, fresh);
+      return;
+    }
+    if (worker !== undefined) {
+      worker.cancel.abort();
+      worker = undefined;
+    }
+    worker = await spawnReadWorker(connection, cwd, live);
+  };
   return async (
     args: unknown,
     api: ToolExecutionApi,
@@ -238,26 +490,26 @@ export function runnerReads(
         ordinary: new Array<Waiting>(),
         prepared: new Array<Waiting>(),
       };
+      const delay =
+        !preparation && isWarmWorker(worker, connection, cwd) ? WARM_COLLECT_MS : COLLECT_MS;
       queued = batch;
       active = active.then(async () => {
         await new Promise<void>((resolve) => {
-          setTimeout(resolve, COLLECT_MS);
+          setTimeout(resolve, delay);
         });
         if (queued === batch) {
           queued = undefined;
         }
-        const groups = [batch.ordinary, batch.prepared].flatMap((group) => {
-          const live = group.filter((item) => {
-            if (item.signal?.aborted) {
-              item.reject(new FileError("aborted", "aborted", item.request.args.path));
-              return false;
-            }
-            return true;
-          });
-          group.length = 0;
-          return live.length > 0 ? [live] : [];
-        });
-        await Promise.all(groups.map((live) => readBatch(connection, cwd, live)));
+        const ordinary = takeLive(batch.ordinary);
+        const prepared = takeLive(batch.prepared);
+        const tasks: Array<Promise<void>> = [];
+        if (ordinary.length > 0) {
+          tasks.push(runOrdinary(connection, cwd, ordinary));
+        }
+        if (prepared.length > 0) {
+          tasks.push(readPreparedBatch(connection, cwd, prepared));
+        }
+        await Promise.all(tasks);
       });
     }
     const reply = Promise.withResolvers<ToolExecutionResult | undefined>();
