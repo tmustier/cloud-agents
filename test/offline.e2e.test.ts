@@ -12443,6 +12443,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         (await phone.page.run(`document.querySelectorAll('.palette a[href^="/a/${id}"]').length`))
           .value,
       ).toBe(1);
+      // Search opens from 98% of its size, and what it finds can come before it has all of it.
+      await phone.until(
+        `document.querySelector(".palette:not([data-starting-style])")?.getAnimations().length === 0`,
+      );
       expect(
         (
           await phone.page.run(`(() => {
