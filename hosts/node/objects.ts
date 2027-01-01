@@ -225,7 +225,7 @@ class Storage {
 
   async getAlarm() {
     this.#live();
-    return this.#host.store.alarm(this.#kind, this.#id) ?? null;
+    return this.#host.alarm(this.#kind, this.#id) ?? null;
   }
 
   async deleteAlarm() {
@@ -291,6 +291,8 @@ export class ObjectHost {
   readonly #classes = new Map<string, Class>();
   readonly #live = new Map<string, Live>();
   readonly #opening = new Map<string, Promise<Live>>();
+  readonly #ringing = new Map<string, { isSetAnew: boolean }>();
+  readonly #failedRings = new Map<string, number>();
   #env: unknown;
   #exports: unknown;
   #timer: NodeJS.Timeout | undefined;
@@ -311,8 +313,17 @@ export class ObjectHost {
   }
 
   setAlarm(kind: string, id: string, name: string | undefined, at: number | undefined): void {
+    const ring = this.#ringing.get(`${kind}:${id}`);
+    if (ring !== undefined) {
+      ring.isSetAnew = true;
+    }
     this.store.setAlarm(kind, id, name, at);
     this.#wake();
+  }
+
+  /** When the object is to be woken next, which the alarm that rings now no longer is. */
+  alarm(kind: string, id: string): number | undefined {
+    return this.#ringing.get(`${kind}:${id}`)?.isSetAnew === false ? undefined : this.store.alarm(kind, id);
   }
 
   #wake(): void {
@@ -320,39 +331,43 @@ export class ObjectHost {
       return;
     }
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(
-      () => {
-        const { due } = this.store.due(Date.now());
-        for (const { kind, id, name } of due) {
-          this.store.setAlarm(kind, id, name, undefined);
-          void this.#ring(kind, id, name, 0);
-        }
-        this.#wake();
-      },
-      this.store.due(Date.now()).due.length > 0
-        ? 0
-        : Math.min(2 ** 31 - 1, Math.max(0, (this.store.due(Date.now()).next ?? Infinity) - Date.now())),
-    );
+    const now = Date.now();
+    const { due, next = Infinity } = this.store.due(now);
+    for (const { kind, id, name } of due) {
+      // An object's alarm rings again only once it is done with the last one.
+      if (!this.#ringing.has(`${kind}:${id}`)) {
+        void this.#ring(kind, id, name);
+      }
+    }
+    if (next !== Infinity) {
+      this.#timer = setTimeout(() => this.#wake(), Math.min(2 ** 31 - 1, Math.max(0, next - now)));
+    }
   }
 
-  async #ring(kind: string, id: string, name: string | undefined, retryCount: number): Promise<void> {
+  /** Stays stored until it was handled, so that a server that ends meanwhile rings it again. */
+  async #ring(kind: string, id: string, name: string | undefined): Promise<void> {
+    const key = `${kind}:${id}`;
+    const ring = { isSetAnew: false };
+    this.#ringing.set(key, ring);
+    const retryCount = this.#failedRings.get(key) ?? 0;
     try {
       await this.#call(kind, id, name, async ({ instance }) =>
         instance.alarm?.({ retryCount, isRetry: retryCount > 0 }),
       );
+      this.#failedRings.delete(key);
+      if (!ring.isSetAnew) {
+        this.store.setAlarm(kind, id, name, undefined);
+      }
     } catch (error) {
       console.error(`The alarm of ${kind} failed`, error);
-      if (this.store.alarm(kind, id) === undefined && retryCount < 6) {
-        // Kept, so that a process that ends meanwhile still rings it.
-        this.store.setAlarm(kind, id, name, Date.now() + 2 ** (retryCount + 1) * 1000);
-        setTimeout(
-          () => {
-            this.store.setAlarm(kind, id, name, undefined);
-            void this.#ring(kind, id, name, retryCount + 1);
-          },
-          2 ** (retryCount + 1) * 1000 - 50,
-        );
+      this.#failedRings.set(key, retryCount + 1);
+      if (!ring.isSetAnew) {
+        // As on Cloudflare: six more tries, from two seconds on.
+        this.store.setAlarm(kind, id, name, retryCount < 6 ? Date.now() + 2 ** (retryCount + 1) * 1000 : undefined);
       }
+    } finally {
+      this.#ringing.delete(key);
+      this.#wake();
     }
   }
 
