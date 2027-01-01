@@ -11370,6 +11370,14 @@ fieldset.does {
   }
 }
 
+@media (height < 500px) {
+  :root[style*="--page-height"] main[data-inside]:has(.chat > .dock) ~ .toasts {
+    inset-block-start: calc(env(safe-area-inset-top) + 8px);
+    inset-inline-end: calc(50% + 32px);
+    align-items: flex-start;
+  }
+}
+
 @media (width >= 860px) and (height >= 500px) {
   .toasts {
     inset-inline: calc(12px + env(safe-area-inset-left)) auto;
