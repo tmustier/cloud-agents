@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { Bills, PlanPrice } from "../src/bills.ts";
-import { USUAL_ALERTS, USUAL_CACHE_ALERTS, USUAL_SLEEP } from "../src/cost-settings.ts";
+import {
+  USUAL_ALERTS,
+  USUAL_CACHE_ALERTS,
+  USUAL_SLEEP,
+  USUAL_WARMTH,
+} from "../src/cost-settings.ts";
 import { placesOf, withCostProject, withoutAgents } from "../web/usage-model.ts";
 import { answerPage } from "./answer-page.ts";
 import { fc } from "./property.ts";
@@ -15,7 +20,12 @@ const initial: Bills = {
   days: [],
   keys: [],
   plans: [{ provider: "a" }, { provider: "b", monthly: 20 }],
-  settings: { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP, cache: USUAL_CACHE_ALERTS },
+  settings: {
+    alerts: USUAL_ALERTS,
+    sleep: USUAL_SLEEP,
+    cache: USUAL_CACHE_ALERTS,
+    warm: USUAL_WARMTH,
+  },
   sources: [
     { source: "job:one", isChosen: false },
     { source: "job:two", isChosen: true, project: "mine" },
@@ -66,6 +76,7 @@ it("applies each save to every month, even before the first read or between the 
         alerts: USUAL_ALERTS,
         sleep: USUAL_SLEEP,
         cache: USUAL_CACHE_ALERTS,
+        warm: USUAL_WARMTH,
       });
       const plans = (): Array<PlanPrice> =>
         Array.from(prices, ([provider, monthly]) =>

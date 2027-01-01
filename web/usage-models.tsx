@@ -94,14 +94,14 @@ function Report({
     [report, places, project],
   );
   const rows = useMemo(() => inProject.filter(({ day }) => isIn(span, day)), [inProject, span]);
-  const missed = useMemo(
-    () =>
-      (report.misses?.rows ?? []).filter(
-        (row) =>
-          isIn(span, row.day) && (project === undefined || places.projectOf(row) === project),
-      ),
-    [report, places, project, span],
-  );
+  const [missed, warmth] = useMemo(() => {
+    const isShown = (row: { day: string; agentId: string }) =>
+      isIn(span, row.day) && (project === undefined || places.projectOf(row) === project);
+    return [
+      (report.misses?.rows ?? []).filter(isShown),
+      (report.misses?.warm?.rows ?? []).filter(isShown),
+    ];
+  }, [report, places, project, span]);
   const total = sumOf(rows);
   const providers = sharesOf(report.rows, ({ model }) => providerIn(model)).map(({ key }) => ({
     key,
@@ -176,7 +176,13 @@ function Report({
       )}
       <p className="quiet">Recorded since {date.format(report.since)}.</p>
       {report.misses !== undefined && (
-        <CacheUse report={report.misses} missed={missed} used={rows} />
+        <CacheUse
+          report={report.misses}
+          missed={missed}
+          used={rows}
+          warmth={warmth}
+          projectOf={isWhole ? (row) => places.projectName(places.projectOf(row)) : undefined}
+        />
       )}
     </>
   );

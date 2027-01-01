@@ -1,4 +1,5 @@
 import type { CacheAlerts } from "./cost-settings";
+import type { WarmRule } from "./keep-warm";
 import type { Sql } from "./sql";
 
 /**
@@ -25,7 +26,12 @@ export type Missed = {
   cost: number;
 };
 
-export type MissesByModel = { [model: string]: Partial<Record<MissCause, Missed>> };
+/** `renewed`: what requests read only to keep a cache warm. `saved`: what an agent then read from it, and not anew. */
+export const WARMTH = ["renewed", "saved"] as const;
+
+export type Warmth = (typeof WARMTH)[number];
+
+export type MissesByModel = { [model: string]: Partial<Record<MissCause | Warmth, Missed>> };
 
 export const NOTHING_MISSED: Missed = { times: 0, tokens: 0, cost: 0 };
 
@@ -39,7 +45,10 @@ export function sumOfMisses(rows: Iterable<Missed>): Missed {
   return sum;
 }
 
-export type MissRow = Missed & { day: string; agentId: string; model: string; cause: MissCause };
+type OfDay = Missed & { day: string; agentId: string; model: string };
+export type MissRow = OfDay & { cause: MissCause };
+export type WarmRow = OfDay & { kind: Warmth };
+export type Booked = { missed: Array<MissRow>; warmth: Array<WarmRow> };
 
 /** What `GET /usage-report` says of them. */
 export type MissReport = {
@@ -47,9 +56,12 @@ export type MissReport = {
   since: number;
   rows: Array<MissRow>;
   alerts: CacheAlerts;
+  /** How caches are kept warm, and what came of it. */
+  warm?: { isOn: boolean; rows: Array<WarmRow>; rules: Array<WarmRule> };
 };
 
 const isCause = (value: string): value is MissCause => MISS_CAUSES.some((cause) => cause === value);
+const isWarmth = (value: string): value is Warmth => WARMTH.some((kind) => kind === value);
 
 const MISSED = "times INTEGER NOT NULL, tokens INTEGER NOT NULL, cost REAL NOT NULL";
 
@@ -80,7 +92,7 @@ export class MissLedger {
     );
     let isNew = false;
     for (const [model, byCause] of Object.entries(totals)) {
-      for (const cause of MISS_CAUSES) {
+      for (const cause of [...MISS_CAUSES, ...WARMTH]) {
         const total = byCause[cause];
         const before = last.get(`${cause} ${model}`) ?? NOTHING_MISSED;
         if (total === undefined || total.times <= before.times) {
@@ -113,9 +125,11 @@ export class MissLedger {
     return isNew;
   }
 
-  /** What `owner`'s agents missed from `first` to `last`. */
-  rows(owner: string, first: string, last: string): Array<MissRow> {
-    return this.#sql
+  /** What `owner`'s agents missed from `first` to `last`, and what keeping their caches warm did. */
+  between(owner: string, first: string, last: string): Booked {
+    const missed: Array<MissRow> = [];
+    const warmth: Array<WarmRow> = [];
+    for (const { agent_id: agentId, cause, ...row } of this.#sql
       .exec<Missed & { day: string; agent_id: string; model: string; cause: string }>(
         `SELECT day, agent_id, cache_miss_days.model, cause, times, tokens, cost
          FROM cache_miss_days JOIN agents ON agents.id = cache_miss_days.agent_id
@@ -124,20 +138,26 @@ export class MissLedger {
         last,
         owner,
       )
-      .toArray()
-      .flatMap(({ agent_id: agentId, cause, ...row }) =>
-        isCause(cause) ? [{ ...row, agentId, cause }] : [],
-      );
+      .toArray()) {
+      if (isCause(cause)) {
+        missed.push({ ...row, agentId, cause });
+      } else if (isWarmth(cause)) {
+        warmth.push({ ...row, agentId, kind: cause });
+      }
+    }
+    return { missed, warmth };
   }
 }
 
 /** What a provider was sent, and how much of it its cache held. */
 export type Sent = { tokens: number; cached: number };
 
+/** Without `renewed`, which was read to keep a cache warm and would make the rate look better than the work's. */
 export function sentIn(
   usages: Iterable<{ input: number; cacheRead: number; cacheWrite: number }>,
+  renewed = 0,
 ): Sent {
-  const sent = { tokens: 0, cached: 0 };
+  const sent = { tokens: -renewed, cached: -renewed };
   for (const { input, cacheRead, cacheWrite } of usages) {
     sent.tokens += input + cacheRead + cacheWrite;
     sent.cached += cacheRead;

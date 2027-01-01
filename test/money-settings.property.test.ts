@@ -7,6 +7,7 @@ import {
   USUAL_ALERTS,
   USUAL_CACHE_ALERTS,
   USUAL_SLEEP,
+  USUAL_WARMTH,
 } from "../src/cost-settings.ts";
 import { nodeSql } from "./node-sql.ts";
 import { Control, fake, nodeState } from "./node-worker.ts";
@@ -46,6 +47,7 @@ it("writes complete cost settings or nothing, and leaves what was not changed al
         alerts: USUAL_ALERTS,
         sleep: USUAL_SLEEP,
         cache: USUAL_CACHE_ALERTS,
+        warm: USUAL_WARMTH,
       };
       for (const { part, sleep, alerts, cache, invalid } of changes) {
         const next = parseCostSettings({

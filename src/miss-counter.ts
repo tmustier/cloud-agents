@@ -8,7 +8,9 @@ import type {
   TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { isAskedInChat, isSummaryRequest } from "./brief-summaries.ts";
-import type { MissCause, Missed, MissesByModel } from "./cache-misses.ts";
+import { NOTHING_MISSED, sumOfMisses } from "./cache-misses.ts";
+import type { MissCause, Missed, MissesByModel, Warmth } from "./cache-misses.ts";
+import { LASTS_MS } from "./keep-warm.ts";
 import { leftOutIn } from "./images.ts";
 import { formatError } from "./parse.ts";
 
@@ -53,7 +55,15 @@ export type Sent = {
   tools: string;
 };
 
-export type Answered = Sent & { prompt: number };
+/** `restedAt`: when the agent last asked by itself, once its cache was renewed since. */
+export type Answered = Sent & { prompt: number; restedAt?: number };
+
+/** All that a request to keep a cache warm adds to the chat. Nobody reads the answer. */
+export const RENEWAL =
+  "[This message is from the platform and keeps the cache warm. Answer with a dot.]";
+
+const isRenewal = ({ messages }: Pick<TranscriptContext, "messages">): boolean =>
+  messages.at(-1)?.role === "user" && messages.at(-1)?.content === RENEWAL;
 
 export function causeOf(before: Sent, now: Sent): MissCause {
   if (now.start !== before.start) {
@@ -126,14 +136,36 @@ const MISSES_KEY = "cacheMisses";
 /** Counts what an agent's own chat makes its providers read again, by model and cause. */
 export class CacheMisses {
   readonly #kv: Pick<SyncKvStorage, "get" | "put">;
+  readonly #onAnswered: () => void;
 
-  constructor(kv: Pick<SyncKvStorage, "get" | "put">) {
+  constructor(kv: Pick<SyncKvStorage, "get" | "put">, onAnswered: () => void = () => {}) {
     this.#kv = kv;
+    this.#onAnswered = onAnswered;
   }
 
   /** All so far; undefined while there are none. */
   get total(): MissesByModel | undefined {
     return this.#kv.get<MissesByModel>(MISSES_KEY);
+  }
+
+  /** The latest request of the chat; undefined before the first. */
+  get last(): Answered | undefined {
+    return this.#kv.get<Answered>(SENT_KEY);
+  }
+
+  #add(model: Model<Api>, kind: MissCause | Warmth, added: Missed): void {
+    const name = `${model.provider}/${model.id}`;
+    const total = this.total ?? {};
+    const sum = sumOfMisses([total[name]?.[kind] ?? NOTHING_MISSED, added]);
+    this.#kv.put(MISSES_KEY, { ...total, [name]: { ...total[name], [kind]: sum } });
+  }
+
+  #renewed(before: Answered | undefined, at: number, usage: Used, model: Model<Api>): void {
+    if (before === undefined || promptOf(usage) === 0) {
+      return;
+    }
+    this.#add(model, "renewed", { times: 1, tokens: promptOf(usage), cost: usage.cost.total });
+    this.#kv.put(SENT_KEY, { ...before, at, restedAt: before.restedAt ?? before.at });
   }
 
   answered(
@@ -143,11 +175,12 @@ export class CacheMisses {
     model: Model<Api>,
     isSummary: boolean,
   ): void {
-    const prompt = promptOf(message.usage);
+    const { usage } = message;
+    const prompt = promptOf(usage);
     if (prompt === 0) {
       return;
     }
-    const last = this.#kv.get<Answered>(SENT_KEY);
+    const { last } = this;
     if (last === undefined || last.session !== sent.session || last.at <= sent.at) {
       // A summary is asked for at the end of the chat, and the next request goes on without that question.
       this.#kv.put(
@@ -155,28 +188,17 @@ export class CacheMisses {
         isSummary && last !== undefined ? { ...last, at: sent.at } : { ...sent, prompt },
       );
     }
-    const missed =
-      before?.session === sent.session
-        ? missedOf(before.prompt, message.usage, model.cost)
-        : undefined;
-    if (before === undefined || missed === undefined) {
+    if (before?.session !== sent.session) {
       return;
     }
-    const cause = causeOf(before, sent);
-    const name = `${model.provider}/${model.id}`;
-    const total = this.total ?? {};
-    const known = total[name]?.[cause] ?? { times: 0, tokens: 0, cost: 0 };
-    this.#kv.put(MISSES_KEY, {
-      ...total,
-      [name]: {
-        ...total[name],
-        [cause]: {
-          times: known.times + 1,
-          tokens: known.tokens + missed.tokens,
-          cost: known.cost + missed.cost,
-        },
-      },
-    });
+    const missed = missedOf(before.prompt, usage, model.cost);
+    if (missed !== undefined) {
+      this.#add(model, causeOf(before, sent), missed);
+    } else if (before.restedAt !== undefined && sent.at - before.restedAt > LASTS_MS) {
+      const tokens = Math.min(before.prompt, usage.cacheRead);
+      const cost = (tokens * (2 * model.cost.input - model.cost.cacheRead)) / 1_000_000;
+      this.#add(model, "saved", { times: 1, tokens, cost });
+    }
   }
 
   /** `provider`, whose answers in a chat are counted. Requests that use no cache, such as a summary's own, are not. */
@@ -194,7 +216,14 @@ export class CacheMisses {
         const sent = sentOf(model, context, session, options?.reasoning, Date.now());
         stream
           .result()
-          .then((message) => this.answered(before, sent, message, model, isSummary))
+          .then((message) => {
+            if (isRenewal(context)) {
+              this.#renewed(before, sent.at, message.usage, model);
+            } else {
+              this.answered(before, sent, message, model, isSummary);
+            }
+            this.#onAnswered();
+          })
           .catch((error: unknown) => {
             // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
             console.error(

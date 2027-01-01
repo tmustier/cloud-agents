@@ -5,7 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { lookFor, MissLedger, sentIn, sumOfMisses } from "../src/cache-misses.ts";
 import type { MissCause } from "../src/cache-misses.ts";
 import { leftOutIn } from "../src/images.ts";
-import { CacheMisses } from "../src/miss-counter.ts";
+import { CacheMisses, RENEWAL } from "../src/miss-counter.ts";
 import { hitTask, hitText } from "../src/miss-task.ts";
 import { usageWithoutAgents } from "../web/usage-model.ts";
 import { nodeSql } from "./node-sql.ts";
@@ -24,6 +24,7 @@ type Asked = {
   tool?: string;
   leftOut?: number;
   session?: string;
+  isRenewal?: boolean;
 };
 
 const SAW = '[You saw image "a" here. It was taken out.]';
@@ -42,7 +43,8 @@ async function counted(requests: ReadonlyArray<Asked>) {
     for (const one of requests) {
       const { after = 1, prompt, cached, provider = "anthropic", start = 1, leftOut = 0 } = one;
       vi.setSystemTime(Date.now() + after * MINUTE);
-      const faux = fauxProvider({ provider, models: [{ id: "m" }] });
+      const cost = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
+      const faux = fauxProvider({ provider, models: [{ id: "m", cost }] });
       const message: AssistantMessage = {
         ...fauxAssistantMessage("ok"),
         usage: {
@@ -56,7 +58,7 @@ async function counted(requests: ReadonlyArray<Asked>) {
             output: 0,
             cacheRead: (cached * 0.2) / 1e6,
             cacheWrite: ((prompt - cached) * 8) / 1e6,
-            total: 0,
+            total: (cached * 0.2 + (prompt - cached) * 8) / 1e6,
           },
         },
       };
@@ -75,6 +77,9 @@ async function counted(requests: ReadonlyArray<Asked>) {
           content: [{ type: "text" as const, text: SAW }],
           timestamp: 2,
         })),
+        ...(one.isRenewal === true
+          ? [{ role: "user" as const, content: RENEWAL, timestamp: Date.now() }]
+          : []),
       ];
       const context = normalizeContext({
         systemPrompt: one.instructions ?? "Be brief",
@@ -147,6 +152,27 @@ it("compares each request with the one before it, and adds up by cause", async (
   expect(total?.["anthropic/m"]).toMatchObject({ expired: { times: 2, tokens: 230_000 } });
 });
 
+it("counts what renewing the cache costs, and what it saved once the agent goes on", async () => {
+  const renewal: Asked = { prompt: 100_010, cached: 100_000, after: 55, isRenewal: true };
+  const onward: Asked = { prompt: 101_000, cached: 100_000, after: 50 };
+  const renewed = {
+    times: 2,
+    tokens: 200_020,
+    cost: expect.closeTo((200_000 * 0.2 + 20 * 8) / 1e6),
+  };
+  expect((await counted([first, renewal, renewal]))?.["anthropic/m"]).toEqual({ renewed });
+  expect((await counted([first, renewal, renewal, onward, onward]))?.["anthropic/m"]).toEqual({
+    renewed,
+    saved: { times: 1, tokens: 100_000, cost: expect.closeTo((100_000 * 7.8) / 1e6) },
+  });
+});
+
+it("counts nothing as saved when the agent goes on within the hour all the same", async () => {
+  const renewal: Asked = { prompt: 100_010, cached: 100_000, after: 55, isRenewal: true };
+  const total = await counted([first, renewal, { prompt: 101_000, cached: 100_000, after: 4 }]);
+  expect(Object.keys(total?.["anthropic/m"] ?? {})).toEqual(["renewed"]);
+});
+
 const user = (text: string): Message => ({
   role: "user",
   content: [{ type: "text", text }],
@@ -172,12 +198,16 @@ it("books only what a report adds, for the agent's owner", () => {
   const reopened = new MissLedger(sql);
   expect(reopened.record("a", { "x/m": { expired: twice, tools: row } }, "2027-01-02")).toBe(true);
   const own = { agentId: "a", model: "x/m" };
-  expect(reopened.rows("ada", DAY, "2027-01-02")).toEqual([
+  expect(reopened.between("ada", DAY, "2027-01-02").missed).toEqual([
     { ...own, ...row, day: DAY, cause: "expired" },
     { ...own, day: "2027-01-02", cause: "expired", times: 1, tokens: 2000, cost: 3 },
     { ...own, ...row, day: "2027-01-02", cause: "tools" },
   ]);
-  expect(reopened.rows("ada", "2027-01-02", "2027-01-02")).toHaveLength(2);
+  expect(reopened.between("ada", "2027-01-02", "2027-01-02").missed).toHaveLength(2);
+  reopened.record("a", { "x/m": { renewed: row } }, DAY);
+  expect(reopened.between("ada", DAY, DAY).warmth).toEqual([
+    { ...own, ...row, day: DAY, kind: "renewed" },
+  ]);
 });
 
 const at = (percent: number, millions = 200) => ({
@@ -202,6 +232,7 @@ it("calls for one look while a provider's hit rate is low, and for another once 
 it("counts what a provider was sent, without what it wrote", () => {
   const used = { input: 1, output: 50, cacheRead: 90, cacheWrite: 9 };
   expect(sentIn([used, used])).toEqual({ tokens: 200, cached: 180 });
+  expect(sentIn([used, used], 80)).toEqual({ tokens: 120, cached: 100 });
 });
 
 it("gives the agent that looks the rate, causes and agents, and what its owner allows it", () => {

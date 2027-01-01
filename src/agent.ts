@@ -277,7 +277,9 @@ import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
 import { blockingCompaction, providerWithBriefSummaries } from "./brief-summaries";
-import { CacheMisses } from "./miss-counter";
+import { shareOf } from "./keep-warm";
+import { KeepWarm } from "./keep-warm-jobs";
+import { CacheMisses, RENEWAL } from "./miss-counter";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
@@ -789,6 +791,7 @@ export class Agent extends DurableObject<Env> {
   readonly sync: AgentSyncCapability;
   readonly callChain: ShortCallChain;
   readonly sandboxRest: SandboxRest;
+  readonly keepWarm: KeepWarm;
   readonly schedules: Schedules;
   readonly portals: Portals;
   readonly lifecycle: Lifecycle<Env>;
@@ -839,7 +842,18 @@ export class Agent extends DurableObject<Env> {
     this.#ownDrafts = ownDrafts(ctx.storage.kv);
     this.#overtakes = overtakeQueue(ctx.storage.kv);
     this.#retries = new ModelRetries(ctx.storage.kv);
-    this.#cacheMisses = new CacheMisses(ctx.storage.kv);
+    this.#cacheMisses = new CacheMisses(ctx.storage.kv, () => {
+      this.keepWarm.arm().catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "keep_warm_unarmed", error: formatError(error) }));
+      });
+    });
+    this.keepWarm = new KeepWarm({
+      last: () => this.#cacheMisses.last,
+      isBusy: async () => (await this.#live()).live?.run !== undefined,
+      pays: (renewals) => this.#renewalPays(renewals),
+      renew: () => this.#renewCache(),
+    });
     this.#runControl = new RunControl(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
       async () => {
@@ -1882,6 +1896,7 @@ export class Agent extends DurableObject<Env> {
       .use(this.sync)
       .use(this.callChain)
       .use(this.sandboxRest)
+      .use(this.keepWarm)
       .use(this.schedules)
       .use(portalJobs);
     void ctx.blockConcurrencyWhile(async () => {
@@ -7211,6 +7226,63 @@ export class Agent extends DurableObject<Env> {
     const { kv } = this.ctx.storage;
     const known = kv.get<Array<SubmissionId>>("toldInputs") ?? [];
     kv.put("toldInputs", [...known, ...inputs].slice(-MAX_TOLD_INPUTS));
+  }
+
+  /** The model and the thinking level of the chat's next request. */
+  async #chatModel() {
+    const pi = await this.harness.pi();
+    const agent = await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+    const ref = agent?.model;
+    const model = ref && this.#models.getModel(ref.provider, ref.modelId);
+    return model && { pi, model, thinking: agent?.thinkingLevel };
+  }
+
+  async #renewalPays(renewals: number): Promise<boolean> {
+    const chat = await this.#chatModel();
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    return (
+      chat !== undefined &&
+      record !== undefined &&
+      (await this.#controlFor(record.owner).renewalPays(
+        record.owner,
+        record.id,
+        renewals,
+        shareOf(chat.model.cost),
+      ))
+    );
+  }
+
+  /** Has Claude read the chat from its cache, which then lasts another hour. */
+  async #renewCache(): Promise<boolean> {
+    const chat = await this.#chatModel();
+    if (chat === undefined) {
+      return false;
+    }
+    const { pi, model, thinking } = chat;
+    const [provider, conversation] = await Promise.all([
+      pi.snapshot(ProviderDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT),
+      pi.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT),
+    ]);
+    const messages = (await conversation?.context(BACKGROUND_CONTEXT))?.messages;
+    if (provider?.sessionId === undefined || messages === undefined) {
+      return false;
+    }
+    const answer = await this.#models.completeSimple(
+      model,
+      { messages: [...messages, { role: "user", content: RENEWAL, timestamp: Date.now() }] },
+      {
+        sessionId: provider.sessionId,
+        ...(thinking !== undefined && thinking !== "off" && { reasoning: thinking }),
+        maxTokens: 1,
+      },
+    );
+    if (answer.stopReason === "error") {
+      throw new Error(answer.errorMessage ?? "Claude did not answer");
+    }
+    await this.#bookUsage(model, answer.usage);
+    this.sync.trigger();
+    const { input, cacheRead, cacheWrite } = answer.usage;
+    return cacheRead > input + cacheWrite;
   }
 
   async #bookUsage(

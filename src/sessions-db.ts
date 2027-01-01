@@ -11,6 +11,8 @@ import type { FetchTexts } from "./session-export";
 import { archiveKey, gzipLines } from "./session-archive";
 import { archiveBefore, SessionStore, trimBefore } from "./sessions";
 import type { SqlValue } from "./sessions";
+import { restsIn } from "./keep-warm";
+import type { Rests } from "./keep-warm";
 import type { UseWindow } from "./page-use";
 import type { QueryResult } from "./session-query";
 import type { SandboxEvent } from "./sandbox-usage";
@@ -82,6 +84,18 @@ export class Sessions extends DurableObject<Env> {
 
   keepSandboxEvent(agentId: string, at: number, event: SandboxEvent): void {
     this.#store.addSandboxEvent(agentId, at, event);
+  }
+
+  /** The pauses of `owner`'s Claude agents so far, from a fresh copy. */
+  async rests(owner: string): Promise<Rests> {
+    await this.copy(owner);
+    return restsIn(this.ctx.storage.sql, Date.now());
+  }
+
+  turnsOf(agentId: string): number {
+    return this.ctx.storage.sql
+      .exec<{ turns: number }>("SELECT COUNT(*) AS turns FROM turns WHERE agent_id = ?", agentId)
+      .one().turns;
   }
 
   trialMetrics(from: number, to: number, agentIds?: Array<string>) {

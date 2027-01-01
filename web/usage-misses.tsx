@@ -1,7 +1,7 @@
 import { MISS_CAUSES, sentIn, sumOfMisses } from "../src/cache-misses.ts";
-import type { MissCause, MissReport, MissRow } from "../src/cache-misses.ts";
+import type { MissCause, MissReport, MissRow, WarmRow } from "../src/cache-misses.ts";
 import type { UsageRow } from "../src/usage.ts";
-import { HitAlerts } from "./cost-settings.tsx";
+import { HitAlerts, WarmthSetting } from "./cost-settings.tsx";
 import { costText, countText, percentText } from "./figure-text.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
 import { Figures } from "./usage-table.tsx";
@@ -26,17 +26,24 @@ const fineShare = (part: number, whole: number): string =>
 
 /** How much of what providers were sent came from their caches, and what they read again and why. */
 export function CacheUse({
-  report: { since, alerts },
+  report: { since, alerts, warm },
   missed,
   used,
+  warmth,
+  projectOf,
 }: {
   report: MissReport;
   missed: ReadonlyArray<MissRow>;
   /** What the same agents used on the same days. */
   used: ReadonlyArray<UsageRow>;
+  warmth: ReadonlyArray<WarmRow>;
+  /** What the project of an agent is called; undefined until it is known which agent used what. */
+  projectOf: ((row: WarmRow) => string) | undefined;
 }) {
   const first = calendarDay.format(since);
-  const all = sentIn(used);
+  const renewed = warmth.filter(({ kind }) => kind === "renewed");
+  const renewedAt = Map.groupBy(renewed, ({ model }) => providerIn(model));
+  const all = sentIn(used, sumOfMisses(renewed).tokens);
   const total = sumOfMisses(missed);
   const causes = MISS_CAUSES.map((cause) => ({
     cause,
@@ -47,7 +54,7 @@ export function CacheUse({
   const missedAt = Map.groupBy(missed, ({ model }) => providerIn(model));
   const providers = [...Map.groupBy(used, ({ model }) => providerIn(model))]
     .flatMap(([provider, own]) => {
-      const sent = sentIn(own);
+      const sent = sentIn(own, sumOfMisses(renewedAt.get(provider) ?? []).tokens);
       // Antigravity's client sends many requests for one answer, so its misses can't be told.
       const counted = provider === "antigravity" ? [] : own.filter(({ day }) => day >= first);
       const { tokens } = sumOfMisses(missedAt.get(provider) ?? []);
@@ -118,8 +125,72 @@ export function CacheUse({
           </tbody>
         </Figures>
       )}
+      {warm !== undefined && <Warmth warm={warm} rows={warmth} projectOf={projectOf} />}
       {/* A report that the device kept from the release before has an amount of dollars in place of the rate. */}
       {Number.isFinite(alerts.below) && <HitAlerts kept={alerts} />}
+    </>
+  );
+}
+
+const warmthOf = (rows: ReadonlyArray<WarmRow>) => ({
+  renewed: sumOfMisses(rows.filter(({ kind }) => kind === "renewed")),
+  saved: sumOfMisses(rows.filter(({ kind }) => kind === "saved")),
+});
+
+/** What renewing the cache of resting agents cost, and what it saved once they went on. */
+function Warmth({
+  warm,
+  rows,
+  projectOf,
+}: {
+  warm: NonNullable<MissReport["warm"]>;
+  rows: ReadonlyArray<WarmRow>;
+  projectOf: ((row: WarmRow) => string) | undefined;
+}) {
+  const { renewed, saved } = warmthOf(rows);
+  const projects =
+    projectOf === undefined
+      ? []
+      : [...Map.groupBy(rows, projectOf)]
+          .map(([name, own]) => ({ name, ...warmthOf(own) }))
+          .toSorted((a, b) => b.renewed.cost - a.renewed.cost);
+  return (
+    <>
+      <h3>Kept warm</h3>
+      <p>
+        {renewed.times === 0
+          ? "No cache was renewed in this time."
+          : `Renewing Claude’s cache ${countText(renewed.times)} times cost ${costText(renewed.cost)} at API prices. Agents that went on saved ${costText(saved.cost)}.`}
+      </p>
+      {projects.length > 0 && (
+        <Figures>
+          <thead>
+            <tr>
+              <th scope="col">Project</th>
+              <th scope="col" className="cached">
+                Renewals
+              </th>
+              <th scope="col" className="cached">
+                Went on
+              </th>
+              <th scope="col">Cost</th>
+              <th scope="col">Saved</th>
+            </tr>
+          </thead>
+          <tbody>
+            {projects.map((one) => (
+              <tr key={one.name}>
+                <th scope="row">{one.name}</th>
+                <td className="cached">{countText(one.renewed.times)}</td>
+                <td className="cached">{countText(one.saved.times)}</td>
+                <td>{costText(one.renewed.cost)}</td>
+                <td>{costText(one.saved.cost)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Figures>
+      )}
+      <WarmthSetting isOn={warm.isOn} rules={warm.rules} />
     </>
   );
 }

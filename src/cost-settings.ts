@@ -34,13 +34,23 @@ export type SandboxSleep = {
   used: number;
 };
 
-export type CostSettings = { alerts: CostAlerts; sleep: SandboxSleep; cache: CacheAlerts };
+/** Whether Claude's cache of a resting agent is kept warm for as long as that pays (`keep-warm.ts`). */
+export type CacheWarmth = { isOn: boolean };
+
+export type CostSettings = {
+  alerts: CostAlerts;
+  sleep: SandboxSleep;
+  cache: CacheAlerts;
+  warm: CacheWarmth;
+};
 
 // agent-default (not a user rule): 2026-12-30 — new installations default to report-only cost alerts.
 export const USUAL_ALERTS: CostAlerts = { then: "report", times: 3, least: 3, day: 10 };
 // user-rule: 2027-01-01 — "it should be cache hit % being below a certain point", and "make it 95%"
 // agent-default (not a user rule): 2027-01-01 — from how many tokens on. Before 100 million the first requests of new chats, which no cache can have, weigh too much.
 export const USUAL_CACHE_ALERTS: CacheAlerts = { then: "report", below: 95, least: 100 };
+// agent-default (not a user rule): 2027-01-01 — Thomas wanted it to go by "actual usage", "per project or other variables".
+export const USUAL_WARMTH: CacheWarmth = { isOn: true };
 // agent-default (not a user rule): 2026-12-28 — Thomas chose these.
 export const USUAL_SLEEP: SandboxSleep = { quiet: 1, programs: 5, used: 20 };
 
@@ -89,9 +99,12 @@ export function parseCostSettings(body: JsonObject): Partial<CostSettings> | und
     }
     return parsed !== undefined;
   };
-  const isRight = [take("alerts", alertsOf), take("sleep", sleepOf), take("cache", cacheOf)].every(
-    Boolean,
-  );
+  const isRight = [
+    take("alerts", alertsOf),
+    take("sleep", sleepOf),
+    take("cache", cacheOf),
+    take("warm", ({ isOn }) => (typeof isOn === "boolean" ? { isOn } : undefined)),
+  ].every(Boolean);
   return isRight && Object.keys(next).length > 0 ? next : undefined;
 }
 

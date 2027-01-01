@@ -179,9 +179,11 @@ import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
 import type { ReadCloudflare } from "./cloudflare-resources";
 import { sourceName } from "./cost-sources";
 import type { CostSource, SourceHome } from "./cost-sources";
-import { lookFor, MissLedger, sentIn } from "./cache-misses";
+import { lookFor, MissLedger, sentIn, sumOfMisses } from "./cache-misses";
 import { hitTask, hitText } from "./miss-task";
-import { USUAL_ALERTS, USUAL_CACHE_ALERTS, USUAL_SLEEP } from "./cost-settings";
+import { USUAL_ALERTS, USUAL_CACHE_ALERTS, USUAL_SLEEP, USUAL_WARMTH } from "./cost-settings";
+import { renewalsThatPay, turnsKind, warmRules } from "./keep-warm";
+import type { Rests } from "./keep-warm";
 import type { CostSettings } from "./cost-settings";
 import { GitHubLedger } from "./github-costs";
 import type { Push } from "./pushes";
@@ -345,6 +347,11 @@ const CLOUDFLARE_COUNTED_MS = 30 * 3_600_000;
 const CLOUDFLARE_DEAR_AGAIN_MS = 7 * 86_400_000;
 // agent-default (not a user rule): 2027-01-01 — how often the cache hit rates of the day are looked at while agents work.
 const HIT_CHECK_MS = 60_000;
+// agent-default (not a user rule): 2027-01-01 — how long what was learned of agents' pauses holds.
+const RESTS_KEPT_MS = 86_400_000;
+// agent-default (not a user rule): 2027-01-01 — what a renewal costs of what it saves with DEFAULT_MODEL, for the rules shown on the page.
+const RENEWAL_SHARE = 0.2 / 7.8;
+type KeptRests = { at: number; rests: Rests };
 
 const providerOf = ({ model }: { model: string }): string => model.split("/")[0] ?? "";
 // agent-default (not a user rule): 2026-12-26 — agents and jobs named to the agent that looks into a jump.
@@ -490,6 +497,7 @@ export class Control extends DurableObject<Env> {
   readonly #usage: UsageLedger;
   readonly #misses: MissLedger;
   #nextHitCheck = 0;
+  #readingRests: Promise<Rests> | undefined;
   readonly #egressLog: EgressLog;
   readonly #logins = new Map<string, Logins>();
   readonly #signInTickets = new SignInTickets();
@@ -3713,12 +3721,26 @@ export class Control extends DurableObject<Env> {
   /** What `owner`'s agents used of models. */
   usageReport(owner: string, days: number): UsageReport {
     const report = this.#usage.report(owner, days, Date.now());
+    const { missed, warmth } = this.#misses.between(
+      owner,
+      report.days[0] ?? "",
+      report.days.at(-1) ?? "",
+    );
+    const { cache: alerts, warm } = this.costSettings();
     return {
       ...report,
       misses: {
         since: this.ctx.storage.kv.get<number>("missesSince") ?? Date.now(),
-        rows: this.#misses.rows(owner, report.days[0] ?? "", report.days.at(-1) ?? ""),
-        alerts: this.costSettings().cache,
+        rows: missed,
+        alerts,
+        warm: {
+          ...warm,
+          rows: warmth,
+          rules: warmRules(
+            this.ctx.storage.kv.get<KeptRests>(`rests:${owner}`)?.rests ?? [],
+            RENEWAL_SHARE,
+          ),
+        },
       },
       rows: report.rows.map(apiPriced),
       byKey: [...this.#providersByKey(owner)],
@@ -3806,11 +3828,49 @@ export class Control extends DurableObject<Env> {
       : undefined;
   }
 
+  /** Whether it pays to renew the cache of agent `id` after `renewals` in a row; `share` as in `renewalsThatPay`. */
+  async renewalPays(owner: string, id: string, renewals: number, share: number): Promise<boolean> {
+    const agent = this.agent(owner, id);
+    if (!this.costSettings().warm.isOn || agent === undefined || agent.archivedAt !== undefined) {
+      return false;
+    }
+    const [rests, turns] = await Promise.all([
+      this.#restsOf(owner),
+      exports.Sessions.getByName(owner).turnsOf(id),
+    ]);
+    const kind = {
+      project: agent.project?.name ?? null,
+      isHelper: agent.parentId !== undefined,
+      turns: turnsKind(turns),
+    };
+    return renewals < renewalsThatPay(rests, kind, share);
+  }
+
+  /** How long `owner`'s agents paused before, read anew once a day while somebody asks. */
+  async #restsOf(owner: string): Promise<Rests> {
+    const { kv } = this.ctx.storage;
+    const kept = kv.get<KeptRests>(`rests:${owner}`);
+    if (kept !== undefined && Date.now() - kept.at < RESTS_KEPT_MS) {
+      return kept.rests;
+    }
+    this.#readingRests ??= exports.Sessions.getByName(owner)
+      .rests(owner)
+      .then((rests) => {
+        kv.put(`rests:${owner}`, { at: Date.now(), rests } satisfies KeptRests);
+        return rests;
+      })
+      .finally(() => {
+        this.#readingRests = undefined;
+      });
+    return this.#readingRests;
+  }
+
   costSettings(): CostSettings {
     const kept = this.ctx.storage.kv.get<Partial<CostSettings>>("costSettings");
     return {
       alerts: USUAL_ALERTS,
       sleep: USUAL_SLEEP,
+      warm: USUAL_WARMTH,
       ...kept,
       // The first release of these alerts kept an amount of dollars instead of the rate.
       cache: { ...USUAL_CACHE_ALERTS, ...kept?.cache },
@@ -4132,12 +4192,17 @@ export class Control extends DurableObject<Env> {
     const { cache } = this.costSettings();
     const { kv } = this.ctx.storage;
     const due: Array<{ provider: string; key: string; text: string }> = [];
+    const { missed, warmth } = this.#misses.between(owner, day, day);
+    const renewed = Map.groupBy(
+      warmth.filter(({ kind }) => kind === "renewed"),
+      providerOf,
+    );
     for (const [provider, used] of Map.groupBy(
       this.#usage.rowsOn(owner, [day], "local"),
       providerOf,
     )) {
       const key = `lowHits:${owner}:${provider}`;
-      const sent = sentIn(used);
+      const sent = sentIn(used, sumOfMisses(renewed.get(provider) ?? []).tokens);
       const calls = lookFor(sent, day, cache, kv.get<string>(key));
       if (calls === "recovered") {
         kv.delete(key);
@@ -4150,7 +4215,7 @@ export class Control extends DurableObject<Env> {
       return;
     }
     const names = this.#agentNames(owner);
-    const misses = Map.groupBy(this.#misses.rows(owner, day, day), providerOf);
+    const misses = Map.groupBy(missed, providerOf);
     for (const { provider, key, text } of due) {
       try {
         await this.#haveLookedInto(owner, {

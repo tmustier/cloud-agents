@@ -65,13 +65,19 @@ export function keepPlanPrice(price: PlanPrice): void {
 }
 
 export function keepCostSettings(next: Partial<CostSettings>): void {
-  const alerts = next.cache;
-  if (alerts !== undefined) {
-    for (const report of reports.values()) {
-      report.patch((value) =>
-        value.misses === undefined ? value : { ...value, misses: { ...value.misses, alerts } },
-      );
-    }
+  const { cache, warm } = next;
+  for (const report of reports.values()) {
+    report.patch(({ misses, ...value }) => ({
+      ...value,
+      ...(misses !== undefined && {
+        misses: {
+          ...misses,
+          ...(cache !== undefined && { alerts: cache }),
+          ...(warm !== undefined &&
+            misses.warm !== undefined && { warm: { ...misses.warm, ...warm } }),
+        },
+      }),
+    }));
   }
   patchBills((bills) =>
     bills.settings === undefined ? bills : { ...bills, settings: { ...bills.settings, ...next } },

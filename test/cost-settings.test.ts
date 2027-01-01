@@ -27,6 +27,7 @@ it("takes each part of the cost settings whole, or none", () => {
     { alerts: { ...USUAL_ALERTS, times: 0.5 } },
     { alerts: { ...USUAL_ALERTS, day: "10" } },
     { alerts: null, sleep },
+    { warm: { isOn: "yes" } },
     { cache: { then: "report", day: 300 } },
     { cache: { then: "report", below: 101, least: 1 }, sleep },
     { cache: { then: "report", below: 94, least: -1 } },

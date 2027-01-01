@@ -9,6 +9,7 @@ import type {
   CostSettings,
   SandboxSleep,
 } from "../src/cost-settings.ts";
+import type { WarmRule } from "../src/keep-warm.ts";
 import { keepCostSettings } from "./answers.ts";
 import { api } from "./api.ts";
 import { askInNew } from "./ask-in-new.ts";
@@ -145,6 +146,58 @@ function HitAlertsForm({
         </>
       )}
     </SaveForm>
+  );
+}
+
+const MESSAGES = { 1: "1 message", 2: "2–5 messages", 6: "6+ messages" } as const;
+// agent-default (not a user rule): 2027-01-01 — the kinds of agent listed, those with the most pauses first.
+const MOST_RULES = 10;
+
+/** Whether the cache of resting agents is renewed, and for how long that pays for each kind of them now. */
+export function WarmthSetting({ isOn, rules }: { isOn: boolean; rules: ReadonlyArray<WarmRule> }) {
+  const [next, setNext] = useState(isOn);
+  return (
+    <Group label="Keep Claude’s cache warm">
+      <Item name="Renew for resting agents" value={isOn ? "While it pays" : "Off"}>
+        {(close): ReactNode => (
+          <SaveForm isReady save={() => saveSettings({ warm: { isOn: next } })} onSaved={close}>
+            <p className="quiet">
+              Claude’s cache lasts an hour, and reading it starts the hour anew. Each day your last
+              four weeks say how likely agents of each kind are to go on, and so for how long that
+              pays.
+            </p>
+            <Pick
+              label="Renew the cache"
+              value={next ? "on" : "off"}
+              options={[
+                { value: "on", label: "While it pays" },
+                { value: "off", label: "Never" },
+              ]}
+              onChange={(value) => setNext(value === "on")}
+            />
+            {rules.length > 0 && (
+              <dl className="detail">
+                {rules
+                  .slice(0, MOST_RULES)
+                  .map(({ project, isHelper, turns, pauses, back, hours }) => (
+                    <div key={`${project} ${isHelper} ${turns}`}>
+                      <dt>
+                        {project ?? "No project"}, {isHelper ? "helpers" : "yours"},{" "}
+                        {MESSAGES[turns]}
+                      </dt>
+                      <dd>
+                        {hours === 1
+                          ? "1 h"
+                          : `${hours.toFixed(1)} h, ${back} of ${pauses} went on`}
+                      </dd>
+                    </div>
+                  ))}
+              </dl>
+            )}
+          </SaveForm>
+        )}
+      </Item>
+    </Group>
   );
 }
 

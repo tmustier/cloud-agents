@@ -220,6 +220,17 @@ export const usageWithoutAgents = (report: UsageReport): UsageReport => ({
         ({ day, model, cause }) => `${day} ${model} ${cause}`,
         (sum, row) => ({ ...sum, ...sumOfMisses([sum, row]) }),
       ),
+      ...(report.misses.warm !== undefined && {
+        warm: {
+          ...report.misses.warm,
+          rules: [],
+          rows: merged(
+            report.misses.warm.rows.map((row) => ({ ...row, agentId: "" })),
+            ({ day, model, kind }) => `${day} ${model} ${kind}`,
+            (sum, row) => ({ ...sum, ...sumOfMisses([sum, row]) }),
+          ),
+        },
+      }),
     },
   }),
 });

@@ -2895,7 +2895,30 @@ function usageReport(count) {
     days,
     rows,
     byKey: [],
-    misses: { since: Date.now() - 40 * DAY_MS, rows: missed, alerts: costSettings.cache },
+    misses: {
+      since: Date.now() - 40 * DAY_MS,
+      rows: missed,
+      alerts: costSettings.cache,
+      warm: {
+        ...costSettings.warm,
+        rows: rows.flatMap(({ day, agentId, model, cost }, at) =>
+          model.startsWith("anthropic/") && at % 4 === 0 && cost > 0
+            ? [
+                { day, agentId, model, kind: "renewed", times: 3, tokens: 5e5, cost: 0.1 },
+                ...(at % 8 === 0
+                  ? [{ day, agentId, model, kind: "saved", times: 1, tokens: 1e5, cost: 0.78 }]
+                  : []),
+              ]
+            : [],
+        ),
+        rules: [
+          { project: "weather-app", isHelper: false, turns: 6, pauses: 210, back: 98, hours: 10.2 },
+          { project: null, isHelper: false, turns: 6, pauses: 50, back: 31, hours: 7.4 },
+          { project: "weather-app", isHelper: true, turns: 1, pauses: 77, back: 4, hours: 1.9 },
+          { project: "website", isHelper: true, turns: 1, pauses: 37, back: 0, hours: 1 },
+        ],
+      },
+    },
     projects,
   };
 }
@@ -2908,6 +2931,7 @@ const costSettings = {
   alerts: { then: "fix", times: 3, least: 3, day: 10 },
   sleep: { quiet: 1, programs: 5, used: 20 },
   cache: { then: "report", below: 95, least: 100 },
+  warm: { isOn: true },
 };
 
 function bills(asked) {
