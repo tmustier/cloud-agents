@@ -70,6 +70,7 @@ import type {
   Wake,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv, FileError, Result } from "@earendil-works/pi-durable/env";
+import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { PiHarness } from "agents/harness/pi";
@@ -1156,8 +1157,8 @@ export class Agent extends DurableObject<Env> {
         this.registry.install(
           withSteps(
             startingAfter(
-              async (args, context) => {
-                await this.#sandboxReady();
+              async (args, context, toolName) => {
+                await this.#sandboxReady(!FILE_ONLY_TOOLS.has(toolName));
                 await this.#bringAttachments(JSON.stringify(args), context);
               },
               () => this.#takeSandboxNotice(),
@@ -2124,9 +2125,9 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Tools wait for a long setup here: waiting in a connection would use up a command's time. */
-  async #sandboxReady(): Promise<void> {
+  async #sandboxReady(refreshSecrets = true): Promise<void> {
     if (this.#runnerTarget === undefined) {
-      await this.sandbox.ready();
+      await this.sandbox.ready({ refreshSecrets });
     }
   }
 
@@ -7083,11 +7084,29 @@ export class Agent extends DurableObject<Env> {
 
   /** The image at `index` among those of entry `id`, as its timeline counts them. */
   async entryImage(id: number, index: number): Promise<Response> {
-    const entry = await this.#entry(id);
+    const entry = await this.#entryForImage(id);
     const image = entry === undefined ? undefined : imagesOf(entry)[index];
     return image === undefined
       ? Response.json({ error: "no such image" }, { status: 404 })
       : pictureAnswer(imageBytes(image, this.#images()), image.mimeType);
+  }
+
+  async #entryForImage(id: number): Promise<EntryRecord | undefined> {
+    if (this.#submissions !== undefined) {
+      return this.#entry(id);
+    }
+    try {
+      const storage = await openDurableObjectSqliteStorage(this.ctx.storage, { prefix: "pi_" });
+      try {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+        const stored = await storage.entry(ROOT_CONVERSATION_ID, id as EntryId, BACKGROUND_CONTEXT);
+        return stored?.entry;
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT);
+      }
+    } catch {
+      return this.#entry(id);
+    }
   }
 
   async #entry(id: number): Promise<EntryRecord | undefined> {
@@ -8435,10 +8454,13 @@ const MODE_PARAMETERS = {
   },
 };
 
+const FILE_ONLY_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit"]);
+
 function startingAfter<Tool extends ToolRegistration>(
   ready: (
     args: Parameters<Tool["execute"]>[0],
     context: Parameters<Tool["execute"]>[2],
+    toolName: string,
   ) => Promise<void>,
   takeNotice: () => string | undefined,
   extension: Extension<Tool>,
@@ -8448,7 +8470,7 @@ function startingAfter<Tool extends ToolRegistration>(
     const execute: Tool["execute"] = async (args, api, context) => {
       try {
         const run = async () => {
-          await ready(args, context);
+          await ready(args, context, tool.name);
           return tool.execute(args, trial ? { ...api, env: trial.env() } : api, context);
         };
         return await (trial ? trial.handoff.run(run) : run());

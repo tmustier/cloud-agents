@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { formatSandboxReport } from "./sandbox-report";
 import type { ReportWindow } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
@@ -437,6 +438,15 @@ const HAS_MODEL_LIMITS: ReadonlySet<Asked> = new Set(["anthropic"]);
 const PLAN_LIMITS_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-29 — how long a page waits for what a provider says of its plan. A later answer is there when it next reads.
 const PLAN_WAIT_MS = 2000;
+// agent-default (not a user rule): 2027-01-01 — how long a cached GitHub repository list is served without a background refresh.
+const REPOSITORIES_TTL_MS = 10 * 60_000;
+
+const draftsDigest = (map: Record<string, string>): string => {
+  const entries = Object.entries(map).toSorted(([a], [b]) => a.localeCompare(b));
+  return entries.length === 0
+    ? "-"
+    : createHash("sha256").update(JSON.stringify(entries)).digest("base64url");
+};
 
 /**
  * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
@@ -460,6 +470,7 @@ async function runBackupPool(
 export class Control extends DurableObject<Env> {
   readonly #askedLimits = new Map<string, { at: number }>();
   readonly #unreadLimits = new Set<string>();
+  readonly #refreshingRepositories = new Map<string, Promise<Array<RepositoryOption>>>();
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
@@ -468,6 +479,7 @@ export class Control extends DurableObject<Env> {
   #listed: { owner: string; cursor: string; rows: Map<string, AgentRecord> } | undefined;
   #pending: Array<ApprovalRecord> | undefined;
   #pendingRevision = "-";
+  #drafts: { owner: string; map: Record<string, string>; revision: string } | undefined;
   readonly #published = new PublishedList("own");
   readonly #sharedChanges = new PublishedList("shared");
   #sharedCursor: string | undefined;
@@ -846,6 +858,8 @@ export class Control extends DurableObject<Env> {
       this.#cloudflare.invalidate();
     } else if (provider === GITHUB_BILLING_KEY) {
       this.#github.invalidate();
+    } else if (provider === "github") {
+      this.#forgetRepositories(owner);
     }
     this.#forgetLimits(owner, provider);
     this.ctx.waitUntil(this.#listModels(owner, provider));
@@ -2139,6 +2153,9 @@ export class Control extends DurableObject<Env> {
       provider,
     );
     this.#forgetLimits(owner, provider);
+    if (provider === "github") {
+      this.#forgetRepositories(owner);
+    }
     this.ctx.storage.kv.delete(`${CATALOGUE}${provider}`);
     this.#askedForModels.delete(provider);
   }
@@ -2667,10 +2684,12 @@ export class Control extends DurableObject<Env> {
       draft.message,
       draft.at,
     );
+    this.#drafts = undefined;
   }
 
   /** Forgets the text but remembers the revision so a retried save cannot restore it. */
   dropDraft(key: string, revision?: string): void {
+    this.#drafts = undefined;
     if (revision !== undefined) {
       this.ctx.storage.sql.exec(
         `UPDATE draft_versions SET message = '[]'
@@ -2763,6 +2782,7 @@ export class Control extends DurableObject<Env> {
         revision,
       );
     }
+    this.#drafts = undefined;
     return { count: this.#draftCount(key) };
   }
 
@@ -4248,16 +4268,17 @@ export class Control extends DurableObject<Env> {
   }
 
   /** What is known to be left of each of `owner`'s subscriptions, asking the providers that can be when what they said is old. */
-  async planLimits(owner: string): Promise<Limits> {
+  async planLimits(owner: string, force = false): Promise<Limits> {
     const now = Date.now();
     const previous = this.#keptPlans(owner);
     await Promise.all(
       ASKED.map((provider) => {
-        const asked = this.#askLimits(owner, provider, now, previous[provider]);
+        const hadPrior =
+          limitsLeft(previous[provider], now) !== undefined ||
+          this.#askedLimitAt(owner, provider) > 0;
+        const asked = this.#askLimits(owner, provider, now, previous[provider], force);
         this.ctx.waitUntil(asked);
-        return limitsLeft(previous[provider], now) !== undefined
-          ? undefined
-          : Promise.race([asked, scheduler.wait(PLAN_WAIT_MS)]);
+        return !force && hadPrior ? undefined : Promise.race([asked, scheduler.wait(PLAN_WAIT_MS)]);
       }),
     );
     const readAt = Date.now();
@@ -4275,12 +4296,17 @@ export class Control extends DurableObject<Env> {
     provider: Asked,
     now: number,
     previous: PlanLimits | undefined,
+    force = false,
   ): Promise<void> {
     const key = `${provider}:${owner}`;
     const { at = 0, windows = [] } = previous ?? {};
     const heardAt = windows.length > 0 && !HAS_MODEL_LIMITS.has(provider) ? at : 0;
-    const last = Math.max(heardAt, this.#askedLimits.get(key)?.at ?? 0);
-    if (now - last < PLAN_LIMITS_MS) {
+    const last = Math.max(
+      heardAt,
+      this.#askedLimits.get(key)?.at ?? 0,
+      this.#askedLimitAt(owner, provider),
+    );
+    if (!force && now - last < PLAN_LIMITS_MS) {
       return;
     }
     const credential = this.#read(owner, provider);
@@ -4289,6 +4315,7 @@ export class Control extends DurableObject<Env> {
     }
     const request = { at: now };
     this.#askedLimits.set(key, request);
+    this.#recordAskedLimit(owner, provider, now);
     try {
       const secret = await this.renewedSecret(owner, provider);
       if (this.#askedLimits.get(key) !== request) {
@@ -4311,6 +4338,35 @@ export class Control extends DurableObject<Env> {
       console.error(
         JSON.stringify({ event: "plan_usage_unread", provider, error: formatError(error) }),
       );
+    }
+  }
+
+  #askedLimitsKey(owner: string): string {
+    return `planLimitsAsked:${owner}`;
+  }
+
+  #askedLimitAt(owner: string, provider: Asked): number {
+    return (
+      this.ctx.storage.kv.get<Record<string, number>>(this.#askedLimitsKey(owner))?.[provider] ?? 0
+    );
+  }
+
+  #recordAskedLimit(owner: string, provider: Asked, at: number): void {
+    const key = this.#askedLimitsKey(owner);
+    const saved = this.ctx.storage.kv.get<Record<string, number>>(key) ?? {};
+    this.ctx.storage.kv.put(key, { ...saved, [provider]: at });
+  }
+
+  #clearAskedLimit(owner: string, provider: string): void {
+    const key = this.#askedLimitsKey(owner);
+    const saved = this.ctx.storage.kv.get<Record<string, number>>(key);
+    if (saved !== undefined && provider in saved) {
+      const { [provider]: _, ...rest } = saved;
+      if (Object.keys(rest).length === 0) {
+        this.ctx.storage.kv.delete(key);
+      } else {
+        this.ctx.storage.kv.put(key, rest);
+      }
     }
   }
 
@@ -4361,6 +4417,7 @@ export class Control extends DurableObject<Env> {
     this.#saveLimits(owner, { [provider]: { at: Date.now(), windows: [] } }, "sign-in");
     this.#askedLimits.delete(`${provider}:${owner}`);
     this.#unreadLimits.delete(`${provider}:${owner}`);
+    this.#clearAskedLimit(owner, provider);
   }
 
   setAgentStep(owner: string, id: string, step: string | undefined): void {
@@ -4673,14 +4730,43 @@ export class Control extends DurableObject<Env> {
     return { rows: this.#rowsById(owner), approvals: this.#pending };
   }
 
+  #currentDrafts(owner: string): { map: Record<string, string>; revision: string } {
+    if (this.#drafts !== undefined && this.#drafts.owner === owner) {
+      return this.#drafts;
+    }
+    const map: Record<string, string> = {};
+    for (const row of this.ctx.storage.sql
+      .exec<{ key: string; revision: string }>(
+        "SELECT key, revision FROM draft_versions WHERE owner = ? AND message <> '[]' ORDER BY rowid ASC",
+        owner,
+      )
+      .toArray()) {
+      map[row.key] = row.revision;
+    }
+    for (const row of this.ctx.storage.sql
+      .exec<{ key: string; at: number }>(
+        "SELECT key, at FROM drafts WHERE owner = ? AND message <> '[]'",
+        owner,
+      )
+      .toArray()) {
+      if (!(row.key in map)) {
+        map[row.key] = String(row.at);
+      }
+    }
+    const revision = draftsDigest(map);
+    this.#drafts = { owner, map, revision };
+    return this.#drafts;
+  }
+
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
   async pageList(owner: string, includeArchived = true, since?: string, compact = false) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
       await this.archiveQuiet(owner, false);
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
-    const [from, approvalsAt] = since?.split("/") ?? [];
+    const [from, approvalsAt, draftsAt] = since?.split("/") ?? [];
     const { rows, approvals } = this.#currentList(owner);
+    const drafts = this.#currentDrafts(owner);
     const { cursor, ids: changed } = includeArchived
       ? this.#published.since(this.ctx.storage, owner, rows, this.#listChanges, from)
       : this.#listChanges.since();
@@ -4690,12 +4776,15 @@ export class Control extends DurableObject<Env> {
         ? this.listAgents(owner, includeArchived)
         : ids.flatMap((id) => rows.get(id) ?? []);
     const sameApprovals = ids !== undefined && this.#pendingRevision === approvalsAt;
+    const sameDrafts = ids !== undefined && drafts.revision === draftsAt;
     return {
       agents: compact ? agents.map(compactTask) : agents,
       approvals: sameApprovals ? [] : approvals,
-      cursor: `${cursor}/${this.#pendingRevision}`,
+      drafts: sameDrafts ? {} : drafts.map,
+      cursor: `${cursor}/${this.#pendingRevision}/${drafts.revision}`,
       delta: ids !== undefined,
       sameApprovals,
+      sameDrafts,
     };
   }
 
@@ -4707,9 +4796,15 @@ export class Control extends DurableObject<Env> {
     cursor: string;
     agents: Array<AgentRecord>;
     approvals: Array<ApprovalRecord>;
+    drafts: Record<string, string>;
     models: { default: { model: string; thinking: string }; models: Array<ModelOption> };
   }> {
-    const { agents, approvals, cursor } = await this.pageList(owner, true, undefined, compact);
+    const { agents, approvals, drafts, cursor } = await this.pageList(
+      owner,
+      true,
+      undefined,
+      compact,
+    );
     const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
     const offered = modelOptions(
       new Set(signedIn),
@@ -4720,7 +4815,7 @@ export class Control extends DurableObject<Env> {
       default: defaultModelOf(offered) ?? { model: "", thinking: DEFAULT_THINKING },
       models: offered,
     };
-    return { agents, approvals, models, cursor };
+    return { agents, approvals, drafts, models, cursor };
   }
 
   /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
@@ -5512,9 +5607,48 @@ export class Control extends DurableObject<Env> {
   }
 
   /** None for an owner without a GitHub login, such as a member who has stored none: that is no failure of ours. */
-  async repositories(): Promise<Array<RepositoryOption>> {
-    const token = this.secret(this.#owner(), "github");
-    return token === undefined ? [] : listRepositories(askGitHub(token, this.#githubCopies));
+  async repositories(force = false): Promise<Array<RepositoryOption>> {
+    const owner = this.#owner();
+    const token = this.secret(owner, "github");
+    if (token === undefined) {
+      this.#forgetRepositories(owner);
+      return [];
+    }
+    const cached = this.ctx.storage.kv.get<{ at: number; items: Array<RepositoryOption> }>(
+      `repositories:${owner}`,
+    );
+    if (!force && cached !== undefined && cached.items.length > 0) {
+      if (Date.now() - cached.at >= REPOSITORIES_TTL_MS) {
+        this.ctx.waitUntil(this.#refreshRepositories(owner, token).catch(() => {}));
+      }
+      return cached.items;
+    }
+    return await this.#refreshRepositories(owner, token);
+  }
+
+  #refreshRepositories(owner: string, token: string): Promise<Array<RepositoryOption>> {
+    const existing = this.#refreshingRepositories.get(owner);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const promise = (async () => {
+      const items = await listRepositories(askGitHub(token, this.#githubCopies));
+      if (items.length > 0 && this.secret(owner, "github") === token) {
+        this.ctx.storage.kv.put(`repositories:${owner}`, { at: Date.now(), items });
+      }
+      return items;
+    })().finally(() => {
+      if (this.#refreshingRepositories.get(owner) === promise) {
+        this.#refreshingRepositories.delete(owner);
+      }
+    });
+    this.#refreshingRepositories.set(owner, promise);
+    return promise;
+  }
+
+  #forgetRepositories(owner: string): void {
+    this.ctx.storage.kv.delete(`repositories:${owner}`);
+    this.#refreshingRepositories.delete(owner);
   }
 
   /** The sites are those of the owner of this deployment. */

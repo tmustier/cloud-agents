@@ -73,6 +73,7 @@ import { readAskingCall, viewOf } from "./approvals";
 import { QUESTION_CLOSED, readAnswers } from "./asks";
 import { addedSince } from "./archive";
 import { fileAnswer, noSuchPart, partOf, pictureAnswer } from "./downloads";
+import { cachedMedia, entryImageCacheKey, fileCacheKey, MAX_EDGE_CACHE_BYTES } from "./edge-cache";
 import { stillKey, stillOf } from "./stills";
 import { routeToOwner } from "./webhook-routing";
 import { proxiedModel, proxyModel } from "./model-proxy";
@@ -726,6 +727,7 @@ async function bootFor(
       agents,
       ...(boot.cursor !== undefined && { cursor: [boot.cursor, ...shared.cursors].join(",") }),
       approvals: formatApprovals(boot.approvals),
+      drafts: boot.drafts,
       models: boot.models,
       workspace: {
         me: { owner, role, recordsUse: info.recordsUse },
@@ -1458,6 +1460,7 @@ async function answerApi(
         ...(shared.removed.length > 0 && { removed: shared.removed }),
         agents: [...own.agents, ...(compact ? shared.agents.map(compactTask) : shared.agents)],
         ...(!own.sameApprovals && { approvals: formatApprovals(own.approvals) }),
+        ...(!own.sameDrafts && { drafts: own.drafts }),
       });
     }
     if (parts[0] === "approvals") {
@@ -1509,7 +1512,7 @@ async function answerApi(
       });
     }
     if (parts[0] === "limits" && request.method === "GET" && parts.length === 1) {
-      return json(await control.planLimits(owner));
+      return json(await control.planLimits(owner, url.searchParams.get("force") === "1"));
     }
     if (parts[0] === "usage-report" && request.method === "GET" && parts.length === 1) {
       const days = url.searchParams.get("days") ?? "";
@@ -1606,7 +1609,11 @@ async function answerApi(
       }
     }
     if (parts[0] === "repositories" && request.method === "GET" && parts.length === 1) {
-      return json(await control.repositories());
+      return json(
+        await control.repositories(
+          url.searchParams.get("force") === "1" || url.searchParams.get("refresh") === "1",
+        ),
+      );
     }
     if (parts[0] === "setups") {
       const [, account, name] = parts;
@@ -1619,7 +1626,15 @@ async function answerApi(
     }
     if (parts[0] === "files") {
       const ofAgent = url.searchParams.get("agent");
-      const reached = ofAgent === null ? undefined : await reachAgent(owner, ofAgent, env.OWNER);
+      const fileId = parts.length === 2 ? parts[1] : undefined;
+      const isGetFile = request.method === "GET" && fileId !== undefined;
+      const [reached, ownFile] =
+        ofAgent !== null && isGetFile
+          ? await Promise.all([
+              reachAgent(owner, ofAgent, env.OWNER),
+              control.getFile(owner, fileId),
+            ])
+          : [ofAgent === null ? undefined : await reachAgent(owner, ofAgent, env.OWNER), undefined];
       if (ofAgent !== null && reached === undefined) {
         return json({ error: "no such agent" }, 404);
       }
@@ -1645,12 +1660,13 @@ async function answerApi(
         const agentId = url.searchParams.get("agentId") ?? undefined;
         return json(await control.listFiles(owner, agentId));
       }
-      const fileId = parts[1];
-      if (request.method === "GET" && parts.length === 2 && fileId !== undefined) {
+      if (isGetFile) {
         const meta =
-          reached === undefined || reached.access === "owner"
+          reached === undefined
             ? await control.getFile(owner, fileId)
-            : await reached.control.agentFile(reached.record.owner, reached.record.id, fileId);
+            : reached.access === "owner"
+              ? ownFile
+              : await reached.control.agentFile(reached.record.owner, reached.record.id, fileId);
         if (meta === undefined) {
           return json({ error: "no such file" }, 404);
         }
@@ -1666,20 +1682,43 @@ async function answerApi(
             : livePageAnswer(await page.text());
         }
         if (url.searchParams.get("as") === "still") {
-          const still = await stillOf(env, meta);
-          return still === undefined
-            ? json({ error: "no still of this file" }, 404)
-            : pictureAnswer(still, "image/jpeg");
+          const cacheKey = request.headers.has("range")
+            ? undefined
+            : fileCacheKey(owner, fileId, "still");
+          return await cachedMedia(
+            cacheKey,
+            async () => {
+              const still = await stillOf(env, meta);
+              return still === undefined
+                ? { response: json({ error: "no still of this file" }, 404) }
+                : { response: pictureAnswer(still, "image/jpeg"), size: still.byteLength };
+            },
+            { waitUntil },
+          );
         }
-        const part = partOf(request.headers.get("range"), meta.size);
+        const rangeHeader = request.headers.get("range");
+        const part = partOf(rangeHeader, meta.size);
         if (part === "none") {
           return noSuchPart(meta.size);
         }
-        const object = await env.FILES.get(meta.r2Key, part === undefined ? {} : { range: part });
-        if (object === null) {
-          return json({ error: "file missing from storage" }, 404);
-        }
-        return fileAnswer(object.body, meta, part);
+        const cacheKey =
+          rangeHeader === null && part === undefined && meta.size <= MAX_EDGE_CACHE_BYTES
+            ? fileCacheKey(owner, fileId, "full")
+            : undefined;
+        return await cachedMedia(
+          cacheKey,
+          async () => {
+            const object = await env.FILES.get(
+              meta.r2Key,
+              part === undefined ? {} : { range: part },
+            );
+            if (object === null) {
+              return { response: json({ error: "file missing from storage" }, 404) };
+            }
+            return { response: fileAnswer(object.body, meta, part), size: meta.size };
+          },
+          { waitUntil },
+        );
       }
       if (request.method === "DELETE" && parts.length === 2 && fileId !== undefined) {
         const removed = await control.deleteFile(owner, fileId);
@@ -2433,7 +2472,14 @@ async function answerApi(
           if (image === undefined || parts.length !== 6) {
             return json({ error: "an image index is required" }, 400);
           }
-          return await agent.entryImage(number, image);
+          const cacheKey = request.headers.has("range")
+            ? undefined
+            : entryImageCacheKey(owner, id, number, image);
+          return await cachedMedia(
+            cacheKey,
+            async () => ({ response: await agent.entryImage(number, image) }),
+            { waitUntil },
+          );
         }
         if (parts[4] === "approvals" && parts.length === 5) {
           const task = await agent.resultTaskId(number);
