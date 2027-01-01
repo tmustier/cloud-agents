@@ -179,7 +179,10 @@ import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
 import type { ReadCloudflare } from "./cloudflare-resources";
 import { sourceName } from "./cost-sources";
 import type { CostSource, SourceHome } from "./cost-sources";
-import { USUAL_ALERTS, USUAL_SLEEP } from "./cost-settings";
+import { callsForLook, MissLedger, sumOfMisses } from "./cache-misses";
+import type { MissesTold, MissRow } from "./cache-misses";
+import { missTask, missText } from "./miss-task";
+import { USUAL_ALERTS, USUAL_CACHE_ALERTS, USUAL_SLEEP } from "./cost-settings";
 import type { CostSettings } from "./cost-settings";
 import { GitHubLedger } from "./github-costs";
 import type { Push } from "./pushes";
@@ -482,6 +485,7 @@ export class Control extends DurableObject<Env> {
   readonly #sayings: SayingStore;
   readonly #projectImages: ProjectImageStore;
   readonly #usage: UsageLedger;
+  readonly #misses: MissLedger;
   readonly #egressLog: EgressLog;
   readonly #logins = new Map<string, Logins>();
   readonly #signInTickets = new SignInTickets();
@@ -522,6 +526,10 @@ export class Control extends DurableObject<Env> {
     }
     this.#egressLog = new EgressLog(ctx.storage.sql);
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
+    this.#misses = new MissLedger(ctx.storage.sql);
+    if (ctx.storage.kv.get<number>("missesSince") === undefined) {
+      ctx.storage.kv.put("missesSince", Date.now());
+    }
     this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
     this.#github = new GitHubLedger(ctx.storage.sql);
     const detailsChanged = (id: string) => {
@@ -3676,7 +3684,12 @@ export class Control extends DurableObject<Env> {
         )
         .toArray()[0];
       if (agent !== undefined) {
-        this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
+        const now = Date.now();
+        this.#usage.record({ id, createdAt: agent.created_at }, report.models, now);
+        const day = this.#usage.dayOf(now);
+        if (report.misses !== undefined && this.#misses.record(id, report.misses, day)) {
+          this.ctx.waitUntil(this.#tellMisses(owner, day));
+        }
       }
     }
     if (Date.now() >= this.#nextCostCheck) {
@@ -3694,6 +3707,11 @@ export class Control extends DurableObject<Env> {
     const report = this.#usage.report(owner, days, Date.now());
     return {
       ...report,
+      misses: {
+        since: this.ctx.storage.kv.get<number>("missesSince") ?? Date.now(),
+        rows: this.#misses.rows(owner, report.days[0] ?? "", report.days.at(-1) ?? ""),
+        alerts: this.costSettings().cache,
+      },
       rows: report.rows.map(apiPriced),
       byKey: [...this.#providersByKey(owner)],
       projects: this.#costProjects(),
@@ -3782,7 +3800,7 @@ export class Control extends DurableObject<Env> {
 
   costSettings(): CostSettings {
     const kept = this.ctx.storage.kv.get<Partial<CostSettings>>("costSettings");
-    return { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP, ...kept };
+    return { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP, cache: USUAL_CACHE_ALERTS, ...kept };
   }
 
   setCostSettings(next: Partial<CostSettings>): void {
@@ -4022,52 +4040,129 @@ export class Control extends DurableObject<Env> {
       kv.put("cloudflareToldDear", day);
     }
     const owner = this.#owner();
-    const origin = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
-    const names = new Map(
-      this.ctx.storage.sql
-        .exec<{ id: string; name: string }>("SELECT id, name FROM agents WHERE owner = ?", owner)
-        .toArray()
-        .map(({ id, name }) => [id, `${name} (agent ${id})`]),
-    );
+    const names = this.#agentNames(owner);
     const task = investigationTask({
       jump,
       day,
       account: this.env.ACCOUNT_ID,
-      usage: `${origin}/cost`,
+      usage: `${this.#pageOrigin()}/cost`,
       mayFix: alerts.then === "fix",
       dearest: this.#cloudflare.dearest(day, CLOUDFLARE_DEAREST).map(({ payer, cost }) => ({
         name: names.get(payer.agentId ?? "") ?? sourceName(payer.source ?? ""),
         cost,
       })),
     });
-    const [home] = this.#projects.homesOf([
-      `worker:${new URL(this.env.WORKER_ORIGIN).hostname.split(".")[0]}`,
-    ]);
-    const { record, created } = this.spawnAgent({
-      owner,
-      requester: owner,
+    await this.#haveLookedInto(owner, {
+      event: "cloudflare_jump",
       requestId: `cloudflare-jump:${day}`,
       name: `Cloudflare costs on ${day}`,
+      task,
+      text: jump.text,
+    });
+  }
+
+  #pageOrigin(): string {
+    return this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
+  }
+
+  /** What an investigation calls each of `owner`'s agents. */
+  #agentNames(owner: string): Map<string, string> {
+    return new Map(
+      this.ctx.storage.sql
+        .exec<{ id: string; name: string }>("SELECT id, name FROM agents WHERE owner = ?", owner)
+        .toArray()
+        .map(({ id, name }) => [id, `${name} (agent ${id})`]),
+    );
+  }
+
+  /** Starts an agent on what `text` tells, in this Worker's own project, and tells the owner in Slack. */
+  async #haveLookedInto(
+    owner: string,
+    {
+      event,
+      requestId,
+      name,
+      task,
+      text: what,
+    }: { event: string; requestId: string; name: string; task: string; text: string },
+  ): Promise<void> {
+    const worker = URL.parse(this.env.WORKER_ORIGIN)?.hostname.split(".")[0];
+    const [home] = worker === undefined ? [] : this.#projects.homesOf([`worker:${worker}`]);
+    const { record } = this.spawnAgent({
+      owner,
+      requester: owner,
+      requestId,
+      name,
       task,
       ...(home?.project !== undefined && { project: home.project }),
       model: DEFAULT_MODEL,
     });
-    if (created) {
-      await startAgent(record);
-    }
-    const text = `${jump.text} An agent is finding out why: ${origin}/a/${record.id}`;
+    await startAgent(record);
+    const text = `${what} An agent is finding out why: ${this.#pageOrigin()}/a/${record.id}`;
     const delivery = await this.#messageInSlack(record.id, text);
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(
       JSON.stringify({
-        event: "cloudflare_jump",
+        event,
         owner,
-        day,
         agentId: record.id,
         told: delivery.kind === "delivered",
         text,
       }),
     );
+  }
+
+  /** Starts an agent once what a provider's cache missed on `day` cost as much as the owner set. */
+  async #tellMisses(owner: string, day: string): Promise<void> {
+    const { cache } = this.costSettings();
+    if (cache.then === "nothing") {
+      return;
+    }
+    const { kv } = this.ctx.storage;
+    const byProvider = Map.groupBy(
+      this.#misses.rows(owner, day, day),
+      ({ model }) => model.split("/")[0] ?? "",
+    );
+    const due: Array<{ provider: string; rows: Array<MissRow>; undo: () => void }> = [];
+    for (const [provider, rows] of byProvider) {
+      const key = `missesTold:${owner}:${provider}`;
+      const { cost } = sumOfMisses(rows);
+      const told = kv.get<MissesTold>(key);
+      if (callsForLook(cost, day, cache, told)) {
+        kv.put(key, { day, cost } satisfies MissesTold);
+        const undo = () => void (told === undefined ? kv.delete(key) : kv.put(key, told));
+        due.push({ provider, rows, undo });
+      }
+    }
+    if (due.length === 0) {
+      return;
+    }
+    const names = this.#agentNames(owner);
+    for (const { provider, rows, undo } of due) {
+      const text = missText(provider, day, rows);
+      try {
+        await this.#haveLookedInto(owner, {
+          event: "cache_misses",
+          requestId: `cache-misses:${provider}:${day}`,
+          name: `Cache misses at ${provider} on ${day}`,
+          task: missTask({
+            provider,
+            text,
+            rows,
+            names,
+            page: `${this.#pageOrigin()}/settings/models`,
+            mayFix: cache.then === "fix",
+          }),
+          text,
+        });
+      } catch (error: unknown) {
+        undo();
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.error(
+          JSON.stringify({ event: "cache_misses_untold", provider, error: formatError(error) }),
+        );
+      }
+    }
   }
 
   /** What is known to be left of each of `owner`'s subscriptions, asking the providers that can be when what they said is old. */

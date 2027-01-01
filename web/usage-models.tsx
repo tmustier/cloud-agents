@@ -8,6 +8,7 @@ import { costText, countText, percentText } from "./figure-text.ts";
 import { useAnswer, useLasting } from "./hooks.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
 import { Choices } from "./usage-choices.tsx";
+import { Misses } from "./usage-misses.tsx";
 import { TableCover, UsageCover } from "./usage-cover.tsx";
 import { Days, spanText } from "./usage-days.tsx";
 import { cachedShare, isIn, placesOf, pressed, sharesOf, tokensOf } from "./usage-model.ts";
@@ -93,6 +94,14 @@ function Report({
     [report, places, project],
   );
   const rows = useMemo(() => inProject.filter(({ day }) => isIn(span, day)), [inProject, span]);
+  const missed = useMemo(
+    () =>
+      (report.misses?.rows ?? []).filter(
+        (row) =>
+          isIn(span, row.day) && (project === undefined || places.projectOf(row) === project),
+      ),
+    [report, places, project, span],
+  );
   const total = sumOf(rows);
   const providers = sharesOf(report.rows, ({ model }) => providerIn(model)).map(({ key }) => ({
     key,
@@ -166,6 +175,7 @@ function Report({
         </>
       )}
       <p className="quiet">Recorded since {date.format(report.since)}.</p>
+      {report.misses !== undefined && <Misses report={report.misses} missed={missed} used={rows} />}
     </>
   );
 }

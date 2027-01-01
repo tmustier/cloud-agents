@@ -42,9 +42,9 @@ export const ASK_WHAT_COSTS =
 
 // agent-rule (not a user rule): 2026-12-30 — describe configured fix mode neutrally without attributing another owner's personal quotes.
 export const FIX_COSTS =
-  "Your owner has enabled automatic cost-fix mode on the Cost page. When a fix is clearly safe and only removes waste, make it, test it as the repository's AGENTS.md says, and ship it according to the repository's workflow. Anything with a cost beyond money, or a choice that is theirs, goes in your report as a recommendation instead. Something only they can do, such as a setting in Cloudflare's dashboard, goes in your report with the exact steps.";
+  "Your owner has set these alerts to automatic cost-fix mode. When a fix is clearly safe and only removes waste, make it, test it as the repository's AGENTS.md says, and ship it according to the repository's workflow. Anything with a cost beyond money, or a choice that is theirs, goes in your report as a recommendation instead. Something only they can do, such as a setting in Cloudflare's dashboard, goes in your report with the exact steps.";
 
-// agent-rule (not a user rule): 2026-12-29 — told only once the owner sets the alerts on the Cost page to report; he picked these settings, "whether the thread it starts may fix things or only report".
+// agent-rule (not a user rule): 2026-12-29 — told only while the alerts on the Cost or Models page are set to report; he picked these settings, "whether the thread it starts may fix things or only report".
 export const REPORT_COSTS =
   "Your owner has set these alerts to report only. So leave everything as it is, and put what you would change in your report, with what each change saves a month and what it takes.";
 

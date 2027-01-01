@@ -15,7 +15,8 @@ const SLOW_WORD_MS = 30;
  * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit, which
  * `"after":90` says lasts that many seconds more. `"summary":true` targets the summarizer, `"until":"rain"` holds the refusal until
  * `POST /offline/release` with `{"name":"rain"}`.
- * After `/cached` the conversation says it was read from the prompt cache. After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
+ * After `/cached` the conversation says it was read from the prompt cache, and after `/forgotten` that it was written there
+ * again. After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
  */
 export async function answerModel(request: Request): Promise<Response> {
   const body: unknown = await request.json();
@@ -42,10 +43,11 @@ export async function answerModel(request: Request): Promise<Response> {
     told(body) ??
     nextTurn(body["messages"], body["tools"]);
   const wordMs = /slowly/i.test(JSON.stringify(body["messages"])) ? SLOW_WORD_MS : 0;
-  const isCached = body["messages"]
+  const cache = body["messages"]
     .flatMap(blocks)
-    .some((block) => /^\/cached$/m.test(textOf(block)));
-  return new Response(events(String(body["model"]), turn, wordMs, isCached), {
+    .flatMap((block) => textOf(block).match(/^\/(?:cached|forgotten)$/gm) ?? [])
+    .at(-1);
+  return new Response(events(String(body["model"]), turn, wordMs, cache), {
     headers: {
       "content-type": "text/event-stream",
       "anthropic-ratelimit-unified-7d-utilization": "0.4",
@@ -320,7 +322,7 @@ function events(
   model: string,
   { text, call, stopReason }: Turn,
   wordMs: number,
-  isCached: boolean,
+  cache: string | undefined,
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
@@ -345,7 +347,8 @@ function events(
     const usage = {
       input_tokens: 10,
       output_tokens: 10,
-      ...(isCached && { cache_read_input_tokens: 20_000 }),
+      ...(cache === "/cached" && { cache_read_input_tokens: 20_000 }),
+      ...(cache === "/forgotten" && { cache_creation_input_tokens: 20_000 }),
     };
     const id = crypto.randomUUID();
     await send("message_start", {

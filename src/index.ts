@@ -1456,7 +1456,7 @@ async function answerApi(
     if (parts[0] === "cost-settings" && request.method === "PUT" && parts.length === 1) {
       const settings = parseCostSettings(await readJsonObject(request));
       if (settings === undefined) {
-        return json({ error: "alerts or sleep is missing or not as expected" }, 400);
+        return json({ error: "alerts, sleep or cache is missing or not as expected" }, 400);
       }
       await control.setCostSettings(settings);
       return json({ ok: true });

@@ -15,6 +15,8 @@ it("takes each part of the cost settings whole, or none", () => {
     alerts: USUAL_ALERTS,
     sleep,
   });
+  const cache = { then: "fix", day: 50 };
+  expect(parseCostSettings({ cache })).toEqual({ cache });
   const refused: Array<JsonObject> = [
     {},
     { sleep: { ...sleep, quiet: 0 } },
@@ -25,6 +27,8 @@ it("takes each part of the cost settings whole, or none", () => {
     { alerts: { ...USUAL_ALERTS, times: 0.5 } },
     { alerts: { ...USUAL_ALERTS, day: "10" } },
     { alerts: null, sleep },
+    { cache: { then: "report" } },
+    { cache: { then: "report", day: -1 }, sleep },
   ];
   for (const wrong of refused) {
     expect(parseCostSettings(wrong), JSON.stringify(wrong)).toBeUndefined();

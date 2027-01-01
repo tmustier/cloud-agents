@@ -5,6 +5,7 @@ import {
   longestSleep,
   parseCostSettings,
   USUAL_ALERTS,
+  USUAL_CACHE_ALERTS,
   USUAL_SLEEP,
 } from "../src/cost-settings.ts";
 import { nodeSql } from "./node-sql.ts";
@@ -17,7 +18,8 @@ const minutes = fc.oneof(
 );
 const amount = fc.nat().map((cents) => cents / 100);
 const change = fc.record({
-  part: fc.constantFrom("alerts", "sleep", "both", "bad alert", "bad sleep"),
+  part: fc.constantFrom("alerts", "sleep", "both", "bad alert", "bad sleep", "bad cache"),
+  cache: fc.record({ then: fc.constantFrom("fix", "report", "nothing"), day: amount }),
   sleep: fc.record({ quiet: minutes, programs: minutes, used: minutes }),
   alerts: fc.record({
     then: fc.constantFrom("fix", "report", "nothing"),
@@ -36,8 +38,12 @@ it("writes complete cost settings or nothing, and leaves what was not changed al
     fc.property(fc.array(change, { minLength: 1 }), (changes) => {
       const state = nodeState("control", sql);
       const control = new Control(state, env);
-      const expected = { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP };
-      for (const { part, sleep, alerts, invalid } of changes) {
+      const expected = {
+        alerts: USUAL_ALERTS,
+        sleep: USUAL_SLEEP,
+        cache: USUAL_CACHE_ALERTS,
+      };
+      for (const { part, sleep, alerts, cache, invalid } of changes) {
         const next = parseCostSettings({
           ...(part !== "sleep" && {
             alerts: part === "bad alert" ? { ...alerts, day: invalid } : alerts,
@@ -45,8 +51,11 @@ it("writes complete cost settings or nothing, and leaves what was not changed al
           ...(part !== "alerts" && {
             sleep: part === "bad sleep" ? { ...sleep, used: invalid } : sleep,
           }),
+          ...((part === "both" || part === "bad cache") && {
+            cache: part === "bad cache" ? { ...cache, day: invalid } : cache,
+          }),
         });
-        if (part === "bad alert" || part === "bad sleep") {
+        if (part.startsWith("bad")) {
           expect(next).toBeUndefined();
         } else {
           if (next === undefined) {
@@ -58,6 +67,9 @@ it("writes complete cost settings or nothing, and leaves what was not changed al
           }
           if (part !== "sleep") {
             expected.alerts = alerts;
+          }
+          if (part === "both") {
+            expected.cache = cache;
           }
         }
         expect(control.costSettings()).toEqual(expected);

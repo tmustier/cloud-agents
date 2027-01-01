@@ -2883,7 +2883,21 @@ function usageReport(count) {
       }
     }
   }
-  return { since: Date.now() - 40 * DAY_MS, days, rows, byKey: [], projects };
+  const missed = rows.flatMap(({ day, agentId, model, cost }, at) => {
+    const cause = ["expired", "compaction", "expired", "model", "other"][at % 5];
+    const tokens = Math.round(cost * 65_000);
+    return at % 3 === 0 && tokens > 0 && !model.startsWith("antigravity/")
+      ? [{ day, agentId, model, cause, times: 1 + (at % 4), tokens, cost: (tokens * 7.6) / 1e6 }]
+      : [];
+  });
+  return {
+    since: Date.now() - 40 * DAY_MS,
+    days,
+    rows,
+    byKey: [],
+    misses: { since: Date.now() - 40 * DAY_MS, rows: missed, alerts: costSettings.cache },
+    projects,
+  };
 }
 
 const planPrices = { anthropic: 200 };
@@ -2893,6 +2907,7 @@ const costProjects = new Map();
 const costSettings = {
   alerts: { then: "fix", times: 3, least: 3, day: 10 },
   sleep: { quiet: 1, programs: 5, used: 20 },
+  cache: { then: "report", day: 300 },
 };
 
 function bills(asked) {

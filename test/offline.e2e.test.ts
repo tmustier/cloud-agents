@@ -6521,6 +6521,56 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "60 seconds after your last command, or 5 minutes when a program");
   });
 
+  const looks = async () =>
+    (await rows("/agents")).filter(({ name }) =>
+      String(name).startsWith("Cache misses at anthropic"),
+    );
+
+  it("says on Models what a provider read again and why, and has an agent look once that costs as much as the owner set", async () => {
+    const id = await start("/cached");
+    await says(id, "assistant", "cached");
+    await worker.api("POST", `/agents/${id}/messages`, { text: "/forgotten" });
+    await says(id, "assistant", "forgotten");
+    const misses = async () => {
+      const { json } = await worker.api("GET", "/usage-report?days=1");
+      const report = isJsonObject(json) ? json["misses"] : undefined;
+      const { rows: all, alerts } = isJsonObject(report) ? report : {};
+      return {
+        rows: Array.isArray(all)
+          ? all.filter((row) => isJsonObject(row) && row["agentId"] === id)
+          : [],
+        alerts,
+      };
+    };
+    await expect
+      .poll(misses, { timeout: 30_000 })
+      .toMatchObject({ rows: [{ cause: "other", times: 1, tokens: 20_010 }] });
+    const { page, until, during } = await openPage("/settings/models", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('.models-page')?.innerText.includes('Unexplained')`);
+      const row = `document.querySelector('[aria-label="Cache miss alerts"] [role="group"]')`;
+      await until(
+        `(() => { const head = ${row}?.querySelector('.item-head'); if (head?.ariaExpanded === 'false') head.click(); return head?.ariaExpanded === 'true'; })()`,
+      );
+      await until(
+        `(() => { const input = ${row}.querySelector('input'); input?.focus(); input?.select(); return input !== null && document.activeElement === input; })()`,
+      );
+      await page.type("0.01");
+      await until(
+        `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); save?.click(); return save !== undefined; })()`,
+      );
+      await until(`${row}.innerText.includes('At $0.01 a day')`);
+    });
+    expect(await misses()).toMatchObject({ alerts: { then: "report", day: 0.01 } });
+    expect(await looks()).toEqual([]);
+    for (const times of [2, 3]) {
+      await worker.api("POST", `/agents/${id}/messages`, { text: "/forgotten" });
+      await expect.poll(misses, { timeout: 30_000 }).toMatchObject({ rows: [{ times }] });
+    }
+    await expect.poll(looks, { timeout: 30_000 }).toHaveLength(1);
+    await worker.api("PUT", "/cost-settings", { cache: { then: "nothing", day: 300 } });
+  });
+
   it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {
     const id = await start("List refresh");
     await says(id, "assistant", "You said: List refresh");

@@ -12,6 +12,7 @@ import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { PlanLimits } from "./plan-limits";
 import type { Schedule } from "./schedule";
+import type { MissesByModel } from "./cache-misses";
 import type { UsageByModel } from "./usage";
 import type { SharedAccess, Sharing } from "./sharing";
 /**
@@ -132,6 +133,8 @@ export type FirstMessage = Omit<AgentSettings, "model"> & {
 export type AgentFleetReport = {
   /** All it has used so far; missing from an agent that still runs the release before this field. */
   models?: UsageByModel;
+  /** What its providers read again so far, as their caches no longer had it. */
+  misses?: MissesByModel;
   /** The Claude subscription's, from an agent that still runs the release before `plans`. */
   limits?: PlanLimits;
   /** What it heard of each subscription, by provider. */

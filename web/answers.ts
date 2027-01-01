@@ -48,6 +48,7 @@ export const FIRST_DAYS = 7;
 export const THIS_MONTH = "now";
 
 const months = new Map<string, Question<Bills>>();
+const reports = new Map<number, Question<UsageReport>>();
 
 /** A plan price, project choice or setting holds for all months. */
 export function patchBills(change: (value: Bills) => Bills): void {
@@ -64,6 +65,14 @@ export function keepPlanPrice(price: PlanPrice): void {
 }
 
 export function keepCostSettings(next: Partial<CostSettings>): void {
+  const alerts = next.cache;
+  if (alerts !== undefined) {
+    for (const report of reports.values()) {
+      report.patch((value) =>
+        value.misses === undefined ? value : { ...value, misses: { ...value.misses, alerts } },
+      );
+    }
+  }
   patchBills((bills) =>
     bills.settings === undefined ? bills : { ...bills, settings: { ...bills.settings, ...next } },
   );
@@ -114,10 +123,12 @@ export const answers = {
   repositories: kept("repositories", async () =>
     (await api.repositories()).map(({ repo }) => repo),
   ),
-  usage: each((days: number) =>
-    days === FIRST_DAYS
-      ? kept<UsageReport>("usage", () => api.usage(days), usageWithoutAgents)
-      : new Question(`usage/${days}`, () => api.usage(days)),
+  usage: each(
+    (days: number) =>
+      days === FIRST_DAYS
+        ? kept<UsageReport>("usage", () => api.usage(days), usageWithoutAgents)
+        : new Question<UsageReport>(`usage/${days}`, () => api.usage(days)),
+    reports,
   ),
   bills: each(
     (month: string) =>

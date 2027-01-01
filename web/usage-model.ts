@@ -3,6 +3,7 @@ import type { CloudflareProduct } from "../src/cloudflare-costs.ts";
 import { isCostSource, projectNamed, sourceName, unitOf } from "../src/cost-sources.ts";
 import type { CostSource, SourceHome } from "../src/cost-sources.ts";
 import type { ModelUsage, UsageReport } from "../src/usage.ts";
+import { sumOfMisses } from "../src/cache-misses.ts";
 import { sumOf } from "../src/usage.ts";
 import { modelName } from "../clients/pi-roam/shared/model-name.ts";
 import { providerIn } from "./model-families.ts";
@@ -211,6 +212,16 @@ export const usageWithoutAgents = (report: UsageReport): UsageReport => ({
     ({ day, model }) => `${day} ${model}`,
     (sum, row) => ({ ...sum, ...sumOf([sum, row]) }),
   ),
+  ...(report.misses !== undefined && {
+    misses: {
+      ...report.misses,
+      rows: merged(
+        report.misses.rows.map((row) => ({ ...row, agentId: "" })),
+        ({ day, model, cause }) => `${day} ${model} ${cause}`,
+        (sum, row) => ({ ...sum, ...sumOfMisses([sum, row]) }),
+      ),
+    },
+  }),
 });
 
 export type Charged = { key: string; cost: number; minutes: number };

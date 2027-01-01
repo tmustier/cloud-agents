@@ -1,6 +1,7 @@
 import type { EntryRecord, UsageState } from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { Billed, CostProject } from "./bills";
+import type { MissReport } from "./cache-misses";
 import type { Sql } from "./sql";
 
 export type ModelUsage = {
@@ -26,6 +27,8 @@ export type UsageReport = {
   rows: Array<UsageRow>;
   /** The providers that charge for it, as the owner signed in with a key and not to a subscription. */
   byKey: Array<string>;
+  /** Missing from what a device kept of the release before. */
+  misses?: MissReport;
   projects: Array<CostProject>;
 };
 
@@ -146,9 +149,18 @@ export class UsageLedger {
     }
   }
 
+  /** The owner's day at `now`. */
+  dayOf(now: number): string {
+    return this.#date.format(now);
+  }
+
   /** What `owner`'s agents used in the last `count` days. One Control may hold the agents of an earlier owner too. */
-  report(owner: string, count: number, now: number): Omit<UsageReport, "byKey" | "projects"> {
-    const today = Date.parse(this.#date.format(now));
+  report(
+    owner: string,
+    count: number,
+    now: number,
+  ): Omit<UsageReport, "byKey" | "misses" | "projects"> {
+    const today = Date.parse(this.dayOf(now));
     const days = Array.from({ length: count }, (_, index) =>
       new Date(today - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),
     );
@@ -194,7 +206,7 @@ export class UsageLedger {
   }
 
   #book(now: number, agentId: string, model: string, added: ModelUsage): void {
-    const day = this.#date.format(now);
+    const day = this.dayOf(now);
     const utc = new Date(now).toISOString().slice(0, 10);
     const table = day === utc ? "usage_days" : "usage_split_days";
     const dates = day === utc ? [day] : [day, utc];

@@ -2,7 +2,13 @@ import { Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { isMinutes } from "../src/cost-settings.ts";
-import type { AfterJump, CostAlerts, CostSettings, SandboxSleep } from "../src/cost-settings.ts";
+import type {
+  AfterJump,
+  CacheAlerts,
+  CostAlerts,
+  CostSettings,
+  SandboxSleep,
+} from "../src/cost-settings.ts";
 import { keepCostSettings } from "./answers.ts";
 import { api } from "./api.ts";
 import { askInNew } from "./ask-in-new.ts";
@@ -79,6 +85,62 @@ const amountOf = (typed: string): number | undefined => {
 async function saveSettings(next: Partial<CostSettings>): Promise<void> {
   await api.setCostSettings(next);
   keepCostSettings(next);
+}
+
+/** Who looks into a provider whose cache misses pass an amount in a day. */
+export function MissAlerts({ kept }: { kept: CacheAlerts }) {
+  return (
+    <Group label="Cache miss alerts">
+      <Item name="Alerts" value={kept.then === "nothing" ? "Off" : `At $${kept.day} a day`}>
+        {(close): ReactNode => (
+          <MissAlertsForm
+            kept={kept}
+            save={(next) => saveSettings({ cache: next })}
+            onSaved={close}
+          />
+        )}
+      </Item>
+    </Group>
+  );
+}
+
+function MissAlertsForm({
+  kept,
+  save,
+  onSaved,
+}: {
+  kept: CacheAlerts;
+  save: (next: CacheAlerts) => Promise<void>;
+  onSaved: () => void;
+}) {
+  const [after, setAfter] = useState(kept.then);
+  const [typed, setTyped] = useState(String(kept.day));
+  const day = amountOf(typed);
+  return (
+    <SaveForm
+      isReady={day !== undefined}
+      save={() => save({ then: after, day: day ?? kept.day })}
+      onSaved={onSaved}
+    >
+      <p className="quiet">
+        Checked as your agents work. After a look at a provider, the next one waits a week, unless a
+        day’s misses cost twice as much.
+      </p>
+      <Pick
+        label="When a provider misses too much"
+        value={after}
+        options={AFTER}
+        onChange={(next) => setAfter(AFTER.find(({ value }) => value === next)?.value ?? after)}
+      />
+      {after !== "nothing" && (
+        <Amount
+          label="For each provider, in US dollars a day at API prices"
+          value={typed}
+          onChange={setTyped}
+        />
+      )}
+    </SaveForm>
+  );
 }
 
 /** What happens by itself about costs: who looks into a jump, and when idle sandboxes stop. */

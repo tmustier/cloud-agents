@@ -8,12 +8,14 @@ Source: `web/menu.tsx`, `web/models-page.tsx`, `web/usage-models.tsx`, `web/cost
 
 ## The simple case
 
-On Models, the row of a provider you signed in to has a bar for its week with “Week 76% left” and when that resets under it. Beside it a shorter bar each shows a weekly limit for one model, such as “Fable 38%”, and the 5-hour limit, “5h 67%”. A plan by the month leads with the month, as does one whose month has less left than its week. The leading bar is as long in every row. Once the 5-hour limit or the week is used up, the row says “Back 07:05”. That covers Claude, ChatGPT, Gemini, Grok, OpenCode Go and Radius. Radius counts its plan in dollars, so its card names the plan and says “Month $33.18 left”. When a provider doesn’t answer, its row says “Couldn’t read usage” and keeps the last figure until that window ends. Each row has the logo of whose models it offers, as in the model picker. Open the row for every limit with its reset, how old the figures are, and to change the sign-in. Below the providers, “Used by your agents” starts on “7d”.
+On Models, the row of a provider you signed in to has a bar for its week with “Week 76% left” and when that resets under it. Beside it a shorter bar each shows a weekly limit for one model, such as “Fable 38%”, and the 5-hour limit, “5h 67%”. A plan by the month leads with the month, as does one whose month has less left than its week. The leading bar is as long in every row. Once the 5-hour limit or the week is used up, the row says “Back 07:05”. That covers Claude, ChatGPT, Gemini, Grok, OpenCode Go and Radius. Radius counts its plan in dollars, so its card names the plan and says “Month $33.18 left”. When a provider doesn’t answer, its row says “Couldn’t read usage” and keeps the last figure until that window ends. Each row has the logo of whose models it offers, as in the model picker. Open the row for every limit with its reset, how old the figures are, and to change the sign-in. Below the providers, “Used by your agents” starts on “7d”, and below that “Cache misses” says what was read again at the full price, by cause and by provider.
 
 Cost starts on this month. It shows the figures last seen on this device at once, then those the Worker has, and says “Updating…” at the top while providers are asked for newer ones. The first time, “Adding up *Month*…” and an outline of the page stand there. Then come a total, a column for each day and tables by project, service, agent, and what no agent had. The project table has what is billed, and beside it what the models would have cost without the subscriptions that cover them. Below the projects, “Not in a project” lists what has none yet by its name, such as a standalone Worker “docs-site”: “Choose project” puts all its cost, past months too, in one. Press a day, a part of a service such as “D1 databases”, or a project. The total and the rest of the page then name and count only that. “Explain”, “Test ideas” and “Cut it” open New agent with a task about what is on screen, written to be changed and sent. Text already in that box stays, with the task after it. Nothing starts until it is sent. Under the services, “Settings” has what happens by itself:
 
 - **Alerts**, once a “Cloudflare costs” key is stored. After each day, when a Cloudflare service cost a multiple of its usual day and at least so much, or the whole account cost more than an amount, an agent looks into it. The choice is whether it fixes what is safe to fix, only reports, or does not start.
 - **Idle sandboxes**: how many minutes after an agent’s last command its sandbox stops, how long while a program still waits there, and how long after its owner used it or wrote to its agent. An agent that runs follows a change from its next step, one that rests from its next message. “Test on past days” opens New agent with the task to work out what other times would have cost.
+
+On Models, “Alerts” under “Cache misses” has an amount in dollars a day at API prices, $300 until it is changed. Once what one provider’s cache missed that day costs as much, an agent looks into it while the day goes on, and its owner hears of it in Slack. The choice is the same: it fixes what is safe to fix, only reports, or does not start. After a look at a provider the next one waits a week, unless a later day costs twice what was told.
 
 Press “With 5 agents it started” to see each of those agents’ own part, or an agent’s name to open its chat.
 
@@ -43,7 +45,7 @@ Rest a finger on the chart to see that day’s amount. Slide across the columns 
 
 ### Becoming a run
 
-Choosing another month or range clears the previous figures, except those of a month already seen since the page was opened, and the day span, project, service and expanded agent list. No agent runs to build the report. Separately, reading the account’s analytics can trigger a cost investigation.
+Choosing another month or range clears the previous figures, except those of a month already seen since the page was opened, and the day span, project, service and expanded agent list. No agent runs to build the report. Separately, reading the account’s analytics can trigger a cost investigation, and agents’ work one of cache misses.
 
 ### While the agent works
 
@@ -65,6 +67,8 @@ Source: `web/usage-bills.tsx`, `web/usage-models.tsx`, `web/hooks.ts`, `src/cont
 
 **Models.** Tokens, and what they would cost at the providers’ API prices. Each table gives a row’s share of that and, on a wide page, its tokens and how much came from the cache.
 
+**Cache misses.** What the request before had already sent and the provider’s cache no longer had, when it is more than 2,000 tokens and 5% of the request. New messages are no miss, nor is the first request of a chat. The price is what reading it cost beyond what the cache would have. Each has one cause, the first that holds: “Chat compacted”, “Model or thinking changed”, “Old pictures left out” to fit a request, “Cache expired in a pause” (an hour for Claude, 30 minutes for OpenAI’s models, 5 minutes for others), “Tools changed”, “Instructions changed”, else “Unexplained”. “Of all sent” is the share of all tokens sent to that provider on the days since this is recorded. Gemini through Antigravity is left out, as its client sends many requests for one answer. The days and project picked above hold here too.
+
 **Project.** An agent’s spend goes to the project the agent is in *now*, or its top parent’s; “Agents in no project” for agents in none. An agent that another one started in the repository of another project counts for that project, with those it started itself, wherever the list keeps it. What no agent had counts for the project its owner chose, else for the one with its repository or whose name or repository it is named after (“acme-files” for “acme”), else it stands by itself. Scheduled jobs already in a project count there; jobs without a project of their own are grouped together. Moving an agent to another project moves all its past spend with it. “API price” leaves out models paid by key, which are billed. The table is shown only while no project is selected.
 
 **Model.** One row per model that answered, by its display name. This includes models the owner never chose: the judge’s small model has its own row.
@@ -75,7 +79,7 @@ Source: `web/usage-bills.tsx`, `web/usage-models.tsx`, `web/hooks.ts`, `src/cont
 
 **Metered sandbox comparison (`sandbox_report`).** Agents also have a read-only `sandbox_report` tool that compares the owner’s Cloudflare, E2B and Sailbox agents over a time window: active turn hours, metered USD, cost per active agent-hour, start and wake times, failures, unfinished attempts and foreground test durations. With `scope: "trial"`, it covers only randomized trial agents, grouped by their original provider assignment (including the cost of any switch to Cloudflare).
 
-Source: `web/usage-model.ts`, `web/plan-limits.tsx`, `src/usage.ts`, `src/cloudflare-costs.ts`, `src/sandbox-report.ts`, `src/sandbox-report-tool.ts`.
+Source: `web/usage-model.ts`, `web/usage-misses.tsx`, `web/plan-limits.tsx`, `src/usage.ts`, `src/miss-counter.ts`, `src/cache-misses.ts`, `src/miss-task.ts`, `src/cloudflare-costs.ts`, `src/sandbox-report.ts`, `src/sandbox-report-tool.ts`.
 
 ## How it relates to “At API prices” and “Tokens and cost”
 

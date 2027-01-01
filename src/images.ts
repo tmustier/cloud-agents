@@ -1124,7 +1124,7 @@ function leaveOutImages(
       }
       return {
         type: "text",
-        text: "[Audio omitted to fit the request. Use read_audio to hear it again.]",
+        text: `${UNHEARD} Use read_audio to hear it again.]`,
       };
     }
     const index = next++;
@@ -1138,10 +1138,30 @@ function leaveOutImages(
   );
 }
 
+const SEEN = "[You saw image ";
+const UNSEEN = "[You have not seen image ";
+const UNHEARD = "[Audio omitted to fit the request.";
+
+/** How many pictures and recordings `messages` leave out to fit in a request. */
+export function leftOutIn(messages: ReadonlyArray<Message>): number {
+  let count = 0;
+  for (const message of messages) {
+    for (const block of holdsBlocks(message) ? message.content : []) {
+      if (
+        block.type === "text" &&
+        [SEEN, UNSEEN, UNHEARD].some((note) => block.text.startsWith(note))
+      ) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
 function leftOutNote(id: string, seen: boolean): string {
   return seen
-    ? `[You saw image ${id} here. It was taken out afterwards to make room for newer images; what you wrote about it at the time was based on the image itself. To look at it again, unchanged, call view_image with id "${id}".]`
-    : `[You have not seen image ${id}: too many images arrived in this step to show them all. Call view_image with id "${id}" to look at it, a few images per step.]`;
+    ? `${SEEN}${id} here. It was taken out afterwards to make room for newer images; what you wrote about it at the time was based on the image itself. To look at it again, unchanged, call view_image with id "${id}".]`
+    : `${UNSEEN}${id}: too many images arrived in this step to show them all. Call view_image with id "${id}" to look at it, a few images per step.]`;
 }
 
 /** An image reference where a request body holds image data: Anthropic's form, Google's, Pi's own, or a data URL. */

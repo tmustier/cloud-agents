@@ -277,6 +277,7 @@ import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
 import { blockingCompaction, providerWithBriefSummaries } from "./brief-summaries";
+import { CacheMisses } from "./miss-counter";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
@@ -818,6 +819,7 @@ export class Agent extends DurableObject<Env> {
   readonly #plans: { [provider: string]: PlanLimits } = {};
   #askedAgyAt = 0;
   readonly #retries: ModelRetries;
+  readonly #cacheMisses: CacheMisses;
   readonly #afterFailedRun = new AfterFailedRun();
   readonly #runControl: RunControl;
   #networkChange = Promise.resolve();
@@ -837,6 +839,7 @@ export class Agent extends DurableObject<Env> {
     this.#ownDrafts = ownDrafts(ctx.storage.kv);
     this.#overtakes = overtakeQueue(ctx.storage.kv);
     this.#retries = new ModelRetries(ctx.storage.kv);
+    this.#cacheMisses = new CacheMisses(ctx.storage.kv);
     this.#runControl = new RunControl(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
       async () => {
@@ -1636,7 +1639,9 @@ export class Agent extends DurableObject<Env> {
                   providerWithBriefSummaries(
                     providerWithoutRambling(
                       this.#retries.wrap(
-                        providerWithModes(providerWithSummaryCache(provider), selected),
+                        this.#cacheMisses.wrap(
+                          providerWithModes(providerWithSummaryCache(provider), selected),
+                        ),
                       ),
                     ),
                   ),
@@ -8028,6 +8033,7 @@ export class Agent extends DurableObject<Env> {
     const usage = sumUsage(models);
     const { kv } = this.ctx.storage;
     const { ended, owed, outcome } = reportProjectionOf(this.#turn());
+    const misses = this.#cacheMisses.total;
     const report: AgentFleetReport = {
       status: deriveAgentRunState({
         busy,
@@ -8038,6 +8044,7 @@ export class Agent extends DurableObject<Env> {
       sandbox: this.#runnerTarget !== undefined ? this.#runnerTarget.running : this.sandbox.running,
       pendingApprovals: 0,
       models: usageByModel(models),
+      ...(misses !== undefined && { misses }),
       usageInput: usage.input,
       usageOutput: usage.output,
       usageCost: usage.cost,

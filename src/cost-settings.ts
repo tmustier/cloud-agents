@@ -15,6 +15,9 @@ export type CostAlerts = {
   day: number;
 };
 
+/** When what one provider's cache missed in a day calls for a look, in dollars at its API's prices. */
+export type CacheAlerts = { then: AfterJump; day: number };
+
 /** After how many minutes a sandbox stops once nothing happens there. */
 export type SandboxSleep = {
   /** Since its agent's last command. */
@@ -25,10 +28,12 @@ export type SandboxSleep = {
   used: number;
 };
 
-export type CostSettings = { alerts: CostAlerts; sleep: SandboxSleep };
+export type CostSettings = { alerts: CostAlerts; sleep: SandboxSleep; cache: CacheAlerts };
 
 // agent-default (not a user rule): 2026-12-30 — new installations default to report-only cost alerts.
 export const USUAL_ALERTS: CostAlerts = { then: "report", times: 3, least: 3, day: 10 };
+// agent-default (not a user rule): 2027-01-01 — Thomas asked for an agent once misses "exceed a certain amount". In the last week of 2026 a provider's ordinary days missed $65 to $255, and the day GPT's pictures were left out $2,800.
+export const USUAL_CACHE_ALERTS: CacheAlerts = { then: "report", day: 300 };
 // agent-default (not a user rule): 2026-12-28 — Thomas chose these.
 export const USUAL_SLEEP: SandboxSleep = { quiet: 1, programs: 5, used: 20 };
 
@@ -54,24 +59,31 @@ function sleepOf({ quiet, programs, used }: JsonObject): SandboxSleep | undefine
     : undefined;
 }
 
+function cacheOf({ then, day }: JsonObject): CacheAlerts | undefined {
+  return isAfterJump(then) && isAmount(day, 0) ? { then, day } : undefined;
+}
+
 /** The parts of the settings that `body` sets, each whole; undefined when it holds none or a wrong one. */
-export function parseCostSettings({
-  alerts,
-  sleep,
-}: JsonObject): Partial<CostSettings> | undefined {
-  const next = {
-    alerts: isJsonObject(alerts) ? alertsOf(alerts) : undefined,
-    sleep: isJsonObject(sleep) ? sleepOf(sleep) : undefined,
+export function parseCostSettings(body: JsonObject): Partial<CostSettings> | undefined {
+  const next: Partial<CostSettings> = {};
+  const take = <Part extends keyof CostSettings>(
+    part: Part,
+    parse: (value: JsonObject) => CostSettings[Part] | undefined,
+  ): boolean => {
+    const value = body[part];
+    if (value === undefined) {
+      return true;
+    }
+    const parsed = isJsonObject(value) ? parse(value) : undefined;
+    if (parsed !== undefined) {
+      next[part] = parsed;
+    }
+    return parsed !== undefined;
   };
-  const isWrong =
-    (alerts !== undefined && next.alerts === undefined) ||
-    (sleep !== undefined && next.sleep === undefined);
-  return isWrong || (next.alerts === undefined && next.sleep === undefined)
-    ? undefined
-    : {
-        ...(next.alerts !== undefined && { alerts: next.alerts }),
-        ...(next.sleep !== undefined && { sleep: next.sleep }),
-      };
+  const isRight = [take("alerts", alertsOf), take("sleep", sleepOf), take("cache", cacheOf)].every(
+    Boolean,
+  );
+  return isRight && Object.keys(next).length > 0 ? next : undefined;
 }
 
 /** How long all of `sleep` can last at most. */
