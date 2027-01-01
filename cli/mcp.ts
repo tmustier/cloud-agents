@@ -52,7 +52,7 @@ function loadLocalConfig(configDir: string): LoadedConfig {
   const path = cliConfigPath(configDir);
   if (!existsSync(path)) {
     throw new Error(
-      "Not configured yet. Run onboarding_configure_cli (or `cloud-agents config <url> <token>`) first.",
+      "Not configured yet. Run onboarding_configure_cli (or `cloud-agents config <url> --token-stdin`) first.",
     );
   }
   const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
