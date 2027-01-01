@@ -13155,7 +13155,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("keeps the message box above the keyboard of an iPhone on its side while the microphone is awaited", async () => {
+  it("keeps the message box above the keyboard of an iPhone on its side while the microphone is awaited, and when it is refused", async () => {
     const id = await start("Prune the quince");
     await says(id, "assistant", "You said: Prune the quince");
     const { page, until, during } = await openPage(
@@ -13163,6 +13163,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       { width: 402, height: 812 },
       readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
     );
+    const isInSight = () =>
+      until(`(() => {
+        const { top, bottom } = document.querySelector(".chat > .dock").getBoundingClientRect();
+        return keyboardTop() < innerHeight && bottom <= keyboardTop() && top >= 0;
+      })()`);
     await during(async () => {
       await page.run(`navigator.mediaDevices.getUserMedia = () => new Promise(() => {})`);
       for (const [width, height] of [
@@ -13180,12 +13185,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `keyboardTop() < ${height / 2} && parseFloat(document.documentElement.style.getPropertyValue("--page-height")) <= keyboardTop()`,
         );
         await until(`document.querySelector(".chat .field[data-roomy]") !== null`);
-        const { value } = await page.run(`(() => {
-          const { top, bottom } = document.querySelector(".chat > .dock").getBoundingClientRect();
-          return { isAbove: bottom <= keyboardTop(), isWhole: top >= 0 };
-        })()`);
-        expect(value).toEqual({ isAbove: true, isWhole: true });
+        await isInSight();
       }
+      await page.run(
+        `navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("No", "NotAllowedError"))`,
+      );
+      await page.run(`document.querySelector(".chat .voice button").click()`);
+      await until(`document.querySelector(".chat .voice") === null`);
+      await page.run(`document.querySelector(".chat [contenteditable]").focus()`);
+      await page.run(`document.querySelector('.chat [aria-label="Dictate message"]').click()`);
+      await until(`document.querySelector(".chat .box .notice") !== null`);
+      await isInSight();
+    });
+  });
+
+  it("keeps the bar of a screen in sight after a jump to a heading, whatever overflows the page meanwhile", async () => {
+    const { page, until, during } = await openPage("/settings", { width: 402, height: 812 });
+    await during(async () => {
+      await until(`document.querySelector(".settings-page .bar") !== null`);
+      await page.run(`(() => {
+        const taller = document.createElement("div");
+        taller.style.cssText = "display: block; position: absolute; top: 0; width: 1px; height: 2000px";
+        const main = document.querySelector("main");
+        main.append(taller);
+        globalThis.hasMoved = false;
+        main.addEventListener("scroll", () => { globalThis.hasMoved = true; });
+        document.querySelector('[data-part="platform"]').scrollIntoView({ block: "start" });
+      })()`);
+      await until(`globalThis.hasMoved`);
+      await until(
+        `document.querySelector(".settings-page .bar").getBoundingClientRect().top === 0`,
+      );
     });
   });
 

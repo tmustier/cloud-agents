@@ -36,6 +36,8 @@ const [width = "402", height = "780"] = positionals;
 const LAST_ACTIONS = 6;
 /** Below this width the page is laid out for a phone, as in web/page.css. */
 const NARROW = 860;
+/** And below this height, as of a phone on its side. */
+const LOW = 500;
 async function preview(phone) {
   const page = spawn(process.execPath, [join(root, "scripts/preview-page.mjs"), "0"], {
     cwd: root,
@@ -90,7 +92,7 @@ const run = mkdtempSync(join(tmpdir(), "test-ui-"));
 const trace = join(run, "trace.bin");
 const started = performance.now();
 
-const { page, url } = await preview(Number(width) < NARROW);
+const { page, url } = await preview(Number(width) < NARROW || Number(height) < LOW);
 const start = new URL(at, url);
 if (start.origin !== url) {
   throw new Error("--at needs a page in the preview, such as /a/patches");

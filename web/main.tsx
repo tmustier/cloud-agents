@@ -544,6 +544,8 @@ function Page() {
           data-place={under}
           data-menu={menu.isOpen ? "open" : undefined}
           data-menu-cut={menu.isAtOnce ? "" : undefined}
+          // A jump to a heading also scrolls what hides its overflow, and nobody could scroll that back.
+          onScroll={({ currentTarget }) => currentTarget.scrollTo({ behavior: "instant", top: 0 })}
         >
           <Palette agents={agents ?? []} selected={route.id} />
           <LaterDialog agents={agents ?? []} />
