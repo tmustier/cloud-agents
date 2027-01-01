@@ -15,7 +15,7 @@ export type StoredFile = {
   file: File;
   draft: string;
   to: string | undefined;
-  owner: string;
+  owner?: string;
   at: number;
 };
 
@@ -90,6 +90,10 @@ async function within<T>(
     return undefined;
   }
 }
+
+/** Whether `value` may be `owner`'s. Either is unnamed until the Worker has said who is signed in. */
+export const isFor = (value: { owner?: unknown }, owner: string | undefined): boolean =>
+  value.owner === undefined || owner === undefined || value.owner === owner;
 
 export const isSameStamp = (one: unknown, other: Stamp): boolean =>
   isStoredObject(one) && one.at === other.at && one.generation === other.generation;
@@ -188,11 +192,13 @@ const isStoredFile = (value: unknown): value is StoredFile =>
   "arrayBuffer" in value.file &&
   "draft" in value &&
   typeof value.draft === "string" &&
-  "owner" in value &&
-  typeof value.owner === "string";
+  (!("owner" in value) || typeof value.owner === "string");
 
 /** The file that was picked for the chip `id`, if the device still has it for `owner`. */
-export async function fileAt(id: string, owner: string): Promise<StoredFile | undefined> {
+export async function fileAt(
+  id: string,
+  owner: string | undefined,
+): Promise<StoredFile | undefined> {
   const found = await within<unknown>(
     FILES,
     "readonly",
@@ -203,7 +209,7 @@ export async function fileAt(id: string, owner: string): Promise<StoredFile | un
     undefined,
   );
   const stored = found?.value;
-  return isStoredFile(stored) && stored.owner === owner ? stored : undefined;
+  return isStoredFile(stored) && isFor(stored, owner) ? stored : undefined;
 }
 
 export async function dropFile(id: string): Promise<void> {
@@ -214,7 +220,7 @@ export async function dropFile(id: string): Promise<void> {
 export async function tidyStore(owner: string, since: number): Promise<void> {
   const isOld = (value: unknown, dated: boolean) =>
     !isStoredObject(value) ||
-    value["owner"] !== owner ||
+    !isFor(value, owner) ||
     (dated && (typeof value["at"] !== "number" || value["at"] < since));
   for (const name of [SENDS, FILES]) {
     await within<void>(

@@ -21,6 +21,7 @@ import {
   dropSend,
   fileAt,
   forgetStore,
+  isFor,
   isSameStamp,
   keepSend,
   keepsFiles,
@@ -420,7 +421,7 @@ async function withFiles(
       if (uploadedFile(chip) !== undefined || uploadPhaseOf(chip.id)?.state === "going") {
         continue;
       }
-      const stored = owner === undefined ? undefined : await fileAt(chip.id, owner);
+      const stored = await fileAt(chip.id, owner);
       signal.throwIfAborted();
       if (stored === undefined) {
         throw new Error(`${chip.label} is no longer on this device. Add it again.`);
@@ -584,10 +585,7 @@ async function sendAgain(kept: Kept): Promise<void> {
   }
 }
 
-const isOwnersHere = ({ owner }: Kept): boolean => {
-  const here = currentOwner();
-  return owner === undefined || here === undefined || owner === here;
-};
+const isOwnersHere = (kept: Kept): boolean => isFor(kept, currentOwner());
 
 function sendEachAgain(found: Iterable<Kept>): void {
   const waiting = [...found].toSorted((a, b) => a.at - b.at);
@@ -605,16 +603,18 @@ const FILE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Sends what only the second copy still has. */
 async function sendFromCopies(): Promise<void> {
   const owner = currentOwner();
-  if (owner === undefined || !keepsFiles()) {
+  if (!keepsFiles()) {
     return;
   }
-  await tidyStore(owner, Date.now() - FILE_MS);
+  if (owner !== undefined) {
+    await tidyStore(owner, Date.now() - FILE_MS);
+  }
   const copies = await sendsKept();
   if (!stillSignedInHere(owner)) {
     return;
   }
   const lost = [...copies].flatMap(([key, value]) =>
-    isPosted(value, key) && value.owner === owner && !going.has(key) && !hasUnsent(nameOf(key))
+    isPosted(value, key) && isOwnersHere(value) && !going.has(key) && !hasUnsent(nameOf(key))
       ? [value]
       : [],
   );

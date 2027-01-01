@@ -8,7 +8,7 @@ import type { FileChip, Message } from "./draft.ts";
 import { isLost, nextChance, NO_CONNECTION, waitTimes } from "./connection.ts";
 import type { HearWaits } from "./connection.ts";
 import { checkOwner, onDeparture, session } from "./owner.ts";
-import { dropFile, fileAt, keepFile } from "./outbox-store.ts";
+import { dropFile, fileAt, isFor, keepFile } from "./outbox-store.ts";
 import { keepUpload } from "./media.ts";
 
 // Models refuse larger pictures (`src/message-images.ts`), and a phone's camera takes them.
@@ -201,9 +201,13 @@ export async function startUpload(
   const send = async (): Promise<TimelineFile> => {
     try {
       way.signal.throwIfAborted();
-      if (owner !== undefined) {
-        void keepFile(id, { file: source, draft, to, owner, at: Date.now() });
-      }
+      void keepFile(id, {
+        file: source,
+        draft,
+        to,
+        at: Date.now(),
+        ...(owner !== undefined && { owner }),
+      });
       const fitted = await fitting(source, way.signal);
       way.signal.throwIfAborted();
       const file = await post(fitted);
@@ -315,16 +319,12 @@ export const unknownFiles = (message: Message): Array<string> =>
 
 /** Goes on with the files of `message` that the device still has from an earlier page. */
 export async function resumeUploads(message: Message, draft: string): Promise<void> {
-  const owner = session?.owner;
-  if (owner === undefined) {
-    return;
-  }
   await Promise.all(
     fileChipsOf(message)
       .filter(isUnknown)
       .map(async (chip) => {
-        const stored = await fileAt(chip.id, owner);
-        if (stored !== undefined && isUnknown(chip) && session?.owner === owner) {
+        const stored = await fileAt(chip.id, session?.owner);
+        if (stored !== undefined && isUnknown(chip) && isFor(stored, session?.owner)) {
           startUpload(chip, stored.file, { draft, to: stored.to }).catch(() => {});
         }
       }),

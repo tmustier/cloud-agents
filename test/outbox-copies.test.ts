@@ -1,5 +1,5 @@
 import type { Posted } from "../web/outbox.ts";
-import type { Stamp, Stored, StoredFile } from "../web/outbox-store.ts";
+import type { isFor, Stamp, Stored, StoredFile } from "../web/outbox-store.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { storage } from "./page-data.ts";
@@ -20,7 +20,8 @@ const isSameStamp = (one: unknown, other: Stamp) =>
   "generation" in one &&
   one.generation === other.generation;
 
-vi.mock("../web/outbox-store.ts", () => ({
+vi.mock("../web/outbox-store.ts", async (original) => ({
+  isFor: (await original<{ isFor: typeof isFor }>()).isFor,
   isSameStamp,
   keepsFiles: () => copies.works,
   keepSend: async (key: string, value: Stamp, isUpdate: boolean): Promise<Stored> => {
@@ -52,22 +53,30 @@ vi.mock("../web/outbox-store.ts", () => ({
 
 const body = { text: "Hello", files: [], steer: true, id: "m1" };
 const message: Posted = { kind: "message", key: "m1", agent: "a", written: ["Hello"], body };
+const source = new File(["picture"], "photo.gif", { type: "image/gif" });
+const chip = { kind: "file" as const, id: "picked", label: source.name, type: source.type };
+const arrived: TimelineFile = {
+  id: "remote",
+  name: source.name,
+  contentType: source.type,
+  size: 7,
+};
 const lost = new TypeError("Load failed");
 const messages = () =>
   Array.from({ length: device.length }, (_, index) => device.key(index) ?? "").filter((name) =>
     name.startsWith("unsent/message/"),
   );
 
-async function openPage() {
+async function openPage(person = "ada", isNamed = true) {
   vi.resetModules();
   vi.stubGlobal("window", new EventTarget());
   const owner = await import("../web/owner.ts");
   owner.readDeviceSession();
   if (owner.session === undefined) {
-    owner.reserveSession("ada");
+    owner.reserveSession(isNamed ? person : undefined);
   }
   const { api } = await import("../web/api.ts");
-  vi.spyOn(api, "whoami").mockResolvedValue({ owner: "ada", role: "member", displayName: "Ada" });
+  vi.spyOn(api, "whoami").mockResolvedValue({ owner: person, role: "member", displayName: "Ada" });
   vi.spyOn(api, "keepDraft").mockResolvedValue({ count: 0 });
   const send = vi.spyOn(api, "send").mockResolvedValue({ operationId: "one" });
   const start = vi.spyOn(api, "start").mockResolvedValue({ id: "made" });
@@ -91,7 +100,10 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", device);
   vi.stubGlobal("sessionStorage", tab);
   vi.stubGlobal("navigator", {});
-  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), { visibilityState: "visible", querySelector: () => null }),
+  );
   tab.clear();
   device.clear();
   copies.sends.clear();
@@ -140,6 +152,39 @@ it("goes on trying through lost answers when only the second copy is left, and a
   expect(messages()).toEqual([]);
 });
 
+it("sends what was queued with its picture before the device knew who is signed in", async () => {
+  const written = ["Look", chip];
+  const first = await openPage("ada", false);
+  first.upload.mockRejectedValue(lost);
+  first.uploads.startUpload(chip, source, { draft: "a", to: undefined }).catch(() => {});
+  first.box.hold({ ...message, written });
+  await vi.advanceTimersByTimeAsync(1);
+  loseValues();
+  expect([...copies.sends.values(), ...copies.files.values()]).not.toContainEqual(
+    expect.objectContaining({ owner: expect.anything() }),
+  );
+
+  tab.clear();
+  device.clear();
+  const again = await openPage();
+  again.upload.mockResolvedValue(arrived);
+  again.box.sendWhatWaits();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(again.send.mock.calls.map(([, { files }]) => files)).toEqual([["remote"]]);
+});
+
+it("leaves what somebody else queued", async () => {
+  const first = await openPage();
+  first.box.hold(message);
+  await vi.advanceTimersByTimeAsync(1);
+  tab.clear();
+  device.clear();
+  const again = await openPage("bob");
+  again.box.sendWhatWaits();
+  await vi.runAllTimersAsync();
+  expect(again.send).not.toHaveBeenCalled();
+});
+
 it("does not send what another tab sent or took back meanwhile", async () => {
   const page = await openPage();
   page.box.hold(message);
@@ -165,15 +210,6 @@ it("takes its second copy off the device with the sign-in", async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(copies.sends.size).toBe(0);
 });
-
-const source = new File(["picture"], "photo.gif", { type: "image/gif" });
-const chip = { kind: "file" as const, id: "picked", label: source.name, type: source.type };
-const arrived: TimelineFile = {
-  id: "remote",
-  name: source.name,
-  contentType: source.type,
-  size: 7,
-};
 
 it("waits with a picture for a connection, and says so", async () => {
   const page = await openPage();

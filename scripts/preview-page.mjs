@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
@@ -3859,14 +3860,13 @@ const serve = async (request, response) => {
   response.setHeader("x-preview-build", buildId);
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
   if (pathname === "/api/files" && request.method === "POST") {
-    const chunks = [];
-    for await (const chunk of request) {
-      chunks.push(chunk);
+    const body = await new Response(Readable.toWeb(request)).bytes().catch(() => undefined);
+    if (body === undefined) {
+      return;
     }
     const id = randomUUID();
     const name = searchParams.get("name") ?? "file";
     const type = request.headers["content-type"] ?? "application/octet-stream";
-    const body = Buffer.concat(chunks);
     PREVIEW_FILES.set(id, { type, name, body });
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ id, name, contentType: type, size: body.length }));
