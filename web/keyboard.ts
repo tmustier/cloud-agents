@@ -431,7 +431,11 @@ export function followKeyboard(viewport: VisualViewport): void {
     },
     { capture: true },
   );
-  viewport.addEventListener("resize", follow);
+  viewport.addEventListener("resize", () => {
+    keptCache = undefined;
+    turnedCache = undefined;
+    follow();
+  });
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", refocus);
   document.addEventListener("focusout", refocus);
