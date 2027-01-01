@@ -7,12 +7,21 @@ import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   before,
   copiesOf,
+  flushDraft,
   watchCopies,
   holdDraft,
   keepWhileSent,
@@ -109,6 +118,8 @@ const chipsOf = (picked: ReadonlyArray<File>) =>
     file,
   }));
 
+const toText = (value: Message) => toSend(value).text;
+
 const saidIn = (message: Message): string =>
   JSON.stringify([toSend(message).text, fileChipsOf(message).map(({ id }) => id)]);
 
@@ -167,7 +178,7 @@ export function MessageBox({
   const [failed, setFailed] = useState<Problem>();
   useEffect(() => {
     if (!isCovered) {
-      storeDraft(draft, message);
+      storeDraft(draft, message, true);
     }
   }, [draft, message, isCovered]);
   const [lookedFor, setLookedFor] = useState<ReadonlySet<string>>(() => new Set());
@@ -180,11 +191,15 @@ export function MessageBox({
       );
     }
   }, [isLooking, message, draft]);
+  useEffect(() => {
+    if (isCovered) {
+      flushDraft(draft);
+    }
+  }, [draft, isCovered]);
   const isTouched = useRef(false);
-  const copies = useSyncExternalStore(
-    (notify) => watchCopies(draft, notify),
-    () => copiesOf(draft),
-  );
+  const subscribeCopies = useCallback((notify: () => void) => watchCopies(draft, notify), [draft]);
+  const getCopies = useCallback(() => copiesOf(draft), [draft]);
+  const copies = useSyncExternalStore(subscribeCopies, getCopies);
   const switchDraft = async () => {
     const selected = await newerDraft(draft, () => isOpen.current, true);
     if (selected !== undefined && isOpen.current) {
@@ -271,11 +286,20 @@ export function MessageBox({
 
   const attach = ({ chip, file }: ReturnType<typeof chipsOf>[number]) =>
     startUpload(chip, file, { draft, to: uploadTo });
-  const withoutChip = (chip: FileChip) => {
+  const withoutChip = useCallback((chip: FileChip) => {
     stopUpload(chip);
     isTouched.current = true;
     setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== chip.id));
-  };
+  }, []);
+  const renderChip = useCallback(
+    (chip: MessageChip) =>
+      chip.kind === "file" ? (
+        <FileChipView chip={chip} to={uploadTo} onRemove={() => withoutChip(chip)} />
+      ) : (
+        <MessageChipView chip={chip} />
+      ),
+    [uploadTo, withoutChip],
+  );
 
   const { text } = toSend(message);
   const chips = fileChipsOf(message);
@@ -468,14 +492,8 @@ export function MessageBox({
         restoreUploads(next);
         setMessage(next);
       }}
-      toText={(value) => toSend(value).text}
-      renderChip={(chip) =>
-        chip.kind === "file" ? (
-          <FileChipView chip={chip} to={uploadTo} onRemove={() => withoutChip(chip)} />
-        ) : (
-          <MessageChipView chip={chip} />
-        )
-      }
+      toText={toText}
+      renderChip={renderChip}
       chipDeletion="select"
       submitShortcut={touch.matches ? "mod-enter" : "enter"}
       readOnly={pending}
@@ -654,48 +672,50 @@ export function MessageBox({
               }
             }}
           />
-          <Menu.Root
-            open={isMenuOpen}
-            modal={false}
-            onOpenChange={(open, details) => {
-              const current = sendPhaseRef.current;
-              if (
-                !open &&
-                ((current.state === "menuOpen" && current.press?.isHeld() === true) ||
-                  current.state === "clickSpent") &&
-                details.reason === "outside-press"
-              ) {
-                return;
-              }
-              transitionSendPhase(open ? { state: "menuOpen" } : { state: "idle" });
-            }}
-          >
-            <Menu.Portal>
-              <Menu.Positioner anchor={field} side="top" align="end" sideOffset={8}>
-                <Menu.Popup className="send-menu" finalFocus={!touch.matches}>
-                  <Menu.Item
-                    data-send-action="queue"
-                    icon={<ScheduleSendIcon />}
-                    onPointerDown={clearClickSpent}
-                    onClick={() => {
-                      if (sendPhaseRef.current.state === "clickSpent") {
-                        clearClickSpent();
-                        return;
-                      }
-                      if (queue !== undefined) {
-                        void submit(queue);
-                      }
-                    }}
-                  >
-                    <span className="send-menu-item">
-                      <span>Queue after this run</span>
-                      <KeysView keys={QUEUE_SHORTCUT} />
-                    </span>
-                  </Menu.Item>
-                </Menu.Popup>
-              </Menu.Positioner>
-            </Menu.Portal>
-          </Menu.Root>
+          {canQueue && (
+            <Menu.Root
+              open={isMenuOpen}
+              modal={false}
+              onOpenChange={(open, details) => {
+                const current = sendPhaseRef.current;
+                if (
+                  !open &&
+                  ((current.state === "menuOpen" && current.press?.isHeld() === true) ||
+                    current.state === "clickSpent") &&
+                  details.reason === "outside-press"
+                ) {
+                  return;
+                }
+                transitionSendPhase(open ? { state: "menuOpen" } : { state: "idle" });
+              }}
+            >
+              <Menu.Portal>
+                <Menu.Positioner anchor={field} side="top" align="end" sideOffset={8}>
+                  <Menu.Popup className="send-menu" finalFocus={!touch.matches}>
+                    <Menu.Item
+                      data-send-action="queue"
+                      icon={<ScheduleSendIcon />}
+                      onPointerDown={clearClickSpent}
+                      onClick={() => {
+                        if (sendPhaseRef.current.state === "clickSpent") {
+                          clearClickSpent();
+                          return;
+                        }
+                        if (queue !== undefined) {
+                          void submit(queue);
+                        }
+                      }}
+                    >
+                      <span className="send-menu-item">
+                        <span>Queue after this run</span>
+                        <KeysView keys={QUEUE_SHORTCUT} />
+                      </span>
+                    </Menu.Item>
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          )}
         </Composer.InputGroup>
         {dropIn !== null &&
           createPortal(

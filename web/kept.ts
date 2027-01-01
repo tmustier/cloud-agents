@@ -3,6 +3,7 @@ import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { Known } from "../clients/pi-roam/shared/chat-model.ts";
 import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
+import type { SinceAsked } from "../src/since-asked.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import { parseSharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
@@ -100,11 +101,13 @@ type BootPayload = {
   models?: Models;
   workspace?: Workspace;
   chat?: { id: string; snapshot: Extract<TimelineEvent, { type: "snapshot" }> };
+  sinceAsked?: { id: string; updatedAt: number; since: SinceAsked };
 };
 
 let bootRead = false;
 let bootedAt = 0;
 let bootedChatId: string | undefined;
+let bootedBrief: { id: string; updatedAt: number; since: SinceAsked } | undefined;
 
 const hasDevice = (): boolean => typeof document !== "undefined";
 
@@ -387,6 +390,15 @@ function ensureBoot(): void {
         bootedChatId = boot.chat.id;
       }
     }
+    if (
+      boot.sinceAsked !== undefined &&
+      typeof boot.sinceAsked.id === "string" &&
+      typeof boot.sinceAsked.updatedAt === "number" &&
+      Array.isArray(boot.sinceAsked.since?.before) &&
+      Array.isArray(boot.sinceAsked.since?.sent)
+    ) {
+      bootedBrief = boot.sinceAsked;
+    }
   } catch {
     // Ignore malformed bootstrap payload; regular API fetches recover.
   }
@@ -402,6 +414,14 @@ export function wasBootedFresh(): boolean {
 export function isBootedChat(id: string): boolean {
   ensureBoot();
   return bootedChatId === id && wasBootedFresh();
+}
+
+/** The Focus card brief included in the HTML bootstrap, when it matches `id` and `updatedAt`. */
+export function bootedSinceAsked(id: string, updatedAt: number): SinceAsked | undefined {
+  ensureBoot();
+  return bootedBrief?.id === id && bootedBrief.updatedAt === updatedAt
+    ? bootedBrief.since
+    : undefined;
 }
 
 /** A chat as it last showed on this device, or as `fetchAhead` found it. */
@@ -968,6 +988,7 @@ ownerSignal.addEventListener("abort", () => {
   readDeviceList = true;
   bootedAt = 0;
   bootedChatId = undefined;
+  bootedBrief = undefined;
   chats.clear();
   chatVersions.clear();
   notedAt = 0;

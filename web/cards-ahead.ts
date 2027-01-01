@@ -240,7 +240,7 @@ export function useCardsAhead(
   place: Place | undefined,
   at?: string,
 ): void {
-  const cards = cardsAhead(items, place, at);
+  const cards = place === "focus" ? cardsAhead(items, place, at) : items.slice(0, 1);
   const key = cards.map((item) => `${item.key} ${item.agent.updatedAt}`).join("\n");
   useEffect(() => {
     if (!key) {

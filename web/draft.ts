@@ -275,6 +275,8 @@ const retryOf = ({ message, offered }: Kept): Pending | undefined =>
 const MOST_UNANSWERED = 200;
 // agent-default (not a user rule): 2026-12-26 — how long writing rests before the Worker is given the draft.
 const SAVE_MS = 700;
+// agent-default (not a user rule): 2027-01-01 — how long typing rests before drafts are written to Web Storage.
+const WRITE_MS = 250;
 /** Browsers send no more than this with a request that outlives its page. */
 const MOST_AFTER_PAGE = 60_000;
 
@@ -287,6 +289,9 @@ export type DraftSyncPhase =
 
 type DraftRuntime = {
   due?: ReturnType<typeof setTimeout>;
+  flushDue?: ReturnType<typeof setTimeout>;
+  dirty?: boolean;
+  persistedName?: string | undefined;
   saving?: Promise<void>;
   stopSaving?: AbortController;
   /** How many other copies the Worker had once the last one here was sent or cleared. */
@@ -354,12 +359,25 @@ function unsavedName(key: string, kept: Kept | undefined): string | undefined {
 }
 
 function write(key: string, kept: Kept | undefined): void {
+  const runtime = runtimes.get(key);
   if (!stillSignedInHere()) {
+    if (runtime !== undefined) {
+      clearTimeout(runtime.flushDue);
+      delete runtime.flushDue;
+      runtime.dirty = false;
+      delete runtime.persistedName;
+    }
     return;
   }
-  const previous = unsavedName(key, read(key));
+  const previous = runtime?.dirty === true ? runtime.persistedName : unsavedName(key, read(key));
+  if (runtime !== undefined) {
+    clearTimeout(runtime.flushDue);
+    delete runtime.flushDue;
+    runtime.dirty = false;
+    delete runtime.persistedName;
+  }
   const next = unsavedName(key, kept);
-  const box = runtimes.get(key)?.box;
+  const box = runtime?.box;
   if (box) {
     box.latest = kept;
   }
@@ -375,6 +393,69 @@ function write(key: string, kept: Kept | undefined): void {
       const { pending: _, ...draft } = kept;
       putUnsentJson(next, writtenJson(draft));
     }
+  }
+}
+
+function writeDeferred(key: string, current: Kept | undefined, kept: Kept): void {
+  if (!stillSignedInHere()) {
+    return;
+  }
+  attachFlushListeners();
+  const runtime = runtimeOf(key);
+  if (runtime.dirty !== true) {
+    runtime.persistedName = unsavedName(key, current);
+    runtime.dirty = true;
+  }
+  if (runtime.box) {
+    runtime.box.latest = kept;
+  }
+  clearTimeout(runtime.flushDue);
+  runtime.flushDue = setTimeout(() => flushDraft(key), WRITE_MS);
+}
+
+/** Writes any debounced storage edit for `key` synchronously. */
+export function flushDraft(key: string): void {
+  const runtime = runtimes.get(key);
+  if (runtime?.dirty !== true) {
+    return;
+  }
+  clearTimeout(runtime.flushDue);
+  delete runtime.flushDue;
+  if (runtime.box?.latest !== undefined) {
+    write(key, runtime.box.latest);
+  } else {
+    runtime.dirty = false;
+    delete runtime.persistedName;
+  }
+}
+
+function flushDrafts(): void {
+  for (const [key, runtime] of runtimes) {
+    if (runtime.dirty === true) {
+      flushDraft(key);
+    }
+  }
+}
+
+let flushListenersAttached = false;
+function attachFlushListeners(): void {
+  if (flushListenersAttached) {
+    return;
+  }
+  flushListenersAttached = true;
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", flushDrafts, { signal: ownerSignal });
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.visibilityState === "hidden") {
+          flushDrafts();
+        }
+      },
+      { signal: ownerSignal },
+    );
   }
 }
 
@@ -489,6 +570,7 @@ function saveCompetingDrafts(): void {
 
 /** Serialises this tab's saves. Acknowledging a prior edit advances the base, not the current text. */
 function save(key: string): Promise<void> {
+  flushDraft(key);
   const runtime = runtimeOf(key);
   clearTimeout(runtime.due);
   delete runtime.due;
@@ -561,7 +643,7 @@ function saveSoon(key: string): void {
 }
 
 /** Keeps what the box for `key` holds: in this tab at once, on the Worker soon. */
-export function storeDraft(key: string, message: Message): void {
+export function storeDraft(key: string, message: Message, defer = false): void {
   const kept = read(key);
   const leaving = isFlying(key) ? kept?.leaving : undefined;
   const previous = kept === undefined ? [] : messageOf(kept);
@@ -580,15 +662,25 @@ export function storeDraft(key: string, message: Message): void {
   ) {
     return;
   }
-  write(key, {
+  const runtime = runtimes.get(key);
+  const edit =
+    kept !== undefined && !kept.isSaved && kept.edit !== undefined && runtime?.saving === undefined
+      ? kept.edit
+      : crypto.randomUUID();
+  const nextKept: Kept = {
     message,
     revision: kept?.revision ?? "",
-    edit: crypto.randomUUID(),
+    edit,
     isSaved: false,
     ...(kept?.unanswered !== undefined && { unanswered: kept.unanswered }),
     ...(leaving !== undefined && { leaving }),
     ...(kept?.pending !== undefined && { pending: kept.pending }),
-  });
+  };
+  if (defer && message.length > 0 && runtime?.box !== undefined) {
+    writeDeferred(key, kept, nextKept);
+  } else {
+    write(key, nextKept);
+  }
   saveSoon(key);
 }
 
@@ -618,6 +710,7 @@ export function placeFile(key: string, id: string, file: TimelineFile): void {
  * save after the message takes the place of whatever it left. Call what this resolves to when the send has ended.
  */
 export async function holdDraft(key: string): Promise<() => void> {
+  flushDraft(key);
   const runtime = runtimeOf(key);
   runtime.holds += 1;
   clearTimeout(runtime.due);
@@ -742,6 +835,7 @@ export function takeReturned(key: string, take: (message: Message) => void): () 
   runtime.box = { take };
   return () => {
     if (runtime.box?.take === take) {
+      flushDraft(key);
       delete runtime.box;
     }
   };
@@ -819,9 +913,11 @@ let resumed: string | undefined;
 
 /** What the Worker could not be given stays in this tab, for that writer's next sign-in. */
 export function forgetSavedDrafts(owner?: string, leavesDevice = true): void {
+  flushDrafts();
   resumed = undefined;
   for (const runtime of runtimes.values()) {
     clearTimeout(runtime.due);
+    clearTimeout(runtime.flushDue);
   }
   runtimes.clear();
   competing.clear();
@@ -848,6 +944,7 @@ export function resumeDrafts(owner?: string): void {
 
 /** Gives the Worker every draft it lacks, at once. */
 export function saveDrafts(): void {
+  flushDrafts();
   saveCompetingDrafts();
   for (const key of keysHere()) {
     if ((runtimes.get(key)?.holds ?? 0) === 0) {

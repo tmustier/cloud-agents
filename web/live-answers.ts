@@ -41,8 +41,38 @@ export function answerIn(message: Message, id: string): LiveAnswer | undefined {
   return undefined;
 }
 
+type MessagePart = Exclude<Message[number], string>;
+
+const NO_CHIPS: ReadonlyArray<MessagePart> = [];
+
+function chipsOf(message: Message): Array<MessagePart> {
+  const chips: Array<MessagePart> = [];
+  for (const part of message) {
+    if (typeof part !== "string") {
+      chips.push(part);
+    }
+  }
+  return chips;
+}
+
+function sameChips(before: ReadonlyArray<MessagePart>, after: ReadonlyArray<MessagePart>): boolean {
+  if (before.length !== after.length) {
+    return false;
+  }
+  for (let index = 0; index < before.length; index += 1) {
+    if (before[index] !== after[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const sameAnswer = (one: LiveAnswer | undefined, other: LiveAnswer | undefined) =>
-  JSON.stringify(one) === JSON.stringify(other);
+  one === other ||
+  (one !== undefined &&
+    other !== undefined &&
+    one.text === other.text &&
+    (one.state === other.state || JSON.stringify(one.state) === JSON.stringify(other.state)));
 
 /**
  * Keeps a chat's live pages and its message box in step. What is picked in a page shows as a chip in the box, and only
@@ -50,6 +80,7 @@ const sameAnswer = (one: LiveAnswer | undefined, other: LiveAnswer | undefined) 
  */
 export class LiveAnswers {
   #message: Message = [];
+  #chips: ReadonlyArray<MessagePart> = NO_CHIPS;
   #change: ((change: (now: Message) => Message) => void) | undefined;
   readonly #watching = new Set<() => void>();
   readonly #hearing = new Map<string, (told: Told) => void>();
@@ -83,6 +114,21 @@ export class LiveAnswers {
 
   /** The box holds `message` now. */
   update(message: Message): void {
+    let hasChip = false;
+    for (const part of message) {
+      if (typeof part !== "string") {
+        hasChip = true;
+        break;
+      }
+    }
+    if (!hasChip && this.#chips.length === 0) {
+      return;
+    }
+    const chips = hasChip ? chipsOf(message) : NO_CHIPS;
+    if (sameChips(this.#chips, chips)) {
+      return;
+    }
+    this.#chips = chips;
     this.#message = message;
     for (const changed of this.#watching) {
       changed();

@@ -1,7 +1,7 @@
 import { Composer } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
 import type { MessageChip } from "./draft.ts";
 
@@ -44,7 +44,7 @@ const IDLE_FILES: FileSuggestionsPhase = { state: "idle" };
 const LOADING_FILES: FileSuggestionsPhase = { state: "loading" };
 
 /** What `@` and `/` offer while a message is written. */
-export function Suggestions({
+export const Suggestions = memo(function Suggestions({
   listFiles,
   commands,
   actionsRef,
@@ -156,4 +156,4 @@ export function Suggestions({
       </Composer.SuggestionPortal>
     </Composer.Suggestions>
   );
-}
+});

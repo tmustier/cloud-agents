@@ -1,6 +1,14 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { Message } from "./draft.ts";
+
+function sizeOf(message: Message): number {
+  let total = 0;
+  for (const part of message) {
+    total += typeof part === "string" ? part.length : part.label.length + 4;
+  }
+  return total;
+}
 
 /** Marks the message box `data-roomy` while its text doesn't fit on one line beside the buttons. */
 export function useRoomy(
@@ -9,11 +17,13 @@ export function useRoomy(
   stops: boolean,
   voice: boolean,
 ): void {
-  // When `data-roomy` is off, wrapping to >= 1.5 lines changes `prompt`'s height and triggers the ResizeObserver
-  // before paint, so typing single-line text avoids forcing synchronous layout on every keystroke.
+  const previousSize = useRef(sizeOf(message));
   useLayoutEffect(() => {
+    const size = sizeOf(message);
+    const shrank = size < previousSize.current;
+    previousSize.current = size;
     const element = field.current;
-    if (element !== null && element.hasAttribute("data-roomy")) {
+    if (element !== null && element.hasAttribute("data-roomy") && (size === 0 || shrank)) {
       fit(element);
     }
   }, [field, message]);

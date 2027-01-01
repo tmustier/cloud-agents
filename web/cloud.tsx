@@ -357,22 +357,54 @@ export function PeekingCloud({ isOff }: { isOff: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useThrow(ref);
   useEffect(() => {
+    const cloud = ref.current;
+    const parent = cloud?.parentElement ?? null;
+    if (cloud === null || parent === null) {
+      return undefined;
+    }
+    const room = parent.closest(".start");
+    let rects: { card: DOMRect; cloud: DOMRect } | undefined;
+    const invalidate = () => {
+      rects = undefined;
+    };
+    const resized = new ResizeObserver(invalidate);
+    resized.observe(cloud);
+    resized.observe(parent);
+    if (room !== null) {
+      resized.observe(room);
+    }
     const lookAt = (at: { x: number; y: number } | undefined) => {
-      const cloud = ref.current;
-      const card = cloud?.parentElement?.getBoundingClientRect();
-      if (cloud === null || card === undefined || at === undefined) {
+      if (at === undefined) {
         return;
       }
-      const { left, top, width, height } = cloud.getBoundingClientRect();
-      const middle = left + width / 2;
+      rects ??= {
+        card: parent.getBoundingClientRect(),
+        cloud: cloud.getBoundingClientRect(),
+      };
+      const { card, cloud: box } = rects;
+      if (box.width === 0) {
+        return;
+      }
+      const middle = box.left + box.width / 2;
       const x = Math.min(card.right, Math.max(card.left, at.x)) - middle;
-      const y = at.y - (top + height / 2);
-      const room = x < 0 ? middle - card.left : card.right - middle;
-      cloud.style.setProperty("--look-x", String(x / room));
+      const y = at.y - (box.top + box.height / 2);
+      const roomX = x < 0 ? middle - card.left : card.right - middle;
+      if (roomX === 0) {
+        return;
+      }
+      cloud.style.setProperty("--look-x", String(x / roomX));
       cloud.style.setProperty("--look-y", String(y / (Math.hypot(at.x - middle, y) || 1)));
       cloud.style.setProperty("--moved", `${x * FOLLOWS}px`);
     };
-    const atCaret = () => lookAt(caret());
+    let frame = 0;
+    const atCaret = () => {
+      if (frame === 0) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          lookAt(caret());
+        });
+      }
+    };
     const atMouse = ({ pointerType, clientX, clientY }: PointerEvent) => {
       if (pointerType === "mouse") {
         lookAt({ x: clientX, y: clientY });
@@ -380,9 +412,17 @@ export function PeekingCloud({ isOff }: { isOff: boolean }) {
     };
     document.addEventListener("selectionchange", atCaret);
     window.addEventListener("pointermove", atMouse, { passive: true });
+    window.addEventListener("resize", invalidate, { passive: true });
+    room?.addEventListener("scroll", invalidate, { passive: true });
     return () => {
+      if (frame !== 0) {
+        cancelAnimationFrame(frame);
+      }
+      resized.disconnect();
       document.removeEventListener("selectionchange", atCaret);
       window.removeEventListener("pointermove", atMouse);
+      window.removeEventListener("resize", invalidate);
+      room?.removeEventListener("scroll", invalidate);
     };
   }, []);
   return (

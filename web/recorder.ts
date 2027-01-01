@@ -631,7 +631,7 @@ export function record(): () => void {
   );
   window.addEventListener("keydown", () => acted("key"), heard);
   let path = location.pathname;
-  let loading: ReturnType<typeof setTimeout> | undefined;
+  let stopArrival: (() => void) | undefined;
   stops.push(
     onMoved(() => {
       const from = path;
@@ -645,16 +645,58 @@ export function record(): () => void {
       add("went", { from, by: causeOfMove() });
       watchFrames(1000, "went");
       const at = performance.now();
-      clearTimeout(loading);
-      const isThere = () => {
-        const ms = whole(performance.now() - at);
-        if (document.querySelector(LOADING) === null || ms > 20_000) {
-          add("arrived", { ms });
-        } else {
-          loading = setTimeout(isThere, 100);
+      stopArrival?.();
+      let frame = 0;
+      let observer: MutationObserver | undefined;
+      let fallback: ReturnType<typeof setTimeout> | undefined;
+      const cancel = () => {
+        if (frame !== 0) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        observer?.disconnect();
+        observer = undefined;
+        clearTimeout(fallback);
+        fallback = undefined;
+        if (stopArrival === cancel) {
+          stopArrival = undefined;
         }
       };
-      loading = setTimeout(isThere, 50);
+      const finish = () => {
+        cancel();
+        add("arrived", { ms: whole(performance.now() - at) });
+      };
+      const check = () => {
+        frame = 0;
+        if (signal.aborted) {
+          cancel();
+          return;
+        }
+        const ms = whole(performance.now() - at);
+        if (document.querySelector(LOADING) === null || ms > 20_000) {
+          finish();
+          return;
+        }
+        if (observer === undefined) {
+          const target = document.querySelector("main") ?? document.body;
+          if (target !== null) {
+            observer = new MutationObserver(() => {
+              if (frame === 0) {
+                frame = requestAnimationFrame(check);
+              }
+            });
+            observer.observe(target, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+              attributeFilter: ["class"],
+            });
+          }
+        }
+      };
+      stopArrival = cancel;
+      frame = requestAnimationFrame(check);
+      fallback = setTimeout(finish, 20_000);
       lookSoon();
     }),
   );
@@ -1140,7 +1182,7 @@ export function record(): () => void {
       isOver = true;
       clearTimeout(timer);
       clearTimeout(looking);
-      clearTimeout(loading);
+      stopArrival?.();
       clearTimeout(panned);
       keep(OPEN, undefined);
       keep(UNSENT, undefined);

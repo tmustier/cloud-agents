@@ -146,6 +146,14 @@ const nothing = () => {};
 
 /** What a press does; undefined when it is for whatever has the keyboard, which gets no shortcut that is refused. */
 function toRun(event: KeyboardEvent): (() => void) | undefined {
+  if (
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    document.activeElement?.matches('input, textarea, select, [contenteditable="true"]') === true
+  ) {
+    return undefined;
+  }
   const focus = focusOf(document);
   if (focus === "desktop") {
     return undefined;
@@ -204,9 +212,11 @@ function onKey(event: KeyboardEvent): void {
 
 /** Esc leaves the message box, so that single keys work; one that closes a list of suggestions does only that. */
 function onEscape(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || event.defaultPrevented) {
+    return;
+  }
   const focus = focusOf(document);
-  const isWriting = focus === "message" || focus === "empty message";
-  if (event.key === "Escape" && !event.defaultPrevented && isWriting) {
+  if (focus === "message" || focus === "empty message") {
     document.querySelector<HTMLElement>(":focus")?.blur();
   }
 }

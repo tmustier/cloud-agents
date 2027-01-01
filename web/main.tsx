@@ -25,6 +25,7 @@ import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { followAppearance, useSkyAtTop } from "./color-scheme.ts";
 import { tidyDevice } from "./device.ts";
+import { preloadFastRender } from "./fast-render.ts";
 import { awaitingWriter } from "./draft.ts";
 import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
 import type { SignedOut } from "./owner.ts";
@@ -432,7 +433,7 @@ function Page() {
   useEffect(() => {
     if (hasAgents && navigator.serviceWorker?.controller !== null) {
       // Safari can fetch the same module twice if it is being installed by a new service worker.
-      Promise.all([loadChat(), loadNewAgent()]).catch(() => {});
+      Promise.all([loadChat(), loadNewAgent(), loadFocus()]).catch(() => {});
     }
   }, [hasAgents]);
   const newKey = `${route.fresh} ${route.project ?? ""}`;
@@ -713,6 +714,7 @@ function Account() {
   );
 }
 
+const fastRenderReady = preloadFastRender();
 followAppearance();
 keepShell();
 ignoreRounds();
@@ -739,7 +741,7 @@ if (root !== null) {
     },
   });
   // Until then the cloud of index.html is there; without the code the page draws what it can, and why.
-  await Promise.allSettled([first]);
+  await Promise.allSettled([first, fastRenderReady]);
   drawn.render(
     <StrictMode>
       <Account />

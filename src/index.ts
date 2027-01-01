@@ -131,7 +131,17 @@ import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./contr
 import { parsePushDevice } from "./web-push";
 import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
 import { listOrder } from "../clients/pi-roam/shared/list-update.ts";
-import { matching } from "../clients/pi-roam/shared/agent-groups.ts";
+import { matching, signOf } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import {
+  currentTrees,
+  familyOf,
+  lastActive,
+  pinPlace,
+} from "../clients/pi-roam/shared/agent-tree.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import { isBack, isPinnedForLater, isPutOff, returnAt } from "../clients/pi-roam/shared/later.ts";
+import { needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer, tileAttribution } from "./tiles";
@@ -485,15 +495,17 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
           headers: { location: opened.url, "cache-control": "no-store" },
         });
   }
+  const pathname = new URL(request.url).pathname;
   const isOpened =
     web.kind === "page" &&
     request.method === "GET" &&
     request.headers.get("sec-fetch-mode") === "navigate";
-  const boot = isOpened ? bootFor(web.chatId, principal, env) : undefined;
+  const focusBoot = pathname === "/focus" ? "focus" : pathname === "/" ? "threads" : undefined;
+  const boot = isOpened ? bootFor(web.chatId, principal, env, focusBoot) : undefined;
   const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
-    new URL(request.url).pathname,
+    pathname,
     env.PORTAL_DOMAIN,
   );
   return boot === undefined ? answer : withBoot(answer, boot);
@@ -501,6 +513,9 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
 
 // agent-default (not a user rule): 2026-12-27 — a page never waits longer than this for the initial state it brings.
 const LIST_MS = 1000;
+// agent-default (not a user rule): 2027-01-01 — how long HTML boot waits for the top Focus card's brief so a slow DO never stalls TTFB.
+const FOCUS_BRIEF_MS = 400;
+const THREADS_BRIEF_MS = 150;
 
 async function deliverDecision(
   control: ReturnType<typeof controlForOwner>,
@@ -609,11 +624,58 @@ async function sharedWith(
   };
 }
 
-/** Initial agents, approvals, models, workspace and (when opening `/a/:id`) chat snapshot for first paint. */
+const byAsked = (a: AgentNode, b: AgentNode) =>
+  (b.agent.askedAt ?? b.agent.createdAt) - (a.agent.askedAt ?? a.agent.createdAt);
+const byNews = (a: AgentNode, b: AgentNode) =>
+  Math.max(lastActive(b), returnAt(b.agent, familyOf(b)) ?? 0) -
+  Math.max(lastActive(a), returnAt(a.agent, familyOf(a)) ?? 0);
+const byPin = (a: AgentNode, b: AgentNode) => pinPlace(a) - pinPlace(b) || 0;
+
+function topFocusAgent(agents: ReadonlyArray<AgentRecord>, now: number): AgentRow | undefined {
+  const pinnedNeeds: Array<AgentNode> = [];
+  const otherNeeds: Array<AgentNode> = [];
+  const pinnedReady: Array<AgentNode> = [];
+  const otherReady: Array<AgentNode> = [];
+  for (const node of currentTrees(agents)) {
+    if (node.agent.access !== undefined) {
+      continue;
+    }
+    const family = familyOf(node);
+    if (isPutOff(node.agent, family, now)) {
+      continue;
+    }
+    const isPinned = family.some(({ pinned }) => pinned === true);
+    if (isPinned && isPinnedForLater(node.agent, family)) {
+      continue;
+    }
+    if (needsOwner(node, now)) {
+      (isPinned ? pinnedNeeds : otherNeeds).push(node);
+    } else if (signOf(node) === "unread" || isBack(node.agent, family, now)) {
+      (isPinned ? pinnedReady : otherReady).push(node);
+    }
+  }
+  const firstNeed =
+    pinnedNeeds.toSorted((a, b) => byPin(a, b) || byAsked(a, b))[0] ??
+    otherNeeds.toSorted(byAsked)[0];
+  if (firstNeed !== undefined) {
+    return familyOf(firstNeed).find((agent) => agent.needsYou !== undefined);
+  }
+  const firstReady =
+    pinnedReady.toSorted((a, b) => byPin(a, b) || byNews(a, b))[0] ??
+    otherReady.toSorted(byNews)[0];
+  if (firstReady !== undefined) {
+    const family = familyOf(firstReady);
+    return family.find((agent) => agent.unread === true) ?? firstReady.agent;
+  }
+  return undefined;
+}
+
+/** Initial agents, approvals, models, workspace and (when opening `/a/:id` or Focus) snapshot/brief for first paint. */
 async function bootFor(
   chatId: string | undefined,
   principal: AuthPrincipal,
   env: Env,
+  focusBoot?: "focus" | "threads",
 ): Promise<string | undefined> {
   const { owner, role } = principal;
   const load = async (): Promise<string> => {
@@ -629,10 +691,28 @@ async function bootFor(
                   .catch(() => undefined)
               : undefined,
           );
+    const briefPromise =
+      chatId !== undefined || focusBoot === undefined
+        ? Promise.resolve(undefined)
+        : bootPromise.then((boot) => {
+            const top = topFocusAgent(boot.agents, Date.now());
+            if (top === undefined) {
+              return undefined;
+            }
+            const limit = focusBoot === "focus" ? FOCUS_BRIEF_MS : THREADS_BRIEF_MS;
+            return Promise.race([
+              exports.Agent.getByName(top.id)
+                .sinceAsked()
+                .then((since) => ({ id: top.id, updatedAt: top.updatedAt, since }))
+                .catch(() => undefined),
+              scheduler.wait(limit).then(() => undefined),
+            ]);
+          });
     const [boot, info] = await Promise.all([bootPromise, infoPromise]);
-    const [shared, ownSnapshot] = await Promise.all([
+    const [shared, ownSnapshot, sinceAsked] = await Promise.all([
       sharedWith(owner, info.sharers, env.OWNER),
       ownSnapshotPromise,
+      briefPromise,
     ]);
     const agents = [...boot.agents, ...shared.agents.map(compactTask)];
     const snapshot =
@@ -653,6 +733,7 @@ async function bootFor(
         members: visibleMembers(info.members, role, env.OWNER),
       },
       ...(chatId !== undefined && snapshot !== undefined && { chat: { id: chatId, snapshot } }),
+      ...(sinceAsked !== undefined && { sinceAsked }),
     });
   };
   return Promise.race([load(), scheduler.wait(LIST_MS).then(() => undefined)]).catch(
