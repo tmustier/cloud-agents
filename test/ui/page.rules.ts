@@ -51,7 +51,8 @@ function buttons(document: Document) {
     const { left, top, width, height } = button.getBoundingClientRect();
     if (
       !button.contains(document.elementFromPoint(left + width / 2, top + height / 2)) ||
-      button.matches("[target='_blank'], [download]")
+      button.matches("[target='_blank'], [download]") ||
+      button.isContentEditable
     ) {
       return [];
     }
