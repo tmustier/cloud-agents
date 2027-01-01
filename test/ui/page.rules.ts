@@ -839,7 +839,7 @@ const appClouds = extract(({ document, window }) =>
     ? 0
     : [
         ...document.querySelectorAll(
-          "[data-cloud-out='over'] > .menu-cloud, [data-cloud-home], .pulled > div",
+          "[data-cloud-out='over'] > .menu-cloud, [data-cloud-home], .pulled > div, .tugging",
         ),
       ].filter(
         (one) =>

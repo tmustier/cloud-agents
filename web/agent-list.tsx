@@ -60,7 +60,7 @@ import { useHeld } from "./held.tsx";
 import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, isNarrow, newIn, useNarrow, useReducedMotion } from "./hooks.ts";
-import { PulledCloud } from "./pulled-cloud.tsx";
+import { PulledCloud, TuggingCloud } from "./pulled-cloud.tsx";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
@@ -477,6 +477,7 @@ function List({
         {!swipes.narrow && isAnyWorking !== undefined && !isAllClear && (
           <NappingCloud isAsleep={!isAnyWorking} />
         )}
+        <TuggingCloud />
       </div>
       {!swipes.narrow && <AppLinks />}
       {!swipes.narrow && isAllClear && <SunnyCloud />}

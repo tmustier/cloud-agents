@@ -10149,27 +10149,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
       until(
         `document.querySelector(".group h2 button").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
       );
-    const isOut = (isSo: boolean) =>
+    /** The one cloud in sight: that of the bar, one on its way, or the one that holds the heading. */
+    const isOut = (which: ".cloud-button" | ".pulled > div" | ".tugging") =>
       until(
-        `getComputedStyle(document.querySelector(".pulled > div")).visibility === "${isSo ? "visible" : "hidden"}"`,
+        `[".cloud-button", ".pulled > div", ".tugging"].filter((one) => getComputedStyle(document.querySelector(\`.list \${one}\`)).visibility === "visible").join() === "${which}"`,
       );
     await during(async () => {
       await until(`${rowNamed("Mend the fence")} !== undefined`);
-      await isOut(false);
+      await isOut(".cloud-button");
       await finger("touchstart");
       await pull(40);
-      await isOut(true);
+      await isOut(".pulled > div");
+      await tugs(false);
+      await pull(120);
+      await isOut(".tugging");
+      await tugs(true);
+      await pull(40);
+      await isOut(".pulled > div");
       await tugs(false);
       await pull(120);
       await tugs(true);
       await finger("touchend");
+      await isOut(".pulled > div");
       await tugs(false);
       await pull(0);
-      await isOut(false);
+      await isOut(".cloud-button");
       await pull(120);
       await tugs(false);
       await pull(0);
-      await isOut(false);
+      await isOut(".cloud-button");
     });
   });
 

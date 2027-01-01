@@ -174,25 +174,56 @@ export function Loading({
   );
 }
 
-/** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. `children` are drawn in place of its body. */
-export function Cloud({
-  mood,
-  watches,
-  children = <path className="fluff" d={FLUFF} strokeWidth={EDGE} />,
-}: {
-  mood: Mood;
-  watches?: boolean;
-  children?: ReactNode;
-}) {
+function Fluff() {
+  return <path className="fluff" d={FLUFF} strokeWidth={EDGE} />;
+}
+
+function OpenEyes() {
+  return (
+    <g fill="var(--cloud-eyes)">
+      <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
+      <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
+      <g fill="var(--cloud)">
+        <circle cx="41.8" cy="45.5" r="2" />
+        <circle cx="61.8" cy="45.5" r="2" />
+      </g>
+    </g>
+  );
+}
+
+/** Closes the gap between its two lowest puffs, which over paws would look like one between legs. */
+const LAP = "M54.5 69m-5.5 0a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0Z";
+
+/** The same cloud in layers, for one that pulls: eyes that it squeezes shut are where its open ones are. */
+export function StrainingCloud() {
+  return (
+    <>
+      <Layer>
+        <path className="fluff" d={FLUFF + LAP} strokeWidth={EDGE} />
+      </Layer>
+      <Layer of="open-eyes">
+        <OpenEyes />
+      </Layer>
+      <Layer of="shut-eyes">
+        <path
+          d="M36 43.2l7.5 4.8l-7.5 4.8M64 43.2l-7.5 4.8l7.5 4.8"
+          fill="none"
+          stroke="var(--cloud-eyes)"
+          strokeWidth="4.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Layer>
+    </>
+  );
+}
+
+/** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. */
+export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
   const face =
     mood === "open" ? (
-      <g className={watches ? undefined : "blink"} fill="var(--cloud-eyes)">
-        <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
-        <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
-        <g fill="var(--cloud)">
-          <circle cx="41.8" cy="45.5" r="2" />
-          <circle cx="61.8" cy="45.5" r="2" />
-        </g>
+      <g className={watches ? undefined : "blink"}>
+        <OpenEyes />
       </g>
     ) : (
       <path
@@ -207,14 +238,16 @@ export function Cloud({
   if (watches) {
     return (
       <>
-        <Layer>{children}</Layer>
+        <Layer>
+          <Fluff />
+        </Layer>
         <Layer of={mood === "open" ? "look blink" : "look"}>{face}</Layer>
       </>
     );
   }
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
-      {children}
+      <Fluff />
       <g className="look">{face}</g>
     </svg>
   );

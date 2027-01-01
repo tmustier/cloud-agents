@@ -1,141 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Cloud } from "./cloud.tsx";
+import { Cloud, StrainingCloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { useReducedMotion } from "./hooks.ts";
-import { stretched, upBy } from "./stretch.ts";
-import { EDGE } from "../src/cloud-shape.ts";
+import { heave, mix, smooth } from "./tug.ts";
 
-// agent-default (not a user rule): 2026-12-30 — how far the list is pulled down before the cloud has hold of its first heading, and before the cloud is stretched the most.
-const HOLDS_PX = 62;
-const TAUT_PX = 150;
+// agent-default (not a user rule): 2027-01-01 — how far the list is pulled down before the cloud has hold of its first heading, how far back up it lets go, and how far down it leans back the most.
+const HOLDS_PX = 68;
+const LETS_GO_PX = 62;
+const TAUT_PX = 170;
 /** The cloud as page.css and `Cloud` draw it, and how large it is once it holds the heading. */
 const CLOUD = { width: 84, height: 71 };
 const HOLDING = 0.92;
-/** How far from the start of a heading the cloud takes hold of it, where the heading is long enough. */
-const IN_PX = 46;
-// agent-default (not a user rule): 2026-12-30 — how long the cloud takes back to the bar once the list is let go.
-const HOME_MS = 340;
-
-// agent-default (not a user rule): 2026-12-30 — how much longer the cloud gets, in units of its drawing: once it has hold, by how far the list is pulled, and as it pulls harder.
-const LONGER = { held: 6, taut: 12, pulls: 13 };
-/** How it pulls: ever harder, for as long as it can, and then a little less, never letting go. */
-const PULL_MS = 1900;
-const PULL = [
-  [0, 0],
-  [0.3, 1],
-  [0.62, 0.9],
-  [1, 0],
-] as const;
-/** How far up its eyes are, over its foot. */
-const EYES_UP = 31;
-/** While it has nothing to hold it is as it always is. */
-const PLAIN = stretched(0);
+/** How far from the start of a heading the cloud takes hold of it: in its middle, where that leaves the cloud room. */
+const IN_PX = { least: 30, most: 46 };
+// agent-default (not a user rule): 2027-01-01 — how long the cloud takes back to the bar once the list is let go, and the heading back to its place.
+const HOME_MS = 460;
+const DROPS_MS = 240;
 
 type Place = { readonly x: number; readonly y: number; readonly size: number };
 
 const within = (value: number) => Math.min(1, Math.max(0, value));
-const smooth = (way: number) => way * way * (3 - 2 * way);
-const mix = (from: number, to: number, way: number) => from + (to - from) * way;
-
-function pullAt(ms: number): number {
-  const now = (ms % PULL_MS) / PULL_MS;
-  const next = PULL.findIndex(([at]) => at > now);
-  const [from, was] = PULL[next - 1] ?? [0, 0];
-  const [to, will] = PULL[next] ?? [1, 0];
-  return mix(was, will, smooth((now - from) / (to - from)));
-}
-
-/** Draws the cloud as long as it is pulled, from when it takes hold until it has sprung back. */
-class Stretch {
-  readonly #place: HTMLElement;
-  readonly #isStill: boolean;
-  #heading: HTMLElement | null = null;
-  #longer = 0;
-  #speed = 0;
-  #taut = 0;
-  #heldAt: number | undefined;
-  #last = 0;
-  #frame = 0;
-
-  constructor(place: HTMLElement, isStill: boolean) {
-    this.#place = place;
-    this.#isStill = isStill;
-  }
-
-  hold(heading: HTMLElement | null, taut: number): void {
-    this.#heading = heading;
-    this.#taut = taut;
-    this.#heldAt ??= performance.now();
-    if (this.#isStill) {
-      this.#longer = LONGER.held + LONGER.taut * taut;
-      this.#draw(0);
-    } else {
-      this.#run();
-    }
-  }
-
-  letGo(): void {
-    this.#heldAt = undefined;
-    if (this.#isStill) {
-      this.#rest();
-    }
-  }
-
-  stop(): void {
-    this.#heldAt = undefined;
-    this.#rest();
-  }
-
-  #run(): void {
-    if (this.#frame === 0) {
-      this.#last = performance.now();
-      this.#frame = requestAnimationFrame(this.#step);
-    }
-  }
-
-  readonly #step = (now: number): void => {
-    const seconds = Math.min(0.032, Math.max(0, (now - this.#last) / 1000));
-    this.#last = now;
-    const isHeld = this.#heldAt !== undefined;
-    const pull = this.#heldAt === undefined ? 0 : pullAt(Math.max(0, now - this.#heldAt));
-    const to = isHeld ? LONGER.held + LONGER.taut * this.#taut + LONGER.pulls * pull : 0;
-    for (let half = 0; half < 2; half += 1) {
-      this.#speed += ((to - this.#longer) * 260 - this.#speed * 24) * (seconds / 2);
-      this.#longer += this.#speed * (seconds / 2);
-    }
-    if (!isHeld && Math.abs(this.#longer) < 0.3 && Math.abs(this.#speed) < 6) {
-      this.#rest();
-      return;
-    }
-    this.#draw(pull);
-    this.#frame = requestAnimationFrame(this.#step);
-  };
-
-  #draw(pull: number): void {
-    this.#place.querySelector(".fluff")?.setAttribute("d", stretched(this.#longer));
-    const eyes = upBy(EYES_UP, this.#longer) - EYES_UP;
-    this.#place.style.setProperty("--eyes", `${(-eyes).toFixed(1)}px`);
-    for (const one of [this.#place, this.#heading]) {
-      one?.style.setProperty("--longer", this.#longer.toFixed(1));
-      one?.style.setProperty("--pull", pull.toFixed(3));
-    }
-  }
-
-  #rest(): void {
-    cancelAnimationFrame(this.#frame);
-    this.#frame = 0;
-    this.#longer = 0;
-    this.#speed = 0;
-    this.#draw(0);
-    this.#heading?.removeAttribute("data-tugged");
-    this.#heading = null;
-  }
-}
 
 /** `x` and `y` are where the middle of its foot is. */
 const transformAt = ({ x, y, size }: Place) =>
   `translate(${x - CLOUD.width / 2}px, ${y - CLOUD.height}px) scale(${size})`;
+
+const transformOf = (element: Element | null) =>
+  new DOMMatrix(element === null ? undefined : getComputedStyle(element).transform);
 
 /** Where the cloud of the bar is, seen from `origin`, where there is one. */
 function homeOf(list: HTMLElement, origin: DOMRect): Place | undefined {
@@ -151,25 +43,63 @@ function homeOf(list: HTMLElement, origin: DOMRect): Place | undefined {
   };
 }
 
-/** Where the cloud takes hold: the top of the first heading's letters, or the edge of a list without any. */
+/** How far under the top of its line a font begins the letters of `text`. */
+function aboveLetters(text: string, font: string): number {
+  const brush = document.createElement("canvas").getContext("2d");
+  if (brush === null) {
+    return 0;
+  }
+  brush.font = font;
+  const { fontBoundingBoxAscent, actualBoundingBoxAscent } = brush.measureText(text);
+  return fontBoundingBoxAscent - actualBoundingBoxAscent;
+}
+
+/** Where in the list the cloud takes hold: the top of the first heading's letters, or the edge of a list without any. */
 function gripOf(heading: HTMLElement | null, pulled: number, origin: DOMRect): Place {
   if (heading === null) {
     return { x: origin.width / 2, y: 0, size: HOLDING };
   }
   const letters = document.createRange();
-  letters.selectNodeContents(heading.firstChild ?? heading);
+  const words = heading.firstChild ?? heading;
+  letters.selectNodeContents(words);
   const { left, top, width } = letters.getBoundingClientRect();
+  const above = aboveLetters(words.textContent ?? "", getComputedStyle(heading).font);
   return {
-    x: left + Math.min(IN_PX, width / 2 + 12) - origin.left,
-    y: top - origin.top - pulled + 1,
+    x: left + Math.min(IN_PX.most, Math.max(IN_PX.least, width / 2)) - origin.left,
+    y: top + above - origin.top - pulled - 1,
     size: HOLDING,
   };
 }
 
+/** The cloud as it holds the first heading. It is in the list, as what is beside it comes after a finger on an iPhone. */
+export function TuggingCloud() {
+  return (
+    <div className="tugging" aria-hidden="true">
+      <div className="hauls">
+        <div className="leans">
+          <div className="heaves">
+            <StrainingCloud />
+          </div>
+        </div>
+        <span className="grip">
+          <i />
+          <i />
+        </span>
+        <span className="sweat">
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The cloud over a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. On a phone it is that
- * of the bar. It comes down to the first heading and pulls at it, for as long as a finger pulls the other way; let go,
- * the list goes up, and the cloud back to the bar.
+ * of the bar. It comes down to the first heading, where the list's `TuggingCloud` takes its place and pulls for as long
+ * as a finger pulls the other way; let go, the list goes up, and the cloud back to the bar.
  */
 export function PulledCloud({
   scroller,
@@ -180,12 +110,14 @@ export function PulledCloud({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const isStill = useReducedMotion();
-  const [face, setFace] = useState<"squish" | "glad">();
+  const [face, setFace] = useState<"open" | "glad">();
   useEffect(() => {
     const list = scroller.current;
     const place = ref.current;
     const cloud = place?.querySelector<HTMLElement>(":scope > div");
-    if (list === null || !place || !cloud) {
+    const body = cloud?.querySelector<HTMLElement>(":scope > div");
+    const tugging = list?.querySelector<HTMLElement>(".tugging");
+    if (list === null || !place || !cloud || !body || !tugging) {
       return undefined;
     }
     const screen = place.closest(".list");
@@ -196,36 +128,62 @@ export function PulledCloud({
     let grip: Place = { x: 0, y: 0, size: 0 };
     let home = grip;
     let flight: Animation | undefined;
-    const stretch = new Stretch(place, isStill);
+    let heaving: Array<Animation> | undefined;
 
-    const tug = (isTugging: boolean) => {
-      if (isTugging !== place.hasAttribute("data-tugs")) {
-        place.toggleAttribute("data-tugs", isTugging);
-        if (isTugging) {
-          heading?.setAttribute("data-tugged", "");
-        }
-        setFace(isTugging ? "squish" : undefined);
-      }
-      if (isTugging) {
-        stretch.hold(heading, within((pulled - HOLDS_PX) / (TAUT_PX - HOLDS_PX)));
+    const show = (what: "falls" | "tugs" | undefined) => {
+      if (what === undefined) {
+        screen?.removeAttribute("data-pulled");
       } else {
-        stretch.letGo();
+        screen?.setAttribute("data-pulled", what);
       }
+    };
+    const takeHold = () => {
+      if (heaving === undefined) {
+        tugging.style.transform = transformAt(grip);
+        show("tugs");
+        heaving = isStill ? [] : heave(tugging, heading);
+      }
+      const taut = within((pulled - HOLDS_PX) / (TAUT_PX - HOLDS_PX));
+      tugging.style.setProperty("--taut", taut.toFixed(2));
+    };
+    /** Returns how the cloud was leaning, for the one beside the list to go on from. */
+    const letGo = (): string | undefined => {
+      if (heaving === undefined) {
+        return undefined;
+      }
+      const up = transformOf(tugging.querySelector(".hauls")).f;
+      const pose = transformOf(tugging.querySelector(".leans")).multiply(
+        transformOf(tugging.querySelector(".heaves")),
+      );
+      for (const one of heaving) {
+        one.cancel();
+      }
+      heaving = undefined;
+      if (up !== 0) {
+        heading?.animate([{ transform: `translateY(${up}px)` }, { transform: "none" }], {
+          duration: DROPS_MS,
+          easing: "cubic-bezier(0.3, 0.9, 0.4, 1)",
+        });
+      }
+      show("falls");
+      return `translateY(${up}px) ${pose.toString()}`;
     };
     const leave = () => {
       const origin = place.getBoundingClientRect();
       heading = list.querySelector<HTMLElement>(".head h2 button");
       grip = gripOf(heading, pulled, origin);
       home = homeOf(list, origin) ?? { ...grip, y: 0, size: 0 };
-      screen?.setAttribute("data-pulled", "");
+      show("falls");
     };
     const rest = () => {
       flight?.cancel();
       flight = undefined;
-      tug(false);
-      stretch.stop();
+      letGo();
+      for (const one of body.getAnimations()) {
+        one.cancel();
+      }
       setFace(undefined);
-      screen?.removeAttribute("data-pulled");
+      show(undefined);
     };
     const follow = () => {
       const was = pulled;
@@ -252,21 +210,48 @@ export function PulledCloud({
         y: mix(home.y, grip.y + pulled, down),
         size: mix(home.size, grip.size, down),
       });
-      tug(isHeld && pulled >= HOLDS_PX);
+      place.style.setProperty("--look-y", down.toFixed(2));
+      // One that slept wakes on the way.
+      setFace(down > 0.5 ? "open" : undefined);
+      if (isHeld && pulled >= (heaving === undefined ? HOLDS_PX : LETS_GO_PX)) {
+        takeHold();
+      } else {
+        const pose = letGo();
+        if (pose !== undefined && !isStill) {
+          body.animate([{ transform: pose }, { transform: "none" }], {
+            duration: DROPS_MS,
+            easing: "ease-out",
+          });
+        }
+      }
     };
     /** The list springs up faster than the page hears of it, so the cloud goes home by itself. */
     const flyHome = () => {
-      const wasTugging = place.hasAttribute("data-tugs");
-      tug(false);
+      const pose = letGo();
       if (isStill) {
         return;
       }
-      if (wasTugging) {
+      const timing = { duration: HOME_MS, fill: "forwards" } as const;
+      if (pose !== undefined) {
         setFace("glad");
+        body.animate(
+          [
+            { transform: pose, easing: "ease-out" },
+            { transform: "rotate(-5deg) scale(1.05, 0.94)", offset: 0.24, easing: "ease-in-out" },
+            { transform: "rotate(3deg) scale(0.97, 1.05)", offset: 0.55, easing: "ease-in-out" },
+            { transform: "scale(1.09, 0.9)", offset: 0.8, easing: "ease-in-out" },
+            { transform: "none" },
+          ],
+          timing,
+        );
       }
       const own = cloud.animate(
-        { transform: [cloud.style.transform, transformAt(home)] },
-        { duration: HOME_MS, easing: "cubic-bezier(0.3, 0.9, 0.4, 1)", fill: "forwards" },
+        [
+          { transform: cloud.style.transform, easing: "cubic-bezier(0.3, 0.75, 0.4, 1)" },
+          { transform: transformAt(home), offset: 0.76 },
+          { transform: transformAt(home) },
+        ],
+        timing,
       );
       own.addEventListener("finish", () => {
         if (flight === own && pulled === 0) {
@@ -307,22 +292,8 @@ export function PulledCloud({
   return (
     <div ref={ref} className="pulled" aria-hidden="true">
       <div>
-        <div className="tugger">
-          <span className="body">
-            <Cloud mood={face ?? atRest}>
-              <path className="fluff" d={PLAIN} strokeWidth={EDGE} />
-            </Cloud>
-          </span>
-          <span className="grip">
-            <i />
-            <i />
-          </span>
-          <span className="sweat">
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
+        <div>
+          <Cloud mood={face ?? atRest} />
         </div>
       </div>
     </div>
