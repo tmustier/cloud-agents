@@ -129,7 +129,12 @@ export async function writeAtTheEnd(url: string): Promise<string> {
 
 /** An answer that came while the phone was away is read from what was asked, not from its end. */
 export async function returnToAnswer(url: string): Promise<string> {
-  const page = await openInChrome(`${url}/a/long`, { width: 402, height: 874 }, "", false);
+  const page = await openInChrome(
+    `${url}/a/long`,
+    { width: 402, height: 874 },
+    "window.missed = window.saved = 0",
+    false,
+  );
   const deliver = (text?: string) =>
     page.run(
       `fetch("/api/agents/long/bit", { method: "POST", body: ${JSON.stringify(JSON.stringify({ text }))} }).then(({ ok }) => ok)`,
@@ -170,6 +175,18 @@ export async function returnToAnswer(url: string): Promise<string> {
     await look("visible");
     await page.run("new Promise((done) => setTimeout(done, 300))");
     await until(page, isAtEnd);
+    const reopen = async (afterMinutes: number) => {
+      await page.run(`document.querySelector('.chat button[aria-label^="All agents"]').click()`);
+      const link = `document.querySelector('.list a[data-agent="long"]')`;
+      await until(page, `document.querySelector(".chat") === null && ${link} !== null`);
+      await page.run(
+        `{ const now = Date.now; Date.now = () => now() + ${afterMinutes} * 60_000; ${link}.click(); }`,
+      );
+    };
+    await reopen(1);
+    await until(page, isAtEnd);
+    await reopen(11);
+    await until(page, isAtStart);
     return "an answer that came meanwhile opens under what was asked";
   } finally {
     await page.close();
