@@ -46,7 +46,7 @@ async function network(
     .replace("/etc/cloudflare/certs/cloudflare-containers-ca.crt", join(root, "ca.crt"))
     .replace("/var/lib/guest-proxy", join(root, "private"))
     .replace("proxy, 18443", `proxy, ${port}`)
-    .replace("WAIT_SECONDS = 10", `WAIT_SECONDS = ${wait}`)
+    .replace("WAIT_SECONDS = 60", `WAIT_SECONDS = ${wait}`)
     .replace("browser=True), 18444", `browser=True), ${await freePort()}`);
   const guest = spawn("python3", ["-I", "-c", source, KEEP_OUTPUT]);
   let passed = 0;

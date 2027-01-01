@@ -28,9 +28,9 @@ PRIVATE = Path('/var/lib/guest-proxy')
 KEY = PRIVATE / 'ca.key'
 CHUNK = 256 * 1024
 # agent-default (not a user rule): 2027-01-01 — what may be on its way to the relay unacknowledged before senders wait,
-# how long they wait, and what is kept after that.
+# how long they wait, and what is kept after that. Sailbox's output has stood still for 20 to 40 seconds at a time.
 WINDOW = 32 * 1024 * 1024
-WAIT_SECONDS = 10
+WAIT_SECONDS = 60
 KEEP = 64 * 1024 * 1024
 ids = itertools.count(1)
 requests = {}

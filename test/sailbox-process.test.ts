@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { parseJsonObject } from "../src/parse.ts";
 import { sailboxExec } from "../src/sailbox-process.ts";
 
@@ -138,6 +138,84 @@ describe("Sailbox execution", () => {
     }
     expect(chunks).toEqual(["a", "", "b", "d"]);
     expect(await proc.exitCode).toBe(0);
+  });
+  it.each(["error", "end"])(
+    "follows a command again whose stream broke off (%s), from what it had",
+    async (kind) => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      const asked: Array<ReturnType<typeof parseJsonObject>> = [];
+      const streams: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+      const answers = [undefined, new Error("offline"), new Response(null, { status: 503 })];
+      const request = async (path: string, init: RequestInit) => {
+        if (path.endsWith("/cancel")) {
+          return Response.json({});
+        }
+        const exec = parseJsonObject(await new Response(init.body).text());
+        asked.push(exec);
+        const answer = answers.shift();
+        if (answer instanceof Error) {
+          throw answer;
+        }
+        return (
+          answer ??
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                streams.push(controller);
+                const started = { type: "started", exec_request_id: exec.idempotency_key };
+                controller.enqueue(Buffer.from(`${JSON.stringify(started)}\n`));
+              },
+            }),
+          )
+        );
+      };
+      const emit = (...events: Array<object>) => {
+        for (const event of events) {
+          streams.at(-1)?.enqueue(Buffer.from(`${JSON.stringify(event)}\n`));
+        }
+      };
+      const proc = await sailboxExec(request, ["cat"], { marksLoss: true });
+      emit(
+        { type: "stdout", seq: 1, data: "YQ==" },
+        { type: "stderr", seq: 1, data: "YQ==" },
+        { type: "stdout", seq: 2, data: "YQ==" },
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      if (kind === "end") {
+        streams[0]?.close();
+      } else {
+        streams[0]?.error(new Error("disconnected prematurely"));
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(asked).toHaveLength(4);
+      expect(asked[3]).toEqual({ ...asked[0], stdout_resume_seq: 2, stderr_resume_seq: 1 });
+      emit({ type: "stdout", seq: 5, data: "Yg==" }, { type: "exit", return_code: 3 });
+      const { stdout, exitCode } = await proc.output();
+      expect(Buffer.from(stdout).toString()).toBe("aab");
+      expect(exitCode).toBe(3);
+    },
+  );
+  it("gives up on a stream that it can't follow again", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const g = guest();
+    let execs = 0;
+    const proc = await sailboxExec(
+      async (path, init) => {
+        if (path === "/exec" && execs++ > 0) {
+          return new Response(null, { status: 404 });
+        }
+        return g.request(path, init);
+      },
+      ["cat"],
+      { marksLoss: true },
+    );
+    const ended = expect(proc.output()).rejects.toThrow("Missing Sailbox process exit");
+    g.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await ended;
+    expect(execs).toBeGreaterThan(2);
   });
   it("still fails on repeated output when losses are shown", async () => {
     const g = guest();

@@ -1,9 +1,13 @@
 import { sailboxInput } from "./sailbox-stdin";
 import type { OpenInput } from "./sailbox-stdin";
-import { parseJsonObject } from "./parse";
+import { formatError, parseJsonObject } from "./parse";
 import { outputPipe } from "./process-output";
 import { ProcessOutputError } from "./sandbox-machine";
 import type { MachineProcess, ProcessOptions } from "./sandbox-machine";
+
+// agent-default (not a user rule): 2027-01-01 — waits before following a command again whose stream broke off. Sail
+// closes its input ten seconds after the stream ended.
+const FOLLOW_MS = [0, 250, 1000, 2000, 4000];
 
 // https://docs.sailresearch.com/sailboxes-http-api#stream-standard-input
 const WRITE_BYTES = 256 * 1024;
@@ -43,28 +47,33 @@ export async function sailboxExec(
   const id = crypto.randomUUID();
   const abort = new AbortController();
   const headers = { "Content-Type": "application/json" };
-  const response = await request("/exec", {
-    method: "POST",
-    headers,
-    signal: abort.signal,
-    body: JSON.stringify({
-      command: argv,
-      cwd,
-      env,
-      open_stdin: !!stdin,
-      close_stdin_on_disconnect: !!stdin,
-      idempotency_key: id,
-    }),
-  });
-  if (!response.ok || !response.body) {
-    throw new Error(`Sailbox exec (${response.status}): ${await response.text()}`);
-  }
-  const messages = events(response.body);
-  const first = await messages.next();
-  if (first.value?.type !== "started" || first.value.exec_request_id !== id) {
-    await messages.return();
-    throw new Error("Missing or mismatched Sailbox execution ID");
-  }
+  const command = {
+    command: argv,
+    cwd,
+    env,
+    open_stdin: !!stdin,
+    close_stdin_on_disconnect: !!stdin,
+    idempotency_key: id,
+  };
+  const open = async (resume?: Record<"stdout_resume_seq" | "stderr_resume_seq", number>) => {
+    const response = await request("/exec", {
+      method: "POST",
+      headers,
+      signal: abort.signal,
+      body: JSON.stringify({ ...command, ...resume }),
+    });
+    if (!response.ok || !response.body) {
+      throw new Error(`Sailbox exec (${response.status}): ${await response.text()}`);
+    }
+    const opened = events(response.body);
+    const first = await opened.next();
+    if (first.value?.type !== "started" || first.value.exec_request_id !== id) {
+      await opened.return();
+      throw new Error("Missing or mismatched Sailbox execution ID");
+    }
+    return opened;
+  };
+  let messages = await open();
   const stream = openInput && sailboxInput(openInput, id);
   const out = outputPipe();
   const err = options.stderr === "ignore" ? undefined : outputPipe();
@@ -104,8 +113,57 @@ export async function sailboxExec(
     const bytes = { stdout: 0, stderr: 0 };
     const seq = { stdout: 0, stderr: 0 };
     let isLossy = false;
+    /** Follows the command again, or not when that fails; its output may then begin after a gap. */
+    async function followAgain(cause: unknown) {
+      for (const delay of FOLLOW_MS) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, delay);
+        });
+        if (phase !== "running") {
+          return false;
+        }
+        try {
+          messages = await open({ stdout_resume_seq: seq.stdout, stderr_resume_seq: seq.stderr });
+        } catch {
+          continue;
+        }
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({
+            event: "sailbox_output_followed_again",
+            exec: id,
+            received: bytes.stdout,
+            error: cause === undefined ? undefined : formatError(cause),
+          }),
+        );
+        return true;
+      }
+      return false;
+    }
+    async function* lasting() {
+      try {
+        while (true) {
+          let next;
+          try {
+            next = await messages.next();
+          } catch (error) {
+            if (!options.marksLoss || !(await followAgain(error))) {
+              throw error;
+            }
+            continue;
+          }
+          if (!next.done) {
+            yield next.value;
+          } else if (!options.marksLoss || !(await followAgain(undefined))) {
+            return;
+          }
+        }
+      } finally {
+        await messages.return();
+      }
+    }
     try {
-      for await (const event of messages) {
+      for await (const event of lasting()) {
         abort.signal.throwIfAborted();
         const { type, data, return_code: code } = event;
         if (type === "heartbeat") {

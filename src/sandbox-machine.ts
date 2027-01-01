@@ -8,7 +8,10 @@ export type ProcessOptions = {
   stderr?: "ignore";
   /** For output that may be large: it comes whole, but what the command prints last may come after it ended. */
   largeOutput?: true;
-  /** An empty chunk then stands for output that was lost, where it was, instead of an error that ends the process. */
+  /**
+   * An empty chunk then stands for output that was lost, where it was, instead of an error that ends the process; and
+   * a process whose stream breaks off is followed again.
+   */
   marksLoss?: true;
 };
 
