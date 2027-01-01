@@ -194,6 +194,71 @@ const route = fc.record({
   tap: fc.boolean(),
 });
 
+const MENU_PX = 314;
+
+it("the place stays under the finger that opens the menu, wherever it goes and however long it rests, until it lets go", async () => {
+  const main = document.createElement("main");
+  const list = document.createElement("section");
+  list.className = "list";
+  list.getAnimations = () => [];
+  const menu = document.createElement("nav");
+  menu.className = "place-menu";
+  Object.defineProperty(menu, "offsetWidth", { value: MENU_PX });
+  main.append(menu, list);
+  document.body.append(main);
+  const ref = { current: main };
+  let isOpen = false;
+  const aside = () => Number.parseFloat(list.style.translate || (isOpen ? String(MENU_PX) : "0"));
+  list.getBoundingClientRect = () => new DOMRect(aside(), 0, 402, 874);
+  const { unmount } = mount(() => {
+    ({ isOpen } = useMenu(ref, true, "threads"));
+    return null;
+  });
+  const step = fc.record({
+    x: fc.integer({ min: 0, max: 402 }),
+    y: fc.integer({ min: 0, max: 874 }),
+    // Up to where the page takes a finger it hears nothing of for gone.
+    rests: fc.integer({ min: 1, max: 1900 }),
+  });
+  let at = 0;
+  try {
+    await fc.assert(
+      fc.property(fc.array(step, { minLength: 1 }), (steps) => {
+        touch(list, "touchstart", (at += 1000), 40, 500);
+        touch(list, "touchmove", (at += 16), 60, 500);
+        for (const { x, y, rests } of steps) {
+          touch(list, "touchmove", (at += 16), x, y);
+          expect(aside()).toBe(Math.min(Math.max(x - 40, 0), MENU_PX));
+          at += rests;
+          vi.advanceTimersByTime(rests);
+          expect(aside()).toBe(Math.min(Math.max(x - 40, 0), MENU_PX));
+        }
+        touch(list, "touchmove", (at += 16), 40, 500);
+        at += 200;
+        touch(list, "touchend", at, 40, 500);
+        flushSync(() => {});
+        expect(isOpen).toBe(false);
+        expect(list.style.translate).toBe("");
+      }),
+    );
+
+    touch(list, "touchstart", (at += 1000), 40, 500);
+    touch(list, "touchmove", (at += 16), 60, 500);
+    touch(list, "touchmove", (at += 16), 200, 500);
+    vi.advanceTimersByTime(10_000);
+    expect(isOpen, "a finger that picks may rest, over a menu that is open").toBe(true);
+    expect(aside()).toBe(MENU_PX);
+    touch(list, "touchmove", (at += 10_000), 150, 500);
+    expect(aside(), "and has hold of the place again with its next move").toBe(MENU_PX - 50);
+    touch(list, "touchend", (at += 200), 150, 500);
+    flushSync(() => {});
+    expect(isOpen).toBe(true);
+    expect(aside()).toBe(MENU_PX);
+  } finally {
+    unmount();
+  }
+});
+
 it("catches a returning screen, respects scroll and selection, and settles a pending start exactly once", async () => {
   const main = document.createElement("main");
   const screen = document.createElement("section");

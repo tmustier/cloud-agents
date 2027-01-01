@@ -425,7 +425,7 @@ it.each(["menu", "back"] as const)(
               configurable: true,
               value: "hidden",
             });
-            document.dispatchEvent(new Event("visibilitychange"));
+            hear(document, new Event("visibilitychange"));
           }
           wait(2500);
           expect(main.dataset["menuPeek"]).toBeUndefined();

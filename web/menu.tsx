@@ -531,7 +531,8 @@ function activateMenuItem(item: HTMLElement, close: (isAtOnce?: boolean) => void
 
 /**
  * Lets a swipe to the right push the place on screen aside, which shows the menu under it, as a chat pushed aside shows
- * the place under that. Once revealed, sliding up or down (or holding briefly) highlights an item to enter on release.
+ * the place under that. The place stays under the finger until it lets go. Once the menu is revealed, sliding up or down
+ * (or holding briefly) also highlights an item to enter on release, and pulling back lets go of it.
  * `isOn` while a place is on top on a phone.
  */
 export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, place: Place) {
@@ -584,9 +585,12 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     [isOn, main, mark, close],
   );
   const previous = useRef({ isOpen, place });
+  const pickedAt = useRef<number>(undefined);
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = { isOpen, place };
+    const slidesFrom = pickedAt.current;
+    pickedAt.current = undefined;
     if (main.current === null) {
       return;
     }
@@ -600,11 +604,11 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       if (wants.isAtOnce) {
         cancelScreenSlide(main.current);
       } else if (
-        before.isOpen &&
+        (before.isOpen || slidesFrom !== undefined) &&
         before.place !== place &&
         (before.place === "threads" || place === "threads")
       ) {
-        slideScreenIn(main.current);
+        slideScreenIn(main.current, slidesFrom);
       }
       if (isOn) {
         void takeCloudBack(main.current);
@@ -627,7 +631,10 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       isPicking: boolean;
       /** Whether the finger went up or down along the menu, rather than rested there. */
       hasSlid: boolean;
-      revealedAt?: SwipePoint;
+      /** How far the place was moved aside last. */
+      out: number;
+      /** From where it counts whether the finger goes along the menu or still across it. */
+      turnedAt?: SwipePoint;
       holdFrom?: SwipePoint;
       lastPoint?: SwipePoint;
       holdTimer?: ReturnType<typeof setTimeout>;
@@ -657,13 +664,48 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       cloud = null;
       dot = null;
     };
-    const engagePicking = (swipe: Swipe, y: number) => {
+    const pick = (swipe: Swipe, y: number) => {
       clearHold(swipe);
       swipe.isPicking = true;
-      picker.openForPick();
-      endPeek();
       if (picker.moveTo(y)) {
         tickDrag(swipe.target);
+      }
+    };
+    const stopPicking = (swipe: Swipe) => {
+      clearHold(swipe);
+      swipe.isPicking = false;
+      swipe.hasSlid = false;
+      delete swipe.turnedAt;
+      delete swipe.holdFrom;
+      picker.clear();
+    };
+    const followAlong = (swipe: Swipe, point: SwipePoint) => {
+      swipe.turnedAt ??= point;
+      const along = Math.abs(point.y - swipe.turnedAt.y);
+      const across = Math.abs(point.x - swipe.turnedAt.x);
+      if (swipe.isPicking) {
+        swipe.hasSlid ||= along >= PICK_SLIDE_PX;
+        if (picker.moveTo(point.y)) {
+          tickDrag(swipe.target);
+        }
+        return;
+      }
+      if (along >= PICK_SLIDE_PX && along > across) {
+        swipe.hasSlid = true;
+        pick(swipe, point.y);
+        return;
+      }
+      if (across >= PICK_SLIDE_PX) {
+        swipe.turnedAt = point;
+      }
+      if (
+        swipe.holdFrom === undefined ||
+        Math.hypot(point.x - swipe.holdFrom.x, point.y - swipe.holdFrom.y) > STILL_PX
+      ) {
+        swipe.holdFrom = point;
+        clearHold(swipe);
+        swipe.holdTimer = setTimeout(() => pick(swipe, swipe.lastPoint?.y ?? point.y), HOLD_MS);
+        activeHold = swipe.holdTimer;
       }
     };
     const stop = followSwipes<Swipe>(element, {
@@ -675,86 +717,79 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         const isIn =
           wasOpen || (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
         return screen !== null && isIn && !rowClosed.byPress
-          ? { screen, target, wasOpen, from: 0, isPicking: false, hasSlid: false }
+          ? { screen, target, wasOpen, isPicking: false, hasSlid: false, from: 0, out: 0 }
           : undefined;
       },
-      canRest: ({ isPicking }) => isPicking,
+      rests: (swipe, by) => {
+        if (!swipe.isPicking) {
+          return false;
+        }
+        if (element.dataset["menuPeek"] !== undefined) {
+          picker.openForPick();
+          endPeek();
+          swipe.from = width - by;
+        }
+        return true;
+      },
       goes: ({ screen, target, wasOpen }, by) =>
         wasOpen ? by < 0 : by > 0 && !scrollsBack(target, screen),
       move: (swipe, by, point) => {
         swipe.lastPoint = point;
-        if (swipe.isPicking) {
-          swipe.hasSlid ||=
-            swipe.revealedAt !== undefined &&
-            Math.abs(point.y - swipe.revealedAt.y) >= PICK_SLIDE_PX;
-          if (picker.moveTo(point.y)) {
-            tickDrag(swipe.target);
-          }
-          return;
-        }
         if (element.dataset["menuPeek"] === undefined) {
           menu = element.querySelector<HTMLElement>(":scope > .place-menu");
           width = menu?.offsetWidth ?? 1;
           cloud = element.querySelector<HTMLElement>(":scope > .menu-cloud");
           dot = element.querySelector<HTMLElement>(":scope > .menu-dot");
           catchScreen(element);
-          swipe.from =
-            swipe.screen.getBoundingClientRect().left - element.getBoundingClientRect().left;
+          if (!swipe.isPicking) {
+            swipe.from =
+              swipe.screen.getBoundingClientRect().left -
+              element.getBoundingClientRect().left -
+              swipe.screen.offsetLeft;
+          }
           element.dataset["menuPeek"] = "";
           letCloudOut(element);
           sliding = swipe.screen;
           sliding.style.transition = "none";
         }
-        const out = Math.min(Math.max(swipe.from + by, 0), width);
-        swipe.screen.style.translate = `${out}px 0`;
+        swipe.out = Math.min(Math.max(swipe.from + by, 0), width);
+        swipe.screen.style.translate = `${swipe.out}px 0`;
         for (const one of [menu, cloud, dot]) {
-          one?.style.setProperty("--menu-out", String(out / width));
+          one?.style.setProperty("--menu-out", String(swipe.out / width));
         }
-        if (!swipe.wasOpen) {
-          if (out >= width * FAR) {
-            swipe.revealedAt ??= point;
-            if (Math.abs(point.y - swipe.revealedAt.y) >= PICK_SLIDE_PX) {
-              swipe.hasSlid = true;
-              engagePicking(swipe, point.y);
-              return;
-            }
-            if (
-              swipe.holdFrom === undefined ||
-              Math.hypot(point.x - swipe.holdFrom.x, point.y - swipe.holdFrom.y) > STILL_PX
-            ) {
-              swipe.holdFrom = point;
-              clearHold(swipe);
-              swipe.holdTimer = setTimeout(() => {
-                if (!swipe.isPicking) {
-                  engagePicking(swipe, swipe.lastPoint?.y ?? point.y);
-                }
-              }, HOLD_MS);
-              activeHold = swipe.holdTimer;
-            }
-          } else {
-            delete swipe.revealedAt;
-            delete swipe.holdFrom;
-            clearHold(swipe);
-          }
+        if (swipe.wasOpen) {
+          return;
+        }
+        if (swipe.out >= width * FAR) {
+          followAlong(swipe, point);
+        } else {
+          stopPicking(swipe);
         }
       },
       end: (swipe, by, speed, point) => {
         clearHold(swipe);
-        if (swipe.isPicking) {
-          // Told late of a lift, the page took the finger to rest: it only opened the menu.
-          const rested = (point?.at ?? 0) - (swipe.holdFrom?.at ?? 0);
-          if (point !== undefined && (swipe.hasSlid || rested >= HOLD_MS)) {
-            if (picker.finishAt(point.y)) {
-              tickDrag(swipe.target);
-            }
-          } else {
-            picker.clear();
-          }
-          return;
-        }
-        const to = by + speed * CARRY_MS;
+        const lands = swipe.from + by + speed * CARRY_MS;
+        const opens =
+          point === undefined
+            ? latest.current || swipe.isPicking
+            : lands > width * (swipe.wasOpen ? 1 - FAR : FAR);
+        // Told late of a lift, the page took the finger to rest: it only opened the menu.
+        const rested = (point?.at ?? 0) - (swipe.holdFrom?.at ?? 0);
+        const picks =
+          swipe.isPicking && opens && point !== undefined && (swipe.hasSlid || rested >= HOLD_MS);
         endPeek();
-        const opens = swipe.wasOpen ? to > -width * FAR : to > width * FAR;
+        if (picks) {
+          const item = menuItemAt(element, point.y);
+          if (item !== undefined && item.getAttribute("aria-current") === null) {
+            pickedAt.current = swipe.out;
+          }
+          if (picker.finishAt(point.y)) {
+            tickDrag(swipe.target);
+            void takeCloudBack(element);
+            return;
+          }
+        }
+        picker.clear();
         setWants({ isOpen: opens, isAtOnce: false });
         if (!opens && !swipe.wasOpen) {
           void takeCloudBack(element);

@@ -5614,8 +5614,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
           await page.touch("touchMove", 210, y);
         }
         await until(
-          `document.querySelector('.place-menu a[href="/"]')?.dataset.over === "" && document.querySelector("main").dataset.menu === "open"`,
+          `document.querySelector('.place-menu a[href="/"]')?.dataset.over === "" && Math.round(document.querySelector("main > .place").getBoundingClientRect().left) === 170`,
         );
+        await page.touch("touchMove", 60, threadsY);
+        await until(
+          `document.querySelector(".place-link[data-over]") === null && Math.round(document.querySelector("main > .place").getBoundingClientRect().left) === 20`,
+        );
+        await page.touch("touchMove", 210, threadsY - 60);
+        await page.touch("touchMove", 210, threadsY);
+        await until(`document.querySelector('.place-menu a[href="/"]')?.dataset.over === ""`);
         await page.touch("touchEnd");
         await until(
           `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,

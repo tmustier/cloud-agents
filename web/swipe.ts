@@ -29,8 +29,8 @@ export type Swipes<T> = {
   /** Whether `what` goes that way: `by` is below zero towards the left. */
   goes: (what: T, by: number) => boolean;
   move: (what: T, by: number, point: SwipePoint) => void;
-  /** Whether nothing is midway while the finger rests, so that it may do so for as long as it likes. */
-  canRest?: (what: T) => boolean;
+  /** Leaves nothing midway under a finger that rests, which may then do so for as long as it likes, or says no. */
+  rests?: (what: T, by: number) => boolean;
   /** `speed` is that of the finger as it let go, in pixels per millisecond, below zero towards the left. */
   end: (what: T, by: number, speed: number, point: SwipePoint | undefined) => void;
 };
@@ -94,7 +94,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   };
   /** iOS at times says nothing of a lift. Should the finger only have rested, it swipes on from where it is. */
   const rest = (x: number, y: number) => {
-    if (from === undefined || swipes.canRest?.(from.what) === true) {
+    if (from === undefined || swipes.rests?.(from.what, x - from.x) === true) {
       return;
     }
     swipes.end(from.what, 0, 0, undefined);

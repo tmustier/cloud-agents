@@ -68,8 +68,11 @@ export function catchScreen(main: HTMLElement): void {
   screen.style.removeProperty("translate");
 }
 
-/** Slides the newly shown screen back from the open-menu edge when a menu switch crosses Threads. */
-export function slideScreenIn(main: HTMLElement): void {
+/** Slides the newly shown screen back when a menu switch crosses Threads, from where a finger let go or the open menu's edge. */
+export function slideScreenIn(
+  main: HTMLElement,
+  from = Math.min(window.innerWidth * 0.78, 320),
+): void {
   if (prefersReducedMotion()) {
     return;
   }
@@ -78,9 +81,8 @@ export function slideScreenIn(main: HTMLElement): void {
     return;
   }
   cancelScreenSlide(main);
-  const width = Math.min(window.innerWidth * 0.78, 320);
   const easing = getComputedStyle(main).getPropertyValue("--slide-ease").trim() || "ease-out";
-  screen.animate([{ translate: `${width}px 0` }, { translate: "0px 0" }], {
+  screen.animate([{ translate: `${from}px 0` }, { translate: "0px 0" }], {
     id: SLIDE_ID,
     duration: 240,
     easing,

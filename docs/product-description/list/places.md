@@ -20,7 +20,7 @@ Below 860 px the menu lies under the place on screen.
 
 - **Tap** the cloud (or the two-line menu button where the cloud sits elsewhere, as in Focus and Scheduled) to toggle the menu.
 - **Hold or slide** from the menu button — hold for 260 ms, or slide 8 px with a mouse or 20 px by touch — to open the menu and highlight the destination level with the finger, entering it on release.
-- **Swipe right** on a place — anywhere except inputs, the project strip, maps, `+`, flying clouds, the Focus hero, dialogs, or a Focus card that can flip back — to push the place aside. Once revealed past 35% of the menu’s width, sliding vertically 18 px or holding still (within 12 px) for 260 ms enters slide-to-select and opens the highlighted item on release. Sliding vertically on an already-open menu also picks an item.
+- **Swipe right** on a place — anywhere except inputs, the project strip, maps, `+`, flying clouds, the Focus hero, dialogs, or a Focus card that can flip back — to push the place aside. It stays under the finger until the finger lets go, in both directions, and the cloud and its dot go along. Once revealed past 35% of the menu’s width, sliding 18 px more up or down than sideways, or holding still (within 12 px) for 260 ms, also highlights the item level with the finger, which opens on release. Pulling back under 35%, or flicking the menu shut, lets go of the item. Sliding vertically on an already-open menu also picks an item.
 - In a chat, swiping right goes back to the place it was opened from; another swipe right shows the menu. Pressing the dimmed edge or Escape closes it.
 
 A chosen place replaces the previous one in the browser’s history. The cloud shows an amber dot while Focus has cards, and naps while no agent works.
