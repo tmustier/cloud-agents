@@ -237,7 +237,7 @@ p { margin: 0; color: var(--quiet); max-width: 34ch; text-wrap: pretty; }
 }
 label { display: grid; gap: 6px; font-size: 14px; font-weight: 500; }
 input {
-  width: 100%; padding: 12px 14px; border-radius: 12px;
+  width: 100%; padding: 12px 14px; border-radius: 14px;
   border: 1px solid var(--line); background: var(--canvas); color: var(--text);
   font: 600 18px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0.12em; text-align: center; text-transform: uppercase;

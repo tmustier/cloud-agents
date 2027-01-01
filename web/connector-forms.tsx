@@ -42,6 +42,7 @@ export function AccessPicker({
   return (
     <>
       <SegmentedControl.Root
+        className="switches"
         aria-label="What agents may do there"
         value={[saving ?? value]}
         disabled={saving !== undefined}
@@ -363,6 +364,7 @@ export function ServerForm({
         />
       </label>
       <SegmentedControl.Root
+        className="switches"
         aria-label="How to sign in to it"
         value={[auth]}
         onValueChange={([next]) => {

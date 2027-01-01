@@ -81,6 +81,35 @@ const more: Array<Screen> = [
   },
 ];
 
+/** What opens over a wide page. */
+const over: Array<Screen> = [
+  {
+    name: "More menu",
+    path: "/a/merged",
+    open: click('.agent [aria-label="More"]'),
+    shows: ".menu:popover-open",
+  },
+  { name: "Plan", path: "/a/merged", open: click("button.ring"), shows: ".plan" },
+  {
+    name: "Figures",
+    path: "/a/merged",
+    open: click("button.figures"),
+    shows: '[class*="popover-module_popup"]',
+  },
+  {
+    name: "Thinking",
+    path: "/a/merged",
+    open: click(".footer .level"),
+    shows: '[class*="dropdown-module_popup"]',
+  },
+  {
+    name: "Search over the page",
+    path: "/",
+    open: click(".search.only-wide"),
+    shows: ".palette input",
+  },
+];
+
 // agent-default (not a user rule): 2026-12-30 — one extra size per screen, favouring the edges of the three layouts.
 const sample = fc.record({
   width: fc.oneof(fc.constantFrom(859, 860, 1199, 1200), fc.integer({ min: 320, max: 1600 })),
@@ -230,6 +259,17 @@ export async function examples(): Promise<Array<Example>> {
     ) {
       all.push({ ...narrow, answers: "refused" });
     }
+  }
+  for (const screen of over) {
+    all.push({
+      screen,
+      width: 1440,
+      height: 900,
+      scheme: "light",
+      scale: 1,
+      answers: "typical",
+      letters: 60,
+    });
   }
   for (const draft of [undefined, LONG_DRAFT]) {
     const reply = {

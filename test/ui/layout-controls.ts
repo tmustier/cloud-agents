@@ -143,6 +143,11 @@ function faultsOf(root: ParentNode, anySize = false): Array<string> {
       }
     }
     const hit = document.elementFromPoint(middleX, middleY);
+    // The first press beside an open menu closes it.
+    const menu = hit?.closest(":popover-open");
+    if (menu && !menu.contains(control)) {
+      return undefined;
+    }
     const problem = reachable
       ? `no ${finger}×${finger} touch target`
       : `cannot reach; hit ${name(hit)}`;

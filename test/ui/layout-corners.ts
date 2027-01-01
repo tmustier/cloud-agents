@@ -1,0 +1,119 @@
+const CORNERS = [
+  ["borderTopLeftRadius", "left", "top"],
+  ["borderTopRightRadius", "right", "top"],
+  ["borderBottomRightRadius", "right", "bottom"],
+  ["borderBottomLeftRadius", "left", "bottom"],
+] as const;
+type Corner = (typeof CORNERS)[number];
+
+// agent-default (not a user rule): 2027-01-01 — what the eye doesn't tell apart, and rounding.
+const MARGIN = 2;
+// agent-default (not a user rule): 2027-01-01 — how near its surface's edge a shape has to follow that surface's corner, and from where it has its own. Ariakit takes the same: https://www.npmjs.com/package/@ariakit/tailwind#ak-frame
+const FOLLOWS = 8;
+const OWN = 16;
+// agent-default (not a user rule): 2027-01-01 — marks, dots and the like, whose shape says what they are.
+const MARK = 24;
+
+const PICTURES = "img, video, iframe, canvas";
+
+const alphaOf = (colour: string): number => {
+  const parts = /^(?:rgba?|color|oklch|oklab|lab|lch)\((.*)\)$/.exec(colour)?.[1];
+  const alpha = parts?.includes("/")
+    ? parts.split("/")[1]
+    : colour.startsWith("rgba")
+      ? parts?.split(",")[3]
+      : "1";
+  return Number.parseFloat(alpha ?? "1");
+};
+
+function isPainted(one: Element, style: CSSStyleDeclaration): boolean {
+  return (
+    one.matches(PICTURES) ||
+    style.backgroundImage !== "none" ||
+    alphaOf(style.backgroundColor) > 0.03 ||
+    (Number.parseFloat(style.borderTopWidth) > 0 &&
+      Number.parseFloat(style.borderLeftWidth) > 0 &&
+      alphaOf(style.borderTopColor) > 0.03)
+  );
+}
+
+/** Lies over the page, wherever in it it was written. */
+const isOver = (one: Element): boolean =>
+  one.matches(":modal, :popover-open") || getComputedStyle(one).position === "fixed";
+
+/** The radius that is drawn: two that don't fit on a side are made smaller together. */
+function radiusOf(box: DOMRect, style: CSSStyleDeclaration, [corner]: Corner): number {
+  const raw = style[corner];
+  const first = Number.parseFloat(raw);
+  const radius = raw.includes("%") ? (first / 100) * Math.min(box.width, box.height) : first;
+  return Math.min(radius, box.width / 2, box.height / 2);
+}
+
+const nameOf = (one: Element): string =>
+  [one.localName, ...[...one.classList].filter((name) => !name.includes("module_"))].join(".");
+
+const clips = (style: CSSStyleDeclaration) =>
+  style.overflowX !== "visible" && style.overflowY !== "visible";
+
+/** A shape that lies close in the corner of another has the same centre to its corner, so that the gap is as wide all the way round. */
+export function checkCorners(): Array<string> {
+  const faults = new Set<string>();
+  for (const one of document.querySelectorAll("body *")) {
+    if (
+      one.closest("svg, [inert], [aria-hidden=true]") !== null ||
+      !one.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    ) {
+      continue;
+    }
+    const style = getComputedStyle(one);
+    const box = one.getBoundingClientRect();
+    if (style.display === "inline" || (box.width <= MARK && box.height <= MARK)) {
+      continue;
+    }
+    if (isOver(one)) {
+      continue;
+    }
+    const painted = isPainted(one, style);
+    const isPressed = !painted && one.matches("button, a, [role=option], [role=menuitem], summary");
+    if (!painted && !isPressed) {
+      continue;
+    }
+    for (const corner of CORNERS) {
+      const [, x, y] = corner;
+      const radius = radiusOf(box, style, corner);
+      if (isPressed && radius === 0) {
+        continue;
+      }
+      for (let up = one.parentElement; up !== null && up !== document.body; up = up.parentElement) {
+        const around = getComputedStyle(up);
+        const outer = up.getBoundingClientRect();
+        const gaps = [Math.abs(box[x] - outer[x]), Math.abs(box[y] - outer[y])];
+        const gap = Math.max(...gaps);
+        if (gap > OWN) {
+          break;
+        }
+        const outerRadius = radiusOf(outer, around, corner);
+        if (outerRadius === 0 || !(isPainted(up, around) || clips(around))) {
+          if (isOver(up)) {
+            break;
+          }
+          continue;
+        }
+        const least = Math.max(0, outerRadius - gap);
+        const most = Math.max(0, outerRadius - Math.min(...gaps));
+        const isCut = gap <= Number.parseFloat(around.borderTopWidth) + 0.5 && clips(around);
+        const isSharp = !isCut && radius < least - MARGIN;
+        const isRound = gap < FOLLOWS && radius > most + MARGIN;
+        if (isSharp || isRound) {
+          const words = (one.ariaLabel ?? one.textContent ?? "").trim().replaceAll(/\s+/g, " ");
+          const about = `${nameOf(one)} “${words.slice(0, 24)}”`;
+          faults.add(
+            `${isPressed ? "Pressed, " : ""}${about} has a corner of ${Math.round(radius)} px, ${gaps.map(Math.round).join(" and ")} px inside ${nameOf(up)} with ${Math.round(outerRadius)}: ${Math.round(least)}${Math.round(most) === Math.round(least) ? "" : ` to ${Math.round(most)}`} follows it`,
+          );
+        }
+        break;
+      }
+    }
+  }
+  return [...faults];
+}

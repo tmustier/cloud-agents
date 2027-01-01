@@ -91,8 +91,7 @@
   );
   --semantic-color-text-on-primary-fill: var(--semantic-color-text-on-inverse-fill);
 
-  /* The corners of menus and what opens over the page. */
-  --semantic-dimension-radius-small: 14px;
+  --semantic-dimension-radius-small: var(--round-field);
 }
 
 :root {
@@ -125,8 +124,12 @@
   /* agent-default (not a user rule): 2026-12-29 — code beside other text, which looks larger than it at the same size. */
   --text-code: 0.875em;
 
-  /* Small things and pictures; cards, bubbles and sheets; buttons and marks. */
+  /*
+   * Small things, pictures and rows that light up; what is written in; cards, bubbles and all that opens over the
+   * page; buttons, switches and marks. What lies less than 8px inside another has that one's corner less the gap.
+   */
   --round-small: 8px;
+  --round-field: 14px;
   --round-card: 18px;
   --round-full: 999px;
 
@@ -501,12 +504,15 @@ p.under {
   stroke: var(--semantic-color-text-negative);
 }
 
+[class*="-module_popup__"] {
+  border-radius: var(--round-card);
+}
+
 .plan {
   inline-size: 300px;
   max-inline-size: calc(100vw - 24px);
   padding: 16px;
   border: 0.5px solid var(--glass-edge);
-  border-radius: var(--round-card);
   background: color-mix(in srgb, var(--fill) 80%, var(--semantic-color-background-canvas));
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.28);
 }
@@ -542,7 +548,6 @@ p.under {
   font-variant-numeric: tabular-nums;
 }
 
-.plan h3,
 /* The same height whatever it holds, so that the buttons below stay where they are when more comes. */
 .usage-body {
   block-size: min(560px, 60dvh);
@@ -550,6 +555,7 @@ p.under {
   scrollbar-gutter: stable;
 }
 
+.plan h3,
 .usage section > h3 {
   margin: 0 0 8px;
   font-size: var(--text-body);
@@ -728,11 +734,16 @@ p.under {
   flex: 1;
   min-inline-size: 0;
   min-block-size: 36px;
+  border-radius: var(--round-full);
 }
 
 .found > .quiet {
   padding: 12px 12px 4px;
   font-size: var(--text-dense);
+}
+
+.found :is(a, button) {
+  border-radius: var(--round-small);
 }
 
 .found button {
@@ -809,7 +820,7 @@ p.under {
   inline-size: max-content;
   max-inline-size: 100%;
   padding: 10px 14px;
-  border-radius: var(--semantic-dimension-radius-small);
+  border-radius: var(--round-card);
   border: var(--line);
   background: var(--semantic-color-background-canvas);
   box-shadow: var(--semantic-shadow-popup);
@@ -2511,6 +2522,11 @@ p.under {
   overflow-wrap: anywhere;
 }
 
+.made > article,
+.made > article > a::before {
+  border-radius: var(--round-card);
+}
+
 .rows > .made + .made {
   margin-block-start: -12px;
 }
@@ -3776,6 +3792,7 @@ img[data-awaited] {
 .place-card-compact {
   flex-direction: row;
   align-items: stretch;
+  border-radius: var(--round-small);
 }
 
 .place-card-sheet {
@@ -4814,7 +4831,7 @@ img[data-awaited] {
   max-block-size: 8lh;
   padding: 10px 12px;
   border: var(--line);
-  border-radius: var(--round-card);
+  border-radius: var(--round-field);
   background: transparent;
   font-size: var(--text-body);
   resize: none;
@@ -5783,7 +5800,7 @@ img[data-awaited] {
 .view > .grow {
   position: absolute;
   z-index: 1;
-  inset: auto 8px 8px auto;
+  inset: auto 10px 10px auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -7466,7 +7483,7 @@ dialog {
   );
   padding: 16px;
   border: var(--line);
-  border-radius: var(--round-small);
+  border-radius: var(--round-card);
   background: var(--semantic-color-background-canvas);
   color: inherit;
   opacity: 0;
@@ -8323,6 +8340,10 @@ button.setup-line:is(:active, [data-popup-open]) {
   }
 }
 
+.level {
+  border-radius: var(--round-small);
+}
+
 .opener {
   display: inline-flex;
   align-items: center;
@@ -8374,7 +8395,6 @@ button.setup-line:is(:active, [data-popup-open]) {
   inline-size: 380px;
   max-block-size: min(var(--available-height), 520px);
   padding: 12px 12px 0;
-  border-radius: var(--round-card);
 }
 
 .sheet.picker:has(:is(.sandbox-options, .folder-form)) {
@@ -8755,7 +8775,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   margin: 0;
   padding: 4px;
   border: var(--line);
-  border-radius: var(--round-small);
+  border-radius: var(--round-card);
   background: var(--semantic-color-background-canvas);
   color: inherit;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.14);
@@ -8790,7 +8810,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   inline-size: 100%;
   min-block-size: 44px;
   padding-inline: 14px;
-  border-radius: var(--round-small);
+  border-radius: calc(var(--round-card) - 4px);
   text-align: start;
 }
 
@@ -9161,9 +9181,9 @@ button.number {
   flex-direction: column;
   gap: 8px;
   margin: 4px 12px 8px 54px;
-  padding: 8px 12px;
+  padding: 12px;
   border: var(--line);
-  border-radius: var(--round-small);
+  border-radius: var(--round-card);
   font-family: var(--face);
   font-size: var(--text-dense);
 }
@@ -9663,7 +9683,7 @@ button.number {
   min-block-size: 46px;
   padding: 0 14px;
   overflow: hidden;
-  border-radius: var(--round-small);
+  border-radius: calc(var(--round-card) - 6px);
   color: var(--semantic-color-text-primary);
   font-size: var(--text-body);
   text-align: start;
@@ -10629,6 +10649,11 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   overflow-wrap: anywhere;
 }
 
+.switches,
+.switches button {
+  border-radius: var(--round-full);
+}
+
 .item-head:has(> .switches) {
   flex-wrap: wrap;
 }
@@ -10828,7 +10853,7 @@ fieldset.does {
   min-block-size: 44px;
   padding-inline: 12px;
   border: var(--line);
-  border-radius: var(--round-small);
+  border-radius: var(--round-field);
   background-color: var(--semantic-color-background-canvas);
 }
 

@@ -465,13 +465,15 @@ function grown(
   if (prefersReducedMotion() || to.width === 0 || small.width === 0) {
     return undefined;
   }
+  const scale = small.width / to.width;
+  const corner = Number.parseFloat(getComputedStyle(from).borderTopLeftRadius);
   return element.animate(
     [
       {
         translate: `${small.left - to.left}px ${small.top - to.top}px`,
-        scale: small.width / to.width,
+        scale,
         transformOrigin: "0 0",
-        borderRadius: "18px",
+        borderRadius: `${corner / scale}px`,
       },
       { translate: "0 0", scale: 1, transformOrigin: "0 0", borderRadius: "0" },
     ],

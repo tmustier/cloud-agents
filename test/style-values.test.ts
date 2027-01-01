@@ -8,6 +8,9 @@ const OWN_CORNERS = new Set(["28px", "2px", "3px 3px 0 0"]);
 const isNamed = (value: string) =>
   value === "inherit" || value === "0" || value.startsWith("var(--");
 
+/** What lies close inside a card, whose corner it follows at that distance. */
+const isInside = (value: string) => /^calc\(var\(--round-card\) - \dpx\)$/.test(value);
+
 it("takes its text sizes and corners from those named at the top of page.css", () => {
   const styles = ["page", "places", "workspace"]
     .map((name) => readFileSync(join(import.meta.dirname, "..", "web", `${name}.css`), "utf8"))
@@ -19,7 +22,7 @@ it("takes its text sizes and corners from those named at the top of page.css", (
   expect(valuesOf("font-size").filter((value) => !isNamed(value))).toEqual([]);
   expect(
     valuesOf("border-radius").filter(
-      (value) => !value.split(" ").every(isNamed) && !OWN_CORNERS.has(value),
+      (value) => !isInside(value) && !value.split(" ").every(isNamed) && !OWN_CORNERS.has(value),
     ),
   ).toEqual([]);
 });

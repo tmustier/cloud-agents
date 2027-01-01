@@ -6,6 +6,7 @@ import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
 import { answer, lists } from "./layout-data.ts";
 import { cutOffBox } from "./cut-off-box.ts";
+import { checkCorners } from "./layout-corners.ts";
 import { checkInsets } from "./layout-insets.ts";
 import type { Device } from "./devices.ts";
 import { checkNames } from "./layout-names.ts";
@@ -208,7 +209,14 @@ function check() {
   if (document.body.innerText.trim() === "") {
     found.push("Nothing to read");
   }
-  found.push(...checkText(), ...checkRows(), ...checkContrast(), ...checkNames(), ...controls());
+  found.push(
+    ...checkText(),
+    ...checkRows(),
+    ...checkContrast(),
+    ...checkNames(),
+    ...checkCorners(),
+    ...controls(),
+  );
   return found;
 }
 
@@ -270,7 +278,7 @@ Object.assign(window, {
     check,
     checkOn,
     aimAt,
-    checkWritten,
+    checkWritten: async () => [...(await checkWritten()), ...checkCorners()],
     isWriting,
     countWritable: () => writable().length,
   },
