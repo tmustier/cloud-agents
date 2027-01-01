@@ -8906,7 +8906,8 @@ button.setup-line:is(:active, [data-popup-open]) {
 
 .file > summary {
   position: sticky;
-  inset-block-start: -12px;
+  /* agent-default (not a user rule): 2027-01-01 — the end of a long name stays, over a quarter of the lines at most. */
+  inset-block-start: min(-12px, 25% - var(--heading-height, 0px));
   display: flex;
   align-items: center;
   gap: 10px;
@@ -8916,13 +8917,6 @@ button.setup-line:is(:active, [data-popup-open]) {
   font-size: var(--text-dense);
   list-style: none;
   cursor: pointer;
-}
-
-/* On a phone on its side a long name that stays would leave no room for the lines below it. */
-@media (height < 500px) {
-  .file > summary {
-    position: static;
-  }
 }
 
 .path {

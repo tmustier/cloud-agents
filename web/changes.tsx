@@ -188,6 +188,14 @@ function noDiff(file: ChangedFile): string {
   return file.omitted === true ? "This diff is too long to show here." : "No change to its text.";
 }
 
+function measureHeading(heading: HTMLElement) {
+  const measure = () => heading.style.setProperty("--heading-height", `${heading.offsetHeight}px`);
+  measure();
+  const resized = new ResizeObserver(measure);
+  resized.observe(heading, { box: "border-box" });
+  return () => resized.disconnect();
+}
+
 function File({
   file,
   drafts,
@@ -202,7 +210,7 @@ function File({
   const [open, setOpen] = useState(file.patch !== undefined && file.patch.length <= OPEN_CHARS);
   return (
     <details className="file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
+      <summary ref={measureHeading}>
         <span className="path">
           {file.from !== undefined && `${file.from} → `}
           {file.path}

@@ -159,6 +159,9 @@ export async function examples(): Promise<Array<Example>> {
     if (screen.path === "/settings/platform" || screen.path === "/settings/secrets") {
       all.push({ ...narrow, width: 1200, height: 320, scale: 1.25 });
     }
+    if (screen.path === "/a/works/changes") {
+      all.push({ ...narrow, height: 627, scale: 1.25, letters: 240 });
+    }
     if (screen.path === "/focus") {
       all.push({ ...narrow, width: 390, height: 320, scale: 1.25 });
     }
