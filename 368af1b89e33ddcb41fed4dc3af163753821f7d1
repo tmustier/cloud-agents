@@ -11,3 +11,5 @@
 2027-01-01T22:09:53Z test:layout passed on 368af1b89e33ddcb41fed4dc3af163753821f7d1 by 640ba066-604a-4295-ad11-fc80d5be9ff8 in 4.1 min (https://github.com/tmustier/cloud-agents/actions/runs/53205948302)
 
 2027-01-01T22:12:55Z test:offline passed on 368af1b89e33ddcb41fed4dc3af163753821f7d1 by 640ba066-604a-4295-ad11-fc80d5be9ff8 in 2.5 min (https://github.com/tmustier/cloud-agents/actions/runs/53207207208); "test/offline.e2e.test.ts: keeps the big cloud of Focus with its card, which moves as the menu opens from a reply and closes again" failed once, known as #27, and passed alone
+
+2027-01-01T22:13:28Z test:e2e passed on 368af1b89e33ddcb41fed4dc3af163753821f7d1 by 640ba066-604a-4295-ad11-fc80d5be9ff8 in 3.6 min
