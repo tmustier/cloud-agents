@@ -5443,6 +5443,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => expect((await agent(id))?.["status"]).toBe("idle"), WAIT);
     const delayBrief = `(() => {
       try { localStorage.clear(); } catch {}
+      const realParse = JSON.parse;
+      JSON.parse = (text, reviver) => {
+        const parsed = realParse(text, reviver);
+        if (parsed && typeof parsed === "object" && "sinceAsked" in parsed) {
+          delete parsed.sinceAsked;
+        }
+        return parsed;
+      };
       const realFetch = window.fetch.bind(window);
       const held = new Promise(resolve => { window.releaseBrief = resolve; });
       window.heroMissingWhileWaiting = false;

@@ -146,28 +146,16 @@ const KEPT = "keyboard/";
 const { documentElement: root } = document;
 const keptAs = () => `${KEPT}${root.clientWidth}x${root.clientHeight}`;
 
-let keptCache: { as: string; value: number | undefined } | undefined;
-
 /** How high the keyboard was when iOS last said so for a second, in a visit in which the device had not been turned. */
 export function keptHeight(): number | undefined {
-  const as = keptAs();
-  if (keptCache?.as !== as) {
-    const kept = Number(localStorage.getItem(as));
-    keptCache = { as, value: kept > 0 ? kept : undefined };
-  }
-  const kept = keptCache.value;
-  return kept !== undefined && kept < root.clientHeight ? kept : undefined;
+  const kept = Number(localStorage.getItem(keptAs()));
+  return kept > 0 && kept < root.clientHeight ? kept : undefined;
 }
 
 /** Kept for as long as iOS keeps what it counts: over a reload, not over the end of the app. */
 const TURNED = "keyboard/turned";
-let turnedCache: boolean | undefined;
-
 /** Whether the device was turned on its side or back since the app began. */
-export function wasTurned(): boolean {
-  turnedCache ??= sessionStorage.getItem(TURNED) !== null;
-  return turnedCache;
-}
+export const wasTurned = (): boolean => sessionStorage.getItem(TURNED) !== null;
 
 /** Keys that no keyboard on the glass has. */
 const REAL_KEY = /^(?:Escape|Meta|Control|Alt|F\d)/;
@@ -297,7 +285,6 @@ export function followKeyboard(viewport: VisualViewport): void {
       resting = { as, taken, since: now };
     } else if (now - resting.since >= RESTING_EVERY_MS && taken !== keptHeight()) {
       localStorage.setItem(as, String(taken));
-      keptCache = { as, value: taken };
     }
   };
   /** What is written in has the focus, and may not be in sight yet. */
@@ -416,8 +403,6 @@ export function followKeyboard(viewport: VisualViewport): void {
   document.addEventListener("touchcancel", lift, { passive: true });
   const turn = () => {
     sessionStorage.setItem(TURNED, "1");
-    turnedCache = true;
-    keptCache = undefined;
     follow();
   };
   window.addEventListener("orientationchange", turn);
@@ -431,11 +416,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     },
     { capture: true },
   );
-  viewport.addEventListener("resize", () => {
-    keptCache = undefined;
-    turnedCache = undefined;
-    follow();
-  });
+  viewport.addEventListener("resize", follow);
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", refocus);
   document.addEventListener("focusout", refocus);

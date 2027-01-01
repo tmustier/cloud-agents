@@ -302,7 +302,11 @@ function hydrateSync(agent: About): void {
   }
   const { id, updatedAt } = agent;
   const old = known.get(id);
-  if (old !== undefined && old.updatedAt === updatedAt && old.phase === "ready") {
+  if (
+    old !== undefined &&
+    old.updatedAt === updatedAt &&
+    (old.phase === "ready" || old.phase === "loading")
+  ) {
     return;
   }
   const cached = bootedSinceAsked(id, updatedAt) ?? storedBrief(id, updatedAt);
