@@ -7,6 +7,8 @@ export type Screen = {
   open?: string;
   /** What must actually be in view once it has settled. */
   shows?: string;
+  /** Written in it once it was seen empty, as it then goes away when it is left. */
+  draft?: string;
   /** The device doesn't keep it, so a page opened again reads it from the server and may say that it loads. */
   isReadAgain?: true;
 };

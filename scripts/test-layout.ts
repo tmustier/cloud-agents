@@ -227,6 +227,9 @@ async function write(one: Example, device: Device): Promise<boolean> {
     const { value: hasFocus } = await page.run("window.layout.isWriting()");
     if (hasFocus === true) {
       await see("as it opens");
+      if (screen.draft !== undefined) {
+        await page.type(screen.draft);
+      }
     }
     const { value: fields } = await page.run("window.layout.countWritable()");
     if (fields === 0 && OPENED_TO_WRITE.has(screen.name)) {

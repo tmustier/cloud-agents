@@ -54,6 +54,7 @@ export const OPENED: ReadonlyArray<Written> = [
     path: "/focus",
     open: press("Reply to"),
     shows: ".reply-box [contenteditable]",
+    draft: "And the second one?",
   },
   {
     name: "Email to edit",
