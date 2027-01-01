@@ -9,6 +9,7 @@ import type { Admission, ApprovalAddress } from "./run-control.ts";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { PendingTrialHandoff, TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
+import { openSailboxInput } from "./sailbox-stdin";
 import type { RemoteLease } from "./remote-machine";
 import { E2bMachine } from "./e2b-machine";
 import { isSandboxProvider, E2B_UNSUPPORTED, SAILBOX_UNSUPPORTED } from "./sandbox-provider";
@@ -869,6 +870,12 @@ export class Agent extends DurableObject<Env> {
         ? new SailboxMachine({
             ...remote,
             call: async (call) => egress().sailbox(call),
+            input: (id, exec) =>
+              openSailboxInput(
+                ctx.exports.Egress({
+                  props: { owner: of.owner, agentId: of.id, sailboxInput: { id, exec } },
+                }),
+              ),
             runtime: async (name) => env.ASSETS.fetch(`https://assets.internal/machine/${name}`),
             squashfuse: async () =>
               env.ASSETS.fetch("https://assets.internal/machine/sailbox-squashfuse.gz"),

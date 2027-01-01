@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { e2bExec } from "./e2b-process";
 import { sailboxExec } from "./sailbox-process";
+import { openSailboxInput } from "./sailbox-stdin";
 import guestProxy from "./guest-proxy.py?raw";
 import { guestRelay, KeptGuestNetwork, relayName, spread } from "./guest-network";
 import { formatError, parseJsonObject } from "./parse";
@@ -128,20 +129,11 @@ export class GuestRelay extends DurableObject<Env> {
     const options = { cwd: "/", stdin: "pipe" } as const;
     const process =
       provider === "sailbox"
-        ? await sailboxExec(request, argv, options, async (exec) => {
-            // A Response with a WebSocket cannot be serialized by Workers RPC. Fetch carries the upgrade natively.
-            const channel = this.ctx.exports.Egress({
-              props: { ...props, sailboxInput: { id, exec } },
-            });
-            const response = await channel.fetch("https://guest.internal/stdin", {
-              headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "sail.stdin.v2" },
-            });
-            if (!response.webSocket) {
-              await response.body?.cancel();
-              return undefined;
-            }
-            return response.webSocket;
-          })
+        ? await sailboxExec(request, argv, options, (exec) =>
+            openSailboxInput(
+              this.ctx.exports.Egress({ props: { ...props, sailboxInput: { id, exec } } }),
+            ),
+          )
         : await e2bExec(request, argv, { ...options, proxyInput: true });
     const send = spread((request, helper) => {
       const headers = new Headers(request.headers);

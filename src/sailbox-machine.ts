@@ -1,11 +1,12 @@
 import { parseJsonObject } from "./parse";
 import { RUNTIME_ASSETS, RUNTIME_INSTALL } from "./remote-runtime";
 import { RemoteMachine } from "./remote-machine";
-import type { RemoteOptions } from "./remote-machine";
+import type { RemoteExec, RemoteOptions } from "./remote-machine";
 import type { RangeSource } from "./sandbox-machine";
 import { SAILBOX_UNSUPPORTED } from "./sandbox-provider";
 import { SAILBOX_INSTALL } from "./sailbox-bootstrap";
 import { sailboxExec } from "./sailbox-process";
+import type { OpenInput } from "./sailbox-stdin";
 import { SAILBOX } from "./sandbox-size";
 
 // The provider's Cloudflare edge rejects a whole KB image with HTTP 413.
@@ -16,6 +17,8 @@ const UPLOAD_LANES = 2;
 type SailboxOptions = Omit<RemoteOptions, "proxy" | "renewal"> & {
   squashfuse: () => Promise<Response>;
   runtime: (name: string) => Promise<Response>;
+  /** Opens one lasting stream for a process's input. */
+  input?: (id: string, exec: string) => ReturnType<OpenInput>;
 };
 
 export class SailboxMachine extends RemoteMachine {
@@ -26,13 +29,26 @@ export class SailboxMachine extends RemoteMachine {
   readonly label = "Sailbox";
   readonly fetchesFaster = false;
   readonly unsupported = SAILBOX_UNSUPPORTED;
-  protected readonly run = sailboxExec;
+  protected readonly run: RemoteExec = (request, argv, options) => {
+    const id = this.execLease?.id;
+    const input = this.#input;
+    return sailboxExec(
+      request,
+      argv,
+      options,
+      input !== undefined && id !== undefined && options?.stdin === "pipe"
+        ? (exec) => input(id, exec)
+        : undefined,
+    );
+  };
+  readonly #input: SailboxOptions["input"];
   readonly #squashfuse: SailboxOptions["squashfuse"];
   readonly #runtime: SailboxOptions["runtime"];
   constructor(options: SailboxOptions) {
     super({ ...options, proxy: true });
     this.#squashfuse = options.squashfuse;
     this.#runtime = options.runtime;
+    this.#input = options.input;
   }
   protected async install() {
     const daemon = await this.options.daemon();

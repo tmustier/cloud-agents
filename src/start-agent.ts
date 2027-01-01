@@ -17,13 +17,8 @@ async function afterReset<T>(start: () => Promise<T>): Promise<T> {
   }
 }
 
-/** To measure what an agent beside its machine gains and loses; removed once that is decided. */
-const MEASURED_WEST = "Placed west: ";
-
 export function startAgent(...args: Parameters<Agent["start"]>) {
-  const [{ id, name }] = args;
-  const near = name?.startsWith(MEASURED_WEST) ? { locationHint: "wnam" as const } : undefined;
-  return afterReset(() => exports.Agent.getByName(id, near).start(...args));
+  return afterReset(() => exports.Agent.getByName(args[0].id).start(...args));
 }
 
 export function startIdleAgent(...args: Parameters<Agent["startIdle"]>) {

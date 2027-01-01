@@ -3,6 +3,7 @@ import { Control, fake, nodeState } from "./node-worker.ts";
 import { SecretStore } from "../src/secret-store.ts";
 import { SAILBOX_NO_KEY, SAILBOX_UNSUPPORTED } from "../src/sandbox-provider.ts";
 import { SailboxMachine } from "../src/sailbox-machine.ts";
+import { parseJsonObject } from "../src/parse.ts";
 import type { RemoteLease } from "../src/remote-machine.ts";
 
 const unexpected = async () => {
@@ -202,4 +203,39 @@ it("gives a running or sleeping Sailbox more in place, without replacing it", as
     atLeast: { cpu: 8, memoryMib: 16_384, diskGb: 30 },
   });
   expect(calls).not.toContainEqual(expect.objectContaining({ action: "remove" }));
+});
+
+it("opens one input stream for a process that is written to, and none for another", async () => {
+  const open = vi.fn(async (_id: string, _exec: string) => undefined);
+  const execs: Array<unknown> = [];
+  const machine = new SailboxMachine({
+    load: () => ({ id: "sb_a", memory: 2048, cpu: 2, until: null }),
+    save: () => {},
+    call: async (call) => {
+      if (call.action !== "process") {
+        throw new Error("unexpected call");
+      }
+      if (call.request.method === "PUT") {
+        return Response.json({ accepted_through: 2 });
+      }
+      const { idempotency_key: exec } = parseJsonObject(await call.request.text());
+      execs.push(exec);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start: (events) =>
+            events.enqueue(
+              Buffer.from(`${JSON.stringify({ type: "started", exec_request_id: exec })}\n`),
+            ),
+        }),
+      );
+    },
+    daemon: unexpected,
+    squashfuse: unexpected,
+    runtime: unexpected,
+    input: open,
+  });
+  await machine.exec(["true"]);
+  const daemon = await machine.exec(["cat"], { stdin: "pipe" });
+  await daemon.stdin?.getWriter().write(Buffer.from("hi"));
+  expect(open.mock.calls).toEqual([["sb_a", execs[1]]]);
 });

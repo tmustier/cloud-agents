@@ -212,7 +212,7 @@ export type RemoteOptions = {
   proxy?: boolean;
   renewal?: { seconds: number; renew: (id: string) => Promise<Response> };
 };
-type RemoteExec = (
+export type RemoteExec = (
   request: (path: string, init: RequestInit) => Promise<Response>,
   argv: Array<string>,
   options?: ProcessOptions,

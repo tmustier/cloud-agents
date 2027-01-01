@@ -56,4 +56,6 @@ Another provider can implement the same process interface and reuse the guest pr
 
 ## Checking a deployment
 
+Agents run in Europe, beside `Control` and the owner, and both remote providers' machines are on the US west coast. So a command, a read and a write each take at least one round trip of about 140–160 ms, and an edit takes two; `src/file-changes.ts` and `src/frame-writer.ts` keep it at that. On 1 January 2027 an agent object placed in San Jose ran `true` on E2B in 92 ms instead of 205, but each model request then waited 455 ms instead of 36 for lookups in `Control`, and replies came no faster. Agents therefore stay in Europe. E2B offers [machines in the EU](https://docs.e2b.dev/faq/eu-region) through its support.
+
 The deployed tests start agents with explicit provider choices and check the runtime versions, a Pillow PNG, a Git and tar/zstd round trip, a fresh npm lookup and a Node HTTPS request. A disposable Worker without the corresponding provider key reports the skipped providers. `E2E_REQUIRE_ALL_PROVIDERS=1` makes those omissions fail. To check all three on a configured deployment, set `CLOUD_AGENTS_URL` and `CLOUD_AGENTS_TOKEN` and run `node scripts/sandbox-parity.ts`. Each probe starts a billable agent and stops it afterwards.

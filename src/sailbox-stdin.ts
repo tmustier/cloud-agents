@@ -168,3 +168,15 @@ export function sailboxInput(open: OpenInput, exec: string) {
     },
   };
 }
+
+/** The input stream that Egress opens; a Response with a WebSocket can't be returned by Workers RPC, but by fetch. */
+export async function openSailboxInput(egress: Fetcher): Promise<WebSocket | undefined> {
+  const response = await egress.fetch("https://guest.internal/stdin", {
+    headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "sail.stdin.v2" },
+  });
+  if (!response.webSocket) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  return response.webSocket;
+}
