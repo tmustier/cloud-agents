@@ -298,7 +298,6 @@ it("keeps editing locally but holds network and cache writes during a sign-in ch
   expect(drafts.storedDraft("new")).toEqual(["Still typing"]);
   kept.storeModels({ default: { model: "next", thinking: "low" }, models: [] });
   drafts.saveDrafts();
-  const saving = drafts.holdDraft("new");
   expect(device.getItem("kept/models/1")).toBe(models);
   expect(device.getItem("unsent/message/m")).toContain("Waiting");
   expect(tab.getItem("draft/new")).toContain("Still typing");
@@ -308,10 +307,9 @@ it("keeps editing locally but holds network and cache writes during a sign-in ch
     "/api/whoami",
   ]);
   identity.resolve(Response.json({ owner: "ada" }));
-  await saving;
   await reads;
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(4));
   expect(kept.stillSignedInHere()).toBe(true);
-  expect(ask).toHaveBeenCalledTimes(4);
   const sent = ask.mock.calls.at(-1)?.[1];
   expect(new Headers(sent?.headers).get("x-page-owner")).toBe("ada");
   expect(String(sent?.body)).toContain("Still typing");

@@ -2638,6 +2638,7 @@ const MODELS = {
         name: name.join(" "),
         provider: "Anthropic",
         thinking: ["off", "low", "medium", "high"],
+        speeds: ["standard"],
         contextWindow: 1_000_000,
         compactsAt: 500_000,
       };
@@ -2678,6 +2679,7 @@ const MODELS = {
         name: name.join(" "),
         provider: "OpenCode Go",
         thinking: ["low", "medium", "high"],
+        speeds: ["standard"],
         contextWindow: 256_000,
       };
     }),
@@ -2699,6 +2701,7 @@ const MODELS = {
         name: name.join(" "),
         provider: "Radius",
         thinking: ["low", "medium", "high"],
+        speeds: ["standard"],
         contextWindow: 400_000,
       };
     }),
@@ -2709,6 +2712,7 @@ const MODELS = {
         name: name.join(" "),
         provider: "xAI",
         thinking: ["low", "medium", "high"],
+        speeds: ["standard"],
         contextWindow: 256_000,
       };
     }),
@@ -2725,6 +2729,7 @@ const MODELS = {
         name: name.join(" "),
         provider: "Google Antigravity",
         thinking: ["low", "medium", "high"],
+        speeds: ["standard"],
         contextWindow: 1_000_000,
       };
     }),
@@ -3853,6 +3858,20 @@ async function bodyOf(request) {
 const serve = async (request, response) => {
   response.setHeader("x-preview-build", buildId);
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
+  if (pathname === "/api/files" && request.method === "POST") {
+    const chunks = [];
+    for await (const chunk of request) {
+      chunks.push(chunk);
+    }
+    const id = randomUUID();
+    const name = searchParams.get("name") ?? "file";
+    const type = request.headers["content-type"] ?? "application/octet-stream";
+    const body = Buffer.concat(chunks);
+    PREVIEW_FILES.set(id, { type, name, body });
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ id, name, contentType: type, size: body.length }));
+    return;
+  }
   if (pathname.startsWith("/api/")) {
     const body = await bodyOf(request).catch(() => undefined);
     if (body === undefined) {

@@ -13,7 +13,7 @@ import {
 } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { HABITS } from "./habits/enabled.ts";
-import { useNow } from "./hooks.ts";
+import { onMoved, useNow } from "./hooks.ts";
 import { note } from "./note.ts";
 import {
   commitAction,
@@ -257,6 +257,9 @@ function without<T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<strin
   return new Map([...map].filter(([other]) => other !== key));
 }
 
+/** Whether the place that the problem names is on screen, which has it from there. */
+const isOpen = ({ opens }: Failed): boolean => opens === location.pathname;
+
 /** Holds presses for the whole page, so that one outlasts the view it was made in. */
 export function HeldPresses({ children }: { children: React.ReactNode }) {
   const [actions, setActions] = useState<ReadonlyMap<string, HeldAction>>(() => new Map());
@@ -292,6 +295,18 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       return cancelled;
     },
     [cancelTimer],
+  );
+
+  useEffect(
+    () =>
+      onMoved(() => {
+        setProblems((before) =>
+          [...before.values()].some(isOpen)
+            ? new Map([...before].filter(([, problem]) => !isOpen(problem)))
+            : before,
+        );
+      }),
+    [],
   );
 
   const report = useCallback((problem: string | Problem) => {
@@ -510,7 +525,6 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
               <Toast key={key} onGone={() => undo(key)}>
                 <Notice
                   problem={problem}
-                  onOpen={() => undo(key)}
                   retry={retry && (() => void deliver(key, retry.work, undefined, retry.target))}
                 />
               </Toast>

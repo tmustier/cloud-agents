@@ -6,16 +6,7 @@ import type { Problem } from "./problem.ts";
 import { signInAgain } from "./shell.ts";
 
 /** A retry clears `problem` or replaces it with the new failure, even when its words are the same. */
-export function Notice({
-  problem,
-  retry,
-  onOpen,
-}: {
-  problem: Problem | undefined;
-  retry?: () => void;
-  /** Runs as the place that the problem names is opened. */
-  onOpen?: () => void;
-}) {
+export function Notice({ problem, retry }: { problem: Problem | undefined; retry?: () => void }) {
   if (problem === undefined) {
     return null;
   }
@@ -33,13 +24,7 @@ export function Notice({
           <AskWhy key={problem.text} problem={problem} />
         )}
         {opens !== undefined && !problem.signedOut && (
-          <button
-            type="button"
-            onClick={() => {
-              onOpen?.();
-              go(opens);
-            }}
-          >
+          <button type="button" onClick={() => go(opens)}>
             Open
           </button>
         )}
