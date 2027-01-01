@@ -11,6 +11,7 @@ import { dayOf } from "./days.ts";
 import { SearchIcon } from "./icons.tsx";
 import { PanelHead } from "./panel.tsx";
 import { glideRow } from "./row-glide.ts";
+import { RowLine, StartedCount } from "./row-line.tsx";
 import { byKind, KINDS } from "./started.ts";
 import type { StartedKind } from "./started.ts";
 
@@ -191,13 +192,9 @@ const StartedRow = memo(function StartedRow({
       <AgentLink agent={agent.id} className="started-row">
         <NodeSign node={leaf} now={now} />
         <span className="name">{agent.name}</span>
+        <StartedCount count={below} />
         {agent.status !== "running" && <time>{ago(agent.updatedAt, now)}</time>}
-        <span className="line">
-          {[
-            ...lineOf(agent),
-            ...(below === 0 ? [] : [below === 1 ? "Started 1 agent" : `Started ${below} agents`]),
-          ].join(" · ")}
-        </span>
+        <RowLine parts={lineOf(agent)} />
         {from !== undefined && <span className="line">From {from}</span>}
       </AgentLink>
     </li>

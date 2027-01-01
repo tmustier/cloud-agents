@@ -7,7 +7,7 @@ import type {
   Provider,
 } from "@earendil-works/pi-ai";
 import { SUMMARY } from "./antigravity/conversation.ts";
-import { NO_REPLY, textOf } from "./outcome.ts";
+import { headedSource, isEvent, NO_REPLY, textOf } from "./outcome.ts";
 import { isOnePiece, REPEATED_CHARS } from "./repeats.ts";
 
 /** pi-durable asks again after an error it knows as passing, which it tells by words such as "stream was interrupted". */
@@ -18,9 +18,6 @@ const STARTS_SILENT = new RegExp(`^\\s*${NO_REPLY}(?![A-Z_])`);
 
 // On a line of its own, or right behind a sentence, as Gemini writes it.
 const ENDS_SILENT = new RegExp(`(?:\\n\\s*|(?<=[^\\s\\w\`]))${NO_REPLY}\\s*$`);
-
-/** News that nobody waits for an answer to. */
-const EVENTS: ReadonlySet<string> = new Set(["schedule", "webhook", "watchdog", "child_result"]);
 
 /** Where each message comes from that the model has yet to answer, newest first. `ofRun` says it for those compacted. */
 function sourcesOf(
@@ -42,7 +39,7 @@ function sourcesOf(
       (typeof content === "string"
         ? content
         : content.find((part) => part.type === "text")?.text) ?? "";
-    const source = text.startsWith(SUMMARY) ? ofRun() : /^\[source=([\w-]+) /.exec(text)?.[1];
+    const source = text.startsWith(SUMMARY) ? ofRun() : headedSource(text);
     return [source ?? "user"];
   });
   return sources.toReversed();
@@ -83,7 +80,7 @@ function asMeant(
     return undefined;
   }
   const said = text.slice(0, end.index).trimEnd();
-  const isNews = sources.length > 0 && sources.every((source) => EVENTS.has(source));
+  const isNews = sources.length > 0 && sources.every((source) => isEvent(source));
   const isStatus = !said.includes("\n") && !said.includes("?");
   return withText(message, isNews && isStatus ? NO_REPLY : said);
 }

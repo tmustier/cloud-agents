@@ -235,6 +235,7 @@ function carryFor(phase: TurnPhase, byOwner: boolean): Carry | undefined {
       }
       const unjudged: Unjudged = {
         asked: phase.run.text,
+        ...(phase.run.source !== undefined && { source: phase.run.source }),
         at: phase.run.at,
         owed: phase.run.owed,
         byOwner: phase.run.byOwner,

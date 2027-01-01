@@ -9,6 +9,7 @@ import {
   failureLine,
   isInputOf,
   judge,
+  askedOf,
   judgeContext,
   nameContext,
   parseTitle,
@@ -135,6 +136,19 @@ describe("judging a run", () => {
     expect(asked).not.toContain("<first_message>");
     const unnamed = JSON.stringify(judgeContext("Where to go in Bondi?", "Cancel it", "Cancelled"));
     expect(unnamed).toContain("Bondi");
+  });
+
+  it("doesn't read the model the event that an answer came after", () => {
+    const event = '"Drawing every map tile" ended after 925 s with exit code 1.';
+    expect(askedOf(event, "schedule")).toBeUndefined();
+    expect(askedOf(`[source=webhook author=GitHub requester=github]\n\n${event}`)).toBeUndefined();
+    expect(askedOf(event, "user")).toBe(event);
+    expect(askedOf("Make the map faster")).toBe("Make the map faster");
+    const text = JSON.stringify(
+      judgeContext(undefined, askedOf(event, "schedule"), "The map is live").messages,
+    );
+    expect(text).not.toContain("925");
+    expect(text).not.toContain("<last_message>");
   });
 
   it("gives the model the end of a long answer, where a question stands", () => {

@@ -73,6 +73,7 @@ import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { isOwnWork, lookWords } from "./scheduled.ts";
 import { glidesUnderFinger } from "./row-glide.ts";
+import { RowLine } from "./row-line.tsx";
 import type { RowGlide } from "./row-glide.ts";
 import {
   inProject,
@@ -124,14 +125,11 @@ const SwipedContext = createContext<{
   act: () => {},
 });
 
-/** Whether the list shows one project only, which its rows then needn't name. */
-const OneProjectContext = createContext(false);
-
 // agent-default (not a user rule): 2026-12-30 — the widths, in percent, of the names that stand in for agents until they are read.
 const COVER_ROWS = [46, 58, 38, 64, 52, 42, 60];
 
 /** The call each agent asks its owner to allow, as a question, or else what they just decided about it. */
-const CallsContext = createContext<ReadonlyMap<string, string>>(new Map());
+const CallsContext = createContext<ReadonlyMap<string, ReadonlyArray<string>>>(new Map());
 
 export function ago(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
@@ -298,12 +296,12 @@ function List({
         said: presses.get(callOf(one))?.said,
       };
     });
-    return new Map([
+    return new Map<string, ReadonlyArray<string>>([
       ...all.flatMap(({ agentId, title, said }) =>
-        said === undefined ? [] : [[agentId, `${said} · ${title.replace(/\?$/, "")}`] as const],
+        said === undefined ? [] : [[agentId, [said, title.replace(/\?$/, "")]] as const],
       ),
       ...all.flatMap(({ agentId, line, said }) =>
-        said === undefined ? [[agentId, line] as const] : [],
+        said === undefined ? [[agentId, [line]] as const] : [],
       ),
     ]);
   }, [approvals.waiting, presses]);
@@ -450,29 +448,27 @@ function List({
         >
           <MouseContext value={!swipes.narrow || mouse}>
             <CallsContext value={calls}>
-              <OneProjectContext value={project !== undefined}>
-                <WordsContext value={words}>
-                  <SwipedContext value={swipes.context}>
-                    {shown.map(({ name, heading, nodes, resting }) => (
-                      <Group
-                        key={name}
-                        id={name}
-                        heading={heading}
-                        saying={saying}
-                        agents={agents ?? []}
-                        nodes={nodes}
-                        resting={resting}
-                        selected={selected}
-                        now={now}
-                        folded={folds.has(name)}
-                        onToggle={() => toggleFold(name)}
-                        onLayoutChange={bumpLayout}
-                        refresh={refresh}
-                      />
-                    ))}
-                  </SwipedContext>
-                </WordsContext>
-              </OneProjectContext>
+              <WordsContext value={words}>
+                <SwipedContext value={swipes.context}>
+                  {shown.map(({ name, heading, nodes, resting }) => (
+                    <Group
+                      key={name}
+                      id={name}
+                      heading={heading}
+                      saying={saying}
+                      agents={agents ?? []}
+                      nodes={nodes}
+                      resting={resting}
+                      selected={selected}
+                      now={now}
+                      folded={folds.has(name)}
+                      onToggle={() => toggleFold(name)}
+                      onLayoutChange={bumpLayout}
+                      refresh={refresh}
+                    />
+                  ))}
+                </SwipedContext>
+              </WordsContext>
             </CallsContext>
           </MouseContext>
         </FlipScope>
@@ -1480,7 +1476,6 @@ export function AgentLine({
 }) {
   const { agent } = node;
   const calls = useContext(CallsContext);
-  const isOneProject = useContext(OneProjectContext);
   const got = useContext(WordsContext).get(agent.id);
   const waits = useStartWaits(agent.id);
   const isRefused = waits?.isRefused === true;
@@ -1495,10 +1490,10 @@ export function AgentLine({
   const missed = needs !== undefined ? undefined : missedIn(node, now);
   const said =
     missed !== undefined
-      ? [missedWords(missed, agent, now)]
+      ? missedParts(missed, agent, now)
       : asker === undefined
-        ? [calls.get(agent.id) ?? lineOf(agent).join(" · ")]
-        : [`${asker.name}: ${calls.get(asker.id) ?? lineOf(asker).join(" · ")}`];
+        ? (calls.get(agent.id) ?? lineOf(agent))
+        : [asker.name, ...(calls.get(asker.id) ?? lineOf(asker))];
   const isOver = state === "done" || state === "waiting";
   const landed = isOver && missed === undefined ? landedOf(landingsOf(familyOf(node))) : undefined;
   const comesBack = agent.later !== undefined && isBack(agent, familyOf(node), now);
@@ -1513,10 +1508,10 @@ export function AgentLine({
     isJustSent && kind === undefined
       ? [`${got.state === "created" ? "New: " : ""}“${got.words}”`]
       : [
-          ...(waits === undefined ? [] : [isRefused ? `Not sent: ${waits.why}` : waits.why]),
+          ...(waits === undefined ? [] : isRefused ? ["Not sent", waits.why] : [waits.why]),
           ...(news === undefined ? [] : [`New from ${news.name}`]),
           ...(comesBack ? ["Back from Later"] : []),
-          ...(isRefused ? [] : goesOn === undefined ? said : [goesOn]),
+          ...(isRefused ? [] : (goesOn ?? said)),
         ];
   const says =
     isJustSent ||
@@ -1525,11 +1520,7 @@ export function AgentLine({
     news !== undefined ||
     goesOn !== undefined ||
     waits !== undefined;
-  const line = says
-    ? (news === undefined ? parts : parts.slice(0, 1)).filter(Boolean).join(" · ")
-    : isDone
-      ? [isOneProject ? undefined : agent.project?.name, ...parts].filter(Boolean).join(" · ")
-      : "";
+  const line = says ? (news === undefined ? parts : parts.slice(0, 1)) : isDone ? parts : [];
   const title = [agent.name, agent.project?.name, whose, landed?.label, ...parts]
     .filter(Boolean)
     .join(" · ");
@@ -1552,11 +1543,7 @@ export function AgentLine({
       ) : (
         <NodeSign node={node} now={now} isOpen={isOpen} />
       )}
-      {line !== "" && (
-        <span className="line" data-kind={kind}>
-          {line}
-        </span>
-      )}
+      <RowLine parts={line} kind={kind} />
     </>
   );
 }
@@ -1564,7 +1551,7 @@ export function AgentLine({
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /** What a family at rest in the middle of its work goes on with. */
-function goesOnWith(node: AgentNode, now: number): string | undefined {
+function goesOnWith(node: AgentNode, now: number): ReadonlyArray<string> | undefined {
   const agent = familyOf(node).find(isInMiddle);
   if (agent === undefined || markIn(node, now) !== "waiting") {
     return undefined;
@@ -1575,19 +1562,19 @@ function goesOnWith(node: AgentNode, now: number): string | undefined {
       ? undefined
       : lookWords(own, now);
   const said = line ?? moveLine(moveOf(agent));
-  return agent.id === node.agent.id ? said : `${agent.name}: ${said}`;
+  return agent.id === node.agent.id ? [said] : [agent.name, said];
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Which run a family's row says was missed, and by whom when that is not the row's own agent. */
-function missedWords(
+function missedParts(
   { agent, schedule }: NonNullable<ReturnType<typeof missedIn>>,
   shown: AgentRow,
   now: number,
-): string {
-  const receipt = receiptOf(schedule, now) ?? "missed a run";
-  return agent.id === shown.id ? capital(receipt) : `${agent.name}: ${receipt}`;
+): ReadonlyArray<string> {
+  const receipt = capital(receiptOf(schedule, now) ?? "missed a run");
+  return agent.id === shown.id ? [receipt] : [agent.name, receipt];
 }
 
 /** What a row says of its agent, the most telling first. */

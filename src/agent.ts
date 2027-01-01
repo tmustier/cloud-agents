@@ -137,6 +137,7 @@ import {
 import { changedAt, excerptOf, noteIn, readFileRequest, shownPath } from "./work-views";
 import type { DesktopView, FileView } from "./work-views";
 import {
+  askedOf,
   isUnnamed,
   nameContext,
   parseTitle,
@@ -8182,7 +8183,10 @@ export class Agent extends DurableObject<Env> {
           const complete = await completeFor(prior.message);
           const { title, isStillOpen, ...judged } = await judge(complete, {
             first: isUnnamed(record) ? record.task : undefined,
-            asked: carry?.unjudged?.asked ?? prior.asked ?? run.text,
+            asked:
+              carry?.unjudged === undefined
+                ? askedOf(prior.asked ?? run.text)
+                : askedOf(carry.unjudged.asked, carry.unjudged.source),
             answer: prior.text,
             open,
             truncated: prior.message.stopReason === "length",
@@ -8246,7 +8250,7 @@ export class Agent extends DurableObject<Env> {
     const open = hadAsksAtEnd ? undefined : this.#turn().openQuestion;
     const { title, isStillOpen, ...judged } = await judge(await completeFor(answer?.message), {
       first: isUnnamed(record) ? record.task : undefined,
-      asked: run.text,
+      asked: askedOf(run.text, run.source),
       answer: answer?.text ?? "",
       open,
       truncated: answer?.message.stopReason === "length",

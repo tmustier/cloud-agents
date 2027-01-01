@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
+import { RowLine } from "./row-line.tsx";
 import { isRowUnread, treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
@@ -662,7 +663,7 @@ function AgentLines({
               <span className="name" data-unread={isRowUnread(node, now) || undefined}>
                 {node.agent.name}
               </span>
-              <span className="line">{lineOf(node.agent).join(" · ")}</span>
+              <RowLine parts={lineOf(node.agent)} />
               {node.agent.status !== "running" && <time>{ago(node.agent.updatedAt)}</time>}
             </AgentLink>
           )}

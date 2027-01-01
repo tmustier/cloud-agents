@@ -14,6 +14,7 @@ import { useAction } from "./hooks.ts";
 import { SearchIcon } from "./icons.tsx";
 import { PlaceBar } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
+import { RowLine, StartedCount } from "./row-line.tsx";
 import { archivedAtOf, archivedIn } from "./sections.ts";
 
 // agent-default (not a user rule): 2026-12-29 — how many show before one asks for the rest.
@@ -107,20 +108,12 @@ const Archived = memo(function Archived({
   restore: (id: string) => Promise<void>;
 }) {
   const { pending, problem, run } = useAction();
-  const below = node.children.length;
   return (
     <li className="archived">
       <AgentLink agent={agent.id} className="archived-link">
         <span className="name">{agent.name}</span>
-        <span className="quiet">
-          {[
-            agent.project?.name,
-            agent.activity,
-            ...(below === 0 ? [] : [`Started ${below} ${below === 1 ? "agent" : "agents"}`]),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
+        <StartedCount count={node.children.length} />
+        <RowLine parts={[agent.activity ?? ""]} />
       </AgentLink>
       <button
         ref={ticks}

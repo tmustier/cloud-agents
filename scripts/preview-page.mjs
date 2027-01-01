@@ -884,7 +884,24 @@ const agents = [
   }),
   ...READERS,
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
-  agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
+  agent("gone", "First sketch of the icon", 30 * DAY, {
+    archivedAt: now - 29 * DAY,
+    activity: "The cloud on dark blue is the one to keep",
+  }),
+  agent("gone-colours", "Colours for the icon", 30 * DAY, {
+    archivedAt: now - 29 * DAY,
+    parentId: "gone",
+    requestId: "start:gone:c0",
+  }),
+  agent("gone-long", "Everything we packed for three weeks in the rain", 31 * DAY, {
+    archivedAt: now - 30 * DAY,
+    activity: "Sent the list and what we never used",
+  }),
+  agent("gone-long-help", "Weigh the bags", 31 * DAY, {
+    archivedAt: now - 30 * DAY,
+    parentId: "gone-long",
+    requestId: "start:gone-long:c0",
+  }),
   agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
     owner: "grace",
     requester: "grace",

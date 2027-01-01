@@ -1559,6 +1559,38 @@ p.under {
   font-size: var(--text-dense);
 }
 
+.line .about {
+  margin-inline-end: 4px;
+  color: var(--semantic-color-text-primary);
+}
+
+.line[data-kind]:has(> .about) > :last-child {
+  color: var(--quiet);
+}
+
+.line:is([data-kind="retry"], [data-kind="missed"]) > :last-child {
+  color: var(--semantic-color-text-warning);
+}
+
+.line[data-kind="failure"] > :last-child {
+  color: var(--semantic-color-text-negative);
+}
+
+.started-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: 10px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.started-count svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
 .line .stage {
   color: var(--semantic-color-text-primary);
 }
@@ -2663,7 +2695,7 @@ a.sub:active {
 
 .started-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-content: center;
   align-items: center;
   column-gap: 10px;
@@ -2679,6 +2711,7 @@ a.sub:active {
 }
 
 .started-row time {
+  grid-column: 4;
   color: var(--quiet);
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;

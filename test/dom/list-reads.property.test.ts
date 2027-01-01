@@ -576,7 +576,9 @@ it("tells the owner when a thread returns, without empty details or extra separa
             ...(returned ? ["Back from Later"] : []),
             ...((done || returned) && activity ? [activity] : []),
           ];
-          expect(host.querySelector(".line")?.textContent?.split(" · ") ?? []).toEqual(expected);
+          expect(
+            [...host.querySelectorAll(".line > span")].map((part) => part.textContent?.trimEnd()),
+          ).toEqual(expected);
         },
       ),
     );

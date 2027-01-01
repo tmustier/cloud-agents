@@ -229,18 +229,13 @@ main > .place {
 
 .archived-link {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   align-content: center;
   min-block-size: 48px;
   padding-block: 8px;
   color: inherit;
   text-decoration: none;
-}
-
-.archived-link > .quiet {
-  overflow: hidden;
-  font-size: var(--text-dense);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .archived > .icon {
