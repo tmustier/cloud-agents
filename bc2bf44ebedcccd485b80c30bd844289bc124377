@@ -1,3 +1,5 @@
 2027-01-01T10:32:00Z test:layout failed on bc2bf44ebedcccd485b80c30bd844289bc124377 by cc782d9b-9c4b-4a23-93cc-cffecde61eee after 2.8 min
 
 2027-01-01T10:29:45Z check passed on bc2bf44ebedcccd485b80c30bd844289bc124377 by cc782d9b-9c4b-4a23-93cc-cffecde61eee in 0.4 min (https://github.com/tmustier/cloud-agents/actions/runs/53125742860)
+
+2027-01-01T10:31:24Z test:loads passed on bc2bf44ebedcccd485b80c30bd844289bc124377 by cc782d9b-9c4b-4a23-93cc-cffecde61eee in 2.2 min (https://github.com/tmustier/cloud-agents/actions/runs/53125742860)
