@@ -87,10 +87,13 @@ export function matchOf(text: string): string | undefined {
 
 type Hit = { id: number; agent_id: string };
 type Together = { own: Array<Hit>; others: Array<Hit> };
+type VocabTerm = { term: string; doc: number; order: number };
 
 /** The index of what was said in every agent's conversation. */
 export class SaidIndex {
   readonly #sql: Sql;
+  #allOwnKnown: boolean | undefined;
+  #vocabulary: Map<number, Array<VocabTerm>> | undefined;
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -98,7 +101,12 @@ export class SaidIndex {
       id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, entry INTEGER NOT NULL, at INTEGER NOT NULL,
       part INTEGER, text TEXT NOT NULL, UNIQUE (agent_id, entry))`);
     sql.exec(`CREATE TABLE IF NOT EXISTS said_agents (
-      agent_id TEXT PRIMARY KEY, count INTEGER NOT NULL, first_entry INTEGER NOT NULL) WITHOUT ROWID`);
+      agent_id TEXT PRIMARY KEY, count INTEGER NOT NULL, first_entry INTEGER NOT NULL,
+      is_own INTEGER) WITHOUT ROWID`);
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(said_agents)").toArray();
+    if (!columns.some(({ name }) => name === "is_own")) {
+      sql.exec("ALTER TABLE said_agents ADD COLUMN is_own INTEGER");
+    }
     if (
       sql.exec("SELECT 1 FROM said_agents LIMIT 1").toArray().length === 0 &&
       sql.exec("SELECT 1 FROM said LIMIT 1").toArray().length > 0
@@ -116,8 +124,8 @@ export class SaidIndex {
     );
   }
 
-  /** Adds messages; those it has already count once. */
-  add(agentId: string, messages: ReadonlyArray<Said>): void {
+  /** Adds messages; those it has already count once. `isOwn` records whether the agent is a root thread. */
+  add(agentId: string, messages: ReadonlyArray<Said>, isOwn?: boolean): void {
     let addedCount = 0;
     let minEntry = Number.POSITIVE_INFINITY;
     for (const { entry, part, at, text } of messages) {
@@ -141,34 +149,75 @@ export class SaidIndex {
       }
     }
     if (addedCount > 0) {
+      const row = this.#sql
+        .exec<{ is_own: number | null }>(
+          `INSERT INTO said_agents (agent_id, count, first_entry, is_own) VALUES (?, ?, ?, ?)
+           ON CONFLICT (agent_id) DO UPDATE SET
+             count = count + excluded.count,
+             first_entry = MIN(first_entry, excluded.first_entry),
+             is_own = COALESCE(excluded.is_own, is_own)
+           RETURNING is_own`,
+          agentId,
+          addedCount,
+          minEntry,
+          isOwn === undefined ? null : isOwn ? 1 : 0,
+        )
+        .toArray()[0];
+      if (row?.is_own === null) {
+        this.#allOwnKnown = false;
+      } else if (this.#allOwnKnown === false && isOwn !== undefined) {
+        this.#allOwnKnown = undefined;
+      }
+      this.#vocabulary = undefined;
+    } else if (isOwn !== undefined) {
       this.#sql.exec(
-        `INSERT INTO said_agents (agent_id, count, first_entry) VALUES (?, ?, ?)
-         ON CONFLICT (agent_id) DO UPDATE SET
-           count = count + excluded.count,
-           first_entry = MIN(first_entry, excluded.first_entry)`,
+        "UPDATE said_agents SET is_own = ? WHERE agent_id = ? AND is_own IS NULL",
+        isOwn ? 1 : 0,
         agentId,
-        addedCount,
-        minEntry,
       );
+      if (this.#allOwnKnown === false) {
+        this.#allOwnKnown = undefined;
+      }
     }
   }
 
+  /** Whether every indexed agent already has its root-thread ownership (`is_own`) recorded. */
+  allOwnKnown(): boolean {
+    if (this.#allOwnKnown === undefined) {
+      this.#allOwnKnown =
+        this.#sql.exec("SELECT 1 FROM said_agents WHERE is_own IS NULL LIMIT 1").toArray()
+          .length === 0;
+    }
+    return this.#allOwnKnown;
+  }
+
+  /** Records which indexed agents are root threads (`own`). */
+  setOwn(own: ReadonlyArray<string>): void {
+    if (own.length === 0) {
+      this.#sql.exec("UPDATE said_agents SET is_own = 0 WHERE is_own IS NOT 0");
+    } else {
+      this.#sql.exec(
+        `WITH own_ids(id) AS (SELECT value FROM json_each(?))
+         UPDATE said_agents
+         SET is_own = CASE WHEN agent_id IN (SELECT id FROM own_ids) THEN 1 ELSE 0 END
+         WHERE is_own IS NOT CASE WHEN agent_id IN (SELECT id FROM own_ids) THEN 1 ELSE 0 END`,
+        JSON.stringify(own),
+      );
+    }
+    this.#allOwnKnown = true;
+  }
+
   /**
-   * Finds `text`. The threads in `own` come first, those with all of it in one message before those with its words in
-   * several. Then come all others.
+   * Finds `text`. The threads in `own` (or stored `is_own` when `own` is omitted) come first, those with all of it in
+   * one message before those with its words in several. Then come all others.
    */
-  search(text: string, own: ReadonlyArray<string> = [], mayCorrect = false): Search {
+  search(text: string, own?: ReadonlyArray<string>, mayCorrect = false): Search {
     // SQLite takes seconds to cut excerpts around a letter that starts words everywhere.
     const words = wordsOf(text).filter((word) => !/^[a-z]$/i.test(word));
     const hits = this.#together(words, own);
     if (words.length > 1 && hits.own.length < MOST_FOUND) {
       const known = new Set(hits.own.map(({ agent_id }) => agent_id));
-      hits.own.push(
-        ...this.#apart(
-          words,
-          own.filter((id) => !known.has(id)),
-        ).slice(0, MOST_FOUND - known.size),
-      );
+      hits.own.push(...this.#apart(words, own, known, MOST_FOUND - known.size));
     }
     const all = [...hits.own, ...hits.others];
     if (all.length === 0 && mayCorrect) {
@@ -184,38 +233,49 @@ export class SaidIndex {
    * The newest message of each agent that has every word. First come agents that were asked with these words at the
    * start, or that have them in many of their messages: theirs is a conversation about it, not one that mentions it.
    */
-  #together(words: ReadonlyArray<string>, own: ReadonlyArray<string>): Together {
+  #together(words: ReadonlyArray<string>, own: ReadonlyArray<string> | undefined): Together {
     const match = matchOf(words.join(" "));
-    const hits =
-      match === undefined
-        ? []
-        : this.#sql
-            .exec<Hit & { is_own: number }>(
-              `WITH matched AS (
-                 SELECT said.agent_id, MAX(said.entry) AS newest, MIN(said.entry) AS oldest,
-                   COUNT(*) AS times
-                 FROM said_words JOIN said ON said.id = said_words.rowid
-                 WHERE said_words MATCH ?1 GROUP BY said.agent_id),
-               weighed AS (
-                 SELECT said.id, said.agent_id, said.at,
-                   said.agent_id IN (SELECT value FROM json_each(?2)) AS is_own,
-                   times / sqrt(sa.count) + ?4 * (oldest = sa.first_entry) AS weight
-                 FROM matched
-                 JOIN said_agents sa ON sa.agent_id = matched.agent_id
-                 JOIN said ON said.agent_id = matched.agent_id AND said.entry = matched.newest),
-               numbered AS (
-                 SELECT id, agent_id, is_own, ROW_NUMBER() OVER (PARTITION BY is_own
-                   ORDER BY weight / (1 + (?5 - at) / ?6) DESC, at DESC) AS place
-                 FROM weighed)
-               SELECT id, agent_id, is_own FROM numbered WHERE place <= ?3 ORDER BY place`,
-              match,
-              JSON.stringify(own),
-              MOST_FOUND,
-              ASKED_WEIGHT,
-              Date.now(),
-              HALF_AS_MUCH_MS,
-            )
-            .toArray();
+    if (match === undefined) {
+      return { own: [], others: [] };
+    }
+    const isOwnExpr =
+      own === undefined
+        ? "COALESCE(sa.is_own, 0)"
+        : own.length === 0
+          ? "0"
+          : "said.agent_id IN (SELECT value FROM json_each(?6))";
+    const bindings: Array<string | number> = [
+      match,
+      MOST_FOUND,
+      ASKED_WEIGHT,
+      Date.now(),
+      HALF_AS_MUCH_MS,
+    ];
+    if (own !== undefined && own.length > 0) {
+      bindings.push(JSON.stringify(own));
+    }
+    const hits = this.#sql
+      .exec<Hit & { is_own: number }>(
+        `WITH matched AS (
+           SELECT said.agent_id, MAX(said.entry) AS newest, MIN(said.entry) AS oldest,
+             COUNT(*) AS times
+           FROM said_words JOIN said ON said.id = said_words.rowid
+           WHERE said_words MATCH ?1 GROUP BY said.agent_id),
+         weighed AS (
+           SELECT said.id, said.agent_id, said.at,
+             ${isOwnExpr} AS is_own,
+             times / sqrt(sa.count) + ?3 * (oldest = sa.first_entry) AS weight
+           FROM matched
+           JOIN said_agents sa ON sa.agent_id = matched.agent_id
+           JOIN said ON said.agent_id = matched.agent_id AND said.entry = matched.newest),
+         numbered AS (
+           SELECT id, agent_id, is_own, ROW_NUMBER() OVER (PARTITION BY is_own
+             ORDER BY weight / (1 + (?4 - at) / ?5) DESC, at DESC) AS place
+           FROM weighed)
+         SELECT id, agent_id, is_own FROM numbered WHERE place <= ?2 ORDER BY place`,
+        ...bindings,
+      )
+      .toArray();
     return {
       own: hits.filter(({ is_own }) => is_own === 1),
       others: hits.filter(({ is_own }) => is_own === 0),
@@ -223,11 +283,45 @@ export class SaidIndex {
   }
 
   /** For each of `own` that has every word, but in no one message, the message that has most of them. */
-  #apart(words: ReadonlyArray<string>, own: ReadonlyArray<string>): Array<Hit> {
-    let agents = own;
-    for (const word of words) {
+  #apart(
+    words: ReadonlyArray<string>,
+    own: ReadonlyArray<string> | undefined,
+    exclude: ReadonlySet<string>,
+    limit: number,
+  ): Array<Hit> {
+    if (limit <= 0) {
+      return [];
+    }
+    let agents: Array<string>;
+    let startIndex = 0;
+    if (own === undefined) {
+      const first = words[0];
+      if (first === undefined) {
+        return [];
+      }
+      agents = this.#sql
+        .exec<{ agent_id: string }>(
+          `SELECT DISTINCT said.agent_id
+           FROM said_words
+           JOIN said ON said.id = said_words.rowid
+           JOIN said_agents sa ON sa.agent_id = said.agent_id
+           WHERE said_words MATCH ? AND sa.is_own = 1`,
+          anyForm(first),
+        )
+        .toArray()
+        .map(({ agent_id }) => agent_id)
+        .filter((agentId) => !exclude.has(agentId));
+      startIndex = 1;
+    } else {
+      agents = own.filter((id) => !exclude.has(id));
+    }
+    for (let index = startIndex; index < words.length; index++) {
       if (agents.length === 0) {
         return [];
+      }
+      const word = words[index];
+      if (word === undefined) {
+        continue;
       }
       agents = this.#sql
         .exec<{ agent_id: string }>(
@@ -239,19 +333,27 @@ export class SaidIndex {
         .toArray()
         .map(({ agent_id }) => agent_id);
     }
-    const best = new Map<string, Hit>();
-    const byRank = this.#sql.exec<Hit>(
-      `SELECT said.id, said.agent_id FROM said_words JOIN said ON said.id = said_words.rowid
-       WHERE said_words MATCH ? AND said.agent_id IN (SELECT value FROM json_each(?)) ORDER BY rank`,
-      words.map(anyForm).join(" OR "),
-      JSON.stringify(agents),
-    );
-    for (const hit of byRank.toArray()) {
-      if (!best.has(hit.agent_id)) {
-        best.set(hit.agent_id, hit);
-      }
+    if (agents.length === 0) {
+      return [];
     }
-    return [...best.values()];
+    // SQLite guarantees bare columns in a GROUP BY with a single MIN() come from the minimizing row.
+    return this.#sql
+      .exec<Hit>(
+        `SELECT id, agent_id
+         FROM (
+           SELECT said.id, said.agent_id, MIN(said_words.rank) AS score
+           FROM said_words
+           JOIN said ON said.id = said_words.rowid
+           WHERE said_words MATCH ?1 AND said.agent_id IN (SELECT value FROM json_each(?2))
+           GROUP BY said.agent_id
+         )
+         ORDER BY score
+         LIMIT ?3`,
+        words.map(anyForm).join(" OR "),
+        JSON.stringify(agents),
+        limit,
+      )
+      .toArray();
   }
 
   #excerpts(words: ReadonlyArray<string>, hits: ReadonlyArray<Hit>): Array<Found> {
@@ -307,28 +409,77 @@ export class SaidIndex {
     return isCorrected ? corrected.join(" ") : undefined;
   }
 
+  #vocabularyByLength(): Map<number, Array<VocabTerm>> {
+    if (this.#vocabulary !== undefined) {
+      return this.#vocabulary;
+    }
+    const byLength = new Map<number, Array<VocabTerm>>();
+    const rows = this.#sql.exec<{ term: string; doc: number; len: number }>(
+      `SELECT term, doc, LENGTH(term) AS len FROM said_vocabulary
+       WHERE LENGTH(term) >= ? AND doc >= ? ORDER BY doc DESC`,
+      ONE_WRONG - 1,
+      COMMON,
+    );
+    let order = 0;
+    for (const { term, doc, len } of rows) {
+      let bucket = byLength.get(len);
+      if (bucket === undefined) {
+        bucket = [];
+        byLength.set(len, bucket);
+      }
+      bucket.push({ term, doc, order });
+      order += 1;
+    }
+    this.#vocabulary = byLength;
+    return byLength;
+  }
+
   #likely(word: string): string | undefined {
     const length = Array.from(word).length;
     if (length < ONE_WRONG || !/^\p{L}+$/u.test(word)) {
       return undefined;
     }
-    let most = length < TWO_WRONG ? 1 : 2;
+    const maxApart = length < TWO_WRONG ? 1 : 2;
+    const byLength = this.#vocabularyByLength();
+    const lengths =
+      maxApart === 1
+        ? [length, length - 1, length + 1]
+        : [length, length - 1, length + 1, length - 2, length + 2];
+    let bestApart = maxApart + 1;
+    let bestDoc = -1;
+    let bestOrder = Number.POSITIVE_INFINITY;
     let likely: string | undefined;
-    const terms = this.#sql.exec<{ term: string }>(
-      `SELECT term FROM said_vocabulary
-       WHERE LENGTH(term) BETWEEN ? AND ? AND doc >= ? ORDER BY doc DESC`,
-      length - most,
-      length + most,
-      COMMON,
-    );
-    for (const { term } of terms) {
-      const apart = lettersApart(word, term, most);
-      if (apart <= most) {
-        likely = term;
-        if (apart === 1) {
+    for (const candidateLength of lengths) {
+      const lengthDiff = Math.abs(candidateLength - length);
+      if (lengthDiff > bestApart) {
+        continue;
+      }
+      const bucket = byLength.get(candidateLength);
+      if (bucket === undefined) {
+        continue;
+      }
+      for (const entry of bucket) {
+        const beatsCurrent =
+          entry.doc > bestDoc || (entry.doc === bestDoc && entry.order < bestOrder);
+        if (bestApart <= 1 && !beatsCurrent) {
           break;
         }
-        most = apart - 1;
+        const limit = bestApart <= 1 || !beatsCurrent ? 1 : maxApart;
+        if (lengthDiff > limit) {
+          break;
+        }
+        const apart = lettersApart(word, entry.term, limit);
+        if (apart <= limit) {
+          if (apart < bestApart || (apart === bestApart && beatsCurrent)) {
+            likely = entry.term;
+            bestApart = apart;
+            bestDoc = entry.doc;
+            bestOrder = entry.order;
+            if (bestApart <= 1) {
+              break;
+            }
+          }
+        }
       }
     }
     return likely;

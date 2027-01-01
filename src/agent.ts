@@ -39,6 +39,7 @@ import type {
 import {
   AgentDoc,
   CompactionTask,
+  InboxDoc,
   ProviderDoc,
   createRegistry,
   defineExtension,
@@ -55,10 +56,16 @@ import {
 } from "@earendil-works/pi-durable";
 import type {
   CompactionSettings,
+  ConversationDocToken,
+  ConversationId,
+  Cursor,
   EntryId,
+  EntryQuery,
   EntryRecord,
   Extension,
   JsonObject,
+  LiveState,
+  Page,
   SignalState,
   TaskId,
   ToolExecutionApi,
@@ -496,6 +503,140 @@ async function* toTimelineEntryStream(rows: AsyncIterable<EntryRecord>) {
   }
 }
 
+const SINCE_ASKED_KEY = "sinceAsked";
+
+type CachedSinceAsked = {
+  revision: string;
+  value: SinceAsked;
+};
+
+type EntryPageReader = (
+  query: Omit<EntryQuery, "conversationId">,
+  limit: number,
+) => Promise<Page<EntryRecord, Cursor>>;
+
+type ColdReader = {
+  readonly storage: Storage;
+  readonly live: LiveState | undefined;
+  readonly entries: EntryPageReader;
+};
+
+type ColdRead<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
+
+function isColdLiveActive(live: LiveState | undefined): boolean {
+  return (
+    live?.run !== undefined ||
+    live?.generation !== undefined ||
+    (live?.tools?.length ?? 0) > 0 ||
+    (live?.nestedTools?.length ?? 0) > 0 ||
+    (live?.compactions?.length ?? 0) > 0
+  );
+}
+
+async function readColdDoc<T extends JsonObject>(
+  storage: Storage,
+  token: ConversationDocToken<T>,
+  conversationId: ConversationId,
+): Promise<T | undefined> {
+  const { definition } = token;
+  const record = await storage.findDocument(
+    { kind: definition.kind, scope: { kind: "conversation", conversationId } },
+    "current",
+    BACKGROUND_CONTEXT,
+  );
+  if (record === undefined) {
+    return undefined;
+  }
+  const stored = await storage.document(record.id, "current", BACKGROUND_CONTEXT);
+  if (stored === undefined) {
+    throw new Error(`Current document ${record.id} (${record.kind}) cannot be read`);
+  }
+  if (stored.version > definition.version) {
+    throw new Error(
+      `Document ${record.id} (${record.kind}) has newer version ${stored.version} than ${definition.version}`,
+    );
+  }
+  if (stored.version < definition.version) {
+    if (definition.migrate === undefined) {
+      throw new Error(
+        `Document ${record.id} (${record.kind}) requires migration from version ${stored.version}`,
+      );
+    }
+    return definition.migrate(stored.value, stored.version);
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable stores document JSON objects typed by DocToken.
+  return stored.value as T;
+}
+
+async function scanColdEntries(
+  storage: Storage,
+  query: EntryQuery,
+  limit: number,
+): Promise<Array<EntryRecord>> {
+  const entries: Array<EntryRecord> = [];
+  let cursor: Cursor | undefined;
+  do {
+    const page = await storage.scanEntries(
+      query,
+      limit - entries.length,
+      cursor,
+      BACKGROUND_CONTEXT,
+    );
+    entries.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined && entries.length < limit);
+  return entries;
+}
+
+async function loadColdWindow(
+  storage: Storage,
+  page: number,
+  cursor?: TimelineCursor,
+): Promise<{ entries: Array<EntryRecord>; before?: EntryId; after?: number }> {
+  if (cursor?.revision === REVISION) {
+    const after = cursor.from - 1;
+    const since = await scanColdEntries(
+      storage,
+      { conversationId: ROOT_CONVERSATION_ID, minEntryId: cursor.from, order: "ascending" },
+      page + 1,
+    );
+    if (since.length <= page) {
+      const previous = (
+        await storage.scanEntries(
+          {
+            conversationId: ROOT_CONVERSATION_ID,
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+            maxEntryId: after as EntryId,
+          },
+          1,
+          undefined,
+          BACKGROUND_CONTEXT,
+        )
+      ).items[0];
+      if (previous?.id === after) {
+        return { entries: since, before: previous.id, after };
+      }
+    } else {
+      const newest = await scanColdEntries(
+        storage,
+        { conversationId: ROOT_CONVERSATION_ID },
+        page + 1,
+      );
+      const before = newest.length > page ? newest.pop()?.id : undefined;
+      return {
+        entries: newest.reverse(),
+        ...(before !== undefined && { before }),
+        ...(before === after && { after }),
+      };
+    }
+  }
+  const newest = await scanColdEntries(storage, { conversationId: ROOT_CONVERSATION_ID }, page + 1);
+  const before = newest.length > page ? newest.pop()?.id : undefined;
+  return before === undefined
+    ? { entries: newest.reverse() }
+    : { entries: newest.reverse(), before };
+}
+
 export const ChildResult = defineSignal({
   name: "agent.child_result",
   version: 1,
@@ -807,6 +948,7 @@ export class Agent extends DurableObject<Env> {
   #ownerCache: string | undefined;
   #imageStore: SqlImageStore | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
+  #viewsGeneration = 0;
   readonly #postingApprovals = new Map<string, string>();
   readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
   readonly #ownDrafts: ReturnType<typeof ownDrafts>;
@@ -1724,8 +1866,12 @@ export class Agent extends DurableObject<Env> {
           context,
         );
         const clearViews = () => {
+          this.#viewsGeneration++;
           this.#lastSaid.clear();
           this.#sinceAsked.clear();
+          if (this.ctx.storage.kv.get(SINCE_ASKED_KEY) !== undefined) {
+            this.ctx.storage.kv.delete(SINCE_ASKED_KEY);
+          }
         };
         let lastFailure: number | undefined;
         const rememberFailure = (
@@ -6705,10 +6851,12 @@ export class Agent extends DurableObject<Env> {
         return;
       }
       const search = exports.Directory.getByName(searchNameForOwner(await this.#owner()));
+      const record = await this.ctx.storage.get<AgentRecord>("record");
+      const isOwn = record === undefined ? undefined : record.parentId === undefined;
       for await (const entries of this.#history(kv.get<number>("saidThrough"))) {
         const said = saidIn(toTimelineEntries(entries));
         if (said.length > 0) {
-          await search.addSaid(this.#selfId(), said);
+          await search.addSaid(this.#selfId(), said, isOwn);
         }
         kv.put("saidThrough", Number(entries.at(-1)?.id));
       }
@@ -6724,13 +6872,17 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  async *#entriesBack(from?: number): AsyncGenerator<EntryRecord> {
+  readonly #sessionEntries: EntryPageReader = (query, limit) =>
+    this.harness.session().entries(query, limit);
+
+  async *#entriesBackFrom(read: EntryPageReader, from?: number): AsyncGenerator<EntryRecord> {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
     let max: EntryId | undefined = from === undefined ? undefined : (from as EntryId);
     for (;;) {
-      const { items, next } = await this.harness
-        .session()
-        .entries(max === undefined ? {} : { maxEntryId: max }, TIMELINE_PAGE);
+      const { items, next } = await read(
+        max === undefined ? {} : { maxEntryId: max },
+        TIMELINE_PAGE,
+      );
       yield* items;
       const oldest = items.at(-1);
       if (oldest === undefined || next === undefined) {
@@ -6741,11 +6893,13 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Transcript entries after entry `after`, or all, oldest first in pages. */
-  async *#history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
+  async *#historyFrom(
+    read: EntryPageReader,
+    after = -1,
+  ): AsyncGenerator<ReadonlyArray<EntryRecord>> {
     let last = after;
     for (;;) {
-      const { items, next } = await this.harness.session().entries(
+      const { items, next } = await read(
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
         { minEntryId: (last + 1) as EntryId, order: "ascending" },
         TIMELINE_PAGE,
@@ -6759,6 +6913,86 @@ export class Agent extends DurableObject<Env> {
         return;
       }
       last = Number(newest.id);
+    }
+  }
+
+  #entriesBack(from?: number): AsyncGenerator<EntryRecord> {
+    return this.#entriesBackFrom(this.#sessionEntries, from);
+  }
+
+  /** Transcript entries after entry `after`, or all, oldest first in pages. */
+  #history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
+    return this.#historyFrom(this.#sessionEntries, after);
+  }
+
+  async #withColdStorage<T>(read: (cold: ColdReader) => Promise<T>): Promise<ColdRead<T>> {
+    if (this.#submissions !== undefined) {
+      return { ok: false };
+    }
+    const hasTables =
+      this.ctx.storage.sql
+        .exec<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pi_conversations'",
+        )
+        .toArray().length > 0;
+    if (!hasTables) {
+      return { ok: false };
+    }
+    try {
+      const raw = await openDurableObjectSqliteStorage(this.ctx.storage, { prefix: "pi_" });
+      try {
+        const conversation = await raw.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+        if (conversation === undefined) {
+          return { ok: false };
+        }
+        const [live, stopping, retrying] = await Promise.all([
+          readColdDoc(raw, LiveDoc, ROOT_CONVERSATION_ID),
+          raw.findDocument(
+            { kind: "cloud.stopping", scope: { kind: "session" } },
+            "current",
+            BACKGROUND_CONTEXT,
+          ),
+          raw.findDocument(
+            { kind: "cloud.retrying", scope: { kind: "session" } },
+            "current",
+            BACKGROUND_CONTEXT,
+          ),
+        ]);
+        if (isColdLiveActive(live) || stopping !== undefined || retrying !== undefined) {
+          return { ok: false };
+        }
+        const record = this.ctx.storage.kv.get<AgentRecord>("record");
+        const isLegacy = record !== undefined && record.createdAt < Date.UTC(2026, 11, 24);
+        const storage = isLegacy
+          ? withStoredImages(raw, this.#images(), { fastScan: () => false })
+          : raw;
+        const entries: EntryPageReader = (query, limit) =>
+          storage.scanEntries(
+            { ...query, conversationId: ROOT_CONVERSATION_ID },
+            limit,
+            undefined,
+            BACKGROUND_CONTEXT,
+          );
+        return { ok: true, value: await read({ storage, live, entries }) };
+      } finally {
+        await raw.close(BACKGROUND_CONTEXT);
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "cold_read_fallback", error: formatError(error) }));
+      return { ok: false };
+    }
+  }
+
+  #writeSinceAskedCache(value: SinceAsked): void {
+    try {
+      this.ctx.storage.kv.put<CachedSinceAsked>(SINCE_ASKED_KEY, {
+        revision: REVISION,
+        value,
+      });
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "since_asked_cache_failed", error: formatError(error) }));
     }
   }
 
@@ -6890,11 +7124,12 @@ export class Agent extends DurableObject<Env> {
   async #earlierContext(
     entries: ReadonlyArray<TimelineEntry>,
     earlier: number | undefined,
+    read: EntryPageReader = this.#sessionEntries,
   ): Promise<EarlierContext> {
     if (earlier === undefined) {
       return {};
     }
-    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const record = this.ctx.storage.kv.get<AgentRecord>("record");
     const isHelper = record?.parentId !== undefined;
     const fromStart = async function* (pages: AsyncIterable<ReadonlyArray<EntryRecord>>) {
       for await (const page of pages) {
@@ -6910,8 +7145,8 @@ export class Agent extends DurableObject<Env> {
       entries[0],
       earlier,
       isHelper,
-      fromStart(this.#history()),
-      toTimelineEntryStream(this.#entriesBack(earlier)),
+      fromStart(this.#historyFrom(read)),
+      toTimelineEntryStream(this.#entriesBackFrom(read, earlier)),
     );
   }
 
@@ -6927,6 +7162,33 @@ export class Agent extends DurableObject<Env> {
   async timelineSnapshot(
     cursor?: TimelineCursor,
   ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
+    const cold = await this.#withColdStorage(async ({ storage, live, entries }) => {
+      const [agent, inbox, window] = await Promise.all([
+        readColdDoc(storage, AgentDoc, ROOT_CONVERSATION_ID),
+        readColdDoc(storage, InboxDoc, ROOT_CONVERSATION_ID),
+        loadColdWindow(storage, TIMELINE_PAGE, cursor),
+      ]);
+      const docs: Record<string, JsonObject> = {};
+      if (live !== undefined) {
+        docs[LiveDoc.definition.kind] = live;
+      }
+      if (inbox !== undefined) {
+        docs[InboxDoc.definition.kind] = inbox;
+      }
+      if (agent !== undefined) {
+        docs[AgentDoc.definition.kind] = agent;
+      }
+      const view =
+        window.before === undefined
+          ? { entries: window.entries, docs }
+          : { entries: window.entries, before: window.before, docs };
+      const event = new TimelineFeed().snapshot(view, window.after);
+      const context = await this.#earlierContext(event.entries, event.earlier, entries);
+      return { ...event, ...context, revision: REVISION, live: event.live };
+    });
+    if (cold.ok) {
+      return cold.value;
+    }
     const { watch, after } = await watchTimeline(
       this.harness.session(),
       REVISION,
@@ -6946,14 +7208,28 @@ export class Agent extends DurableObject<Env> {
   }
 
   readonly #sinceAsked = new EntryView(async () => {
-    const record = await this.ctx.storage.get<AgentRecord>("record");
-    const entries = this.#entriesBack();
-    const newestFirst = async function* () {
-      for await (const entry of entries) {
-        yield* toTimelineEntries([entry]);
+    const cached = this.ctx.storage.kv.get<CachedSinceAsked>(SINCE_ASKED_KEY);
+    if (cached !== undefined && cached.revision === REVISION) {
+      return cached.value;
+    }
+    const record = this.ctx.storage.kv.get<AgentRecord>("record");
+    const isHelper = record?.parentId !== undefined;
+    const coldGeneration = this.#viewsGeneration;
+    const cold = await this.#withColdStorage(({ entries }) =>
+      sinceAsked(toTimelineEntryStream(this.#entriesBackFrom(entries)), isHelper),
+    );
+    if (cold.ok) {
+      if (coldGeneration === this.#viewsGeneration && this.#submissions === undefined) {
+        this.#writeSinceAskedCache(cold.value);
       }
-    };
-    return sinceAsked(newestFirst(), record?.parentId !== undefined);
+      return cold.value;
+    }
+    const warmGeneration = this.#viewsGeneration;
+    const value = await sinceAsked(toTimelineEntryStream(this.#entriesBack()), isHelper);
+    if (warmGeneration === this.#viewsGeneration) {
+      this.#writeSinceAskedCache(value);
+    }
+    return value;
   });
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
@@ -7058,6 +7334,18 @@ export class Agent extends DurableObject<Env> {
 
   /** A page of transcript entries, oldest first, ending at entry `through`. */
   async timelinePage(through: number): Promise<TimelinePage> {
+    const cold = await this.#withColdStorage(async ({ entries }) => {
+      const { items } = await entries(
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no EntryId parser; ids are the numbers TimelineEntry carries.
+        { maxEntryId: through as EntryId },
+        TIMELINE_PAGE + 1,
+      );
+      const page = toTimelinePage(items, TIMELINE_PAGE);
+      return { ...page, ...(await this.#earlierContext(page.entries, page.earlier, entries)) };
+    });
+    if (cold.ok) {
+      return cold.value;
+    }
     const { items } = await this.harness.session().entries(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no EntryId parser; ids are the numbers TimelineEntry carries.
       { maxEntryId: through as EntryId },
@@ -7078,6 +7366,17 @@ export class Agent extends DurableObject<Env> {
 
   /** One entry with nothing left out. */
   async timelineEntry(id: number): Promise<TimelineEntry | undefined> {
+    const cold = await this.#withColdStorage(async ({ storage }) => {
+      if (!Number.isSafeInteger(id) || id < 1) {
+        return undefined;
+      }
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+      const stored = await storage.entry(ROOT_CONVERSATION_ID, id as EntryId, BACKGROUND_CONTEXT);
+      return stored === undefined ? undefined : toTimelineEntry(stored.entry, true);
+    });
+    if (cold.ok) {
+      return cold.value;
+    }
     const entry = await this.#entry(id);
     return entry === undefined ? undefined : toTimelineEntry(entry, true);
   }

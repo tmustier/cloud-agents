@@ -1,7 +1,12 @@
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vite-plus/test";
 import { matchOf, saidIn, SaidIndex } from "../src/said.ts";
+import { lettersApart } from "../src/search-words.ts";
+import type { Sql } from "../src/sql.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
+import { env } from "./input-request.ts";
 import { nodeSql } from "./node-sql.ts";
+import { Directory, nodeState } from "./node-worker.ts";
 
 const entry = (id: number, over: Partial<TimelineEntry> & { text?: string }): TimelineEntry => {
   const { text = "", ...rest } = over;
@@ -131,5 +136,266 @@ describe("ranking", () => {
   it("leaves a lone letter to names", () => {
     expect(ids("k")).toEqual([]);
     expect(ids("k keyboard")).toEqual(["letters"]);
+  });
+});
+
+function countingSql(database = new DatabaseSync(":memory:")) {
+  const base = nodeSql(database);
+  const queries: Array<string> = [];
+  const sql: Sql = {
+    exec<Row extends Record<string, SqlStorageValue>>(
+      query: string,
+      ...bindings: Array<string | number | null | ArrayBuffer>
+    ) {
+      queries.push(query);
+      return base.exec<Row>(query, ...bindings);
+    },
+  };
+  return { sql, queries, database };
+}
+
+describe("stored ownership", () => {
+  it("migrates legacy said_agents without is_own and backfills cleanly", () => {
+    const { sql, queries, database } = countingSql();
+    database.exec(`CREATE TABLE said (
+      id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, entry INTEGER NOT NULL, at INTEGER NOT NULL,
+      part INTEGER, text TEXT NOT NULL, UNIQUE (agent_id, entry))`);
+    database.exec(`CREATE TABLE said_agents (
+      agent_id TEXT PRIMARY KEY, count INTEGER NOT NULL, first_entry INTEGER NOT NULL) WITHOUT ROWID`);
+    database.exec(
+      "CREATE VIRTUAL TABLE said_words USING fts5(text, content='said', content_rowid='id')",
+    );
+    database.exec(
+      "INSERT INTO said (id, agent_id, entry, at, text) VALUES (1, 'root', 1, 10, 'kettle'), (2, 'root', 2, 20, 'gasket'), (3, 'child', 1, 30, 'kettle')",
+    );
+    database.exec(
+      "INSERT INTO said_words (rowid, text) VALUES (1, 'kettle'), (2, 'gasket'), (3, 'kettle')",
+    );
+    database.exec(
+      "INSERT INTO said_agents (agent_id, count, first_entry) VALUES ('root', 2, 1), ('child', 1, 1)",
+    );
+
+    const index = new SaidIndex(sql);
+    expect(index.allOwnKnown()).toBe(false);
+
+    index.setOwn(["root"]);
+    expect(index.allOwnKnown()).toBe(true);
+
+    queries.length = 0;
+    expect(index.search("kettle").found.map(({ agentId }) => agentId)).toEqual(["root", "child"]);
+    expect(index.search("kettle gasket").found.map(({ agentId }) => agentId)).toEqual(["root"]);
+    expect(queries.some((query) => query.includes("json_each"))).toBe(true);
+    const togetherQueries = queries.filter((query) => query.includes("WITH matched"));
+    expect(togetherQueries.every((query) => !query.includes("json_each"))).toBe(true);
+
+    index.add("root", [{ entry: 3, at: 40, text: "more kettle notes" }]);
+    expect(index.allOwnKnown()).toBe(true);
+
+    index.add("brand-new", [{ entry: 1, at: 50, text: "kettle" }]);
+    expect(index.allOwnKnown()).toBe(false);
+    index.add("brand-new", [], false);
+    expect(index.allOwnKnown()).toBe(true);
+  });
+
+  it("lets Directory serve known searches without threadIds once backfilled", () => {
+    const directory = new Directory(nodeState("directory"), env);
+    expect(directory.searchKnownThreads("kettle", false)).toEqual({ found: [] });
+
+    directory.addSaid("root", [
+      { entry: 1, at: 10, text: "kettle" },
+      { entry: 2, at: 20, text: "gasket" },
+    ]);
+    directory.addSaid("child", [
+      { entry: 1, at: 30, text: "kettle" },
+      { entry: 2, at: 40, text: "gasket" },
+    ]);
+    expect(directory.searchKnownThreads("kettle", false)).toBeUndefined();
+
+    const first = directory.searchThreads("kettle", ["root"], false);
+    expect(first.found.map(({ agentId }) => agentId)).toEqual(["root", "child"]);
+
+    const second = directory.searchKnownThreads("kettle", false);
+    expect(second).toEqual(first);
+    expect(
+      directory.searchKnownThreads("kettle gasket", false)?.found.map((f) => f.agentId),
+    ).toEqual(["root"]);
+
+    directory.addSaid("root-two", [{ entry: 1, at: 50, text: "kettle" }], true);
+    expect(directory.searchKnownThreads("kettle", false)?.found.map((f) => f.agentId)).toEqual([
+      "root-two",
+      "root",
+      "child",
+    ]);
+  });
+});
+
+describe("bounded #apart and cached #likely", () => {
+  it("picks the highest-ranked message per agent in #apart and respects the 30-agent cap", () => {
+    const index = new SaidIndex(nodeSql());
+    const filler = "unrelated ".repeat(20);
+    index.add(
+      "a1",
+      [
+        { entry: 1, at: 1, text: `kettle ${filler}` },
+        { entry: 2, at: 2, text: "kettle kettle" },
+        { entry: 3, at: 3, text: `gasket ${filler}` },
+      ],
+      true,
+    );
+    index.add(
+      "a2",
+      [
+        { entry: 1, at: 1, text: `gasket ${filler}` },
+        { entry: 2, at: 2, text: `kettle ${filler}` },
+        { entry: 3, at: 3, text: "gasket gasket gasket" },
+      ],
+      true,
+    );
+    index.add(
+      "helper",
+      [
+        { entry: 1, at: 1, text: "kettle kettle kettle" },
+        { entry: 2, at: 2, text: "gasket gasket gasket" },
+      ],
+      false,
+    );
+
+    const { found } = index.search("kettle gasket");
+    expect(found.map(({ agentId, row }) => [agentId, row])).toEqual([
+      ["a2", "3"],
+      ["a1", "2"],
+    ]);
+
+    for (let i = 0; i < 45; i++) {
+      index.add(
+        `bulk-${i}`,
+        [
+          { entry: 1, at: 100 + i, text: "lantern" },
+          { entry: 2, at: 200 + i, text: "compass" },
+        ],
+        true,
+      );
+    }
+    expect(index.search("lantern compass").found).toHaveLength(30);
+  });
+
+  it("matches exact SQL vocabulary ranking across lengths and invalidates cache on add", () => {
+    const { sql, queries, database } = countingSql();
+    const index = new SaidIndex(sql);
+
+    const words: Array<[string, number]> = [
+      ["plan", 4],
+      ["plans", 12],
+      ["plant", 6],
+      ["planet", 5],
+      ["keyboard", 10],
+      ["keyboards", 20],
+      ["keycards", 8],
+      ["deployments", 15],
+      ["deployment", 7],
+      ["abcdefgh", 4],
+      ["abcdefg", 9],
+      ["abcdefghi", 11],
+      ["abcdefghij", 14],
+    ];
+    let entryId = 1;
+    for (const [term, count] of words) {
+      index.add(
+        `agent-${term}`,
+        Array.from({ length: count }, () => ({ entry: entryId++, at: entryId, text: term })),
+        true,
+      );
+    }
+
+    const sqlLikely = (word: string): string | undefined => {
+      const length = Array.from(word).length;
+      if (length < 4 || !/^\p{L}+$/u.test(word)) {
+        return undefined;
+      }
+      let most = length < 8 ? 1 : 2;
+      let likely: string | undefined;
+      const rows = nodeSql(database)
+        .exec<{ term: string }>(
+          `SELECT term FROM said_vocabulary
+           WHERE LENGTH(term) BETWEEN ? AND ? AND doc >= 3 ORDER BY doc DESC`,
+          length - most,
+          length + most,
+        )
+        .toArray();
+      for (const { term } of rows) {
+        const apart = lettersApart(word, term, most);
+        if (apart <= most) {
+          likely = term;
+          if (apart === 1) {
+            break;
+          }
+          most = apart - 1;
+        }
+      }
+      return likely;
+    };
+
+    const typos = [
+      "plam",
+      "planz",
+      "plann",
+      "keybaord",
+      "keybaords",
+      "keybords",
+      "deploymnet",
+      "deploymnts",
+      "abxdefgh",
+      "abxyefgh",
+      "zzzzzzzz",
+    ];
+    queries.length = 0;
+    for (const typo of typos) {
+      expect(index.search(typo, undefined, true).corrected).toBe(sqlLikely(typo));
+    }
+    const vocabQueries = queries.filter((query) => query.includes("said_vocabulary"));
+    expect(vocabQueries).toHaveLength(1);
+
+    expect(index.search("zylophon", undefined, true).corrected).toBeUndefined();
+    index.add(
+      "music",
+      [1, 2, 3].map((entry) => ({ entry, at: entry, text: "xylophone" })),
+      true,
+    );
+    expect(index.search("zylophon", undefined, true).corrected).toBe("xylophone");
+  });
+
+  it("handles multi-word #apart and cached #likely efficiently across 300 agents", () => {
+    const { sql, queries } = countingSql();
+    const index = new SaidIndex(sql);
+    for (let i = 0; i < 300; i++) {
+      const isOwn = i < 200;
+      const messages = Array.from({ length: 15 }, (_, m) => ({
+        entry: m + 1,
+        at: i * 100 + m,
+        text:
+          m === 0
+            ? `anchor topic${i % 20} quarterly review`
+            : m === 1
+              ? `beacon metric${i % 20} telemetry pipeline`
+              : `anchor beacon filler word${(i * 15 + m) % 400}`,
+      }));
+      index.add(`agent-${i}`, messages, isOwn);
+    }
+
+    const apartStart = performance.now();
+    const apartResult = index.search("quarterly telemetry");
+    const apartMs = performance.now() - apartStart;
+    expect(apartResult.found).toHaveLength(30);
+    expect(apartMs).toBeLessThan(2000);
+
+    expect(index.search("quaterly", undefined, true).corrected).toBe("quarterly");
+    queries.length = 0;
+    const likelyStart = performance.now();
+    for (let i = 0; i < 20; i++) {
+      expect(index.search("telemetri", undefined, true).corrected).toBe("telemetry");
+    }
+    const likelyMs = performance.now() - likelyStart;
+    expect(queries.filter((query) => query.includes("said_vocabulary"))).toHaveLength(0);
+    expect(likelyMs).toBeLessThan(2000);
   });
 });

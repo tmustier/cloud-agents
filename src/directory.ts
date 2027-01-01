@@ -358,16 +358,27 @@ export class Directory extends DurableObject<Env> {
     return row?.owner;
   }
 
-  addSaid(agentId: string, messages: ReadonlyArray<Said>): void {
-    this.#index().add(agentId, messages);
+  addSaid(agentId: string, messages: ReadonlyArray<Said>, isOwn?: boolean): void {
+    this.#index().add(agentId, messages, isOwn);
   }
 
   searchSaid(text: string): Array<Found> {
-    return this.#index().search(text).found;
+    return this.#index().search(text, []).found;
   }
 
   searchThreads(text: string, own: ReadonlyArray<string>, mayCorrect: boolean): Search {
-    return this.#index().search(text, own, mayCorrect);
+    const index = this.#index();
+    index.setOwn(own);
+    return index.search(text, undefined, mayCorrect);
+  }
+
+  /**
+   * Searches using stored root-thread ownership when every indexed agent's ownership is known; returns undefined when
+   * the caller must supply `own` via `searchThreads` once to backfill.
+   */
+  searchKnownThreads(text: string, mayCorrect: boolean): Search | undefined {
+    const index = this.#index();
+    return index.allOwnKnown() ? index.search(text, undefined, mayCorrect) : undefined;
   }
 
   #index(): SaidIndex {
