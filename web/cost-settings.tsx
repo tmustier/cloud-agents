@@ -9,11 +9,12 @@ import type {
   CostSettings,
   SandboxSleep,
 } from "../src/cost-settings.ts";
-import type { WarmRule } from "../src/keep-warm.ts";
 import { keepCostSettings } from "./answers.ts";
 import { api } from "./api.ts";
 import { askInNew } from "./ask-in-new.ts";
-import { Group, Item, SaveForm } from "./settings-part.tsx";
+import { useAction } from "./hooks.ts";
+import { Notice } from "./notice.tsx";
+import { Group, Item, SaveForm, SwitchLine } from "./settings-part.tsx";
 
 const AFTER: ReadonlyArray<{ value: AfterJump; label: string }> = [
   { value: "fix", label: "Have an agent fix it" },
@@ -149,53 +150,28 @@ function HitAlertsForm({
   );
 }
 
-const MESSAGES = { 1: "1 message", 2: "2–5 messages", 6: "6+ messages" } as const;
-// agent-default (not a user rule): 2027-01-01 — the kinds of agent listed, those with the most pauses first.
-const MOST_RULES = 10;
-
-/** Whether the cache of resting agents is renewed, and for how long that pays for each kind of them now. */
-export function WarmthSetting({ isOn, rules }: { isOn: boolean; rules: ReadonlyArray<WarmRule> }) {
-  const [next, setNext] = useState(isOn);
+/** Whether resting agents' chats stay in Claude's cache, and why that pays. */
+export function WarmthSetting({ isOn }: { isOn: boolean }) {
+  const action = useAction();
   return (
     <Group label="Cache warming">
-      <Item name="Warm resting agents" value={isOn ? "While it pays" : "Off"}>
-        {(close): ReactNode => (
-          <SaveForm isReady save={() => saveSettings({ warm: { isOn: next } })} onSaved={close}>
-            <p className="quiet">
-              Claude’s cache lasts an hour unless it is read again. How long it is kept warm depends
-              on how often agents of that kind went on in the last four weeks.
-            </p>
-            <Pick
-              label="Cache warming"
-              value={next ? "on" : "off"}
-              options={[
-                { value: "on", label: "While it pays" },
-                { value: "off", label: "Off" },
-              ]}
-              onChange={(value) => setNext(value === "on")}
-            />
-            {rules.length > 0 && (
-              <dl className="detail">
-                {rules
-                  .slice(0, MOST_RULES)
-                  .map(({ project, isHelper, turns, pauses, back, hours }) => (
-                    <div key={`${project} ${isHelper} ${turns}`}>
-                      <dt>
-                        {project ?? "No project"}, {isHelper ? "helpers" : "yours"},{" "}
-                        {MESSAGES[turns]}
-                      </dt>
-                      <dd>
-                        {hours === 1
-                          ? "1 h"
-                          : `${hours.toFixed(1)} h, ${back} of ${pauses} went on`}
-                      </dd>
-                    </div>
-                  ))}
-              </dl>
-            )}
-          </SaveForm>
-        )}
-      </Item>
+      <div className="item">
+        <div className="item-body">
+          <SwitchLine
+            label="Keep resting chats cached"
+            isOn={action.pending ? !isOn : isOn}
+            isPending={action.pending}
+            disabled={action.pending}
+            onChange={(next) => void action.run(() => saveSettings({ warm: { isOn: next } }))}
+          />
+          <p className="quiet">
+            Claude’s cache forgets a chat after an hour, and going on with it then costs up to 40
+            times as much. Warming reads the chat of a resting agent again every 55 minutes, for as
+            long as it is likely to pay.
+          </p>
+          <Notice problem={action.problem} />
+        </div>
+      </div>
     </Group>
   );
 }

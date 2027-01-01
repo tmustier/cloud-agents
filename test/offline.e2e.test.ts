@@ -6593,12 +6593,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const misses = async () => {
       const { json } = await worker.api("GET", "/usage-report?days=1");
       const report = isJsonObject(json) ? json["misses"] : undefined;
-      const { rows: all, alerts } = isJsonObject(report) ? report : {};
+      const { rows: all, alerts, warm } = isJsonObject(report) ? report : {};
       return {
         rows: Array.isArray(all)
           ? all.filter((row) => isJsonObject(row) && row["agentId"] === id)
           : [],
         alerts,
+        warm,
       };
     };
     await expect
@@ -6619,8 +6620,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); save?.click(); return save !== undefined; })()`,
       );
       await until(`${row}.querySelector('input') === null`);
+      const warming = `document.querySelector('[aria-label="Cache warming"] [role="switch"]')`;
+      await until(`${warming}?.ariaChecked === 'true'`);
+      await page.run(`${warming}.click()`);
+      await until(`${warming}.ariaChecked === 'false' && !${warming}.disabled`);
     });
-    expect(await misses()).toMatchObject({ alerts: { then: "report", below: 95, least: 0.01 } });
+    expect(await misses()).toMatchObject({
+      alerts: { then: "report", below: 95, least: 0.01 },
+      warm: { isOn: false },
+    });
     for (const times of [2, 3]) {
       await worker.api("POST", `/agents/${id}/messages`, { text: "/forgotten" });
       await expect.poll(misses, { timeout: 30_000 }).toMatchObject({ rows: [{ times }] });
@@ -6628,6 +6636,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect.poll(looks, { timeout: 30_000 }).toHaveLength(1);
     await worker.api("PUT", "/cost-settings", {
       cache: { then: "nothing", below: 95, least: 100 },
+      warm: { isOn: true },
     });
   });
 

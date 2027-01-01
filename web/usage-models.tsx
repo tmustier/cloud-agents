@@ -11,7 +11,15 @@ import { Choices } from "./usage-choices.tsx";
 import { CacheUse } from "./usage-misses.tsx";
 import { TableCover, UsageCover } from "./usage-cover.tsx";
 import { Days, spanText } from "./usage-days.tsx";
-import { cachedShare, isIn, placesOf, pressed, sharesOf, tokensOf } from "./usage-model.ts";
+import {
+  cachedShare,
+  isIn,
+  NO_PROJECT,
+  placesOf,
+  pressed,
+  sharesOf,
+  tokensOf,
+} from "./usage-model.ts";
 import type { Share, Span } from "./usage-model.ts";
 import { ReadAgain } from "./usage-read.tsx";
 import { AgentTable, UsageTable } from "./usage-table.tsx";
@@ -103,6 +111,7 @@ function Report({
     ];
   }, [report, places, project, span]);
   const total = sumOf(rows);
+  const period = span === undefined ? `in the last ${report.days.length} days` : spanText(span);
   const providers = sharesOf(report.rows, ({ model }) => providerIn(model)).map(({ key }) => ({
     key,
     name: FAMILIES.get(key) ?? key,
@@ -117,8 +126,7 @@ function Report({
   return (
     <>
       <p className="total">
-        <strong>{countText(tokensOf(total))} tokens</strong>{" "}
-        {span === undefined ? `in the last ${report.days.length} days` : spanText(span)}
+        <strong>{countText(tokensOf(total))} tokens</strong> {period}
         {project !== undefined && ` in ${places.projectName(project)}`}
         <span className="quiet">
           {costText(total.cost)} at API prices.
@@ -181,7 +189,16 @@ function Report({
           missed={missed}
           used={rows}
           warmth={warmth}
-          projectOf={isWhole ? (row) => places.projectName(places.projectOf(row)) : undefined}
+          period={period}
+          projects={
+            isWhole
+              ? {
+                  nameOf: (row) => places.projectName(places.projectOf(row)),
+                  nameOfNone: places.projectName(NO_PROJECT),
+                  only: project === undefined ? undefined : places.projectName(project),
+                }
+              : undefined
+          }
         />
       )}
     </>

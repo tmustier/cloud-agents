@@ -1,7 +1,9 @@
 import { MISS_CAUSES, sentIn, sumOfMisses } from "../src/cache-misses.ts";
 import type { MissCause, MissReport, MissRow, WarmRow } from "../src/cache-misses.ts";
 import type { UsageRow } from "../src/usage.ts";
-import { HitAlerts, WarmthSetting } from "./cost-settings.tsx";
+import { Warming } from "./cache-warming.tsx";
+import type { WarmProjects } from "./cache-warming.tsx";
+import { HitAlerts } from "./cost-settings.tsx";
 import { costText, countText, percentText } from "./figure-text.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
 import { Figures } from "./usage-table.tsx";
@@ -30,15 +32,17 @@ export function CacheUse({
   missed,
   used,
   warmth,
-  projectOf,
+  period,
+  projects,
 }: {
   report: MissReport;
   missed: ReadonlyArray<MissRow>;
   /** What the same agents used on the same days. */
   used: ReadonlyArray<UsageRow>;
   warmth: ReadonlyArray<WarmRow>;
-  /** What the project of an agent is called; undefined until it is known which agent used what. */
-  projectOf: ((row: WarmRow) => string) | undefined;
+  /** Such as "in the last 7 days". */
+  period: string;
+  projects: WarmProjects | undefined;
 }) {
   const first = calendarDay.format(since);
   const renewed = warmth.filter(({ kind }) => kind === "renewed");
@@ -125,72 +129,11 @@ export function CacheUse({
           </tbody>
         </Figures>
       )}
-      {warm !== undefined && <Warmth warm={warm} rows={warmth} projectOf={projectOf} />}
       {/* A report that the device kept from the release before has an amount of dollars in place of the rate. */}
       {Number.isFinite(alerts.below) && <HitAlerts kept={alerts} />}
-    </>
-  );
-}
-
-const warmthOf = (rows: ReadonlyArray<WarmRow>) => ({
-  renewed: sumOfMisses(rows.filter(({ kind }) => kind === "renewed")),
-  saved: sumOfMisses(rows.filter(({ kind }) => kind === "saved")),
-});
-
-/** What cache warming cost, and what it saved once they went on. */
-function Warmth({
-  warm,
-  rows,
-  projectOf,
-}: {
-  warm: NonNullable<MissReport["warm"]>;
-  rows: ReadonlyArray<WarmRow>;
-  projectOf: ((row: WarmRow) => string) | undefined;
-}) {
-  const { renewed, saved } = warmthOf(rows);
-  const projects =
-    projectOf === undefined
-      ? []
-      : [...Map.groupBy(rows, projectOf)]
-          .map(([name, own]) => ({ name, ...warmthOf(own) }))
-          .toSorted((a, b) => b.renewed.cost - a.renewed.cost);
-  return (
-    <>
-      <h3>Cache warming</h3>
-      <p>
-        {renewed.times === 0
-          ? "None in this time."
-          : `Cost ${costText(renewed.cost)} and saved ${costText(saved.cost)}, at API prices.`}
-      </p>
-      {projects.length > 0 && (
-        <Figures>
-          <thead>
-            <tr>
-              <th scope="col">Project</th>
-              <th scope="col" className="cached">
-                Times
-              </th>
-              <th scope="col" className="cached">
-                Went on
-              </th>
-              <th scope="col">Cost</th>
-              <th scope="col">Saved</th>
-            </tr>
-          </thead>
-          <tbody>
-            {projects.map((one) => (
-              <tr key={one.name}>
-                <th scope="row">{one.name}</th>
-                <td className="cached">{countText(one.renewed.times)}</td>
-                <td className="cached">{countText(one.saved.times)}</td>
-                <td>{costText(one.renewed.cost)}</td>
-                <td>{costText(one.saved.cost)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Figures>
+      {warm !== undefined && (
+        <Warming warm={warm} rows={warmth} period={period} projects={projects} />
       )}
-      <WarmthSetting isOn={warm.isOn} rules={warm.rules} />
     </>
   );
 }

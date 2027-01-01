@@ -1,4 +1,4 @@
-import { Button, Input } from "@earendil-works/elanor-react";
+import { Button, Input, Switch } from "@earendil-works/elanor-react";
 import { createContext, use, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAction } from "./hooks.ts";
@@ -99,6 +99,34 @@ export function Item({
         <div className="item-body">{children(() => (shows ? toggle() : undefined))}</div>
       )}
     </div>
+  );
+}
+
+export function SwitchLine({
+  label,
+  isOn,
+  isPending = false,
+  disabled = false,
+  onChange,
+}: {
+  label: string;
+  isOn: boolean;
+  isPending?: boolean;
+  disabled?: boolean;
+  onChange: (isOn: boolean) => void;
+}) {
+  return (
+    <label className="switch">
+      <span>{label}</span>
+      {isPending && (
+        <span className="quiet" role="status">
+          Saving…
+        </span>
+      )}
+      <Switch.Root checked={isOn} disabled={disabled} onCheckedChange={(next) => onChange(next)}>
+        <Switch.Thumb />
+      </Switch.Root>
+    </label>
   );
 }
 

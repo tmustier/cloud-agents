@@ -1,5 +1,6 @@
-import { Input, Switch } from "@earendil-works/elanor-react";
+import { Input } from "@earendil-works/elanor-react";
 import { withSlash } from "./card-expiry.ts";
+import { SwitchLine } from "./settings-part.tsx";
 
 /** The ways an agent can use a secret, as the form for a new one offers them. */
 export const KINDS = {
@@ -28,30 +29,8 @@ export type Kind = keyof typeof KINDS;
 
 export const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind);
 
-export function AskSwitch({
-  isOn,
-  isPending = false,
-  disabled = false,
-  onChange,
-}: {
-  isOn: boolean;
-  isPending?: boolean;
-  disabled?: boolean;
-  onChange: (isOn: boolean) => void;
-}) {
-  return (
-    <label className="switch">
-      <span>Ask me each time</span>
-      {isPending && (
-        <span className="quiet" role="status">
-          Saving…
-        </span>
-      )}
-      <Switch.Root checked={isOn} disabled={disabled} onCheckedChange={(next) => onChange(next)}>
-        <Switch.Thumb />
-      </Switch.Root>
-    </label>
-  );
+export function AskSwitch(values: Omit<Parameters<typeof SwitchLine>[0], "label">) {
+  return <SwitchLine label="Ask me each time" {...values} />;
 }
 
 type CardEntry = { number: string; expiry: string; code: string; name: string };
