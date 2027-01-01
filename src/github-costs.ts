@@ -43,7 +43,7 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 // agent-default (not a user rule): 2026-12-28 — a check may be stamped this long before the push that started it was noted.
 const SLACK_MS = MINUTE_MS;
-// agent-default (not a user rule): 2026-12-28 — after this a finished commit gets no more checks, and an unfinished one is left.
+// agent-default (not a user rule): 2026-12-28 — after this a finished commit, or one that none began on, gets no more checks, and an unfinished one is left.
 const FINISHED_MS = 30 * MINUTE_MS;
 const LEFT_MS = DAY_MS;
 // agent-default (not a user rule): 2026-12-28 — days GitHub is asked for again, as it still adds to them.
@@ -214,7 +214,7 @@ export class GitHubLedger {
             this.#keepCheck(repo, sha, check);
           }
         }
-        const isDone = checks.length > 0 && checks.every(({ end }) => end !== undefined);
+        const isDone = checks.every(({ end }) => end !== undefined);
         if (now - last > (isDone ? FINISHED_MS : LEFT_MS)) {
           this.#sql.exec(
             "UPDATE github_pushes SET settled = 1 WHERE repo = ? AND sha = ? AND at <= ?",
@@ -477,10 +477,19 @@ function minutesByAgent(
 
 async function inTurns<T>(all: ReadonlyArray<T>, work: (one: T) => Promise<void>): Promise<void> {
   const left = all.values();
+  let failed = false;
   await Promise.all(
     Array.from({ length: AT_ONCE }, async () => {
       for (const one of left) {
-        await work(one);
+        if (failed) {
+          return;
+        }
+        try {
+          await work(one);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
       }
     }),
   );

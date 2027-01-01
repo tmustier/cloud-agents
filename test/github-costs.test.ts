@@ -115,7 +115,7 @@ it("gives a commit's builds and jobs to the agent that pushed it last before the
   expect(book.bill("eve", "2026-12").rows.every(({ agentId }) => agentId === undefined)).toBe(true);
 });
 
-it("asks about a commit until its checks are finished, and gives up after a day", async () => {
+it("asks about a commit until its checks are finished, or for half an hour when none began", async () => {
   const book = ledger();
   book.notePushes(
     "a1",
@@ -132,14 +132,32 @@ it("asks about a commit until its checks are finished, and gives up after a day"
 
   const finished = gitHub([["ada/app", { check_runs: [build(NOW + MINUTE, 120)] }]]);
   await book.readChecks(finished.ask, NOW + 60 * MINUTE);
-  expect(finished.asked).toHaveLength(2);
+  expect(finished.asked).toHaveLength(1);
+  expect(finished.asked[0]).toContain("ada/app");
   expect(book.builds("2026-12").get("2026-12-26")?.get("a1")).toBe(2);
 
-  await book.readChecks(finished.ask, NOW + 25 * 60 * MINUTE);
-  expect(finished.asked.at(-1)).toContain("ada/gone");
-  expect(finished.asked).toHaveLength(3);
   await book.readChecks(finished.ask, NOW + 26 * 60 * MINUTE);
-  expect(finished.asked).toHaveLength(3);
+  expect(finished.asked).toHaveLength(1);
+});
+
+it("stops asking about commits once GitHub refuses one", async () => {
+  const book = ledger();
+  book.notePushes(
+    "a1",
+    Array.from({ length: 40 }, (_, index) => ({
+      repo: "ada/app",
+      sha: index.toString(16).padStart(40, "0"),
+    })),
+    NOW,
+  );
+  const asked: Array<string> = [];
+  const ask = async (path: string) => {
+    asked.push(path);
+    return new Response("{}", { status: 403 });
+  };
+  await book.readChecks(ask, NOW + MINUTE);
+  expect(book.problemOf("checks")).toContain("403");
+  expect(asked.length).toBeLessThan(40);
 });
 
 it("reads charges from last month at first, then only the latest days, and says what went wrong", async () => {
