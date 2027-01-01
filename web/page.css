@@ -7947,6 +7947,7 @@ dialog.later h2 {
 /* No room of its own: the cloud in it goes from the bar to the first heading of a list that is pulled down. */
 .pulled {
   position: relative;
+  z-index: 1;
   flex: none;
   block-size: 0;
   pointer-events: none;
@@ -7965,10 +7966,6 @@ dialog.later h2 {
 .tugging {
   z-index: 1;
   pointer-events: none;
-}
-
-.list[data-pulled] > .pulled {
-  z-index: 1;
 }
 
 .list[data-pulled="falls"] > .pulled > div,
@@ -7994,12 +7991,6 @@ dialog.later h2 {
 .pulled .look {
   translate: 0 calc(var(--look-y, 0) * 4px);
   transition: none;
-}
-
-/* The further the list is pulled, the further back it leans. */
-.list[data-pulled="tugs"] .leans {
-  transform: rotate(calc(4deg + 4deg * var(--taut, 0)))
-    scale(calc(1 - 0.015 * var(--taut, 0)), calc(1.02 + 0.035 * var(--taut, 0)));
 }
 
 .heaves > span {

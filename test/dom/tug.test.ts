@@ -20,7 +20,7 @@ const framesOf = (selector: string, isRound: boolean): Array<Keyframe> =>
 const startOf = (selector: string) => framesOf(selector, false);
 const roundOf = (selector: string) => framesOf(selector, true);
 
-const leanIn = (frame: Keyframe) => numbersIn(frame)[1] ?? 0;
+const leanIn = (frame: Keyframe) => numbersIn(frame)[0] ?? 0;
 const opacitiesOf = (selector: string) =>
   startOf(selector).map(({ opacity, offset }) => ({ opacity: Number(opacity), offset }));
 
@@ -87,9 +87,28 @@ describe("the pull of the cloud that holds a heading", () => {
   // Thomas, 1 January 2027: "the cloud isn’t really recognisable when distorted / feels like a separate character".
   it("leaves the cloud within a tenth of its own shape", () => {
     for (const frame of [...startOf(".heaves"), ...roundOf(".heaves")]) {
-      const [, , wide = 0, tall = 0] = numbersIn(frame);
+      const [, wide = 0, tall = 0] = numbersIn(frame);
       expect(Math.abs(wide - 1)).toBeLessThan(0.1);
       expect(Math.abs(tall - 1)).toBeLessThan(0.1);
+    }
+  });
+
+  // A recording from his iPhone, 2 January 2027: with 1,100 keyframes it drew nothing for 300 to 500 ms at a time.
+  it("leaves an iPhone few keyframes to work out", () => {
+    // agent-default (not a user rule): 2027-01-02 — about twice what the pull has.
+    expect(moves.flatMap(({ frames }) => frames).length).toBeLessThan(200);
+  });
+
+  it("has each drop fly off without turning over, and begin anew unseen", () => {
+    for (const { frames } of moves.filter(({ part }) => part.matches(".sweat > i"))) {
+      const turns = frames.map((frame) => numbersIn(frame)[2] ?? 0);
+      for (const [which, turned] of turns.slice(1).entries()) {
+        expect(Math.abs(turned - (turns[which] ?? 0))).toBeLessThan(90);
+      }
+      expect(numbersIn(frames.at(0))[3]).toBe(0);
+      expect(frames.at(-1)?.opacity).toBe(0);
+      const offsets = frames.map(({ offset }) => Number(offset));
+      expect(offsets).toEqual(offsets.toSorted((one, other) => one - other));
     }
   });
 

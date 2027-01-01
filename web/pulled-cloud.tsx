@@ -9,6 +9,8 @@ import { heave, mix, smooth } from "./tug.ts";
 const HOLDS_PX = 68;
 const LETS_GO_PX = 62;
 const TAUT_PX = 170;
+/** In how many steps it gets there, each of which the transition of `.leans` smooths. */
+const LEANS = 10;
 /** The cloud as page.css and `Cloud` draw it, and how large it is once it holds the heading. */
 const CLOUD = { width: 84, height: 71 };
 const HOLDING = 0.92;
@@ -43,9 +45,11 @@ function homeOf(list: HTMLElement, origin: DOMRect): Place | undefined {
   };
 }
 
+let brush: CanvasRenderingContext2D | null | undefined;
+
 /** How far under the top of its line a font begins the letters of `text`. */
 function aboveLetters(text: string, font: string): number {
-  const brush = document.createElement("canvas").getContext("2d");
+  brush ??= document.createElement("canvas").getContext("2d");
   if (brush === null) {
     return 0;
   }
@@ -53,6 +57,10 @@ function aboveLetters(text: string, font: string): number {
   const { fontBoundingBoxAscent, actualBoundingBoxAscent } = brush.measureText(text);
   return fontBoundingBoxAscent - actualBoundingBoxAscent;
 }
+
+/** The further the list is pulled, from 0 to 1, the further back the cloud that holds it leans. */
+const leanAt = (taut: number) =>
+  `rotate(${(4 + 4 * taut).toFixed(1)}deg) scale(${(1 - 0.015 * taut).toFixed(4)}, ${(1.02 + 0.035 * taut).toFixed(4)})`;
 
 /** Where in the list the cloud takes hold: the top of the first heading's letters, or the edge of a list without any. */
 function gripOf(heading: HTMLElement | null, pulled: number, origin: DOMRect): Place {
@@ -117,7 +125,8 @@ export function PulledCloud({
     const cloud = place?.querySelector<HTMLElement>(":scope > div");
     const body = cloud?.querySelector<HTMLElement>(":scope > div");
     const tugging = list?.querySelector<HTMLElement>(".tugging");
-    if (list === null || !place || !cloud || !body || !tugging) {
+    const leans = tugging?.querySelector<HTMLElement>(".leans");
+    if (list === null || !place || !cloud || !body || !tugging || !leans) {
       return undefined;
     }
     const screen = place.closest(".list");
@@ -129,6 +138,7 @@ export function PulledCloud({
     let home = grip;
     let flight: Animation | undefined;
     let heaving: Array<Animation> | undefined;
+    let leaning = "";
 
     const show = (what: "falls" | "tugs" | undefined) => {
       if (what === undefined) {
@@ -144,7 +154,12 @@ export function PulledCloud({
         heaving = isStill ? [] : heave(tugging, heading);
       }
       const taut = within((pulled - HOLDS_PX) / (TAUT_PX - HOLDS_PX));
-      tugging.style.setProperty("--taut", taut.toFixed(2));
+      const lean = leanAt(Math.round(taut * LEANS) / LEANS);
+      // Not a custom property: what is in it would inherit that, and WebKit then works out each of its animations anew.
+      if (lean !== leaning) {
+        leaning = lean;
+        leans.style.transform = lean;
+      }
     };
     /** Returns how the cloud was leaning, for the one beside the list to go on from. */
     const letGo = (): string | undefined => {
@@ -152,13 +167,13 @@ export function PulledCloud({
         return undefined;
       }
       const up = transformOf(tugging.querySelector(".hauls")).f;
-      const pose = transformOf(tugging.querySelector(".leans")).multiply(
-        transformOf(tugging.querySelector(".heaves")),
-      );
+      const pose = transformOf(leans).multiply(transformOf(tugging.querySelector(".heaves")));
       for (const one of heaving) {
         one.cancel();
       }
       heaving = undefined;
+      leaning = "";
+      leans.style.transform = "";
       if (up !== 0) {
         heading?.animate([{ transform: `translateY(${up}px)` }, { transform: "none" }], {
           duration: DROPS_MS,

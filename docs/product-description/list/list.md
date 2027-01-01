@@ -20,7 +20,7 @@ Projects appear as a sideways strip — staying in place on a phone as the list 
 
 On a wide screen the cloud of the app’s icon sits at the end of the list, awake while any of the owner’s agents works and asleep otherwise; it hops as one starts. When the last thing that needed the owner is settled, a glad cloud rises from the foot of the list briefly. A phone has only the cloud in the bar, which hops instead. After an answer given in a chat, it waits until the list is back in sight.
 
-Where the list bounces on overscroll, as on an iPhone, pulling it down brings the bar’s cloud down to the first section heading. Past 62 px it grips the heading with a squished face and stretches elastically (up to 150 px taut) with a rhythmic tug; letting go springs the cloud back to the bar with a glad face. Nothing else happens, because the list refreshes by itself. None of the decorative clouds takes a press, is read out, or moves when reduced motion is enabled.
+Where the list bounces on overscroll, as on an iPhone, pulling it down brings the bar’s cloud down to the first section heading. From 68 px it grips the heading, squeezes its eyes shut and pulls without a rest, trembling and sweating; the further the list is pulled, the further back it leans. Letting go has it fly back to the bar with a glad face. Nothing else happens, because the list refreshes by itself. None of the decorative clouds takes a press, is read out, or moves when reduced motion is enabled.
 
 An app opened from a home screen shows the opening cloud while it loads. It floats off as soon as there is a list, and presses pass through it. A regular browser tab does not show it.
 
