@@ -82,14 +82,27 @@ export const WATCH = `(() => {
     const was = frames[index - 1]?.rows.get(row);
     return is?.glides === true && was !== undefined && Math.abs(is.top - was.top) < by - ${SEEN_PX};
   };
+  // A time at the end of its row that goes from “59m” to “1h” as a minute turns begins elsewhere and stands where it stood.
+  const rewritten = new WeakMap();
+  new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      rewritten.set(target.parentElement ?? target, performance.now());
+    }
+  }).observe(document, { subtree: true, characterData: true });
+  const acrossOf = (element, was, is, at) => {
+    const left = Math.abs(is.left - was.left);
+    const before = frames[frames.findLastIndex((frame) => frame.at <= at) - 1]?.at ?? 0;
+    const since = rewritten.get(element);
+    return since !== undefined && since >= before ? Math.min(left, Math.abs(is.right - was.right)) : left;
+  };
   new MutationObserver(() => {
     isLate ||= document.querySelector("[data-late]") !== null;
   }).observe(document, { subtree: true, childList: true, attributeFilter: ["data-late"] });
   new PerformanceObserver((list) => {
     for (const { sources, hadRecentInput, startTime } of list.getEntries()) {
       for (const { node, previousRect: was, currentRect: is } of hadRecentInput || isLate || isOpening() ? [] : sources) {
-        const by = Math.round(Math.max(Math.abs(is.top - was.top), Math.abs(is.left - was.left)));
         const element = node instanceof Element ? node : node?.parentElement;
+        const by = Math.round(Math.max(Math.abs(is.top - was.top), acrossOf(element, was, is, startTime)));
         if (by >= ${SEEN_PX} && !isStandIn(node) && was.width > 0 && is.width > 0 && !isGliding(element, by, startTime)) {
           moved.push({ what: nameOf(node), by, at: Math.round(startTime) });
           lastAt = performance.now();
