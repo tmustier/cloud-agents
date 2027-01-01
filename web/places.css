@@ -1036,6 +1036,58 @@ main > .place {
     inset-block-end: 0;
     background: var(--under-card);
   }
+
+  .focus-card .reply-box {
+    .box {
+      padding-block-end: 6px;
+    }
+
+    .field[data-roomy] {
+      flex-wrap: nowrap;
+    }
+
+    .field > [role="presentation"] {
+      flex: 1;
+      order: 0;
+      max-block-size: min(var(--page-height, 100dvh) * 0.3, 100cqb - var(--around-writing, 92px));
+    }
+
+    .field[data-roomy] > button:first-of-type {
+      margin-inline-end: 0;
+    }
+
+    .box:has(.dictation, .voice ~ .voice) .field > [role="presentation"] {
+      max-block-size: 40px;
+    }
+
+    .dictation {
+      max-height: 1lh;
+    }
+
+    .dictation:has(~ .voice ~ .voice) {
+      display: none;
+    }
+  }
+}
+
+/*
+ * agent-default (not a user rule): 2027-01-01 — on a screen this low, an iPad mini on its side included, a reply gets the
+ * cloud's room too. Not asked of the container: iOS 27 then hides the cloud and goes on keeping its room.
+ */
+@media (height <= 720px) {
+  :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) {
+    --around-writing: 32px;
+
+    .hero {
+      display: none;
+    }
+  }
+}
+
+@media (height < 500px) {
+  :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) > .bar {
+    visibility: hidden;
+  }
 }
 
 .focus-card h2,
@@ -1390,6 +1442,11 @@ main > .place {
 
   .box {
     padding-block-end: 12px;
+  }
+
+  /* agent-default (not a user rule): 2027-01-01 — leaves the cloud, the card's head and the box's own buttons their 192px. */
+  .field > [role="presentation"] {
+    max-block-size: min(12lh + 16px, var(--page-height, 100dvh) * 0.4, 100cqb - 192px);
   }
 
   .call,
@@ -1845,12 +1902,27 @@ main > .place {
     }
   }
 
+  /* Without the cloud the card would reach under the menu's button, which stays on a page this high. */
+  @media (500px <= height <= 720px) {
+    :root[style*="--page-height"]
+      .focus
+      > :not(.notifications-offer)
+      + .deck
+      > .focus-card[data-replying] {
+      margin-block-start: 44px;
+    }
+  }
+
   .focus > .notifications-offer {
     margin-block-start: calc(var(--over) + 4px);
   }
 
   .notifications-offer + .deck {
     padding-block-start: 0;
+
+    @media (height < 500px) {
+      padding-block-start: calc(12px + env(safe-area-inset-top));
+    }
   }
 }
 
@@ -1879,5 +1951,9 @@ main > .place {
 
   .pager {
     margin-block-end: max(4vh, env(safe-area-inset-bottom));
+  }
+
+  :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) > .pager {
+    display: none;
   }
 }

@@ -5,6 +5,7 @@ import { checkText } from "./layout-text.ts";
 import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
 import { answer, lists } from "./layout-data.ts";
+import { cutOffBox } from "./cut-off-box.ts";
 import { checkInsets } from "./layout-insets.ts";
 import type { Device } from "./devices.ts";
 import { checkNames } from "./layout-names.ts";
@@ -50,6 +51,10 @@ function start(example: Example) {
       location.href,
     );
     const read = () => real(input, init);
+    // Every page shares one preview, which would open the reply of one on the card of the next.
+    if (url.pathname.startsWith("/api/drafts/") && init?.method === "POST") {
+      return Response.json({ count: 1 });
+    }
     if (!url.pathname.startsWith("/api/") || (init?.method ?? "GET") !== "GET") {
       return read();
     }
@@ -168,6 +173,10 @@ function checkExamples({ screen, answers }: Example, found: Array<string>) {
   }
 }
 
+/** A reply lies over the end of its card until it is sent or a press beside it closes it. */
+const controls = () =>
+  one.screen.path === "/focus" && one.keyboard !== undefined ? [] : checkControls();
+
 function check() {
   const { answers, keyboard } = one;
   const found: Array<string> = [];
@@ -181,6 +190,10 @@ function check() {
   if (keyboard && (window.visualViewport?.height ?? innerHeight) >= innerHeight) {
     found.push("Keyboard never opened");
   }
+  const cutOff = keyboard ? cutOffBox() : null;
+  if (cutOff !== null) {
+    found.push(`Cut off: ${cutOff}`);
+  }
   checkExamples(one, found);
   if (
     !["typical", "one", "empty", "varied"].includes(answers) &&
@@ -193,13 +206,7 @@ function check() {
   if (document.body.innerText.trim() === "") {
     found.push("Nothing to read");
   }
-  found.push(
-    ...checkText(),
-    ...checkRows(),
-    ...checkContrast(),
-    ...checkNames(),
-    ...checkControls(),
-  );
+  found.push(...checkText(), ...checkRows(), ...checkContrast(), ...checkNames(), ...controls());
   return found;
 }
 
@@ -210,7 +217,11 @@ function checkWriting(): Array<string> {
   if (field === null || field === document.body || left >= innerHeight) {
     return ["Keyboard never opened"];
   }
-  const { top, bottom } = field.getBoundingClientRect();
+  const cutOff = cutOffBox();
+  if (cutOff !== null) {
+    return [`Cut off: ${cutOff}`];
+  }
+  const { top, bottom } = (field.closest(".field") ?? field).getBoundingClientRect();
   return top >= 0 && bottom <= left
     ? []
     : [
@@ -242,11 +253,11 @@ function checkOn(device: Device): Array<string> {
   }
   return [
     ...(one.keyboard === undefined ? [] : checkWriting()),
-    ...checkFocus(),
+    ...(one.keyboard === undefined ? checkFocus() : []),
     ...checkInsets(device.insets),
     ...checkText(),
     ...checkRows(),
-    ...checkControls(),
+    ...controls(),
   ];
 }
 

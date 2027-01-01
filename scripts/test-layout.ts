@@ -12,10 +12,20 @@ import { previewPage } from "./preview.ts";
 const root = join(import.meta.dirname, "../test/ui");
 const phone = readFileSync(join(root, "iphone.js"), "utf8");
 const words = process.argv.slice(2).map((word) => word.toLowerCase());
-const nameOf = ({ screen, width, height, scale, scheme, answers, keyboard, isTour }: Example) =>
+const nameOf = ({
+  screen,
+  width,
+  height,
+  scale,
+  scheme,
+  answers,
+  keyboard,
+  draft,
+  isTour,
+}: Example) =>
   isTour
-    ? `${screen.name}, on devices${keyboard ? " keyboard" : ""}`
-    : `${screen.name}, ${width}×${height} ${Math.round(scale * 100)}% ${scheme} ${answers}${keyboard ? " keyboard" : ""}`;
+    ? `${screen.name}, on devices${keyboard ? " keyboard" : ""}${draft ? " draft" : ""}`
+    : `${screen.name}, ${width}×${height} ${Math.round(scale * 100)}% ${scheme} ${answers}${keyboard ? " keyboard" : ""}${draft ? " draft" : ""}`;
 const remaining = (await examples()).filter((one) =>
   words.every((word) => nameOf(one).toLowerCase().includes(word)),
 );
@@ -59,7 +69,7 @@ const start = (one: Example) =>
 const readyIn = (page: Page) => (expected?: string) =>
   page.run(`window.layout.ready(${JSON.stringify(expected)})`);
 
-async function arrive(page: Page, { screen, keyboard }: Example): Promise<void> {
+async function arrive(page: Page, { screen, keyboard, draft }: Example): Promise<void> {
   const ready = readyIn(page);
   await ready(screen.open === undefined ? (screen.shows ?? keyboard) : undefined);
   if (screen.path === "/") {
@@ -75,6 +85,10 @@ async function arrive(page: Page, { screen, keyboard }: Example): Promise<void> 
   if (keyboard !== undefined) {
     await page.run(`document.querySelector(${JSON.stringify(keyboard)}).focus()`);
     await ready();
+    if (draft !== undefined) {
+      await page.type(draft);
+      await ready();
+    }
   }
 }
 

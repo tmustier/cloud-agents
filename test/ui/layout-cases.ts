@@ -25,6 +25,8 @@ export type Example = {
   answers: Answers;
   letters: number;
   keyboard?: string;
+  /** Typed once the keyboard is up. */
+  draft?: string;
   /** Goes through every device of `devices.ts` with the page left open. */
   isTour?: true;
 };
@@ -82,6 +84,14 @@ const sample = fc.record({
   scheme: fc.constantFrom("light", "dark"),
   letters: fc.integer({ min: 48, max: 160 }),
 });
+
+const REPLY: Screen = {
+  name: "Reply in Focus",
+  path: "/focus",
+  open: click(".focus-card:not([inert]) .reply-line"),
+  shows: '.reply-box [role="textbox"]',
+};
+const LONG_DRAFT = "The second one reads better on a phone, as its title does not wrap. ".repeat(6);
 
 const WRITTEN_IN = new Set(["/new", "/a/asks", "/a/works"]);
 
@@ -210,6 +220,26 @@ export async function examples(): Promise<Array<Example>> {
     ) {
       all.push({ ...narrow, answers: "refused" });
     }
+  }
+  for (const draft of [undefined, LONG_DRAFT]) {
+    const reply = {
+      screen: REPLY,
+      width: 402,
+      height: 812,
+      scheme: "light",
+      scale: 1,
+      answers: "typical",
+      letters: 48,
+      keyboard: '.reply-box [role="textbox"]',
+      ...(draft !== undefined && { draft }),
+    } as const;
+    all.push(
+      { ...reply, isTour: true },
+      { ...reply, width: 320, height: 568 },
+      // Two panes in the lowest window that has them.
+      { ...reply, width: 860, height: 500 },
+      { ...reply, width: 951, height: 589 },
+    );
   }
   return all;
 }
