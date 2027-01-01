@@ -664,7 +664,11 @@ export function storeDraft(key: string, message: Message, defer = false): void {
   }
   const runtime = runtimes.get(key);
   const edit =
-    kept !== undefined && !kept.isSaved && kept.edit !== undefined && runtime?.saving === undefined
+    kept !== undefined &&
+    !kept.isSaved &&
+    kept.edit !== undefined &&
+    runtime?.saving === undefined &&
+    !(kept.unanswered?.includes(kept.edit) ?? false)
       ? kept.edit
       : crypto.randomUUID();
   const nextKept: Kept = {
