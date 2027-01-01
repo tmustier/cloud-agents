@@ -86,9 +86,24 @@ it.runIf(process.platform === "linux")(
 it.runIf(process.platform === "linux")(
   "names this machine's processor, and no place outside Cloudflare",
   () => {
-    const told = execFileSync("sh", ["-c", READ_HARDWARE], { encoding: "utf8" });
-    const name = /^model name\s*: (.+)$/m.exec(readFileSync("/proc/cpuinfo", "utf8"))?.[1];
-    expect(parseHardware(told)).toEqual(name === undefined ? {} : { cpu: name });
+    const folder = mkdtempSync(join(tmpdir(), "hardware-"));
+    try {
+      const environ = join(folder, "environ");
+      const read = (...variables: Array<string>) => {
+        writeFileSync(environ, variables.map((one) => `${one}\0`).join(""));
+        const script = READ_HARDWARE.replace("/proc/1/environ", environ);
+        return parseHardware(execFileSync("sh", ["-c", script], { encoding: "utf8" }));
+      };
+      const name = /^model name\s*: (.+)$/m.exec(readFileSync("/proc/cpuinfo", "utf8"))?.[1];
+      const cpu = name === undefined ? {} : { cpu: name };
+      expect(read("HOME=/root", "PATH=/bin")).toEqual(cpu);
+      expect(read("HOME=/root", "CLOUDFLARE_LOCATION=iad05", "PATH=/bin")).toEqual({
+        ...cpu,
+        location: "iad05",
+      });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
     expect(parseHardware("cpu AMD EPYC 9965\nlocation iad05\n")).toEqual({
       cpu: "AMD EPYC 9965",
       location: "iad05",
