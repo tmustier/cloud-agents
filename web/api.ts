@@ -132,6 +132,10 @@ async function call(path: string, init: RequestInit = {}, emptyStatus?: number):
   return accepted(response);
 }
 
+/** What Cloudflare answers with while it can't reach the Worker: https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/ */
+const isUnreached = (status: number) =>
+  (status >= 502 && status <= 504) || (status >= 520 && status <= 530);
+
 /** `response`, unless it is a refusal. */
 async function accepted(response: Response): Promise<Response> {
   if (!response.ok) {
@@ -144,7 +148,11 @@ async function accepted(response: Response): Promise<Response> {
     if (why === "Your owner hasn't stored a GitHub login yet.") {
       throw new Error("Add a GitHub login in Settings first.");
     }
-    throw new Error(typeof why === "string" ? why : `The server answered ${response.status}`);
+    const said = `The server answered ${response.status}`;
+    if (typeof why !== "string" && isUnreached(response.status)) {
+      throw new TypeError(said);
+    }
+    throw new Error(typeof why === "string" ? why : said);
   }
   return response;
 }
@@ -560,9 +568,11 @@ export const api = {
     ),
   keepDraft: (
     key: string,
-    draft: { message: Message; base: string; revision: string },
+    /** `replaces`: earlier edits of it whose saves may have arrived without an answer. */
+    draft: { message: Message; base: string; revision: string; replaces?: Array<string> },
     outlivesPage: boolean,
-  ) => write<{ count: number }>(`/drafts/${key}`, draft, TIMEOUT_MS, "POST", outlivesPage),
+    signal?: AbortSignal,
+  ) => write<{ count: number }>(`/drafts/${key}`, draft, TIMEOUT_MS, "POST", outlivesPage, signal),
   decide: async (
     { key, agentId, taskId }: Approval,
     allow: boolean,

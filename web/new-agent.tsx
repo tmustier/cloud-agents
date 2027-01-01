@@ -28,6 +28,9 @@ import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import { sendSaying } from "./just-sent.ts";
 import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
+import { startWith } from "./start-body.ts";
+import { unlessAborted } from "./sending.ts";
+import { ownerSignal } from "./owner.ts";
 import type { Choice } from "./model-picker.tsx";
 import { RunnerFolderPicker, SandboxPicker } from "./sandbox-picker.tsx";
 import { useMinute } from "./minute.ts";
@@ -241,7 +244,10 @@ export function NewAgent({
       }
     });
   /** Sends each thing in the message where it belongs; gives the one agent it went to, if it is one. */
-  const sayIt = async ({ text, files, key, ready, written }: Sent): Promise<string | undefined> => {
+  const sayIt = async (
+    { text, files, key, ready, written }: Sent,
+    waited: () => void,
+  ): Promise<string | undefined> => {
     if (hasNoModels) {
       throw new Error("Connect a model provider under Models first.");
     }
@@ -261,7 +267,13 @@ export function NewAgent({
       sendsDraft: true,
       draftRevision: draftRevision("new"),
     });
-    const kept = leaves ? written : undefined;
+    const kept = written;
+    const waits = (why: string | undefined) => {
+      shown.waits(why, key);
+      if (why !== undefined) {
+        waited();
+      }
+    };
     const parts = await sendSaying(
       key,
       shown,
@@ -270,18 +282,17 @@ export function NewAgent({
           kept === undefined
             ? undefined
             : hold({ kind: "say", key, written: kept, body: bodyWith(uploadedIn(kept)), row });
-        const [uploadedIds] = await Promise.all([files?.(), ready]);
+        const [uploadedIds] = await Promise.all([
+          unlessAborted(async () => files?.(waits), held ?? ownerSignal),
+          ready,
+        ]);
         const body = bodyWith(uploadedIds ?? []);
         if (kept === undefined) {
           return api.say(body);
         }
         held?.throwIfAborted();
         hold({ kind: "say", key, written: withArrived(kept), body, row });
-        return sendHeld(
-          key,
-          (signal) => api.say(body, signal),
-          (why) => shown.waits(why, key),
-        );
+        return sendHeld(key, (signal) => api.say(body, signal), waits);
       },
       onStarted,
     );
@@ -292,11 +303,11 @@ export function NewAgent({
       ? only.agent.id
       : undefined;
   };
-  const starting = useRef<Promise<string>>(undefined);
+  const starting = useRef<Promise<string | undefined>>(undefined);
   const start = async (
     { text, files, brings, key, ready, written }: Sent,
     sendsDraft: boolean,
-    started?: (id: string) => void,
+    { started, waited }: { started?: (id: string) => void; waited?: () => void } = {},
   ) => {
     if (hasNoModels) {
       throw new Error("Connect a model provider under Models first.");
@@ -333,25 +344,26 @@ export function NewAgent({
       ...(place.kind === "repository" && { repo: place.repo }),
     };
     const shown = beginStart(row);
-    const isLeft = sendsDraft && leaves;
-    if (isLeft) {
+    if (sendsDraft && leaves) {
       toList();
     }
-    const kept = isLeft ? written : undefined;
-    const bodyWith = async (ids: Array<string>) => {
-      const input = { ...settings, files: ids };
-      if (!sendsDraft) {
-        return { ...input, requestId: key };
+    const kept = sendsDraft ? written : undefined;
+    const bodyWith = (ids: Array<string>) =>
+      startWith(
+        {
+          ...settings,
+          files: ids,
+          requestId: key,
+          ...(sendsDraft && { draftRevision: draftRevision("new") }),
+        },
+        key,
+        ids,
+      );
+    const waits = (why: string | undefined) => {
+      shown.waits(why, key);
+      if (why !== undefined) {
+        waited?.();
       }
-      const bytes = new TextEncoder().encode(JSON.stringify(input));
-      const signature = Array.from(
-        new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-      ).join(".");
-      return {
-        ...input,
-        requestId: `new:${key}:${signature}`,
-        draftRevision: draftRevision("new"),
-      };
     };
     let held: AbortSignal | undefined;
     const asked = async () => {
@@ -359,11 +371,15 @@ export function NewAgent({
         const body = await bodyWith(uploadedIn(kept));
         held = hold({ kind: "start", key, written: kept, body, row });
       }
-      const [uploadedIds] = await Promise.all([files?.(), ready]);
+      const [uploadedIds] = await Promise.all([
+        unlessAborted(async () => files?.(waits), held ?? ownerSignal),
+        ready,
+      ]);
       return bodyWith(uploadedIds ?? []);
     };
     starting.current = startAgent(shown, asked, {
       brings,
+      ...(waited !== undefined && { waited }),
       ...(kept !== undefined && {
         held: {
           key,
@@ -376,7 +392,11 @@ export function NewAgent({
     });
     try {
       const id = await starting.current;
-      started?.(id);
+      if (id === undefined) {
+        starting.current = undefined;
+      } else {
+        started?.(id);
+      }
       void onStarted();
       return id;
     } catch (error) {
@@ -497,18 +517,26 @@ export function NewAgent({
           model={choice?.model}
           placeholder="Describe a task"
           focused
-          sendsAtOnce={leaves}
+          sendsAtOnce
           actionsRef={actions}
           send={async (message) => {
             const from = location.href;
             const follow = liveCall.handoff();
             setSending(!leaves);
+            let stays = !leaves;
+            // One that waits leaves the screen to whatever is written next.
+            const waited = () => {
+              stays = false;
+              setSending(false);
+            };
             try {
               const [, id] = await Promise.all([
                 inCall ? loadChat() : Promise.resolve(),
-                place.kind === "any" ? sayIt(message) : start(message, true),
+                place.kind === "any"
+                  ? sayIt(message, waited)
+                  : start(message, true, { waited }),
               ]);
-              if (!leaves && id !== undefined) {
+              if (stays && id !== undefined) {
                 show(id, from, follow);
               }
             } catch (error) {
@@ -516,9 +544,8 @@ export function NewAgent({
                 const failure = problemOf(error);
                 report({
                   ...failure,
-                  text: failure.isConnection
-                    ? `${failure.text} Couldn’t confirm whether your task arrived.`
-                    : `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${asSentence(failure.text)} What you wrote is back in New agent.`,
+                  text: `Your task wasn’t sent: ${asSentence(failure.text)} It’s back in New agent.`,
+                  opens: "/new",
                 });
               }
               throw error;
@@ -530,6 +557,9 @@ export function NewAgent({
             const key = crypto.randomUUID();
             if (starting.current !== undefined) {
               const id = await starting.current;
+              if (id === undefined) {
+                return;
+              }
               const forget = hear(key);
               try {
                 await api.send(id, { text, files: [], steer: true, id: key });
@@ -541,8 +571,12 @@ export function NewAgent({
             }
             const from = location.href;
             const follow = liveCall.handoff();
-            const id = await start({ text, key }, false, (started) => hear(taskMessageId(started)));
-            show(id, from, follow);
+            const id = await start({ text, key }, false, {
+              started: (made) => hear(taskMessageId(made)),
+            });
+            if (id !== undefined) {
+              show(id, from, follow);
+            }
           }}
         />
       )}

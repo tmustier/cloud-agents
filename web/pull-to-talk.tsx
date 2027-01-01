@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { problemOf } from "./problem.ts";
+import { asSentence, problemOf } from "./problem.ts";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api.ts";
@@ -77,7 +77,6 @@ function unsent(
   report: ReturnType<typeof useHeld>["report"],
   error: unknown,
   said: string | undefined,
-  what: string,
 ): void {
   if (said === "") {
     report("I didn’t hear anything, so no agent started.");
@@ -90,7 +89,11 @@ function unsent(
   }
   returnToDraft("new", [said]);
   if (!wasTakenBack(error)) {
-    report({ text: `${what}: ${text} What you said is in New agent.`, signedOut });
+    report({
+      text: `Your task wasn’t sent: ${asSentence(text)} What you said is in New agent.`,
+      signedOut,
+      opens: "/new",
+    });
   }
 }
 
@@ -150,7 +153,7 @@ export function usePullToTalk({
       );
     } catch (error) {
       if (!person.aborted) {
-        unsent(report, error, said, "That wasn’t sent");
+        unsent(report, error, said);
       }
     }
   };
@@ -189,7 +192,7 @@ export function usePullToTalk({
       void onStarted();
     } catch (error) {
       if (!person.aborted) {
-        unsent(report, error, said, "The new agent didn’t start");
+        unsent(report, error, said);
       }
     }
   };

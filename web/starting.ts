@@ -164,8 +164,10 @@ export function beginStart(
     say: (words: string) =>
       updatePending(id, (one) => ({ ...one, row: { ...one.row, name: words, task: words } })),
     asked: (requestId: string) => updatePending(id, (one) => ({ ...one, requestId })),
-    waits: (why: string, key: string) =>
-      updatePending(id, (one) => ({ ...one, waits: { why, key } })),
+    waits: (why: string | undefined, key: string) =>
+      updatePending(id, ({ waits: _, ...one }) =>
+        why === undefined ? one : { ...one, waits: { why, key } },
+      ),
     confirm: (agent: string) => confirm(id, agent),
     fail: () => fail(id),
     /** The agent, once the Worker's answer or the list has named it. */

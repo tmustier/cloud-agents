@@ -12,7 +12,7 @@ type Started = Extract<Posted, { kind: "start" }>;
 
 /**
  * Starts the agent that the list already shows as `shown`, and takes it off the list if that fails. What is `held` waits
- * for a connection, also after the app was closed.
+ * for a connection, also after the app was closed. Undefined when another tab started or took back what was held.
  */
 export async function startAgent(
   shown: ReturnType<typeof beginStart>,
@@ -20,22 +20,29 @@ export async function startAgent(
   {
     held,
     brings,
+    waited,
   }: {
     held?: { key: string; now: () => Pick<Started, "row" | "written"> };
     brings?: Sending["brings"];
+    /** Hears that it is not on its way yet. */
+    waited?: () => void;
   },
-): Promise<string> {
+): Promise<string | undefined> {
   try {
     const body = await asked();
     shown.asked(body.requestId);
     const ask = (signal?: AbortSignal) => api.start(body, signal);
     const send = ({ key, now }: NonNullable<typeof held>) => {
       hold({ kind: "start", key, ...now(), body });
-      return sendHeld(key, ask, (why) => shown.waits(why, key));
+      return sendHeld(key, ask, (why) => {
+        shown.waits(why, key);
+        waited?.();
+      });
     };
     const started = await (held === undefined ? ask() : send(held));
     if (started === undefined) {
-      throw new Error("Another tab sent it.");
+      shown.fail();
+      return undefined;
     }
     const { id } = started;
     shown.confirm(id);

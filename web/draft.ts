@@ -257,6 +257,8 @@ type Kept = {
   revision?: string;
   edit?: string;
   isSaved: boolean;
+  /** Edits the Worker was given without an answer: it may have any of them, and the next save takes their place. */
+  unanswered?: ReadonlyArray<string>;
   leaving?: Message;
   pending?: ReadonlyArray<Pending>;
   /** Interrupted sends shown before `message` until a receipt arrives or the person edits the box. */
@@ -269,6 +271,8 @@ const messageOf = ({ message, offered }: Kept): Message =>
 const retryOf = ({ message, offered }: Kept): Pending | undefined =>
   message.length === 0 && offered?.length === 1 ? offered[0] : undefined;
 
+// agent-default (not a user rule): 2027-01-01 — how many saves without an answer are remembered; the Worker takes as many.
+const MOST_UNANSWERED = 200;
 // agent-default (not a user rule): 2026-12-26 — how long writing rests before the Worker is given the draft.
 const SAVE_MS = 700;
 /** Browsers send no more than this with a request that outlives its page. */
@@ -284,6 +288,9 @@ export type DraftSyncPhase =
 type DraftRuntime = {
   due?: ReturnType<typeof setTimeout>;
   saving?: Promise<void>;
+  stopSaving?: AbortController;
+  /** How many other copies the Worker had once the last one here was sent or cleared. */
+  left?: number;
   holds: number;
   copies: number;
   reading?: { next: boolean };
@@ -319,6 +326,9 @@ const isKeptDraft = (value: unknown, key: string): value is Kept =>
   typeof value.isSaved === "boolean" &&
   (value.edit === undefined || typeof value.edit === "string") &&
   (value.revision === undefined || typeof value.revision === "string") &&
+  (value.unanswered === undefined ||
+    (Array.isArray(value.unanswered) &&
+      value.unanswered.every((one: unknown) => typeof one === "string"))) &&
   (value.leaving === undefined || isMessage(value.leaving)) &&
   (value.pending === undefined || isPending(value.pending)) &&
   (value.offered === undefined || isPending(value.offered));
@@ -443,12 +453,13 @@ function editOf(kept: Kept) {
     message: messageOf(kept),
     base: kept.revision ?? "",
     revision: kept.edit ?? crypto.randomUUID(),
+    replaces: (kept.unanswered ?? []).filter((one) => one !== kept.edit),
   };
 }
 
-function sendEdit(key: string, body: ReturnType<typeof editOf>) {
+function sendEdit(key: string, body: ReturnType<typeof editOf>, signal?: AbortSignal) {
   const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
-  return api.keepDraft(key, body, bytes <= MOST_AFTER_PAGE);
+  return api.keepDraft(key, body, bytes <= MOST_AFTER_PAGE, signal);
 }
 
 function saveCompetingDrafts(): void {
@@ -493,18 +504,39 @@ function save(key: string): Promise<void> {
   }
   const body = editOf(kept);
   delete runtime.reading;
-  const work = sendEdit(key, body)
+  write(key, {
+    ...kept,
+    edit: body.revision,
+    unanswered: [...body.replaces, body.revision].slice(-MOST_UNANSWERED),
+  });
+  const stop = new AbortController();
+  runtime.stopSaving = stop;
+  const work = sendEdit(key, body, stop.signal)
     .then(
       ({ count }) => {
         const now = read(key);
         if (!now) {
           return;
         }
-        const isSaved = now.edit === kept.edit;
+        const isSaved = now.edit === body.revision;
         const revision = body.message.length === 0 ? "" : body.revision;
         const isGone =
           isSaved && !revision && now.leaving === undefined && now.pending === undefined;
-        write(key, isGone ? undefined : { ...now, revision, isSaved });
+        const { unanswered = [], ...rest } = now;
+        const left = unanswered.filter(
+          (one) => one !== body.revision && !body.replaces.includes(one),
+        );
+        write(
+          key,
+          isGone
+            ? undefined
+            : { ...rest, revision, isSaved, ...(left.length > 0 && { unanswered: left }) },
+        );
+        if (revision) {
+          delete runtime.left;
+        } else {
+          runtime.left = count;
+        }
         countCopies(key, count === 1 && revision ? 0 : count);
       },
       () => {},
@@ -512,6 +544,7 @@ function save(key: string): Promise<void> {
     .finally(() => {
       if (runtime.saving === work) {
         delete runtime.saving;
+        delete runtime.stopSaving;
       }
     });
   runtime.saving = work;
@@ -552,6 +585,7 @@ export function storeDraft(key: string, message: Message): void {
     revision: kept?.revision ?? "",
     edit: crypto.randomUUID(),
     isSaved: false,
+    ...(kept?.unanswered !== undefined && { unanswered: kept.unanswered }),
     ...(leaving !== undefined && { leaving }),
     ...(kept?.pending !== undefined && { pending: kept.pending }),
   });
@@ -580,14 +614,15 @@ export function placeFile(key: string, id: string, file: TimelineFile): void {
 
 /**
  * Keeps the Worker's draft for `key` as it is while a message from it is sent: the Worker forgets the draft when it
- * takes the message. Resolves once no save is on its way that could bring the draft back. Call what it resolves to
- * when the send has ended.
+ * takes the message. A save on its way is given up, so that the message needn't wait for it on a poor connection; the
+ * save after the message takes the place of whatever it left. Call what this resolves to when the send has ended.
  */
 export async function holdDraft(key: string): Promise<() => void> {
   const runtime = runtimeOf(key);
   runtime.holds += 1;
   clearTimeout(runtime.due);
   delete runtime.due;
+  runtime.stopSaving?.abort(new DOMException("The message is sent instead.", "AbortError"));
   await runtime.saving;
   return () => {
     runtime.holds = Math.max(0, runtime.holds - 1);
@@ -648,6 +683,7 @@ function offer(
     revision: kept.revision ?? "",
     edit: crypto.randomUUID(),
     isSaved: false,
+    ...(kept.unanswered !== undefined && { unanswered: kept.unanswered }),
     ...(offered.length > 0 && { offered }),
     ...(pending.length > 0 && { pending }),
   };
@@ -754,7 +790,10 @@ export async function newerDraft(
     ) {
       return undefined;
     }
-    const take = accepts();
+    // What another copy holds after a message went would look like that message, not sent.
+    const isLeftOver =
+      !next && revision === "" && runtime.left !== undefined && remote.count <= runtime.left;
+    const take = !isLeftOver && accepts();
     countCopies(
       key,
       remote.count === 1 && (take || revision === remote.revision) ? 0 : remote.count,

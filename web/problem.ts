@@ -7,6 +7,8 @@ export type Problem = {
   showing?: string;
   /** Says what to do next, not that something went wrong. */
   isHint?: true;
+  /** Where what was written went, for a button that opens it. */
+  opens?: string;
   /** What the browser or a server called it, where `text` says it in other words or leaves out its kind. */
   detail?: string;
 };

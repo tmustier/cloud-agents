@@ -166,6 +166,7 @@ import { withNews } from "./news.ts";
 import { asSentence, problemOf, stillShowing } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { Notice } from "./notice.tsx";
+import type { HearWaits } from "./connection.ts";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { sendPicked } from "./picked.ts";
 import { PanelContext, PanelHead, Views } from "./panel.tsx";
@@ -1270,10 +1271,17 @@ export function Chat({
         body: bodyWith(uploadedIn(message)),
       });
     const signal = written === undefined ? undefined : holdNow(written);
-    const deliver = async (waits: (why: string) => void) => {
+    const deliver = async (waits: HearWaits) => {
+      const tell: HearWaits = (why) => {
+        waits(why);
+        if (why !== undefined) {
+          reply?.failed();
+          onLiveBusy?.(undefined);
+        }
+      };
       try {
         const [uploadedIds] = await Promise.all([
-          files?.(),
+          files?.(tell),
           ready,
           decided,
           sendPicked(id, isAsked ? asks : []),
@@ -1286,11 +1294,7 @@ export function Chat({
         } else {
           signal?.throwIfAborted();
           holdNow(withArrived(written));
-          await sendHeld(key, ask, (why) => {
-            waits(why);
-            reply?.failed();
-            onLiveBusy?.(undefined);
-          });
+          await sendHeld(key, ask, tell);
         }
       } catch (error) {
         letGo(key, signal?.reason ?? error);
@@ -1315,6 +1319,7 @@ export function Chat({
         report({
           text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${asSentence(text)} It’s back in that chat’s message box.`,
           signedOut,
+          opens: `/a/${id}`,
         });
       }
       throw error;

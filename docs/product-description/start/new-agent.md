@@ -43,7 +43,7 @@ Send commits the task, uploaded file IDs, model, thinking, speed, place, and any
 
 ### While the agent works
 
-On a phone, the list scrolls to the new temporary row if it is out of sight, showing “Sending…” (or “Waiting” with the reason, such as “Waiting for a connection”, when held offline in the outbox). Pressing a starting row opens a loading view showing the task; if it is waiting on a connection, an “Edit” link takes it back into New agent. Once confirmed, the row seamlessly adopts the real agent ID and any open starting view redirects to `/a/<id>`. A second `+` opens a fresh box for another task immediately. If a start fails after leaving, a toast reports it and returns the original draft to New agent.
+On a phone, the list scrolls to the new temporary row if it is out of sight, showing “Sending…” (or “Waiting” with the reason, such as “Waiting for a connection”, when held offline in the outbox). Pressing a starting row opens a loading view showing the task; if it is waiting on a connection, an “Edit” link takes it back into New agent. Once confirmed, the row seamlessly adopts the real agent ID and any open starting view redirects to `/a/<id>`. A second `+` opens a fresh box for another task immediately. If a start is refused after leaving, a toast says why, returns the original draft to New agent and opens it there. On a wide screen a task that has to wait goes to the list in the same way, and New agent is free for the next one.
 
 The agent can already be running before its chat opens. On a wide screen, the chat replaces the New agent URL only if the user is still on that exact New agent address. Voice calls have their own path: the first spoken task starts the agent without consuming the written draft, and later speech follows it into chat.
 
@@ -87,7 +87,7 @@ Source: `web/new-agent.tsx`, `web/starting.ts`, `web/start-agent.ts`, `web/proje
 | Another wake | Other agents can wake | The newly created agent has its own work. |
 | Reload | The tab restores the draft | Retrying unchanged reuses the same request ID; phone outbox starts resume automatically. |
 | Hide and return | Drafts save on hide | The Worker can accept while hidden. |
-| Network loss | Last choices stay on the device | On a phone, the task waits in the list (“Waiting for a connection”) and starts automatically once online, even after closing the app. On a wide screen, an ambiguous timeout leaves a retryable draft. |
+| Network loss | Last choices stay on the device | On a phone, the task waits in the list (“Waiting for a connection”) with its files and starts automatically once online, even after closing the app. A wide screen does the same. |
 | Sign-in ends | Reopen after signing in | Check the list before changing a failed request. |
 | Another device or member | A newer remote draft can arrive | Different tabs do not share a pending lock. |
 | Target changes | A deleted project can be refused | Later project edits do not reconfigure a submitted agent. |

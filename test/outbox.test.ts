@@ -60,7 +60,7 @@ const { sendInOrder, stopNow } = await import("../web/sending.ts");
 
 const body = { text: "Hello", files: [], steer: true, id: "m1" };
 const message = { kind: "message" as const, key: "m1", agent: "a", written: ["Hello"], body };
-const waits = vi.fn<(why: string) => void>();
+const waits = vi.fn<(why: string | undefined) => void>();
 const post = () => {
   outbox.hold(message);
   return outbox.sendHeld("m1", () => api.send("a", body), waits);
@@ -442,7 +442,7 @@ describe("a send waiting for a picture", () => {
     expect(onDevice()).toEqual([]);
   });
 
-  it("returns a new task with its uploaded picture instead of sending a provisional request id", async () => {
+  it("starts a new task whose picture arrived before the page went, under the request id of its files", async () => {
     const first = await openPage();
     const row = { task: "Hello", model: "test" };
     first.writing.keepWhileSent("new", written, "m1");
@@ -463,11 +463,11 @@ describe("a send waiting for a picture", () => {
     first.writing.placeFile("new", chip.id, file);
     const back = await openPage();
     back.box.sendWhatWaits();
-    await vi.runAllTimersAsync();
-    expect(back.writing.uploadedIn(back.writing.storedDraft("new"))).toEqual([file.id, other.id]);
-    expect(back.writing.retryDraft("new")?.key).toBe("m1");
-    expect(worker.asked).toEqual([]);
-    expect(onDevice()).toEqual([]);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(worker.asked).toHaveLength(1));
+    expect(worker.asked[0]?.id).toMatch(/^new:m1:[\d.]+$/);
+    await vi.waitFor(() => expect(onDevice()).toEqual([]));
+    expect(back.writing.storedDraft("new")).toEqual([]);
   });
 
   it.each([true, false])(

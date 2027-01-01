@@ -510,6 +510,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
               <Toast key={key} onGone={() => undo(key)}>
                 <Notice
                   problem={problem}
+                  onOpen={() => undo(key)}
                   retry={retry && (() => void deliver(key, retry.work, undefined, retry.target))}
                 />
               </Toast>

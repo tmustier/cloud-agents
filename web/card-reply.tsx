@@ -55,7 +55,7 @@ async function deliver(
       id,
       { key, text, brings },
       async (waits) => {
-        const [uploadedIds] = await Promise.all([files?.(), ready, sendPicked(id, asks)]);
+        const [uploadedIds] = await Promise.all([files?.(waits), ready, sendPicked(id, asks)]);
         const ids = uploadedIds ?? [];
         const body = bodyWith(ids);
         if (written === undefined) {

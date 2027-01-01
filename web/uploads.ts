@@ -5,8 +5,10 @@ import type { TimelineFile } from "../src/timeline.ts";
 import { api, fileUrl } from "./api.ts";
 import { fileChipsOf, isFileSending, placeFile } from "./draft.ts";
 import type { FileChip, Message } from "./draft.ts";
-import { checkOwner } from "./owner.ts";
-import { onForget } from "./kept.ts";
+import { isLost, nextChance, NO_CONNECTION, waitTimes } from "./connection.ts";
+import type { HearWaits } from "./connection.ts";
+import { checkOwner, onDeparture, session } from "./owner.ts";
+import { dropFile, fileAt, keepFile } from "./outbox-store.ts";
 import { keepUpload } from "./media.ts";
 
 // Models refuse larger pictures (`src/message-images.ts`), and a phone's camera takes them.
@@ -15,7 +17,7 @@ const MAX_BYTES = 3_700_000;
 const SENT_AS_IS = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 type Upload = { url: string | undefined } & (
-  | { state: "going"; share: number | undefined }
+  | { state: "going"; share: number | undefined; waits?: string }
   | { state: "failed"; problem: Problem }
 );
 type Uploads = ReadonlyMap<string, Upload>;
@@ -29,6 +31,8 @@ export type UploadPhase =
       readonly to: string | undefined;
       readonly url: string | undefined;
       readonly share: number | undefined;
+      /** Why it is not on its way. */
+      readonly waits?: string;
       readonly way: AbortController;
       readonly done: Promise<TimelineFile>;
     }
@@ -64,7 +68,12 @@ function publish(): void {
   const next = new Map<string, Upload>();
   for (const [id, record] of records) {
     if (record.state === "going") {
-      next.set(id, { state: "going", url: record.url, share: record.share });
+      next.set(id, {
+        state: "going",
+        url: record.url,
+        share: record.share,
+        ...(record.waits !== undefined && { waits: record.waits }),
+      });
     } else if (record.state === "failed") {
       next.set(id, { state: "failed", url: record.url, problem: record.problem });
     }
@@ -93,7 +102,7 @@ function releaseUrl(url: string | undefined): void {
   }
 }
 
-onForget(() => {
+onDeparture(() => {
   const previous = [...records.values()];
   records.clear();
   publish();
@@ -160,24 +169,44 @@ export async function startUpload(
     const current = records.get(id);
     return current?.state === "going" && current.way === way;
   };
+  const progress = (share: number | undefined, waits?: string) => {
+    const now = records.get(id);
+    if (now?.state === "going" && now.way === way && (now.share !== share || now.waits !== waits)) {
+      const { waits: _, ...rest } = now;
+      records.set(id, { ...rest, share, ...(waits !== undefined && { waits }) });
+      publish();
+    }
+  };
+  const owner = session?.owner;
+  const post = async (fitted: File): Promise<TimelineFile> => {
+    for (const wait of waitTimes()) {
+      try {
+        return await api.upload(
+          fitted,
+          way.signal,
+          (sent) => progress(Math.round(sent * 100) / 100),
+          to,
+        );
+      } catch (error) {
+        if (way.signal.aborted || !isLost(error)) {
+          throw error;
+        }
+      }
+      progress(undefined, NO_CONNECTION);
+      await nextChance(wait, way.signal);
+      way.signal.throwIfAborted();
+    }
+    throw new Error("The upload ended.");
+  };
   const send = async (): Promise<TimelineFile> => {
     try {
       way.signal.throwIfAborted();
+      if (owner !== undefined) {
+        void keepFile(id, { file: source, draft, to, owner, at: Date.now() });
+      }
       const fitted = await fitting(source, way.signal);
       way.signal.throwIfAborted();
-      const file = await api.upload(
-        fitted,
-        way.signal,
-        (sent) => {
-          const share = Math.round(sent * 100) / 100;
-          const now = records.get(id);
-          if (now?.state === "going" && now.way === way && now.share !== share) {
-            records.set(id, { ...now, share });
-            publish();
-          }
-        },
-        to,
-      );
+      const file = await post(fitted);
       way.signal.throwIfAborted();
       if (!isLatest()) {
         throw new DOMException("The upload was stopped.", "AbortError");
@@ -198,6 +227,7 @@ export async function startUpload(
       }
       records.set(id, { state: "uploaded", id, file });
       publish();
+      void dropFile(id);
       return file;
     } catch (error) {
       if (isLatest()) {
@@ -244,6 +274,7 @@ export function stopUpload(chip: FileChip): void {
       : { text: `${source.name}: The upload was stopped.`, signedOut: false };
   records.set(chip.id, { state: "removed", id: chip.id, source, draft, to, problem });
   publish();
+  void dropFile(chip.id);
   releaseUrl(url);
   way?.abort();
 }
@@ -274,6 +305,32 @@ export function restoreUploads(message: Message): void {
   }
 }
 
+const isUnknown = (chip: FileChip) => chip.file === undefined && !records.has(chip.id);
+
+/** The chips of `message` whose files this page knows nothing of, as when it was closed before they were uploaded. */
+export const unknownFiles = (message: Message): Array<string> =>
+  fileChipsOf(message)
+    .filter(isUnknown)
+    .map(({ id }) => id);
+
+/** Goes on with the files of `message` that the device still has from an earlier page. */
+export async function resumeUploads(message: Message, draft: string): Promise<void> {
+  const owner = session?.owner;
+  if (owner === undefined) {
+    return;
+  }
+  await Promise.all(
+    fileChipsOf(message)
+      .filter(isUnknown)
+      .map(async (chip) => {
+        const stored = await fileAt(chip.id, owner);
+        if (stored !== undefined && isUnknown(chip) && session?.owner === owner) {
+          startUpload(chip, stored.file, { draft, to: stored.to }).catch(() => {});
+        }
+      }),
+  );
+}
+
 /** `message` with the files that have arrived, including chips restored while the upload was running. */
 export function withArrived(message: Message, from: Uploads = uploads): Message {
   const arrivedFor = (part: Message[number]) => {
@@ -288,8 +345,28 @@ export function withArrived(message: Message, from: Uploads = uploads): Message 
     : message;
 }
 
-/** The ids of the files in `message`, once the server has them all. */
-export async function arrivedIds(message: Message): Promise<Array<string>> {
+/** The ids of the files in `message`, once the server has them all. `waits` hears while one can't get there. */
+export async function arrivedIds(message: Message, waits?: HearWaits): Promise<Array<string>> {
+  let why: string | undefined;
+  const tell = () => {
+    const [now] = fileChipsOf(message)
+      .flatMap(({ id }) => uploads.get(id) ?? [])
+      .flatMap((one) => (one.state === "going" && one.waits !== undefined ? [one.waits] : []));
+    if (now !== why) {
+      why = now;
+      waits?.(now);
+    }
+  };
+  tell();
+  const stop = listen(tell);
+  try {
+    return await arrivals(message);
+  } finally {
+    stop();
+  }
+}
+
+function arrivals(message: Message): Promise<Array<string>> {
   return Promise.all(
     fileChipsOf(message).map(async (chip) => {
       const file = uploadedFile(chip);

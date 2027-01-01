@@ -2686,15 +2686,20 @@ export class Control extends DurableObject<Env> {
       .one().n;
   }
 
-  /** Prefers the revision in this editor, or cycles to the next saved copy. */
+  /** Prefers the revision in this editor, then the newest, or cycles to the next older copy. */
   draftVersion(key: string, revision: string, next: boolean) {
     this.#adoptDraft(key);
     const row = this.ctx.storage.sql
       .exec<{ message: string; revision: string }>(
         `SELECT message, revision FROM draft_versions WHERE owner = ? AND key = ? AND message <> '[]'
-       ORDER BY revision ${next ? ">" : ">="} ? DESC, revision LIMIT 1`,
+       ORDER BY ${
+         next
+           ? "rowid < (SELECT rowid FROM draft_versions WHERE owner = ? AND key = ? AND revision = ?) DESC"
+           : "revision = ? DESC"
+       }, rowid DESC LIMIT 1`,
         this.#owner(),
         key,
+        ...(next ? [this.#owner(), key] : []),
         revision,
       )
       .toArray()[0];
@@ -2706,7 +2711,10 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Consumes only the edited revision. Two edits of the same base leave both drafts recoverable. */
-  editDraft(key: string, edit: { message: string; base: string; revision: string }) {
+  editDraft(
+    key: string,
+    edit: { message: string; base: string; revision: string; replaces: ReadonlyArray<string> },
+  ) {
     this.#adoptDraft(key);
     if (edit.message !== "[]") {
       this.ctx.storage.sql.exec(
@@ -2718,6 +2726,16 @@ export class Control extends DurableObject<Env> {
       );
     }
     this.dropDraft(key, edit.base);
+    for (const revision of edit.replaces) {
+      // One that is still on its way finds its place taken.
+      this.ctx.storage.sql.exec(
+        `INSERT INTO draft_versions VALUES (?, ?, ?, '[]')
+         ON CONFLICT (owner, key, revision) DO UPDATE SET message = '[]'`,
+        this.#owner(),
+        key,
+        revision,
+      );
+    }
     return { count: this.#draftCount(key) };
   }
 

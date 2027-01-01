@@ -36,18 +36,29 @@ function partsOf({ message }: JsonObject) {
 export const isRevision = (value: JsonValue | undefined): value is string =>
   typeof value === "string" && (value === "" || /^[\da-f-]{36}$/.test(value));
 
-/** A replacement names the exact revision it was edited from. An empty base starts a separate draft. */
+// agent-default (not a user rule): 2027-01-01 — how many unanswered saves one edit replaces at most, as many as the page remembers.
+const MOST_REPLACED = 200;
+
+/**
+ * A replacement names the exact revision it was edited from. An empty base starts a separate draft. `replaces` are
+ * earlier edits by the same writer whose saves got no answer, so that they may be here, be on their way or be lost.
+ */
 export function draftEdit(body: JsonObject) {
-  const { base, revision } = body;
+  const { base, revision, replaces = [] } = body;
   const message = partsOf(body);
   if (
     message === undefined ||
     !isRevision(base) ||
     !isRevision(revision) ||
     !revision ||
-    base === revision
+    base === revision ||
+    !Array.isArray(replaces) ||
+    replaces.length > MOST_REPLACED
   ) {
     return undefined;
   }
-  return { base, revision, message: JSON.stringify(message) };
+  const replaced = replaces.filter(isRevision).filter((one) => one !== "" && one !== revision);
+  return replaced.length < replaces.length
+    ? undefined
+    : { base, revision, message: JSON.stringify(message), replaces: replaced };
 }

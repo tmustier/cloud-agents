@@ -191,6 +191,14 @@ const staysWhilePending = (control: string) => `(async () => {
   return button.isConnected && button.matches(":disabled");
 })()`;
 
+/** A draft as the page saves it, in place of saves that got no answer. */
+const savedDraft = (text: string, replaces: Array<string> = []) => ({
+  base: "",
+  revision: crypto.randomUUID(),
+  message: text ? [text] : [],
+  replaces,
+});
+
 const rowNamed = (text: string) =>
   `[...document.querySelectorAll(".list .row")].find((one) => one.querySelector(".name")?.textContent === ${JSON.stringify(text)})`;
 
@@ -8343,6 +8351,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await edit(right, crypto.randomUUID(), "")).toMatchObject({ count: 0 });
   });
 
+  it("lets an edit take the place of saves that got no answer, also of one that arrives after it", async () => {
+    const path = `/drafts/${await start("Poor connection")}`;
+    const arrived = savedDraft("figure out how");
+    const late = savedDraft("figure out why", [arrived.revision]);
+    const sent = savedDraft("", [arrived.revision, late.revision]);
+    await worker.api("POST", path, arrived);
+    expect((await worker.api("POST", path, sent)).json).toEqual({ count: 0 });
+    expect((await worker.api("POST", path, late)).json).toEqual({ count: 0 });
+    const older = savedDraft("An older one");
+    const newer = savedDraft("The newest");
+    await worker.api("POST", path, older);
+    await worker.api("POST", path, newer);
+    const read = async (query: string) => (await worker.api("GET", `${path}?${query}`)).json;
+    expect(await read("revision=")).toMatchObject({ message: ["The newest"], count: 2 });
+    expect(await read(`revision=${older.revision}`)).toMatchObject({ message: ["An older one"] });
+    expect(await read(`revision=${newer.revision}&next`)).toMatchObject({
+      message: ["An older one"],
+    });
+    expect(await read(`revision=${older.revision}&next`)).toMatchObject({
+      message: ["The newest"],
+    });
+  });
+
   it("keeps only the last unsent draft under every ordering of two edits per device and late retries", async () => {
     let serial = 0;
     const edit = (base: string, text: string) => ({
@@ -9286,6 +9317,118 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `document.querySelector(".chat")?.innerText.split(${JSON.stringify(answer)}).length === 2`,
       );
+    });
+  });
+
+  it("sends a task and a reply with a picture that were written without a connection, after the app was closed on a device that forgets", async () => {
+    const id = await start("Water the plants");
+    await says(id, "assistant", "You said: Water the plants");
+    await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    const { openRow, page, until, press, send, shows, during } = await openPage(`/a/${id}`, {
+      width: 390,
+      height: 844,
+    });
+    const port = Number(new URL(worker.url).port);
+    const attach = async (name: string) => {
+      await page.run(`(() => {
+        const input = document.querySelector('input[type="file"]');
+        const picked = new DataTransfer();
+        picked.items.add(new File(["GIF89a ${name}"], "${name}", { type: "image/gif" }));
+        input.files = picked.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await until(`${BOX}?.querySelector(".file-chip") !== null`);
+    };
+    /** What WebKit does with a value that it could not save: it is gone a moment later, without an error. */
+    const forget = () =>
+      page.run(`(() => {
+        const keep = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (name, value) {
+          keep.call(this, name, value);
+          if (this === localStorage && name.startsWith("unsent/message/")) {
+            setTimeout(() => localStorage.removeItem(name));
+          }
+        };
+      })()`);
+    await during(async () => {
+      await shows("You said: Water the plants");
+      await press(".chat .bar .only-narrow");
+      await press('button[aria-label="New agent"]');
+      await until(
+        `["projects", "repositories"].every((name) => localStorage.getItem("kept/answer/" + name) !== null)`,
+      );
+      await press('button[aria-label="Back"]');
+      await until(
+        `caches.open("page").then((cache) => cache.match("/")).then((found) => found !== undefined)`,
+      );
+      await until(`Object.keys(localStorage).some((name) => name === "kept/chat/${id}")`);
+      try {
+        await worker.stop();
+        await forget();
+        await openRow(id);
+        await until(`${BOX} !== null`);
+        await attach("leaf.gif");
+        await send("Is this leaf healthy?");
+        await shows("Waiting for a connection");
+        await send("And this is the next one");
+        await press(".chat .bar .only-narrow");
+        await press('button[aria-label="New agent"]');
+        await until(`location.pathname === "/new" && ${BOX} !== null`);
+        await attach("icon.gif");
+        await send("Look at this icon");
+        await until(
+          `${rowNamed("Look at this icon")}?.innerText.includes("Waiting for a connection")`,
+        );
+        await page.run("new Promise((resolve) => setTimeout(resolve, 300))");
+        expect(
+          (
+            await page.run(
+              `Object.keys(localStorage).some((name) => name.startsWith("unsent/message/"))`,
+            )
+          ).value,
+        ).toBe(false);
+
+        await page.run("sessionStorage.clear()");
+        await page.reload();
+        await shows("Showing the saved list");
+        if ((await page.run("location.pathname")).value === "/focus") {
+          await press('.place [aria-label="Menu"]');
+          await press('.place-menu a[href="/"]');
+        }
+        await until(
+          `${rowNamed("Look at this icon")}?.innerText.includes("Waiting for a connection")`,
+        );
+      } finally {
+        await startAgain(port);
+      }
+      await says(id, "user", "And this is the next one");
+      const said = (await rows(`/agents/${id}/transcript`)).flatMap(({ role, text }) =>
+        role === "user" ? [String(text)] : [],
+      );
+      expect(said.filter((text) => text.includes("Is this leaf healthy?"))).toHaveLength(1);
+      expect(said.find((text) => text.includes("Is this leaf healthy?"))).toContain("leaf.gif");
+      expect(said.findIndex((text) => text.includes("leaf"))).toBeLessThan(
+        said.findIndex((text) => text.includes("next one")),
+      );
+      const made = await vi.waitFor(async () => {
+        const found = (await rows("/agents")).filter(({ task }) =>
+          String(task).includes("Look at this icon"),
+        );
+        expect(found).toHaveLength(1);
+        return String(found[0]?.["id"]);
+      }, WAIT);
+      await says(made, "user", "icon.gif");
+      await until(`!Object.keys(localStorage).some((name) => name.startsWith("unsent/"))`);
+      const left = await page.run(`new Promise((resolve, reject) => {
+        const asked = indexedDB.open("outbox");
+        asked.onerror = () => reject(asked.error);
+        asked.onsuccess = () => {
+          const read = asked.result.transaction(["sends", "files"]);
+          const counts = ["sends", "files"].map((name) => read.objectStore(name).count());
+          read.oncomplete = () => resolve(counts.map(({ result }) => result).join());
+        };
+      })`);
+      expect(left.value).toBe("0,0");
     });
   });
 

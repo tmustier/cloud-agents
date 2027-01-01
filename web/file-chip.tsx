@@ -91,7 +91,7 @@ export function FileChipView({
           Retry
         </button>
       )}
-      {isGoing && (
+      {isGoing && upload.waits === undefined && (
         <Chip.Progress
           value={upload.share === undefined ? null : upload.share * 100}
           aria-label={`Uploading ${label}`}

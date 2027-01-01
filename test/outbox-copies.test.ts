@@ -1,0 +1,250 @@
+import type { Posted } from "../web/outbox.ts";
+import type { Stamp, Stored, StoredFile } from "../web/outbox-store.ts";
+import type { TimelineFile } from "../src/timeline.ts";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { storage } from "./page-data.ts";
+
+const device = storage();
+const tab = storage();
+/** IndexedDB, as far as `outbox-store.ts` shows it. */
+const copies = {
+  sends: new Map<string, Stamp>(),
+  files: new Map<string, StoredFile>(),
+  works: true,
+};
+const isSameStamp = (one: unknown, other: Stamp) =>
+  one !== null &&
+  typeof one === "object" &&
+  "at" in one &&
+  one.at === other.at &&
+  "generation" in one &&
+  one.generation === other.generation;
+
+vi.mock("../web/outbox-store.ts", () => ({
+  isSameStamp,
+  keepsFiles: () => copies.works,
+  keepSend: async (key: string, value: Stamp, isUpdate: boolean): Promise<Stored> => {
+    if (!copies.works) {
+      return "failed";
+    }
+    if (isUpdate && !isSameStamp(copies.sends.get(key), value)) {
+      return "gone";
+    }
+    copies.sends.set(key, structuredClone(value));
+    return "kept";
+  },
+  sendAt: async (key: string) => (copies.works ? { value: copies.sends.get(key) } : undefined),
+  dropSend: async (key: string, stamp: Stamp) => {
+    if (isSameStamp(copies.sends.get(key), stamp)) {
+      copies.sends.delete(key);
+    }
+  },
+  sendsKept: async () => new Map(copies.sends),
+  keepFile: async (id: string, stored: StoredFile) => void copies.files.set(id, stored),
+  fileAt: async (id: string) => copies.files.get(id),
+  dropFile: async (id: string) => void copies.files.delete(id),
+  tidyStore: async () => {},
+  forgetStore: async () => {
+    copies.sends.clear();
+    copies.files.clear();
+  },
+}));
+
+const body = { text: "Hello", files: [], steer: true, id: "m1" };
+const message: Posted = { kind: "message", key: "m1", agent: "a", written: ["Hello"], body };
+const lost = new TypeError("Load failed");
+const messages = () =>
+  Array.from({ length: device.length }, (_, index) => device.key(index) ?? "").filter((name) =>
+    name.startsWith("unsent/message/"),
+  );
+
+async function openPage() {
+  vi.resetModules();
+  vi.stubGlobal("window", new EventTarget());
+  const owner = await import("../web/owner.ts");
+  owner.readDeviceSession();
+  if (owner.session === undefined) {
+    owner.reserveSession("ada");
+  }
+  const { api } = await import("../web/api.ts");
+  vi.spyOn(api, "whoami").mockResolvedValue({ owner: "ada", role: "member", displayName: "Ada" });
+  vi.spyOn(api, "keepDraft").mockResolvedValue({ count: 0 });
+  const send = vi.spyOn(api, "send").mockResolvedValue({ operationId: "one" });
+  const start = vi.spyOn(api, "start").mockResolvedValue({ id: "made" });
+  const upload = vi.spyOn(api, "upload");
+  const box = await import("../web/outbox.ts");
+  const drafts = await import("../web/draft.ts");
+  const uploads = await import("../web/uploads.ts");
+  return { owner, api, send, start, upload, box, drafts, uploads };
+}
+
+/** What WebKit does with a value it can't save. */
+const loseValues = () => {
+  for (const name of messages()) {
+    device.removeItem(name);
+  }
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.restoreAllMocks();
+  vi.stubGlobal("localStorage", device);
+  vi.stubGlobal("sessionStorage", tab);
+  vi.stubGlobal("navigator", {});
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  tab.clear();
+  device.clear();
+  copies.sends.clear();
+  copies.files.clear();
+  copies.works = true;
+});
+
+it.each([true, false])(
+  "sends what the device took back a moment after it was written (second copy: %s)",
+  async (works) => {
+    copies.works = works;
+    const page = await openPage();
+    page.box.hold(message);
+    await vi.advanceTimersByTimeAsync(1);
+    loseValues();
+    const sent = page.box.sendHeld(
+      "m1",
+      () => page.api.send("a", body),
+      () => {},
+    );
+    await vi.runAllTimersAsync();
+    await expect(sent).resolves.toEqual({ operationId: "one" });
+    expect(copies.sends.size).toBe(0);
+  },
+);
+
+it("goes on trying through lost answers when only the second copy is left, and after the app was closed", async () => {
+  const first = await openPage();
+  first.send.mockRejectedValue(lost);
+  first.box.hold(message);
+  const waits = vi.fn<(why: string | undefined) => void>();
+  void first.box.sendHeld("m1", () => first.api.send("a", body), waits).catch(() => {});
+  await vi.advanceTimersByTimeAsync(1);
+  loseValues();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(first.send.mock.calls.length).toBeGreaterThan(1);
+  expect(waits).toHaveBeenLastCalledWith("Waiting for a connection");
+
+  tab.clear();
+  const again = await openPage();
+  again.box.sendWhatWaits();
+  await again.box.outboxRead();
+  await vi.runAllTimersAsync();
+  expect(again.send).toHaveBeenCalledExactlyOnceWith("a", body, expect.any(AbortSignal));
+  expect(copies.sends.size).toBe(0);
+  expect(messages()).toEqual([]);
+});
+
+it("does not send what another tab sent or took back meanwhile", async () => {
+  const page = await openPage();
+  page.box.hold(message);
+  await vi.advanceTimersByTimeAsync(1);
+  loseValues();
+  copies.sends.clear();
+  const sent = page.box.sendHeld(
+    "m1",
+    () => page.api.send("a", body),
+    () => {},
+  );
+  await vi.runAllTimersAsync();
+  await expect(sent).resolves.toBeUndefined();
+  expect(page.send).not.toHaveBeenCalled();
+});
+
+it("takes its second copy off the device with the sign-in", async () => {
+  const page = await openPage();
+  page.box.hold(message);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(copies.sends.size).toBe(1);
+  page.owner.forgetAll();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(copies.sends.size).toBe(0);
+});
+
+const source = new File(["picture"], "photo.gif", { type: "image/gif" });
+const chip = { kind: "file" as const, id: "picked", label: source.name, type: source.type };
+const arrived: TimelineFile = {
+  id: "remote",
+  name: source.name,
+  contentType: source.type,
+  size: 7,
+};
+
+it("waits with a picture for a connection, and says so", async () => {
+  const page = await openPage();
+  page.upload.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost).mockResolvedValue(arrived);
+  page.uploads.startUpload(chip, source, { draft: "a", to: undefined }).catch(() => {});
+  const waits = vi.fn<(why: string | undefined) => void>();
+  const ids = page.uploads.arrivedIds(["Look", chip], waits);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(page.uploads.uploadPhaseOf(chip.id)).toMatchObject({ state: "going" });
+  expect(waits.mock.calls).toEqual([["Waiting for a connection"]]);
+  await vi.runAllTimersAsync();
+  await expect(ids).resolves.toEqual(["remote"]);
+  expect(page.upload).toHaveBeenCalledTimes(3);
+  expect(copies.files.size).toBe(0);
+});
+
+it("still says that a picture is refused", async () => {
+  const page = await openPage();
+  page.upload.mockRejectedValue(new Error("That file is too large."));
+  page.uploads.startUpload(chip, source, { draft: "a", to: undefined }).catch(() => {});
+  await expect(page.uploads.arrivedIds([chip])).rejects.toThrow("too large");
+  expect(page.upload).toHaveBeenCalledTimes(1);
+});
+
+it("uploads the picture of a queued message after the app was closed, then sends it before the next one", async () => {
+  const written = ["Look", chip];
+  const first = await openPage();
+  first.upload.mockRejectedValue(lost);
+  first.uploads.startUpload(chip, source, { draft: "a", to: undefined }).catch(() => {});
+  first.box.hold({ ...message, written });
+  first.box.hold({ ...message, key: "m2", body: { ...body, id: "m2" } });
+  await vi.advanceTimersByTimeAsync(1);
+
+  tab.clear();
+  const again = await openPage();
+  again.upload.mockRejectedValueOnce(lost).mockResolvedValue(arrived);
+  again.box.sendWhatWaits();
+  // The first page, which here is not really gone, goes on trying.
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(again.send.mock.calls.map(([, { id, files }]) => [id, files])).toEqual([
+    ["m1", ["remote"]],
+    ["m2", []],
+  ]);
+  expect(copies.sends.size + copies.files.size).toBe(0);
+  expect(again.drafts.storedDraft("a")).toEqual([]);
+});
+
+it("gives a queued task back when the device no longer has its picture", async () => {
+  const written = ["Look", chip];
+  const first = await openPage();
+  first.box.hold({ ...message, written });
+  await vi.advanceTimersByTimeAsync(1);
+  tab.clear();
+  const again = await openPage();
+  const refused = vi.fn<(problem: { text: string }) => void>();
+  again.box.hearRefusals(refused);
+  again.box.sendWhatWaits();
+  await vi.runAllTimersAsync();
+  expect(refused.mock.calls[0]?.[0].text).toContain("photo.gif is no longer on this device");
+  expect(again.drafts.storedDraft("a")).toEqual(written);
+  expect(again.send).not.toHaveBeenCalled();
+});
+
+it("finds the picture of a draft again after the app was closed", async () => {
+  const first = await openPage();
+  first.upload.mockRejectedValue(lost);
+  first.uploads.startUpload(chip, source, { draft: "a", to: undefined }).catch(() => {});
+  await vi.advanceTimersByTimeAsync(1);
+  const again = await openPage();
+  again.upload.mockResolvedValue(arrived);
+  expect(again.uploads.unknownFiles([chip])).toEqual([chip.id]);
+  await again.uploads.resumeUploads([chip], "a");
+  await expect(again.uploads.arrivedIds([chip])).resolves.toEqual(["remote"]);
+});

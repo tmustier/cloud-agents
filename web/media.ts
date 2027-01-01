@@ -2,8 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState } from 
 import type { RefObject } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
 import type { TimelineFile } from "../src/timeline.ts";
-import { checkOwner, fetchForOwner } from "./owner.ts";
-import { onForget } from "./kept.ts";
+import { checkOwner, fetchForOwner, onDeparture } from "./owner.ts";
 
 /** A picture or a recording that this page has read. Only the page's memory has it: the Worker lets no browser keep one. */
 export type Media = { url: string; size: PictureSize | undefined };
@@ -302,7 +301,7 @@ export function useMedia(src: string, visible: boolean): Media | undefined | nul
   return media ?? (result?.src === src && result.failed ? null : undefined);
 }
 
-onForget(() => {
+onDeparture(() => {
   for (const { stop } of coming.values()) {
     stop.abort();
   }

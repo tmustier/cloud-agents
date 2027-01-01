@@ -21,21 +21,26 @@ vi.stubGlobal("sessionStorage", storageOf(kept));
 vi.stubGlobal("localStorage", storageOf(lasting));
 
 const saved: Array<{ key: string; text: string }> = [];
-const edits: Array<{ base: string; revision: string }> = [];
-const worker = { draft: { message: [] as Array<string>, revision: "", count: 0 }, fails: false };
+type Edit = { message: Array<string>; base: string; revision: string; replaces?: Array<string> };
+const edits: Array<Edit> = [];
+const tried: Array<Edit> = [];
+const worker = {
+  draft: { message: [] as Array<string>, revision: "", count: 0 },
+  fails: false,
+  /** Copies from elsewhere, beside the one that is saved. */
+  left: 0,
+};
 vi.mock("../web/api.ts", () => ({
   api: {
     draft: async () => worker.draft,
-    keepDraft: async (
-      key: string,
-      draft: { message: Array<string>; base: string; revision: string },
-    ) => {
+    keepDraft: async (key: string, draft: Edit, _outlivesPage?: boolean, _signal?: AbortSignal) => {
+      tried.push(draft);
       if (worker.fails) {
         throw new Error("offline");
       }
       edits.push(draft);
       saved.push({ key, text: draft.message.join("") });
-      return { count: draft.message.length ? 1 : 0 };
+      return { count: worker.left + (draft.message.length ? 1 : 0) };
     },
   },
 }));
@@ -56,6 +61,8 @@ beforeEach(() => {
   lasting.clear();
   saved.length = 0;
   edits.length = 0;
+  tried.length = 0;
+  worker.left = 0;
   worker.draft = { message: [], revision: "", count: 0 };
   worker.fails = false;
 });
@@ -281,6 +288,63 @@ describe("a draft on the page", () => {
     expect(inTab("b")).toContain('"message":["kept for good"]');
     expect(inTab("b")).toContain('"isSaved":false');
   });
+});
+
+describe("a draft whose save got no answer", () => {
+  it("has the next save take its place, also after the message went", async () => {
+    worker.fails = true;
+    drafts.storeDraft("a", ["figure out how"]);
+    await vi.runAllTimersAsync();
+    drafts.storeDraft("a", ["understand why"]);
+    await vi.runAllTimersAsync();
+    worker.fails = false;
+    const settle = drafts.keepWhileSent("a", ["understand why"], "key");
+    drafts.storeDraft("a", []);
+    const release = await drafts.holdDraft("a");
+    settle();
+    release();
+    await vi.runAllTimersAsync();
+    const [first, second, last] = tried;
+    expect(tried).toHaveLength(3);
+    expect(second?.replaces).toEqual([first?.revision]);
+    expect(last).toMatchObject({ message: [], replaces: [first?.revision, second?.revision] });
+    drafts.storeDraft("a", ["next"]);
+    await vi.runAllTimersAsync();
+    expect(edits.at(-1)?.replaces).toEqual([]);
+  });
+
+  it("doesn’t keep a message waiting for a save that hangs", async () => {
+    let given: AbortSignal | undefined;
+    vi.spyOn(api, "keepDraft").mockImplementationOnce(
+      (_key, _draft, _outlives, signal) =>
+        new Promise((_, reject) => {
+          given = signal;
+          signal?.addEventListener("abort", () => reject(signal.reason));
+        }),
+    );
+    drafts.storeDraft("a", ["Go"]);
+    drafts.saveDrafts();
+    expect(given?.aborted).toBe(false);
+    const release = await drafts.holdDraft("a");
+    expect(given?.aborted).toBe(true);
+    release();
+    await vi.runAllTimersAsync();
+    expect(saved.at(-1)?.text).toBe("Go");
+  });
+});
+
+it("leaves another saved copy out of the box after a message went, until it is opened", async () => {
+  drafts.storeDraft("a", ["Sent"]);
+  await vi.runAllTimersAsync();
+  worker.left = 1;
+  drafts.storeDraft("a", []);
+  await vi.runAllTimersAsync();
+  worker.draft = { message: ["An older copy"], revision: crypto.randomUUID(), count: 1 };
+  expect(await drafts.newerDraft("a")).toBeUndefined();
+  expect(drafts.copiesOf("a")).toBe(1);
+  expect(drafts.storedDraft("a")).toEqual([]);
+  worker.draft.count = 2;
+  expect(await drafts.newerDraft("a")).toEqual(["An older copy"]);
 });
 
 const asks = (method: string, path: string) =>

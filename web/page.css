@@ -11284,11 +11284,39 @@ fieldset.does {
   min-inline-size: 0;
 }
 
+/* A problem takes several lines, which a pill would cut into. */
+.toast:has(> .notice),
+.toast-ghost:has(> .notice) {
+  align-items: flex-start;
+  padding-inline: 14px 0;
+  border-radius: var(--round-card);
+}
+
 .toast .notice,
 .toast-ghost .notice {
   flex: 1;
+  gap: 0 10px;
   margin: 0;
-  padding: 8px 0;
+  padding: 12px 0;
+  border-radius: 0;
+  background: none;
+}
+
+.toast .notice > p,
+.toast-ghost .notice > p {
+  flex-basis: 0;
+}
+
+/* Under the words, in line with them: past the sign and its gap, less the button's own padding. */
+.toast .notice-does,
+.toast-ghost .notice-does {
+  flex-basis: 100%;
+  margin: 2px 0 -10px;
+  padding-inline-start: 14px;
+}
+
+.toast .notice-does button,
+.toast-ghost .notice-does button {
   background: none;
 }
 

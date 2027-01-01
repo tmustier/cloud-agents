@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { TimelineFile } from "../src/timeline.ts";
+import type { HearWaits } from "./connection.ts";
 import { checkOwner, forOwner, onDeparture } from "./owner.ts";
 
 /** A message on its way, with the files it brings, by chip id until the Worker has them. */
@@ -135,7 +136,7 @@ export async function stopNow<T>(
   );
 }
 
-type Deliver = (waits: (why: string) => void) => Promise<void>;
+type Deliver = (waits: HearWaits) => Promise<void>;
 
 /** Those behind one that waits wait for the same. */
 function withWaits(sending: ReadonlyArray<Sending>): ReadonlyArray<Sending> {

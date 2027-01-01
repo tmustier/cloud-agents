@@ -12,12 +12,36 @@ import {
   uploadedIn,
 } from "./draft.ts";
 import type { Message } from "./draft.ts";
+import { isLost, nextChance, NO_CONNECTION, waitTimes } from "./connection.ts";
+import type { HearWaits } from "./connection.ts";
 import { sendSaying } from "./just-sent.ts";
 import { storedWorkspace } from "./kept.ts";
-import { checkOwner, ownerSignal, session, stillSignedInHere } from "./owner.ts";
+import { note } from "./note.ts";
+import {
+  dropSend,
+  fileAt,
+  forgetStore,
+  isSameStamp,
+  keepSend,
+  keepsFiles,
+  sendAt,
+  sendsKept,
+  tidyStore,
+} from "./outbox-store.ts";
+import type { Stamp, Stored } from "./outbox-store.ts";
+import { checkOwner, departure, ownerSignal, session, stillSignedInHere } from "./owner.ts";
 import { sendInOrder, unlessAborted } from "./sending.ts";
+import { startWith } from "./start-body.ts";
 import { beginStart } from "./starting.ts";
-import { dropUnsent, isStoredObject, putUnsent, unsentAt, unsentOf } from "./unsent.ts";
+import { dropUnsent, hasUnsent, isStoredObject, putUnsent, unsentAt, unsentOf } from "./unsent.ts";
+import {
+  arrivedIds,
+  shownFile,
+  startUpload,
+  uploadedFile,
+  uploadPhaseOf,
+  withArrived,
+} from "./uploads.ts";
 
 export type Posted = { key: string; written: Message } & (
   | { kind: "message"; agent: string; body: Parameters<typeof api.send>[1] }
@@ -32,7 +56,6 @@ export type Posted = { key: string; written: Message } & (
       row: Pick<AgentRow, "task" | "model">;
     }
 );
-type Stamp = { at: number; generation?: string };
 type Kept = Posted & Stamp & { owner?: string };
 
 function isPosted(value: unknown, key: string): value is Kept {
@@ -88,13 +111,8 @@ function isPosted(value: unknown, key: string): value is Kept {
   );
 }
 
-// agent-default (not a user rule): 2026-12-29 — how long a message waits before it is tried again, twice as long each time up to the most.
-const FIRST_WAIT_MS = 1000;
 // agent-default (not a user rule): 2026-12-29 — a message on its way for longer than this is said to wait.
 const SLOW_MS = 6000;
-const MOST_WAIT_MS = 15_000;
-
-const NO_CONNECTION = "Waiting for a connection";
 
 export type OutboxPhase =
   | { readonly state: "uploading" }
@@ -113,9 +131,21 @@ type Attempt = Stamp & {
   signal: AbortSignal;
   phase: OutboxPhase;
   releaseUpload?: () => void;
+  /** What became of the second copy, which one change at a time is made to; none for what an earlier page left. */
+  copy?: Promise<Stored>;
+  isNoted?: true;
 };
 const going = new Map<string, Attempt>();
-ownerSignal.addEventListener("abort", () => going.clear(), { once: true });
+ownerSignal.addEventListener(
+  "abort",
+  () => {
+    going.clear();
+    if (departure?.elsewhere !== true) {
+      void forgetStore();
+    }
+  },
+  { once: true },
+);
 
 /** The current submission phase for a held outbox key. */
 export const outboxPhaseOf = (key: string): OutboxPhase | undefined => going.get(key)?.phase;
@@ -123,19 +153,47 @@ export const outboxPhaseOf = (key: string): OutboxPhase | undefined => going.get
 const named = (error: unknown, name: string): boolean =>
   error instanceof Error && error.name === name;
 
-/**
- * Whether a request may have arrived all the same, as when a phone puts the page to sleep before the answer: iOS then
- * ends the fetch with an AbortError that no signal of the page's gave.
- */
-export const isLost = (error: unknown): boolean =>
-  error instanceof TypeError || named(error, "TimeoutError") || named(error, "AbortError");
-
 /** Whether the person took the message back, which is no failure. */
 export const wasTakenBack = (error: unknown): boolean => named(error, "TakenBack");
 
-function stillHeld(key: string, stamp: Stamp): boolean {
-  const current = unsentAt(nameOf(key));
-  return current?.at === stamp.at && current.generation === stamp.generation;
+const isReplaced = (key: string, stamp: Stamp): boolean => {
+  const here = unsentAt(nameOf(key));
+  return here !== undefined && !isSameStamp(here, stamp);
+};
+
+/**
+ * Whether `one` is still to be sent, rather than sent or taken back in another tab. That it is missing from
+ * `localStorage` doesn't tell: when WebKit can't save a value it takes it back a moment later, without an error
+ * (`didSetItem`, https://github.com/WebKit/WebKit/blob/main/Source/WebKit/WebProcess/WebStorage/StorageAreaMap.cpp).
+ */
+async function isHeld(key: string, one: Attempt): Promise<boolean> {
+  const here = unsentAt(nameOf(key));
+  if (here !== undefined) {
+    return isSameStamp(here, one);
+  }
+  const own = await one.copy;
+  if (own === "gone") {
+    return false;
+  }
+  const copy = own === "failed" ? undefined : await sendAt(key);
+  const held = copy === undefined ? own !== undefined : isSameStamp(copy.value, one);
+  if (held && !isReplaced(key, one) && one.isNoted === undefined) {
+    one.isNoted = true;
+    note("storage lost a message", { hasCopy: copy !== undefined });
+  }
+  return held && !isReplaced(key, one);
+}
+
+function dropHeld(key: string, one: Attempt): void {
+  if (!isReplaced(key, one)) {
+    dropUnsent(nameOf(key));
+  }
+  const before = one.copy;
+  one.copy = (async (): Promise<Stored> => {
+    await before;
+    await dropSend(key, one);
+    return "gone";
+  })();
 }
 
 /** Forgets what `hold` has under `key`, unless the error is from an attempt already taken back. */
@@ -144,8 +202,8 @@ export function letGo(key: string, error?: unknown): void {
     return;
   }
   const current = going.get(key);
-  if (current && stillHeld(key, current)) {
-    dropUnsent(nameOf(key));
+  if (current) {
+    dropHeld(key, current);
   }
   current?.releaseUpload?.();
   going.delete(key);
@@ -163,26 +221,6 @@ export function takeBack(key: string): void {
   taken?.undo.abort(reason);
 }
 
-/** Until the page is visible and the connection may be back, or the send ends. */
-async function nextChance(ms: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve) => {
-    const over = new AbortController();
-    const go = () => {
-      if (!signal.aborted && document.visibilityState !== "visible") {
-        return;
-      }
-      clearTimeout(timer);
-      over.abort();
-      resolve();
-    };
-    const timer = setTimeout(go, ms);
-    window.addEventListener("online", go, { signal: over.signal });
-    document.addEventListener("visibilitychange", go, { signal: over.signal });
-    signal.addEventListener("abort", go, { signal: over.signal });
-  });
-}
-
 /** One page at a time tries a message. No page holds the lock while waiting for a connection. */
 const alone = <T>(key: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> =>
   "locks" in navigator ? navigator.locks.request(nameOf(key), { signal }, work) : work();
@@ -191,6 +229,9 @@ const isUploading = ({ written }: Posted) =>
   written.some(
     (part) => typeof part !== "string" && part.kind === "file" && part.file === undefined,
   );
+
+const hasAllFiles = (written: Message) =>
+  uploadedIn(written).length === fileChipsOf(written).length;
 
 function withUploadLock(key: string, signal: AbortSignal, work: () => Promise<void>) {
   void alone(key, signal, work).catch((error: unknown) => {
@@ -224,10 +265,11 @@ const currentOwner = () => session?.owner ?? storedWorkspace()?.me.owner;
 /** Keeps `posted` on the device until it is sent, and gives what tells that it was taken back. */
 export function hold(posted: Posted): AbortSignal {
   const existing = going.get(posted.key);
-  if (existing && !stillHeld(posted.key, existing)) {
+  if (existing && isReplaced(posted.key, existing)) {
     existing.releaseUpload?.();
     return existing.signal;
   }
+  const isMissing = existing !== undefined && !hasUnsent(nameOf(posted.key));
   const current = attempt(posted.key);
   const { signal, at, generation } = current;
   const uploading = isUploading(posted);
@@ -238,12 +280,20 @@ export function hold(posted: Posted): AbortSignal {
     withUploadLock(posted.key, signal, () => unlessAborted(() => promise, signal));
   }
   const owner = currentOwner();
-  putUnsent(nameOf(posted.key), {
+  const value = {
     ...posted,
     at,
-    generation,
+    ...(generation !== undefined && { generation }),
     ...(owner !== undefined && { owner }),
-  });
+  };
+  if (!isMissing) {
+    putUnsent(nameOf(posted.key), value);
+  }
+  const before = current.copy;
+  current.copy = (async () => {
+    const was = await before;
+    return was === "gone" ? was : keepSend(posted.key, value, was === "kept");
+  })();
   if (!uploading && current.releaseUpload !== undefined) {
     current.releaseUpload();
     delete current.releaseUpload;
@@ -258,7 +308,7 @@ export function hold(posted: Posted): AbortSignal {
 export async function sendHeld<T>(
   key: string,
   ask: (signal: AbortSignal) => Promise<T>,
-  waits: (why: string) => void,
+  waits: HearWaits,
 ): Promise<T | undefined> {
   const current = attempt(key);
   const { signal } = current;
@@ -269,37 +319,38 @@ export async function sendHeld<T>(
   const send = async () => {
     checkOwner();
     signal.throwIfAborted();
-    if (!stillHeld(key, current)) {
+    if (!(await isHeld(key, current))) {
       return { answer: undefined };
     }
+    signal.throwIfAborted();
     current.phase = { state: "sending" };
     const slow = setTimeout(() => reportWait(NO_CONNECTION), SLOW_MS);
     try {
       const answer = await unlessAborted(() => ask(signal), signal);
       signal.throwIfAborted();
-      if (!stillHeld(key, current)) {
+      if (isReplaced(key, current)) {
         return { answer: undefined };
       }
       current.phase = { state: "sent" };
-      dropUnsent(nameOf(key));
+      dropHeld(key, current);
       return { answer };
     } catch (error) {
       signal.throwIfAborted();
-      if (!stillHeld(key, current)) {
-        return { answer: undefined };
-      }
       if (isLost(error) || named(error, "SignedOut")) {
         return { retry: named(error, "SignedOut") ? "Waiting until you sign in" : NO_CONNECTION };
       }
+      if (!(await isHeld(key, current))) {
+        return { answer: undefined };
+      }
       current.phase = { state: "refused" };
-      dropUnsent(nameOf(key));
+      dropHeld(key, current);
       throw error;
     } finally {
       clearTimeout(slow);
     }
   };
   try {
-    for (let wait = FIRST_WAIT_MS; ; wait = Math.min(wait * 2, MOST_WAIT_MS)) {
+    for (const wait of waitTimes()) {
       signal.throwIfAborted();
       const result = await alone(key, signal, send);
       signal.throwIfAborted();
@@ -309,6 +360,7 @@ export async function sendHeld<T>(
       reportWait(result.retry);
       await nextChance(wait, signal);
     }
+    return undefined;
   } catch (error) {
     signal.throwIfAborted();
     throw error;
@@ -321,6 +373,7 @@ export async function sendHeld<T>(
 
 async function replay<T>(
   kept: Kept,
+  current: Attempt,
   signal: AbortSignal,
   ask: () => Promise<T>,
 ): Promise<T | undefined> {
@@ -336,53 +389,106 @@ async function replay<T>(
   }
   checkOwner();
   signal.throwIfAborted();
-  if (!stillHeld(key, kept)) {
+  if (!(await isHeld(key, current))) {
     return undefined;
   }
+  signal.throwIfAborted();
   putUnsent(nameOf(key), kept);
   return ask();
 }
 
-const filesOf = ({ written }: Kept) =>
-  fileChipsOf(written).flatMap(({ file }) => (file === undefined ? [] : [file]));
+/** Another page sent it or took it back, which leaves nothing to do here. */
+const gone = () => Object.assign(new Error("Another page has it"), { name: "Gone" });
 
-async function deliverAgain(kept: Kept): Promise<void> {
+/** `kept` with its files, which go up from the device's copies where they have not arrived. */
+async function withFiles(
+  kept: Kept,
+  written: Message,
+  draft: string,
+  current: Attempt,
+  waits: HearWaits,
+): Promise<Kept> {
   const { key } = kept;
+  const { signal } = current;
+  // The page that it was written in holds this lock while it uploads.
+  return alone(key, signal, async () => {
+    if (!(await isHeld(key, current))) {
+      throw gone();
+    }
+    const owner = currentOwner();
+    for (const chip of fileChipsOf(written)) {
+      if (uploadedFile(chip) !== undefined || uploadPhaseOf(chip.id)?.state === "going") {
+        continue;
+      }
+      const stored = owner === undefined ? undefined : await fileAt(chip.id, owner);
+      signal.throwIfAborted();
+      if (stored === undefined) {
+        throw new Error(`${chip.label} is no longer on this device. Add it again.`);
+      }
+      startUpload(chip, stored.file, { draft, to: stored.to }).catch(() => {});
+    }
+    const files = await unlessAborted(() => arrivedIds(written, waits), signal);
+    signal.throwIfAborted();
+    const whole = { ...kept, written: withArrived(written) };
+    const sent: Kept =
+      whole.kind === "message"
+        ? { ...whole, body: { ...whole.body, files } }
+        : whole.kind === "say"
+          ? { ...whole, body: { ...whole.body, files } }
+          : { ...whole, body: await startWith(whole.body, key, files) };
+    hold(sent);
+    return sent;
+  });
+}
+
+/** Sends what an earlier page left, once `prepare` has all of it. */
+async function deliverAgain(
+  kept: Kept,
+  current: Attempt,
+  prepare: (waits: HearWaits) => Promise<Kept>,
+): Promise<void> {
+  const { key } = kept;
+  const post = async <T>(ready: Kept, waits: HearWaits, ask: (signal: AbortSignal) => Promise<T>) =>
+    sendHeld(key, (signal) => replay(ready, current, signal, () => ask(signal)), waits);
   if (kept.kind === "message") {
     const { agent, body } = kept;
     await sendInOrder(
       agent,
-      { key, text: body.text, brings: filesOf(kept) },
+      { key, text: body.text, brings: fileChipsOf(kept.written).map(shownFile) },
       async (waits) => {
-        await sendHeld(
-          key,
-          (signal) => replay(kept, signal, () => api.send(agent, body, signal)),
-          waits,
-        );
+        const ready = await prepare(waits);
+        if (ready.kind === "message") {
+          await post(ready, waits, (signal) => api.send(agent, ready.body, signal));
+        }
       },
-      attempt(key).signal,
+      current.signal,
     );
     return;
   }
   const shown = beginStart(kept.row);
-  const waits = (why: string) => shown.waits(why, key);
+  const waits: HearWaits = (why) => shown.waits(why, key);
   if (kept.kind === "say") {
     await sendSaying(
       key,
       shown,
-      () =>
-        sendHeld(key, (signal) => replay(kept, signal, () => api.say(kept.body, signal)), waits),
+      async () => {
+        const ready = await prepare(waits);
+        return ready.kind === "say"
+          ? post(ready, waits, (signal) => api.say(ready.body, signal))
+          : undefined;
+      },
       async () => {},
     );
     return;
   }
   shown.asked(kept.body.requestId);
   try {
-    const started = await sendHeld(
-      key,
-      (signal) => replay(kept, signal, () => api.start(kept.body, signal)),
-      waits,
-    );
+    const ready = await prepare(waits);
+    if (ready.kind !== "start") {
+      return;
+    }
+    shown.asked(ready.body.requestId);
+    const started = await post(ready, waits, (signal) => api.start(ready.body, signal));
     if (started === undefined) {
       shown.fail();
     } else {
@@ -428,34 +534,43 @@ async function sendAgain(kept: Kept): Promise<void> {
   const { key } = kept;
   const draft = kept.kind === "message" ? kept.agent : "new";
   const wasUploading = isUploading(kept);
-  const written = wasUploading ? pendingMessage(draft, key) : kept.written;
-  if (written === undefined) {
-    recoverAbandonedUpload(kept, draft);
+  const pending = wasUploading ? pendingMessage(draft, key) : undefined;
+  const written = pending ?? kept.written;
+  if (wasUploading && !keepsFiles() && (pending === undefined || !hasAllFiles(pending))) {
+    if (pending === undefined) {
+      recoverAbandonedUpload(kept, draft);
+    } else {
+      attempt(key, kept);
+      letGo(key);
+      keepWhileSent(draft, written, key)();
+      offerRetry(draft, written, key, false);
+    }
     return;
   }
-  attempt(key, kept);
+  const current = attempt(key, kept);
   const settle = keepWhileSent(draft, written, key);
-  if (wasUploading) {
-    const files = uploadedIn(written);
-    if (files.length !== fileChipsOf(kept.written).length || kept.kind === "start") {
-      letGo(key);
-      settle();
-      offerRetry(draft, written, key, false);
-      return;
-    }
-    kept.written = written;
-    kept.body.files = files;
-  }
   try {
-    await deliverAgain(kept);
+    await deliverAgain(kept, current, (waits) =>
+      wasUploading ? withFiles(kept, written, draft, current, waits) : Promise.resolve(kept),
+    );
     if (stillSignedInHere() && !going.has(key)) {
       settle();
     }
   } catch (error) {
+    if (going.get(key) === current) {
+      if (named(error, "Gone")) {
+        going.delete(key);
+      } else {
+        letGo(key, error);
+      }
+    }
     if (!stillSignedInHere() || going.has(key)) {
       return;
     }
     settle();
+    if (named(error, "Gone")) {
+      return;
+    }
     offerRetry(draft, written, key, false);
     if (!wasTakenBack(error)) {
       const { text, signedOut } = problemOf(error);
@@ -463,25 +578,62 @@ async function sendAgain(kept: Kept): Promise<void> {
       refused({
         text: `A message wasn’t sent: ${asSentence(text)} It is back in ${where}.`,
         signedOut,
+        opens: kept.kind === "message" ? `/a/${kept.agent}` : "/new",
       });
     }
   }
 }
+
+const isOwnersHere = ({ owner }: Kept): boolean => {
+  const here = currentOwner();
+  return owner === undefined || here === undefined || owner === here;
+};
+
+function sendEachAgain(found: Iterable<Kept>): void {
+  const waiting = [...found].toSorted((a, b) => a.at - b.at);
+  lastAt = Math.max(lastAt, waiting.at(-1)?.at ?? 0);
+  for (const kept of waiting) {
+    if (isOwnersHere(kept) && !going.has(kept.key)) {
+      void sendAgain(kept);
+    }
+  }
+}
+
+// agent-default (not a user rule): 2027-01-01 — how long a file that was picked and never sent stays on the device, as long as the rest it keeps (`SIGNED_IN_MS`).
+const FILE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Sends what only the second copy still has. */
+async function sendFromCopies(): Promise<void> {
+  const owner = currentOwner();
+  if (owner === undefined || !keepsFiles()) {
+    return;
+  }
+  await tidyStore(owner, Date.now() - FILE_MS);
+  const copies = await sendsKept();
+  if (!stillSignedInHere(owner)) {
+    return;
+  }
+  const lost = [...copies].flatMap(([key, value]) =>
+    isPosted(value, key) && value.owner === owner && !going.has(key) && !hasUnsent(nameOf(key))
+      ? [value]
+      : [],
+  );
+  if (lost.length > 0) {
+    note("sent from the second copy", { messages: lost.length });
+    sendEachAgain(lost);
+  }
+}
+
+let reading = Promise.resolve();
+
+/** Once all that waits to be sent is known, so that none of it is taken for a send that was cut off. */
+export const outboxRead = (): Promise<void> => reading;
 
 /** Goes on with what the last page here could not send. Call it before any message box shows. */
 export function sendWhatWaits(): void {
   if (!stillSignedInHere()) {
     return;
   }
-  const waiting = [...unsentOf(KIND, isPosted).values()].toSorted((a, b) => a.at - b.at);
-  lastAt = Math.max(lastAt, waiting.at(-1)?.at ?? 0);
-  for (const kept of waiting) {
-    const owner = currentOwner();
-    if (
-      (kept.owner === undefined || owner === undefined || kept.owner === owner) &&
-      !going.has(kept.key)
-    ) {
-      void sendAgain(kept);
-    }
-  }
+  sendEachAgain(unsentOf(KIND, isPosted).values());
+  reading = sendFromCopies();
 }

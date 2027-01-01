@@ -3697,7 +3697,10 @@ async function answer(method, path, body, query) {
       const edit = `${id}/${body.revision}`;
       if (!savedEdits.has(edit)) {
         savedEdits.add(edit);
-        versions.delete(body.base);
+        for (const replaced of [body.base, ...(body.replaces ?? [])]) {
+          savedEdits.add(`${id}/${replaced}`);
+          versions.delete(replaced);
+        }
         if (body.message.length) {
           versions.set(body.revision, body.message);
         }

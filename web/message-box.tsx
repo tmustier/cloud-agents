@@ -36,7 +36,8 @@ import { useAction } from "./hooks.ts";
 import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
-import { wasTakenBack } from "./outbox.ts";
+import type { HearWaits } from "./connection.ts";
+import { outboxRead, wasTakenBack } from "./outbox.ts";
 import { isReading, whileReading } from "./reading.ts";
 import { useRoomy } from "./roomy.ts";
 import { keyNames } from "./shortcuts.ts";
@@ -52,7 +53,9 @@ import {
   startUpload,
   stopUpload,
   restoreUploads,
+  resumeUploads,
   shownFile,
+  unknownFiles,
   useUploads,
   withArrived,
 } from "./uploads.ts";
@@ -89,7 +92,7 @@ export type Sent = {
   /** What it brings, to show meanwhile, by the ids of the chips. */
   brings?: ReadonlyArray<TimelineFile>;
   /** The ids of its files, once they are all uploaded. */
-  files?: () => Promise<Array<string>>;
+  files?: (waits?: HearWaits) => Promise<Array<string>>;
   ready?: Promise<void>;
   /** What was in the box. Without it nothing keeps the message for when there is a connection. */
   written?: Message;
@@ -167,6 +170,16 @@ export function MessageBox({
       storeDraft(draft, message);
     }
   }, [draft, message, isCovered]);
+  const [lookedFor, setLookedFor] = useState<ReadonlySet<string>>(() => new Set());
+  const isLooking = unknownFiles(message).some((id) => !lookedFor.has(id));
+  useEffect(() => {
+    if (isLooking) {
+      const ids = unknownFiles(message);
+      void resumeUploads(message, draft).then(() =>
+        setLookedFor((before) => new Set([...before, ...ids])),
+      );
+    }
+  }, [isLooking, message, draft]);
   const isTouched = useRef(false);
   const copies = useSyncExternalStore(
     (notify) => watchCopies(draft, notify),
@@ -186,7 +199,7 @@ export function MessageBox({
       return undefined;
     }
     let current = true;
-    queueMicrotask(() => {
+    void outboxRead().then(() => {
       if (!current || !isReading(true)) {
         return;
       }
@@ -268,7 +281,7 @@ export function MessageBox({
   const chips = fileChipsOf(message);
   const unsent = chips.filter(({ file }) => file === undefined);
   const isUploading = unsent.some(({ id }) => uploads.get(id)?.state === "going");
-  const broken = unsent.filter(({ id }) => uploads.get(id)?.state !== "going");
+  const broken = isLooking ? [] : unsent.filter(({ id }) => uploads.get(id)?.state !== "going");
   const [whyBroken] = broken.map(({ id, label }): Problem => {
     const upload = uploads.get(id);
     return upload?.state === "failed"
@@ -314,7 +327,11 @@ export function MessageBox({
   });
   const mismatch = needsAudioModel(message, model);
   const waiting =
-    broken.length > 0 || unsent.some((chip) => chip.voice === true) || voice.recording || mismatch;
+    isLooking ||
+    broken.length > 0 ||
+    unsent.some((chip) => chip.voice === true) ||
+    voice.recording ||
+    mismatch;
   const sendDisabled = pending || text === "" || waiting;
   const canQueue = queue !== undefined && !sendDisabled;
   const dropIn = useFileDrop(field, (files) => actionsRef.current?.attach(files));
@@ -379,7 +396,7 @@ export function MessageBox({
     sentAt.current = performance.now();
     const written = message;
     const said = saidIn(written);
-    const files = () => arrivedIds(written);
+    const files = (waits?: HearWaits) => arrivedIds(written, waits);
     const brings = fileChipsOf(written).map(shownFile);
     const retry = retryDraft(draft);
     const key = retry && saidIn(retry.message) === said ? retry.key : crypto.randomUUID();

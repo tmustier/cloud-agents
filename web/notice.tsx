@@ -1,15 +1,26 @@
 import { useState } from "react";
 import { askAbout } from "./ask-in-new.ts";
+import { go } from "./hooks.ts";
 import { AlertIcon, WeakSignalIcon } from "./icons.tsx";
 import type { Problem } from "./problem.ts";
 import { signInAgain } from "./shell.ts";
 
 /** A retry clears `problem` or replaces it with the new failure, even when its words are the same. */
-export function Notice({ problem, retry }: { problem: Problem | undefined; retry?: () => void }) {
+export function Notice({
+  problem,
+  retry,
+  onOpen,
+}: {
+  problem: Problem | undefined;
+  retry?: () => void;
+  /** Runs as the place that the problem names is opened. */
+  onOpen?: () => void;
+}) {
   if (problem === undefined) {
     return null;
   }
   const isConnection = problem.isConnection === true;
+  const { opens } = problem;
   return (
     <div className="notice" role="alert" data-connection={isConnection ? "" : undefined}>
       {isConnection ? <WeakSignalIcon /> : <AlertIcon />}
@@ -18,8 +29,19 @@ export function Notice({ problem, retry }: { problem: Problem | undefined; retry
         {problem.showing !== undefined && <span className="quiet">{problem.showing}</span>}
       </p>
       <span className="notice-does">
-        {!isConnection && !problem.signedOut && problem.isHint !== true && (
+        {opens === undefined && !isConnection && !problem.signedOut && problem.isHint !== true && (
           <AskWhy key={problem.text} problem={problem} />
+        )}
+        {opens !== undefined && !problem.signedOut && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpen?.();
+              go(opens);
+            }}
+          >
+            Open
+          </button>
         )}
         {problem.signedOut ? (
           <button type="button" onClick={() => void signInAgain()}>
