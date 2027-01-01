@@ -6,7 +6,7 @@ Width determines which screens fit. The primary pointer determines what Enter do
 
 ## The simple case
 
-At 390 px, tap a row in Threads (or work through cards one by one in Focus) to open a chat. “Files” and “Desktop” in the bar are other views of it. More opens a bottom sheet with the full name, Pin/Unpin, parent, project or sharing, model/thinking/speed, topics, context/cost, and Stop. Use Back or swipe right to return to the place you came from. At 1440 px the list stays on the left; Pin/Unpin is available in the chat header as well as via keyboard shortcut; More opens a menu; and a work panel (Files, Desktop, Agents, a single file, or a portal) can share the rest of the screen with the conversation.
+At 390 px, tap a row in Threads (or work through cards one by one in Focus) to open a chat. Chat, Files, Desktop and Terminal are its views: each has an icon in the bar, one press away, and the open one also shows its name (from 400 px wide). More opens a bottom sheet with the full name, Pin/Unpin, parent, project or sharing, model/thinking/speed, topics, context/cost, and Stop. Use Back or swipe right to return to the place you came from. At 1440 px the list stays on the left; Pin/Unpin is available in the chat header as well as via keyboard shortcut; More opens a menu; and a work panel (Files, Desktop, Agents, a single file, or a portal) can share the rest of the screen with the conversation.
 
 ## The interaction, event by event
 

@@ -192,6 +192,7 @@ function control(one: HTMLElement): Control {
 const purelyLocal = [
   ".picker-tabs button",
   ".filters button",
+  ".project-strip button",
   ".group h2 button",
   ".list button.started",
   ".acts button:not(.edit)",

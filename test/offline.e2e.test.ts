@@ -7475,7 +7475,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("keeps Chat and Files one press away on a phone, even while Desktop loads", async () => {
+  it("keeps every view of an agent in sight and one press away on a phone, even while Desktop loads", async () => {
     const pictures = ["one.svg", "two.svg"].map(
       (name) =>
         `/send_file ${JSON.stringify({ content: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>', contentType: "image/svg+xml", name })}`,
@@ -7489,15 +7489,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const views = `[...document.querySelectorAll(".tabs button")].filter((one) => one.checkVisibility())`;
       const see = (name: string) =>
         phone.until(`(() => {
-          const view = ${views}.find((one) => one.innerText === "${name}");
+          const view = ${views}.find((one) => one.ariaLabel === "${name}");
           if (view?.ariaCurrent === "page") return true;
           view?.click();
           return false;
         })()`);
       await phone.until(
-        `${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop,Terminal"`,
+        `${views}.map((one) => one.ariaLabel).join() === "Chat,Files,Desktop,Terminal"`,
       );
+      const areAllInSight = `(() => {
+        const row = [...document.querySelectorAll(".tabs")].find((one) => one.checkVisibility());
+        const edge = row.getBoundingClientRect().right;
+        return row.lastElementChild.getBoundingClientRect().right <= edge;
+      })()`;
+      await phone.until(areAllInSight);
       await see("Files");
+      await phone.until(areAllInSight);
       await phone.until(
         `document.querySelector(".sent a")?.innerText.startsWith("results") === true`,
       );
@@ -7512,7 +7519,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const release = await phone.page.holdScripts();
       await phone.press(".chat .tabs button:nth-child(3)");
       await phone.shows("Loading desktop…");
-      expect((await phone.page.run(`${views}.map((one) => one.innerText)`)).value).toEqual([
+      expect((await phone.page.run(`${views}.map((one) => one.ariaLabel)`)).value).toEqual([
         "Chat",
         "Files",
         "Desktop",
@@ -10714,7 +10721,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const project = isJsonObject(made) ? made["id"] : undefined;
       await start(`Look after ${name}`, project === undefined ? {} : { project });
     }
-    const { page, until, during } = await openThreads({ width: 390, height: 844 });
+    const { page, until, press, during } = await openThreads({ width: 390, height: 844 });
     const row = `document.querySelector(".list > .bar .filters")`;
     const chosen = `${row}.querySelector("[aria-pressed=true]")`;
     const atStart = `${chosen} !== null && Math.abs(${chosen}.getBoundingClientRect().left - ${row}.getBoundingClientRect().left - parseFloat(getComputedStyle(${row}).paddingInlineStart)) <= 1`;
@@ -10822,8 +10829,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const { value: x } = await page.run(`${last}.getBoundingClientRect().left + 20`);
       await tap(Number(x), y);
       await until(
-        `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
+        `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && ${row}.scrollLeft === 0`,
       );
+
+      await page.run(`${last}.click()`);
+      await until(`${last}.ariaPressed === "true" && ${atStart}`);
+      const all = `document.querySelector(".project-strip > button")`;
+      await until(`${all}.innerText === "All" && ${all}.ariaPressed === "false"`);
+      await press(".project-strip > button");
+      await until(`${all}.ariaPressed === "true" && ${chosen} === null && ${row}.scrollLeft === 0`);
     });
   });
 

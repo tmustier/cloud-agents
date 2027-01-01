@@ -9495,7 +9495,7 @@ button.number {
   .bar > .tabs {
     flex: 0 1 auto;
     gap: 0;
-    margin-inline: clamp(4px, 3vw, 12px) auto;
+    margin-inline: 4px auto;
     padding: 4px;
     border: 0.5px solid var(--glass-edge);
     border-radius: var(--round-full);
@@ -9512,9 +9512,29 @@ button.number {
 
   .bar > .tabs button {
     position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 44px;
     min-block-size: 36px;
-    padding-inline: clamp(8px, 3vw, 14px);
+    padding-inline: 8px;
+    font-size: var(--text-label);
     font-weight: 500;
+  }
+
+  .bar > .tabs button[aria-current] {
+    gap: 4px;
+    padding-inline: 7px 8px;
+  }
+
+  .bar > .tabs button:not([aria-current]) > span {
+    display: none;
+  }
+
+  .bar > .tabs svg {
+    flex: none;
+    inline-size: 20px;
+    block-size: 20px;
   }
 
   .bar > .tabs button[aria-current] {
@@ -9525,21 +9545,26 @@ button.number {
     container-type: inline-size;
   }
 
-  /* agent-default (not a user rule): 2026-12-30 — the compact tabs also fit when text is enlarged. */
-  @container (width < 22em) {
-    .bar > .tabs {
-      margin-inline-start: 4px;
+  /* agent-default (not a user rule): 2027-01-01 — where not all of them fit beside the name of the open one. */
+  @container (width < 23.5em) {
+    .bar > .tabs:has(> :nth-child(3)) button {
+      padding-inline: 8px;
     }
 
-    .bar > .tabs button {
-      padding-inline: 5px;
-      font-size: var(--text-label);
+    .bar > .tabs:has(> :nth-child(3)) span {
+      display: none;
     }
   }
 
   @media (width < 370px) {
-    .chat > .bar {
+    .bar:has(> .tabs) {
+      gap: 0;
       padding-inline: 4px;
+    }
+
+    .bar > .tabs {
+      margin-inline-start: 0;
+      padding-inline: 0;
     }
   }
 
@@ -9558,13 +9583,52 @@ button.number {
     gap: 8px;
   }
 
-  .list > .bar .filters {
-    flex: 1;
+  .project-strip {
+    display: flex;
+    flex: 0 1 auto;
     min-inline-size: 0;
-    margin-inline-start: -20px;
-    padding: 6px 16px 6px 20px;
-    mask-image: linear-gradient(to right, transparent, #000 20px calc(100% - 20px), transparent);
+    margin-inline: 2px 4px;
+    padding: 4px;
+    border: 0.5px solid var(--glass-edge);
+    border-radius: var(--round-full);
+    background: var(--glass);
+  }
+
+  .list .project-strip > .filters {
+    flex: 0 1 auto;
+    gap: 0;
+    min-inline-size: 0;
+    margin-block: -5px;
+    padding: 5px 12px;
+    mask-image: linear-gradient(to right, transparent, #000 12px calc(100% - 20px), transparent);
     touch-action: none;
+  }
+
+  .list .project-strip button {
+    position: relative;
+    flex: none;
+    min-inline-size: 44px;
+    min-block-size: 35px;
+    padding: 0 12px;
+    border-radius: var(--round-full);
+    background: none;
+    color: var(--quiet);
+    font-size: var(--text-dense);
+    font-weight: 500;
+    transition:
+      var(--press),
+      color var(--semantic-transition-feedback);
+  }
+
+  .list .project-strip button::after {
+    position: absolute;
+    inset: -5px 0;
+    content: "";
+  }
+
+  .list .project-strip [aria-pressed="true"] {
+    background: var(--semantic-color-background-fill-secondary-active);
+    color: var(--semantic-color-text-primary);
   }
 
   .list > .bar .icon {

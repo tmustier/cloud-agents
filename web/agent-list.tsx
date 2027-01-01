@@ -376,7 +376,9 @@ function List({
   );
   const mood = useContext(MenuMoodContext);
   const hasFilters = projects.length > 1;
-  const filters = <Projects projects={projects} picked={project} onPick={setPicked} />;
+  const filters = (
+    <Projects projects={projects} picked={project} hasAll={swipes.narrow} onPick={setPicked} />
+  );
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
@@ -515,10 +517,13 @@ const projectKey = (id: string | undefined) => id ?? "none";
 function Projects({
   projects,
   picked,
+  hasAll,
   onPick,
 }: {
   projects: ReadonlyArray<InProject>;
   picked: InProject | undefined;
+  /** Whether a button for all of them stays in front as the row moves. */
+  hasAll: boolean;
   onPick: (project: { id: string | undefined } | undefined) => void;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -551,11 +556,13 @@ function Projects({
   }, []);
   const pickedKey = picked && projectKey(picked.id);
   useEffect(() => {
-    const button = row.current?.querySelector<HTMLElement>('button[aria-pressed="true"]');
-    glide.current?.keepAtStart(pickedKey === undefined ? undefined : (button ?? undefined));
-  }, [pickedKey]);
+    const first = hasAll ? "button" : undefined;
+    const start = pickedKey === undefined ? first : 'button[aria-pressed="true"]';
+    const button = start && row.current?.querySelector<HTMLElement>(start);
+    glide.current?.keepAtStart(button || undefined);
+  }, [pickedKey, hasAll]);
   const freezeOrder = () => setOrder(displayed.map(({ id }) => projectKey(id)));
-  return (
+  const buttons = (
     <div
       ref={row}
       className="filters"
@@ -587,6 +594,16 @@ function Projects({
         );
       })}
     </div>
+  );
+  return hasAll ? (
+    <div className="project-strip">
+      <button type="button" aria-pressed={picked === undefined} onClick={() => onPick(undefined)}>
+        All
+      </button>
+      {buttons}
+    </div>
+  ) : (
+    buttons
   );
 }
 

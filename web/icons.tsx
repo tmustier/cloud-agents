@@ -83,6 +83,9 @@ export const ChangesIcon = icon(
     <rect x="4" y="2.5" width="16" height="19" rx="2.5" />
   </>,
 );
+export const ChatIcon = icon(
+  <path d="M5.5 4.5h13a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H12l-4.5 3.5V17h-2a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z" />,
+);
 export const FilesIcon = icon(
   <>
     <path d="M13.5 3H7a1.5 1.5 0 0 0-1.5 1.5v15A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V8z" />

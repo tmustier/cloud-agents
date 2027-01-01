@@ -101,7 +101,15 @@ import {
   useTarget,
   useTimeline,
 } from "./hooks.ts";
-import { BackIcon, DesktopIcon, TerminalIcon, FilesIcon, MoreIcon, PinnedIcon } from "./icons.tsx";
+import {
+  BackIcon,
+  ChatIcon,
+  DesktopIcon,
+  TerminalIcon,
+  FilesIcon,
+  MoreIcon,
+  PinnedIcon,
+} from "./icons.tsx";
 import { draftRevision, returnToDraft, toWrite, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
@@ -1483,6 +1491,7 @@ export function Chat({
           {
             key: "chat",
             label: "Chat",
+            icon: <ChatIcon />,
             isOpen: !seesChanges && !hasPanel,
             open: () => showInstead(`/a/${id}`),
           },
@@ -1492,6 +1501,7 @@ export function Chat({
           {
             key: "changes",
             label: "Files",
+            icon: isRoomy ? undefined : <FilesIcon />,
             isOpen: seesChanges,
             open: () => (isRoomy ? showWork(true) : showInstead(`/a/${id}/changes`)),
           },
@@ -1502,12 +1512,14 @@ export function Chat({
           {
             key: "desktop",
             label: "Desktop",
+            icon: isRoomy ? undefined : <DesktopIcon />,
             isOpen: showDesktop,
             open: () => (isRoomy ? go : showInstead)(`/a/${id}/desktop`),
           },
           {
             key: "terminal",
             label: "Terminal",
+            icon: isRoomy ? undefined : <TerminalIcon />,
             isOpen: showTerminal,
             open: () => (isRoomy ? go : showInstead)(`/a/${id}/terminal`),
           },

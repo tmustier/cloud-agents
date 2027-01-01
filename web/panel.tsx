@@ -5,7 +5,14 @@ import { BackIcon, CloseIcon } from "./icons.tsx";
 import { placePath } from "./places.ts";
 
 /** One way to see an agent: its chat, its files, its desktop, or an app it runs. */
-export type PanelTab = { key: string; label: ReactNode; isOpen: boolean; open: () => void };
+export type PanelTab = {
+  key: string;
+  label: string;
+  /** Stands for the name on a phone, where only the open one shows both. */
+  icon?: ReactNode;
+  isOpen: boolean;
+  open: () => void;
+};
 
 /** `close` is set where the panel stands beside the chat, instead of in its place. */
 export const PanelContext = createContext<{
@@ -28,9 +35,16 @@ export function Views({ tabs }: { tabs: ReadonlyArray<PanelTab> }) {
   }, [open]);
   return tabs.length < 2 ? null : (
     <nav ref={row} className="tabs" aria-label="Views">
-      {tabs.map(({ key, label, isOpen, open: show }) => (
-        <button key={key} type="button" aria-current={isOpen ? "page" : undefined} onClick={show}>
-          {label}
+      {tabs.map(({ key, label, icon, isOpen, open: show }) => (
+        <button
+          key={key}
+          type="button"
+          aria-label={label}
+          aria-current={isOpen ? "page" : undefined}
+          onClick={show}
+        >
+          {icon}
+          <span>{label}</span>
         </button>
       ))}
     </nav>
