@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { lookAt, puffUp } from "../../web/menu-cloud.ts";
+import { letCloudOut, lookAt, puffUp } from "../../web/menu-cloud.ts";
 
 const motion = vi.hoisted(() => {
   const wanted = { matches: false, addEventListener: () => undefined };
@@ -74,4 +74,46 @@ it("puffs the cloud up as its way to the menu ends, and not for somebody who wan
   expect(moves[0]?.options).toMatchObject({ duration: 460, delay: 140 });
   expect(moves[1]?.options).toMatchObject({ duration: 200 });
   expect(moves[2]?.options).toMatchObject({ delay: 360 });
+});
+
+it("has the cloud and the dot set off with the screen when Chrome begins that a frame later", async () => {
+  const main = document.createElement("main");
+  main.innerHTML = `<div class="place"></div><div class="place-menu"></div><span class="menu-cloud"></span><span class="menu-dot"></span>`;
+  document.body.append(main);
+  const moving = (selector: string) => {
+    const { promise: ready, resolve: begin } = Promise.withResolvers<void>();
+    const move = {
+      pending: true,
+      playState: "running",
+      currentTime: 0,
+      startTime: null as number | null,
+      ready,
+    };
+    const element = main.querySelector(selector);
+    if (element === null) {
+      throw new Error(`No ${selector}`);
+    }
+    Object.defineProperty(element, "getAnimations", { value: () => [move] });
+    return {
+      move,
+      beginAt: (time: number) => {
+        Object.assign(move, { pending: false, startTime: time });
+        begin();
+      },
+    };
+  };
+  const screen = moving(".place");
+  const others = [".menu-cloud", ".menu-dot", ".place-menu"].map(moving);
+  const cancelled = others.pop();
+
+  letCloudOut(main);
+  for (const other of others) {
+    other.beginAt(2166);
+  }
+  Object.assign(cancelled?.move ?? {}, { pending: false, playState: "idle" });
+  screen.beginAt(2182.669);
+  await screen.move.ready;
+
+  expect(others.map(({ move }) => move.startTime)).toEqual([2182.669, 2182.669]);
+  expect(cancelled?.move.startTime).toBeNull();
 });

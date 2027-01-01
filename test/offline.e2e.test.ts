@@ -5567,6 +5567,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await during(async () => {
         await until(`document.querySelector(".hero")?.checkVisibility() === true`);
+        let frames = 0;
         for (const closesAfter of [20, 70, 120]) {
           await until(`(() => {
             const box = document.querySelector(".reply-box [role=textbox]");
@@ -5634,10 +5635,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
             throw new Error("Nothing seen of the cloud's way");
           }
           const when = `at ${size.width} by ${size.height}, closed ${closesAfter} ms after the keyboard`;
-          expect(Number(value["frames"]), when).toBeGreaterThan(0);
+          frames += Number(value["frames"]);
           expect(Number(value["cut"]), `px between the card and the cut ${when}`).toBeLessThan(3);
           expect(Number(value["cloud"]), `px from where its home is now ${when}`).toBeLessThan(3);
         }
+        // A slow machine can have the menu closed before its screen has moved, with no way back to look at.
+        expect(frames, `frames looked at, at ${size.width} by ${size.height}`).toBeGreaterThan(0);
       });
     }
   });

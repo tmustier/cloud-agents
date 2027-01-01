@@ -272,19 +272,39 @@ export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined)
 /**
  * Has all that moves with the screen set off at the same time as it does. Chrome turns what its compositor moves, such as
  * the screen, back at once, but begins the turn of a custom property, such as the dot's, only after the next frame it
- * draws, which on a busy phone can be half the way later.
+ * draws, which on a busy phone can be half the way later. What its compositor has yet to begin can also start a frame after
+ * the custom properties do, such as when the page gets its height back meanwhile. A turn on the way would keep that lead.
  */
-function turnTogether(main: HTMLElement): void {
+function moveTogether(main: HTMLElement): void {
+  const screen = screenOf(main);
   const moves = [
-    screenOf(main),
+    screen,
     cloudOf(main),
     dotOf(main),
     main.querySelector<HTMLElement>(":scope > .place-menu"),
   ].flatMap((one) => one?.getAnimations() ?? []);
-  const turned = moves.find(hasJustBegun);
-  if (typeof turned?.startTime === "number") {
-    for (const move of moves.filter(({ pending }) => pending)) {
-      move.startTime = turned.startTime;
+  const waiting = moves.filter(({ pending }) => pending);
+  const begun = moves.find(hasJustBegun);
+  if (begun !== undefined) {
+    startWith(begun, waiting);
+    return;
+  }
+  const lead = screen?.getAnimations().find(({ pending }) => pending);
+  lead?.ready.then(
+    () => startWith(lead, waiting),
+    // Turned or taken by a finger before it began, which has the others begin anew too.
+    () => undefined,
+  );
+}
+
+function startWith({ startTime }: Animation, moves: ReadonlyArray<Animation>): void {
+  if (typeof startTime !== "number") {
+    return;
+  }
+  for (const move of moves) {
+    // A start time would have one that was cancelled run again.
+    if (move.playState !== "idle" && move.startTime !== startTime) {
+      move.startTime = startTime;
     }
   }
 }
@@ -298,7 +318,7 @@ export function letCloudOut(main: HTMLElement): void {
   if (main.dataset["cloudOut"] !== undefined) {
     // What needs its owner may have come since the menu opened.
     placeDot(main, screenOf(main));
-    turnTogether(main);
+    moveTogether(main);
     return;
   }
   nextGeneration(main);
@@ -318,6 +338,7 @@ export function letCloudOut(main: HTMLElement): void {
     one.style.removeProperty("transition");
     one.style.removeProperty("transition-duration");
   }
+  moveTogether(main);
   followCard(main);
 }
 
@@ -328,7 +349,7 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   }
   const generation = nextGeneration(main);
   findHome(main);
-  turnTogether(main);
+  moveTogether(main);
   followCard(main);
   const moves = [cloudOf(main), dotOf(main), screenOf(main)]
     .flatMap((one) => one?.getAnimations() ?? [])
