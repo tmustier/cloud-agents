@@ -692,7 +692,7 @@ describe("scripts/deploy.sh hardening", () => {
     expect(trace).toContain("ORIGIN=https://cloud-agents.freshsub.workers.dev");
   });
 
-  it("deploys again when Cloudflare left the containers out, and only then", () => {
+  it("deploys again when Cloudflare left the containers out or refused an upload sent twice, and only then", () => {
     const notApplied = [
       "┌ Error",
       "│ The Worker version was deployed, but its Durable Object-managed Container",
@@ -704,6 +704,14 @@ describe("scripts/deploy.sh hardening", () => {
     const never = deployFailing(9, notApplied);
     expect(never).toMatchObject({ status: 7, runs: 3 });
     expect(never.stderr).toContain(notApplied);
+    const sentTwice = [
+      "┌ APIError",
+      "│ [100312] Completion token has already been consumed [code: 100312]",
+      "│ 400 Bad Request",
+      "└",
+    ].join("\n");
+    expect(deployFailing(1, sentTwice)).toMatchObject({ status: 0, runs: 2 });
+    expect(deployFailing(9, sentTwice)).toMatchObject({ status: 7, runs: 3 });
     expect(deployFailing(9, "Authentication error")).toMatchObject({ status: 7, runs: 1 });
   });
 

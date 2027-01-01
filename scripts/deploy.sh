@@ -214,12 +214,26 @@ attempts=3
 for ((attempt = 1; ; attempt++)); do
   status=0
   { deploy "$@" 2>&1 >&3 | tee "$said" >&2; } 3>&1 || status=$?
-  # cf looks up a new class's namespace once, and Cloudflare's list can lack it just after the upload. cf then leaves
-  # out the containers and the address, and its advice is to run it again.
-  if [ "$status" = 0 ] || [ "$attempt" = "$attempts" ] \
-    || ! tr -s ' │\n' ' ' <"$said" | grep -q 'application settings were not fully applied'; then
+  if [ "$status" = 0 ] || [ "$attempt" = "$attempts" ]; then
     exit "$status"
   fi
-  echo "Cloudflare did not take the containers' settings. Deploying again ($((attempt + 1)) of $attempts)." >&2
+  output="$(tr -s ' │\n' ' ' <"$said")"
+  case "$output" in
+    # cf looks up a new class's namespace once, and Cloudflare's list can lack it just after the upload. cf then leaves
+    # out the containers and the address, and its advice is to run it again.
+    *'application settings were not fully applied'*)
+      reason="Cloudflare did not take the containers' settings."
+      ;;
+    # cf sends an upload again when its answer is lost or a 5xx, with the same single-use token for the assets. When
+    # Cloudflare had taken the first one, it refuses the second, and cf leaves out the containers and the address. Only a
+    # new run gets a new token.
+    *'Completion token has already been consumed'*)
+      reason="Cloudflare took the upload, but cf did not get its answer and sent it again."
+      ;;
+    *)
+      exit "$status"
+      ;;
+  esac
+  echo "$reason Deploying again ($((attempt + 1)) of $attempts)." >&2
   sleep "${DEPLOY_RETRY_SECONDS:-5}"
 done
