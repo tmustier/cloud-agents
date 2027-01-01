@@ -40,6 +40,18 @@ describe("the room a page takes above a phone's keyboard", () => {
     expect(roomAbove(told({ ...turning, left: 110 }))).toEqual({ height: 110, isOnGlass: true });
   });
 
+  it("keeps room for the message box while a turn still reports the keyboard of the side before", () => {
+    // The explorer, 1 January 2027: 49 px, in which a reply in Focus showed 5 px of its box.
+    const turning = { whole: 445, left: 445 - 396, wasTurned: true };
+    expect(roomAbove(told(turning))).toEqual({ height: 222.5, isOnGlass: false });
+    for (const { whole } of PAGES) {
+      for (const left of said(whole).filter((one) => one < whole)) {
+        const { height } = roomAbove(told({ whole, left, wasTurned: true }));
+        expect(height, `${whole} of which ${left} are left`).toBeGreaterThan(60);
+      }
+    }
+  });
+
   it("is never under a keyboard as high as the one kept, whatever iOS says once the device was turned", () => {
     for (const { whole, kept } of PAGES) {
       for (const left of said(whole).filter((one) => one < whole)) {

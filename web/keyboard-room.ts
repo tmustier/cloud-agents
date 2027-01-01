@@ -2,8 +2,8 @@
 const LEAST = 0.25;
 // agent-default (not a user rule): 2026-12-30 — the part it is given while iOS has never said how high it is here.
 const USUAL = 0.5;
-// agent-default (not a user rule): 2026-12-30 — a turn can leave only the height of .bar or less until WebKit updates the keyboard.
-const BAR_HEIGHT = 48;
+// agent-default (not a user rule): 2027-01-01 — after a turn iOS counts the keyboard of the side before against the new page until it has turned too. A message box is cut off in less than 60 px; the least that a keyboard was seen to leave is 110.
+const ROOM_TO_WRITE = 96;
 
 /** What a page knows of the keyboard while something is written in it. */
 export type Told = {
@@ -39,7 +39,7 @@ export function roomAbove({ whole, left, kept, hasRealKeys, wasTurned }: Told): 
   if (taken <= 0) {
     return { height: undefined, isOnGlass: false };
   }
-  const hasRoom = left > (wasTurned ? BAR_HEIGHT : 0);
+  const hasRoom = left > (wasTurned ? ROOM_TO_WRITE : 0);
   if (taken >= whole * LEAST && hasRoom) {
     return { height: wasTurned ? whole - Math.max(taken, kept ?? 0) : left, isOnGlass: true };
   }
