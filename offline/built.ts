@@ -1,4 +1,5 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -274,6 +275,9 @@ export async function serveBuilt(of: {
       modules: modulesIn(join(worker, "bundle")),
     },
   });
+  if (process.env["OFFLINE_HOST"] === "node") {
+    return serveOnNode({ worker, state: of.state, port: of.port, env: { ...secrets, WORKER_ORIGIN: of.origin ?? "" } });
+  }
   const server = new Miniflare({
     port: of.port,
     resourcePersistencePath: of.state,
@@ -282,6 +286,28 @@ export async function serveBuilt(of: {
   });
   await server.ready;
   return () => server.dispose();
+}
+
+/** The same build on plain Node (`hosts/node`). */
+async function serveOnNode(of: {
+  worker: string;
+  state: string;
+  port: number;
+  env: Record<string, string | undefined>;
+}): Promise<() => Promise<void>> {
+  const args = [join(ROOT, "hosts/node/start.ts"), of.worker, of.state, String(of.port)];
+  const child = spawn(process.execPath, args, {
+    env: { ...process.env, NODE_OPTIONS: "", ...of.env },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  const kill = () => child.kill("SIGKILL");
+  process.once("exit", kill);
+  const ended = once(child, "exit");
+  return async () => {
+    kill();
+    await ended;
+    process.off("exit", kill);
+  };
 }
 
 function modulesIn(folder: string) {
