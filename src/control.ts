@@ -179,9 +179,8 @@ import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
 import type { ReadCloudflare } from "./cloudflare-resources";
 import { sourceName } from "./cost-sources";
 import type { CostSource, SourceHome } from "./cost-sources";
-import { callsForLook, MissLedger, sumOfMisses } from "./cache-misses";
-import type { MissesTold, MissRow } from "./cache-misses";
-import { missTask, missText } from "./miss-task";
+import { lookFor, MissLedger, sentIn } from "./cache-misses";
+import { hitTask, hitText } from "./miss-task";
 import { USUAL_ALERTS, USUAL_CACHE_ALERTS, USUAL_SLEEP } from "./cost-settings";
 import type { CostSettings } from "./cost-settings";
 import { GitHubLedger } from "./github-costs";
@@ -344,6 +343,10 @@ const isOlder = (at: number | undefined, than: number): boolean =>
 const CLOUDFLARE_COUNTED_MS = 30 * 3_600_000;
 // agent-default (not a user rule): 2026-12-26 — costs that stay high without jumping are told again after this long.
 const CLOUDFLARE_DEAR_AGAIN_MS = 7 * 86_400_000;
+// agent-default (not a user rule): 2027-01-01 — how often the cache hit rates of the day are looked at while agents work.
+const HIT_CHECK_MS = 60_000;
+
+const providerOf = ({ model }: { model: string }): string => model.split("/")[0] ?? "";
 // agent-default (not a user rule): 2026-12-26 — agents and jobs named to the agent that looks into a jump.
 const CLOUDFLARE_DEAREST = 5;
 // agent-default (not a user rule): 2026-12-26 — how long one question to Cloudflare's analytics may take.
@@ -486,6 +489,7 @@ export class Control extends DurableObject<Env> {
   readonly #projectImages: ProjectImageStore;
   readonly #usage: UsageLedger;
   readonly #misses: MissLedger;
+  #nextHitCheck = 0;
   readonly #egressLog: EgressLog;
   readonly #logins = new Map<string, Logins>();
   readonly #signInTickets = new SignInTickets();
@@ -3687,8 +3691,12 @@ export class Control extends DurableObject<Env> {
         const now = Date.now();
         this.#usage.record({ id, createdAt: agent.created_at }, report.models, now);
         const day = this.#usage.dayOf(now);
-        if (report.misses !== undefined && this.#misses.record(id, report.misses, day)) {
-          this.ctx.waitUntil(this.#tellMisses(owner, day));
+        if (report.misses !== undefined) {
+          this.#misses.record(id, report.misses, day);
+        }
+        if (now >= this.#nextHitCheck) {
+          this.#nextHitCheck = now + HIT_CHECK_MS;
+          this.ctx.waitUntil(this.#checkHits(owner, day));
         }
       }
     }
@@ -3800,11 +3808,18 @@ export class Control extends DurableObject<Env> {
 
   costSettings(): CostSettings {
     const kept = this.ctx.storage.kv.get<Partial<CostSettings>>("costSettings");
-    return { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP, cache: USUAL_CACHE_ALERTS, ...kept };
+    return {
+      alerts: USUAL_ALERTS,
+      sleep: USUAL_SLEEP,
+      ...kept,
+      // The first release of these alerts kept an amount of dollars instead of the rate.
+      cache: { ...USUAL_CACHE_ALERTS, ...kept?.cache },
+    };
   }
 
   setCostSettings(next: Partial<CostSettings>): void {
     this.ctx.storage.kv.put("costSettings", { ...this.costSettings(), ...next });
+    this.#nextHitCheck = 0;
   }
 
   /** Sets what `owner` pays a month for the plan of `provider`; null takes it away. */
@@ -4112,43 +4127,39 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Starts an agent once what a provider's cache missed on `day` cost as much as the owner set. */
-  async #tellMisses(owner: string, day: string): Promise<void> {
+  /** Starts an agent once a provider read too little of what it was sent on `day` from its cache. */
+  async #checkHits(owner: string, day: string): Promise<void> {
     const { cache } = this.costSettings();
-    if (cache.then === "nothing") {
-      return;
-    }
     const { kv } = this.ctx.storage;
-    const byProvider = Map.groupBy(
-      this.#misses.rows(owner, day, day),
-      ({ model }) => model.split("/")[0] ?? "",
-    );
-    const due: Array<{ provider: string; rows: Array<MissRow>; undo: () => void }> = [];
-    for (const [provider, rows] of byProvider) {
-      const key = `missesTold:${owner}:${provider}`;
-      const { cost } = sumOfMisses(rows);
-      const told = kv.get<MissesTold>(key);
-      if (callsForLook(cost, day, cache, told)) {
-        kv.put(key, { day, cost } satisfies MissesTold);
-        const undo = () => void (told === undefined ? kv.delete(key) : kv.put(key, told));
-        due.push({ provider, rows, undo });
+    const due: Array<{ provider: string; key: string; text: string }> = [];
+    for (const [provider, used] of Map.groupBy(
+      this.#usage.rowsOn(owner, [day], "local"),
+      providerOf,
+    )) {
+      const key = `lowHits:${owner}:${provider}`;
+      const sent = sentIn(used);
+      const calls = lookFor(sent, day, cache, kv.get<string>(key));
+      if (calls === "recovered") {
+        kv.delete(key);
+      } else if (calls === "look") {
+        kv.put(key, day);
+        due.push({ provider, key, text: hitText(provider, day, sent, cache.below) });
       }
     }
     if (due.length === 0) {
       return;
     }
     const names = this.#agentNames(owner);
-    for (const { provider, rows, undo } of due) {
-      const text = missText(provider, day, rows);
+    const misses = Map.groupBy(this.#misses.rows(owner, day, day), providerOf);
+    for (const { provider, key, text } of due) {
       try {
         await this.#haveLookedInto(owner, {
-          event: "cache_misses",
-          requestId: `cache-misses:${provider}:${day}`,
-          name: `Cache misses at ${provider} on ${day}`,
-          task: missTask({
-            provider,
+          event: "low_cache_hits",
+          requestId: `low-cache-hits:${provider}:${day}`,
+          name: `Low cache hits at ${provider} on ${day}`,
+          task: hitTask({
             text,
-            rows,
+            rows: misses.get(provider) ?? [],
             names,
             page: `${this.#pageOrigin()}/settings/models`,
             mayFix: cache.then === "fix",
@@ -4156,10 +4167,10 @@ export class Control extends DurableObject<Env> {
           text,
         });
       } catch (error: unknown) {
-        undo();
+        kv.delete(key);
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
         console.error(
-          JSON.stringify({ event: "cache_misses_untold", provider, error: formatError(error) }),
+          JSON.stringify({ event: "low_cache_hits_untold", provider, error: formatError(error) }),
         );
       }
     }

@@ -87,13 +87,13 @@ async function saveSettings(next: Partial<CostSettings>): Promise<void> {
   keepCostSettings(next);
 }
 
-/** Who looks into a provider whose cache misses pass an amount in a day. */
-export function MissAlerts({ kept }: { kept: CacheAlerts }) {
+/** Who looks into a provider whose cache hits fall below a rate. */
+export function HitAlerts({ kept }: { kept: CacheAlerts }) {
   return (
-    <Group label="Cache miss alerts">
-      <Item name="Alerts" value={kept.then === "nothing" ? "Off" : `At $${kept.day} a day`}>
+    <Group label="Cache hit alerts">
+      <Item name="Alerts" value={kept.then === "nothing" ? "Off" : `Below ${kept.below}% hits`}>
         {(close): ReactNode => (
-          <MissAlertsForm
+          <HitAlertsForm
             kept={kept}
             save={(next) => saveSettings({ cache: next })}
             onSaved={close}
@@ -104,7 +104,7 @@ export function MissAlerts({ kept }: { kept: CacheAlerts }) {
   );
 }
 
-function MissAlertsForm({
+function HitAlertsForm({
   kept,
   save,
   onSaved,
@@ -114,30 +114,35 @@ function MissAlertsForm({
   onSaved: () => void;
 }) {
   const [after, setAfter] = useState(kept.then);
-  const [typed, setTyped] = useState(String(kept.day));
-  const day = amountOf(typed);
+  const [typedBelow, setBelow] = useState(String(kept.below));
+  const [typedLeast, setLeast] = useState(String(kept.least));
+  const below = amountOf(typedBelow.replace(/\s*%\s*$/, ""));
+  const least = amountOf(typedLeast);
   return (
     <SaveForm
-      isReady={day !== undefined}
-      save={() => save({ then: after, day: day ?? kept.day })}
+      isReady={below !== undefined && below <= 100 && least !== undefined}
+      save={() => save({ then: after, below: below ?? kept.below, least: least ?? kept.least })}
       onSaved={onSaved}
     >
       <p className="quiet">
-        Checked as your agents work. After a look at a provider, the next one waits a week, unless a
-        day’s misses cost twice as much.
+        Each provider’s rate of the day, checked as your agents work. While it stays low, one look
+        is enough; the next comes once it was up again and falls.
       </p>
       <Pick
-        label="When a provider misses too much"
+        label="When a provider’s cache hits are low"
         value={after}
         options={AFTER}
         onChange={(next) => setAfter(AFTER.find(({ value }) => value === next)?.value ?? after)}
       />
       {after !== "nothing" && (
-        <Amount
-          label="For each provider, in US dollars a day at API prices"
-          value={typed}
-          onChange={setTyped}
-        />
+        <>
+          <Amount label="Below this share of hits, in %" value={typedBelow} onChange={setBelow} />
+          <Amount
+            label="Once it was sent this many million tokens that day"
+            value={typedLeast}
+            onChange={setLeast}
+          />
+        </>
       )}
     </SaveForm>
   );

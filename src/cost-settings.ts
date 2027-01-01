@@ -15,8 +15,14 @@ export type CostAlerts = {
   day: number;
 };
 
-/** When what one provider's cache missed in a day calls for a look, in dollars at its API's prices. */
-export type CacheAlerts = { then: AfterJump; day: number };
+/** When how much of a day's tokens one provider read from its cache calls for a look. */
+export type CacheAlerts = {
+  then: AfterJump;
+  /** The lowest hit rate that doesn't, in percent, */
+  below: number;
+  /** once the provider was sent this many million tokens that day. */
+  least: number;
+};
 
 /** After how many minutes a sandbox stops once nothing happens there. */
 export type SandboxSleep = {
@@ -32,8 +38,9 @@ export type CostSettings = { alerts: CostAlerts; sleep: SandboxSleep; cache: Cac
 
 // agent-default (not a user rule): 2026-12-30 — new installations default to report-only cost alerts.
 export const USUAL_ALERTS: CostAlerts = { then: "report", times: 3, least: 3, day: 10 };
-// agent-default (not a user rule): 2027-01-01 — Thomas asked for an agent once misses "exceed a certain amount". In the last week of 2026 a provider's ordinary days missed $65 to $255, and the day GPT's pictures were left out $2,800.
-export const USUAL_CACHE_ALERTS: CacheAlerts = { then: "report", day: 300 };
+// user-rule: 2027-01-01 — "it should be cache hit % being below a certain point"
+// agent-default (not a user rule): 2027-01-01 — which point, and from how many tokens on. In the last days of 2026 a provider read 95.4% to 98% from its cache on ordinary days, and at most 92% when a fault kept it from that. Before 100 million tokens the first requests of new chats, which no cache can have, weigh too much.
+export const USUAL_CACHE_ALERTS: CacheAlerts = { then: "report", below: 94, least: 100 };
 // agent-default (not a user rule): 2026-12-28 — Thomas chose these.
 export const USUAL_SLEEP: SandboxSleep = { quiet: 1, programs: 5, used: 20 };
 
@@ -59,8 +66,10 @@ function sleepOf({ quiet, programs, used }: JsonObject): SandboxSleep | undefine
     : undefined;
 }
 
-function cacheOf({ then, day }: JsonObject): CacheAlerts | undefined {
-  return isAfterJump(then) && isAmount(day, 0) ? { then, day } : undefined;
+function cacheOf({ then, below, least }: JsonObject): CacheAlerts | undefined {
+  return isAfterJump(then) && isAmount(below, 0) && below <= 100 && isAmount(least, 0)
+    ? { then, below, least }
+    : undefined;
 }
 
 /** The parts of the settings that `body` sets, each whole; undefined when it holds none or a wrong one. */

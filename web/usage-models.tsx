@@ -8,7 +8,7 @@ import { costText, countText, percentText } from "./figure-text.ts";
 import { useAnswer, useLasting } from "./hooks.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
 import { Choices } from "./usage-choices.tsx";
-import { Misses } from "./usage-misses.tsx";
+import { CacheUse } from "./usage-misses.tsx";
 import { TableCover, UsageCover } from "./usage-cover.tsx";
 import { Days, spanText } from "./usage-days.tsx";
 import { cachedShare, isIn, placesOf, pressed, sharesOf, tokensOf } from "./usage-model.ts";
@@ -175,7 +175,9 @@ function Report({
         </>
       )}
       <p className="quiet">Recorded since {date.format(report.since)}.</p>
-      {report.misses !== undefined && <Misses report={report.misses} missed={missed} used={rows} />}
+      {report.misses !== undefined && (
+        <CacheUse report={report.misses} missed={missed} used={rows} />
+      )}
     </>
   );
 }

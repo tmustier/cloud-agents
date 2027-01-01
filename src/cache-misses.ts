@@ -131,27 +131,36 @@ export class MissLedger {
   }
 }
 
-/** What the owner was last told of a provider. */
-export type MissesTold = { day: string; cost: number };
+/** What a provider was sent, and how much of it its cache held. */
+export type Sent = { tokens: number; cached: number };
 
-// agent-default (not a user rule): 2027-01-01 — after one look at a provider, a week passes before the next, unless a day costs twice what was told.
-const AGAIN_DAYS = 7;
-const AGAIN_TIMES = 2;
-
-/** Whether `cost`, what a provider's misses cost on `day` so far, calls for a look. */
-export function callsForLook(
-  cost: number,
-  day: string,
-  { then, day: most }: CacheAlerts,
-  told: MissesTold | undefined,
-): boolean {
-  if (then === "nothing" || cost < most || cost === 0) {
-    return false;
+export function sentIn(
+  usages: Iterable<{ input: number; cacheRead: number; cacheWrite: number }>,
+): Sent {
+  const sent = { tokens: 0, cached: 0 };
+  for (const { input, cacheRead, cacheWrite } of usages) {
+    sent.tokens += input + cacheRead + cacheWrite;
+    sent.cached += cacheRead;
   }
-  return (
-    told === undefined ||
-    (told.day !== day &&
-      (Date.parse(day) - Date.parse(told.day) >= AGAIN_DAYS * 86_400_000 ||
-        cost >= AGAIN_TIMES * told.cost))
-  );
+  return sent;
+}
+
+/**
+ * What a provider's `sent` of `today` so far calls for. One look is enough for as long as its hit rate stays low:
+ * `told` is the day the owner last heard of it, until the rate has `recovered`.
+ */
+export function lookFor(
+  { tokens, cached }: Sent,
+  today: string,
+  { then, below, least }: CacheAlerts,
+  told: string | undefined,
+): "look" | "recovered" | undefined {
+  if (then === "nothing" || tokens === 0 || tokens < least * 1_000_000 || told === today) {
+    return undefined;
+  }
+  const isLow = (cached / tokens) * 100 < below;
+  if (told === undefined) {
+    return isLow ? "look" : undefined;
+  }
+  return isLow ? undefined : "recovered";
 }

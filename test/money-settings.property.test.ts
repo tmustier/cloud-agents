@@ -19,7 +19,11 @@ const minutes = fc.oneof(
 const amount = fc.nat().map((cents) => cents / 100);
 const change = fc.record({
   part: fc.constantFrom("alerts", "sleep", "both", "bad alert", "bad sleep", "bad cache"),
-  cache: fc.record({ then: fc.constantFrom("fix", "report", "nothing"), day: amount }),
+  cache: fc.record({
+    then: fc.constantFrom("fix", "report", "nothing"),
+    below: fc.integer({ min: 0, max: 100 }),
+    least: amount,
+  }),
   sleep: fc.record({ quiet: minutes, programs: minutes, used: minutes }),
   alerts: fc.record({
     then: fc.constantFrom("fix", "report", "nothing"),
@@ -52,7 +56,7 @@ it("writes complete cost settings or nothing, and leaves what was not changed al
             sleep: part === "bad sleep" ? { ...sleep, used: invalid } : sleep,
           }),
           ...((part === "both" || part === "bad cache") && {
-            cache: part === "bad cache" ? { ...cache, day: invalid } : cache,
+            cache: part === "bad cache" ? { ...cache, below: invalid } : cache,
           }),
         });
         if (part.startsWith("bad")) {

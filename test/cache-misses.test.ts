@@ -2,11 +2,11 @@ import { createAssistantMessageEventStream, normalizeContext } from "@earendil-w
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it, vi } from "vite-plus/test";
-import { callsForLook, MissLedger, sumOfMisses } from "../src/cache-misses.ts";
+import { lookFor, MissLedger, sentIn, sumOfMisses } from "../src/cache-misses.ts";
 import type { MissCause } from "../src/cache-misses.ts";
 import { leftOutIn } from "../src/images.ts";
 import { CacheMisses } from "../src/miss-counter.ts";
-import { missTask, missText } from "../src/miss-task.ts";
+import { hitTask, hitText } from "../src/miss-task.ts";
 import { usageWithoutAgents } from "../web/usage-model.ts";
 import { nodeSql } from "./node-sql.ts";
 
@@ -180,32 +180,46 @@ it("books only what a report adds, for the agent's owner", () => {
   expect(reopened.rows("ada", "2027-01-02", "2027-01-02")).toHaveLength(2);
 });
 
-it("calls for a look once a day passes the amount, and again only after a week or for twice as much", () => {
-  const alerts = { then: "report", day: 300 } as const;
-  const told = { day: DAY, cost: 310 };
-  expect(callsForLook(299, DAY, alerts, undefined)).toBe(false);
-  expect(callsForLook(300, DAY, alerts, undefined)).toBe(true);
-  expect(callsForLook(300, DAY, { ...alerts, then: "nothing" }, undefined)).toBe(false);
-  expect(callsForLook(5000, DAY, alerts, told)).toBe(false);
-  expect(callsForLook(400, "2027-01-02", alerts, told)).toBe(false);
-  expect(callsForLook(620, "2027-01-02", alerts, told)).toBe(true);
-  expect(callsForLook(400, "2027-01-08", alerts, told)).toBe(true);
-  expect(callsForLook(0, DAY, { ...alerts, day: 0 }, undefined)).toBe(false);
+const at = (percent: number, millions = 200) => ({
+  tokens: millions * 1e6,
+  cached: millions * 1e4 * percent,
 });
 
-it("gives the agent that looks the causes and agents, and what its owner allows it", () => {
+it("calls for one look while a provider's hit rate is low, and for another once it was up again", () => {
+  const alerts = { then: "report", below: 94, least: 100 } as const;
+  const NEXT = "2027-01-02";
+  expect(lookFor(at(94), DAY, alerts, undefined)).toBeUndefined();
+  expect(lookFor(at(93.9), DAY, alerts, undefined)).toBe("look");
+  expect(lookFor(at(50, 99), DAY, alerts, undefined)).toBeUndefined();
+  expect(lookFor(at(50), DAY, { ...alerts, then: "nothing" }, undefined)).toBeUndefined();
+  expect(lookFor(at(0, 0), DAY, { ...alerts, least: 0 }, undefined)).toBeUndefined();
+  expect(lookFor(at(99), DAY, alerts, DAY)).toBeUndefined();
+  expect(lookFor(at(80), NEXT, alerts, DAY)).toBeUndefined();
+  expect(lookFor(at(50, 99), NEXT, alerts, DAY)).toBeUndefined();
+  expect(lookFor(at(96), NEXT, alerts, DAY)).toBe("recovered");
+});
+
+it("counts what a provider was sent, without what it wrote", () => {
+  const used = { input: 1, output: 50, cacheRead: 90, cacheWrite: 9 };
+  expect(sentIn([used, used])).toEqual({ tokens: 200, cached: 180 });
+});
+
+it("gives the agent that looks the rate, causes and agents, and what its owner allows it", () => {
   const rows = [
-    { ...row, cost: 250, day: DAY, agentId: "a", model: "x/m", cause: "pictures" as const },
-    { ...row, cost: 60, day: DAY, agentId: "b", model: "x/m", cause: "expired" as const },
+    { ...row, tokens: 2e6, day: DAY, agentId: "a", model: "x/m", cause: "pictures" as const },
+    { ...row, tokens: 5e5, day: DAY, agentId: "b", model: "x/m", cause: "expired" as const },
   ];
-  const text = missText("x", DAY, rows);
-  expect(text).toContain("$310.00 at API prices on 2027-01-01 so far: 2K tokens");
-  const of = { provider: "x", text, rows, names: new Map([["a", "Maps (agent a)"]]), page: "p" };
-  const task = missTask({ ...of, mayFix: false });
-  expect(task).toContain("- older pictures were left out to fit the request: $250.00, 1 time");
-  expect(task).toContain("- Maps (agent a): $250.00\n- b: $60.00");
+  const text = hitText("x", DAY, { tokens: 1e8, cached: 9.07e7 }, 94);
+  expect(text).toBe(
+    "Cache hits at x are at 90.7% on 2027-01-01 so far, below the 94% you set: of 100M tokens sent, 9.3M did not come from its cache.",
+  );
+  const of = { text, rows, names: new Map([["a", "Maps (agent a)"]]), page: "p" };
+  const task = hitTask({ ...of, mayFix: false });
+  expect(task).toContain("- older pictures were left out to fit the request: 2M, 1 time");
+  expect(task).toContain("- Maps (agent a): 2M\n- b: 500K");
   expect(task).toContain("report only");
-  expect(missTask({ ...of, mayFix: true })).toContain("automatic cost-fix mode");
+  expect(hitTask({ ...of, mayFix: true })).toContain("automatic cost-fix mode");
+  expect(hitTask({ ...of, rows: [], mayFix: true })).toContain("No cache misses are recorded");
 });
 
 it("keeps the misses without the agents behind them", () => {
@@ -214,7 +228,7 @@ it("keeps the misses without the agents behind them", () => {
     { ...row, ...of, agentId: "a" },
     { ...row, ...of, agentId: "b" },
   ];
-  const misses = { since: 0, rows, alerts: { then: "report" as const, day: 300 } };
+  const misses = { since: 0, rows, alerts: { then: "report" as const, below: 94, least: 100 } };
   const kept = usageWithoutAgents({
     since: 0,
     days: [DAY],

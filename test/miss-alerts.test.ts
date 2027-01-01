@@ -10,12 +10,16 @@ const env = fake<Env>({
   WORKER_ORIGIN: "",
 });
 
+const MODEL = "anthropic/claude-opus-5-5";
+
+const nextDay = () => vi.setSystemTime(Date.now() + 86_400_000);
+
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-it("has one agent look once a provider's misses pass the amount, and tries again when it could not start", async () => {
+it("has one agent look while a provider's hit rate is low, and tries again when it could not start", async () => {
   vi.useFakeTimers({ now: Date.parse("2027-01-01T12:00:00Z"), toFake: ["Date"] });
   const start = vi.fn<Agent["start"]>();
   objects.Agent.getByName.mockReturnValue(fake<Agent>({ start }));
@@ -26,18 +30,22 @@ it("has one agent look once a provider's misses pass the amount, and tries again
     requester: "ada",
     name: "Work",
     task: "Work",
-    model: "anthropic/claude-opus-5-5",
+    model: MODEL,
   }).record;
+  const sent = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   let times = 0;
-  const miss = async (cost: number) => {
+  const use = async (cached: number, anew: number) => {
+    vi.setSystemTime(Date.now() + 61_000);
     times += 1;
-    const expired = { times, tokens: times * 50_000, cost };
+    sent.cacheRead += cached * 1e6;
+    sent.cacheWrite += anew * 1e6;
+    const expired = { times, tokens: sent.cacheWrite, cost: 1 };
     const report: AgentFleetReport = {
       status: "running",
       sandbox: false,
       pendingApprovals: 0,
-      models: {},
-      misses: { "anthropic/claude-opus-5-5": { expired } },
+      models: { [MODEL]: { ...sent } },
+      misses: { [MODEL]: { expired } },
       usageInput: 0,
       usageOutput: 0,
       usageCost: 0,
@@ -48,16 +56,26 @@ it("has one agent look once a provider's misses pass the amount, and tries again
       setTimeout(resolve, 20);
     });
   };
-  await miss(299);
+  await use(50, 40);
+  await use(1000, 2);
   expect(start).not.toHaveBeenCalled();
   start.mockRejectedValueOnce(new Error("Not now"));
-  await miss(301);
+  await use(0, 100);
   expect(start).toHaveBeenCalledTimes(1);
-  await miss(302);
+  await use(0, 1);
   expect(start).toHaveBeenCalledTimes(2);
-  await miss(5000);
+  await use(0, 50);
+  const looks = () => control.listAgents("ada").filter(({ name }) => name.startsWith("Low cache"));
   expect(start).toHaveBeenCalledTimes(2);
-  const looks = control.listAgents("ada").filter(({ name }) => name.startsWith("Cache misses"));
-  expect(looks).toHaveLength(1);
-  expect(looks[0]?.task).toContain("the cache had run out after a pause");
+  expect(looks()).toHaveLength(1);
+  expect(looks()[0]?.task).toContain("the cache had run out after a pause");
+
+  nextDay();
+  await use(10, 190);
+  expect(start).toHaveBeenCalledTimes(2);
+  nextDay();
+  await use(197, 3);
+  await use(0, 40);
+  expect(start).toHaveBeenCalledTimes(3);
+  expect(looks()).toHaveLength(2);
 });
