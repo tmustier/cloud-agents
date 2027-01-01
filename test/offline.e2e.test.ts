@@ -61,8 +61,11 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
-/** A watch of a runner takes it to stay once it has pinged, which it otherwise does every 25 s. */
-const QUICK_PINGS = { CLOUD_AGENTS_RUNNER_PING_MS: "1000" };
+/**
+ * A watch of a runner takes it to stay once it has pinged, which it otherwise does every 25 s. Only for a test of that:
+ * a runner leaves a Worker that hasn't answered by the next ping, as one busy with a large file may not.
+ */
+const QUICK_PINGS = { CLOUD_AGENTS_RUNNER_PING_MS: "3000" };
 /** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
 const EXPIRES_AS_REPLACED = `
   const { setTimeout: later, clearTimeout: forget } = window;
@@ -3906,6 +3909,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const onRunner = async (
     name: string,
     steps: (cwd: string, runner: ChildProcess) => Promise<void>,
+    env: NodeJS.ProcessEnv = {},
   ) => {
     const cwd = mkdtempSync(join(folder, "runner-"));
     const { json } = await worker.api("POST", "/runners", { id: name, defaultCwd: cwd });
@@ -3915,7 +3919,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       ["cli/cloud-agents.ts", "runner", "start", name, "--token", token, "--cwd", cwd],
       {
         cwd: ROOT,
-        env: { ...process.env, CLOUD_AGENTS_URL: worker.url, ...QUICK_PINGS },
+        env: { ...process.env, CLOUD_AGENTS_URL: worker.url, ...env },
         stdio: "inherit",
       },
     );
@@ -4013,19 +4017,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${archived}/archive`);
     const stopped = await waiting();
     await worker.api("POST", `/agents/${stopped}/watches`, { stop: "runner:mac" });
-    await onRunner("mac", async () => {
-      await wake(first);
-      await wake(await start(watch, where));
-    });
-    await onRunner("mac", async () => {
-      await wake(await start(watch, where));
-      for (const id of [first, archived, stopped]) {
-        const transcript = await rows(`/agents/${id}/transcript`);
-        expect(
-          transcript.filter((line) => line["role"] === "message (webhook:Runner)"),
-        ).toHaveLength(id === first ? 1 : 0);
-      }
-    });
+    await onRunner(
+      "mac",
+      async () => {
+        await wake(first);
+        await wake(await start(watch, where));
+      },
+      QUICK_PINGS,
+    );
+    await onRunner(
+      "mac",
+      async () => {
+        await wake(await start(watch, where));
+        for (const id of [first, archived, stopped]) {
+          const transcript = await rows(`/agents/${id}/transcript`);
+          expect(
+            transcript.filter((line) => line["role"] === "message (webhook:Runner)"),
+          ).toHaveLength(id === first ? 1 : 0);
+        }
+      },
+      QUICK_PINGS,
+    );
   });
 
   it("reads a preview and an exact region over the paired runner WebSocket", async () => {
