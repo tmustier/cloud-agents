@@ -36,6 +36,7 @@ import {
   lookAt,
   puffUp,
   putCloudBack,
+  setBeside,
   slideScreenIn,
   takeCloudBack,
 } from "./menu-cloud.ts";
@@ -599,6 +600,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       letCloudOut(main.current);
       if (!before.isOpen) {
         puffUp(main.current);
+      } else if (before.place !== place) {
+        setBeside(main.current);
       }
     } else {
       if (wants.isAtOnce) {

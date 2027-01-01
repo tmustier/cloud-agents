@@ -5860,6 +5860,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
         return Math.round(Math.abs((await opens) - before));
       })()`);
       expect(again, "px that Threads jumps as the menu opens again while it slides in").toBe(0);
+
+      const settled = `document.querySelector("main").dataset.menu === "open" && document.querySelector(".menu-dot").getAnimations().length === 0`;
+      await until(settled);
+      await page.run(`document.querySelector(".place-shade").click()`);
+      await until(`document.querySelector("main").dataset.cloudOut === undefined`);
+      await page.run(`document.querySelector(".list .to-focus").click()`);
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".place [data-menu-button]") !== null`,
+      );
+      await page.run(`document.querySelector(".place [data-menu-button]").click()`);
+      await until(settled);
+      await until(`document.querySelector("main > .place").getAnimations().length === 0`);
+      const { value: beside } = await page.run(`(async () => {
+        const list = document.querySelector("main > .list");
+        const main = document.querySelector("main");
+        history.back();
+        while (main.dataset.place !== "threads") {
+          await new Promise(requestAnimationFrame);
+        }
+        const at = [];
+        for (let n = 0; n < 6; n++) {
+          at.push(Math.round(list.getBoundingClientRect().left));
+          await new Promise(requestAnimationFrame);
+        }
+        return { menu: main.dataset.menu, least: Math.min(...at) };
+      })()`);
+      expect(beside, "Threads as Back brings it beside the open menu").toEqual({
+        menu: "open",
+        least: 314,
+      });
     });
   });
 

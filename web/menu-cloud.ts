@@ -68,6 +68,17 @@ export function catchScreen(main: HTMLElement): void {
   screen.style.removeProperty("translate");
 }
 
+/** Has a screen that takes the place of another beside the open menu be there at once, rather than slide across the menu. */
+export function setBeside(main: HTMLElement): void {
+  const screen = screenOf(main);
+  if (screen === null) {
+    return;
+  }
+  screen.style.transition = "none";
+  void getComputedStyle(screen).translate;
+  screen.style.removeProperty("transition");
+}
+
 /** Slides the newly shown screen back when a menu switch crosses Threads, from where a finger let go or the open menu's edge. */
 export function slideScreenIn(
   main: HTMLElement,
