@@ -2724,7 +2724,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
     writeFileSync(
       join(runnerDir, "node"),
-      `#!/bin/sh\n"$RUNNER_NODE" "$@" && printf '%s\\n' "$5" >> reader-ran\n`,
+      `#!/bin/sh\ncase "$*" in\n  *--serve*)\n    printf '%s\\n' "$5" >> reader-ran\n    tee -a reader-ran | "$RUNNER_NODE" "$@"\n    ;;\n  *)\n    "$RUNNER_NODE" "$@" && printf '%s\\n' "$5" >> reader-ran\n    ;;\nesac\n`,
       { mode: 0o755 },
     );
 
