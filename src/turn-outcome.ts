@@ -67,6 +67,8 @@ export type TurnPhase =
       readonly kind: "judging";
       readonly run: ActiveRun;
       readonly ended: Ended;
+      /** Its answer, when that is nothing to read. */
+      readonly quiet?: string;
       readonly carry?: Carry;
       readonly selfArchive: boolean;
     }
@@ -119,6 +121,8 @@ export type TurnEvent =
       readonly kind: "runEnded";
       readonly end: "answered" | "failed" | "aborted";
       readonly through: number;
+      /** The answer, when that is nothing to read. */
+      readonly quiet?: string;
       readonly isChild: boolean;
       readonly now: number;
     }
@@ -190,6 +194,29 @@ function overlayOpenQuestion(
     ...(merged.line !== undefined && { line: merged.line }),
     ...(merged.unsure !== undefined && { unsure: merged.unsure }),
     ...(merged.quietSince !== undefined && { quietSince: merged.quietSince }),
+  };
+}
+
+function outcomeOfQuiet(
+  ended: Ended,
+  before: SettledOutcome | undefined,
+  answer: string,
+): SettledOutcome {
+  const quiet = quietOutcome(
+    ended,
+    before === undefined ? undefined : { ...before, replies: [...before.replies] },
+    answer,
+  );
+  return {
+    at: quiet.at,
+    through: quiet.through,
+    owed: before?.owed === true,
+    needsAnswer: quiet.needsAnswer,
+    replies: quiet.replies,
+    ...(before?.repliesHeld === true && { repliesHeld: true }),
+    ...(quiet.unsure !== undefined && { unsure: quiet.unsure }),
+    ...(quiet.quietSince !== undefined && { quietSince: quiet.quietSince }),
+    ...(quiet.line !== undefined && { line: quiet.line }),
   };
 }
 
@@ -349,6 +376,7 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
           kind: "judging",
           run: phase.run,
           ended,
+          ...(event.quiet !== undefined && { quiet: event.quiet }),
           ...(phase.carry !== undefined && { carry: phase.carry }),
           selfArchive: phase.selfArchive,
         };
@@ -473,23 +501,9 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
         return { state, effects: NO_EFFECTS };
       }
       const before = phase.carry?.before;
-      const beforeOutcome: Outcome | undefined =
-        before === undefined
-          ? undefined
-          : { ...before.outcome, replies: [...before.outcome.replies] };
-      const quiet = quietOutcome(phase.ended, beforeOutcome, event.answer);
       const outcome: SettledOutcome = {
-        at: quiet.at,
-        through: quiet.through,
-        owed: before?.outcome.owed === true,
-        needsAnswer: quiet.needsAnswer,
-        replies: quiet.replies,
-        ...(before?.outcome.repliesHeld === true && { repliesHeld: true }),
-        ...(quiet.unsure !== undefined && { unsure: quiet.unsure }),
-        ...(quiet.quietSince !== undefined && { quietSince: quiet.quietSince }),
-        ...(event.refreshedLine !== undefined
-          ? { line: event.refreshedLine }
-          : quiet.line !== undefined && { line: quiet.line }),
+        ...outcomeOfQuiet(phase.ended, before?.outcome, event.answer),
+        ...(event.refreshedLine !== undefined && { line: event.refreshedLine }),
       };
       const alert = before?.alert ?? { kind: "none" };
       const nextPhase: TurnPhase = {
@@ -598,8 +612,24 @@ export function reportProjectionOf(state: TurnState): ReportProjection {
     case "idle":
     case "running":
       return {};
-    case "judging":
-      return { ended: state.phase.ended, owed: state.phase.run.owed };
+    case "judging": {
+      const { ended, run, quiet, carry } = state.phase;
+      if (quiet === undefined) {
+        return { ended, owed: run.owed };
+      }
+      const unjudged = carry?.unjudged;
+      const outcome: SettledOutcome =
+        unjudged === undefined
+          ? outcomeOfQuiet(ended, carry?.before?.outcome, quiet)
+          : {
+              ...ended,
+              owed: unjudged.owed,
+              needsAnswer: false,
+              replies: [],
+              quietSince: unjudged.ended.through,
+            };
+      return { ended, owed: outcome.owed, outcome };
+    }
     case "settled":
     case "failed":
       return {

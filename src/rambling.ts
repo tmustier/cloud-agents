@@ -6,7 +6,8 @@ import type {
   Message,
   Provider,
 } from "@earendil-works/pi-ai";
-import { NO_REPLY } from "./outcome.ts";
+import { SUMMARY } from "./antigravity/conversation.ts";
+import { NO_REPLY, textOf } from "./outcome.ts";
 import { isOnePiece, REPEATED_CHARS } from "./repeats.ts";
 
 /** pi-durable asks again after an error it knows as passing, which it tells by words such as "stream was interrupted". */
@@ -15,43 +16,73 @@ export const REPEATED_ITSELF =
 
 const STARTS_SILENT = new RegExp(`^\\s*${NO_REPLY}(?![A-Z_])`);
 
-/** Whether something other than the owner is what the model answers: they may ask what `NO_REPLY` is. */
-function isWoken(messages: ReadonlyArray<Pick<Message, "role" | "content">>): boolean {
+// On a line of its own, or right behind a sentence, as Gemini writes it.
+const ENDS_SILENT = new RegExp(`(?:\\n\\s*|(?<=[^\\s\\w\`]))${NO_REPLY}\\s*$`);
+
+/** News that nobody waits for an answer to. */
+const EVENTS: ReadonlySet<string> = new Set(["schedule", "webhook", "watchdog", "child_result"]);
+
+/** What the model answers: a message of the run, which a compaction can have taken out of `messages`. */
+function sourceOf(
+  messages: ReadonlyArray<Pick<Message, "role" | "content">>,
+  ofRun: () => string | undefined,
+): string {
   const content = messages.findLast(({ role }) => role === "user")?.content ?? "";
   const text =
-    typeof content === "string" ? content : content.find((part) => part.type === "text")?.text;
-  return /^\[source=(?!user )/.test(text ?? "");
+    (typeof content === "string" ? content : content.find((part) => part.type === "text")?.text) ??
+    "";
+  const source = text.startsWith(SUMMARY) ? ofRun() : /^\[source=([\w-]+) /.exec(text)?.[1];
+  return source ?? "user";
 }
 
-/** `message` as `NO_REPLY` alone, if that is how it begins and it calls no tool. */
-function silenceOf(message: AssistantMessage): AssistantMessage | undefined {
-  const [first] = message.content.filter((part) => part.type === "text");
-  if (
-    first === undefined ||
-    !STARTS_SILENT.test(first.text) ||
-    message.content.some((part) => part.type === "toolCall")
-  ) {
-    return undefined;
-  }
+const withText = (message: AssistantMessage, text: string): AssistantMessage => {
+  const first = message.content.find((part) => part.type === "text");
   return {
     ...message,
     stopReason: "stop",
     content: message.content
       .filter((part) => part === first || part.type !== "text")
-      .map((part) => (part.type === "text" ? { ...part, text: NO_REPLY } : part)),
+      .map((part) => (part.type === "text" ? { ...part, text } : part)),
   };
+};
+
+/**
+ * `message`, which calls no tool, as it was meant when it has `NO_REPLY` and more; undefined when it is fine as it is.
+ *
+ * - Nothing but `NO_REPLY` is left of one that begins with it, unless the owner asked: they may ask what it is.
+ * - A line of status before it goes too when only news woke the agent. It would pass for an answer, and have a thread
+ *   come back to its owner who had read it.
+ * - Anything else before it is an answer, which keeps its words and loses the `NO_REPLY`.
+ */
+function asMeant(message: AssistantMessage, source: string): AssistantMessage | undefined {
+  if (message.content.some((part) => part.type === "toolCall")) {
+    return undefined;
+  }
+  const text = textOf(message);
+  if (STARTS_SILENT.test(text)) {
+    return source === "user" ? undefined : withText(message, NO_REPLY);
+  }
+  const end = message.stopReason === "length" ? null : ENDS_SILENT.exec(text);
+  if (end === null) {
+    return undefined;
+  }
+  const said = text.slice(0, end.index).trimEnd();
+  const isStatus = !said.includes("\n") && !said.includes("?");
+  return withText(message, EVENTS.has(source) && isStatus ? NO_REPLY : said);
 }
 
 /**
  * `provider`, whose replies keep nothing that a model only rambles, since it takes that up again from the conversation:
  * after `NO_REPLY` and a stray word, about half of GPT's next ones had such a word too, until one never ended.
  *
- * - What follows `NO_REPLY` goes, when the agent was woken by anything but its owner.
+ * - What is beside `NO_REPLY` goes, or the `NO_REPLY` itself, as `asMeant` has it. `sourceOfRun` says what the run
+ *   answers, for when the conversation no longer does.
  * - A reply fails once it only repeats itself, instead of going on to its output limit and passing for an answer. What a
  *   tool is called with may repeat: a file can.
  */
 export function providerWithoutRambling<TApi extends Api>(
   provider: Provider<TApi>,
+  sourceOfRun: () => string | undefined = () => undefined,
 ): Provider<TApi> {
   return {
     ...provider,
@@ -64,7 +95,7 @@ export function providerWithoutRambling<TApi extends Api>(
       return lazyStream(model, async () =>
         withoutRambling(
           provider.streamSimple(model, context, { ...options, signal }),
-          isWoken(context.messages) ? silenceOf : () => undefined,
+          (message) => asMeant(message, sourceOf(context.messages, sourceOfRun)),
           () => repeating.abort(),
         ),
       );
@@ -74,14 +105,14 @@ export function providerWithoutRambling<TApi extends Api>(
 
 async function* withoutRambling(
   events: AsyncIterable<AssistantMessageEvent>,
-  silence: typeof silenceOf,
+  meant: (message: AssistantMessage) => AssistantMessage | undefined,
   stop: () => void,
 ): AsyncGenerator<AssistantMessageEvent> {
   let latest = "";
   for await (const event of events) {
     if (event.type === "done") {
-      const silent = silence(event.message);
-      yield silent === undefined ? event : { type: "done", reason: "stop", message: silent };
+      const message = meant(event.message);
+      yield message === undefined ? event : { type: "done", reason: "stop", message };
       continue;
     }
     yield event;
@@ -91,7 +122,9 @@ async function* withoutRambling(
       latest = (latest + event.delta).slice(-REPEATED_CHARS);
       if (latest.length === REPEATED_CHARS && isOnePiece(latest)) {
         stop();
-        const message = silence(event.partial);
+        const message = STARTS_SILENT.test(textOf(event.partial))
+          ? meant(event.partial)
+          : undefined;
         yield message === undefined
           ? {
               type: "error",

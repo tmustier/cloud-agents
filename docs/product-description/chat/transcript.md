@@ -136,7 +136,7 @@ The newest turn opens. New rows and size changes follow the end while the reader
 
 Near the end, the work folds and the page tries to keep the answer at the same height. Away from the end, the newest turn stays open until the reader returns. A failed run can show “The run ended:” and “Try again”. A stopped one can have a partial answer and withdrawn bubbles.
 
-- **Silent `NO_REPLY`:** an agent that replies only `NO_REPLY` (ignoring surrounding whitespace) contributes no visible answer, and while streaming, partial prefixes of `NO_REPLY` are suppressed so they do not flash on screen.
+- **Silent `NO_REPLY`:** an agent that replies only `NO_REPLY` (ignoring surrounding whitespace) contributes no visible answer, and while streaming, partial prefixes of `NO_REPLY` are suppressed so they do not flash on screen. A line of status before it, after news woke the agent, is dropped as the message is kept.
 - **Reactions:** an agent that says only a single emoji reacts instead of posting an answer below. The emoji sits on the corner of the message it answers (between steps or at the end of a turn), deduplicating repeated identical emojis. After news or a child’s report it stays an ordinary answer.
 
 The history is not erased by archiving.

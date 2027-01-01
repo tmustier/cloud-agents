@@ -14,6 +14,8 @@ import {
   writeStep,
 } from "../src/agent-rows.ts";
 import type { AgentRecord } from "../src/protocol.ts";
+import { INITIAL_TURN_STATE, reportProjectionOf, transitionTurn } from "../src/turn-outcome.ts";
+import type { TurnEvent, TurnState } from "../src/turn-outcome.ts";
 import { nodeSql } from "./node-sql.ts";
 
 let database = new DatabaseSync(":memory:");
@@ -108,6 +110,79 @@ it("stays seen when the run read in the chat is judged afterwards, whatever that
   report({ ...ended, needsAnswer: true, saidThrough: 11 });
   expect(attention()).toEqual({ unread: true, needsYou: "question" });
 });
+
+it.each(["NO_REPLY", "👍"])(
+  "is no news at any moment of a wake that ends with %s, whether it was read or not",
+  (quiet) => {
+    let state: TurnState = INITIAL_TURN_STATE;
+    const step = (event: TurnEvent, now: number) => {
+      state = transitionTurn(state, event).state;
+      const { ended, owed, outcome } = reportProjectionOf(state);
+      const isAtWork = state.phase.kind === "running";
+      report(
+        {
+          status: isAtWork ? "running" : "idle",
+          ...(ended !== undefined && { saidThrough: ended.through, owed: owed === true }),
+          ...(outcome !== undefined && { needsAnswer: outcome.needsAnswer }),
+          ...(outcome?.quietSince !== undefined && { quietSince: outcome.quietSince }),
+        },
+        now,
+      );
+      const said_at = row()["said_at"];
+      return isAtWork ? { said_at } : { ...attention(), said_at };
+    };
+    const wake = (at: number) =>
+      step(
+        { kind: "runStarted", text: "", owed: true, byOwner: false, source: "schedule", at },
+        at,
+      );
+    const ends = (at: number, through: number, answer?: string) =>
+      step(
+        {
+          kind: "runEnded",
+          end: "answered",
+          through,
+          isChild: false,
+          now: at,
+          ...(answer !== undefined && { quiet: answer }),
+        },
+        at,
+      );
+    const settles = (runAt: number, endedThrough: number) =>
+      step(
+        { kind: "quietSettled", runAt, endedThrough, answer: quiet, currentAsks: [] },
+        endedThrough * 10,
+      );
+
+    wake(10);
+    expect(ends(20, 2)).toEqual({ unread: true, said_at: 20 });
+    step(
+      {
+        kind: "verdictApplied",
+        runAt: 10,
+        endedThrough: 2,
+        verdict: { needsAnswer: false, replies: [] },
+        targetText: "Done",
+        priorAt: 10,
+        hadAsksAtEnd: false,
+        currentAsks: [],
+        isChild: false,
+        now: 21,
+      },
+      21,
+    );
+    wake(30);
+    expect(ends(40, 4, quiet)).toEqual({ unread: true, said_at: 20 });
+    expect(settles(30, 4)).toEqual({ unread: true, said_at: 20 });
+
+    writeSeen(sql, "ada", "a1", 4, 45);
+    wake(50);
+    expect(ends(60, 6, quiet)).toEqual({ said_at: 20 });
+    wake(70);
+    expect(ends(80, 8, quiet)).toEqual({ said_at: 20 });
+    expect(settles(70, 8)).toEqual({ said_at: 20 });
+  },
+);
 
 it("knows when an agent came to need its owner, and not again while nothing new is asked", () => {
   const ended = { status: "idle", saidThrough: 7, owed: true } as const;

@@ -59,7 +59,7 @@ export function parseCallId(id: string): CallPlace | undefined {
 }
 
 // How Pi starts the message that stands for what a compaction left out.
-const SUMMARY = "The conversation history before this point was compacted into";
+export const SUMMARY = "The conversation history before this point was compacted into";
 
 const textOf = (content: string | ReadonlyArray<TextContent | ImageContent>): string =>
   typeof content === "string"

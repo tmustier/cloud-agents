@@ -17,17 +17,20 @@ const faux = () =>
     models: [{ id: "big", contextWindow: 1_000_000, maxTokens: 128_000 }],
   });
 
-async function reply(message: AssistantMessage, asked = "Go on") {
+async function reply(message: AssistantMessage, asked = "Go on", sourceOfRun?: () => string) {
   const { provider, getModel, setResponses } = faux();
   setResponses([message]);
   let signal: AbortSignal | undefined;
-  const guarded = providerWithoutRambling({
-    ...provider,
-    streamSimple: (model, context, options) => {
-      signal = options?.signal;
-      return provider.streamSimple(model, context, options);
+  const guarded = providerWithoutRambling(
+    {
+      ...provider,
+      streamSimple: (model, context, options) => {
+        signal = options?.signal;
+        return provider.streamSimple(model, context, options);
+      },
     },
-  });
+    sourceOfRun,
+  );
   const models = createModels();
   models.setProvider(guarded);
   const said = await models.completeSimple(getModel(), {
@@ -142,5 +145,66 @@ describe("a model that was woken and has nothing to say", () => {
       stopReason: "toolUse",
       content: [{ text: "NO_REPLY yet" }, { name: "bash" }],
     });
+  });
+});
+
+const from = (source: string) => `[source=${source} author=Bash requester=bash]\n\nIt ended.`;
+const textAfter = async (text: string, asked: string, sourceOfRun?: () => string) =>
+  (await reply(fauxAssistantMessage(text), asked, sourceOfRun)).said.content;
+
+describe("a model that says something before NO_REPLY", () => {
+  const COMPACTED =
+    "The conversation history before this point was compacted into the following summary:\n\n<summary>\nAll of it\n</summary>";
+  const STATUS = "The pictures hold up. Waiting for the release to finish.";
+  const REPORT = "It is **live**.\n\n**Checked:**\n- All suites";
+
+  it.each(["schedule", "webhook", "watchdog", "child_result"])(
+    "has nothing to say when that is a line of status after news from a %s",
+    async (source) => {
+      expect(await textAfter(`${STATUS}\n\nNO_REPLY`, from(source))).toMatchObject([
+        { text: "NO_REPLY" },
+      ]);
+    },
+  );
+
+  it("knows what woke it also once the conversation was compacted", async () => {
+    const status = `${STATUS}\n\nNO_REPLY`;
+    expect(await textAfter(status, COMPACTED, () => "schedule")).toMatchObject([
+      { text: "NO_REPLY" },
+    ]);
+    expect(await textAfter(status, COMPACTED, () => "user")).toMatchObject([{ text: STATUS }]);
+  });
+
+  it.each([
+    ["its owner asked", STATUS, "Is it done?"],
+    ["another agent asked", STATUS, from("agent")],
+    ["it is a report", REPORT, from("webhook")],
+    ["it asks something", "It passed. Shall I merge it?", from("webhook")],
+  ])("keeps the words alone when %s", async (_, said, asked) => {
+    for (const end of [
+      "\n\nNO_REPLY",
+      "\nNO_REPLY\n",
+      ...(/[.?]$/.test(said) ? ["NO_REPLY"] : []),
+    ]) {
+      expect(await textAfter(said + end, asked)).toMatchObject([{ text: said }]);
+    }
+  });
+
+  it("leaves a sentence about it alone", async () => {
+    for (const text of ["It answered with NO_REPLY", "It answered `NO_REPLY`", "I say NO_REPLY."]) {
+      expect(await textAfter(text, from("schedule"))).toMatchObject([{ text }]);
+    }
+  });
+
+  it("keeps the thoughts between what it says", async () => {
+    const { said } = await reply(
+      fauxAssistantMessage([
+        { type: "text", text: STATUS },
+        fauxThinking("Nothing for them."),
+        { type: "text", text: "NO_REPLY" },
+      ]),
+      from("schedule"),
+    );
+    expect(said.content).toMatchObject([{ text: "NO_REPLY" }, { thinking: "Nothing for them." }]);
   });
 });

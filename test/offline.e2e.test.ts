@@ -3084,6 +3084,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await agent(waiting))?.["needsYou"]).toBeUndefined();
   });
 
+  it("keeps a thread that was read out of Focus while news wakes it only to go on waiting", async () => {
+    const id = await start("Release the corners");
+    await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
+    const before = await agent(id);
+    await worker.api("POST", `/agents/${id}/seen`, { through: Number(before?.["saidThrough"]) });
+    const read = await agent(id);
+    const status = "The pictures hold up. Waiting for the release to finish.";
+    const wakes = ["/quiet", `/reply ${JSON.stringify(`${status}\n\nNO_REPLY`)}`];
+    for (const [index, wake] of wakes.entries()) {
+      await worker.api("POST", `/agents/${id}/messages`, {
+        text: `The checks ended\n${wake}`,
+        source: "webhook",
+        author: "GitHub",
+      });
+      await vi.waitFor(async () => {
+        const now = await agent(id);
+        expect(now?.["unread"]).toBeUndefined();
+        expect(now?.["saidAt"]).toBe(read?.["saidAt"]);
+        const said = (await rows(`/agents/${id}/transcript`)).filter(
+          ({ role, text }) => role === "assistant" && text === "NO_REPLY",
+        );
+        expect(said).toHaveLength(index + 1);
+        expect(now?.["status"]).toBe("idle");
+      }, WAIT);
+    }
+    const { page, shows, during } = await openPage("/focus");
+    await during(async () => {
+      await shows("All clear");
+      const { value } = await page.run("document.body.innerText");
+      expect(value).not.toContain("Release the corners");
+    });
+
+    const report = "It is live.\n\n**Checked:** every suite";
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: `The release ended\n/reply ${JSON.stringify(`${report}\n\nNO_REPLY`)}`,
+      source: "webhook",
+      author: "GitHub",
+    });
+    await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
+    const last = (await rows(`/agents/${id}/transcript`)).findLast(
+      ({ role }) => role === "assistant",
+    );
+    expect(last?.["text"]).toBe(report);
+  });
+
   it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {
     const id = await start("Shall I bring a coat?");
     await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);

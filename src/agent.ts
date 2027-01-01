@@ -626,7 +626,7 @@ Plan: for work of three steps or more, call plan with its steps before you begin
 
 Several topics: when this conversation holds more than one thing your owner may come back to, what they put off included, keep where_it_stands up to date. They read it to pick up where they left off, instead of asking you.
 
-Nothing to say: ending a turn just to wait with ${NO_REPLY} leaves the last answer in place, without a new unread mark. When GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
+Nothing to say: ending a turn just to wait with ${NO_REPLY} leaves the last answer in place, without a new unread mark. When GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, ${NO_REPLY} is all that your last message says. A line of status before it, such as what you still wait for, is dropped: they see that you were woken and what you wait for, and are not called back to a conversation without news. What they do need to know goes without ${NO_REPLY}. A question you asked before stays open for them.
 
 Reactions: when all you say is one emoji, such as 👍, this conversation shows it on the message it answers, like a reaction in a chat app, instead of an answer below it. That works between steps, where it tells whoever wrote that you took in their message, and as the end of a turn, where it leaves no unread mark and alerts nobody. It fits a message that needs no words back, such as an update; from the emoji alone nobody can tell whether work is done.
 
@@ -1624,9 +1624,10 @@ export class Agent extends DurableObject<Env> {
           }
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
+        const sourceOfRun = () => activeRunOf(this.#turn())?.source;
         this.#models.setProvider(
           providerWithOwnContext(
-            providerWithoutRambling(this.#antigravityProvider(images)),
+            providerWithoutRambling(this.#antigravityProvider(images), sourceOfRun),
             images,
           ),
         );
@@ -1654,6 +1655,7 @@ export class Agent extends DurableObject<Env> {
                           providerWithModes(providerWithSummaryCache(provider), selected),
                         ),
                       ),
+                      sourceOfRun,
                     ),
                   ),
                 ),
@@ -7750,6 +7752,16 @@ export class Agent extends DurableObject<Env> {
     return signIn === undefined ? undefined : LUNA;
   }
 
+  /** The `answer` of `run` when it is nothing to read, and the run asked nothing either. */
+  #quietIn(answer: ReturnType<typeof lastSaid>["answer"], run: ActiveRun): string | undefined {
+    const isNothing =
+      answer !== undefined &&
+      answer.message.stopReason !== "length" &&
+      isQuiet(answer.text) &&
+      !openAsksOf(this.ctx.storage.kv).some(({ at }) => at >= run.at);
+    return isNothing ? answer.text : undefined;
+  }
+
   /** Decides once what an ended run came to, unless the agent is at work again by then. */
   async #judgeRun(run: ActiveRun, ended: Ended, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
@@ -7769,7 +7781,6 @@ export class Agent extends DurableObject<Env> {
     const { answer } = await this.#lastSaid.get();
     const initialAsks = openAsksOf(kv);
     const hadAsksAtEnd = initialAsks.length > 0;
-    const isNewlyAsked = initialAsks.some(({ at }) => at >= run.at);
     const completeFor = async (
       message: Pick<AssistantMessage, "provider" | "model"> | undefined,
     ) => {
@@ -7822,12 +7833,7 @@ export class Agent extends DurableObject<Env> {
       await this.#report(record);
       this.#startSuggesting(record);
     };
-    if (
-      answer !== undefined &&
-      answer.message.stopReason !== "length" &&
-      isQuiet(answer.text) &&
-      !isNewlyAsked
-    ) {
+    if (answer !== undefined && this.#quietIn(answer, run) !== undefined) {
       const undone =
         answer.text === NO_REPLY && !hadAsksAtEnd && carry?.unjudged === undefined
           ? leftUndone(kv.get<Plan>("plan"))
@@ -8032,10 +8038,12 @@ export class Agent extends DurableObject<Env> {
     record: AgentRecord,
     end: "answered" | "failed" | "aborted",
   ): Promise<number | undefined> {
-    const { through } = await this.#lastSaid.get();
-    if (activeRunOf(this.#turn()) === undefined) {
+    const { through, answer } = await this.#lastSaid.get();
+    const run = activeRunOf(this.#turn());
+    if (run === undefined) {
       return undefined;
     }
+    const quiet = this.#quietIn(answer, run);
     const { effects } = this.ctx.storage.transactionSync(() => {
       if (end === "aborted") {
         applyAskSet(this.ctx.storage.kv, { kind: "aborted" });
@@ -8044,6 +8052,7 @@ export class Agent extends DurableObject<Env> {
         kind: "runEnded",
         end,
         through,
+        ...(quiet !== undefined && { quiet }),
         isChild: record.parentId !== undefined,
         now: Date.now(),
       });
