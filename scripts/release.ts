@@ -25,6 +25,8 @@ const POLL_MS = Number(process.env["RELEASE_POLL_SECONDS"] ?? 15) * 1000;
 // agent-default (not a user rule): 2026-12-31 — a quiet line every two minutes keeps scripts/e2e-wait.mjs from
 // taking a long suite for a stalled one.
 const PROGRESS_MS = 120_000;
+// agent-default (not a user rule): 2027-01-01 — Workers Builds shows its check on GitHub within seconds of a push.
+const BUILD_MS = Number(process.env["RELEASE_BUILD_SECONDS"] ?? 180) * 1000;
 const RUN = process.env["RELEASE_RUN"] ?? "npm run";
 const SETUP = process.env["RELEASE_SETUP"] ?? ".agents/setup";
 const root = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
@@ -89,6 +91,13 @@ function tryGit(...args: Array<string>): boolean {
   return run("git", args).status === 0;
 }
 
+// `npm run release -- --status | head` closes the pipe while there is more to say.
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") {
+    throw error;
+  }
+});
+
 function say(line: string): void {
   process.stdout.write(`release: ${line}\n`);
 }
@@ -99,6 +108,29 @@ function isAncestor(older: string, newer: string): boolean {
 
 function remoteSha(ref: string): string | undefined {
   return /^([\da-f]{40})\s/.exec(git("ls-remote", REMOTE, ref))?.[1];
+}
+
+/**
+ * Does `what` again while it throws, as GitHub or the way to it can be away for a moment. After as long as a turn or
+ * a place in line lasts without being renewed, both are lost, and the error ends the run.
+ */
+async function reach<Result>(what: () => Result | Promise<Result>, during: string) {
+  let failing: number | undefined;
+  for (;;) {
+    try {
+      return await what();
+    } catch (error) {
+      if (failing === undefined) {
+        failing = Date.now();
+        const reason = error instanceof Error ? error.message : String(error);
+        say(`${during}: trying again after ${reason.replaceAll(/\s*\n\s*/g, " ")}`);
+      }
+      if (Date.now() - failing >= TURN_MS) {
+        throw error;
+      }
+    }
+    await sleep(POLL_MS);
+  }
 }
 
 type Tips = { main: string; release: string };
@@ -171,6 +203,12 @@ function readTurn(): Turn | undefined {
   return turn && parseTurn(turn.sha);
 }
 
+/** Whether this very run wrote the turn `sha`, as when its push arrived and the answer didn't. */
+function isOurs(sha: string): boolean {
+  const turn = hasCommit(sha) ? parseTurn(sha) : undefined;
+  return turn?.key === key && turn.process === runId;
+}
+
 /** Those in line for the turn, first come first. */
 function readQueue(): Array<Turn & { ref: string }> {
   return listed(
@@ -215,7 +253,8 @@ function writeTurn(expected: string | undefined, since: number, ref = TURN): str
     REMOTE,
     `${commit}:${ref}`,
   ]);
-  return pushed.status === 0 ? commit : undefined;
+  // A push can arrive although its answer doesn't.
+  return pushed.status === 0 || remoteSha(ref) === commit ? commit : undefined;
 }
 
 function deleteRef(ref: string, expected: string): boolean {
@@ -270,6 +309,63 @@ function addReceipt(commit: string, line: string): void {
   say(`could not keep the receipt "${line}"`);
 }
 
+function keepReceipt(commit: string, line: string): Promise<void> {
+  return reach(() => addReceipt(commit, line), "keeping a receipt");
+}
+
+/** Moves release from `before` to `commit`; false when someone else moved it. */
+function moveRelease(before: string, commit: string): boolean {
+  const pushed = run("git", [
+    "push",
+    "--quiet",
+    `--force-with-lease=refs/heads/release:${before}`,
+    REMOTE,
+    `${commit}:refs/heads/release`,
+  ]);
+  if (pushed.status === 0) {
+    return true;
+  }
+  const now = remoteSha("refs/heads/release");
+  if (now === before) {
+    throw new Error(`git push to release: ${pushed.stderr.trim()}`);
+  }
+  return now === commit;
+}
+
+/** How many checks of Workers Builds `commit` has; undefined where GitHub can't say, as for another kind of remote. */
+function buildChecks(commit: string): number | undefined {
+  const url = run("git", ["config", `remote.${REMOTE}.url`]).stdout.trim();
+  const repository = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?$/.exec(url)?.[1];
+  if (repository === undefined) {
+    return undefined;
+  }
+  const asked = run("gh", [
+    "api",
+    `repos/${repository}/commits/${commit}/check-runs?per_page=100`,
+    "--jq",
+    '[.check_runs[] | select(.name | startswith("Workers Builds"))] | length',
+  ]);
+  return asked.status === 0 ? Number(asked.stdout) : undefined;
+}
+
+/** Whether Cloudflare starts to build `commit`, now that release is there; also true where that can't be seen. */
+async function startsBuild(commit: string, before: number | undefined): Promise<boolean> {
+  if (before === undefined) {
+    return true;
+  }
+  const until = Date.now() + BUILD_MS;
+  for (;;) {
+    const checks = buildChecks(commit);
+    if (checks !== undefined && checks > before) {
+      return true;
+    }
+    if (Date.now() >= until) {
+      return checks === undefined;
+    }
+    await sleep(Math.min(POLL_MS, BUILD_MS));
+  }
+}
+
 /** Puts HEAD on main, returning the commit that has to be released. */
 async function land(): Promise<string> {
   if (run("git", ["status", "--porcelain", "--untracked-files=no"]).stdout.trim() !== "") {
@@ -321,16 +417,17 @@ function leave(): void {
 async function takeTurn(work: string): Promise<{ sha: string; since: number } | undefined> {
   let told = "";
   // A run of ours that ended without leaving the line keeps its place for this one.
-  const kept = remoteSha(mine);
-  const since = (kept !== undefined && keptSince(kept)) || Date.now();
+  const since = await reach(() => {
+    const kept = remoteSha(mine);
+    return (kept !== undefined && keptSince(kept)) || Date.now();
+  }, "waiting");
   let renewed = 0;
-  for (;;) {
+  const look = (): { sha: string; since: number } | "released" | "waiting" | "raced" => {
     if (isAncestor(work, fetch().release)) {
-      leaveQueue();
-      return undefined;
+      return "released";
     }
     if (Date.now() - renewed >= RENEW_MS || place === undefined) {
-      const queued = writeTurn(place ?? remoteSha(mine), since, mine);
+      const queued = writeTurn(remoteSha(mine), since, mine);
       if (queued !== undefined) {
         place = queued;
         renewed = Date.now();
@@ -342,8 +439,7 @@ async function takeTurn(work: string): Promise<{ sha: string; since: number } | 
     }
     const first = queue.find((one) => !isLapsed(one) || one.key === key);
     const turn = readTurn();
-    const isFree =
-      turn === undefined || isLapsed(turn) || (turn.key === key && turn.process !== runId);
+    const isFree = turn === undefined || isLapsed(turn) || turn.key === key;
     if (isFree && (first === undefined || first.key === key)) {
       const sha = writeTurn(turn?.sha, since);
       if (sha !== undefined) {
@@ -352,10 +448,9 @@ async function takeTurn(work: string): Promise<{ sha: string; since: number } | 
             `took over the turn from ${turn.holder}, ${isLapsed(turn) ? `not renewed since ${when(turn.renewed)}` : "an earlier run of ours"}`,
           );
         }
-        leaveQueue();
         return { sha, since: Date.now() };
       }
-      continue;
+      return "raced";
     }
     const ahead = queue.filter((one) => one.key !== key && !isLapsed(one) && one.since <= since);
     const news =
@@ -366,7 +461,16 @@ async function takeTurn(work: string): Promise<{ sha: string; since: number } | 
       say(news);
       told = news;
     }
-    await sleep(POLL_MS);
+    return "waiting";
+  };
+  for (;;) {
+    const seen = await reach(look, "waiting");
+    if (seen === "waiting") {
+      await sleep(POLL_MS);
+    } else if (seen !== "raced") {
+      leaveQueue();
+      return seen === "released" ? undefined : seen;
+    }
   }
 }
 
@@ -398,7 +502,10 @@ function keepTurn(first: string, since: number, lost: () => void): Kept {
         renewed = Date.now();
         return true;
       }
-      if (remoteSha(TURN) !== current) {
+      const there = remoteSha(TURN);
+      if (there !== undefined && there !== current && isOurs(there)) {
+        current = there;
+      } else if (there !== current) {
         lose();
       }
     } catch (error) {
@@ -626,7 +733,7 @@ async function release(full: boolean): Promise<number> {
     process.once(signal, stop);
   }
   try {
-    const { main, release: before } = fetch();
+    const { main, release: before } = await reach(fetch, "reading main and release");
     if (isAncestor(work, before)) {
       say(`released: ${short(work)} is already in release`);
       return 0;
@@ -642,7 +749,7 @@ async function release(full: boolean): Promise<number> {
     const suites = full
       ? ["check", "test", "test:offline", "test:ui", "test:loads", "test:layout", "test:e2e"]
       : suitesFor(paths);
-    const { passed } = receipts(commit);
+    const { passed } = await reach(() => receipts(commit), "reading the receipts");
     const due = suites.filter((suite) => !covers(passed, suite));
     say(
       `releasing ${short(commit)}, ${paths.length} files changed since release (${short(before)}): ${suites.join(", ")}` +
@@ -673,7 +780,7 @@ async function release(full: boolean): Promise<number> {
           failed ??= suite;
           stopChildren();
           if (!lostTurn) {
-            addReceipt(
+            await keepReceipt(
               commit,
               `${when(Date.now())} ${suite} failed on ${commit} by ${holder} after ${outcome.minutes} min`,
             );
@@ -692,19 +799,22 @@ async function release(full: boolean): Promise<number> {
       return 1;
     }
     for (const line of passes) {
-      addReceipt(commit, line);
+      await keepReceipt(commit, line);
     }
     if (failed !== undefined && !lostTurn) {
       say(`not released: ${failed} didn't pass on ${short(commit)}`);
       return 1;
     }
-    if (lostTurn || !renew()) {
-      if (!lostTurn) {
-        say("not released: the turn could not be renewed before moving release");
+    const isHeld = await reach(() => {
+      if (!lostTurn && !renew() && !lostTurn) {
+        throw new Error("the turn could not be renewed before moving release");
       }
+      return !lostTurn;
+    }, "renewing the turn");
+    if (!isHeld) {
       return 1;
     }
-    const now = fetch();
+    const now = await reach(fetch, "reading main and release");
     if (now.release !== before) {
       say(`not released: release moved to ${short(now.release)} while ${short(commit)} was tested`);
       return 1;
@@ -713,21 +823,19 @@ async function release(full: boolean): Promise<number> {
       say(`not released: ${short(commit)} is no longer on main`);
       return 1;
     }
-    if (
-      !tryGit(
-        "push",
-        "--quiet",
-        `--force-with-lease=refs/heads/release:${before}`,
-        REMOTE,
-        `${commit}:refs/heads/release`,
-      )
-    ) {
+    const builds = buildChecks(commit);
+    const moved = await reach(() => moveRelease(before, commit), "moving release");
+    if (!moved) {
       say(`not released: release moved while it was being moved to ${short(commit)}`);
       return 1;
     }
-    addReceipt(commit, `${when(Date.now())} released on ${commit} by ${holder}`);
+    await keepReceipt(commit, `${when(Date.now())} released on ${commit} by ${holder}`);
+    const isBuilt = await startsBuild(commit, builds);
     say(
-      `released: release moved from ${short(before)} to ${short(commit)}, which ${due.length === 0 ? "receipts" : "this run"} tested`,
+      `released: release moved from ${short(before)} to ${short(commit)}, which ${due.length === 0 ? "receipts" : "this run"} tested` +
+        (isBuilt
+          ? ""
+          : `. IT ISN'T LIVE: Cloudflare started no build of it in ${BUILD_MS / 60_000} min`),
     );
     return 0;
   } finally {

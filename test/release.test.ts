@@ -157,6 +157,40 @@ function gitWithTurnChanges(script: string): string {
   return `${bin}:${process.env["PATH"] ?? ""}`;
 }
 
+/** A PATH whose git reaches no remote while the file `away` is there, as when GitHub answers 502. */
+function gitWhileAway(away: string): string {
+  const bin = join(dir, "bin-away");
+  const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    [
+      "#!/bin/sh",
+      `case "$1" in fetch|ls-remote|push) if [ -e '${away}' ]; then`,
+      "  echo 'fatal: unable to access:' >&2; echo 'error: 502' >&2; exit 128",
+      "fi;; esac",
+      `exec '${real}' "$@"`,
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return `${bin}:${process.env["PATH"] ?? ""}`;
+}
+
+/** Makes `cwd`'s origin look like one on GitHub, whose `gh` counts the builds of a commit as `builds` prints them. */
+function onGitHub(cwd: string, builds: string): string {
+  git(
+    cwd,
+    "config",
+    `url.${join(dir, "origin.git")}.insteadOf`,
+    "https://github.com/some/repo.git",
+  );
+  git(cwd, "config", "remote.origin.url", "https://github.com/some/repo.git");
+  const bin = join(dir, "bin-gh");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n${builds}\n`, { mode: 0o755 });
+  return `${bin}:${process.env["PATH"] ?? ""}`;
+}
+
 const remote = (cwd: string, ref: string) =>
   git(cwd, "ls-remote", "origin", ref).split(/\s/)[0] ?? "";
 
@@ -334,6 +368,80 @@ describe("npm run release", () => {
     expect(late.output()).toContain("not released: someone took the turn over");
     expect(remote(a, "refs/heads/release")).toBe(before);
     expect(remote(a, TURN)).toBe(theirs);
+  });
+
+  it("keeps its place in line, and its turn, while GitHub can't be reached for a moment", async () => {
+    const [a, b] = [clone("a"), clone("b")];
+    commit(a, "a.ts");
+    commit(b, "b.ts");
+    const [away, go] = [join(dir, "away"), join(dir, "go")];
+    const waitForGo = `while [ ! -e '${go}' ]; do sleep 0.1; done`;
+    const holding = release(a, "agent-a", { SUITE_HOOK: `[ "$1" != check ] || { ${waitForGo}; }` });
+    await until(() => holding.output().includes("running check"));
+    const waiting = release(b, "agent-b", {
+      PATH: gitWhileAway(away),
+      SUITE_HOOK: `[ "$1" != test:e2e ] || { touch '${away}'; sleep 3; }`,
+    });
+    await until(() => waiting.output().includes("the turn is held by agent-a"));
+    writeFileSync(away, "");
+    await until(() => waiting.output().includes("waiting: trying again after"));
+    expect(waiting.output()).toContain("unable to access: error: 502");
+    rmSync(away);
+    writeFileSync(go, "");
+    expect(await holding.status, holding.output()).toBe(0);
+
+    await until(() => /keeping a receipt: trying again after/.test(waiting.output()), 40_000);
+    rmSync(away);
+    expect(await waiting.status, waiting.output()).toBe(0);
+    expect(waiting.output()).not.toContain("not released");
+    git(b, "fetch", "--quiet", "origin");
+    expect(git(b, "show", `${remote(b, "refs/heads/release")}:b.ts`)).toContain("b.ts");
+  });
+
+  it("gives up once GitHub has been away for as long as a turn lasts", async () => {
+    const a = clone("a");
+    commit(a, "a.ts");
+    const before = remote(a, "refs/heads/release");
+    const away = join(dir, "away");
+    const run = release(a, "agent-a", {
+      PATH: gitWhileAway(away),
+      RELEASE_TURN_SECONDS: "2",
+      SUITE_HOOK: `touch '${away}'; sleep 5`,
+    });
+    expect(await run.status, run.output()).toBe(1);
+    expect(run.output()).toContain("not released");
+    expect(remote(a, "refs/heads/release")).toBe(before);
+  });
+
+  it("says when Cloudflare builds nothing of what it released", async () => {
+    const a = clone("a");
+    const builds = join(dir, "builds");
+    const path = onGitHub(
+      a,
+      `released=$(git -C '${join(dir, "origin.git")}' rev-parse release)
+      case "$2" in *$released*) [ ! -e '${builds}' ] || { echo 1; exit; };; esac; echo 0`,
+    );
+    commit(a, "a.ts");
+    const silent = release(a, "agent-a", { PATH: path, RELEASE_BUILD_SECONDS: "1" });
+    expect(await silent.status, silent.output()).toBe(0);
+    expect(silent.output()).toMatch(/^release: released: .*IT ISN'T LIVE: Cloudflare started no/m);
+    commit(a, "b.ts");
+    writeFileSync(builds, "");
+    const built = release(a, "agent-a", { PATH: path });
+    expect(await built.status, built.output()).toBe(0);
+    expect(built.output()).toMatch(/^release: released: /m);
+    expect(built.output()).not.toContain("IT ISN'T LIVE");
+  });
+
+  it("answers --status to a reader that stops reading", () => {
+    const a = clone("a");
+    const shown = spawnSync(
+      "bash",
+      ["-c", 'set -o pipefail; "$0" "$1" --status | true', process.execPath, SCRIPT],
+      { cwd: a, encoding: "utf8", env: { ...process.env, ...IDENTITY } },
+    );
+    expect(shown.stderr).toBe("");
+    expect(shown.status).toBe(0);
   });
 
   it("tells agents apart on machines and in folders of the same name", async () => {
