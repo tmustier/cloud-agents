@@ -17,13 +17,78 @@ const FRAME_LIMITS = new Map<string, number>([
   ["B", WS_MESSAGE],
   ["C", 125],
 ] as const);
-type Reply = "H" | "D" | "X" | "E" | "T" | "B" | "t" | "b" | "C";
+type Reply = "H" | "D" | "X" | "E" | "T" | "B" | "t" | "b" | "C" | "A" | "R";
 
 type Budget = (bytes: number) => Promise<void> | undefined;
 /** A request that failed on our side of the tunnel, not one the guest gave up on. */
 export type BrokenRequest = { host: string; bytes: number; ms: number; error: unknown };
 
-async function* frames(input: ReadableStreamDefaultReader<Uint8Array>, budget?: Budget) {
+type Input = Pick<ReadableStreamDefaultReader<Uint8Array>, "read">;
+
+// agent-default (not a user rule): 2027-01-01 — how much more arrives before the guest hears that it may forget it.
+const ACKNOWLEDGE = 4 * 1024 * 1024;
+const MARK = 16;
+
+/**
+ * Has the guest send again what its provider lost, which `marksLoss` shows as an empty chunk: names how many bytes
+ * arrived before the gap and a random mark, and goes on after that mark, as the guest then continues from there.
+ */
+export function refilled(
+  input: Input,
+  tell: (type: "A" | "R", payload: Buffer) => void,
+  lost: (received: number) => void,
+): Input {
+  let received = 0;
+  let told = 0;
+  let sought: { mark: Buffer; tail: Buffer } | undefined;
+  const count = () => {
+    const payload = Buffer.alloc(8);
+    payload.writeBigUInt64BE(BigInt(received));
+    return payload;
+  };
+  return {
+    async read() {
+      while (true) {
+        const { done, value } = await input.read();
+        if (done) {
+          if (sought) {
+            throw new Error(`The guest's output was lost after ${received} bytes`);
+          }
+          return { done, value };
+        }
+        let bytes = value;
+        if (value.length === 0) {
+          const mark = Buffer.from(crypto.getRandomValues(new Uint8Array(MARK)));
+          sought = { mark, tail: Buffer.alloc(0) };
+          lost(received);
+          tell("R", Buffer.concat([count(), mark]));
+          continue;
+        }
+        if (sought) {
+          const seen: Buffer = Buffer.concat([sought.tail, value]);
+          const at = seen.indexOf(sought.mark);
+          if (at === -1) {
+            sought.tail = seen.subarray(1 - MARK);
+            continue;
+          }
+          sought = undefined;
+          bytes = seen.subarray(at + MARK);
+          if (bytes.length === 0) {
+            continue;
+          }
+        }
+        received += bytes.length;
+        if (received - told >= ACKNOWLEDGE) {
+          told = received;
+          tell("A", count());
+        }
+        return { done, value: bytes };
+      }
+    },
+  };
+}
+
+async function* frames(input: Input, budget?: Budget) {
   const header = Buffer.alloc(HEADER);
   let target = header;
   let filled = 0;
@@ -374,6 +439,8 @@ export function guestTunnel(
   send: (request: Request, ended: Promise<void>) => Promise<Response>,
   budget?: Budget,
   broken?: (request: BrokenRequest) => void,
+  /** For a guest told to keep its output; hears after how many bytes some of it was lost. */
+  lost?: (received: number) => void,
 ) {
   const ready = Promise.withResolvers<void>();
   const reader = input.getReader();
@@ -492,7 +559,11 @@ export function guestTunnel(
   }
   async function run() {
     try {
-      for await (const { id, type, payload } of frames(reader, budget)) {
+      const tell = (type: "A" | "R", told: Buffer) => {
+        void reply(0, type, disconnected.signal, told).catch(fail);
+      };
+      const whole = lost ? refilled(reader, tell, lost) : reader;
+      for await (const { id, type, payload } of frames(whole, budget)) {
         if (tunnelPhase === "handshaking") {
           if (type !== "Y") {
             throw new Error("Missing guest handshake");

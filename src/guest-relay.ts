@@ -3,7 +3,7 @@ import { e2bExec } from "./e2b-process";
 import { sailboxExec } from "./sailbox-process";
 import { openSailboxInput } from "./sailbox-stdin";
 import guestProxy from "./guest-proxy.py?raw";
-import { guestRelay, KeptGuestNetwork, relayName, spread } from "./guest-network";
+import { guestRelay, KEEP_OUTPUT, KeptGuestNetwork, relayName, spread } from "./guest-network";
 import { formatError, parseJsonObject } from "./parse";
 import type { GuestAddress } from "./sandbox-machine";
 import { GuestBudget } from "./guest-budget";
@@ -129,10 +129,14 @@ export class GuestRelay extends DurableObject<Env> {
     const options = { cwd: "/", stdin: "pipe" } as const;
     const process =
       provider === "sailbox"
-        ? await sailboxExec(request, argv, options, (exec) =>
-            openSailboxInput(
-              this.ctx.exports.Egress({ props: { ...props, sailboxInput: { id, exec } } }),
-            ),
+        ? await sailboxExec(
+            request,
+            [...argv, KEEP_OUTPUT],
+            { ...options, marksLoss: true },
+            (exec) =>
+              openSailboxInput(
+                this.ctx.exports.Egress({ props: { ...props, sailboxInput: { id, exec } } }),
+              ),
           )
         : await e2bExec(request, argv, { ...options, proxyInput: true });
     const send = spread((request, helper) => {
@@ -154,6 +158,13 @@ export class GuestRelay extends DurableObject<Env> {
         }),
       );
     };
-    return [process, send, (bytes: number) => budget.consume(bytes), broken] as const;
+    const lost = (received: number) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "guest_output_lost", agentId: scope.agentId, provider, received }),
+      );
+    };
+    const consume = (bytes: number) => budget.consume(bytes);
+    return [process, send, consume, broken, provider === "sailbox" ? lost : undefined] as const;
   }
 }

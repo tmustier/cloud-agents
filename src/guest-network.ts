@@ -22,6 +22,9 @@ export const guestRelay = <Relay extends Rpc.DurableObjectBranded>(
     locationHint: RELAY_REGION,
   });
 
+/** Tells the guest's proxy to keep its output until the relay has it, for a provider that can lose some. */
+export const KEEP_OUTPUT = "keep-output";
+
 // https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections
 const OPEN_CONNECTIONS = 6;
 
@@ -90,6 +93,7 @@ async function startGuestNetwork(
   send: Parameters<typeof guestTunnel>[2],
   budget?: (bytes: number) => Promise<void> | undefined,
   broken?: (request: BrokenRequest) => void,
+  lost?: (received: number) => void,
 ): Promise<Tunnel> {
   const { stdout, stdin, exitCode } = process;
   if (!stdout || !stdin) {
@@ -97,7 +101,7 @@ async function startGuestNetwork(
     throw new Error("No streams for the guest proxy");
   }
   const stderr = tailOf(process.stderr);
-  const tunnel = guestTunnel(stdout, stdin, send, budget, broken);
+  const tunnel = guestTunnel(stdout, stdin, send, budget, broken, lost);
   const closed = Promise.all([tunnel.closed, exitCode]).then(([, code]) => code);
   try {
     await Promise.race([

@@ -60,6 +60,10 @@ function processRoute(request: Request): string | undefined {
   ) {
     return pathname;
   }
+  if (request.method === "GET" && pathname === "/files") {
+    const path = searchParams.get("path");
+    return path ? `/files?${new URLSearchParams({ path })}` : undefined;
+  }
   if (request.method !== "PUT") {
     return undefined;
   }

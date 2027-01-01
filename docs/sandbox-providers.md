@@ -36,7 +36,13 @@ The `cloud-agents-runtime` app uses Sail’s Devbox image, with Git, gh, Python 
 
 A restore on E2B and Sailbox first uploads the backup through the provider's file API, in parts of 64 MiB and eight at once, joins them on the machine, then unpacks it. On 1 January 2027 a 422 MB file took 15 to 23 s this way on E2B and under 2 s on Sailbox. One stdin stream took over 10 minutes for a 2.2 GB workspace on Sailbox on 31 December 2026, as it waits for an acknowledgement every 1 MiB.
 
-Sailbox [stdin writes use byte offsets](https://docs.sailresearch.com/sailboxes-http-api#stream-standard-input). On a transient error the client resends the same bytes at the same offset, including an empty end-of-file write. It waits up to eight seconds in total between attempts per write (agent default, not requested). A missing output event or a mismatch in the byte count still fails the stream. The backup path discards that attempt and makes one new pack on the same machine (agent default, not requested), because reconnecting the output stream does not guarantee exact replay. It does not rerun the agent’s command. If packing fails again, the previous backup stays current and the agent gets a warning.
+Sailbox [stdin writes use byte offsets](https://docs.sailresearch.com/sailboxes-http-api#stream-standard-input). On a transient error the client resends the same bytes at the same offset, including an empty end-of-file write. It waits up to eight seconds in total between attempts per write (agent default, not requested). Sail’s output stream can skip a stretch of a busy command’s output: its docs say that it may reattach after an interruption without replaying everything, and that a stream keeps its last 1 MiB. On 1 January 2027 one gap of about 46 MB came after 2.7 GB of uploads, within a single response. So nothing large relies on it:
+
+- **Backups and project images** (`largeOutput`, `src/sailbox-output.ts`) go to files of 64 MiB on the machine, at most eight at a time (agent default, not requested), and come through [Sail’s file download](https://docs.sailresearch.com/sailboxes-http-api#move-files). A download that is cut off goes on from where it was. If a part can’t be fetched, the backup makes one new pack on the same machine (agent default, not requested).
+- **The guest’s network**: its proxy keeps what the relay hasn’t confirmed and sends it again after a gap, logged as `guest_output_lost`. Senders wait once 32 MiB is unconfirmed (agent default, not requested).
+- **Other commands** still fail on a missing event or a mismatch in the byte count.
+
+A repeated backup does not rerun the agent’s command. If packing fails again, the previous backup stays current and the agent gets a warning.
 
 ## E2B machine sizes
 

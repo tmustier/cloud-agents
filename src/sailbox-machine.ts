@@ -4,8 +4,10 @@ import { RemoteMachine } from "./remote-machine";
 import type { RemoteExec, RemoteOptions } from "./remote-machine";
 import { SAILBOX_UNSUPPORTED } from "./sandbox-provider";
 import { SAILBOX_INSTALL } from "./sailbox-bootstrap";
+import { execInParts } from "./sailbox-output";
 import { sailboxExec } from "./sailbox-process";
 import type { OpenInput } from "./sailbox-stdin";
+import type { ProcessOptions } from "./sandbox-machine";
 import { SAILBOX } from "./sandbox-size";
 
 type SailboxOptions = Omit<RemoteOptions, "proxy" | "renewal"> & {
@@ -25,14 +27,27 @@ export class SailboxMachine extends RemoteMachine {
   protected readonly run: RemoteExec = (request, argv, options) => {
     const id = this.execLease?.id;
     const input = this.#input;
-    return sailboxExec(
-      request,
-      argv,
-      options,
-      input !== undefined && id !== undefined && options?.stdin === "pipe"
-        ? (exec) => input(id, exec)
-        : undefined,
-    );
+    const run = (command: Array<string>, given?: ProcessOptions) =>
+      sailboxExec(
+        request,
+        command,
+        given,
+        input !== undefined && id !== undefined && given?.stdin === "pipe"
+          ? (exec) => input(id, exec)
+          : undefined,
+      );
+    if (!options?.largeOutput) {
+      return run(argv, options);
+    }
+    const read = async (path: string) => {
+      const response = await request(`/files?${new URLSearchParams({ path })}`, {});
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new Error(`Sailbox file download failed (HTTP ${response.status})`);
+      }
+      return response.body;
+    };
+    return execInParts(run, read, argv, options);
   };
   readonly #input: SailboxOptions["input"];
   readonly #squashfuse: SailboxOptions["squashfuse"];

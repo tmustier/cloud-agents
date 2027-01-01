@@ -103,6 +103,7 @@ export async function sailboxExec(
   async function readOutput() {
     const bytes = { stdout: 0, stderr: 0 };
     const seq = { stdout: 0, stderr: 0 };
+    let isLossy = false;
     try {
       for await (const event of messages) {
         abort.signal.throwIfAborted();
@@ -112,7 +113,12 @@ export async function sailboxExec(
         }
         if (type === "stdout" || type === "stderr") {
           const expected = ++seq[type];
-          if (event.seq !== expected) {
+          const pipe = type === "stdout" ? out : err;
+          if (options.marksLoss && typeof event.seq === "number" && event.seq > expected) {
+            seq[type] = event.seq;
+            isLossy = true;
+            await pipe?.write("");
+          } else if (event.seq !== expected) {
             const received = typeof event.seq === "number" ? event.seq : "no numeric sequence";
             throw new ProcessOutputError(
               `Invalid Sailbox ${type} event: expected sequence ${expected}, received ${received} at byte ${bytes[type]}`,
@@ -123,8 +129,7 @@ export async function sailboxExec(
               `Invalid Sailbox ${type} event: missing data at sequence ${expected}`,
             );
           }
-          const pipe = type === "stdout" ? out : err;
-          if (pipe) {
+          if (pipe && (data !== "" || !options.marksLoss)) {
             bytes[type] += await pipe.write(data);
           }
         } else if (type === "exit") {
@@ -132,8 +137,9 @@ export async function sailboxExec(
             throw new Error("Invalid Sailbox exit code");
           }
           if (
-            (event.stdout_total_bytes ?? bytes.stdout) !== bytes.stdout ||
-            (err && (event.stderr_total_bytes ?? bytes.stderr) !== bytes.stderr)
+            !isLossy &&
+            ((event.stdout_total_bytes ?? bytes.stdout) !== bytes.stdout ||
+              (err && (event.stderr_total_bytes ?? bytes.stderr) !== bytes.stderr))
           ) {
             throw new ProcessOutputError("Truncated Sailbox output");
           }

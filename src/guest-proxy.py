@@ -27,6 +27,11 @@ CERT = Path('/etc/cloudflare/certs/cloudflare-containers-ca.crt')
 PRIVATE = Path('/var/lib/guest-proxy')
 KEY = PRIVATE / 'ca.key'
 CHUNK = 256 * 1024
+# agent-default (not a user rule): 2027-01-01 — what may be on its way to the relay unacknowledged before senders wait,
+# how long they wait, and what is kept after that.
+WINDOW = 32 * 1024 * 1024
+WAIT_SECONDS = 10
+KEEP = 64 * 1024 * 1024
 ids = itertools.count(1)
 requests = {}
 
@@ -87,6 +92,54 @@ def close_once(writer):
     # https://github.com/python/cpython/blob/v3.11.6/Lib/asyncio/sslproto.py#L98-L112
     if not writer.is_closing():
         writer.close()
+
+
+class KeptOutput:
+    """
+    Keeps what it writes until the relay has it, as the provider can lose output on the way. While its connection is
+    interrupted it takes all that is written and drops most of it, so writers wait once enough is unacknowledged.
+    """
+
+    def __init__(self, writer):
+        self.writer = writer
+        self.kept = bytearray()
+        self.start = 0
+        self.overdue = False
+        self.room = asyncio.Event()
+        self.room.set()
+        self.close = writer.close
+
+    def write(self, data):
+        self.kept += data
+        self.forget(self.start + len(self.kept) - KEEP)
+        if len(self.kept) > WINDOW and not self.overdue:
+            self.room.clear()
+        self.writer.write(data)
+
+    async def drain(self):
+        await self.writer.drain()
+        try:
+            await asyncio.wait_for(self.room.wait(), WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            # An acknowledgement waits behind a response that its client doesn't read, perhaps until it has sent all.
+            self.overdue = True
+            self.room.set()
+
+    def forget(self, until):
+        if until > self.start:
+            del self.kept[:until - self.start]
+            self.start = until
+
+    def acknowledge(self, until):
+        self.forget(until)
+        self.overdue = False
+        if len(self.kept) <= WINDOW:
+            self.room.set()
+
+    def resend(self, start, mark):
+        if not self.start <= start <= self.start + len(self.kept):
+            sys.exit(f'Cannot send again from byte {start}: kept from {self.start}')
+        self.writer.write(mark + self.kept[start - self.start:])
 
 
 async def send(number, kind, data=b''):
@@ -274,6 +327,12 @@ async def replies(reader):
             data = await reader.readexactly(length - 5)
         except asyncio.IncompleteReadError:
             return
+        if kind == b'A':
+            output.acknowledge(int.from_bytes(data, 'big'))
+            continue
+        if kind == b'R':
+            output.resend(int.from_bytes(data[:8], 'big'), data[8:])
+            continue
         response = requests.get(number)
         if response:
             try:
@@ -306,6 +365,8 @@ async def main():
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
     transport, protocol = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, sys.stdout.buffer)
     output = asyncio.StreamWriter(transport, protocol, None, loop)
+    if sys.argv[1:] == ['keep-output']:
+        output = KeptOutput(output)
     with take_over():
         ensure_ca()
         # agent-default (not a user rule): 2026-12-30 — adjacent loopback port for browser traffic.

@@ -157,6 +157,20 @@ it("checks ownership and paths before sending, and only forwards exec and file d
   }
 });
 
+it("reads a file, and nothing else, with GET", async () => {
+  const { control, requests, call } = fixture(new Response("bytes"));
+  await control.sailboxAccess("agent", id);
+  const get = (path: string) =>
+    call({ action: "process", id, request: new Request(`https://other.example${path}`) });
+  expect(await (await get("/files?path=/tmp/a b&user=other")).text()).toBe("bytes");
+  expect((await get("/files")).status).toBe(403);
+  expect((await get("/exec")).status).toBe(403);
+  expect((await get("/files/download-url?path=/tmp/a")).status).toBe(403);
+  expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+    `GET ${url}/${id}/files?path=%2Ftmp%2Fa+b`,
+  ]);
+});
+
 it("checks isolation even when external_id found an existing machine and hides provider errors", async () => {
   const { control, call } = fixture(
     Response.json(app),

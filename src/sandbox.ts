@@ -2093,9 +2093,12 @@ fi`,
     );
     const proc =
       pieces === undefined
-        ? await this.#machine.exec(["bash", "-c", packWorkspace(packed, SAVED, project, id)])
+        ? await this.#machine.exec(["bash", "-c", packWorkspace(packed, SAVED, project, id)], {
+            largeOutput: true,
+          })
         : await this.#machine.exec(["bash", "-c", packRest(packed, SAVED)], {
             stdin: lines(pieces.list.files.map(([path]) => path)),
+            largeOutput: true,
           });
     if (proc.stdout === null || proc.stderr === null) {
       proc.kill();
@@ -2187,7 +2190,11 @@ fi`,
     }
     const proc = await this.#machine.exec(
       ["nice", "-n", "10", "python3", "-I", "-c", workspaceFiles, "send", PIECES_CACHE],
-      { stdin: lines(plan.send.map(([path]) => path)), cwd: packed.folder },
+      {
+        stdin: lines(plan.send.map(([path]) => path)),
+        cwd: packed.folder,
+        largeOutput: true,
+      },
     );
     if (proc.stdout === null || proc.stderr === null) {
       proc.kill();
@@ -3354,6 +3361,7 @@ CHECK`);
         cwd: "/",
         env: { ID: id },
         stdin: tools.body,
+        largeOutput: true,
       });
       if (proc.stdout === null || proc.stderr === null) {
         proc.kill();

@@ -124,6 +124,27 @@ describe("Sailbox execution", () => {
     await expect(proc.exitCode).rejects.toThrow("acknowledgement");
     expect(g.kills()).toBe(1);
   });
+  it("shows where output was lost to a caller that asks, and goes on", async () => {
+    const g = guest();
+    const proc = await sailboxExec(g.request, ["cat"], { marksLoss: true });
+    g.emit('{"type":"stdout","seq":1,"data":"YQ=="}\n{"type":"stdout","seq":2,"data":""}\n');
+    g.emit('{"type":"stdout","seq":9,"data":"Yg=="}\n{"type":"stderr","seq":3,"data":"Yw=="}\n');
+    g.emit('{"type":"stdout","seq":10,"data":"ZA=="}\n');
+    g.emit('{"type":"exit","return_code":0,"stdout_total_bytes":99,"stderr_total_bytes":3}\n');
+    g.close();
+    const chunks: Array<string> = [];
+    for await (const chunk of proc.stdout ?? []) {
+      chunks.push(Buffer.from(chunk).toString());
+    }
+    expect(chunks).toEqual(["a", "", "b", "d"]);
+    expect(await proc.exitCode).toBe(0);
+  });
+  it("still fails on repeated output when losses are shown", async () => {
+    const g = guest();
+    const proc = await sailboxExec(g.request, ["cat"], { marksLoss: true });
+    g.emit('{"type":"stdout","seq":1,"data":"YQ=="}\n{"type":"stdout","seq":1,"data":"YQ=="}\n');
+    await expect(proc.output()).rejects.toThrow("expected sequence 2, received 1");
+  });
   it.each([
     ["", "Missing Sailbox process exit"],
     ['{"type":"stdout","seq":2,"data":"YQ=="}', "Invalid Sailbox stdout"],
