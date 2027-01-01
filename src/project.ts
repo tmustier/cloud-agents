@@ -45,6 +45,26 @@ const MAX_AGENTS_MD = 50_000;
 
 export type AskGitHub = (path: string, accept?: string) => Promise<Response>;
 
+/** GitHub turned a request away for a while: a rate limit or a fault of its own, not an answer about the repository.
+ * https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#rate-limit-errors
+ */
+export const isBusy = ({ status, headers }: Response): boolean =>
+  status === 429 ||
+  status >= 500 ||
+  (status === 403 && (headers.get("x-ratelimit-remaining") === "0" || headers.has("retry-after")));
+
+/** Why no agent could start in a repository just now, which goes away by itself. */
+export class GitHubBusy extends Error {
+  override name = "GitHubBusy";
+  constructor(readonly status: number) {
+    super(
+      status >= 500
+        ? `GitHub isn't answering (${status}).`
+        : "GitHub's limit on requests is used up for now.",
+    );
+  }
+}
+
 export function askGitHub(token: string, copies?: GitHubCopies): AskGitHub {
   return (path, accept = "application/vnd.github+json") => {
     const ask = (tag?: string) =>
@@ -77,6 +97,9 @@ export async function resolveRepository({ repo, branch }: RepoRef, ask: AskGitHu
     branch === undefined ? undefined : ask(`/repos/${repo}/branches/${encodeURIComponent(branch)}`),
   ]);
   if (!found.ok) {
+    if (isBusy(found)) {
+      throw new GitHubBusy(found.status);
+    }
     throw new Error(
       found.status === 404
         ? `Your GitHub login can't see a repository ${repo}.`
@@ -84,6 +107,9 @@ export async function resolveRepository({ repo, branch }: RepoRef, ask: AskGitHu
     );
   }
   if (ref !== undefined && !ref.ok) {
+    if (isBusy(ref)) {
+      throw new GitHubBusy(ref.status);
+    }
     throw new Error(`${repo} has no branch ${branch}.`);
   }
   const about = await objectOf(found);
@@ -100,6 +126,9 @@ export async function openProject(request: RepoRef, ask: AskGitHub): Promise<Pro
     ask("/user"),
   ]);
   if (!user.ok) {
+    if (isBusy(user)) {
+      throw new GitHubBusy(user.status);
+    }
     throw new Error(`GitHub answered ${user.status} about ${repo}.`);
   }
   const ref = encodeURIComponent(branch);
@@ -108,6 +137,10 @@ export async function openProject(request: RepoRef, ask: AskGitHub): Promise<Pro
     ask(`/repos/${repo}/contents/.agents/skills?ref=${ref}`),
     objectOf(user),
   ]);
+  const busy = [agentsMd, skills].find(isBusy);
+  if (busy !== undefined) {
+    throw new GitHubBusy(busy.status);
+  }
   const login = String(me["login"]);
   const project: Project = {
     repo,

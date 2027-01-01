@@ -2088,7 +2088,12 @@ async function answerApi(
           }
           const opened = explicitOpened ?? (await control.openProject(repo));
           if ("error" in opened) {
-            return json({ error: opened.error }, 400);
+            return opened.isForNow === true
+              ? Response.json(
+                  { error: opened.error, isForNow: true },
+                  { status: 503, headers: { "retry-after": String(AGAIN_IN_S) } },
+                )
+              : json({ error: opened.error }, 400);
           }
           project = opened.project;
           spawnInput.repo = project.repo;
@@ -2922,6 +2927,9 @@ function isTimeout(error: unknown): boolean {
 }
 
 /** An answer no browser or cache may keep: what agents and their owners said is in most of them. */
+// agent-default (not a user rule): 2027-01-01 — when a page may ask again after GitHub turned a start away for now.
+const AGAIN_IN_S = 30;
+
 function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }

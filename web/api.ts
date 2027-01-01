@@ -54,6 +54,7 @@ import type {
 } from "../src/timeline.ts";
 
 import type { Message } from "./draft.ts";
+import { ForNow } from "./connection.ts";
 import { note } from "./note.ts";
 import {
   beforeRequest,
@@ -132,6 +133,9 @@ async function call(path: string, init: RequestInit = {}, emptyStatus?: number):
   return accepted(response);
 }
 
+const isForNow = (body: unknown): boolean =>
+  body !== null && typeof body === "object" && "isForNow" in body && body.isForNow === true;
+
 /** What Cloudflare answers with while it can't reach the Worker: https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/ */
 const isUnreached = (status: number) =>
   (status >= 502 && status <= 504) || (status >= 520 && status <= 530);
@@ -147,6 +151,9 @@ async function accepted(response: Response): Promise<Response> {
     }
     if (why === "Your owner hasn't stored a GitHub login yet.") {
       throw new Error("Add a GitHub login in Settings first.");
+    }
+    if (typeof why === "string" && isForNow(body)) {
+      throw new ForNow(why);
     }
     const said = `The server answered ${response.status}`;
     if (typeof why !== "string" && isUnreached(response.status)) {

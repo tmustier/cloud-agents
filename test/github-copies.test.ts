@@ -32,6 +32,22 @@ it("asks again, using the same copy only for a 304 on the same login, path and r
   expect(observed).toEqual([null, "one", "one", "two", null, null, null]);
 });
 
+it("answers with the copy while GitHub's limit is used up or it can't be reached", async () => {
+  const copies = new GitHubCopies();
+  let answer = (): Response => new Response(String(copies), { headers: { etag: "one" } });
+  vi.stubGlobal("fetch", async () => answer());
+  const ask = askGitHub("alice", copies);
+  const first = await (await ask("/user")).text();
+  answer = () => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+  expect(await (await ask("/user")).text()).toBe(first);
+  expect((await ask("/other")).status).toBe(403);
+  answer = () => {
+    throw new TypeError("fetch failed");
+  };
+  expect(await (await ask("/user")).text()).toBe(first);
+  await expect(ask("/other")).rejects.toThrow("fetch failed");
+});
+
 it("bounds copies across many distinct commits", async () => {
   const copies = new GitHubCopies();
   const read = async (path: string) =>

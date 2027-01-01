@@ -14,6 +14,11 @@ const named = (error: unknown, name: string): boolean =>
  * Whether a request may have arrived all the same, as when a phone puts the page to sleep before the answer: iOS then
  * ends the fetch with an AbortError that no signal of the page's gave.
  */
+/** The Worker turned something away for a while, such as while GitHub's limit is used up: sending it again later can work. */
+export class ForNow extends Error {
+  override name = "ForNow";
+}
+
 export const isLost = (error: unknown): boolean =>
   error instanceof TypeError || named(error, "TimeoutError") || named(error, "AbortError");
 

@@ -83,6 +83,18 @@ describe("opening a project", () => {
     );
   });
 
+  it("tells a used-up limit or a fault of GitHub's from an answer about the repository", async () => {
+    await expect(openProject({ repo: "me/shop" }, limited)).rejects.toMatchObject({
+      name: "GitHubBusy",
+    });
+    await expect(openProject({ repo: "me/shop" }, failing)).rejects.toMatchObject({
+      name: "GitHubBusy",
+    });
+    await expect(openProject({ repo: "me/shop" }, forbidden)).rejects.toThrow(
+      "GitHub answered 403",
+    );
+  });
+
   it("says when there is no such repository or branch", async () => {
     await expect(openProject({ repo: "me/none" }, ask)).rejects.toThrow("can't see a repository");
     await expect(openProject({ repo: "me/shop", branch: "old" }, ask)).rejects.toThrow(
@@ -90,6 +102,16 @@ describe("opening a project", () => {
     );
   });
 });
+
+async function limited() {
+  return new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+}
+async function failing() {
+  return new Response("", { status: 502 });
+}
+async function forbidden() {
+  return new Response("{}", { status: 403 });
+}
 
 it("refuses a repository for an agent on a runner, however that is written", () => {
   for (const target of ["runner:mac", " Runner:mac "]) {

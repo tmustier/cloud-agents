@@ -5406,7 +5406,9 @@ export class Control extends DurableObject<Env> {
   }
 
   /** The repository `text` names, or why no agent can start in it. */
-  async openProject(text: string): Promise<{ project: Project } | { error: string }> {
+  async openProject(
+    text: string,
+  ): Promise<{ project: Project } | { error: string; isForNow?: true }> {
     const ref = parseRepo(text);
     if (ref === undefined) {
       return { error: "Name a GitHub repository as owner/name or owner/name@branch." };
@@ -5414,6 +5416,12 @@ export class Control extends DurableObject<Env> {
     try {
       return { project: await openProject(ref, this.#gitHub()) };
     } catch (error) {
+      if (error instanceof Error && error.name === "GitHubBusy") {
+        return { error: error.message, isForNow: true };
+      }
+      if (error instanceof DOMException && error.name === "TimeoutError") {
+        return { error: "GitHub didn't answer in time.", isForNow: true };
+      }
       return { error: formatError(error) };
     }
   }

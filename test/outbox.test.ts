@@ -103,6 +103,21 @@ describe("a message without a connection", () => {
     expect(onDevice()).toEqual([]);
   });
 
+  it("goes out again when the Worker turned it away only for now, and says why it waits", async () => {
+    worker.answers = [
+      Object.assign(new Error("GitHub's limit on requests is used up for now."), {
+        name: "ForNow",
+      }),
+    ];
+    const sent = post();
+    await vi.runAllTimersAsync();
+    await expect(sent).resolves.toMatchObject({ operationId: "m1" });
+    expect(worker.asked.map(({ id }) => id)).toEqual(["m1", "m1"]);
+    expect(waits).toHaveBeenCalledWith(
+      "GitHub's limit on requests is used up for now. Trying again…",
+    );
+  });
+
   it("is not tried again once the Worker refuses it", async () => {
     worker.answers = [new Error("No room.")];
     await expect(post()).rejects.toThrow("No room.");

@@ -337,6 +337,9 @@ export async function sendHeld<T>(
       return { answer };
     } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof Error && error.name === "ForNow") {
+        return { retry: `${error.message} Trying again…` };
+      }
       if (isLost(error) || named(error, "SignedOut")) {
         return { retry: named(error, "SignedOut") ? "Waiting until you sign in" : NO_CONNECTION };
       }
