@@ -7286,6 +7286,8 @@ button.chip-picture {
     --over: calc(8px + env(safe-area-inset-top));
 
     > .bar {
+      --loops: paused;
+
       visibility: hidden;
     }
   }

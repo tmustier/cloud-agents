@@ -4,7 +4,7 @@ import { dragMenu } from "./drag-menu.ts";
 import { backToSchedule, backWhileLoading, leaveAfterViews, swipeWhileLoading } from "./history.ts";
 import { pressAfterLostLift, pressRow } from "./press-row.ts";
 import { readChat } from "./read-chat.ts";
-import { returnToDraft, writeAtTheEnd } from "./return.ts";
+import { returnToDraft, turnWhileCompacting, writeAtTheEnd } from "./return.ts";
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
 
@@ -19,6 +19,7 @@ export async function walk(url: string, seed: number): Promise<boolean> {
     readChat,
     returnToDraft,
     writeAtTheEnd,
+    turnWhileCompacting,
     backToSchedule,
     swipeWhileLoading,
     backWhileLoading,

@@ -127,6 +127,43 @@ export async function writeAtTheEnd(url: string): Promise<string> {
   }
 }
 
+const MORE = `document.querySelector('.agent [aria-label=More]')`;
+/** The server never says that it is done, so that the button stays busy for all of the walk. */
+const COMPACTS = `{
+  window.missed = window.saved = 0;
+  const ask = window.fetch;
+  window.fetch = (input, init) =>
+    new URL(input instanceof Request ? input.url : input, location.href).pathname.endsWith('/compact')
+      ? new Promise(() => {})
+      : ask(input, init);
+}`;
+
+/** On its side, a phone hides the bar above its keyboard, and with it the cloud of a button that waits. */
+export async function turnWhileCompacting(url: string): Promise<string> {
+  const page = await openInChrome(`${url}/a/merged`, PORTRAIT, COMPACTS, false);
+  const loops = `${MORE}.getAnimations({ subtree: true }).filter((one) => one.playState === 'running').length`;
+  const compact = `[...document.querySelectorAll('.sheet button')].find((one) => one.textContent === 'Compact')`;
+  try {
+    await until(page, `${MORE}?.checkVisibility()`);
+    await page.run(`${MORE}.click()`);
+    await until(page, `${compact}?.checkVisibility()`);
+    await page.run(`${compact}.click()`);
+    await until(page, `document.querySelector('.sheet') === null && ${loops} > 0`);
+    await focus(page);
+    await page.resize(SIDEWAYS);
+    await until(
+      page,
+      `visualViewport.height === 154 && !${MORE}.checkVisibility({ visibilityProperty: true })`,
+    );
+    await until(page, `${loops} === 0`);
+    await page.resize(PORTRAIT);
+    await until(page, `${MORE}.checkVisibility({ visibilityProperty: true }) && ${loops} > 0`);
+    return "the cloud of a busy button rests while a phone on its side hides it";
+  } finally {
+    await page.close();
+  }
+}
+
 /** A short walk away from an unsent message, in an order printed with every failure. */
 export async function returnToDraft(url: string, seed: number): Promise<string> {
   const [one] = await fc.sample(walk, { seed, numRuns: 1 });
