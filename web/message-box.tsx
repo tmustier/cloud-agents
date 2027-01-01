@@ -137,6 +137,7 @@ export function MessageBox({
   footer,
   actionsRef,
   focused = false,
+  talkRef,
   isCovered = false,
   sendsAtOnce = false,
   files: listFiles,
@@ -158,6 +159,8 @@ export function MessageBox({
   footer?: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
+  /** Set when it opens to dictate. */
+  talkRef?: RefObject<boolean>;
   /** Something lies over it, which may have a box of its own for the same draft: what this one holds isn't kept meanwhile. */
   isCovered?: boolean;
   /** Empties the box when a message is sent, and writes it back if `send` fails. */
@@ -349,6 +352,13 @@ export function MessageBox({
       actionsRef.current?.focus();
     },
   });
+  const talk = useRef(voice.start);
+  useEffect(() => {
+    if (talkRef?.current === true) {
+      talkRef.current = false;
+      talk.current();
+    }
+  }, [talkRef]);
   const mismatch = needsAudioModel(message, model);
   const waiting =
     isLooking ||

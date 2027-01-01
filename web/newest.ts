@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { isChanging } from "./api.ts";
+import { keepPlace } from "./focus-place.ts";
+import { WRITTEN } from "./keyboard.ts";
 import { fetchForOwner } from "./owner.ts";
 import { liveCall } from "./live-call.ts";
 import { scriptIn } from "./page-script.ts";
@@ -21,10 +23,15 @@ async function isNewerOut(): Promise<boolean> {
   }
 }
 
+function load(): void {
+  keepPlace();
+  location.reload();
+}
+
 /** Loads the page again if the Worker has a newer one, as a release takes away the parts an older page still has to load. */
 export async function loadNewest(): Promise<void> {
   if (await isNewerOut()) {
-    location.reload();
+    load();
   }
 }
 
@@ -59,20 +66,30 @@ function isInUse(): boolean {
     isChanging() ||
     liveCall.view() !== undefined ||
     ("speechSynthesis" in window && speechSynthesis.speaking) ||
-    all("iframe, dialog[open], [role=dialog], [role=alertdialog], .voice, .dictation").length > 0 ||
+    all("dialog[open], [role=dialog], [role=alertdialog], .voice, .dictation").length > 0 ||
+    all("iframe").some((frame) => frame.checkVisibility({ visibilityProperty: true })) ||
+    document.activeElement?.matches(WRITTEN) === true ||
     isAnyWritten() ||
     all<HTMLMediaElement>("audio, video").some(isPlaying) ||
-    all(".scroll").some(isReadHalfway)
+    all(".scroll, .focus-card > .what").some(isReadHalfway)
   );
 }
 
-/** Loads a newer page as its reader opens this one or comes back to it, before they do anything and only if they lose nothing. */
+/**
+ * Loads a newer page as its reader opens this one or comes back to it, before they do anything and only if they lose
+ * nothing. Who presses before the answer is there gets it as they next come back, at once.
+ */
 export function useNewest(): void {
   useEffect(() => {
     let back: AbortController | undefined;
+    let isOut = false;
     const look = async () => {
       back?.abort();
       if (document.visibilityState !== "visible") {
+        return;
+      }
+      if (isOut && !isInUse()) {
+        load();
         return;
       }
       const looking = new AbortController();
@@ -81,8 +98,9 @@ export function useNewest(): void {
       for (const type of ["pointerdown", "keydown", "wheel"]) {
         window.addEventListener(type, () => looking.abort(), { signal, capture: true });
       }
-      if ((await isNewerOut()) && !signal.aborted && !isInUse()) {
-        location.reload();
+      isOut ||= await isNewerOut();
+      if (isOut && !signal.aborted && !isInUse()) {
+        load();
       }
       looking.abort();
     };

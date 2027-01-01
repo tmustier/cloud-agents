@@ -1418,6 +1418,24 @@ main > .place {
   content: "";
 }
 
+.reply-ways {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-inline-size: 0;
+
+  > .icon {
+    position: absolute;
+    inset: 0 0 0 auto;
+    inline-size: 44px;
+    color: var(--quiet);
+  }
+
+  > .reply-line:not(:last-child) {
+    padding-inline-end: 48px;
+  }
+}
+
 .reply-line {
   flex: 1;
   min-inline-size: 0;
@@ -1465,7 +1483,7 @@ main > .place {
   min-block-size: 44px;
 }
 
-.focus-card > footer > button:not(.reply-line) {
+.focus-card > footer > button {
   padding-inline: 20px;
 }
 

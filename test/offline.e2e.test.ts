@@ -9544,25 +9544,53 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await setTimeout(500);
       expect((await page.run("window.asked")).value).toBeGreaterThan(0);
     };
+    const press = `window.dispatchEvent(new PointerEvent("pointerdown"))`;
     await during(async () => {
       await shows("Claude Opus");
       await page.run(release);
+      await page.run(`${comeBack}; ${press}`);
+      await stays();
       await write("Not sent yet");
       await page.run(comeBack);
       await stays();
       await page.run(
-        `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
+        `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"), ${BOX}.blur())`,
       );
       await until(`${BOX}.textContent === ""`);
-      await page.run(`${comeBack}; window.dispatchEvent(new PointerEvent("pointerdown"))`);
-      await stays();
-      // It waits for a draft that is still being saved, and then for the next time.
+      // It waits for a draft that is still being saved. It knows of the newer page by now, which no press keeps from it.
       await vi.waitFor(async () => {
-        await page.run(comeBack);
+        await page.run(`${comeBack}; ${press}`);
         await setTimeout(500);
         expect((await page.run("window.asked")).value).toBeUndefined();
       }, WAIT);
       await shows("Claude Opus");
+    });
+  });
+
+  it("stays on the card of Focus that is looked at as a newer page loads", async () => {
+    for (const fruit of ["apricots", "damsons"]) {
+      await says(await start(`Count the ${fruit}`), "assistant", `You said: Count the ${fruit}`);
+    }
+    const { page, until, press, during } = await openPage("/focus", { width: 402, height: 812 });
+    const place = `document.querySelector(".pager [role=status]")?.ariaLabel`;
+    await during(async () => {
+      await until(`${place}?.startsWith("1 of ")`);
+      await press('.pager [aria-label="Next card"]');
+      await until(`${place}?.startsWith("2 of ")`);
+      const name = `document.querySelector(".focus-card:not([inert])")?.ariaLabel`;
+      const { value: looked } = await page.run(name);
+      await page.run(`(() => {
+        window.isOld = true;
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/"
+            ? Promise.resolve(new Response('<script type="module" src="/assets/index-newer.js"></script>'))
+            : ask(input, init);
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await until(`window.isOld === undefined && ${place} !== undefined`);
+      await until(`${name} === ${JSON.stringify(looked)}`);
+      expect((await page.run(place)).value).toMatch(/^2 of /);
     });
   });
 
@@ -11724,6 +11752,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await until(`document.querySelector(".focus-card[inert]") === null`);
       expect((await page.run("window.microphone.readyState")).value).toBe("ended");
+    });
+  });
+
+  it("dictates a reply from the line at the foot of a Focus card, without its keyboard", async () => {
+    const { page, during, until } = await openVoiceCard();
+    await during(async () => {
+      await page.run(LIVE_VOICE);
+      await until(
+        `document.querySelector('.reply-ways [aria-label^="Dictate a reply to"]') !== null`,
+      );
+      await page.pressAt('.reply-ways [aria-label^="Dictate a reply to"]', 12);
+      await until(`document.querySelector(".reply-box .voice")?.innerText.includes("Finish")`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      expect(
+        (await page.run(`document.activeElement?.matches("[role=textbox]") === true`)).value,
+      ).toBe(false);
     });
   });
 

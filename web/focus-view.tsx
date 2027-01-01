@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode, RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { Made } from "../clients/pi-roam/shared/chat-model.ts";
 import { clockOf } from "../clients/pi-roam/shared/schedule-label.ts";
@@ -43,6 +44,7 @@ import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
 import { cardOf, pruneKeys, sinceOf } from "./focus.ts";
 import type { Item, Looked } from "./focus.ts";
+import { focusIsAt, keptPlace } from "./focus-place.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
@@ -178,9 +180,9 @@ function FocusViewScreen({
   refresh: Refresh;
   onMenu: () => void;
 }) {
-  const [chosen, setChosen] = useState<Looked>();
+  const [chosen, setChosen] = useState<Looked | undefined>(() => keptPlace()?.looked);
   const [left, setLeft] = useState<string>();
-  const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
+  const [passed, setPassed] = useState<ReadonlySet<string>>(() => new Set(keptPlace()?.passed));
   const [flipped, setFlipped] = useState<{ way: Way; to: string; by: number }>();
   const activeKeys = useMemo(() => new Set(items.map(({ key }) => key)), [items]);
   const prunedPassed = useMemo(
@@ -192,10 +194,12 @@ function FocusViewScreen({
   }
   // A card taken back is the one to see, not the one that came after it.
   const item = cardOf(items, chosen, left, prunedPassed);
-  if (item?.key !== chosen?.key) {
+  if (item?.key !== chosen?.key && (item !== undefined || isReady)) {
     setLeft(item?.key === left ? undefined : chosen?.key);
     setChosen(item && lookedAt(item));
   }
+  useEffect(() => focusIsAt({ looked: chosen, passed: [...passed] }), [chosen, passed]);
+  useEffect(() => () => focusIsAt(undefined), []);
   const [shown, setShown] = useState({ key: item?.key, follows: false });
   if (shown.key !== item?.key) {
     setShown({ key: item?.key, follows: shown.key !== undefined });
@@ -644,6 +648,12 @@ function Card({
     }
   }
   const reply = () => setReplying(true);
+  const talkRef = useRef(false);
+  const talk = () => {
+    talkRef.current = true;
+    // Within the press, without which an iPhone gives no microphone.
+    flushSync(() => setBegun(true));
+  };
   const mayHaveDraft = hasReply && !hasBox && isShown;
   useEffect(() => {
     if (!mayHaveDraft) {
@@ -724,6 +734,7 @@ function Card({
               beginReply={beginReply}
               dismiss={(isGone) => dismiss(item.key, isGone)}
               isReplying={isReplying}
+              talkRef={talkRef}
               onReply={reply}
               onRest={(isInUse) => {
                 setBegun(isInUse || hasBegunReply(agent.id));
@@ -731,7 +742,14 @@ function Card({
               }}
             />
           ) : (
-            hasReply && <ReplyLine agent={agent} answersInWords={answersInWords} onOpen={reply} />
+            hasReply && (
+              <ReplyLine
+                agent={agent}
+                answersInWords={answersInWords}
+                onOpen={reply}
+                onTalk={talk}
+              />
+            )
           )}
           {isTold && !isReplying && (
             <Button ref={ticks} onClick={gotIt}>

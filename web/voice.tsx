@@ -432,6 +432,7 @@ export function useVoice(options: Voice) {
 
   return {
     recover: (file: File) => setSaved(file),
+    start: () => void start(),
     recording: active !== undefined,
     buttons: !saved && !active && !call && speechState === undefined && (
       <>

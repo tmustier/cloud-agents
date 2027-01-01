@@ -1,6 +1,9 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { asSentence, problemOf } from "./problem.ts";
 import { useCallback, useContext, useEffect, useRef } from "react";
+import type { RefObject } from "react";
+import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
+import { ticks } from "./haptics.ts";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { api } from "./api.ts";
 import { draftRevision, storedDraft, toSend, uploadedIn } from "./draft.ts";
@@ -83,21 +86,37 @@ export function ReplyLine({
   agent,
   answersInWords = false,
   onOpen,
+  onTalk,
 }: {
   agent: AgentRow;
   /** Whether it is also where a question is answered in other words than its options. */
   answersInWords?: boolean;
   onOpen: () => void;
+  /** Opens it to dictate. */
+  onTalk: () => void;
 }) {
   return (
-    <button
-      type="button"
-      className="reply-line"
-      aria-label={`Reply to ${agent.name}`}
-      onClick={onOpen}
-    >
-      {answersInWords ? "Reply, or answer in your own words…" : "Reply…"}
-    </button>
+    <div className="reply-ways">
+      <button
+        type="button"
+        className="reply-line"
+        aria-label={`Reply to ${agent.name}`}
+        onClick={onOpen}
+      >
+        {answersInWords ? "Reply, or answer in your own words…" : "Reply…"}
+      </button>
+      {agent.model !== undefined && (
+        <button
+          ref={ticks}
+          type="button"
+          className="icon"
+          aria-label={`Dictate a reply to ${agent.name}`}
+          onClick={onTalk}
+        >
+          <MicIcon />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -108,6 +127,7 @@ export function ReplyBox({
   beginReply,
   dismiss,
   isReplying,
+  talkRef,
   onReply,
   onRest,
 }: {
@@ -118,6 +138,8 @@ export function ReplyBox({
   dismiss: (isGone?: boolean) => void;
   /** Whether it is being written in, rather than only there for what was begun. */
   isReplying: boolean;
+  /** Set when it opens to dictate. */
+  talkRef: RefObject<boolean>;
   onReply: () => void;
   /** Told once nothing is written in it any more, and whether something else in it is in use, such as its `+`. */
   onRest: (isInUse: boolean) => void;
@@ -227,6 +249,7 @@ export function ReplyBox({
         model={agent.model}
         placeholder={`Reply to ${agent.name}`}
         focused={isReplying}
+        talkRef={talkRef}
         isCovered={!isShown}
         sendsAtOnce
         actionsRef={actions}
