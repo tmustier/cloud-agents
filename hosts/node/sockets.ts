@@ -1,3 +1,5 @@
+import { gate } from "./gate.ts";
+
 type Message = string | ArrayBuffer;
 type Receiver = {
   message(data: Message): void;
@@ -23,7 +25,7 @@ export class LocalSocket extends EventTarget {
   readonly #waiting: Array<(to: Receiver) => void> = [];
   #attachment: unknown = null;
   #closeSent = false;
-  flush: (() => void) | undefined;
+  #held: Promise<void> | undefined;
 
   static pair(): [LocalSocket, LocalSocket] {
     const one = new LocalSocket();
@@ -52,6 +54,22 @@ export class LocalSocket extends EventTarget {
     }
   }
 
+  /** Tells the other end, in order, once what this object wrote before is stored. */
+  #tell(event: (to: Receiver) => void): void {
+    const waits = gate.getStore()?.confirmed();
+    if (waits === undefined && this.#held === undefined) {
+      this.#other?.#deliver(event);
+      return;
+    }
+    const held: Promise<void> = Promise.all([this.#held, waits]).then(() => {
+      if (this.#held === held) {
+        this.#held = undefined;
+      }
+      this.#other?.#deliver(event);
+    });
+    this.#held = held;
+  }
+
   receiveWith(receiver: Receiver): void {
     this.#receiver = receiver;
     if (this.#waiting.length > 0) {
@@ -72,23 +90,24 @@ export class LocalSocket extends EventTarget {
     if (this.readyState !== 1) {
       throw new TypeError("Can't call WebSocket send() after close().");
     }
-    this.flush?.();
     const sent = copy(data);
-    this.#other?.#deliver((to) => to.message(sent));
+    this.#tell((to) => to.message(sent));
   }
 
   close(code = 1005, reason = ""): void {
     if (this.#closeSent) {
       return;
     }
-    this.flush?.();
     this.#closeSent = true;
     const other = this.#other;
     if (this.readyState === 3) {
       return;
     }
     this.readyState = 2;
-    other?.#deliver((to) => {
+    if (other === undefined) {
+      return;
+    }
+    this.#tell((to) => {
       const answers = !other.#closeSent;
       other.readyState = 3;
       other.#closeSent = true;

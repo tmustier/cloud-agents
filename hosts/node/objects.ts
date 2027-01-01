@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { deserialize, serialize } from "node:v8";
 import type { Database, ObjectStore, Value } from "./ports.ts";
+import { gate, settled } from "./gate.ts";
 import { LocalSocket } from "./sockets.ts";
 
-export const sockets = { opened: 0 };
 type Any = any;
 type Class = new (ctx: unknown, env: unknown) => Any;
 
@@ -77,12 +77,12 @@ class Storage {
   readonly sql: Any;
   readonly kv: Any;
 
-  constructor(host: ObjectHost, kind: string, id: string, name: string | undefined) {
+  constructor(host: ObjectHost, kind: string, id: string, name: string | undefined, opened: Database) {
     this.#host = host;
     this.#kind = kind;
     this.#id = id;
     this.#name = name;
-    this.#db = host.store.open(kind, id);
+    this.#db = opened;
     this.#db.script("CREATE TABLE IF NOT EXISTS _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID");
     const run = (sql: string, ...bindings: Array<unknown>) => this.#run(sql, bindings);
     const db = this.#db;
@@ -143,6 +143,13 @@ class Storage {
       this.#isOpen = false;
       this.#db.script("COMMIT");
     }
+  }
+
+  /** Settles once what was written so far is safe to tell others. */
+  confirmed(): Promise<void> | undefined {
+    this.flush();
+    const waits = [this.#db?.confirmed(), this.#host.store.confirmed()].filter((wait) => wait !== undefined);
+    return waits.length === 0 ? undefined : Promise.all(waits).then(() => {});
   }
 
   end(why: Error): void {
@@ -208,7 +215,7 @@ class Storage {
   }
 
   async sync() {
-    this.flush();
+    await this.confirmed();
   }
 
   async setAlarm(at: number | Date) {
@@ -283,6 +290,7 @@ export class ObjectHost {
   readonly store: ObjectStore;
   readonly #classes = new Map<string, Class>();
   readonly #live = new Map<string, Live>();
+  readonly #opening = new Map<string, Promise<Live>>();
   #env: unknown;
   #exports: unknown;
   #timer: NodeJS.Timeout | undefined;
@@ -348,12 +356,22 @@ export class ObjectHost {
     }
   }
 
-  #open(kind: string, id: string, name: string | undefined): Live {
+  #open(kind: string, id: string, name: string | undefined): Live | Promise<Live> {
     const key = `${kind}:${id}`;
-    const known = this.#live.get(key);
+    const known = this.#live.get(key) ?? this.#opening.get(key);
     if (known !== undefined) {
       return known;
     }
+    const opening = this.store
+      .open(kind, id)
+      .then((opened) => this.#begin(kind, id, name, opened))
+      .finally(() => this.#opening.delete(key));
+    this.#opening.set(key, opening);
+    return opening;
+  }
+
+  #begin(kind: string, id: string, name: string | undefined, opened: Database): Live {
+    const key = `${kind}:${id}`;
     const Kind = this.#classes.get(kind);
     if (Kind === undefined) {
       throw new Error(`No objects of ${kind} here`);
@@ -362,7 +380,7 @@ export class ObjectHost {
     if (of !== undefined) {
       this.store.remember(kind, id, of);
     }
-    const storage = new Storage(this, kind, id, of);
+    const storage = new Storage(this, kind, id, of, opened);
     const { promise: broken, reject } = Promise.withResolvers<never>();
     broken.catch(() => {});
     const live: Live = { instance: undefined, storage, ready: Promise.resolve(), broken, sockets: new Map() };
@@ -396,10 +414,9 @@ export class ObjectHost {
       },
       acceptWebSocket: (socket: LocalSocket, tags: Array<string> = []) => {
         live.sockets.set(socket, tags);
-        socket.flush = () => storage.flush();
         const tell = (what: string, ...args: Array<unknown>) =>
           void live.ready
-            .then(() => live.instance[what]?.(socket, ...args))
+            .then(() => gate.run(storage, () => live.instance[what]?.(socket, ...args)))
             .catch((error: unknown) => console.error(`${kind}.${what} failed`, error));
         socket.receiveWith({
           message: (data) => tell("webSocketMessage", data),
@@ -418,7 +435,7 @@ export class ObjectHost {
     };
     this.#live.set(key, live);
     try {
-      live.instance = new Kind(ctx, this.#env);
+      live.instance = gate.run(storage, () => new Kind(ctx, this.#env));
     } catch (error) {
       abort(error);
       throw error;
@@ -427,11 +444,11 @@ export class ObjectHost {
   }
 
   async #call<T>(kind: string, id: string, name: string | undefined, work: (live: Live) => Promise<T>): Promise<T> {
-    const live = this.#open(kind, id, name);
-    const done = live.ready.then(() => work(live));
+    const live = await this.#open(kind, id, name);
+    const done = live.ready.then(() => gate.run(live.storage, () => work(live)));
     done.catch(() => {});
     const made = await Promise.race([done, live.broken]);
-    live.storage.flush();
+    await live.storage.confirmed();
     return made;
   }
 
@@ -443,6 +460,7 @@ export class ObjectHost {
       remote(
         async (method, args) => {
           const given = args.map(pass);
+          await settled();
           const answer = await this.#call(kind, String(id), id.name, async ({ instance }) => {
             if (method === "constructor" || typeof instance[method] !== "function") {
               throw new TypeError(`The RPC receiver does not implement the method "${method}".`);
@@ -492,6 +510,7 @@ export function stateless(Kind: Class, env: unknown, exports: () => unknown): An
       passThroughOnException: () => {},
     };
     return remote(async (method, args) => {
+      await settled();
       const instance = new Kind(ctx, env);
       if (typeof instance[method] !== "function") {
         throw new TypeError(`The RPC receiver does not implement the method "${method}".`);

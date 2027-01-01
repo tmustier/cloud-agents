@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
-import { diskBlobs, diskObjects } from "./disk.ts";
+import { place } from "./place.ts";
 import { assets, bucket, provide } from "./names.ts";
 import { ObjectHost, stateless } from "./objects.ts";
 import { LocalSocket } from "./sockets.ts";
@@ -15,19 +15,20 @@ type Any = any;
 const [build = "", data = "", port = "8787"] = process.argv.slice(2);
 const config = JSON.parse(readFileSync(join(build, "worker.config.json"), "utf8"));
 
+const { objects, blobs } = await place(data, process.env);
 const env: Record<string, unknown> = {};
 for (const [name, binding] of Object.entries<Any>(config.env)) {
   env[name] =
     binding.type === "secret"
       ? (process.env[name] ?? "")
       : binding.type === "r2"
-        ? bucket(diskBlobs(join(data, "blobs", name)))
+        ? bucket(blobs(name))
         : binding.type === "assets"
           ? assets(join(build, "assets"))
           : (process.env[name] ?? binding.value);
 }
 
-const host = new ObjectHost(diskObjects(join(data, "objects")));
+const host = new ObjectHost(objects);
 const exports: Record<string, unknown> = {};
 provide(exports, env);
 const server = await import(pathToFileURL(join(build, "bundle/index.js")).href);

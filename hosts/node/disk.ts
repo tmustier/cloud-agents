@@ -7,41 +7,45 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { BlobMeta, BlobStore, Database, ObjectStore, Value } from "./ports.ts";
 
-/** One SQLite file for each object, in a folder, and one more for when each is to be woken. */
-export function diskObjects(folder: string): ObjectStore {
-  mkdirSync(folder, { recursive: true });
-  const index = new DatabaseSync(join(folder, "index.sqlite"));
-  index.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
-    CREATE TABLE IF NOT EXISTS alarms (kind TEXT, id TEXT, name TEXT, at INTEGER, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+/** One SQLite file for each object, in a folder. */
+export const diskObjects = (folder: string): Promise<ObjectStore> =>
+  objectsIn(async (name) => {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    return fileDatabase(join(folder, `${name}.sqlite`));
+  });
+
+/** One database for each object, and one more for what each is called and when it is to be woken. */
+export async function objectsIn(open: (name: string) => Promise<Database>): Promise<ObjectStore> {
+  const index = await open("index");
+  index.script(`CREATE TABLE IF NOT EXISTS alarms (kind TEXT, id TEXT, name TEXT, at INTEGER, PRIMARY KEY (kind, id)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS alarms_at ON alarms (at);
     CREATE TABLE IF NOT EXISTS names (kind TEXT, id TEXT, name TEXT, PRIMARY KEY (kind, id)) WITHOUT ROWID;`);
-  const set = index.prepare("INSERT OR REPLACE INTO alarms VALUES (?, ?, ?, ?)");
-  const unset = index.prepare("DELETE FROM alarms WHERE kind = ? AND id = ?");
-  const get = index.prepare("SELECT at FROM alarms WHERE kind = ? AND id = ?");
-  const due = index.prepare("SELECT kind, id, name, at FROM alarms WHERE at <= ? ORDER BY at");
-  const next = index.prepare("SELECT MIN(at) AS at FROM alarms WHERE at > ?");
-  const name = index.prepare("INSERT OR IGNORE INTO names VALUES (?, ?, ?)");
-  const named = index.prepare("SELECT name FROM names WHERE kind = ? AND id = ?");
+  const rows = (sql: string, ...bindings: Array<Value>) => index.all(sql, bindings).rows;
   return {
-    open: (kind, id) => {
-      mkdirSync(join(folder, kind), { recursive: true });
-      return fileDatabase(join(folder, kind, `${id}.sqlite`));
-    },
-    setAlarm: (kind, id, of, at) =>
-      void (at === undefined ? unset.run(kind, id) : set.run(kind, id, of ?? null, at)),
-    alarm: (kind, id) => get.get(kind, id)?.["at"] as number | undefined,
+    open: (kind, id) => open(`${kind}/${id}`),
+    confirmed: () => index.confirmed(),
+    setAlarm: (kind, id, name, at) =>
+      void (at === undefined
+        ? rows("DELETE FROM alarms WHERE kind = ? AND id = ?", kind, id)
+        : rows("INSERT OR REPLACE INTO alarms VALUES (?, ?, ?, ?)", kind, id, name ?? null, at)),
+    alarm: (kind, id) => rows("SELECT at FROM alarms WHERE kind = ? AND id = ?", kind, id)[0]?.[0] as number | undefined,
     due: (now) => ({
-      due: due.all(now).map((row) => ({ ...row, name: row["name"] ?? undefined })) as never,
-      next: (next.get(now)?.["at"] ?? undefined) as number | undefined,
+      due: rows("SELECT kind, id, name, at FROM alarms WHERE at <= ? ORDER BY at", now).map(([kind, id, name, at]) => ({
+        kind: String(kind),
+        id: String(id),
+        ...(name !== null && { name: String(name) }),
+        at: Number(at),
+      })),
+      next: (rows("SELECT MIN(at) FROM alarms WHERE at > ?", now)[0]?.[0] ?? undefined) as number | undefined,
     }),
-    remember: (kind, id, of) => void name.run(kind, id, of),
-    nameOf: (kind, id) => named.get(kind, id)?.["name"] as string | undefined,
+    remember: (kind, id, name) => void rows("INSERT OR IGNORE INTO names VALUES (?, ?, ?)", kind, id, name),
+    nameOf: (kind, id) => rows("SELECT name FROM names WHERE kind = ? AND id = ?", kind, id)[0]?.[0] as string | undefined,
   };
 }
 
-function fileDatabase(path: string): Database {
+export function fileDatabase(path: string, settings = ""): Database {
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;" + settings);
   const prepared = new Map<string, StatementSync>();
   const total = db.prepare("SELECT total_changes() AS n");
   const changes = () => total.get()?.["n"] as number;
@@ -66,6 +70,7 @@ function fileDatabase(path: string): Database {
       return { columns: made.columns().map(({ name }) => name), rows, changes: changes() - before };
     },
     script: (sql) => db.exec(sql),
+    confirmed: () => undefined,
     get size() {
       const of = (what: string) => Object.values(db.prepare(`PRAGMA ${what}`).get() ?? {})[0] as number;
       return of("page_count") * of("page_size");

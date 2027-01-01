@@ -7,6 +7,7 @@ import { stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { Readable } from "node:stream";
 import type { BlobMeta, BlobStore } from "./ports.ts";
+import { settled } from "./gate.ts";
 import { LocalSocket } from "./sockets.ts";
 
 type Any = any;
@@ -75,7 +76,10 @@ globalThis.Request = new Proxy(PlainRequest, {
   construct: (Kind, [input, init], target) => Reflect.construct(Kind, [input, plainInit(init)], target),
 }) as Any;
 const plainFetch = globalThis.fetch;
-globalThis.fetch = (input: Any, init?: Any) => plainFetch(input, plainInit(init));
+globalThis.fetch = async (input: Any, init?: Any) => {
+  await settled();
+  return await plainFetch(input, plainInit(init));
+};
 
 class FixedLengthStream extends TransformStream {
   constructor(length: number | bigint) {

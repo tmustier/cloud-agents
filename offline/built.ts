@@ -17,7 +17,7 @@ import {
   utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, basename } from "node:path";
 import { parseEnv, promisify } from "node:util";
 import { Miniflare, MiniflareWorkerConfigSchema } from "miniflare";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -297,7 +297,7 @@ async function serveOnNode(of: {
 }): Promise<() => Promise<void>> {
   const args = [join(ROOT, "hosts/node/start.ts"), of.worker, of.state, String(of.port)];
   const child = spawn(process.execPath, args, {
-    env: { ...process.env, NODE_OPTIONS: "", ...of.env },
+    env: { ...process.env, NODE_OPTIONS: "", STATE_PREFIX: `${basename(of.state)}-${createHash("sha256").update(of.state).digest("hex").slice(0, 12)}/`, ...of.env },
     stdio: ["ignore", "inherit", "inherit"],
   });
   const kill = () => child.kill("SIGKILL");
