@@ -1,10 +1,7 @@
 import { watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { useListWrites } from "./list-writes.ts";
 import { heldKey, isActiveAction } from "./held-machine.ts";
-import { useHeld } from "./held.tsx";
-
-// agent-default (not a user rule): 2026-12-27 — how long ending a schedule or watch can be taken back.
-const HOLD_MS = 5000;
+import { HOLD_MS, useHeld } from "./held.tsx";
 
 /** A press on the same watch or schedule in the chat and on Scheduled is one press, with one Undo. */
 export function useEndings(agent: string) {

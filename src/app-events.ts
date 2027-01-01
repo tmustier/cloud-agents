@@ -42,6 +42,12 @@ function eventOf(value: unknown): AppEvent | undefined {
   return isJsonObject(details) ? [at, kind, path, details] : [at, kind, path];
 }
 
+const eventsIn = (values: ReadonlyArray<unknown>): Array<AppEvent> =>
+  values.flatMap((value) => {
+    const event = eventOf(value);
+    return event === undefined ? [] : [event];
+  });
+
 /** The batch in `text`, or undefined when it is too large or not one. An event that is none is left out. */
 export function parseAppBatch(text: string): AppBatch | undefined {
   if (text.length > MAX_BATCH_CHARS) {
@@ -72,9 +78,12 @@ export function parseAppBatch(text: string): AppBatch | undefined {
     n,
     device,
     build,
-    events: events.flatMap((event) => {
-      const read = eventOf(event);
-      return read === undefined ? [] : [read];
-    }),
+    events: eventsIn(events),
   };
+}
+
+/** The events of a batch as it was kept. */
+export function readAppEvents(text: string): Array<AppEvent> {
+  const events: unknown = JSON.parse(text);
+  return Array.isArray(events) ? eventsIn(events) : [];
 }

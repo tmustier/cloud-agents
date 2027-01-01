@@ -2427,6 +2427,7 @@ export class Agent extends DurableObject<Env> {
       agent,
       target,
       file: (path, context) => this.#fileAt(path, context),
+      pageUse: (window) => exports.Sessions.getByName(agent.owner).pageUse(window),
       kept: {
         get: (own) => this.ctx.storage.kv.get<JsonValue>(key(own)),
         put: (own, value) => this.ctx.storage.kv.put(key(own), value),

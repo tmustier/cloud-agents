@@ -233,6 +233,7 @@ Read [SECURITY.md](SECURITY.md) and [docs/guide/credentials-and-egress.md](docs/
 - **[Contributing & Local Tests](CONTRIBUTING.md)** — prerequisites, checks, and test suites
 - **[Behavioral Product Description](docs/product-description/README.md)** — outside-in specifications of each screen and interface
 - **[Features](docs/features.md)** — what agents can do as a list each deployment chooses, and how to add your own
+- **[Habits](docs/habits.md)** — how agents see how you use the page, and how a deployment fits the page to one person
 - **[Sandbox Providers](docs/sandbox-providers.md)** — Cloudflare Containers, E2B, and Sailbox comparison and machine contract
 - **[Build & Release Trust](docs/build-trust.md)** — dependency lockfiles, container digests, and release controls
 - **[State Checks & TLA+ Specs](specs/README.md)** — formal models (`SandboxLifecycle`, `AgentOrchestration`, `ApprovalLifecycle`, `ScheduleLifecycle`) and concurrency checks

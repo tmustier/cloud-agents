@@ -567,6 +567,27 @@ describe("what happened in the page", () => {
     expect(sql.exec("SELECT DISTINCT received_at FROM app_events").toArray()).toHaveLength(1);
   });
 
+  it("tells how the page was used, from visits whose recorder names what is pressed", () => {
+    const store = new SessionStore(nodeSql());
+    const visitOf = (visit: string, opened: { names?: true }) => {
+      const pressed = { control: `${visit}/Card Archive`, on: "button" };
+      for (const [n, events] of [
+        [[1000, "opened", "/", opened]],
+        [[3000, "tapped", "/", pressed]],
+      ].entries()) {
+        const batch = batchOf(events, { visit, n });
+        if (batch !== undefined) {
+          store.addAppBatch(batch, "r1", 4000);
+        }
+      }
+    };
+    visitOf("before", {});
+    visitOf("named", { names: true });
+    const text = store.pageUse({ from: 1, to: 5000 });
+    expect(text).toContain("named/Card Archive @ threads: 1×");
+    expect(text).not.toContain("before/Card");
+  });
+
   it("refuses what is no batch, and leaves out what is no event", () => {
     expect(parseAppBatch("no")).toBeUndefined();
     expect(batchOf([], { visit: 1 })).toBeUndefined();

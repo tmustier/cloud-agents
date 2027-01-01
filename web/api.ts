@@ -78,6 +78,9 @@ export type Directory = {
 // agent-default (not a user rule): 2026-12-26 — a sign-in or a connector may wait for its provider to answer.
 const PROVIDER_TIMEOUT_MS = 60_000;
 
+/** What the page sends without being asked to: what is being written, and how far its reader has read. */
+const BY_ITSELF = /^\/(?:drafts|push|app-events)\b|\/seen$/;
+
 let changes = 0;
 
 /** Whether the server still has to answer something that was sent to it. */
@@ -111,7 +114,11 @@ async function ask(path: string, init: RequestInit): Promise<Response> {
   }
   changes += 1;
   try {
-    return await asked;
+    const answer = await asked;
+    if (answer.ok && !BY_ITSELF.test(path)) {
+      note("did", { method: init.method, path });
+    }
+    return answer;
   } finally {
     changes -= 1;
   }

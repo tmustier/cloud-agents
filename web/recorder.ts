@@ -4,6 +4,7 @@ import { tryParseJsonObject } from "../src/parse.ts";
 import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { takeListMiss } from "./kept.ts";
+import { outcomeOf } from "./outcome-path.ts";
 import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
 import { DRAG_SURFACE } from "./haptics.ts";
 import { hearNotes } from "./note.ts";
@@ -36,6 +37,8 @@ const SLOW_ANSWER_MS = 2000;
 // agent-default (not a user rule): 2026-12-30 — a finger that moves less, for less long, taps.
 const TAP_PX = 10;
 const TAP_MS = 500;
+// agent-default (not a user rule): 2027-01-01 — how soon after a press a move is that press's doing.
+const CAUSED_MS = 1000;
 // agent-default (not a user rule): 2026-12-30 — how much of what the browser said of presses goes with an odd one.
 const NEWS_MS = 2000;
 const MOST_NEWS = 12;
@@ -97,6 +100,12 @@ function keep(name: string, value: string | undefined): void {
 const named = (element: Element): string => {
   const [first] = (element.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
   return first === undefined ? element.localName : `${element.localName}.${first}`;
+};
+
+/** Which control of the page `element` is in, as the build named it from the source (`scripts/control-names.ts`). */
+const controlOf = (element: Element | null | undefined): { control?: string } => {
+  const control = element?.closest("[data-control]")?.getAttribute("data-control");
+  return typeof control === "string" ? { control } : {};
 };
 
 /** Where an element is, never what it holds or is called, which may be what someone wrote. */
@@ -209,11 +218,15 @@ export function record(): () => void {
   let shownAt = performance.now();
   let busyUntil = 0;
 
-  const add = (kind: string, details?: JsonObject) => {
+  const add = (
+    kind: string,
+    details?: JsonObject,
+    from: readonly [at: number, path: string] = [Date.now(), location.pathname],
+  ) => {
     if (signal.aborted) {
       return;
     }
-    const event: AppEvent = [Date.now(), kind, location.pathname];
+    const event: AppEvent = [from[0], kind, from[1]];
     if (details !== undefined) {
       event.push(details);
     }
@@ -497,6 +510,7 @@ export function record(): () => void {
     keptThings: fromStorage(() => localStorage.length),
     hasWorker: "serviceWorker" in navigator && navigator.serviceWorker.controller !== null,
     recordedFrom: whole(performance.now()),
+    names: true,
     ...(navigation !== undefined && {
       how: navigation.type,
       firstByte: whole(navigation.responseStart),
@@ -585,6 +599,29 @@ export function record(): () => void {
   // Where the reader goes
 
   let response: { went: boolean; clickedOn?: Element | null } | undefined;
+  let lastAct: { by: "tap" | "hold" | "swipe" | "click" | "key" | "back"; at: number } | undefined;
+  const acted = (by: NonNullable<typeof lastAct>["by"]) => {
+    lastAct = { by, at: performance.now() };
+  };
+  /** What led to another place: a press or a key of the reader's, the browser's way back, or the page by itself. */
+  const causeOfMove = () => {
+    if (finger !== undefined) {
+      return Math.hypot(finger.toX - finger.x, finger.toY - finger.y) > TAP_PX ? "swipe" : "tap";
+    }
+    return lastAct !== undefined && performance.now() - lastAct.at < CAUSED_MS
+      ? lastAct.by
+      : "page";
+  };
+  window.addEventListener(
+    "popstate",
+    () => {
+      if (finger === undefined && causeOfMove() === "page") {
+        acted("back");
+      }
+    },
+    heard,
+  );
+  window.addEventListener("keydown", () => acted("key"), heard);
   let path = location.pathname;
   let loading: ReturnType<typeof setTimeout> | undefined;
   stops.push(
@@ -597,7 +634,7 @@ export function record(): () => void {
       if (response) {
         response.went = true;
       }
-      add("went", { from });
+      add("went", { from, by: causeOfMove() });
       watchFrames(1000, "went");
       const at = performance.now();
       clearTimeout(loading);
@@ -656,12 +693,21 @@ export function record(): () => void {
   // Writing: that, how much and how smoothly, never what
 
   let writing:
-    | { on: string | null; from: number; keys: number; deleted: number; slow: number; most: number }
+    | {
+        on: string | null;
+        control?: string;
+        from: number;
+        keys: number;
+        deleted: number;
+        slow: number;
+        most: number;
+      }
     | undefined;
   const startWriting = (element: Element | null) => {
     if (writing === undefined && element?.matches(WRITTEN) === true) {
       writing = {
         on: describe(element),
+        ...controlOf(element),
         from: performance.now(),
         keys: 0,
         deleted: 0,
@@ -817,6 +863,7 @@ export function record(): () => void {
     const { x, y, toX, toY, at, late, fingers, on } = finger;
     finger = undefined;
     const now = performance.now();
+    const liftedFrom = [Date.now(), location.pathname] as const;
     busyUntil = now + STILL_MS;
     touchedAt = now;
     // These answer the finger themselves, not a press: the haptic strip and an agent's screen.
@@ -825,6 +872,7 @@ export function record(): () => void {
     const said: JsonObject = {
       at: [whole(x), whole(y)],
       on: describe(pressed ?? on),
+      ...controlOf(on),
       ms: whole(now - at),
       ...(late > SLOW_PRESS_MS && { late: whole(late) }),
       ...(fingers > 1 && { fingers }),
@@ -835,6 +883,7 @@ export function record(): () => void {
     if (event.type === "touchcancel" || Math.hypot(toX - x, toY - y) > TAP_PX) {
       response = undefined;
       watchFrames(600, "finger");
+      acted("swipe");
       add("swiped", {
         ...said,
         by: [whole(toX - x), whole(toY - y)],
@@ -844,9 +893,11 @@ export function record(): () => void {
     }
     if (now - at > TAP_MS) {
       response = undefined;
+      acted("hold");
       add("held", said);
       return;
     }
+    acted("tap");
     const answer = response;
     // The press itself comes a moment after the finger has left, or never.
     setTimeout(() => {
@@ -858,7 +909,7 @@ export function record(): () => void {
       }
       const { clickedOn, went } = answer;
       const isHeard = clickedOn !== undefined || went || isOwn;
-      add("tapped", { ...said, ...(!isHeard && { isUnheard: true }) });
+      add("tapped", { ...said, ...(!isHeard && { isUnheard: true }) }, liftedFrom);
       if (
         pressed?.isConnected === true &&
         clickedOn?.isConnected === true &&
@@ -896,9 +947,11 @@ export function record(): () => void {
         clickedAt - touchedAt > STILL_MS
       ) {
         const element = elementOf(event.target);
+        acted("click");
         add("clicked", {
           at: [whole(event.clientX), whole(event.clientY)],
           on: describe(element?.closest(PRESSED) ?? element),
+          ...controlOf(element),
           ms: whole(event.timeStamp - clickedAt),
           news: newsUntil(clickedAt),
         });
@@ -965,6 +1018,10 @@ export function record(): () => void {
   hearNotes((kind, details) => {
     if (details === undefined) {
       add(kind);
+      return;
+    }
+    if (kind === "did") {
+      add(kind, { what: outcomeOf(details) });
       return;
     }
     const { error, under, path } = details;

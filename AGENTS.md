@@ -10,6 +10,10 @@ Durable Pi agents on Cloudflare Workers, Durable Objects and Containers (`cf 1.0
 - Keep platform credentials (provider keys, OAuth grants, GitHub and Cloudflare logins) and proxy secrets out of `Agent` Durable Objects and sandboxes. They live in `Control`; outbound requests from sandboxes and MCP clients get them injected in the stateless `Egress` entrypoint, and test copies' requests to Anthropic in the stateless Worker (`src/model-proxy.ts`). The exceptions are values the owner stores to be put in the sandbox on purpose, straight from `Egress`, never passing through an `Agent`: an environment secret (`secrets set --env`), and a secret typed into a page of its Chrome once the owner approves (`secrets set --card` or `--typed`).
 - Deploy only to the Cloudflare account named by `CLOUDFLARE_ACCOUNT_ID` in the untracked `.env`; never override it or deploy elsewhere.
 
+## Fitting the page to its owner
+
+`page_use` (load it with `tool_search`) says how your owner uses the page: where their time goes, which ways they take most and what each costs them, and which presses lead nowhere. It tells a hot path from a guess before a change to a screen, and whether the change helped after it. What would suit one person and get in another's way goes in `web/habits/`, so that other deployments can choose otherwise. Both are in `docs/habits.md`.
+
 ## Comments
 
 Delete narration, banners, commented-out code, and prose explaining our own code. Keep comments only for:

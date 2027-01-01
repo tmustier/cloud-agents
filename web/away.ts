@@ -5,13 +5,10 @@ import { useListWrites } from "./list-writes.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { heldKey, isActiveAction } from "./held-machine.ts";
 import type { HeldAction, LaterUntil } from "./held-machine.ts";
-import { useHeld } from "./held.tsx";
+import { HOLD_MS, useHeld } from "./held.tsx";
 import { dueWords } from "./later.ts";
 
 export type { LaterUntil } from "./held-machine.ts";
-
-// agent-default (not a user rule): 2026-12-27 — how long an agent that was archived can be had back in one press.
-const HOLD_MS = 5000;
 
 const laterOf = (until: LaterUntil): Omit<NonNullable<AgentRow["later"]>, "at"> =>
   until === "pin" ? { pin: true } : until === "news" ? {} : { until };

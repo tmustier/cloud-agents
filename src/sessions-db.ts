@@ -11,6 +11,7 @@ import type { FetchTexts } from "./session-export";
 import { archiveKey, gzipLines } from "./session-archive";
 import { archiveBefore, SessionStore, trimBefore } from "./sessions";
 import type { SqlValue } from "./sessions";
+import type { UseWindow } from "./page-use";
 import type { QueryResult } from "./session-query";
 import type { SandboxEvent } from "./sandbox-usage";
 import { REVISION } from "./revision";
@@ -89,6 +90,10 @@ export class Sessions extends DurableObject<Env> {
 
   e2bCosts(month: string) {
     return this.#store.e2bCosts(month);
+  }
+
+  pageUse(window: UseWindow): string {
+    return this.#store.pageUse(window);
   }
 
   keepAppBatch(batch: AppBatch): void {

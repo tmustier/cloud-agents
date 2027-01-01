@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { HABITS } from "./habits/enabled.ts";
 import { aheadOf } from "./sections.ts";
 
 const NONE: ReadonlySet<string> = new Set();
-// agent-default (not a user rule): 2026-12-30 — how long the page is out of sight, or behind another window, before its person looked away. He agreed to two minutes: 56 of 74 absences that day were shorter.
-const AWAY_MS = 2 * 60_000;
+const AWAY_MS = HABITS.lookedAwayMs;
 // agent-default (not a user rule): 2026-12-30 — until a phone has drawn the page it goes back to, so that rows are seen to leave.
 const DRAWN_MS = 400;
 

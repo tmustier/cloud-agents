@@ -12,6 +12,7 @@ import { testWorkers } from "./scripts/test-workers.ts";
 import { runtimeAssets } from "./scripts/guest-packages.ts";
 import { guestSkills } from "./scripts/guest-skills.ts";
 import { sailboxPackages } from "./scripts/sailbox-packages.ts";
+import { controlNames } from "./scripts/control-names.ts";
 import { installedPage } from "./scripts/page-worker.ts";
 import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
 import { partialFlagIndexes } from "./patches/pi-durable-partial-flag-indexes.ts";
@@ -52,6 +53,16 @@ const ownFeatures = process.env["CLOUD_AGENTS_FEATURES"]
       {
         find: /^\.\/features\/enabled$/,
         replacement: resolve(process.env["CLOUD_AGENTS_FEATURES"]),
+      },
+    ]
+  : [];
+
+// A deployment's own ways of the page, in place of `web/habits/enabled.ts` (docs/habits.md).
+const ownHabits = process.env["CLOUD_AGENTS_HABITS"]
+  ? [
+      {
+        find: /^\.\/habits\/enabled\.ts$/,
+        replacement: resolve(process.env["CLOUD_AGENTS_HABITS"]),
       },
     ]
   : [];
@@ -224,6 +235,7 @@ export default defineConfig((run) => ({
       piRoamCode,
       awsWithFetch,
       ...ownFeatures,
+      ...ownHabits,
     ],
   },
   ssr: { optimizeDeps: inDependencies },
@@ -271,6 +283,7 @@ export default defineConfig((run) => ({
         }
       },
     },
+    controlNames,
     fileReaders,
     touchIcon,
     namedFiles,

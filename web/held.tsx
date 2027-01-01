@@ -12,7 +12,9 @@ import {
   useState,
 } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
+import { HABITS } from "./habits/enabled.ts";
 import { useNow } from "./hooks.ts";
+import { note } from "./note.ts";
 import {
   commitAction,
   failAction,
@@ -67,8 +69,7 @@ type Held = {
   report: (result: string | Problem) => void;
 };
 
-// agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
-export const HOLD_MS = 5000;
+export const HOLD_MS = HABITS.undoMs;
 
 const REPORT = "report ";
 
@@ -265,6 +266,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     (key: string) => {
       const cancelled = cancelTimer(key);
       if (cancelled) {
+        note("took back");
         setActions((before) => undoAction(before, key, Date.now()).actions);
       }
       setProblems((before) => (before.has(key) ? without(before, key) : before));
@@ -349,6 +351,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
         return;
       }
       cancelTimer(key);
+      note("decided", { ms });
       setProblems((before) => (before.has(key) ? without(before, key) : before));
       const now = Date.now();
       const entry: Press = { said, about, ms, until: now + ms, answers, target };

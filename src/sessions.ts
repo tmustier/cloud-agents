@@ -2,7 +2,10 @@ import { head } from "./clip.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { checkerOf } from "./last-exchange";
-import type { AppBatch } from "./app-events";
+import { readAppEvents } from "./app-events";
+import type { AppBatch, AppEvent } from "./app-events";
+import { PageUse } from "./page-use";
+import type { UseWindow, VisitEvents } from "./page-use";
 import { isJsonObject } from "./parse";
 import { withoutSender } from "./pi-session/input";
 import { isAgentBusy } from "./protocol";
@@ -755,6 +758,26 @@ export class SessionStore {
       now - APP_BATCHES_MS,
       APP_BATCHES_FORGOTTEN,
     );
+  }
+
+  /** How the page was used, from the visits whose recorder names what is pressed: those before 1 January 2027 don't. */
+  pageUse(window: UseWindow): string {
+    const use = new PageUse(window);
+    let visit: VisitEvents & { events: Array<AppEvent> } = { visit: "", device: "", events: [] };
+    for (const row of this.#sql.exec<{ visit: string; device: string; events: string }>(
+      `SELECT visit, device, events FROM app_batches WHERE received_at >= ? AND visit NOT IN (
+         SELECT visit FROM app_batches WHERE n = 0 AND events NOT LIKE '%"names":true%')
+       ORDER BY visit, n`,
+      window.from,
+    )) {
+      if (row.visit !== visit.visit) {
+        use.addVisit(visit);
+        visit = { visit: row.visit, device: row.device, events: [] };
+      }
+      visit.events.push(...readAppEvents(row.events));
+    }
+    use.addVisit(visit);
+    return use.text();
   }
 
   /** Rewrites only the agents that changed: every query copies first, and Cloudflare bills each row written. */

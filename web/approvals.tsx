@@ -18,6 +18,7 @@ import { api } from "./api.ts";
 import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { ticks } from "./haptics.ts";
+import { HABITS } from "./habits/enabled.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
 import { useNarrow } from "./hooks.ts";
 
@@ -33,8 +34,7 @@ export type Approvals = {
   problem: Problem | undefined;
 };
 
-// agent-default (not a user rule): 2026-12-27 — how long a press can be taken back; longer for a yes, which nothing undoes.
-const HOLD_MS = { yes: 10_000, no: 5000 };
+const HOLD_MS = { yes: HABITS.undoYesMs, no: HABITS.undoMs };
 const EXIT_MS = 200;
 
 // agent-default (not a user rule): 2026-12-27 — a longer text is cut in the card until it is opened.

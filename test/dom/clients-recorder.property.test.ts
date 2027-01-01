@@ -135,6 +135,7 @@ it("neither kept nor posted recordings contain written words, names, blocked URL
           });
           note("unreachable", { path: `/${area}/marzipan`, error: message });
           note("refused", { path: `/${area}/marzipan`, status: 403 });
+          note("did", { method: "POST", path: `/${area}/marzipan?name=${text}` });
           const events = finish();
           expect(events.map(([, kind]) => kind)).toEqual(
             expect.arrayContaining([
@@ -145,6 +146,7 @@ it("neither kept nor posted recordings contain written words, names, blocked URL
               "blocked",
               "unreachable",
               "refused",
+              "did",
             ]),
           );
           expect(events.find(([, kind]) => kind === "wrote")?.[3]).toMatchObject({ keys: 1 });
@@ -603,4 +605,43 @@ it("says of a press without a touch what the browser said before it, and how lat
       }
     }),
   );
+});
+
+it("says which control a finger pressed, when and where it did, and what led to another place", () => {
+  const { main, button, finish } = visit();
+  main.dataset["control"] = "menu/Places main";
+  button.dataset["control"] = "agent-list/Item a";
+  const tick = document.createElement("label");
+  button.append(tick);
+  const stop = record();
+  try {
+    const touch = (type: string) =>
+      tick.dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true }), {
+          touches: type === "touchstart" ? [{}] : [],
+          changedTouches: [{ clientX: 10, clientY: 20 }],
+        }),
+      );
+    touch("touchstart");
+    vi.advanceTimersByTime(50);
+    const liftedAt = Date.now();
+    touch("touchend");
+    vi.advanceTimersByTime(20);
+    showInstead("/a/one");
+    note("did", { method: "POST", path: "/agents/0b1c/archive" });
+    vi.advanceTimersByTime(5000);
+    showInstead("/focus");
+    const events = finish();
+    const of = (kind: string) => events.filter((event) => event[1] === kind);
+    expect(of("tapped")).toMatchObject([
+      [liftedAt, "tapped", "/", { control: "agent-list/Item a" }],
+    ]);
+    expect(of("went").map((event) => event[3])).toEqual([
+      { from: "/", by: "tap" },
+      { from: "/a/one", by: "page" },
+    ]);
+    expect(of("did").map((event) => event[3])).toEqual([{ what: "POST /agents/:id/archive" }]);
+  } finally {
+    stop();
+  }
 });

@@ -11,6 +11,7 @@ import { parentOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { hasWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
 import { go, MODELS_PATH, newIn, useClosedByBack, useNarrow } from "./hooks.ts";
+import { note } from "./note.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
 import { SETTINGS_PARTS } from "./settings-parts.ts";
@@ -183,7 +184,13 @@ function toRun(event: KeyboardEvent): (() => void) | undefined {
   if (command === undefined) {
     return undefined;
   }
-  return mayAct(focus) && (!event.repeat || REPEATED.has(command.name)) ? command.run : nothing;
+  if (!mayAct(focus) || (event.repeat && !REPEATED.has(command.name))) {
+    return nothing;
+  }
+  return () => {
+    note("key", { command: command.name });
+    command.run();
+  };
 }
 
 function onKey(event: KeyboardEvent): void {

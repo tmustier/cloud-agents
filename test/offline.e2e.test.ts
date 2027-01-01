@@ -10949,6 +10949,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("tells agents which ways its reader takes through the page, by what is pressed and not whose it is", async () => {
+    const id = await start("Count the marzipan");
+    await says(id, "assistant", "You said:");
+    const { page, until, during } = await openThreads({ width: 402, height: 874 });
+    await during(async () => {
+      await page.enableTouch();
+      const row = `.list .row > a[data-agent="${id}"]`;
+      await until(`document.querySelector('${row}') !== null &&
+        performance.getEntriesByType("resource").some(({ name }) => name.includes("recorder"))`);
+      const { value } = await page.run(`(() => {
+        const { left, top, width, height } = document.querySelector('${row}').getBoundingClientRect();
+        return { x: left + width / 3, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(value)) {
+        throw new Error("The row has no place");
+      }
+      await page.touch("touchStart", Number(value["x"]), Number(value["y"]));
+      await page.touch("touchEnd");
+      await until(`location.pathname === "/a/${id}"`);
+      expect(
+        await found("SELECT path, details ->> 'control' FROM app_events WHERE kind = 'tapped'"),
+      ).toContainEqual(["/", "agent-list/Item a"]);
+      expect(
+        await found(
+          `SELECT details ->> 'from', details ->> 'by' FROM app_events WHERE kind = 'went' AND path = '/a/${id}'`,
+        ),
+      ).toContainEqual(["/", "tap"]);
+      const asked = await start('/tool_search {"query":"page_use"}\n/page_use {}');
+      await says(asked, "tool result", "- agent-list/Item a @ threads: 1×");
+      const results = JSON.stringify(
+        (await rows(`/agents/${asked}/transcript`)).filter((one) => one["role"] !== "user"),
+      );
+      expect(results).toContain("- threads → chat: 1× (tap 1)");
+      expect(results).not.toContain("marzipan");
+    });
+  });
+
   it("has an iPhone leave the page in place when the message box is pressed, with the caret at the press", async () => {
     const { page, until, during } = await openPage(
       "/new",

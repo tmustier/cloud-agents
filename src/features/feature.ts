@@ -1,4 +1,5 @@
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
+import type { UseWindow } from "../page-use";
 import type { JsonValue } from "../parse";
 
 type ToolContext = Parameters<ToolRegistration["execute"]>[2];
@@ -18,6 +19,8 @@ export type FeatureHost = {
     path: string,
     context: ToolContext,
   ) => Promise<{ bytes: Uint8Array; name: string } | { error: string }>;
+  /** How the agent's owner used the web page, in words, from what it recorded while they have that on. */
+  readonly pageUse: (window: UseWindow) => Promise<string>;
   /** The feature's own values, kept with the agent for as long as it lives. No other feature reads them. */
   readonly kept: {
     get(key: string): JsonValue | undefined;

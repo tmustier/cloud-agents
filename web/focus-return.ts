@@ -1,7 +1,7 @@
 import type { Item } from "./focus.ts";
+import { HABITS } from "./habits/enabled.ts";
 
-// agent-default (not a user rule): 2026-12-29 — how long the page is out of sight before it counts as opened again.
-export const AWAY_MS = 10 * 60_000;
+export const AWAY_MS = HABITS.openedAgainMs;
 
 /** Tracks whether the document is hidden and since when, independent of list polling. */
 export type VisibilityAwayState =
@@ -59,6 +59,7 @@ export function evaluateFocusReturn(
   },
 ): FocusReturnEvaluation {
   const opens =
+    HABITS.opensOnFocus &&
     input.isHome &&
     focus.phase === "armed" &&
     input.isReady &&
