@@ -2192,9 +2192,10 @@ fi`,
       [
         "bash",
         "-c",
-        'if [ -x /usr/local/bin/workspace-files ]; then exec nice -n 10 /usr/local/bin/workspace-files send "$2"; else exec nice -n 10 python3 -I -c "$1" send "$2"; fi',
+        'if [ -x /usr/local/bin/workspace-files ]; then exec nice -n 10 /usr/local/bin/workspace-files "$2" "$3"; else exec nice -n 10 python3 -I -c "$1" "$2" "$3"; fi',
         "bash",
         workspaceFiles,
+        "send",
         PIECES_CACHE,
       ],
       {
@@ -3533,9 +3534,10 @@ CHECK`);
     const command = [
       "bash",
       "-c",
-      'if [ -x /usr/local/bin/workspace-files ]; then exec /usr/local/bin/workspace-files write "$2"; else exec python3 -I -c "$1" write "$2"; fi',
+      'if [ -x /usr/local/bin/workspace-files ]; then exec /usr/local/bin/workspace-files "$2" "$3"; else exec python3 -I -c "$1" "$2" "$3"; fi',
       "bash",
       workspaceFiles,
+      "write",
       PIECES_CACHE,
     ];
     if (this.#machine.stageFile) {
