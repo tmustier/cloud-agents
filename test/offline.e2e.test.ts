@@ -5567,7 +5567,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await during(async () => {
         await until(`document.querySelector(".hero")?.checkVisibility() === true`);
-        for (const closesAfter of [100, 150, 200]) {
+        for (const closesAfter of [20, 70, 120]) {
           await until(`(() => {
             const box = document.querySelector(".reply-box [role=textbox]");
             if (box !== null && box === document.activeElement) {
@@ -5618,6 +5618,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
             let looking = requestAnimationFrame(look);
             document.activeElement.blur();
             menuButton.click();
+            // On its side a phone has no room for the cloud until its keyboard has gone.
+            while (main.clientHeight < ${size.height}) {
+              await new Promise(requestAnimationFrame);
+            }
             await new Promise((resolve) => setTimeout(resolve, ${closesAfter}));
             menuButton.click();
             while (main.dataset.menu !== undefined || main.dataset.cloudOut !== undefined) {
@@ -5629,7 +5633,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           if (!isJsonObject(value)) {
             throw new Error("Nothing seen of the cloud's way");
           }
-          const when = `at ${size.width} by ${size.height}, closed after ${closesAfter} ms`;
+          const when = `at ${size.width} by ${size.height}, closed ${closesAfter} ms after the keyboard`;
           expect(Number(value["frames"]), when).toBeGreaterThan(0);
           expect(Number(value["cut"]), `px between the card and the cut ${when}`).toBeLessThan(3);
           expect(Number(value["cloud"]), `px from where its home is now ${when}`).toBeLessThan(3);
