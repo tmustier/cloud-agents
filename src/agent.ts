@@ -7867,8 +7867,22 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  #helperRests = 0;
+
+  /** Asks again when a helper came to rest meanwhile, as the answer may be from before that. */
+  async #hasWorkBelow(record: AgentRecord): Promise<boolean> {
+    let asked: number;
+    let isWorkBelow: boolean;
+    do {
+      asked = this.#helperRests;
+      isWorkBelow = await this.#controlFor(record.owner).isWorkBelow(record.owner, record.id);
+    } while (isWorkBelow && asked !== this.#helperRests);
+    return isWorkBelow;
+  }
+
   /** An agent below this one came to rest, and has handed over what it owed. */
   async helperRested(): Promise<void> {
+    this.#helperRests += 1;
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined || activeRunOf(this.#turn()) !== undefined) {
       return;
@@ -7894,7 +7908,7 @@ export class Agent extends DurableObject<Env> {
     if (beforeThrough === undefined || answer === undefined) {
       return;
     }
-    if (await this.#controlFor(record.owner).isWorkBelow(record.owner, record.id)) {
+    if (await this.#hasWorkBelow(record)) {
       this.#applyTurn({ kind: "repliesHeld", through: beforeThrough });
       return;
     }
@@ -8270,7 +8284,13 @@ export class Agent extends DurableObject<Env> {
         .helperRested()
         .catch(() => {});
     }
-    if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
+    const isStillIdle = !busy && !(await this.#state()).busy;
+    if (
+      isStillIdle &&
+      this.#runnerTarget === undefined &&
+      this.sandbox.running &&
+      this.sandbox.dirty
+    ) {
       await this.sandbox.saveWorkspace().catch(() => {});
     }
     if (
