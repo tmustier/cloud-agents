@@ -233,7 +233,13 @@ To roll back, move `release` to an earlier commit with `git push --force origin 
 
 ### Building an image before testing
 
-You can optionally configure a separate Workers Builds project watching a `build-images` branch that prepares container inputs and builds/pushes images without deploying the Worker. Review its inputs as you would a release, because the build runs with your registry login.
+An image is named after the files that go into it, so a changed `container*` folder, or a new Chrome, needs one that isn't in the registry yet. Where Docker works, a deploy builds it. Cloud sandboxes can't: their Docker has no way to the internet.
+
+For those, connect a separate Workers Builds project that watches a `build-images` branch, with the deploy command `node scripts/prepare-container.mjs && node scripts/prepare-skills.mjs && node scripts/images.mjs`. It builds and publishes the images without deploying the Worker.
+
+`npm run test:e2e` and `npm run release` in a sandbox see to the rest before the tests begin (`scripts/build-images.ts`). When an image is missing they put the commit on `build-images` and wait for Cloudflare's build, or wait for one of the same files that is under way. A failed build ends them with its address.
+
+They ask by themselves only for commits on `main`, because the build runs with your registry login. For a commit that isn't there, review what goes into the image as you would a release, then run `npm run images -- --publish`. The same command builds again after a failure whose cause has passed.
 
 ### Releasing while agents work
 

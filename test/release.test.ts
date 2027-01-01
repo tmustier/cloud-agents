@@ -270,6 +270,19 @@ afterEach(() => {
 });
 
 describe("npm run release", () => {
+  it("says that an image is missing when that kept the live suite from beginning", async () => {
+    const cwd = clone("a");
+    const head = commit(cwd, "a.ts");
+    const run = release(cwd, "a", {
+      SUITE_HOOK: `if [ "$1" = test:e2e ]; then echo "images: not published: sandbox:12: the build failed: https://builds/1" >&2; exit 1; fi`,
+    });
+    expect(await run.status).toBe(1);
+    expect(run.output()).toContain(
+      "not released: test:e2e couldn't begin on " +
+        `${head.slice(0, 8)}, as an image is not published: sandbox:12: the build failed: https://builds/1`,
+    );
+  });
+
   it("lets two agents release at once, one after the other, each moving release only to what was tested", async () => {
     const a = clone("a");
     const b = clone("b");

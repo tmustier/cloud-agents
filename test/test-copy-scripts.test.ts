@@ -80,6 +80,7 @@ it("runs the preview and suite with the managed account, and stops before deploy
     executable("node_modules/.bin/wrangler", "echo 'Not logged in' >&2; exit 1");
     executable("node_modules/.bin/curl", `echo '{"result":{"subdomain":"preview"}}'`);
     const check = `test "$CLOUDFLARE_API_TOKEN" = set-by-cloud-agents && test "$CLOUDFLARE_ACCOUNT_ID" = ${account} || exit 1`;
+    executable("scripts/images.sh", `${check}\necho "images looked up"`);
     executable("scripts/deploy.sh", `${check}\necho "deployed $CLOUD_AGENTS_WORKER"`);
     executable("node_modules/.bin/vp", `${check}\necho "suite owner $CLOUD_AGENTS_OWNER"`);
     const run = (script: string, extra: Record<string, string> = {}) =>
@@ -104,7 +105,12 @@ it("runs the preview and suite with the managed account, and stops before deploy
     expect(preview.stdout).toContain("test_copy_login");
     const suite = run("test-e2e.sh");
     expect(suite.status, suite.stderr).toBe(0);
-    expect(suite.stdout).toContain("suite owner ada");
+    expect(suite.stdout).toBe("images looked up\nsuite owner ada\n");
+    executable("scripts/images.sh", "exit 1");
+    const withoutImages = run("test-e2e.sh");
+    expect(withoutImages.status).toBe(1);
+    expect(withoutImages.stdout).toBe("");
+    executable("scripts/images.sh", "true");
     writeFileSync(join(cwd, ".env"), `CLOUDFLARE_ACCOUNT_ID=${account}\nCLOUD_AGENTS_OWNER=ada\n`);
     for (const script of ["test-copy.sh", "test-e2e.sh"]) {
       const configured = run(script);

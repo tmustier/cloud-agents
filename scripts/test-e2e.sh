@@ -12,6 +12,8 @@ if [[ "${GH_TOKEN:-}" == added-by-egress ]]; then
     settings="$(node scripts/live-settings.mjs)"
     eval "$settings"
   fi
+  # Cloudflare builds what is missing, for longer than the tests give their deployment.
+  scripts/images.sh
 fi
 # Beside the run, as it changes nothing the run uses.
 node scripts/e2e-old-copies.mjs || echo 'Could not delete old kept test copies.' >&2 &

@@ -14,6 +14,7 @@ import {
   readlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { buildOnCloudflare, say } from "./build-images.ts";
 
 const account = process.env["CLOUDFLARE_ACCOUNT_ID"];
 if (!account || !/^[a-f0-9]{32}$/i.test(account)) {
@@ -56,15 +57,19 @@ function wrangler(args, stdio) {
 const REGISTRY = "registry.cloudflare.com";
 // agent-default (not a user rule): 2026-12-26
 const PUSH_ATTEMPTS = 4;
-const login = JSON.parse(
-  wrangler(
-    ["registries", "credentials", REGISTRY, "--pull", "--json"],
-    ["ignore", "pipe", "inherit"],
-  ),
-);
+
+/** The login ends after a quarter of an hour, which a build can take. */
+function signIn() {
+  return JSON.parse(
+    wrangler(
+      ["registries", "credentials", REGISTRY, "--pull", "--json"],
+      ["ignore", "pipe", "inherit"],
+    ),
+  );
+}
 
 /** The digest the registry holds for a tag, or undefined when it has none. Cloudflare runs only digest-pinned images. */
-async function digestOf(name, tag) {
+async function digestOf(login, name, tag) {
   const response = await fetch(`https://${REGISTRY}/v2/${account}/${name}/manifests/${tag}`, {
     method: "HEAD",
     headers: {
@@ -126,37 +131,77 @@ function buildAndPush(context, image) {
   }
 }
 
-for (const { variable, name, context } of IMAGES) {
-  const tag = fingerprint(context);
-  let digest = await digestOf(name, tag);
-  if (digest === undefined) {
+/** Whether Docker here can build. In a cloud sandbox it can't: it doesn't use the proxy, the only way to the internet. */
+function canBuild() {
+  if (process.env["WORKERS_CI"]) {
+    return true;
+  }
+  if (process.env["GH_TOKEN"] === "added-by-egress") {
+    return false;
+  }
+  try {
+    execFileSync("docker", ["version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function build({ name, tag, context }) {
+  for (let attempt = 1; ; attempt++) {
+    console.error(`Building ${name}:${tag}${attempt > 1 ? `, attempt ${attempt}` : ""}`);
     try {
-      execFileSync("docker", ["version"], { stdio: "ignore" });
-    } catch {
-      throw new Error(
-        `${name}:${tag} is not built yet and there is no Docker here to build it. Publish it with the build-images branch (README: Building an image before testing) or run scripts/test-copy.sh <name> on a machine with Docker and a Cloudflare login. Then retry here.`,
-      );
-    }
-    for (let attempt = 1; ; attempt++) {
-      console.error(`Building ${name}:${tag}${attempt > 1 ? `, attempt ${attempt}` : ""}`);
-      try {
-        buildAndPush(context, `${name}:${tag}`);
-        break;
-      } catch (error) {
-        // The registry sometimes times out on a layer's upload, and Docker gives up on the whole push. Built layers are
-        // cached, and pushed ones skipped, so trying again costs little.
-        if (attempt >= PUSH_ATTEMPTS) {
-          throw error;
-        }
+      buildAndPush(context, `${name}:${tag}`);
+      return;
+    } catch (error) {
+      // The registry sometimes times out on a layer's upload, and Docker gives up on the whole push. Built layers are
+      // cached, and pushed ones skipped, so trying again costs little.
+      if (attempt >= PUSH_ATTEMPTS) {
+        throw error;
       }
     }
-    digest = await digestOf(name, tag);
-    if (digest === undefined) {
-      throw new Error(`${name}:${tag} was built but is not in the registry`);
-    }
-  } else {
-    console.error(`${name}:${tag} is already built`);
   }
-  const ref = `${REGISTRY}/${account}/${name}@${digest}`;
+}
+
+const images = IMAGES.map((image) => ({ ...image, tag: fingerprint(image.context) }));
+const digests = new Map();
+
+/** The images that the registry doesn't have. */
+async function missing() {
+  const login = signIn();
+  for (const { name, tag } of images.filter((image) => !digests.has(image.name))) {
+    const digest = await digestOf(login, name, tag);
+    if (digest !== undefined) {
+      digests.set(name, digest);
+    }
+  }
+  return images.filter(({ name }) => !digests.has(name));
+}
+
+const named = (list) => list.map(({ name, tag }) => `${name}:${tag}`);
+const unpublished = await missing();
+for (const { name, tag } of images.filter((image) => !unpublished.includes(image))) {
+  console.error(`${name}:${tag} is already built`);
+}
+if (unpublished.length > 0 && canBuild()) {
+  for (const image of unpublished) {
+    build(image);
+  }
+  const [lost] = await missing();
+  if (lost !== undefined) {
+    throw new Error(`${lost.name}:${lost.tag} was built but is not in the registry`);
+  }
+} else if (unpublished.length > 0) {
+  const names = named(unpublished).join(", ");
+  say(`${names} isn't published yet`);
+  try {
+    await buildOnCloudflare(async () => named(await missing()), process.argv.includes("--publish"));
+  } catch (error) {
+    say(`not published: ${names}: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+}
+for (const { variable, name } of images) {
+  const ref = `${REGISTRY}/${account}/${name}@${digests.get(name)}`;
   console.log(`export ${variable}='${ref.replaceAll("'", String.raw`'\''`)}'`);
 }

@@ -734,7 +734,13 @@ function stopChildren(): void {
   }
 }
 
-type Outcome = { ok: boolean; cases: Array<string>; minutes: number };
+type Outcome = {
+  ok: boolean;
+  cases: Array<string>;
+  minutes: number;
+  /** Why the suite never began, when that is so: an image it needs isn't there. */
+  blocked?: string;
+};
 
 async function runSuite(suite: string, commit: string, args: Array<string> = []): Promise<Outcome> {
   const name = args.length === 0 ? suite : `${suite}-again`;
@@ -758,10 +764,12 @@ async function runSuite(suite: string, commit: string, args: Array<string> = [])
     },
   );
   children.add(proc);
+  let blocked: string | undefined;
   for (const stream of [proc.stdout, proc.stderr]) {
     stream.pipe(out, { end: false });
     createInterface({ input: stream }).on("line", (line) => {
-      if (/Waiting for a model sign-in|\] signed in/.test(line)) {
+      blocked ??= /^images: (not published: .+)$/.exec(line)?.[1];
+      if (/Waiting for a model sign-in|\] signed in|^images: /.test(line)) {
         process.stdout.write(`${line}\n`);
       }
     });
@@ -785,7 +793,12 @@ async function runSuite(suite: string, commit: string, args: Array<string> = [])
     say(
       `${suite} failed (${status}) on ${short(commit)} after ${minutes} min. The end of ${log}:\n${text.slice(-3000)}`,
     );
-    return { ok: false, cases: last.includes(commit) ? casesIn(last) : [], minutes };
+    return {
+      ok: false,
+      cases: last.includes(commit) ? casesIn(last) : [],
+      minutes,
+      ...(blocked !== undefined && { blocked }),
+    };
   }
   say(`${suite} passed on ${short(commit)} in ${minutes} min`);
   return { ok: true, cases: [], minutes };
@@ -1019,12 +1032,15 @@ async function release(full: boolean): Promise<number> {
           ? undefined
           : await retryKnown(suite, commit, outcome.cases);
       if (!outcome.ok && retried === undefined) {
-        failed ??= suite;
+        failed ??=
+          outcome.blocked === undefined
+            ? `${suite} didn't pass on ${short(commit)}`
+            : `${suite} couldn't begin on ${short(commit)}, as an image is ${outcome.blocked}`;
         stopChildren();
         if (!lostTurn) {
           await keepReceipt(
             commit,
-            `${when(Date.now())} ${suite} failed on ${commit} by ${holder} after ${outcome.minutes} min`,
+            `${when(Date.now())} ${suite} ${outcome.blocked === undefined ? "failed" : "couldn't begin"} on ${commit} by ${holder} after ${outcome.minutes} min`,
           );
         }
         return;
@@ -1070,7 +1086,7 @@ async function release(full: boolean): Promise<number> {
       await keepReceipt(commit, line);
     }
     if (failed !== undefined && !lostTurn) {
-      say(`not released: ${failed} didn't pass on ${short(commit)}`);
+      say(`not released: ${failed}`);
       return 1;
     }
     const isHeld = await reach(() => {

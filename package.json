@@ -35,6 +35,7 @@
     "test:e2e": "node scripts/check-run.ts 'scripts/test-e2e.sh'",
     "test:e2e:smoke": "node scripts/check-run.ts 'scripts/test-e2e.sh --tagsFilter smoke'",
     "test:e2e:delete": "scripts/test-e2e-delete.sh",
+    "images": "scripts/images.sh",
     "release": "node scripts/release.ts"
   },
   "dependencies": {
