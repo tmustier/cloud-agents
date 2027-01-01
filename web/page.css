@@ -7963,8 +7963,9 @@ dialog.later h2 {
   visibility: hidden;
 }
 
+/* In front of all that is in the list, also of a notice that stays at its top. */
 .tugging {
-  z-index: 1;
+  z-index: 3;
   pointer-events: none;
 }
 
