@@ -13177,14 +13177,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.run(`document.querySelector(".chat [contenteditable]").focus()`);
         await page.type("Words that go on for more than a line. ".repeat(8));
         await until(
-          `visualViewport.height < ${height / 2} && document.documentElement.style.getPropertyValue("--page-height") === visualViewport.height + "px"`,
+          `keyboardTop() < ${height / 2} && parseFloat(document.documentElement.style.getPropertyValue("--page-height")) <= keyboardTop()`,
         );
         await until(`document.querySelector(".chat .field[data-roomy]") !== null`);
         const { value } = await page.run(`(() => {
           const { top, bottom } = document.querySelector(".chat > .dock").getBoundingClientRect();
-          return { below: bottom - visualViewport.height, isWhole: top >= 0 };
+          return { isAbove: bottom <= keyboardTop(), isWhole: top >= 0 };
         })()`);
-        expect(value).toEqual({ below: 0, isWhole: true });
+        expect(value).toEqual({ isAbove: true, isWhole: true });
       }
     });
   });

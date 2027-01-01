@@ -1078,7 +1078,7 @@ main > .place {
       margin-inline-end: 0;
     }
 
-    .box:has(.dictation, .voice ~ .voice) .field > [role="presentation"] {
+    .box:has(.dictation, .voice) .field > [role="presentation"] {
       max-block-size: 40px;
     }
 
