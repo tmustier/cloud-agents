@@ -1,3 +1,5 @@
 2027-01-01T13:17:20Z test:ui failed on 7f28135edeb11b5e3fcd5b05e9f17876de0683c7 by 640ba066-604a-4295-ad11-fc80d5be9ff8 after 2.5 min
 
 2027-01-01T13:15:25Z check passed on 7f28135edeb11b5e3fcd5b05e9f17876de0683c7 by 640ba066-604a-4295-ad11-fc80d5be9ff8 in 0.5 min (https://github.com/tmustier/cloud-agents/actions/runs/53143585344)
+
+2027-01-01T13:17:02Z test:loads passed on 7f28135edeb11b5e3fcd5b05e9f17876de0683c7 by 640ba066-604a-4295-ad11-fc80d5be9ff8 in 2.1 min (https://github.com/tmustier/cloud-agents/actions/runs/53143585344)
