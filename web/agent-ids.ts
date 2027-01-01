@@ -7,6 +7,26 @@ export const ID_IN_TEXT =
 export const AGENT_PATH =
   /^\/a\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/;
 
+const prefixIndex = new WeakMap<ReadonlyArray<Pick<AgentRow, "id">>, Map<string, string | null>>();
+
+function prefixesOf(agents: ReadonlyArray<Pick<AgentRow, "id">>): Map<string, string | null> {
+  const cached = prefixIndex.get(agents);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const map = new Map<string, string | null>();
+  for (const { id } of agents) {
+    const prefix = id.slice(0, 8);
+    if (map.has(prefix)) {
+      map.set(prefix, null);
+    } else {
+      map.set(prefix, id);
+    }
+  }
+  prefixIndex.set(agents, map);
+  return map;
+}
+
 /**
  * The agent `text` names: a whole agent id, or the first eight characters of exactly one known agent's. A whole id of
  * an agent the page doesn't list, such as an archived one, is still that agent.
@@ -21,8 +41,7 @@ export function agentIdOf(
   if (!SHORT.test(text)) {
     return undefined;
   }
-  const found = agents.filter((agent) => agent.id.startsWith(text));
-  return found.length === 1 ? found[0]?.id : undefined;
+  return prefixesOf(agents).get(text) ?? undefined;
 }
 
 /** Whether an address is a file on an agent's own machine, which nobody else can open. */

@@ -185,10 +185,11 @@ const StartedRow = memo(function StartedRow({
   below: number;
   now: number;
 }) {
+  const leaf = useMemo(() => ({ agent, children: [] }), [agent]);
   return (
     <li>
       <AgentLink agent={agent.id} className="started-row">
-        <NodeSign node={{ agent, children: [] }} now={now} />
+        <NodeSign node={leaf} now={now} />
         <span className="name">{agent.name}</span>
         {agent.status !== "running" && <time>{ago(agent.updatedAt, now)}</time>}
         <span className="line">

@@ -69,10 +69,20 @@ function rememberPlace(place: Place): void {
 
 /** `places` with the projects of the newest agents first. */
 function byUse(places: ReadonlyArray<Place>, agents: ReadonlyArray<AgentRow>): Array<Place> {
-  const order = [...new Set(agents.flatMap(({ project }) => project?.id ?? []))];
+  const order = new Map<string, number>();
+  for (const { project } of agents) {
+    if (project !== undefined && !order.has(project.id)) {
+      order.set(project.id, order.size);
+    }
+  }
   const rank = (place: Place) => {
-    const at = order.indexOf(placeKey(place));
-    return place.kind === "any" ? -2 : place.kind === "none" ? -1 : at === -1 ? order.length : at;
+    if (place.kind === "any") {
+      return -2;
+    }
+    if (place.kind === "none") {
+      return -1;
+    }
+    return order.get(placeKey(place)) ?? order.size;
   };
   return places.toSorted((a, b) => rank(a) - rank(b));
 }
@@ -153,7 +163,10 @@ export function NewAgent({
   // The device knows the place picked last only by its mark, so its name waits for the lists.
   const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
   const named = asked === undefined ? undefined : askedPlace(asked, places);
-  const last = asked === undefined ? (places ?? [ANYWHERE, NOWHERE]).find(wasLast) : undefined;
+  const last = useMemo(
+    () => (asked === undefined ? (places ?? [ANYWHERE, NOWHERE]).find(wasLast) : undefined),
+    [asked, places],
+  );
   const place = picks ?? named ?? last ?? (asked === undefined && !hasLast ? ANYWHERE : NOWHERE);
   const isFinding =
     picks === undefined &&
@@ -257,8 +270,8 @@ export function NewAgent({
           kept === undefined
             ? undefined
             : hold({ kind: "say", key, written: kept, body: bodyWith(uploadedIn(kept)), row });
-        const body = bodyWith((await files?.()) ?? []);
-        await ready;
+        const [uploadedIds] = await Promise.all([files?.(), ready]);
+        const body = bodyWith(uploadedIds ?? []);
         if (kept === undefined) {
           return api.say(body);
         }
@@ -346,9 +359,8 @@ export function NewAgent({
         const body = await bodyWith(uploadedIn(kept));
         held = hold({ kind: "start", key, written: kept, body, row });
       }
-      const ids = (await files?.()) ?? [];
-      await ready;
-      return bodyWith(ids);
+      const [uploadedIds] = await Promise.all([files?.(), ready]);
+      return bodyWith(uploadedIds ?? []);
     };
     starting.current = startAgent(shown, asked, {
       brings,
@@ -492,10 +504,10 @@ export function NewAgent({
             const follow = liveCall.handoff();
             setSending(!leaves);
             try {
-              if (inCall) {
-                await loadChat();
-              }
-              const id = await (place.kind === "any" ? sayIt(message) : start(message, true));
+              const [, id] = await Promise.all([
+                inCall ? loadChat() : Promise.resolve(),
+                place.kind === "any" ? sayIt(message) : start(message, true),
+              ]);
               if (!leaves && id !== undefined) {
                 show(id, from, follow);
               }

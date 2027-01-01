@@ -9,7 +9,15 @@ export function useRoomy(
   stops: boolean,
   voice: boolean,
 ): void {
-  useLayoutEffect(() => fit(field.current), [field, message, stops, voice]);
+  // When `data-roomy` is off, wrapping to >= 1.5 lines changes `prompt`'s height and triggers the ResizeObserver
+  // before paint, so typing single-line text avoids forcing synchronous layout on every keystroke.
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (element !== null && element.hasAttribute("data-roomy")) {
+      fit(element);
+    }
+  }, [field, message]);
+  useLayoutEffect(() => fit(field.current), [field, stops, voice]);
   useEffect(() => {
     const element = field.current;
     const prompt = element?.querySelector('[role="textbox"]');

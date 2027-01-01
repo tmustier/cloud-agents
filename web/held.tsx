@@ -129,7 +129,26 @@ const scrollerOf = (element: HTMLElement): HTMLElement | undefined => {
 export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknown): void {
   const last = useRef<{ state: unknown; height: number }>({ state, height: 0 });
   const active = useRef<Animation | undefined>(undefined);
-  useEffect(() => () => active.current?.cancel(), []);
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null || typeof ResizeObserver === "undefined") {
+      return () => active.current?.cancel();
+    }
+    const observer = new ResizeObserver((entries) => {
+      if (active.current !== undefined) {
+        return;
+      }
+      const entry = entries[0];
+      const box = entry?.borderBoxSize?.[0]?.blockSize;
+      const height = box !== undefined && box > 0 ? box : element.getBoundingClientRect().height;
+      last.current = { state: last.current.state, height };
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      active.current?.cancel();
+    };
+  }, [ref]);
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) {
@@ -140,7 +159,7 @@ export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknow
     }
     const prev = last.current;
     if (prev.state === state) {
-      if (active.current === undefined) {
+      if (prev.height === 0 && active.current === undefined) {
         last.current = { state, height: element.getBoundingClientRect().height };
       }
       return;

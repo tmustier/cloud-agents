@@ -488,6 +488,39 @@ function isSwipingRow(element: HTMLElement): boolean {
  * Captures live sidebar item geometry immediately before each React commit and animates cross-section
  * glides, displaced siblings, exiting ghosts, scroll anchoring, and semantic arrival washes.
  */
+const VIEW_BUFFER_PX = 650;
+
+function visibleRange(
+  elements: ReadonlyArray<HTMLElement>,
+  minTop: number,
+  maxBottom: number,
+): [number, number] {
+  const count = elements.length;
+  if (count === 0) {
+    return [0, 0];
+  }
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const el = elements[mid];
+    if (el !== undefined && el.getBoundingClientRect().bottom < minTop) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  let end = lo;
+  while (end < count) {
+    const el = elements[end];
+    if (el !== undefined && el.getBoundingClientRect().top > maxBottom) {
+      break;
+    }
+    end += 1;
+  }
+  return [lo, end];
+}
+
 export class FlipScope extends Component<FlipScopeProps> {
   private readonly animations = new Set<Animation>();
   private readonly spatialAnimations = new Map<Animation, HTMLElement>();
@@ -605,10 +638,26 @@ export class FlipScope extends Component<FlipScopeProps> {
     const items = new Map<string, MeasuredItem>();
     const ghosts: Array<GhostSpec> = [];
 
-    for (const element of scroller.querySelectorAll<HTMLElement>("[data-flip-id]")) {
-      if (element.hasAttribute("data-flip-ghost")) {
-        continue;
+    const allElements = [...scroller.querySelectorAll<HTMLElement>("[data-flip-id]")].filter(
+      (element) => !element.hasAttribute("data-flip-ghost"),
+    );
+    const minY = scrollerRect.top - VIEW_BUFFER_PX;
+    const maxY = scrollerRect.bottom + VIEW_BUFFER_PX;
+    const [startIdx, endIdx] = visibleRange(allElements, minY, maxY);
+    const measuredSet = new Set<HTMLElement>();
+    for (let i = startIdx; i < endIdx; i += 1) {
+      const el = allElements[i];
+      if (el !== undefined) {
+        measuredSet.add(el);
       }
+    }
+    for (const el of allElements) {
+      if (el.dataset["flipId"]?.startsWith("head:")) {
+        measuredSet.add(el);
+      }
+    }
+
+    for (const element of measuredSet) {
       const id = element.dataset["flipId"];
       if (id === undefined) {
         continue;
@@ -694,18 +743,35 @@ export class FlipScope extends Component<FlipScopeProps> {
       return;
     }
 
+    const allNextElements = [...scroller.querySelectorAll<HTMLElement>("[data-flip-id]")].filter(
+      (element) => !element.hasAttribute("data-flip-ghost"),
+    );
+    const scrollerRectBefore = scroller.getBoundingClientRect();
+    const [nextStart, nextEnd] = visibleRange(
+      allNextElements,
+      scrollerRectBefore.top - VIEW_BUFFER_PX,
+      scrollerRectBefore.bottom + VIEW_BUFFER_PX,
+    );
     const elements = new Map<string, HTMLElement>();
-    for (const element of scroller.querySelectorAll<HTMLElement>("[data-flip-id]")) {
-      if (element.hasAttribute("data-flip-ghost")) {
-        continue;
+    for (let i = nextStart; i < nextEnd; i += 1) {
+      const element = allNextElements[i];
+      const id = element?.dataset["flipId"];
+      if (element !== undefined && id !== undefined) {
+        elements.set(id, element);
       }
+    }
+    for (const element of allNextElements) {
       const id = element.dataset["flipId"];
-      if (id !== undefined) {
+      if (id !== undefined && (id.startsWith("head:") || snapshot.items.has(id))) {
         elements.set(id, element);
       }
     }
 
     for (const [id, nextMeta] of this.props.meta) {
+      const element = elements.get(`agent:${id}`);
+      if (element === undefined) {
+        continue;
+      }
       const prevMeta = prevProps.meta.get(id);
       const isKeptRelease = prevProps.selected === id && this.props.selected !== id;
       const arrival = classifyArrival(
@@ -715,10 +781,6 @@ export class FlipScope extends Component<FlipScopeProps> {
         nextMeta.mark,
         isKeptRelease,
       );
-      const element = elements.get(`agent:${id}`);
-      if (element === undefined) {
-        continue;
-      }
       if (arrival !== undefined) {
         this.markArrival(element, arrival);
       }

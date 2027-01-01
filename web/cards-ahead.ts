@@ -217,14 +217,21 @@ export async function readCards(
   inFocus: boolean,
   signal: AbortSignal,
 ): Promise<void> {
-  for (const [index, card] of cards.entries()) {
-    if (signal.aborted) {
-      return;
-    }
-    if (card.kind !== "missed") {
-      await readSinceAsked(card.agent, inFocus && index === 0);
-    }
+  if (signal.aborted) {
+    return;
   }
+  const [first, ...rest] = cards;
+  if (first !== undefined && first.kind !== "missed") {
+    await readSinceAsked(first.agent, inFocus);
+  }
+  if (signal.aborted || rest.length === 0) {
+    return;
+  }
+  await Promise.all(
+    rest.map((card) =>
+      card.kind !== "missed" ? readSinceAsked(card.agent, false) : Promise.resolve(),
+    ),
+  );
 }
 
 /** Has what the card `at` in Focus and those after it say ready before they are looked at, and the pictures of the next. */
@@ -251,11 +258,23 @@ export function useCardsAhead(
       const { signal } = (looking = new AbortController());
       const inFocus = place === "focus";
       handOver(inFocus ? cards.slice(0, 2).flatMap(picturesOn) : []);
-      await readCards(cards, inFocus, signal);
-      const [, next] = cards;
-      if (inFocus && next !== undefined) {
-        await readAhead(picturesOn(next), signal);
+      const [first, next, ...tail] = cards;
+      if (first !== undefined && first.kind !== "missed") {
+        await readSinceAsked(first.agent, inFocus);
       }
+      if (signal.aborted) {
+        return;
+      }
+      const nextRead =
+        next !== undefined && next.kind !== "missed"
+          ? readSinceAsked(next.agent, false).then(() =>
+              inFocus && !signal.aborted ? readAhead(picturesOn(next), signal) : undefined,
+            )
+          : Promise.resolve();
+      const tailReads = tail.map((card) =>
+        card.kind !== "missed" ? readSinceAsked(card.agent, false) : Promise.resolve(),
+      );
+      await Promise.all([nextRead, ...tailReads]);
     };
     const look = () => void read();
     look();

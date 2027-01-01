@@ -49,15 +49,12 @@ async function keep(answer) {
     await cache.put("/", answer.clone());
   }
   const wanted = new Set(["/", ...needed]);
-  for (const [path, request] of files) {
-    if (!wanted.has(path)) {
-      try {
-        await cache.delete(request, { ignoreVary: true });
-      } catch {
-        // Cache Storage can refuse cleanup after the complete page has already committed.
-        break;
-      }
-    }
+  const stale = [...files].flatMap(([path, request]) => (wanted.has(path) ? [] : [request]));
+  if (stale.length > 0) {
+    // Cache Storage can refuse cleanup after the complete page has already committed.
+    await Promise.allSettled(
+      stale.map(async (request) => cache.delete(request, { ignoreVary: true })),
+    );
   }
   return true;
 }

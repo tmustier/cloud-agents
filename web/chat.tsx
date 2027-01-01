@@ -70,6 +70,7 @@ import {
   NodesContext,
   nodesOf,
   Retrying,
+  SharedAgentContext,
   SupersededViewsContext,
 } from "./chat-rows.tsx";
 import { supersededUiViews } from "../src/ui-views.ts";
@@ -378,6 +379,10 @@ export function Chat({
     () => known && prepareTurns(known.entries, names, me, agent?.owner),
     [known, names, me, agent?.owner],
   );
+  const settledRows = useMemo(
+    () => (drawTurns === undefined ? [] : drawTurns(IDLE, false)),
+    [drawTurns],
+  );
   const rows = useMemo(
     () => (live === undefined || drawTurns === undefined ? [] : drawTurns(live, isOpen)),
     [drawTurns, live, isOpen],
@@ -427,14 +432,14 @@ export function Chat({
       asks[0].secret === undefined &&
       asks[0].connect === undefined &&
       !hasShown(asks[0])
-        ? lastSent(rows)
+        ? lastSent(settledRows)
         : undefined,
-    [asks, isAsked, rows],
+    [asks, isAsked, settledRows],
   );
   const askedContext = useMemo(() => {
-    const now = askedNow(rows, isAsked ? asks : []);
+    const now = askedNow(settledRows, isAsked ? asks : []);
     return guess === undefined ? now : { ...now, files: new Set([...now.files, guess.id]) };
-  }, [asks, guess, isAsked, rows]);
+  }, [asks, guess, isAsked, settledRows]);
   const lastRow = rows.at(-1);
   /** The answer that the open questions belong to: they stand under its first paragraph. */
   const leading =
@@ -1267,10 +1272,13 @@ export function Chat({
     const signal = written === undefined ? undefined : holdNow(written);
     const deliver = async (waits: (why: string) => void) => {
       try {
-        const ids = (await files?.()) ?? [];
-        await ready;
-        await decided;
-        await sendPicked(id, isAsked ? asks : []);
+        const [uploadedIds] = await Promise.all([
+          files?.(),
+          ready,
+          decided,
+          sendPicked(id, isAsked ? asks : []),
+        ]);
+        const ids = uploadedIds ?? [];
         const body = bodyWith(ids);
         const ask = (attempt?: AbortSignal) => api.send(id, body, attempt);
         if (written === undefined) {
@@ -1493,8 +1501,8 @@ export function Chat({
   const seesPanel = activePanel !== undefined;
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
   const renderedPanel = useRetained(activePanel, seesPanel || (isRoomy && panelPresence.mounted));
-  const supersededViews = useMemo(() => supersededUiViews(rows), [rows]);
-  const lastDesktop = useMemo(() => newestDesktop(rows), [rows]);
+  const supersededViews = useMemo(() => supersededUiViews(settledRows), [settledRows]);
+  const lastDesktop = useMemo(() => newestDesktop(settledRows), [settledRows]);
   // An open picture of it keeps the machine up, so a chat that rests holds none.
   const liveDesktop = hasDesktop && busy && !seesPanel ? lastDesktop : undefined;
   const goOn =
@@ -1791,68 +1799,71 @@ export function Chat({
               ))}
             <Sizing value={opened === undefined ? views.hold : undefined}>
               <LiveAnswersContext value={access === "view" ? undefined : answers}>
-                <AgentsContext value={agents}>
-                  <AgentIdsContext value={ids}>
-                    <AskedContext value={askedContext}>
-                      <NodesContext value={nodes}>
-                        <LiveDesktopContext value={liveDesktop}>
-                          <SupersededViewsContext value={supersededViews}>
-                            {shownRows.map((row, index) => {
-                              const promotedGap =
-                                row.kind === "turn" && row.key.startsWith("turn-")
-                                  ? gapByAfter.get(Number(row.key.slice(5)))
-                                  : undefined;
-                              const stepLoader =
-                                index === 0 &&
-                                hasTopStepGap &&
-                                row.kind === "turn" &&
-                                known?.earlier !== undefined
-                                  ? () =>
-                                      known.earlier !== undefined && loadEarlierSteps(known.earlier)
-                                  : promotedGap !== undefined
-                                    ? () => loadEarlierSteps(promotedGap.through, promotedGap)
+                <SharedAgentContext value={agent?.access !== undefined}>
+                  <AgentsContext value={agents}>
+                    <AgentIdsContext value={ids}>
+                      <AskedContext value={askedContext}>
+                        <NodesContext value={nodes}>
+                          <LiveDesktopContext value={liveDesktop}>
+                            <SupersededViewsContext value={supersededViews}>
+                              {shownRows.map((row, index) => {
+                                const promotedGap =
+                                  row.kind === "turn" && row.key.startsWith("turn-")
+                                    ? gapByAfter.get(Number(row.key.slice(5)))
                                     : undefined;
-                              const trailingGap =
-                                row.kind === "message" && shownRows[index + 1]?.kind !== "turn"
-                                  ? gapByAfter.get(row.entry)
-                                  : undefined;
-                              return (
-                                <Fragment key={row.key}>
-                                  <ChatRow
-                                    row={row}
-                                    agent={id}
-                                    reader={reader}
-                                    onQuote={access === "view" ? undefined : quote}
-                                    onChange={access === "view" ? undefined : change}
-                                    going={busy && index === newestRow}
-                                    whole={whole}
-                                    target={target}
-                                    part={row === leading ? "lead" : undefined}
-                                    earlierSteps={stepLoader}
-                                    earlierPending={action.pending}
-                                    {...(index === newestRow && !busy && { landings: tracked })}
-                                  />
-                                  {trailingGap !== undefined && (
-                                    <button
-                                      type="button"
-                                      className="plain earlier-steps"
-                                      disabled={action.pending}
-                                      onClick={() =>
-                                        loadEarlierSteps(trailingGap.through, trailingGap)
-                                      }
-                                    >
-                                      Show earlier steps
-                                    </button>
-                                  )}
-                                </Fragment>
-                              );
-                            })}
-                          </SupersededViewsContext>
-                        </LiveDesktopContext>
-                      </NodesContext>
-                    </AskedContext>
-                  </AgentIdsContext>
-                </AgentsContext>
+                                const stepLoader =
+                                  index === 0 &&
+                                  hasTopStepGap &&
+                                  row.kind === "turn" &&
+                                  known?.earlier !== undefined
+                                    ? () =>
+                                        known.earlier !== undefined &&
+                                        loadEarlierSteps(known.earlier)
+                                    : promotedGap !== undefined
+                                      ? () => loadEarlierSteps(promotedGap.through, promotedGap)
+                                      : undefined;
+                                const trailingGap =
+                                  row.kind === "message" && shownRows[index + 1]?.kind !== "turn"
+                                    ? gapByAfter.get(row.entry)
+                                    : undefined;
+                                return (
+                                  <Fragment key={row.key}>
+                                    <ChatRow
+                                      row={row}
+                                      agent={id}
+                                      reader={reader}
+                                      onQuote={access === "view" ? undefined : quote}
+                                      onChange={access === "view" ? undefined : change}
+                                      going={busy && index === newestRow}
+                                      whole={whole}
+                                      target={target}
+                                      part={row === leading ? "lead" : undefined}
+                                      earlierSteps={stepLoader}
+                                      earlierPending={action.pending}
+                                      {...(index === newestRow && !busy && { landings: tracked })}
+                                    />
+                                    {trailingGap !== undefined && (
+                                      <button
+                                        type="button"
+                                        className="plain earlier-steps"
+                                        disabled={action.pending}
+                                        onClick={() =>
+                                          loadEarlierSteps(trailingGap.through, trailingGap)
+                                        }
+                                      >
+                                        Show earlier steps
+                                      </button>
+                                    )}
+                                  </Fragment>
+                                );
+                              })}
+                            </SupersededViewsContext>
+                          </LiveDesktopContext>
+                        </NodesContext>
+                      </AskedContext>
+                    </AgentIdsContext>
+                  </AgentsContext>
+                </SharedAgentContext>
               </LiveAnswersContext>
               <ApprovalCards approvals={asked} />
               {agent !== undefined && !archived && (

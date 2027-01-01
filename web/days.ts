@@ -13,15 +13,33 @@ export function timeOf(at: number): string {
   return (isToday ? clock : dayAndClock).format(at);
 }
 
+const dayBoundsCache = new WeakMap<Date, { today: number; yesterday: number; week: number }>();
+
+function dayBounds(now: Date) {
+  const cached = dayBoundsCache.get(now);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+  const bounds = {
+    today: new Date(y, m, d).getTime(),
+    yesterday: new Date(y, m, d - 1).getTime(),
+    week: new Date(y, m, d - 7).getTime(),
+  };
+  dayBoundsCache.set(now, bounds);
+  return bounds;
+}
+
 /** The heading that something from `at` goes under. */
 export function dayOf(at: number, now: Date): string {
-  const startOf = (days: number) =>
-    new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).getTime();
-  return at >= startOf(0)
+  const { today, yesterday, week } = dayBounds(now);
+  return at >= today
     ? "Today"
-    : at >= startOf(-1)
+    : at >= yesterday
       ? "Yesterday"
-      : at >= startOf(-7)
+      : at >= week
         ? "Last 7 days"
         : month.format(at);
 }

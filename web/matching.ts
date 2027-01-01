@@ -55,29 +55,46 @@ function previewText(row: AgentRow): string {
   return searchText({ ...row, task: row.task.toLowerCase().replace(/ς\p{Case_Ignorable}*$/u, "") });
 }
 
+function hashText(h: number, text: string): number {
+  let state = h;
+  for (let i = 0; i < text.length; i += 1) {
+    state = Math.imul(state ^ text.charCodeAt(i), 16_777_619);
+  }
+  return Math.imul(state ^ 0xff, 16_777_619);
+}
+
 function localSearch(agents: ReadonlyArray<AgentRow>, query: string, withSaid: boolean) {
   const local: Array<AgentRow> = [];
-  const unresolved: Array<[string, number, Array<number>]> = [];
+  let unresolvedCount = 0;
+  let h1 = 2_166_136_261;
+  let h2 = 3_735_928_559;
   if (query !== "") {
     const words = query.toLowerCase().split(/\s+/);
     for (const row of agents) {
       const text = previewText(row);
-      const missing: Array<number> = [];
+      let missingMask = 0;
+      let missingCount = 0;
       for (const [index, word] of words.entries()) {
         if (!text.includes(word)) {
-          missing.push(index);
+          missingCount += 1;
+          missingMask = Math.imul(missingMask ^ (index + 1), 16_777_619);
         }
       }
-      if (missing.length === 0) {
+      if (missingCount === 0) {
         local.push(row);
       } else if (row.taskVersion !== undefined) {
-        unresolved.push([row.id, row.taskVersion, missing]);
+        unresolvedCount += 1;
+        h1 = hashText(h1, row.id);
+        h1 = Math.imul(h1 ^ row.taskVersion, 16_777_619);
+        h1 = Math.imul(h1 ^ missingMask, 16_777_619);
+        h2 = Math.imul(h2 ^ (row.taskVersion + missingCount), 2_246_822_519);
+        h2 = hashText(h2, row.id);
       }
     }
   }
   const revision =
-    query !== "" && (withSaid || unresolved.length > 0)
-      ? JSON.stringify([withSaid && local.length > 0, unresolved])
+    query !== "" && (withSaid || unresolvedCount > 0)
+      ? `${withSaid && local.length > 0 ? 1 : 0}:${unresolvedCount}:${h1 >>> 0}:${h2 >>> 0}`
       : undefined;
   return { local, revision };
 }

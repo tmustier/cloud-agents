@@ -34,13 +34,15 @@ export function chatsAhead(
   onScreen: ReadonlyArray<string>,
 ): Array<Wanted> {
   const others = agents.filter(({ id }) => id !== selected && !isStarting(id));
+  const othersById = new Map(others.map((one) => [one.id, one]));
   const likely = others
     .filter(({ archivedAt }) => archivedAt === undefined)
     .toSorted((a, b) => rankOf(a) - rankOf(b) || b.updatedAt - a.updatedAt)
     .slice(0, MOST_LIKELY);
+  const likelyIds = new Set(likely.map(({ id }) => id));
   const seen = onScreen.flatMap((id) => {
-    const agent = others.find((one) => one.id === id);
-    return agent === undefined || likely.includes(agent) ? [] : [agent];
+    const agent = othersById.get(id);
+    return agent === undefined || likelyIds.has(agent.id) ? [] : [agent];
   });
   return [
     ...likely.map(({ id, updatedAt, askedAt, status, needsYou, unread }) => ({
@@ -59,11 +61,38 @@ export function chatsAhead(
 /** The agents whose rows are in view, from the top. */
 function shownIn(list: HTMLElement): Array<string> {
   const { top, bottom } = list.getBoundingClientRect();
-  return [...list.querySelectorAll<HTMLElement>("a[data-agent]")].flatMap((row) => {
+  const rows = list.querySelectorAll<HTMLElement>("a[data-agent]");
+  const count = rows.length;
+  if (count === 0) {
+    return [];
+  }
+  // Rows are ordered top-to-bottom in the list scroller; binary search for the first row reaching `top`.
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const row = rows[mid];
+    if (row !== undefined && row.getBoundingClientRect().bottom <= top) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  const visible: Array<string> = [];
+  for (let i = lo; i < count; i += 1) {
+    const row = rows[i];
+    if (row === undefined) {
+      continue;
+    }
     const at = row.getBoundingClientRect();
-    const isInView = at.height > 0 && at.bottom > top && at.top < bottom;
-    return isInView && row.dataset["agent"] !== undefined ? [row.dataset["agent"]] : [];
-  });
+    if (at.top >= bottom) {
+      break;
+    }
+    if (at.height > 0 && at.bottom > top && row.dataset["agent"] !== undefined) {
+      visible.push(row.dataset["agent"]);
+    }
+  }
+  return visible;
 }
 
 /** Has chats ready before one of them is opened. */

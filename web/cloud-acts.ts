@@ -53,6 +53,10 @@ const shows = (cloud: Element) =>
   getComputedStyle(cloud).getPropertyValue("--loops").trim() !== "paused";
 
 function isInSight(part: Element): boolean {
+  const cloud = part.closest(".small-cloud, .napping");
+  if (cloud !== null && !cloud.hasAttribute("data-seen")) {
+    return false;
+  }
   if (!shows(part)) {
     return false;
   }

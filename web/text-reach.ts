@@ -8,44 +8,83 @@ const meet = (one: Span, other: Span): boolean =>
 // agent-default (not a user rule): 2026-12-30 — how far neighbours overlap, in pixels, as rounding leaves a hairline between them.
 const OVERLAP = 1;
 
-const isFacing =
-  (spans: ReadonlyArray<Span>, others: ReadonlyArray<Span>) =>
-  (index: number, at: number): boolean => {
-    const one = spans[index];
-    const other = others[at];
-    return one !== undefined && other !== undefined && meet(one, other);
-  };
-
 /**
- * How far each of `runs` can go one way, within `sheet`: back to halfway from those it `faces`, and on right up to them.
- * The one after lies over the one before, so that each has its half, and where it can't come nothing is left bare.
+ * How far each of `runs` can go one way, within `sheet`: back to halfway from those it faces on the cross-axis, and on
+ * right up to them. Sorts indices by cross-axis start so each run only checks overlapping cross-axis intervals.
  */
-const stretched = (
+function stretched(
   runs: ReadonlyArray<Span>,
   sheet: Span,
-  faces: (index: number, other: number) => boolean,
-): Array<Span> =>
-  runs.map((run, index) => {
+  crossMine: ReadonlyArray<Span>,
+  crossOther: ReadonlyArray<Span>,
+): Array<Span> {
+  const count = runs.length;
+  if (count === 0) {
+    return [];
+  }
+  // Sort other indices by crossOther.from and track prefix max of crossOther.to so we can binary search / prune.
+  const order = Array.from({ length: count }, (_, i) => i).sort(
+    (a, b) => (crossOther[a]?.from ?? 0) - (crossOther[b]?.from ?? 0),
+  );
+  const starts = order.map((idx) => crossOther[idx]?.from ?? 0);
+  const maxEnd = new Array<number>(count);
+  let runningMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < count; i += 1) {
+    const idx = order[i];
+    const to =
+      idx === undefined
+        ? Number.NEGATIVE_INFINITY
+        : (crossOther[idx]?.to ?? Number.NEGATIVE_INFINITY);
+    if (to > runningMax) {
+      runningMax = to;
+    }
+    maxEnd[i] = runningMax;
+  }
+  return runs.map((run, index) => {
     let { from, to } = sheet;
-    for (const [at, other] of runs.entries()) {
-      if (at === index || !faces(index, at)) {
-        continue;
+    const mine = crossMine[index];
+    if (mine !== undefined) {
+      // Find upper bound: largest position with starts[pos] < mine.to.
+      let lo = 0;
+      let hi = count;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if ((starts[mid] ?? 0) < mine.to) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
       }
-      if (other.to <= run.from) {
-        from = Math.max(from, (other.to + run.from) / 2);
-      } else if (other.from >= run.to) {
-        to = Math.min(to, other.from);
+      for (let pos = lo - 1; pos >= 0; pos -= 1) {
+        if ((maxEnd[pos] ?? Number.NEGATIVE_INFINITY) <= mine.from) {
+          break;
+        }
+        const at = order[pos];
+        if (at === undefined || at === index) {
+          continue;
+        }
+        const otherCross = crossOther[at];
+        const other = runs[at];
+        if (otherCross === undefined || other === undefined || !meet(mine, otherCross)) {
+          continue;
+        }
+        if (other.to <= run.from) {
+          from = Math.max(from, (other.to + run.from) / 2);
+        } else if (other.from >= run.to) {
+          to = Math.min(to, other.from);
+        }
       }
     }
     return { from: Math.min(from, run.from) - OVERLAP, to: Math.max(to, run.to) };
   });
+}
 
 /** How far each run of text on `sheet` can reach until it meets its neighbours, none over another's words. */
 export function reachesOf(runs: ReadonlyArray<Box>, sheet: Box): Array<Box> {
   const across = runs.map(({ left, right }) => ({ from: left, to: right }));
   const down = runs.map(({ top, bottom }) => ({ from: top, to: bottom }));
-  const wide = stretched(across, { from: sheet.left, to: sheet.right }, isFacing(down, down));
-  const high = stretched(down, { from: sheet.top, to: sheet.bottom }, isFacing(wide, across));
+  const wide = stretched(across, { from: sheet.left, to: sheet.right }, down, down);
+  const high = stretched(down, { from: sheet.top, to: sheet.bottom }, wide, across);
   return runs.map((run, index) => {
     const { from: left, to: right } = wide[index] ?? { from: run.left, to: run.right };
     const { from: top, to: bottom } = high[index] ?? { from: run.top, to: run.bottom };
@@ -64,6 +103,10 @@ export function wordsBox(run: HTMLElement): DOMRect {
   const words = document.createRange();
   words.selectNodeContents(run);
   return words.getBoundingClientRect();
+}
+
+function layerOf(node: Node | null): Element | null {
+  return node?.parentElement?.closest(".textLayer") ?? null;
 }
 
 /**
@@ -114,8 +157,23 @@ export function reachWhileSelecting(pages: HTMLElement): () => void {
     const isSelecting =
       selection !== null && !selection.isCollapsed && pages.contains(selection.anchorNode);
     if (isSelecting) {
-      for (const layer of pages.querySelectorAll(".textLayer")) {
-        measure(layer);
+      const activeLayers = new Set<Element>();
+      const anchorLayer = layerOf(selection.anchorNode);
+      const focusLayer = layerOf(selection.focusNode);
+      if (anchorLayer !== null) {
+        activeLayers.add(anchorLayer);
+      }
+      if (focusLayer !== null) {
+        activeLayers.add(focusLayer);
+      }
+      if (activeLayers.size > 0) {
+        for (const layer of activeLayers) {
+          measure(layer);
+        }
+      } else {
+        for (const layer of pages.querySelectorAll(".textLayer")) {
+          measure(layer);
+        }
       }
     }
     pages.toggleAttribute("data-selecting", isSelecting);

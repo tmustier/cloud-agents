@@ -291,8 +291,8 @@ const Page = memo(function Page({
     hasText.current = true;
     const read = async () => {
       const page = await pdf.getPage(number);
-      setLinks(await linksOf(page));
-      await layText(page, layer);
+      const [links] = await Promise.all([linksOf(page), layText(page, layer)]);
+      setLinks(links);
       onText();
     };
     // The page is still there to look at, and to comment on by its spots.

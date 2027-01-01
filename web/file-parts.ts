@@ -100,9 +100,21 @@ export function partsOf(url: string, size: number, start: Promise<Uint8Array>): 
       if (size > MOST_AHEAD) {
         return;
       }
-      for (let index = 0; index * PART < size; index += 1) {
-        await part(index, signal);
-      }
+      const count = Math.ceil(size / PART);
+      let next = 0;
+      // agent-default (not a user rule): 2027-01-01 — 3 concurrent prefetch lanes speed up PDF warm-up without starving jumps.
+      await Promise.all(
+        Array.from({ length: Math.min(3, count) }, async () => {
+          for (;;) {
+            const index = next;
+            next += 1;
+            if (index >= count) {
+              return;
+            }
+            await part(index, signal);
+          }
+        }),
+      );
     },
   };
 }

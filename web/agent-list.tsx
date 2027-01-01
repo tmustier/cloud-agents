@@ -44,7 +44,8 @@ import type { Models } from "./api.ts";
 import { NappingCloud, BusyCloud, PosingCloud, SunnyCloud, useAllClear } from "./cloud.tsx";
 import type { Pose } from "./cloud.tsx";
 import { ConnectModelCard } from "./connect-model-card.tsx";
-import { archivePlan } from "./archive.ts";
+import { archivePlan, archivePlans } from "./archive.ts";
+import { agentsById } from "./agent-mentions.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useChatsAhead } from "./chats-ahead.ts";
 import { markOf } from "./device.ts";
@@ -684,8 +685,10 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
     if (element === null) {
       return undefined;
     }
-    const agentOf = (link: HTMLElement) =>
-      latest.current.agents.find((agent) => agent.id === link.dataset["agent"]);
+    const agentOf = (link: HTMLElement) => {
+      const id = link.dataset["agent"];
+      return id === undefined ? undefined : agentsById(latest.current.agents).get(id);
+    };
     const startOf = (link: HTMLElement) => {
       const open = latest.current.swiped;
       const agent = agentOf(link);
@@ -1005,7 +1008,7 @@ function Sweep({
     <button
       type="button"
       className="sweep"
-      onClick={() => archive(archivable.map((one) => archivePlan(agents, one)))}
+      onClick={() => archive(archivePlans(agents, archivable))}
     >
       Archive all
     </button>
@@ -1297,7 +1300,8 @@ function RowsByDay({
   under,
   ...of
 }: RowsOf & { nodes: ReadonlyArray<AgentNode>; under?: string | undefined }) {
-  const days = Map.groupBy(nodes, (node) => dayOf(lastNews(node), new Date(of.now)));
+  const today = new Date(of.now);
+  const days = Map.groupBy(nodes, (node) => dayOf(lastNews(node), today));
   return [...days].map(([day, inIt]) => (
     <Fragment key={day}>
       {day !== under && (

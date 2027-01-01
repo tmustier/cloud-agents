@@ -45,8 +45,27 @@ export function useWithoutAway(
     if (agents === undefined || going.length + later.size === 0) {
       return agents;
     }
-    const isAway = ({ id }: AgentRow) =>
-      going.includes(id) || ancestorsOf(agents, id).some((one) => going.includes(one));
+    const goingSet = new Set(going);
+    const parentById =
+      goingSet.size === 0 ? undefined : new Map(agents.map((row) => [row.id, row.parentId]));
+    const isAway = ({ id }: AgentRow): boolean => {
+      if (goingSet.size === 0) {
+        return false;
+      }
+      if (goingSet.has(id)) {
+        return true;
+      }
+      let current = parentById?.get(id);
+      const seen = new Set<string>([id]);
+      while (current !== undefined && !seen.has(current)) {
+        if (goingSet.has(current)) {
+          return true;
+        }
+        seen.add(current);
+        current = parentById?.get(current);
+      }
+      return false;
+    };
     const latestArchived = Math.max(0, ...agents.map((agent) => agent.archivedAt ?? 0));
     return agents.map((agent) =>
       isAway(agent)

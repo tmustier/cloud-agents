@@ -66,10 +66,7 @@ async function stateNow(signal?: AbortSignal): Promise<State> {
 
 /** Subscribes this browser with the Worker's key; one made with an older key is replaced. */
 async function subscribed(signal?: AbortSignal): Promise<PushSubscription> {
-  const registration = await worker();
-  signal?.throwIfAborted();
-  ownerSignal.throwIfAborted();
-  const { key } = await api.push();
+  const [registration, { key }] = await Promise.all([worker(), api.push()]);
   signal?.throwIfAborted();
   ownerSignal.throwIfAborted();
   const options = { userVisibleOnly: true, applicationServerKey: keyBytes(key) };

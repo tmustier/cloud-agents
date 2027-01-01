@@ -176,10 +176,15 @@ async function packed(
   if (head.size > MOST_PACKED) {
     return { ...head, kind: "other", why: "It’s too large to show here." };
   }
-  const bytes = await whole();
+  const [bytes, office] = await Promise.all([
+    whole(),
+    import("./office.ts").catch((error: unknown) => ({ error })),
+  ]);
   try {
-    const { lookOfPacked } = await import("./office.ts");
-    const { look, isCut } = await lookOfPacked(format, bytes);
+    if ("error" in office) {
+      throw office.error;
+    }
+    const { look, isCut } = await office.lookOfPacked(format, bytes);
     return { ...head, kind: "text", text: undefined, look, first: 1, isCut, isExcerpt: false };
   } catch (error) {
     reportError(error);

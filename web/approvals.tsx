@@ -3,7 +3,7 @@ import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { OpenInFullIcon } from "@earendil-works/elanor-icons-react/open-in-full";
 import { Button } from "@earendil-works/elanor-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 import { elementOf, SLOP } from "./swipe.ts";
@@ -392,12 +392,24 @@ export function ApprovalCard({
   const narrow = useNarrow();
   const { card, isFull, fill, shrink } = useFullScreen(shell, () => settle.current?.());
   const [tools, setTools] = useState<HTMLElement | null>(null);
+  const originalLetter = useMemo(
+    () => (editable === undefined ? undefined : letterOf(editable)),
+    [editable],
+  );
+  const originalLetterJson = useMemo(
+    () => (originalLetter === undefined ? undefined : JSON.stringify(originalLetter)),
+    [originalLetter],
+  );
+  const originalTextJson = useMemo(
+    () => (originalLetter === undefined ? undefined : JSON.stringify(originalLetter.text)),
+    [originalLetter],
+  );
   const isPreview = editable !== undefined && narrow && !isFull;
   const isCut = isLong && !isFull && (narrow || !isOpen);
   const isTextWritten =
     written !== undefined &&
-    editable !== undefined &&
-    JSON.stringify(written.text) !== JSON.stringify(letterOf(editable).text);
+    originalTextJson !== undefined &&
+    JSON.stringify(written.text) !== originalTextJson;
   const isLinkChanged = isRelinked(
     approval.arguments,
     approval.draft,
@@ -549,11 +561,11 @@ export function ApprovalCard({
                 onOpen={fill}
               />
             )}
-            {editable !== undefined && !isPreview && (
+            {editable !== undefined && originalLetter !== undefined && !isPreview && (
               <LetterEditor
                 key={discards}
                 title={title}
-                letter={written ?? letterOf(editable)}
+                letter={written ?? originalLetter}
                 from={from}
                 attached={valueOf("Attached")}
                 isCut={isCut}
@@ -561,7 +573,7 @@ export function ApprovalCard({
                 onOpen={() => setOpen(true)}
                 settle={settle}
                 onChange={(next) => {
-                  const isAsBefore = JSON.stringify(next) === JSON.stringify(letterOf(editable));
+                  const isAsBefore = JSON.stringify(next) === originalLetterJson;
                   write(isAsBefore ? undefined : next);
                 }}
               />

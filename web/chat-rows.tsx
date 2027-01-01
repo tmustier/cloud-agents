@@ -39,7 +39,7 @@ import { answeredIn, isSavedSecret } from "./answered.ts";
 import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
-import { AgentsContext, chatComponents } from "./agent-mentions.tsx";
+import { agentsById, AgentsContext, chatComponents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
@@ -564,6 +564,23 @@ export function nodesOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentNode>
 
 export const NodesContext = createContext<ReadonlyMap<string, AgentNode>>(new Map());
 
+const agentsByRequestIdCache = new WeakMap<ReadonlyArray<AgentRow>, Map<string, AgentRow>>();
+
+function agentsByRequestId(agents: ReadonlyArray<AgentRow>): Map<string, AgentRow> {
+  const cached = agentsByRequestIdCache.get(agents);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const map = new Map<string, AgentRow>();
+  for (const agent of agents) {
+    if (agent.requestId !== undefined) {
+      map.set(agent.requestId, agent);
+    }
+  }
+  agentsByRequestIdCache.set(agents, map);
+  return map;
+}
+
 /** The agents a step started, behind one line when there are several. */
 function StartedAgents({
   parent,
@@ -577,9 +594,10 @@ function StartedAgents({
   if (started.length === 0) {
     return null;
   }
+  const byRequestId = agentsByRequestId(agents);
   const lines = started.map(({ callId, name }) => {
     const requestId = deriveChildRequestId(parent, callId);
-    const found = agents.find((one) => one.requestId === requestId);
+    const found = byRequestId.get(requestId);
     return { key: callId, name, node: found === undefined ? undefined : nodes.get(found.id) };
   });
   return lines.length === 1 ? (
@@ -892,9 +910,17 @@ function useFileUrl(agent: string | undefined): (file: TimelineFile) => string {
   return (file) => attachmentUrl(file, shared);
 }
 
+/** Whether the current chat is a shared agent (undefined when not provided, falling back to AgentsContext). */
+export const SharedAgentContext = createContext<boolean | undefined>(undefined);
+
 /** `agent` when it is another member's, through whom its files are read. */
 function useSharedAgent(agent: string | undefined): string | undefined {
-  const isShared = useContext(AgentsContext).find((one) => one.id === agent)?.access !== undefined;
+  const provided = useContext(SharedAgentContext);
+  const agents = useContext(AgentsContext);
+  if (provided !== undefined) {
+    return provided ? agent : undefined;
+  }
+  const isShared = agent !== undefined && agentsById(agents).get(agent)?.access !== undefined;
   return isShared ? agent : undefined;
 }
 

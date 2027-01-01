@@ -57,10 +57,9 @@ export function keepInterrupted(
 
 /** What is said in `samples`; empty when nothing is. */
 export async function wordsIn(samples: Float32Array, signal: AbortSignal): Promise<string> {
-  const parts = [];
-  for (const take of dictation(samples)) {
-    parts.push(await api.transcribe(take, signal));
-  }
+  const parts = await Promise.all(
+    [...dictation(samples)].map((take) => api.transcribe(take, signal)),
+  );
   return parts.join(" ").trim();
 }
 

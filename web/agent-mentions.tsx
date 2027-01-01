@@ -33,8 +33,21 @@ function agentOfLink({ target }: Pick<MarkdownLinkProps, "target">): string | un
     : undefined;
 }
 
+const agentsByIdCache = new WeakMap<ReadonlyArray<AgentRow>, Map<string, AgentRow>>();
+
+/** O(1) lookup table for `agents`, cached per array identity. */
+export function agentsById(agents: ReadonlyArray<AgentRow>): Map<string, AgentRow> {
+  const cached = agentsByIdCache.get(agents);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const map = new Map(agents.map((agent) => [agent.id, agent]));
+  agentsByIdCache.set(agents, map);
+  return map;
+}
+
 function AgentChip({ id, written }: { id: string; written: string }) {
-  const agent = useContext(AgentsContext).find((one) => one.id === id);
+  const agent = agentsById(useContext(AgentsContext)).get(id);
   return (
     <AgentLink agent={id} className="agent-chip" title={id} data-status={agent?.status}>
       {agent?.name ?? written}
