@@ -467,7 +467,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         ...process.env,
         VITEST: "",
         CLOUD_AGENTS_WORKER: workerName,
-        FAST_STARTS: "on",
+        PROJECT_IMAGES: "on",
         E2E_INTERRUPT: "1",
         E2E_DEPLOY_ID: deployId,
         // No test uses the knowledge base, which agents mount on first use.
@@ -973,14 +973,19 @@ describe.concurrent("ephemeral deployment e2e", () => {
       expect(await look(`${log}; touch ~/private /workspace/private`)).not.toContain(
         "started from",
       );
-      const setups = (await api("GET", "/setups")).json;
-      expect(Array.isArray(setups) ? setups.filter(isJsonObject) : []).toContainEqual(
-        expect.objectContaining({ repo, branch: "main" }),
-      );
+      await expect
+        .poll(
+          async () => {
+            const setups = (await api("GET", "/setups")).json;
+            return Array.isArray(setups) ? setups.filter(isJsonObject) : [];
+          },
+          { timeout: 120_000, interval: 3000 },
+        )
+        .toContainEqual(expect.objectContaining({ repo, branch: "main" }));
       const second = await look(
         `${log}; ls ~/private /workspace/private; ls -d node_modules; curl -sS -o /dev/null -w '%{http_code}' https://example.com`,
       );
-      expect(second).toContain("== started from the machine set up at");
+      expect(second).toContain("== started from the project's image at");
       expect(second).not.toContain("== .agents/setup");
       expect(second).toContain("cannot access '/root/private'");
       expect(second).toContain("cannot access '/workspace/private'");

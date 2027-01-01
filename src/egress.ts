@@ -50,6 +50,7 @@ import { selectTunnel } from "./runner-network";
 import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
+import { projectImageKey } from "./project-image";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox";
 import { webSocketTunnel } from "./worker-tunnel";
 import {
@@ -576,6 +577,19 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           "cache-control": "no-store",
         },
       });
+    }
+    const image = /^\/project-image\/([\w-]+)$/.exec(url.pathname)?.[1];
+    if (image !== undefined) {
+      const { target, owner } = this.ctx.props;
+      if (target !== "sandbox" || url.port || url.search || request.method !== "GET") {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const object = await this.env.FILES.get(projectImageKey(owner, image), {
+        range: request.headers,
+      });
+      return object === null
+        ? new Response("No such image", { status: 404 })
+        : new Response(object.body, { status: 206, headers: { "cache-control": "no-store" } });
     }
     if (url.pathname === "/knowledge-base") {
       const { target, agentId: caller } = this.ctx.props;

@@ -11,7 +11,7 @@ import { pluginOptions, shortMinutes } from "./offline/config.ts";
 import { testWorkers } from "./scripts/test-workers.ts";
 import { runtimeAssets } from "./scripts/guest-packages.ts";
 import { guestSkills } from "./scripts/guest-skills.ts";
-import { sailboxPackages } from "./scripts/sailbox-packages.ts";
+import { sailboxPackages, squashfsTools } from "./scripts/debian-packages.ts";
 import { controlNames } from "./scripts/control-names.ts";
 import { installedPage } from "./scripts/page-worker.ts";
 import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
@@ -279,6 +279,11 @@ export default defineConfig((run) => ({
             type: "asset",
             fileName: "machine/sailbox-squashfuse.gz",
             source: await sailboxPackages(),
+          });
+          this.emitFile({
+            type: "asset",
+            fileName: "machine/squashfs-tools.gz",
+            source: await squashfsTools(),
           });
           for (const asset of await runtimeAssets()) {
             this.emitFile({ type: "asset", ...asset });

@@ -68,6 +68,8 @@ export interface SandboxMachine {
   exec(argv: Array<string>, options?: ProcessOptions): Promise<MachineProcess>;
   /** Stages a file at a unique, caller-owned path. All writes settle before returning or throwing. */
   stageFile?(path: string, source: RangeSource): Promise<void>;
+  /** Whether the guest fetches a large file from Egress sooner than `stageFile` puts it there. */
+  readonly fetchesFaster: boolean;
   fetch?(port: number, request: Request): Promise<Response>;
   snapshot?(name: string): Promise<{ id: string; size: number }>;
   monitor?(): Promise<void>;

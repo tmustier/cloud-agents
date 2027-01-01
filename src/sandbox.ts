@@ -16,11 +16,13 @@ import type { PieceList } from "./workspace-pieces";
 import { runnerReads } from "./runner-reads";
 import {
   finishBackup,
+  LAYER_MARKS,
   packRest,
   packWorkspace,
   scanWorkspace,
   workspaceChanges,
 } from "./workspace-pack";
+import type { Packed } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
@@ -63,11 +65,25 @@ import {
   projectEnv,
   READ_CHECKOUT,
   RELEASE,
-  SETTLE_IN,
   startProject,
 } from "./project";
 import type { Project } from "./project";
-import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
+import fetchFile from "./project-image-files.py?raw";
+import {
+  FREEZE,
+  IMAGE_FILE,
+  LAYER,
+  MOUNT,
+  OPEN_IMAGE,
+  PACK_IMAGE,
+  parseProjectImage,
+  PREPARE_LAYER,
+  projectImageKey,
+  READ_BASE,
+  REBASE,
+} from "./project-image";
+import type { ProjectImage } from "./project-image";
+import type { KeptProjectImage, ProjectImages } from "./project-images";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 import type { ShellDeadline } from "./terminal";
@@ -80,19 +96,15 @@ import { adaptive, allocation, larger, needs, preferredSize, within } from "./sa
 import type { PreferredSize, SizeChoice, SizeSample } from "./sandbox-size";
 import {
   beginWorkspaceRestore,
-  canKeepSetupSnapshot,
-  canSnapshotSetup,
   completeWorkspaceSave,
   finishWorkspaceRestore,
   INITIAL_SANDBOX_HOST_STATE,
-  INITIAL_SETUP_SHARING_PHASE,
   marksOfWorkspaceSync,
   markWorkspaceDirty,
   transitionSandboxHost,
-  transitionSetupSharing,
   workspaceSyncPhaseOf,
 } from "./sandbox-state";
-import type { SandboxHostState, SetupSharingPhase, WorkspaceSyncPhase } from "./sandbox-state";
+import type { SandboxHostState, WorkspaceSyncPhase } from "./sandbox-state";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA, ProcessOutputError } from "./sandbox-machine";
 import type { MachineNetwork, RangeSource, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
@@ -192,12 +204,25 @@ export type WorkspaceSnapshotRecord = {
   changedWhilePacked?: true;
   /** The list of the larger files kept apart from the archive, in packs of their own. */
   files?: string;
+  /** The project image that the backup is a layer on; without one it is the whole workspace. */
+  base?: ProjectImage;
 };
 
 /** What a save's container snapshot came to, for its log. */
 type Snapshotted = { snapshotSize?: number; snapshotError?: string };
 
-type Backup = { r2Key: string; savedAt: number; changedWhilePacked?: true; files?: string };
+type Backup = {
+  r2Key: string;
+  savedAt: number;
+  changedWhilePacked?: true;
+  files?: string;
+  base?: ProjectImage;
+};
+
+const packedOn = (base: ProjectImage | undefined): Packed => ({
+  folder: base === undefined ? SANDBOX_CWD : LAYER,
+  whole: SANDBOX_CWD,
+});
 
 function withoutSnapshot(record: WorkspaceSnapshotRecord): WorkspaceSnapshotRecord {
   const { containerSnapshotId: _, ...rest } = record;
@@ -228,12 +253,13 @@ export function whySnapshotUnused(
 }
 
 function backupOf(record: WorkspaceSnapshotRecord & { r2Key: string }): Backup {
-  const { r2Key, savedAt, changedWhilePacked, files } = record;
+  const { r2Key, savedAt, changedWhilePacked, files, base } = record;
   return {
     r2Key,
     savedAt,
     ...(changedWhilePacked && { changedWhilePacked }),
     ...(files !== undefined && { files }),
+    ...(base !== undefined && { base }),
   };
 }
 
@@ -253,9 +279,9 @@ const RESTORE_TRIES = 3;
 // last work and use up to this much older than they were.
 const ACTIVITY_LAG_MS = 15_000;
 
-const UNPACK = `
+const unpack = (folder: string) => `
 set -o pipefail
-mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD} -p`;
+mkdir -p ${folder} && find ${folder}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${folder} -p ${LAYER_MARKS}`;
 
 const RUN_ON_STAGED = 'exec < "$0"; rm -f -- "$0"; exec "$@"';
 
@@ -516,14 +542,15 @@ type ProjectOptions = {
   checkedOut: (isThere: boolean) => Promise<void>;
   /** Hears what went wrong while preparing the machine, or "". */
   prepared: (problem: string) => void;
-  /** Whether agents start from, and leave, the machine a setup made. */
-  reusesSetups: boolean;
-  /** The machine another agent's setup left for this project, if there is one for this image. */
-  setups: (image: string) => Promise<ProjectSetups | undefined>;
+  /** What a new agent's workspace starts from, if anything; undefined when agents neither use nor leave images. */
+  images: () => Promise<ProjectImages | undefined>;
+  /** The packages that PACK_IMAGE reads. */
+  imageTools: () => Promise<Response>;
   /** False when setups were forgotten since `generation`. */
-  keepSnapshot: (snapshot: ProjectSnapshot, generation: number) => Promise<boolean>;
-  dropSnapshot: (snapshot: ProjectSnapshot) => Promise<void>;
+  keepImage: (image: ProjectImageSource, generation: number) => Promise<boolean>;
 };
+
+type ProjectImageSource = ProjectImage & { begunAt: number; savedAt: number };
 
 function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms: boolean): string {
   const files =
@@ -682,7 +709,9 @@ export class Sandbox {
   #loading: Promise<void> | undefined;
   /** The answer, asked for ahead, for the next tool that waits for the machine. */
   #nextSecrets: Promise<string | undefined> | undefined;
-  #setupSharing: SetupSharingPhase = INITIAL_SETUP_SHARING_PHASE;
+  /** Whether someone may have written in the workspace since the machine started. */
+  #isTouched = false;
+  #freezing: Promise<void> | undefined;
   #projectInterrupted = false;
   #projectLaunch: "started" | "reused" | undefined;
   #launching: Promise<void> | undefined;
@@ -832,7 +861,7 @@ export class Sandbox {
     this.terminal = new SandboxTerminal({
       open: async (size, resume) => {
         await this.#enter("terminal");
-        this.#taintSetup();
+        await this.#beginWriting();
         return openShell(connect, scope, resume, {
           ...size,
           cwd: this.#folder(),
@@ -944,8 +973,10 @@ export class Sandbox {
     return this.#workspaceSyncPhase().kind === "restoring";
   }
 
-  #taintSetup(): void {
-    this.#setupSharing = transitionSetupSharing(this.#setupSharing, { kind: "taint" });
+  /** From here on the workspace is not as its project's setup left it, unless that was kept before. */
+  async #beginWriting(): Promise<void> {
+    await this.#freezing;
+    this.#isTouched = true;
   }
 
   async checkpoint() {
@@ -998,7 +1029,7 @@ export class Sandbox {
   async openDaemon(token: string): Promise<DaemonProcess> {
     await this.#enter("daemon");
     await this.#linkNextFolder();
-    this.#taintSetup();
+    await this.#beginWriting();
     this.#markUnsaved();
     return this.#machine.exec(
       [
@@ -1031,7 +1062,7 @@ export class Sandbox {
       );
     }
     await this.#enter("desktop");
-    this.#taintSetup();
+    await this.#beginWriting();
     this.#markUnsaved();
     return this.#desktopToken();
   }
@@ -1265,7 +1296,7 @@ export class Sandbox {
   /** Runs bash in the workspace once the project is set up, waking the sandbox; what it printed. */
   async run(script: string, env: Record<string, string>): Promise<string> {
     await this.ready();
-    this.#taintSetup();
+    await this.#beginWriting();
     this.#markUnsaved();
     const proc = await this.#machine.exec(["bash", "-c", `${AWAIT_READY}\n${script}`], {
       cwd: this.#folder(),
@@ -1279,7 +1310,7 @@ export class Sandbox {
     if (!this.#machine.running || this.#isRestoring() || this.#active > 0) {
       return;
     }
-    const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key, true);
+    const hasChanged = await this.#hasChanged(await this.#loadWorkspace(), true);
     if (!isQuiet) {
       if (hasChanged) {
         this.#markUnsaved();
@@ -1306,7 +1337,7 @@ export class Sandbox {
     } else {
       await this.#enter("script");
     }
-    this.#taintSetup();
+    await this.#beginWriting();
     const folder = scriptFolder(id);
     const schedule = scriptFolder(id.split(".", 1)[0] ?? id);
     const prune = `for old in ${schedule} ${schedule}.*; do if [ -e "$old/exit" ] && [ ! -e "$old/command" ]; then rm -rf "$old"; fi; done`;
@@ -1456,7 +1487,10 @@ fi`,
   }
 
   async #read(command: string, signal?: AbortSignal): Promise<string> {
-    const proc = await this.#machine.exec(["sh", "-c", command], signal ? { signal } : undefined);
+    const proc = await this.#machine.exec(["sh", "-c", command], {
+      cwd: "/",
+      ...(signal && { signal }),
+    });
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
@@ -1901,7 +1935,7 @@ fi`,
     const wasBusy = this.#active > 0;
     const existing = await this.#loadWorkspace();
     const checking = Date.now();
-    const reuse = existing?.r2Key !== undefined && !(await this.#hasChanged(existing.r2Key));
+    const reuse = existing?.r2Key !== undefined && !(await this.#hasChanged(existing));
     const checkMs = Date.now() - checking;
     if (isRoutine && reuse) {
       const record = { ...existing, savedAt: begun };
@@ -2029,7 +2063,10 @@ fi`,
     const id = `${savedAt.toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
     const r2Key = `${folder}/backups/${id}.tar.zst`;
     const project = this.#project.get() !== undefined;
+    const base = project ? parseProjectImage(await this.#read(READ_BASE)) : undefined;
+    const packed = packedOn(base);
     const pieces = await this.#savePieces(
+      packed,
       folder,
       id,
       project,
@@ -2037,8 +2074,8 @@ fi`,
     );
     const proc =
       pieces === undefined
-        ? await this.#machine.exec(["bash", "-c", packWorkspace(SANDBOX_CWD, SAVED, project, id)])
-        : await this.#machine.exec(["bash", "-c", packRest(SANDBOX_CWD, SAVED)], {
+        ? await this.#machine.exec(["bash", "-c", packWorkspace(packed, SAVED, project, id)])
+        : await this.#machine.exec(["bash", "-c", packRest(packed, SAVED)], {
             stdin: lines(pieces.list.files.map(([path]) => path)),
           });
     if (proc.stdout === null || proc.stderr === null) {
@@ -2062,7 +2099,7 @@ fi`,
       proc.kill();
       throw error;
     }
-    const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt };
+    const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt, ...(base && { base }) };
     if (pieces !== undefined) {
       record.files = `${folder}/backups/${id}.files.json.gz`;
       this.#addLoose({ key: record.files });
@@ -2072,7 +2109,7 @@ fi`,
       });
     }
     const whole = await this.#read(
-      finishBackup(SANDBOX_CWD, SAVED, project, id, pieces?.changed ?? false),
+      finishBackup(packed, SAVED, project, id, pieces?.changed ?? false),
     );
     if (whole !== "whole\n") {
       record.changedWhilePacked = true;
@@ -2102,20 +2139,13 @@ fi`,
 
   /** Sends the larger files that changed to packs of their own; leaves them to the archive on a machine without Python. */
   async #savePieces(
+    packed: Packed,
     folder: string,
     id: string,
     project: boolean,
     lists: ReadonlyArray<PieceList>,
   ): Promise<{ list: PieceList; changed: boolean } | undefined> {
-    const scan = scanWorkspace(
-      SANDBOX_CWD,
-      SAVED,
-      project,
-      id,
-      PIECES_CACHE,
-      PIECE_BYTES,
-      MOST_PIECES,
-    );
+    const scan = scanWorkspace(packed, SAVED, project, id, PIECES_CACHE, PIECE_BYTES, MOST_PIECES);
     const scanned = await (
       await this.#machine.exec(["bash", "-c", scan, "bash", workspaceFiles])
     ).output();
@@ -2138,7 +2168,7 @@ fi`,
     }
     const proc = await this.#machine.exec(
       ["nice", "-n", "10", "python3", "-I", "-c", workspaceFiles, "send", PIECES_CACHE],
-      { stdin: lines(plan.send.map(([path]) => path)), cwd: SANDBOX_CWD },
+      { stdin: lines(plan.send.map(([path]) => path)), cwd: packed.folder },
     );
     if (proc.stdout === null || proc.stderr === null) {
       proc.kill();
@@ -2274,12 +2304,16 @@ fi`,
   }
 
   /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
-  async #hasChanged(key: string | undefined, wholeMachine = false): Promise<boolean> {
+  async #hasChanged(
+    saved: WorkspaceSnapshotRecord | undefined,
+    wholeMachine = false,
+  ): Promise<boolean> {
+    const { r2Key: key, base } = saved ?? {};
     if (key === undefined) {
       return true;
     }
     const check = workspaceChanges(
-      SANDBOX_CWD,
+      packedOn(base),
       SAVED,
       this.#project.get() !== undefined,
       backupMark(key),
@@ -2464,12 +2498,9 @@ CHECK`);
         const previousSync = this.#workspaceSyncPhase();
         const restoringPhase = beginWorkspaceRestore(previousSync);
         const hasLostWork = restoringPhase.hadUnsaved;
-        const machine = Symbol("machine");
-        // Before anyone waiting for this start can use the machine; each of them taints it just before.
-        this.#setupSharing = transitionSetupSharing(this.#setupSharing, {
-          kind: "machineStarted",
-          machine,
-        });
+        // Before anyone waiting for this start can use the machine.
+        this.#isTouched = false;
+        this.#freezing = undefined;
         if (this.#machine.running || (this.#isRestoring() && this.#machine.paused)) {
           await this.#machine.destroy("its files were not restored");
         }
@@ -2554,6 +2585,7 @@ CHECK`);
           !this.#profile.selected
         ) {
           restoredFromSnapshot = await startFrom(saved.containerSnapshotId, async () => {
+            await this.#runScript(MOUNT, {});
             const probe = await this.#machine.exec(["sh", "-c", `test ${SANDBOX_CWD} -ef .`], {
               cwd: this.#folder(),
             });
@@ -2564,59 +2596,21 @@ CHECK`);
             await this.#saveWorkspaceRecord(cleared);
           }
         }
-        const isShared =
-          this.#machine.snapshot !== undefined &&
-          this.#project.reusesSetups &&
-          saved === undefined &&
-          this.#project.get() !== undefined;
         // Before the secrets are loaded, so that a change of them meanwhile is noticed.
-        const setups = isShared ? await this.#project.setups(image) : undefined;
-        let snapshot = setups?.snapshot;
-        const found = snapshot;
-        if (
-          found !== undefined &&
-          !(await startFrom(found.snapshotId, () =>
-            this.#settleIn(found, nextFolder ?? this.#folder()),
-          ))
-        ) {
-          await this.#project.dropSnapshot(found);
-          snapshot = undefined;
-        }
-        if (snapshot !== undefined && !(await this.#isCurrent(image, setups))) {
-          await this.#machine.destroy("its setup was forgotten while it was restored");
-          snapshot = undefined;
-        }
+        const images =
+          saved === undefined && this.#project.get() !== undefined
+            ? await this.#project.images()
+            : undefined;
         stage = "start";
         const resumed =
           !restoredFromSnapshot &&
-          snapshot === undefined &&
           (await this.#machine.start(target).catch((error: unknown) => {
             if (this.#machine.paused) {
               this.#writeWorkspaceSync(previousSync);
             }
             throw error;
           })) === "resumed";
-        from = resumed
-          ? "memory"
-          : restoredFromSnapshot
-            ? "snapshot"
-            : snapshot
-              ? "setup"
-              : "image";
-        stage = "restore";
-        if (!restoredFromSnapshot && !resumed) {
-          if (nextFolder !== undefined) {
-            this.#nextFolder.take(nextFolder);
-          }
-          if (snapshot === undefined) {
-            await this.#linkFolder();
-          }
-          if (saved?.r2Key !== undefined) {
-            const restoring = Date.now();
-            await this.#restoreWorkspace(backupOf({ ...saved, r2Key: saved.r2Key }));
-            restoreMs = Date.now() - restoring;
-          }
-        }
+        from = resumed ? "memory" : restoredFromSnapshot ? "snapshot" : "image";
         stage = "network";
         const wait =
           this.#machine.networkProbe === undefined
@@ -2637,6 +2631,24 @@ CHECK`);
           await this.#machine.destroy("it got no network");
           return startMachine(true);
         }
+        stage = "restore";
+        let opened: ProjectImageSource | undefined;
+        let projectImage: SandboxStart["projectImage"];
+        if (!restoredFromSnapshot && !resumed) {
+          if (nextFolder !== undefined) {
+            this.#nextFolder.take(nextFolder);
+          }
+          await this.#linkFolder();
+          const restoring = Date.now();
+          if (saved?.r2Key !== undefined) {
+            await this.#restoreWorkspace(backupOf({ ...saved, r2Key: saved.r2Key }));
+            projectImage = saved.base && "layer";
+          } else if (images?.image !== undefined) {
+            opened = await this.#openNew(images.image);
+            projectImage = opened ? "new" : "failed";
+          }
+          restoreMs = Date.now() - restoring;
+        }
         stage = "profile";
         try {
           await this.#profile.restore();
@@ -2654,8 +2666,8 @@ CHECK`);
         if (lostWork) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
-        // A profile's sign-ins are the owner's, so the machine that has one is for its agent alone.
-        const isKeeping = setups !== undefined && !this.#profile.selected;
+        // A setup that puts more on the machine than the image has runs each time, and another image would not change that.
+        const isKeeping = images !== undefined && opened?.outside === undefined;
         stage = "launch";
         const launching = Date.now();
         const hardware = this.#read(READ_HARDWARE)
@@ -2678,6 +2690,7 @@ CHECK`);
             : preferred && adaptive(this.#running) && allocation(this.#running)),
           ...(await hardware),
           hasBackup: saved?.r2Key !== undefined,
+          ...(projectImage !== undefined && { projectImage }),
           ...(snapshotUnused !== undefined && { snapshotUnused }),
           ...(snapshotFailure !== undefined && { snapshotFailure }),
           totalMs: Date.now() - begun,
@@ -2686,7 +2699,7 @@ CHECK`);
         });
         this.#watch();
         if (isKeeping) {
-          void this.#shareSetup(machine, image, setups.generation, snapshot);
+          void this.#makeImage(images.generation, opened);
         }
         const reused = this.#projectLaunch === "reused";
         const project =
@@ -3025,7 +3038,6 @@ CHECK`);
       kind: "beginDestroy",
       bumpEpoch: why !== "scripts",
     });
-    this.#setupSharing = transitionSetupSharing(this.#setupSharing, { kind: "reset" });
     if (why !== "scripts") {
       this.terminal.end();
       this.#disconnect();
@@ -3233,84 +3245,145 @@ CHECK`);
     }
   }
 
-  /**
-   * Keeps the machine for the project's next agents, right after its setup and before anyone works on it: the
-   * project's script waits meanwhile, and with it the agent's tools.
-   */
-  async #shareSetup(
-    machine: symbol,
-    image: string,
-    generation: number,
-    from: ProjectSnapshot | undefined,
-  ): Promise<void> {
-    const project = this.#project.get();
-    const begunAt = Date.now();
-    const awake = setInterval(() => void this.#keepAlive().catch(() => {}), KEEP_ALIVE_MS);
-    try {
-      const commit = (await this.#read(AWAIT_HELD)).trim();
-      if (project === undefined || commit === "") {
-        return;
-      }
-      const heldAt = Date.now();
-      if (!canSnapshotSetup(this.#setupSharing, machine) || !this.#machine.snapshot) {
-        return;
-      }
-      this.#setupSharing = transitionSetupSharing(this.#setupSharing, {
-        kind: "beginSnapshot",
-        machine,
-      });
-      const { id, size } = await this.#machine.snapshot(`setup-${begunAt}`);
-      const isUntouched = canKeepSetupSnapshot(this.#setupSharing, machine);
-      const wasHeld = (await this.#read(RELEASE)).trim() === "held";
-      const snapshot: ProjectSnapshot = {
-        repo: project.repo,
-        branch: project.branch,
-        image,
-        commit,
-        snapshotId: id,
-        begunAt: from?.begunAt ?? begunAt,
-        savedAt: heldAt,
-      };
-      const isKept =
-        isUntouched && wasHeld && (await this.#project.keepSnapshot(snapshot, generation));
-      const event = {
-        event: "setup_snapshot",
-        repo: project.repo,
-        isKept,
+  async #runScript(script: string, env: Record<string, string>): Promise<string> {
+    const proc = await this.#machine.exec(["bash", "-c", script], { cwd: "/", env });
+    const { stdout, stderr, exitCode } = await proc.output();
+    if (exitCode !== 0) {
+      throw new Error(lastLines(stderr) || `exit ${exitCode}`);
+    }
+    return new TextDecoder().decode(stdout).trim();
+  }
+
+  /** Puts the workspace together from a project image and a layer: an empty one for a new agent, or what `fill` writes. */
+  async #openImage(image: ProjectImage, isNew: boolean, fill?: () => Promise<void>): Promise<void> {
+    await this.#runScript(PREPARE_LAYER, {});
+    const parts = await Promise.allSettled([this.#fetchImage(image), fill?.()]);
+    const failed = parts.find((part) => part.status === "rejected");
+    if (failed !== undefined) {
+      throw failed.reason;
+    }
+    await this.#runScript(OPEN_IMAGE, {
+      FOLDER: this.#folder(),
+      IMAGE: JSON.stringify(image),
+      COMMIT: image.commit,
+      PLATFORM: image.platform,
+      OUTSIDE: image.outside ?? "",
+      NEW: isNew ? `the project's image at ${image.commit}` : "",
+    });
+  }
+
+  async #fetchImage({ id, size }: ProjectImage): Promise<void> {
+    if (this.#machine.stageFile !== undefined && !this.#machine.fetchesFaster) {
+      const key = projectImageKey(await this.#loadOwner(), id);
+      await this.#machine.stageFile(IMAGE_FILE, {
         size,
-        setupMs: heldAt - begunAt,
-        snapshotMs: Date.now() - heldAt,
-      };
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify(event));
-    } catch (error) {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "setup_snapshot_failed", error: formatError(error) }));
-    } finally {
-      clearInterval(awake);
-      this.#setupSharing = transitionSetupSharing(this.#setupSharing, {
-        kind: "finishSnapshot",
-        machine,
+        read: async (offset, length) => {
+          const object = await this.#files.get(key, { range: { offset, length } });
+          if (object === null) {
+            throw new Error("The project's image is missing from R2");
+          }
+          return object.body;
+        },
       });
-      await this.#read(RELEASE).catch(() => {});
+      return;
+    }
+    await this.#machine.ensureNetwork?.();
+    const url = `https://${ENVIRONMENT_HOST}/project-image/${id}`;
+    const proc = await this.#machine.exec(
+      ["python3", "-I", "-c", fetchFile, url, String(size), IMAGE_FILE, CA],
+      { cwd: "/" },
+    );
+    const { stderr, exitCode } = await proc.output();
+    if (exitCode !== 0) {
+      throw new Error(`Fetching the project's image failed: ${lastLines(stderr)}`);
     }
   }
 
-  /** Whether no secret changed, and nobody forgot the project's setups, since `setups` was read. */
-  async #isCurrent(image: string, setups: ProjectSetups | undefined): Promise<boolean> {
-    const now = await this.#project.setups(image).catch(() => undefined);
-    return now !== undefined && now.generation === setups?.generation;
+  /**
+   * Keeps the workspace for the project's next agents, right after it was prepared. Whatever anyone writes from then on
+   * goes in a layer above it, so the agent goes on while the image is made.
+   */
+  async #makeImage(generation: number, from: ProjectImageSource | undefined): Promise<void> {
+    const begunAt = Date.now();
+    const awake = setInterval(() => void this.#keepAlive().catch(() => {}), KEEP_ALIVE_MS);
+    try {
+      const [commit, outside] = (await this.#read(AWAIT_HELD)).trim().split("\n");
+      if (!commit) {
+        return;
+      }
+      const id = crypto.randomUUID();
+      const freezing = this.#freeze(id);
+      this.#freezing = freezing.then(
+        () => {},
+        () => {},
+      );
+      const platform = await freezing;
+      if (platform === undefined) {
+        return;
+      }
+      const packing = Date.now();
+      const [owner, tools] = await Promise.all([this.#loadOwner(), this.#project.imageTools()]);
+      if (!tools.ok || tools.body === null) {
+        throw new Error("Missing the tools that make an image");
+      }
+      const key = projectImageKey(owner, id);
+      const proc = await this.#machine.exec(["bash", "-c", PACK_IMAGE], {
+        cwd: "/",
+        env: { ID: id },
+        stdin: tools.body,
+      });
+      if (proc.stdout === null || proc.stderr === null) {
+        proc.kill();
+        throw new Error("Container exec did not expose the image's streams");
+      }
+      const size = await uploadArchive(
+        this.#files,
+        key,
+        owner,
+        this.#agentId,
+        proc.stdout,
+        verifyArchive(proc.stderr, proc.exitCode),
+        () => {},
+      );
+      const image = { id, size, commit, platform, ...(outside && { outside }) };
+      const source = { begunAt: from?.begunAt ?? begunAt, savedAt: Date.now() };
+      const isKept = await this.#project.keepImage({ ...image, ...source }, generation);
+      if (isKept) {
+        await this.#runScript(REBASE, { ID: id, IMAGE: JSON.stringify(image) });
+      } else {
+        await this.#files.delete([key]);
+      }
+      this.#record({
+        event: "sandbox_image",
+        instance: this.#running,
+        imageMs: Date.now() - packing,
+        imageBytes: size,
+        isKept,
+        ...(outside && { outside }),
+      });
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "project_image_failed",
+          agentId: this.#agentId,
+          error: formatError(error),
+        }),
+      );
+    } finally {
+      clearInterval(awake);
+    }
   }
 
-  async #settleIn(from: ProjectSnapshot, folder: string): Promise<number> {
-    const proc = await this.#machine.exec(["bash", "-c", SETTLE_IN], {
-      cwd: "/",
-      env: {
-        FOLDER: folder,
-        FROM: `the machine set up at ${from.commit} on ${new Date(from.savedAt).toISOString()}`,
-      },
-    });
-    return proc.exitCode;
+  /** The machine's platform, or undefined when someone was on the machine while its project was prepared. */
+  async #freeze(id: string): Promise<string | undefined> {
+    try {
+      return this.#isTouched
+        ? undefined
+        : await this.#runScript(FREEZE, { FOLDER: this.#folder(), ID: id });
+    } finally {
+      await this.#read(RELEASE).catch(() => {});
+    }
   }
 
   async #startProject(isShared: boolean): Promise<"started" | "reused"> {
@@ -3319,6 +3392,7 @@ CHECK`);
       return "started";
     }
     const proc = await this.#machine.exec(["sh", "-c", startProject(READY)], {
+      cwd: "/",
       env: {
         ...this.#shellEnv,
         ...projectEnv(project),
@@ -3378,8 +3452,8 @@ CHECK`);
     }
   }
 
-  async #unpackArchive(key: string): Promise<void> {
-    const command = ["bash", "-c", UNPACK];
+  async #unpackArchive(key: string, into: string): Promise<void> {
+    const command = ["bash", "-c", unpack(into)];
     if (this.#machine.stageFile) {
       const archive = await this.#files.head(key);
       if (archive === null) {
@@ -3408,16 +3482,16 @@ CHECK`);
     }
   }
 
-  async #restorePieces(key: string): Promise<void> {
+  async #restorePieces(key: string, into: string): Promise<void> {
     const list = await readPieceList(this.#files, key);
     const folder = key.slice(0, key.lastIndexOf("/backups/"));
     const command = ["python3", "-I", "-c", workspaceFiles, "write", PIECES_CACHE];
     if (this.#machine.stageFile) {
-      await this.#runOnStaged(command, SANDBOX_CWD, piecesSource(this.#files, folder, list));
+      await this.#runOnStaged(command, into, piecesSource(this.#files, folder, list));
       return;
     }
     const { stream, sent, stop } = piecesStream(this.#files, folder, list);
-    const proc = await this.#machine.exec(command, { stdin: stream, cwd: SANDBOX_CWD });
+    const proc = await this.#machine.exec(command, { stdin: stream, cwd: into });
     const { stderr, exitCode } = await proc.output();
     if (exitCode !== 0) {
       stop();
@@ -3434,15 +3508,38 @@ CHECK`);
     }
   }
 
+  /** Undefined when it can't be opened, as setup then prepares the workspace. */
+  async #openNew(image: KeptProjectImage): Promise<ProjectImageSource | undefined> {
+    try {
+      await this.#openImage(image, true);
+      return image;
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "project_image_unopened",
+          agentId: this.#agentId,
+          error: formatError(error),
+        }),
+      );
+      await this.#runScript(PREPARE_LAYER, {});
+      return undefined;
+    }
+  }
+
   /** Leaves no container behind when it fails, as an agent would work in an empty folder and back that up. */
   async #restoreWorkspace(backup: Backup): Promise<void> {
+    const { folder } = packedOn(backup.base);
+    const fill = async () => {
+      await this.#unpackArchive(backup.r2Key, folder);
+      if (backup.files !== undefined) {
+        await this.#restorePieces(backup.files, folder);
+      }
+    };
     let reason = "";
     for (let tries = 0; tries < RESTORE_TRIES; tries++) {
       try {
-        await this.#unpackArchive(backup.r2Key);
-        if (backup.files !== undefined) {
-          await this.#restorePieces(backup.files);
-        }
+        await (backup.base === undefined ? fill() : this.#openImage(backup.base, false, fill));
         return;
       } catch (error) {
         reason = formatError(error);
@@ -3564,7 +3661,7 @@ CHECK`);
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
     await this.#start(epoch, "tools");
-    this.#taintSetup();
+    await this.#beginWriting();
     return this.#daemon(token, events);
   }
 

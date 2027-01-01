@@ -24,6 +24,7 @@ export class SailboxMachine extends RemoteMachine {
   readonly sizes = SAILBOX;
   protected override readonly resizes = true;
   readonly label = "Sailbox";
+  readonly fetchesFaster = false;
   readonly unsupported = SAILBOX_UNSUPPORTED;
   protected readonly run = sailboxExec;
   readonly #squashfuse: SailboxOptions["squashfuse"];

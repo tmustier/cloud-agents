@@ -21,7 +21,6 @@ import {
   repoRefusal,
   resolveRepository,
   RELEASE,
-  SETTLE_IN,
   startProject,
 } from "../src/project.ts";
 import type { AskGitHub } from "../src/project.ts";
@@ -183,7 +182,10 @@ function machine() {
       "bash",
       [
         "-c",
-        script.replaceAll(/\/(?=workspace|run\/|var\/(?:lib|tmp)|opt\/|cloud\/)/g, `${root}/`),
+        script
+          .replaceAll(/\/(?=workspace|run\/|var\/(?:lib|tmp)|opt\/|cloud\/)/g, `${root}/`)
+          .replace("find / -xdev", `find ${root} -xdev`)
+          .replaceAll(/-path \/(?=(?:run|tmp) )/g, `-path ${root}/`),
       ],
       {
         cwd: root,
@@ -205,16 +207,14 @@ function machine() {
       `cd hub/me/shop.git && printf '%s\n' "$SETUP" > .agents/setup && git add . && git -c user.name=a -c user.email=a@b commit -qm x && git rev-parse HEAD`,
       { SETUP: setup },
     ).trim();
-  const start = (more: Record<string, string>) => {
+  const start = (more: Record<string, string>, worth = 0) => {
     const author = { name: "me", login: "me", email: "me@example.com" };
     const project = { repo: "me/shop", branch: "main", author, skills: [] };
     run(
-      `rm -rf run/project && printf %s "$FROM" > from; mv from run/project-from; [ -n "$FROM" ] || rm run/project-from`,
-      {
-        FROM: more["FROM"] ?? "",
-      },
+      `rm -rf run/project && printf %s "$FROM" > from; mv from run/project-from; [ -n "$FROM" ] || rm run/project-from; rm -f run/project-returned; [ -z "$RETURNED" ] || touch run/project-returned`,
+      { FROM: more["FROM"] ?? "", RETURNED: more["RETURNED"] ?? "" },
     );
-    run(startProject("/run/ready"), {
+    run(startProject("/run/ready", worth), {
       ...projectEnv(project),
       PATH: `${root}/bin:${process.env["PATH"]}`,
       PROJECT_HOLD: more["PROJECT_HOLD"] ?? "0",
@@ -227,17 +227,61 @@ function machine() {
 const isLinux = process.platform === "linux";
 
 describe.runIf(isLinux)("setting up a machine", () => {
-  it("waits for its snapshot after a setup, without the mark that it is ready", () => {
-    const { run, commit, start, has } = machine();
-    const first = commit("echo one >> installed");
+  it("waits for its image once prepared from scratch, and says what setup left elsewhere", () => {
+    const { root, run, commit, start, has } = machine();
+    const first = commit("echo one >> installed; touch ~/tool");
     start({ PROJECT_HOLD: "60" });
-    expect(run(AWAIT_HELD).trim()).toBe(first);
-    expect([has("run/ready"), has("run/project/result")]).toEqual([false, false]);
+    expect(run(AWAIT_HELD)).toBe(`${first}\n${root}/tool\n`);
+    expect(has("run/project/result")).toBe(false);
     expect(run(startProject("/run/ready"))).toBe("");
     expect(run(RELEASE)).toBe("held\n");
     expect(run(AWAIT_PROJECT)).toBe("");
-    expect(has("run/ready")).toBe(true);
     expect(run(RELEASE)).toBe("");
+  });
+
+  it("waits for an image of a repository without a setup, but not when that took no time", () => {
+    const { run, commit, start, has } = machine();
+    commit("true");
+    run(
+      "cd hub/me/shop.git && git rm -q .agents/setup && git -c user.name=a -c user.email=a@b commit -qm x",
+    );
+    const head = run("git -C hub/me/shop.git rev-parse HEAD");
+    start({ PROJECT_HOLD: "60" }, 30);
+    expect(run(AWAIT_HELD)).toBe("");
+    expect(run(AWAIT_PROJECT)).toBe("");
+    run("rm -rf workspace && mkdir workspace");
+    start({ PROJECT_HOLD: "60" });
+    expect(run(AWAIT_HELD)).toBe(head);
+    run(RELEASE);
+    expect(run(AWAIT_PROJECT)).toBe("");
+    start({ FROM: "an image", PROJECT_HOLD: "60" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(has("run/project/expired")).toBe(false);
+  });
+
+  it("sets up a workspace that came back only when the image's packages are not the ones it needs", () => {
+    const { run, commit, start } = machine();
+    run(
+      `cd hub/me/shop.git && printf '%s\\n' lock node_modules > .agents/setup-inputs && touch lock`,
+    );
+    commit("echo install >> installs; mkdir -p node_modules");
+    start({});
+    run(AWAIT_PROJECT);
+    const installs = () => {
+      start({ RETURNED: "1" });
+      expect(run(AWAIT_PROJECT)).toBe("");
+      return run("cat workspace/installs").split("\n").length - 1;
+    };
+    run("echo work > workspace/work; mkdir -p var/lib/workspace/image/node_modules");
+    expect(installs()).toBe(1);
+    run("echo changed > workspace/lock");
+    expect(installs()).toBe(2);
+    run("git -C workspace checkout -q lock");
+    expect(installs()).toBe(2);
+    run("rm -r workspace/node_modules");
+    expect(installs()).toBe(3);
+    run("rm var/lib/project-set-up");
+    expect(installs()).toBe(4);
   });
 
   it("goes on by itself when nobody takes one, and never waits after a failed setup", () => {
@@ -400,26 +444,5 @@ esac`,
     start({});
     run(AWAIT_PROJECT);
     expect([has("workspace/installed"), has("workspace/again")]).toEqual([false, false]);
-  });
-});
-
-describe.runIf(isLinux)("moving a snapshot's workspace to an agent's folder", () => {
-  it("leads there from wherever it was", () => {
-    const { root, run } = machine();
-    const at = (folder: string) => {
-      run(SETTLE_IN, { FOLDER: join(root, folder), FROM: "a snapshot" });
-      for (const path of ["workspace/note", `${folder}/note`]) {
-        expect(realpathSync(join(root, path))).toBe(join(root, folder, "note"));
-      }
-    };
-    mkdirSync(join(root, "cloud"));
-    writeFileSync(join(root, "workspace/note"), "");
-    at("workspace");
-    at("cloud/agents/one");
-    at("cloud/agents/two");
-    expect(realpathSync(join(root, "cloud/agents/one/note"))).toBe(
-      join(root, "cloud/agents/two/note"),
-    );
-    at("workspace");
   });
 });

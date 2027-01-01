@@ -1,16 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   beginWorkspaceRestore,
-  canKeepSetupSnapshot,
-  canSnapshotSetup,
   completeWorkspaceSave,
   finishWorkspaceRestore,
   INITIAL_SANDBOX_HOST_STATE,
-  INITIAL_SETUP_SHARING_PHASE,
   marksOfWorkspaceSync,
   markWorkspaceDirty,
   transitionSandboxHost,
-  transitionSetupSharing,
   workspaceSyncPhaseOf,
 } from "../src/sandbox-state.ts";
 import {
@@ -132,39 +128,6 @@ describe("WorkspaceSyncPhase", () => {
         { changedWhilePacked: true, marksUnchanged: true, wasBusy: false },
       ),
     ).toEqual({ kind: "dirty" });
-  });
-});
-
-describe("SetupSharingPhase", () => {
-  it("prevents user state from ever leaking into a shared setup snapshot once tainted", () => {
-    const machine = Symbol("machine");
-    let phase = transitionSetupSharing(INITIAL_SETUP_SHARING_PHASE, {
-      kind: "machineStarted",
-      machine,
-    });
-    expect(canSnapshotSetup(phase, machine)).toBe(true);
-    expect(canKeepSetupSnapshot(phase, machine)).toBe(false);
-
-    // Tainting before snapshot blocks taking a snapshot.
-    const taintedEarly = transitionSetupSharing(phase, { kind: "taint" });
-    expect(canSnapshotSetup(taintedEarly, machine)).toBe(false);
-    expect(transitionSetupSharing(taintedEarly, { kind: "beginSnapshot", machine })).toBe(
-      taintedEarly,
-    );
-
-    // Tainting during snapshot blocks keeping the snapshot.
-    phase = transitionSetupSharing(phase, { kind: "beginSnapshot", machine });
-    expect(canKeepSetupSnapshot(phase, machine)).toBe(true);
-    const taintedMid = transitionSetupSharing(phase, { kind: "taint" });
-    expect(canKeepSetupSnapshot(taintedMid, machine)).toBe(false);
-    expect(transitionSetupSharing(taintedMid, { kind: "finishSnapshot", machine })).toBe(
-      taintedMid,
-    );
-
-    // Untainted snapshot completes cleanly.
-    expect(transitionSetupSharing(phase, { kind: "finishSnapshot", machine })).toEqual(
-      INITIAL_SETUP_SHARING_PHASE,
-    );
   });
 });
 

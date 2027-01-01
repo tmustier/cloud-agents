@@ -89,6 +89,7 @@ export class CloudflareMachine implements SandboxMachine {
   readonly desktop = true;
   readonly builtInSkills = true;
   readonly antigravity = true;
+  readonly fetchesFaster = true;
   readonly networkProbe = READ_NETWORK_WAIT;
   readonly shellEnv = SHELL_ENV;
   #routed = false;
@@ -122,7 +123,7 @@ export class CloudflareMachine implements SandboxMachine {
     const entrypoint = [
       "sh",
       "-c",
-      `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch /run/kb-on-demand ${READY}; ${SAMPLE_USAGE} ${WAIT_FOREVER}`,
+      `cd /; ${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch /run/kb-on-demand ${READY}; ${SAMPLE_USAGE} ${WAIT_FOREVER}`,
     ];
 
     this.#container.start({

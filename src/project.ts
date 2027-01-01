@@ -158,17 +158,23 @@ export const PROJECT_ENV = `${FOLDER}/env`;
 const LOG = `${FOLDER}/log`;
 const RESULT = `${FOLDER}/result`;
 /** Holds the commit that was set up. Outside /run, as it is about what is installed on this machine. */
-const SET_UP = "/var/lib/project-set-up";
-/** Says which snapshot this machine started from, if any. In /run, as no snapshot has that. */
-const FROM = "/run/project-from";
+export const SET_UP = "/var/lib/project-set-up";
+/** Says which project image a new agent's workspace started from, if any. In /run, as no snapshot of a machine has that. */
+export const FROM = "/run/project-from";
+/** There if the workspace came back as an image and the agent's layer, which leaves out packages it installed. */
+export const RETURNED = "/run/project-returned";
+/** Where the parts are that a workspace on a project image is put together from. */
+export const LAYERS = "/var/lib/workspace";
 const FRESH = "/var/tmp/project";
 // agent-default (not a user rule): 2026-12-23
 const SETUP_MINUTES = 30;
-/** Holds the commit while the machine, just set up, waits for its snapshot. That has no `ready` mark, as whoever starts from it must wait for a certificate of its own. */
-const HELD = `${FOLDER}/held`;
+/** Holds the commit, and a file that the setup wrote outside the workspace if there is one, while the workspace, just prepared, waits to be kept for others. */
+export const HELD = `${FOLDER}/held`;
 const RELEASED = `${FOLDER}/released`;
-// agent-default (not a user rule): 2026-12-26 — longest an agent waits for the snapshot others will start from.
-export const HOLD_SECONDS = 120;
+// agent-default (not a user rule): 2026-12-26 — longest an agent waits for that, which takes well under a second.
+export const HOLD_SECONDS = 30;
+// agent-default (not a user rule): 2027-01-01 — a repository prepared faster than this needs no image.
+const WORTH_AN_IMAGE_SECONDS = 5;
 
 export const AWAIT_CODE = `while [ -d ${FOLDER} ] && [ ! -e ${FOLDER}/cloned ]; do sleep 0.2; done`;
 /** Prints something if the code is not there. */
@@ -176,29 +182,21 @@ export const READ_CHECKOUT = `${AWAIT_CODE}; [ ! -e ${FOLDER}/cloned ] || cat ${
 /** Waits for the scripts too. Prints why something failed, if it did. */
 export const AWAIT_PROJECT = `while [ -d ${FOLDER} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; [ ! -e ${RESULT} ] || cat ${RESULT}`;
 
-/** Prints the commit once the machine was set up and nobody has worked on it; nothing if no setup ran or it failed. */
+/** Prints what HELD has once the workspace was prepared from scratch; nothing if that failed or was quick. */
 export const AWAIT_HELD = `while [ ! -e ${HELD} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; cat ${HELD} 2>/dev/null || true`;
 /** Lets the machine go on. Prints "held" if it waited until now; it doesn't wait forever, and only one of the two moves. */
 export const RELEASE = `mv ${HELD} ${RELEASED} 2>/dev/null && echo held || true`;
-
-/** Moves the workspace of a snapshot, made by an agent that may have had it elsewhere, to `$FOLDER`, and notes what `$FROM` says it is. */
-export const SETTLE_IN = `
-at=$(readlink -f /workspace) && echo "$FROM" > ${FROM} || exit
-[ "$at" != "$FOLDER" ] || exit 0
-[ ! -L /workspace ] || rm /workspace
-mkdir -p "$(dirname "$FOLDER")" && mv "$at" "$FOLDER" && ln -s "$FOLDER" "$at" || exit
-[ -e /workspace ] || ln -s "$FOLDER" /workspace
-`;
 
 /**
  * Starts, unless this container has it already, what goes on by itself: the clone, then the repository's own scripts.
  * The clone runs without the owner's secrets, as one named like a variable of Git's or ours could change what is cloned.
  */
-export function startProject(ready: string): string {
+export function startProject(ready: string, worth = WORTH_AN_IMAGE_SECONDS): string {
   const work = `
 export PROJECT_REPO=$1 PROJECT_BRANCH=$2 GIT_NAME=$3 GITHUB_NOREPLY_EMAIL=$4 GITHUB_ACTOR=$5
 environment=$6 hold=$7
 while [ ! -e ${ready} ]; do sleep 0.2; done
+SECONDS=0
 cd /workspace
 git config --global user.name >/dev/null || git config --global user.name "$GIT_NAME"
 git config --global user.email >/dev/null || git config --global user.email "$GITHUB_NOREPLY_EMAIL"
@@ -220,6 +218,7 @@ rate_limited() {
   grep -qF 'The requested URL returned error: 429' ${LOG}
 }
 stale=
+is_new=
 if [ -e ${FROM} ]; then
   echo "== started from $(cat ${FROM})"
   update() {
@@ -237,13 +236,16 @@ if [ -e ${FROM} ]; then
       find /workspace/ -mindepth 1 -delete
       cp -a ${FRESH}/. . && rm -rf ${FRESH}
       rm -f ${SET_UP}
+      is_new=1
     else
       stale="$PROJECT_REPO could not be updated, so its code may be out of date"
     fi
   fi
 fi
-if [ ! -e .git ] && ! git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" .; then
-  problem="cloning $PROJECT_REPO failed, so you have only the secrets every agent gets"
+if [ ! -e .git ]; then
+  is_new=1
+  git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" . ||
+    problem="cloning $PROJECT_REPO failed, so you have only the secrets every agent gets"
 fi
 if [ -n "$problem$stale" ] && rate_limited; then
   reason="GitHub rate-limited Git (HTTP 429). Its REST API may still work"
@@ -256,29 +258,47 @@ if [ -z "$problem" ]; then
   commit=$(git rev-parse "origin/$PROJECT_BRANCH")
   needs_setup() {
     [ -e ${SET_UP} ] || return 0
-    [ -e ${FROM} ] || return 1
-    local previous paths
+    local previous current paths input
     local -a inputs
     previous=$(cat ${SET_UP}) || return 0
-    [ "$previous" != "$commit" ] || return 1
+    if [ -e ${FROM} ]; then
+      [ "$previous" != "$commit" ] || return 1
+      current=$commit
+      paths=$(git cat-file blob "$commit:.agents/setup-inputs") || return 0
+    elif [ -e ${RETURNED} ]; then
+      current=
+      paths=$(cat .agents/setup-inputs) || return 0
+    else
+      return 1
+    fi
     [ -f .agents/setup-inputs ] && [ ! -L .agents/setup-inputs ] || return 0
-    paths=$(git cat-file blob "$commit:.agents/setup-inputs") || return 0
     [ -n "$paths" ] || return 0
     mapfile -t inputs <<< "\${paths//$'\\r'/}"
-    ! git --literal-pathspecs diff --quiet --no-ext-diff --no-textconv --no-renames "$previous" "$commit" -- .agents/setup .agents/setup-inputs "\${inputs[@]}"
+    if [ -z "$current" ]; then
+      for input in "\${inputs[@]}"; do
+        # Left out of the backup in a folder that was made anew, which hides the image's.
+        [ -e "$input" ] || [ ! -e ${LAYERS}/image/"$input" ] || return 0
+      done
+    fi
+    ! git --literal-pathspecs diff --quiet --no-ext-diff --no-textconv --no-renames "$previous" $current -- .agents/setup .agents/setup-inputs "\${inputs[@]}"
   }
   if [ -e .agents/setup ] && needs_setup; then
+    is_new=1
+    touch ${FOLDER}/begun
     run .agents/setup
-    if [ -z "$problem" ]; then
-      echo "$commit" > ${SET_UP}
-      if [ "$hold" != 0 ]; then
-        rm -f ${ready}
-        echo "$commit" > ${HELD}.tmp && mv ${HELD}.tmp ${HELD}
-        for _ in $(seq $((hold * 5))); do [ -e ${HELD} ] || break; sleep 0.2; done
-        mv ${HELD} ${FOLDER}/expired 2>/dev/null
-        touch ${ready}
-      fi
-    fi
+    [ -n "$problem" ] || echo "$commit" > ${SET_UP}
+  fi
+  if [ "$hold" != 0 ] && [ -n "$is_new" ] && [ -z "$problem" ] && (( SECONDS >= ${worth} )); then
+    cd /
+    {
+      echo "$commit"
+      # Setup has to run on every machine if it puts more there than what an image has.
+      [ ! -e ${FOLDER}/begun ] || find / -xdev \\( -path /workspace -o -path "$(readlink -f /workspace)" -o -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp -o -path /var/log -o -path ${LAYERS} -o -path ${SET_UP} -o -path "$HOME/.npm" -o -name __pycache__ \\) -prune -o -type f -cnewer ${FOLDER}/begun -print -quit 2>/dev/null
+    } > ${HELD}.tmp
+    mv ${HELD}.tmp ${HELD}
+    for _ in $(seq $((hold * 20))); do [ -e ${HELD} ] || break; sleep 0.05; done
+    mv ${HELD} ${FOLDER}/expired 2>/dev/null
+    cd /workspace
   fi
   [ ! -e .agents/resume ] || run .agents/resume
 fi

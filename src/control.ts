@@ -154,8 +154,9 @@ import {
 } from "./owner-message";
 import type { Notified } from "./owner-message";
 import type { Delivery } from "./owner-message";
-import { ProjectSnapshots } from "./project-snapshots";
-import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
+import { projectImageKey } from "./project-image";
+import { ProjectImageStore } from "./project-images";
+import type { KeptProjectImage, ProjectImages } from "./project-images";
 import { makePushKeys, pushedBy, pushedWords, pushRequest } from "./web-push";
 import type { PushDevice, Pushed, PushKeys } from "./web-push";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
@@ -479,7 +480,7 @@ export class Control extends DurableObject<Env> {
   readonly #lentLogins: LentLogins;
   readonly #details: DetailsStore;
   readonly #sayings: SayingStore;
-  readonly #projectSnapshots: ProjectSnapshots;
+  readonly #projectImages: ProjectImageStore;
   readonly #usage: UsageLedger;
   readonly #egressLog: EgressLog;
   readonly #logins = new Map<string, Logins>();
@@ -506,7 +507,7 @@ export class Control extends DurableObject<Env> {
     this.#lentLogins = new LentLogins(ctx.storage.sql);
     this.#details = new DetailsStore(ctx.storage.sql);
     this.#sayings = new SayingStore(ctx.storage.sql);
-    this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
+    this.#projectImages = new ProjectImageStore(ctx.storage.sql);
     this.#projects = new AgentProjects(ctx.storage.sql);
     this.connectors = new Connectors(
       ctx.storage,
@@ -1320,7 +1321,7 @@ export class Control extends DurableObject<Env> {
   /** A setup may have used a secret that has changed since. An empty name stands for every repository. */
   #forgetSetups(repos: ReadonlyArray<string>): void {
     for (const repo of repos.includes("") ? [undefined] : uniqueRepos(repos)) {
-      this.#projectSnapshots.forget(repo);
+      this.#projectImages.forget(repo);
     }
   }
 
@@ -4391,7 +4392,9 @@ export class Control extends DurableObject<Env> {
 
   async #deleteBackupsOf(owner: string, id: string): Promise<void> {
     try {
+      const at = Date.now();
       if (await exports.Agent.getByName(id).deleteBackups()) {
+        this.#projectImages.release(id, at);
         this.ctx.storage.sql.exec(
           "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
           Date.now(),
@@ -4454,6 +4457,7 @@ export class Control extends DurableObject<Env> {
           }
         },
       );
+      await this.#deleteUnusedImages();
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "backups_not_deleted", error: formatError(error) }));
@@ -5233,20 +5237,50 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  projectSetups(repo: string, branch: string, image: string): ProjectSetups {
-    return this.#projectSnapshots.find(repo, branch, image);
+  /** What a new agent's workspace starts from, if anything. */
+  projectImages(agentId: string, project: Project, provider: SandboxProvider): ProjectImages {
+    return this.#projectImages.take(agentId, project.repo, project.branch, provider);
   }
 
-  dropProjectSnapshot(snapshot: ProjectSnapshot): void {
-    this.#projectSnapshots.drop(snapshot);
+  listProjectImages(): Array<KeptProjectImage> {
+    return this.#projectImages.list();
   }
 
-  projectSnapshots(): Array<ProjectSnapshot> {
-    return this.#projectSnapshots.list();
+  // Cloudflare can keep a busy agent on the release before this one for an hour: it finds no snapshot, and keeps none.
+  projectSetups() {
+    return { generation: 0 };
   }
 
-  keepProjectSnapshot(snapshot: ProjectSnapshot, generation: number): boolean {
-    return this.#projectSnapshots.keep(snapshot, generation);
+  projectSnapshots(): Array<never> {
+    return [];
+  }
+
+  keepProjectSnapshot(): boolean {
+    return false;
+  }
+
+  dropProjectSnapshot(): void {}
+
+  forgetProjectSnapshots(repo: string): number {
+    return this.forgetProjectSetups(repo);
+  }
+
+  async keepProjectImage(
+    agentId: string,
+    image: KeptProjectImage,
+    generation: number,
+  ): Promise<boolean> {
+    const isKept = this.#projectImages.keep(agentId, image, generation);
+    await this.#deleteUnusedImages();
+    return isKept;
+  }
+
+  async #deleteUnusedImages(): Promise<void> {
+    const ids = this.#projectImages.unused();
+    if (ids.length > 0) {
+      await this.env.FILES.delete(ids.map((id) => projectImageKey(this.#owner(), id)));
+      this.#projectImages.drop(ids);
+    }
   }
 
   /** What the project of one of the owner's agents picked for its sandboxes. */
@@ -5284,8 +5318,8 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  forgetProjectSnapshots(repo: string): number {
-    return this.#projectSnapshots.forget(repo);
+  forgetProjectSetups(repo: string): number {
+    return this.#projectImages.forget(repo);
   }
 
   /** None for an owner without a GitHub login, such as a member who has stored none: that is no failure of ours. */

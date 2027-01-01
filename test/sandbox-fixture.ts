@@ -1,14 +1,16 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import type { ChromeProfile } from "../src/chrome-profile";
 import { CloudflareMachine } from "../src/cloudflare-machine";
 import type { SandboxInstance } from "../src/cloudflare-machine";
 import type { SandboxSleep } from "../src/cost-settings";
 import { isJsonObject } from "../src/parse";
 import type { Project } from "../src/project";
-import type { ProjectSnapshot } from "../src/project-snapshots";
+import type { ProjectImage } from "../src/project-image";
+import type { KeptProjectImage } from "../src/project-images";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { Sandbox } from "../src/sandbox";
 import type { Loose, SandboxActivity, WorkspaceSnapshotRecord } from "../src/sandbox";
@@ -50,13 +52,17 @@ export function binary(text: string): Uint8Array {
 /** What a backup or restore runs on the machine, which a real folder can stand in for. */
 function isBackupCommand(args: Array<string>): boolean {
   const command = args.join(" ");
+  if (command.includes("PROJECT_START")) {
+    return false;
+  }
   return (
     args.includes("python3") ||
     command.includes(" scan /run/") ||
     command.includes("codes=") ||
     command.includes("zstd -dc | tar -x") ||
     command.includes("-cnewer") ||
-    command.includes("echo whole")
+    command.includes("echo whole") ||
+    command.includes("/var/lib/workspace/")
   );
 }
 
@@ -69,16 +75,23 @@ function webStream(from: NodeJS.ReadableStream): ReadableStream<Uint8Array> {
   });
 }
 
-/** Runs a command with /workspace and /run in `root`. */
+/** Runs a command with /workspace, /run and /var/lib in `root`. */
 function realExec(
   root: string,
   args: Array<string>,
-  options?: { stdin?: ReadableStream; cwd?: string },
+  options?: { stdin?: ReadableStream; cwd?: string; env?: Record<string, string> },
 ) {
-  const local = (text: string) => text.replaceAll(/(?<![\w.-])\/(?=workspace|run\/)/g, `${root}/`);
+  const local = (text: string) =>
+    text.replaceAll(/(?<![\w.-])\/(?=workspace|run\/|var\/lib\/)/g, `${root}/`);
   const [program = "sh", ...rest] = args;
   const child = spawn(program, rest.map(local), {
     cwd: options?.cwd === undefined ? root : local(options.cwd),
+    env: {
+      ...process.env,
+      ...Object.fromEntries(
+        Object.entries(options?.env ?? {}).map(([name, value]) => [name, local(value)]),
+      ),
+    },
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stdin.on("error", () => {});
@@ -120,11 +133,20 @@ function realExec(
   };
 }
 
+/** Takes apart a workspace that a test put together in `root` from an image and a layer. */
+export function unmount(root: string): void {
+  const mounts = ["workspace", "var/lib/workspace/next", "var/lib/workspace/image"];
+  for (const at of mounts.map((mount) => join(root, mount))) {
+    if (spawnSync("mountpoint", ["-q", at]).status === 0) {
+      execFileSync("umount", [at]);
+    }
+  }
+}
+
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
 export function setUp({
   withProfile = false,
   route = "off",
-  reuses = true,
   loadOwner = async () => "ada",
   awake = () => {},
   instance = "standard-2",
@@ -133,7 +155,6 @@ export function setUp({
 }: {
   withProfile?: boolean;
   route?: NetworkRoute;
-  reuses?: boolean;
   loadOwner?: () => Promise<string>;
   awake?: () => void;
   instance?: SandboxInstance;
@@ -172,19 +193,21 @@ export function setUp({
     notices: new Array<string>(),
     warnings: new Array<string>(),
     project: undefined as Project | undefined,
-    kept: undefined as ProjectSnapshot | undefined,
+    /** The project image that new agents start from, and whether there are any here. */
+    kept: undefined as KeptProjectImage | undefined,
+    usesImages: true,
+    whileKeeping: async (_image: ProjectImage) => {},
     /** What each machine started from, and whether snapshots work here. */
     starts: new Array<string>(),
     takesSnapshots: false,
     generation: 0,
-    reuses,
     /** Whether the machine still waits when it is let go. */
     isHeld: true,
     whileStarting: async () => {},
     whileSettingUp: async () => {},
     /** The commit whose setup just ran. */
     setUp: "",
-    settles: true,
+    opens: true,
     whileRestoring: () => {},
     whileSnapshotting: async () => {},
     commands: new Array<string>(),
@@ -229,13 +252,24 @@ export function setUp({
         env: { ...process.env, SCHEDULED_SCRIPT: script },
       });
     }
+    if (command.includes("PROJECT_START")) {
+      await state.whileStarting();
+      return state.reusedResult ? "reused\n" : "";
+    }
     if (command.includes("/proc/cpuinfo")) {
       return "cpu AMD EPYC 9684X 96-Core Processor\nlocation fra02\n";
     }
     if (command.includes("codes=")) {
       return state.files || "\0";
     }
-    if (command.includes("zstd -dc | tar -x -C /workspace")) {
+    if (command.includes("mksquashfs")) {
+      return "image";
+    }
+    if (command.includes("find /proc/")) {
+      await state.whileSnapshotting();
+      return "a platform\n";
+    }
+    if (command.includes("zstd -dc | tar -x -C /")) {
       const packed = (await new Response(stdin).text()).replace("\0", "");
       state.files = state.unpackFails ? packed.slice(0, 2) : packed;
     }
@@ -245,12 +279,8 @@ export function setUp({
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "./a\nchecked\n" : "checked\n";
     }
-    if (command.includes("readlink -f /workspace")) {
+    if (command.includes("lowerdir=") && command.includes('"$IMAGE"')) {
       state.whileRestoring();
-    }
-    if (command.includes("PROJECT_START")) {
-      await state.whileStarting();
-      return state.reusedResult ? "reused\n" : "";
     }
     if (command.includes("echo held")) {
       return state.isHeld ? "held\n" : "";
@@ -305,9 +335,10 @@ export function setUp({
       state.running = true;
       state.files = snapshot ? state.snapshotFiles : "";
       if (state.realRoot && !snapshot) {
-        for (const folder of ["workspace", "run"]) {
+        unmount(state.realRoot);
+        for (const folder of ["workspace", "run", "var/lib"]) {
           rmSync(join(state.realRoot, folder), { recursive: true, force: true });
-          mkdirSync(join(state.realRoot, folder));
+          mkdirSync(join(state.realRoot, folder), { recursive: true });
         }
       }
     },
@@ -349,6 +380,7 @@ export function setUp({
       if (
         state.starts.at(-1) === "snapshot" &&
         options?.cwd &&
+        options.cwd !== "/" &&
         options.cwd !== state.snapshotFolder
       ) {
         throw new Error("Working directory does not exist");
@@ -385,12 +417,12 @@ export function setUp({
       const isFailing =
         (state.kbShort && args.includes("kb") && args.length === 6) ||
         (!state.kbReused && args.includes("kb") && args.length === 5) ||
-        (!state.settles && command.includes("readlink -f /workspace")) ||
+        (!state.opens && command.includes('"$PLATFORM" ]')) ||
         // No Python here: backups keep every file in the archive.
         args.some((arg) => arg.includes(" scan /run/")) ||
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(LOADS)) ||
-        (state.unpackFails && command.includes("tar -x -C /workspace"));
+        (state.unpackFails && command.includes("tar -x -C /"));
       const text = args.includes("save")
         ? "5"
         : args[0] === "cat"
@@ -545,18 +577,21 @@ export function setUp({
     nextFolder: { get: () => undefined, take: () => {} },
     project: {
       get: () => state.project,
-      reusesSetups: state.reuses,
       prepared: () => {},
-      setups: async (image) => {
-        const { generation, kept } = state;
-        return kept?.image === image ? { generation, snapshot: kept } : { generation };
+      images: async () => {
+        const { generation, kept: image, usesImages } = state;
+        return usesImages ? { generation, ...(image && { image }) } : undefined;
       },
-      keepSnapshot: async (snapshot, generation) => {
+      // No packages, so the tools are this machine's own.
+      imageTools: async () => new Response(gzipSync("")),
+      keepImage: async (image, generation) => {
+        await state.whileKeeping(image);
         const isCurrent = generation === state.generation;
-        state.kept = isCurrent ? snapshot : state.kept;
+        state.kept = isCurrent
+          ? { ...image, repo: PROJECT.repo, branch: PROJECT.branch, provider: "cloudflare" }
+          : state.kept;
         return isCurrent;
       },
-      dropSnapshot: async () => void (state.kept = undefined),
       checkedOut: async (isThere) => void state.checkedOut.push(isThere),
     },
     secrets: async () => {
@@ -648,3 +683,12 @@ export const hasTools = (() => {
     return false;
   }
 })();
+
+/** Whether this machine may put workspaces together from images, as agents' machines do. */
+export const canMount =
+  hasTools &&
+  process.getuid?.() === 0 &&
+  spawnSync("sh", [
+    "-c",
+    'd=$(mktemp -d) && cd "$d" && mkdir a b c d && mksquashfs a e -quiet -no-progress && mount -o loop,ro e a && mount -t overlay overlay -o lowerdir=a,upperdir=b,workdir=c d; code=$?; umount d a; rm -rf "$d"; exit $code',
+  ]).status === 0;

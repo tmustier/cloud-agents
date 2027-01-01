@@ -52,7 +52,7 @@ function withoutContainers(config: CloudflareConfig): CloudflareConfig {
         ACCESS_TEAM_DOMAIN: bindings.text(""),
         ACCESS_AUD: bindings.text(""),
         ACCESS_EMAILS: bindings.text(""),
-        FAST_STARTS: bindings.text(""),
+        PROJECT_IMAGES: bindings.text("off"),
         SHARED_INSTRUCTIONS_URL: bindings.text(""),
         VISITS_D1_ID: bindings.text(""),
         SERVICE_REPO: bindings.text("offline/cloud-agents"),

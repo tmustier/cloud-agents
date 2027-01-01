@@ -223,6 +223,7 @@ export abstract class RemoteMachine implements SandboxMachine {
   abstract readonly image: string;
   abstract readonly label: string;
   abstract readonly unsupported: string;
+  abstract readonly fetchesFaster: boolean;
   abstract readonly sizes: Ladder;
   /** Whether a machine that exists can be given a larger size. */
   protected readonly resizes: boolean = false;

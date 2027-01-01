@@ -165,6 +165,23 @@ describe("a sandbox's requests", () => {
     expect(await served.response.text()).toBe("download");
     expect(served.request).toBeUndefined();
   });
+  it("serves ranges of a project image of the sandbox's owner alone, and to no page", async () => {
+    const url = "https://environment.cloud-agents.internal/project-image/one-2";
+    expect((await send(url, { "Sec-Fetch-Site": "none" })).response.status).toBe(403);
+    expect((await send(url, {}, { target: "github" })).response.status).toBe(403);
+    expect((await send(new Request(url, { method: "PUT", body: "x" }))).response.status).toBe(403);
+    expect((await send(url)).response.status).toBe(404);
+    const read = vi
+      .spyOn(files, "get")
+      .mockResolvedValueOnce({ body: new Response("part").body, size: 9 });
+    const served = await send(url, { range: "bytes=4-7" }, { owner: "grace" });
+    expect(read).toHaveBeenCalledWith("project-images/grace/one-2.sqfs", {
+      range: expect.any(Headers),
+    });
+    expect([served.response.status, await served.response.text()]).toEqual([206, "part"]);
+    expect(served.request).toBeUndefined();
+  });
+
   it("mounts the KB for the sandbox alone, not a page or another client", async () => {
     const url = "https://environment.cloud-agents.internal/knowledge-base";
     expect((await send(url, { origin: "https://example.org" })).response.status).toBe(403);

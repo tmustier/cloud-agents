@@ -1530,10 +1530,10 @@ async function answerApi(
     if (parts[0] === "setups") {
       const [, account, name] = parts;
       if (request.method === "GET" && parts.length === 1) {
-        return json(await control.projectSnapshots());
+        return json(await control.listProjectImages());
       }
       if (request.method === "DELETE" && parts.length === 3) {
-        return json({ forgotten: await control.forgetProjectSnapshots(`${account}/${name}`) });
+        return json({ forgotten: await control.forgetProjectSetups(`${account}/${name}`) });
       }
     }
     if (parts[0] === "files") {

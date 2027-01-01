@@ -21,7 +21,7 @@ import { FORCED_SAVE_MS, parseNetworkWait } from "../src/sandbox";
 import { isJsonObject } from "../src/parse";
 import type { SandboxSleep } from "../src/cost-settings";
 import type { Size, SizeChoice, SizeSample } from "../src/sandbox-size";
-import type { ProjectSnapshot } from "../src/project-snapshots";
+import type { KeptProjectImage } from "../src/project-images";
 import type { RangeSource } from "../src/sandbox-machine";
 
 import {
@@ -36,7 +36,9 @@ import {
   setUp,
   uploading,
   tree,
+  canMount,
   hasTools,
+  unmount,
 } from "./sandbox-fixture";
 
 describe("workspace backups", () => {
@@ -2234,12 +2236,14 @@ describe("the sandbox's environment", () => {
   });
 });
 
-const KEPT: ProjectSnapshot = {
+const KEPT: KeptProjectImage = {
+  id: "earlier",
+  size: 5,
+  commit: "abc",
+  platform: "a platform",
   repo: "me/shop",
   branch: "main",
-  image: "image",
-  commit: "abc",
-  snapshotId: "earlier",
+  provider: "cloudflare",
   begunAt: 1,
   savedAt: 2,
 };
@@ -2249,47 +2253,56 @@ const hasGoneOn = async (state: { commands: Array<string> }) => {
   await vi.waitFor(() => expect(released(state)).toBe(true));
   await scheduler.wait(20);
 };
+const images = (r2: Map<string, string>) =>
+  [...r2.keys()].filter((key) => key.startsWith("project-images/"));
+const openedFrom = (state: ReturnType<typeof setUp>["state"]) =>
+  state.events.flatMap((event) => (event.event === "sandbox_started" ? [event.projectImage] : []));
 
-function setUpProject(reuses = true, withProfile = false) {
-  const { sandbox, state, r2 } = setUp({ reuses, withProfile });
-  Object.assign(state, { project: PROJECT, takesSnapshots: true });
-  return { sandbox, state, r2 };
+function setUpProject() {
+  const made = setUp();
+  made.state.project = PROJECT;
+  return made;
 }
 
-describe("starting from an earlier setup", () => {
+describe("starting from a project image", () => {
   beforeEach(() => void vi.spyOn(console, "log").mockImplementation(() => {}));
   afterEach(() => void vi.restoreAllMocks());
 
-  it("keeps the machine right after its setup, and starts the next agent from it", async () => {
-    const { sandbox, state } = setUpProject();
+  it("keeps the workspace right after it was prepared, and starts the next agent from it", async () => {
+    const { sandbox, state, r2 } = setUpProject();
     state.setUp = "abc\n";
     await sandbox.prepare();
-    await hasGoneOn(state);
-    expect(state.kept).toMatchObject({ commit: "abc", snapshotId: "snapshot", image: "image" });
+    await vi.waitFor(() => expect(state.kept).toBeDefined());
+    expect(state.kept).toMatchObject({ commit: "abc", platform: "a platform", size: 5 });
+    expect(images(r2)).toEqual([`project-images/ada/${state.kept?.id}.sqfs`]);
+    const at = (part: string) => state.commands.findIndex((command) => command.includes(part));
+    // The agent goes on as soon as its work can't get into the image any more.
+    expect(at("find /proc/")).toBeLessThan(at("echo held"));
+    expect(at("echo held")).toBeLessThan(at("mksquashfs"));
+    await vi.waitFor(() => expect(at("base.new")).toBeGreaterThan(at("mksquashfs")));
+    expect(openedFrom(state)).toEqual([undefined]);
 
     const next = setUpProject();
     next.state.kept = KEPT;
     await next.sandbox.prepare();
-    expect(next.state.starts).toEqual(["earlier"]);
-    next.state.setUp = "def\n";
-    await vi.waitFor(() => expect(released(next.state)).toBe(true));
+    expect(openedFrom(next.state)).toEqual(["new"]);
   });
 
-  it("counts the age of a machine from its first setup", async () => {
+  it("counts the age of an image from its first setup", async () => {
     const { sandbox, state } = setUpProject();
     Object.assign(state, { kept: KEPT, setUp: "def\n" });
     await sandbox.prepare();
     await vi.waitFor(() => expect(state.kept).toMatchObject({ commit: "def", begunAt: 1 }));
   });
 
-  it("keeps nothing when no setup ran", async () => {
-    const { sandbox, state } = setUpProject();
+  it("keeps nothing when the workspace was not prepared from scratch", async () => {
+    const { sandbox, state, r2 } = setUpProject();
     await sandbox.prepare();
-    await hasGoneOn(state);
-    expect(state.kept).toBeUndefined();
+    await scheduler.wait(20);
+    expect([state.kept, images(r2), released(state)]).toEqual([undefined, [], false]);
   });
 
-  it("keeps nothing when someone was on the machine before or while it was copied", async () => {
+  it("keeps nothing when someone was on the machine before, and has others wait meanwhile", async () => {
     const early = setUpProject();
     early.state.setUp = "abc\n";
     early.state.whileSettingUp = async () => void (await early.sandbox.openDaemon("token"));
@@ -2299,13 +2312,18 @@ describe("starting from an earlier setup", () => {
 
     const { sandbox, state } = setUpProject();
     state.setUp = "abc\n";
-    state.whileSnapshotting = async () => void (await sandbox.openDaemon("token"));
+    const opened = Promise.withResolvers<void>();
+    state.whileSnapshotting = async () => {
+      void sandbox.openDaemon("token").then(() => opened.resolve());
+      await scheduler.wait(20);
+      expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(false);
+    };
     await sandbox.prepare();
-    await hasGoneOn(state);
-    expect(state.kept).toBeUndefined();
+    await opened.promise;
+    await vi.waitFor(() => expect(state.kept).toMatchObject({ commit: "abc" }));
   });
 
-  it("keeps nothing when a tool asked for the machine before it was up", async () => {
+  it("never keeps what a tool wrote that asked for the machine before it was up", async () => {
     const { sandbox, state } = setUpProject();
     state.setUp = "abc\n";
     const { promise: isStarting, resolve: starting } = Promise.withResolvers<void>();
@@ -2324,75 +2342,222 @@ describe("starting from an earlier setup", () => {
     goOn();
     await preparing;
     await hasGoneOn(state);
-    expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(true);
-    expect(state.kept).toBeUndefined();
+    await vi.waitFor(() =>
+      expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(true),
+    );
+    const at = (part: string) => state.commands.findIndex((command) => command.includes(part));
+    expect(state.kept === undefined || at("find /proc/") < at("pi-env serve")).toBe(true);
   });
 
   it("keeps nothing when setups were forgotten while it ran, such as for a new secret", async () => {
-    const { sandbox, state } = setUpProject();
+    const { sandbox, state, r2 } = setUpProject();
     state.setUp = "abc\n";
-    state.whileStarting = async () => void state.generation++;
+    state.whileKeeping = async () => void state.generation++;
     await sandbox.prepare();
-    await hasGoneOn(state);
-    expect(state.kept).toBeUndefined();
+    await vi.waitFor(() =>
+      expect(state.events).toContainEqual(
+        expect.objectContaining({ event: "sandbox_image", isKept: false }),
+      ),
+    );
+    expect([state.kept, images(r2)]).toEqual([undefined, []]);
+    expect(state.commands.some((command) => command.includes("base.new"))).toBe(false);
   });
 
-  it("keeps no machine that has the owner's Chrome profile, though it may start from one without", async () => {
-    const { sandbox, state } = setUpProject(true, true);
-    Object.assign(state, { setUp: "def\n", kept: KEPT });
+  it("makes no other image when setup puts more on each machine than an image has", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { kept: { ...KEPT, outside: "/usr/bin/tool" }, setUp: "def\n" });
     await sandbox.prepare();
     await scheduler.wait(20);
-    expect(state.starts).toEqual(["earlier"]);
-    expect([state.snapshots, released(state)]).toEqual([0, false]);
+    expect([openedFrom(state), released(state)]).toEqual([["new"], false]);
+  });
+
+  it("neither keeps nor uses an image while that is switched off", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { setUp: "abc\n", kept: KEPT, usesImages: false });
+    await sandbox.prepare();
+    expect([openedFrom(state), released(state)]).toEqual([[undefined], false]);
     expect(state.kept).toBe(KEPT);
   });
 
-  it("keeps nothing when the machine had stopped waiting", async () => {
+  it("prepares the workspace from scratch when the image can't be opened, and keeps that", async () => {
     const { sandbox, state } = setUpProject();
-    Object.assign(state, { setUp: "abc\n", isHeld: false });
+    Object.assign(state, { kept: KEPT, opens: false, setUp: "def\n" });
     await sandbox.prepare();
-    await hasGoneOn(state);
-    expect(state.kept).toBeUndefined();
+    expect(openedFrom(state)).toEqual(["failed"]);
+    await vi.waitFor(() => expect(state.kept?.commit).toBe("def"));
+    expect(state.kept?.begunAt).toBeGreaterThan(1);
   });
 
-  it("neither keeps nor uses a machine while that is switched off", async () => {
-    const { sandbox, state } = setUpProject(false);
-    Object.assign(state, { setUp: "abc\n", kept: KEPT });
-    await sandbox.prepare();
-    expect(state.starts).toEqual(["image"]);
-    expect(state.kept).toBe(KEPT);
-    expect(released(state)).toBe(false);
-  });
-
-  it("starts from the image when the snapshot can't be used, and forgets it", async () => {
-    const { sandbox, state } = setUpProject();
-    Object.assign(state, { kept: KEPT, settles: false });
-    await sandbox.prepare();
-    expect(state.starts).toEqual(["earlier", "image"]);
-    expect(state.kept).toBeUndefined();
-  });
-
-  it("starts from the image when setups were forgotten while one was restored", async () => {
-    const { sandbox, state } = setUpProject();
-    Object.assign(state, { kept: KEPT, setUp: "abc\n" });
-    state.whileRestoring = () => {
-      state.generation++;
-      state.kept = undefined;
-    };
-    await sandbox.prepare();
-    expect(state.starts).toEqual(["earlier", "image"]);
-    await hasGoneOn(state);
-    expect(state.kept).toBeUndefined();
-  });
-
-  it("gives an agent that has files its own, never a snapshot", async () => {
+  it("gives an agent that has files its own, never a new agent's", async () => {
     const { sandbox, state, r2 } = setUpProject();
     r2.set(FIRST, "work");
     Object.assign(state, { kept: KEPT, record: { image: "old", r2Key: FIRST, savedAt: 1 } });
     await sandbox.ready();
-    expect(state.starts).toEqual(["image"]);
+    expect(openedFrom(state)).toEqual([undefined]);
     expect(state.files).toBe("work");
+  });
+});
+
+/** The names in an archive. */
+const archived = (r2: Map<string, string>, key: string | undefined) => {
+  const archive = binary(r2.get(key ?? "") ?? "");
+  return execFileSync("bash", ["-c", "zstd -dc | tar -t"], { input: archive, encoding: "utf8" });
+};
+
+describe.runIf(canMount)("a layer on a project image", () => {
+  let root = "";
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "layer-"));
+    vi.stubGlobal(
+      "FixedLengthStream",
+      class extends TransformStream {
+        constructor(_length: number) {
+          super();
+        }
+      },
+    );
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    unmount(root);
+    rmSync(root, { recursive: true, force: true });
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+  const workspace = () => join(root, "workspace");
+  const sh = (script: string) =>
+    execFileSync("bash", ["-ec", script], { cwd: workspace(), encoding: "utf8" });
+
+  const PREPARED = String.raw`
+git init -q -b main . && git config user.email a@b && git config user.name a
+printf 'node_modules
+' > .gitignore
+mkdir -p .agents src/deep && echo 'npm ci' > .agents/setup && echo one > src/deep/code && echo kept > src/kept
+echo '{}' > package.json && echo '{}' > package-lock.json
+git add . && git commit -qm one
+mkdir -p node_modules/one node_modules/two && echo 1 > node_modules/one/index.js && echo 2 > node_modules/two/index.js
+touch node_modules/.package-lock.json && head -c 100000 /dev/urandom > node_modules/one/large
+ln src/kept src/linked && ln -s kept src/link && chmod 750 src && touch -d '2021-03-04' src/deep
+`;
+  const WORK = String.raw`
+echo two > src/deep/code && mv src/deep src/moved && rm src/kept && chmod 700 node_modules/two/index.js
+rm -rf node_modules/one && mkdir node_modules/one && echo new > node_modules/one/other.js
+head -c 300000 /dev/urandom > large && git add . && git commit -qm two
+touch -d '2022-02-02' src
+`;
+
+  async function agent(from?: ReturnType<typeof setUp>) {
+    const made = setUpProject();
+    Object.assign(made.machine, {
+      fetchesFaster: false,
+      async stageFile(path: string, { size, read }: RangeSource) {
+        const bytes = await new Response(await read(0, size)).arrayBuffer();
+        writeFileSync(path.startsWith("/var/lib/") ? join(root, path) : path, Buffer.from(bytes));
+      },
+    });
+    made.state.realRoot = root;
+    if (from) {
+      made.state.kept = from.state.kept;
+      for (const [key, value] of from.r2) {
+        made.r2.set(key, value);
+      }
+    }
+    return made;
+  }
+
+  /** An agent whose prepared workspace became an image. */
+  async function maker() {
+    const made = await agent();
+    made.state.setUp = "abc\n";
+    made.state.whileSettingUp = async () => {
+      made.state.whileSettingUp = async () => {};
+      sh(`${PREPARED}mkdir -p ../run/project && touch ../run/project/held`);
+    };
+    await made.sandbox.prepare();
+    await vi.waitFor(() =>
+      expect(readFileSync(join(root, "var/lib/workspace/base"), "utf8")).toContain("abc"),
+    );
+    made.state.setUp = "";
+    return made;
+  }
+
+  async function comesBack({ sandbox, state }: ReturnType<typeof setUp>) {
+    await sandbox.stop();
+    await sandbox.ready();
+    expect(state.events.at(-1)).toBeDefined();
+    return tree(workspace());
+  }
+
+  it("holds only what the agent changed, and gives all of it back to whoever made the image", async () => {
+    const made = await maker();
+    const prepared = tree(workspace());
+    await made.sandbox.saveWorkspace();
+    expect(made.state.record?.base?.id).toBe(made.state.kept?.id);
+    expect(archived(made.r2, made.state.record?.r2Key)).toBe("./\n");
+    expect(await comesBack(made)).toEqual(prepared);
+    sh(WORK);
+    const worked = tree(workspace());
+    expect(await comesBack(made)).toEqual(worked);
+    expect(archived(made.r2, made.state.record?.r2Key)).not.toContain("package.json");
+    expect(sh("git status --porcelain && git log --format=%s")).toBe("two\none\n");
+
+    made.state.running = false;
+    await made.sandbox.usePreviousBackup();
+    await made.sandbox.ready();
+    expect(tree(workspace())).toEqual(prepared);
+  });
+
+  it("starts a new agent with what was prepared, and never with the maker's work", async () => {
+    const made = await maker();
+    const prepared = tree(workspace());
+    sh(WORK);
+    unmount(root);
+    const next = await agent(made);
+    await next.sandbox.ready();
+    expect(tree(workspace())).toEqual(prepared);
+    expect(readFileSync(join(root, "var/lib/project-set-up"), "utf8")).toBe("abc\n");
+    sh(WORK);
+    const worked = tree(workspace());
+    expect(await comesBack(next)).toEqual(worked);
+    expect(existsSync(join(root, "run/project-returned"))).toBe(true);
+  });
+
+  it("leaves out packages installed anew, and setup knows when the image's won't do", async () => {
+    const made = await maker();
+    sh(
+      "rm -rf node_modules && mkdir -p node_modules/three && touch node_modules/.package-lock.json",
+    );
+    await made.sandbox.saveWorkspace();
+    expect(archived(made.r2, made.state.record?.r2Key)).not.toContain("node_modules");
+    await made.sandbox.stop();
+    await made.sandbox.ready();
+    expect(sh("ls node_modules")).toBe("one\ntwo\n");
+  });
+
+  it("starts the next backup's image over when setup ran on top of an older one", async () => {
+    const made = await maker();
+    unmount(root);
+    const next = await agent(made);
+    next.state.setUp = "def\n";
+    next.state.whileSettingUp = async () => {
+      next.state.whileSettingUp = async () => {};
+      sh(
+        "echo 3 > node_modules/two/index.js && rm -rf src && mkdir -p ../run/project && touch ../run/project/held",
+      );
+    };
+    await next.sandbox.prepare();
+    await vi.waitFor(() =>
+      expect(readFileSync(join(root, "var/lib/workspace/base"), "utf8")).toContain("def"),
+    );
+    next.state.setUp = "";
+    const prepared = tree(workspace());
+    sh("echo mine > mine");
+    await next.sandbox.saveWorkspace();
+    expect(archived(next.r2, next.state.record?.r2Key)).toBe("./\n./mine\n");
+    const last = await agent(next);
+    unmount(root);
+    await last.sandbox.ready();
+    expect(tree(workspace())).toEqual(prepared);
   });
 });
 

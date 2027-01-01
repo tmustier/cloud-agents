@@ -1048,16 +1048,38 @@ export class Agent extends DurableObject<Env> {
               ctx.storage.kv.put("projectProblem", problem);
             }
           },
-          setups: async (image) => {
+          images: async () => {
             const project = ctx.storage.kv.get<Project>("project");
-            return project === undefined
-              ? undefined
-              : (await this.#control()).projectSetups(project.repo, project.branch, image);
+            if (
+              project === undefined ||
+              (env.PROJECT_IMAGES !== "on" && of?.name !== "Project image probe")
+            ) {
+              return undefined;
+            }
+            try {
+              const control = await this.#control();
+              const provider = of?.sandboxProvider ?? "cloudflare";
+              return await control.projectImages(this.#selfId(), project, provider);
+            } catch (error) {
+              // Cloudflare can keep Control on the release before for an hour.
+              if (missingMethod(error, "projectImages")) {
+                return undefined;
+              }
+              throw error;
+            }
           },
-          reusesSetups: env.FAST_STARTS === "on",
-          keepSnapshot: async (snapshot, generation) =>
-            (await this.#control()).keepProjectSnapshot(snapshot, generation),
-          dropSnapshot: async (snapshot) => (await this.#control()).dropProjectSnapshot(snapshot),
+          imageTools: async () =>
+            env.ASSETS.fetch("https://assets.internal/machine/squashfs-tools.gz"),
+          keepImage: async (image, generation) => {
+            const project = ctx.storage.kv.get<Project>("project");
+            if (project === undefined) {
+              return false;
+            }
+            const { repo, branch } = project;
+            const provider = of?.sandboxProvider ?? "cloudflare";
+            const kept = { ...image, repo, branch, provider };
+            return (await this.#control()).keepProjectImage(this.#selfId(), kept, generation);
+          },
         },
       });
     this.#antigravity = new BridgeMachine({

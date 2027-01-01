@@ -36,7 +36,7 @@ flowchart LR
   Stopped["Stopped / Hibernated<br/>R2 tar+zstd Backup<br/>Optional Snapshot / Paused VM"]
   Start{"Start / Resume<br/>Serialized Lock"}
   Resume["Fast Resume<br/>E2B/Sailbox Memory Wake<br/>or CF Container Snapshot"]
-  FastStart["Fast Start<br/>ProjectSnapshot after .agents/setup<br/>(72h clean-rebuild window)"]
+  ProjectImage["Project image<br/>Shared workspace after .agents/setup<br/>+ the agent's own layer"]
   Cold["Cold Boot<br/>Image Start + R2 Restore<br/>+ .agents/resume"]
   Running["Running<br/>pi-env stdio, Egress Bound,<br/>Periodic 10m R2 Backups"]
   IdleCheck{"Idle Alarm<br/>1m quiet · 5m bg proc<br/>20m owner · 2h busy CPU"}
@@ -44,10 +44,10 @@ flowchart LR
 
   Stopped -->|"tool call / terminal / desktop"| Start
   Start -->|"paused VM or matching snapshot"| Resume
-  Start -->|"new repo agent (FAST_STARTS=on)"| FastStart
+  Start -->|"repo agent, new or returning"| ProjectImage
   Start -->|"first boot or image changed"| Cold
   Resume --> Running
-  FastStart --> Running
+  ProjectImage --> Running
   Cold --> Running
   Running --> IdleCheck
   IdleCheck -->|"still active"| Running
@@ -57,11 +57,11 @@ flowchart LR
 
 ![Live Chrome desktop streamed inside a chat in dark mode](../media/guide-desktop.png)
 
-### Persistence, backups & Fast Starts
+### Persistence, backups & project images
 
 - **Portable R2 backups:** While an agent works, `Sandbox` packs `/workspace` every 10 minutes (and before shutdown) into rotating `tar+zstd` archives in R2. Rebuildable caches (`__pycache__`, `.turbo`, `.pytest_cache`, and locked `node_modules` in repos with `.agents/setup`) are excluded, as are folders over 1 GB marked with `CACHEDIR.TAG`, such as a large Rust `target/`, unless Git tracks something in them or they are Python environments. File times are kept to the nanosecond, so Cargo does not rebuild after a restore. Large files are split into separate packs, and if files change mid-pack the previous clean archive is preserved alongside the newer one.
 - **Image snapshots:** On Cloudflare, a container snapshot provides a fast resume path when the image digest still matches; if the image was updated or the snapshot expired, startup falls back transparently to R2.
-- **Fast Starts (`FAST_STARTS=on`):** After `.agents/setup` succeeds on a clean machine for a `(repo, branch)` pair, `Control` stores a `ProjectSnapshot` (valid for 72 hours or until reset). Subsequent agents on that branch skip cold dependency installation and run `.agents/resume`.
+- **Project images:** After a repository was prepared from scratch and that took 5 seconds or more, its workspace is kept as one squashfs file in R2 (`src/project-image.ts`, `src/project-images.ts`). The next agents there, on machines of the same provider, mount it read-only with an overlay on top, fetch the latest commit, and run `.agents/setup` again only when something in `.agents/setup-inputs` changed; a repository without that list runs it for each new commit. Their backups hold only the overlay's upper folder, so they come back as fast as they start. The agent whose workspace becomes an image goes on at once: what it writes from then on lands in a layer of its own. Images are replaced after 72 hours, a changed secret or `cloud-agents setups rm`, and deleted once no agent's backup is on one. A setup that writes files outside the workspace still runs on every machine. Set `PROJECT_IMAGES=on`.
 - **Saved Chrome profiles:** Created under **Settings → Chrome profiles**, encrypted with `PROFILE_KEY` (HKDF-SHA256 + 1 MiB chunked AES-256-GCM) in R2, saved every 2 minutes while active and gracefully flushed on Chrome shutdown. Available on Cloudflare sandboxes only.
 - **Knowledge base squashfs:** An optional `kb-store.sqfs` image in `cloud-agents-kb` is fetched lazily on the first `kb` command and mounted read-only (loop mount on Cloudflare; `squashfuse` on E2B and Sailbox).
 

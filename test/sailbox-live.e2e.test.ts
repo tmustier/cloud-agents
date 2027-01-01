@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vite-plus/test";
 import { runtimeAssets } from "../scripts/guest-packages.ts";
-import { sailboxPackages } from "../scripts/sailbox-packages.ts";
+import { sailboxPackages } from "../scripts/debian-packages.ts";
 import { serveGuestNetwork } from "../src/guest-network.ts";
 import proxy from "../src/guest-proxy.py?raw";
 import { sailboxRequest } from "../src/sailbox-api.ts";

@@ -144,7 +144,7 @@ export default defineConfig({
       DOMAIN: bindings.text(domains[0] ?? ""),
       ASSETS: bindings.assets(),
       PORTAL_DOMAIN: bindings.text(portalDomain),
-      FAST_STARTS: bindings.text(isOffline ? "" : (process.env["FAST_STARTS"] ?? "")),
+      PROJECT_IMAGES: bindings.text(isOffline ? "" : (process.env["PROJECT_IMAGES"] ?? "")),
       CLOUD_AGENTS_DOMAIN: bindings.text(
         isOffline ? "" : (process.env["CLOUD_AGENTS_DOMAIN"] ?? ""),
       ),

@@ -11,6 +11,7 @@ it.runIf(process.platform === "linux")(
   "keeps work in the portable backup and lets project setup rebuild ignored installs",
   () => {
     const cwd = mkdtempSync(join(tmpdir(), "backup-"));
+    const repo = { folder: `${cwd}/repo`, whole: `${cwd}/repo` };
     const run = (script: string) =>
       execFileSync("bash", ["-ec", script], { cwd, encoding: "utf8" });
     try {
@@ -32,7 +33,7 @@ mkdir -p pnpm/node_modules
 touch pnpm/{package.json,pnpm-lock.yaml,node_modules/.modules.yaml}
 `);
       const pack = (project: boolean) => {
-        run(`( ${packWorkspace("repo", "../stamp", project, "1")} ) > backup 2> diagnostics`);
+        run(`( ${packWorkspace(repo, "../stamp", project, "1")} ) > backup 2> diagnostics`);
         expect(run("cat diagnostics").trim()).toBe(
           `archive-bytes:${run("stat -c %s backup").trim()}`,
         );
@@ -71,6 +72,7 @@ it.runIf(process.platform === "linux")(
   "skips excluded trees and their writes, not changes to what belongs in the backup",
   () => {
     const cwd = mkdtempSync(join(tmpdir(), "backup-"));
+    const repo = { folder: `${cwd}/repo`, whole: `${cwd}/repo` };
     const run = (script: string) =>
       execFileSync("bash", ["-ec", script], { cwd, encoding: "utf8" });
     try {
@@ -81,10 +83,10 @@ mkdir -p .agents node_modules 'a [1]/node_modules' 'a 1/node_modules'
 touch .agents/setup package.json package-lock.json node_modules/.package-lock.json work
 touch 'a [1]/package.json' 'a [1]/package-lock.json' 'a [1]/node_modules/.package-lock.json' 'a 1/node_modules/work'
 touch node_modules/pkg-{1..100}`);
-      run(`( ${packWorkspace("repo", "../stamp", true, "1")} ) > backup 2> diagnostics`);
+      run(`( ${packWorkspace(repo, "../stamp", true, "1")} ) > backup 2> diagnostics`);
       run("mv stamp.new stamp");
-      const check = workspaceChanges("repo", "../stamp", true, "1", false);
-      const wholeCheck = workspaceChanges("repo", "../stamp", true, "1", true);
+      const check = workspaceChanges(repo, "../stamp", true, "1", false);
+      const wholeCheck = workspaceChanges(repo, "../stamp", true, "1", true);
       const visited = (whole: boolean) =>
         run((whole ? wholeCheck : check).replace("-cnewer", String.raw`-printf '%p\n' -cnewer`))
           .split("\n")
@@ -94,7 +96,7 @@ touch node_modules/pkg-{1..100}`);
       run("echo updated > repo/node_modules/pkg-1");
       expect(run(check)).toBe("");
       expect(run(wholeCheck)).toContain("node_modules/pkg-1");
-      expect(() => run(workspaceChanges("repo", "../stamp", true, "2", false))).toThrow();
+      expect(() => run(workspaceChanges(repo, "../stamp", true, "2", false))).toThrow();
       run("echo work > 'repo/a 1/node_modules/work'");
       expect(run(check)).toContain("a 1/node_modules/work");
       run("rm repo/node_modules/.package-lock.json");
@@ -111,6 +113,7 @@ it.runIf(process.platform === "linux")(
   "keeps exact times and links, and leaves out large caches that no one tracks",
   () => {
     const cwd = mkdtempSync(join(tmpdir(), "backup-"));
+    const repo = { folder: `${cwd}/repo`, whole: `${cwd}/repo` };
     const run = (script: string) =>
       execFileSync("bash", ["-ec", script], { cwd, encoding: "utf8" });
     try {
@@ -125,7 +128,7 @@ tag small/target; touch -d '2026-12-31 10:00:00.987654321' small/target/built; l
 tag venv; large venv; touch venv/pyvenv.cfg
 tag app/kept; large app/kept; git -C app add -f kept/CACHEDIR.TAG
 mkdir other; echo 'something else' > other/CACHEDIR.TAG; large other`);
-      run(`( ${small(packWorkspace("repo", "../stamp", false, "1"))} ) > backup 2> /dev/null`);
+      run(`( ${small(packWorkspace(repo, "../stamp", false, "1"))} ) > backup 2> /dev/null`);
       run("mkdir restored; tar -xf backup -C restored");
       const files = run("tar -tf backup").split("\n");
       expect(files).not.toContain("./app/tar get/");
@@ -135,7 +138,7 @@ mkdir other; echo 'something else' > other/CACHEDIR.TAG; large other`);
       const times = "stat -c '%n %.9Y %h' app/src/main.rs small/target/built app/src small/target";
       expect(run(`cd restored; ${times}`)).toBe(run(`cd repo; ${times}`));
       run("mv stamp.new stamp");
-      const check = small(workspaceChanges("repo", "../stamp", false, "1", false));
+      const check = small(workspaceChanges(repo, "../stamp", false, "1", false));
       run("echo more > 'repo/app/tar get/more'");
       expect(run(check)).toBe("");
       run("echo more > repo/small/target/more");

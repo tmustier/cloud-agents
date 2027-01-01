@@ -31,6 +31,8 @@ export class E2bMachine extends RemoteMachine {
   readonly image = "e2b/base";
   readonly sizes = E2B;
   readonly label = "E2B";
+  // Eight ranges through the guest's tunnel took 9 s for 422 MB, where `stageFile` took 37 s for 486 MB.
+  readonly fetchesFaster = true;
   readonly unsupported = E2B_UNSUPPORTED;
   protected readonly run = e2bExec;
   constructor(options: E2bOptions) {

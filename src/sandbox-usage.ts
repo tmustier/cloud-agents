@@ -155,6 +155,16 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       /** What the knowledge base's load downloaded: 0 when the machine had the published image. */
       kbBytes: number | undefined;
     }
+  | {
+      /** What an agent's prepared workspace came to as an image for others. */
+      event: "sandbox_image";
+      instance: string;
+      imageMs: number;
+      imageBytes: number;
+      isKept: boolean;
+      /** A file that setup wrote outside the workspace, for which it runs on every machine. */
+      outside?: string;
+    }
   | ({
       event: "sandbox_usage";
       instance: string;
@@ -185,9 +195,11 @@ export type SandboxStart = Attempt & {
   /** The processor's name, and where Cloudflare placed the machine. */
   cpu?: string;
   location?: string;
-  /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */
-  from: "snapshot" | "setup" | "image" | "memory";
+  /** What the machine started from: its own snapshot, its memory, or the bare image. */
+  from: "snapshot" | "image" | "memory";
   hasBackup: boolean;
+  /** Whether its workspace is on a project image: a new agent's, or one that came back with its layer. */
+  projectImage?: "new" | "layer" | "failed";
   /** Why a start with a backup didn't begin from its container snapshot: none was kept, it was of another image, … */
   snapshotUnused?: "unsupported" | "none" | "image" | "moves" | "profile";
   /** Why starting from the snapshot failed, so that it began from the image instead. */
