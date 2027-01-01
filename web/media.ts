@@ -2,13 +2,28 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState } from 
 import type { RefObject } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
 import type { TimelineFile } from "../src/timeline.ts";
-import { checkOwner, fetchForOwner, onDeparture } from "./owner.ts";
+import {
+  canPersist,
+  checkOwner,
+  clearKeptMedia,
+  fetchForOwner,
+  MEDIA_CACHE,
+  onDeparture,
+  ownerSession,
+  ownerSignal,
+  stillSignedInHere,
+} from "./owner.ts";
+export { clearKeptMedia } from "./owner.ts";
 
-/** A picture or a recording that this page has read. Only the page's memory has it: the Worker lets no browser keep one. */
+/** A picture or a recording that this page has read, backed by memory and an owner-scoped Cache Storage bucket cleared on sign-out. */
 export type Media = { url: string; size: PictureSize | undefined };
 
 // agent-default (not a user rule): 2026-12-30 — how much of what agents sent stays in the page's memory.
 const MOST_KEPT = 60_000_000;
+// agent-default (not a user rule): 2027-01-01 — largest single media blob persisted in owner-scoped Cache Storage.
+const MOST_CACHED_BYTES = 5_000_000;
+// agent-default (not a user rule): 2027-01-01 — maximum media entries kept in owner-scoped Cache Storage (LRU).
+const MOST_CACHED_ENTRIES = 40;
 
 type Kept = {
   media: Media;
@@ -92,14 +107,108 @@ function pictureName(response: Response): string | undefined {
   }
 }
 
-async function read(src: string, signal: AbortSignal): Promise<Media | undefined> {
-  const response = await fetchForOwner(src, { signal });
-  if (!response.ok) {
+function currentOwner(): string | undefined {
+  const current = ownerSession();
+  if (current.phase === "certified") {
+    return current.owner;
+  }
+  if (current.phase === "unverified") {
+    return current.session?.owner;
+  }
+  return undefined;
+}
+
+const cacheKey = (owner: string, src: string): string =>
+  `https://media.internal/${encodeURIComponent(owner)}/${encodeURIComponent(src)}`;
+
+async function openMediaCache(): Promise<Cache | undefined> {
+  if (typeof caches === "undefined") {
     return undefined;
   }
-  const blob = await response.blob();
-  signal.throwIfAborted();
-  const name = pictureName(response);
+  try {
+    return await caches.open(MEDIA_CACHE);
+  } catch {
+    return undefined;
+  }
+}
+
+async function readCached(owner: string, src: string): Promise<Response | undefined> {
+  const cache = await openMediaCache();
+  if (cache === undefined) {
+    return undefined;
+  }
+  try {
+    const hit = await cache.match(cacheKey(owner, src));
+    return hit !== undefined && hit.ok ? hit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function deleteCached(owner: string, src: string): Promise<void> {
+  const cache = await openMediaCache();
+  if (cache === undefined) {
+    return;
+  }
+  try {
+    await cache.delete(cacheKey(owner, src));
+  } catch {
+    // Ignore storage failures when removing a corrupt cache entry.
+  }
+}
+
+async function putCached(
+  owner: string,
+  src: string,
+  blob: Blob,
+  contentType: string,
+  disposition: string | null,
+): Promise<void> {
+  if (
+    typeof caches === "undefined" ||
+    blob.size > MOST_CACHED_BYTES ||
+    !canPersist() ||
+    currentOwner() !== owner
+  ) {
+    return;
+  }
+  const cache = await openMediaCache();
+  if (cache === undefined || !canPersist() || currentOwner() !== owner) {
+    return;
+  }
+  const key = cacheKey(owner, src);
+  const headers = new Headers();
+  if (contentType !== "") {
+    headers.set("content-type", contentType);
+  }
+  if (disposition !== null) {
+    headers.set("content-disposition", disposition);
+  }
+  const response = new Response(blob, { status: 200, headers });
+  try {
+    await cache.delete(key);
+    if (!canPersist() || currentOwner() !== owner) {
+      return;
+    }
+    await cache.put(key, response);
+    if (ownerSignal.aborted || currentOwner() !== owner) {
+      clearKeptMedia();
+      return;
+    }
+    const keys = await cache.keys();
+    const excess = keys.length - MOST_CACHED_ENTRIES;
+    if (excess > 0) {
+      await Promise.all(keys.slice(0, excess).map((old) => cache.delete(old)));
+    }
+  } catch {
+    // QuotaExceededError or restricted storage only costs the reload head start.
+  }
+}
+
+async function decodeBlob(
+  blob: Blob,
+  signal: AbortSignal,
+): Promise<{ url: string; size: PictureSize } | undefined> {
   const image = new Image();
   const url = URL.createObjectURL(blob);
   const release = () => URL.revokeObjectURL(url);
@@ -109,6 +218,7 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
     await image.decode();
     checkOwner();
     signal.throwIfAborted();
+    return { url, size: { width: image.naturalWidth, height: image.naturalHeight } };
   } catch {
     if (!signal.aborted) {
       release();
@@ -117,8 +227,56 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
   } finally {
     signal.removeEventListener("abort", release);
   }
-  const size = { width: image.naturalWidth, height: image.naturalHeight };
-  const media = { url, size };
+}
+
+async function read(src: string, signal: AbortSignal): Promise<Media | undefined> {
+  const owner = typeof caches === "undefined" ? undefined : currentOwner();
+  if (owner !== undefined && stillSignedInHere(owner)) {
+    const cached = await readCached(owner, src);
+    signal.throwIfAborted();
+    checkOwner(owner);
+    if (cached !== undefined) {
+      const blob = await cached.blob();
+      signal.throwIfAborted();
+      const decoded = await decodeBlob(blob, signal);
+      if (decoded !== undefined) {
+        const name = pictureName(cached);
+        const media: Media = { url: decoded.url, size: decoded.size };
+        held.set(src, {
+          media,
+          blob,
+          bytes: blob.size,
+          users: 0,
+          ...(name !== undefined && { file: { name, contentType: blob.type } }),
+        });
+        makeRoom(src);
+        void putCached(
+          owner,
+          src,
+          blob,
+          cached.headers.get("content-type") ?? blob.type,
+          cached.headers.get("content-disposition"),
+        );
+        return media;
+      }
+      if (signal.aborted) {
+        return undefined;
+      }
+      void deleteCached(owner, src);
+    }
+  }
+  const response = await fetchForOwner(src, { signal });
+  if (!response.ok) {
+    return undefined;
+  }
+  const blob = await response.blob();
+  signal.throwIfAborted();
+  const decoded = await decodeBlob(blob, signal);
+  if (decoded === undefined) {
+    return undefined;
+  }
+  const name = pictureName(response);
+  const media: Media = { url: decoded.url, size: decoded.size };
   held.set(src, {
     media,
     blob,
@@ -127,6 +285,16 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
     ...(name !== undefined && { file: { name, contentType: blob.type } }),
   });
   makeRoom(src);
+  const ownerAfter = currentOwner();
+  if (response.status === 200 && ownerAfter !== undefined) {
+    void putCached(
+      ownerAfter,
+      src,
+      blob,
+      response.headers.get("content-type") ?? blob.type,
+      response.headers.get("content-disposition"),
+    );
+  }
   return media;
 }
 
@@ -302,6 +470,7 @@ export function useMedia(src: string, visible: boolean): Media | undefined | nul
 }
 
 onDeparture(() => {
+  clearKeptMedia();
   for (const { stop } of coming.values()) {
     stop.abort();
   }

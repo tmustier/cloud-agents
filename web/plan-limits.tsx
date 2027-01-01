@@ -1,5 +1,5 @@
 import { Popover } from "@earendil-works/elanor-react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { countsModel, limitsLeft, ofAllModels, ofSomeModels } from "../src/plan-limits.ts";
 import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
@@ -8,7 +8,7 @@ import { answers } from "./answers.ts";
 import { costText, percentText } from "./figure-text.ts";
 import { useAnswer } from "./hooks.ts";
 import { useMinute } from "./minute.ts";
-import { isReading, whileReading } from "./reading.ts";
+import { isReading } from "./reading.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
 
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -74,29 +74,23 @@ function leadingOf(windows: ReadonlyArray<LimitWindow>): LimitWindow | undefined
 const decidingOf = (windows: ReadonlyArray<LimitWindow>): LimitWindow | undefined =>
   windows.find((window) => isShort(window) && isUsedUp(window)) ?? leadingOf(windows);
 
-// agent-default (not a user rule): 2026-12-26 — how often an open screen checks what has ended.
-const TICK_MS = 60_000;
-
-function useLimits(readAgain?: unknown) {
+function useLimits(busy?: boolean) {
   const { value, problem, refresh } = useAnswer(answers.limits);
-  const [now, setNow] = useState(Date.now);
-  const previous = useRef(readAgain);
+  const now = useMinute();
+  const previousBusy = useRef(busy);
   useEffect(() => {
-    if (previous.current !== readAgain && isReading()) {
+    if (previousBusy.current === true && busy === false && isReading()) {
       void refresh();
     }
-    previous.current = readAgain;
-  }, [readAgain, refresh]);
+    previousBusy.current = busy;
+  }, [busy, refresh]);
+  const previousMinute = useRef(now);
   useEffect(() => {
-    return whileReading(() => {
-      setNow(Date.now());
-      const timer = setInterval(() => {
-        setNow(Date.now());
-        void refresh();
-      }, TICK_MS);
-      return () => clearInterval(timer);
-    });
-  }, [refresh]);
+    if (previousMinute.current !== now && isReading()) {
+      void answers.limits.look();
+    }
+    previousMinute.current = now;
+  }, [now]);
   return { value, problem, now };
 }
 
@@ -257,9 +251,9 @@ export function PlanBarCover() {
   );
 }
 
-/** What is left for `model` of its provider's subscription, once it is known; read again whenever `readAgain` changes. */
-export function usePlan(model: string, readAgain: unknown) {
-  const { value, now } = useLimits(readAgain);
+/** What is left for `model` of its provider's subscription, once it is known; read again when a turn finishes (`busy: true → false`). */
+export function usePlan(model: string, busy: boolean) {
+  const { value, now } = useLimits(busy);
   const provider = providerIn(model);
   const known = limitsLeft(value?.plans[provider], now);
   const windows = known?.windows.filter((window) => countsModel(window, model)) ?? [];

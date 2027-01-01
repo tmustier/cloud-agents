@@ -12,6 +12,7 @@ import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts, resumeDrafts } from "./draft.ts";
 import {
   canPersist,
+  clearKeptMedia,
   confirmOwner,
   departure,
   isOwner,
@@ -98,6 +99,7 @@ type BootPayload = {
   cursor?: string;
   agents?: Array<AgentRow>;
   approvals?: Array<Approval>;
+  drafts?: unknown;
   models?: Models;
   workspace?: Workspace;
   chat?: { id: string; snapshot: Extract<TimelineEvent, { type: "snapshot" }> };
@@ -108,6 +110,57 @@ let bootRead = false;
 let bootedAt = 0;
 let bootedChatId: string | undefined;
 let bootedBrief: { id: string; updatedAt: number; since: SinceAsked } | undefined;
+let knownDrafts: Record<string, string> | undefined;
+const draftListeners = new Set<() => void>();
+
+function isDraftMap(value: unknown): value is Record<string, string> {
+  return record(value) && Object.values(value).every((one) => typeof one === "string");
+}
+
+function sameDrafts(
+  before: Record<string, string> | undefined,
+  after: Record<string, string>,
+): boolean {
+  if (before === undefined) {
+    return false;
+  }
+  const beforeKeys = Object.keys(before);
+  const afterKeys = Object.keys(after);
+  return (
+    beforeKeys.length === afterKeys.length &&
+    afterKeys.every((key) => Object.hasOwn(before, key) && before[key] === after[key])
+  );
+}
+
+function setKnownDrafts(next: Record<string, string>): void {
+  if (ownerSignal.aborted || sameDrafts(knownDrafts, next)) {
+    return;
+  }
+  knownDrafts = { ...next };
+  for (const listener of draftListeners) {
+    listener();
+  }
+}
+
+/** Records the latest remote draft revisions from `#boot` or `GET /api/list`. */
+export function noteRemoteDrafts(drafts: Record<string, string>): void {
+  setKnownDrafts(drafts);
+}
+
+/** Remote draft revision for `key` from the server: `undefined` before known, `null` when absent, or its revision string. */
+export function knownRemoteDraft(key: string): string | null | undefined {
+  ensureBoot();
+  if (knownDrafts === undefined) {
+    return undefined;
+  }
+  return Object.hasOwn(knownDrafts, key) ? (knownDrafts[key] ?? null) : null;
+}
+
+/** Subscribes to changes in the server's known remote draft map. */
+export function watchKnownDrafts(listener: () => void): () => void {
+  draftListeners.add(listener);
+  return () => draftListeners.delete(listener);
+}
 
 const hasDevice = (): boolean => typeof document !== "undefined";
 
@@ -123,6 +176,7 @@ function startSession(owner: string | undefined): void {
   const previous = deviceOwner();
   if (previous !== owner) {
     clearDevice(previous === undefined);
+    clearKeptMedia();
     if (previous !== undefined) {
       forgetSavedDrafts(previous);
     }
@@ -259,7 +313,7 @@ export function endOf(known: Known, reserved = 0): Known {
 function deviceCopy(chat: KeptChat, updatedAt: number | undefined): string | undefined {
   const { live, revision } = chat.timeline;
   const metadata = { live, updatedAt, place: chat.place };
-  let reserved = JSON.stringify({ ...metadata, entries: [] }).length;
+  let reserved = JSON.stringify({ ...metadata, entries: [], revision }).length;
   while (reserved <= DEVICE_CHAT_CHARS) {
     const end = endOf(chat.known, reserved);
     if (end.entries.length === 0 && chat.known.entries.length > 0) {
@@ -352,6 +406,7 @@ function ensureBoot(): void {
       forgetSavedDrafts(previous);
     }
     clearDevice(last === undefined);
+    clearKeptMedia();
     readDeviceSession();
   }
   resumeDrafts(session?.owner);
@@ -367,14 +422,17 @@ function ensureBoot(): void {
       return;
     }
     const boot = parsed as BootPayload;
+    const bootDrafts = isDraftMap(boot.drafts) ? boot.drafts : undefined;
     if (Array.isArray(boot.agents)) {
       startSession(workspaceOwner(boot.workspace) ?? deviceOwner());
       const snapshot = restoreRows(boot.agents, boot.approvals, boot.cursor);
-      storeList(snapshot);
+      storeList(snapshot, bootDrafts);
       noteSignedIn();
       if (listMiss === undefined) {
         bootedAt = Date.now();
       }
+    } else if (bootDrafts !== undefined) {
+      noteRemoteDrafts(bootDrafts);
     }
     if (boot.models !== undefined) {
       storeModels(boot.models);
@@ -726,9 +784,12 @@ export function storedList(): SavedList | undefined {
   return savedList;
 }
 
-export function storeList(list: SavedList): void {
+export function storeList(list: SavedList, drafts?: Record<string, string>): void {
   if (ownerSignal.aborted) {
     return;
+  }
+  if (drafts !== undefined) {
+    noteRemoteDrafts(drafts);
   }
   savedList = list;
   changedListAt = Date.now();
@@ -989,6 +1050,12 @@ ownerSignal.addEventListener("abort", () => {
   bootedAt = 0;
   bootedChatId = undefined;
   bootedBrief = undefined;
+  if (knownDrafts !== undefined) {
+    knownDrafts = undefined;
+    for (const listener of draftListeners) {
+      listener();
+    }
+  }
   chats.clear();
   chatVersions.clear();
   notedAt = 0;

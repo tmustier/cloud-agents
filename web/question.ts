@@ -25,6 +25,8 @@ type Options<T> = {
   restore?: (raw: unknown) => T | undefined;
   /** Whether it never changes, and so is asked only once. */
   isFinal?: boolean;
+  /** How long a fetched answer counts as fresh for `look()` and `again()`; `refresh()` always asks. */
+  staleMs?: number;
 };
 
 /** Explicit lifecycle phase of a shared `Question<T>`. */
@@ -65,12 +67,14 @@ export class Question<T> {
   readonly #read: (note: (value: T) => void) => Promise<T>;
   readonly #device: Options<T>["device"];
   readonly #restore: Options<T>["restore"];
+  readonly #staleMs: number | undefined;
   readonly isFinal: boolean;
   readonly #listeners = new Set<() => void>();
   readonly #pending = new Set<Array<(value: T) => T>>();
   #state: QuestionPhase<T> = { phase: "unloaded" };
   #known: Known<T> | undefined;
   #underway: Promise<void> | undefined;
+  #fetchedAt: number | undefined;
   /** Counts what was asked, so that an answer to something older never takes the place of a newer one. */
   #asked = 0;
   #answered = 0;
@@ -80,12 +84,13 @@ export class Question<T> {
   constructor(
     name: string,
     read: (note: (value: T) => void) => Promise<T>,
-    { device, restore, isFinal = false }: Options<T> = {},
+    { device, restore, isFinal = false, staleMs }: Options<T> = {},
   ) {
     this.#name = name;
     this.#read = read;
     this.#device = device;
     this.#restore = restore;
+    this.#staleMs = staleMs;
     this.isFinal = isFinal;
     onForget(() => this.#forget());
   }
@@ -131,17 +136,22 @@ export class Question<T> {
     };
   };
 
-  /** Asks the Worker, unless it is being asked already. */
+  /** Asks the Worker, unless it is being asked already or its answer is still fresh. */
   readonly look = (): Promise<void> =>
-    this.#isAnswered() ? Promise.resolve() : (this.#underway ?? this.refresh());
+    this.#underway ?? (this.#isAnswered() || this.#isFresh() ? Promise.resolve() : this.refresh());
 
   /** Asks once more, once for all that want it: an answer still awaited from before the page was out of sight may never come. */
   readonly again = (): void => {
-    if (!this.#isAgain && !this.#isAnswered() && this.#state.phase !== "departed") {
+    if (
+      !this.#isAgain &&
+      !this.#isAnswered() &&
+      !this.#isFresh() &&
+      this.#state.phase !== "departed"
+    ) {
       this.#isAgain = true;
       queueMicrotask(() => {
         this.#isAgain = false;
-        if (!this.#isAnswered() && this.#state.phase !== "departed") {
+        if (!this.#isAnswered() && !this.#isFresh() && this.#state.phase !== "departed") {
           void this.refresh();
         }
       });
@@ -160,6 +170,7 @@ export class Question<T> {
     this.#pending.add(patches);
     const note = (value: T) => {
       if (this.#state.phase !== "departed" && turn >= this.#answered) {
+        this.#fetchedAt = Date.now();
         this.#note(
           patches.reduce((next, patch) => patch(next), value),
           turn,
@@ -257,11 +268,23 @@ export class Question<T> {
     return this.isFinal && (this.#state.phase === "cached" || this.#state.phase === "ready");
   }
 
+  #isFresh(): boolean {
+    this.#ensureLoaded();
+    return (
+      this.#staleMs !== undefined &&
+      this.#fetchedAt !== undefined &&
+      this.#state.phase === "ready" &&
+      this.#state.problem === undefined &&
+      Date.now() - this.#fetchedAt < this.#staleMs
+    );
+  }
+
   /** For when the person is signed out: what was asked before is not heard any more. */
   #forget(): void {
     this.#asked += 1;
     this.#answered = this.#asked;
     this.#underway = undefined;
+    this.#fetchedAt = undefined;
     this.#pending.clear();
     this.#setState({ phase: "departed" });
   }

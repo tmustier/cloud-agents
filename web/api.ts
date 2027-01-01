@@ -518,7 +518,13 @@ export const api = {
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
   list: (cursor?: string, signal?: AbortSignal) =>
-    read<ListUpdate<AgentRow> & { owner?: string; approvals?: Array<Approval> }>(
+    read<
+      ListUpdate<AgentRow> & {
+        owner?: string;
+        approvals?: Array<Approval>;
+        drafts?: Record<string, string>;
+      }
+    >(
       cursor === undefined
         ? "/list?tasks=preview"
         : `/list?tasks=preview&since=${encodeURIComponent(cursor)}`,

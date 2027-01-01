@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import {
   before,
   copiesOf,
+  draftRevision,
   flushDraft,
   watchCopies,
   holdDraft,
@@ -40,7 +41,8 @@ import type { FileChip, Message, MessageChip } from "./draft.ts";
 import { FileChipView } from "./file-chip.tsx";
 import { useFileDrop } from "./file-drop.ts";
 import { ticks } from "./haptics.ts";
-import { useAction } from "./hooks.ts";
+import { useAction, useKnownRemoteDraft } from "./hooks.ts";
+import { knownRemoteDraft } from "./kept.ts";
 
 import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
@@ -82,6 +84,8 @@ const HOLD_MOVE_PX = 10;
 const SUPPRESS_CLICK_MS = 400;
 // agent-default (not a user rule): 2026-12-31 — how long after a message went another tap where Send was is still meant for Send.
 const AGAIN_MS = 500;
+// agent-default (not a user rule): 2027-01-01 — coalesce back-to-back visibilitychange and window focus draft checks.
+const FOCUS_COALESCE_MS = 300;
 const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
 export type SendMenuPhase =
@@ -231,7 +235,8 @@ export function MessageBox({
       current = false;
     };
   }, [draft, received]);
-  const newestReceipt = useMemo(() => received && Array.from(received).at(-1), [received]);
+  const isReady = received !== null;
+  const remoteDraft = useKnownRemoteDraft(draft);
   const isOpen = useRef(false);
   useEffect(() => {
     isOpen.current = true;
@@ -253,18 +258,22 @@ export function MessageBox({
     [answers],
   );
   useEffect(() => answers?.update(message), [answers, message]);
+  const refreshDraftRef = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    if (newestReceipt === null) {
+    if (!isReady) {
       return undefined;
     }
     return whileReading((signal) => {
       let asking = false;
+      let refreshedAt = 0;
       const untouched = () => !signal.aborted && !isTouched.current;
       const refresh = () => {
-        if (asking) {
+        const now = Date.now();
+        if (asking || now - refreshedAt < FOCUS_COALESCE_MS) {
           return;
         }
         asking = true;
+        refreshedAt = now;
         void newerDraft(draft, untouched, false, signal)
           .catch(() => undefined)
           .then((newer) => {
@@ -274,10 +283,31 @@ export function MessageBox({
             }
           });
       };
-      refresh();
+      refreshDraftRef.current = refresh;
+      if (knownRemoteDraft(draft) !== null) {
+        refresh();
+      }
       window.addEventListener("focus", refresh, { signal });
+      return () => {
+        if (refreshDraftRef.current === refresh) {
+          refreshDraftRef.current = undefined;
+        }
+      };
     });
-  }, [draft, newestReceipt]);
+  }, [draft, isReady]);
+  const previousRemoteDraft = useRef({ draft, value: remoteDraft });
+  useEffect(() => {
+    const previous = previousRemoteDraft.current;
+    previousRemoteDraft.current = { draft, value: remoteDraft };
+    if (
+      previous.draft === draft &&
+      typeof remoteDraft === "string" &&
+      remoteDraft !== previous.value &&
+      remoteDraft !== draftRevision(draft)
+    ) {
+      refreshDraftRef.current?.();
+    }
+  }, [draft, remoteDraft]);
   const field = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prompt = field.current?.querySelector('[role="textbox"]');

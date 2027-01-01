@@ -42,12 +42,15 @@ import {
   isBootedChat,
   keep,
   kept,
+  knownRemoteDraft,
+  noteRemoteDrafts,
   noteSignedIn,
   storeList,
   storedList,
   storedModels,
   storeModels,
   wasBootedFresh,
+  watchKnownDrafts,
 } from "./kept.ts";
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
@@ -448,6 +451,12 @@ export function useShown(onShown: (() => void) | undefined): void {
   }, [listening]);
 }
 
+/** Remote draft revision for `key` from the latest list or bootstrap payload. */
+export function useKnownRemoteDraft(key: string): string | null | undefined {
+  const get = useCallback(() => knownRemoteDraft(key), [key]);
+  return useSyncExternalStore(watchKnownDrafts, get);
+}
+
 /** What the Worker answers to `question`: what is known already at once, and what is so now as soon as it says. */
 export function useAnswer<T>(question: Question<T>): Answered<T> {
   const known = useSyncExternalStore(question.listen, question.known);
@@ -641,6 +650,9 @@ export function useAgents() {
         if (recovered) {
           saveDrafts();
         }
+        if (answer.drafts !== undefined) {
+          noteRemoteDrafts(answer.drafts);
+        }
         const found = updateRows(before?.agents, answer);
         const waiting = answer.approvals ?? before?.approvals ?? [];
         const hasNewAgents = found !== before?.agents || optimistic.current;
@@ -648,7 +660,7 @@ export function useAgents() {
         optimistic.current = false;
         if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
           confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
-          storeList(confirmed.current);
+          storeList(confirmed.current, answer.drafts);
         }
         const checked = ++version.current;
         if (

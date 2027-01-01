@@ -74,11 +74,22 @@ function setState(next: OwnerSession): void {
   }
 }
 
+export const MEDIA_CACHE = "kept-media-v1";
+
+/** Deletes the owner-scoped Cache Storage bucket used for media previews. */
+export function clearKeptMedia(): void {
+  if (typeof caches === "undefined") {
+    return;
+  }
+  void caches.delete(MEDIA_CACHE).catch(() => {});
+}
+
 function leave(reason: SignedOut): void {
   if (state.phase === "departed") {
     return;
   }
   setState({ phase: "departed", session: state.session, reason });
+  clearKeptMedia();
   lifetime.abort(reason);
 }
 
@@ -179,6 +190,7 @@ export const holdsDevice = (): boolean =>
 export const canPersist = (): boolean => state.phase !== "challenged" && holdsDevice();
 
 export function forgetAll(): void {
+  clearKeptMedia();
   if (stillSignedInHere()) {
     leave(new SignedOut());
   }

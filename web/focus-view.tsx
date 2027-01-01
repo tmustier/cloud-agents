@@ -56,6 +56,7 @@ import {
   useAction,
   useAnswer,
   useJustCounted,
+  useKnownRemoteDraft,
   useLasting,
   useNarrow,
   useReducedMotion,
@@ -659,7 +660,8 @@ function Card({
     // Within the press, without which an iPhone gives no microphone.
     flushSync(() => setBegun(true));
   };
-  const mayHaveDraft = hasReply && !hasBox && isShown;
+  const remoteDraft = useKnownRemoteDraft(agent.id);
+  const mayHaveDraft = hasReply && !hasBox && isShown && remoteDraft !== null;
   useEffect(() => {
     if (!mayHaveDraft) {
       return undefined;
@@ -676,7 +678,7 @@ function Card({
     return () => {
       isCurrent = false;
     };
-  }, [agent.id, mayHaveDraft]);
+  }, [agent.id, mayHaveDraft, remoteDraft]);
   const { report } = useHeld();
   const gotIt = () => {
     const { key } = item;

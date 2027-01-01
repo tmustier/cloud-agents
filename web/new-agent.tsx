@@ -160,7 +160,7 @@ export function NewAgent({
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(
     () =>
-      (projects === undefined || repositories === undefined) && problem === undefined
+      projects === undefined && repositories === undefined && problem === undefined
         ? undefined
         : byUse(placesOf(projects ?? [], repositories ?? []), agents),
     [projects, repositories, agents, problem],
@@ -173,12 +173,13 @@ export function NewAgent({
     [asked, places],
   );
   const place = picks ?? named ?? last ?? (asked === undefined && !hasLast ? ANYWHERE : NOWHERE);
+  const allPlacesSettled = isSettled(listed) && isSettled(found);
   const isFinding =
     picks === undefined &&
     named === undefined &&
     last === undefined &&
-    (asked !== undefined || (hasLast && (places === undefined || problem !== undefined)));
-  const missing = isFinding && places !== undefined;
+    (asked !== undefined || (hasLast && (!allPlacesSettled || problem !== undefined)));
+  const missing = isFinding && (asked !== undefined ? isSettled(listed) : allPlacesSettled);
   const hasNoModels = models !== undefined && models.models.length === 0;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   const hasRepo =
@@ -189,8 +190,7 @@ export function NewAgent({
       ? undefined
       : runners?.find((runner) => runner.id === runnerIdOf(runnerTarget));
   const hasRunners = (runners?.length ?? 0) > 0;
-  const isUnknown =
-    models === undefined || ![listed, found, pairedRunners, sandbox].every(isSettled);
+  const isUnknown = models === undefined || ![listed, pairedRunners, sandbox].every(isSettled);
   const isPending = !useLasting(isUnknown, PENDING_MS) && isUnknown;
   const selection = sandboxChoice(
     sandbox.value,

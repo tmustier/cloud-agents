@@ -19,8 +19,12 @@ function kept<T>(
   name: string,
   read: ConstructorParameters<typeof Question<T>>[1],
   device: (value: T) => T = whole,
+  staleMs?: number,
 ): Question<T> {
-  const question = new Question(name, read, { device });
+  const question = new Question(name, read, {
+    device,
+    ...(staleMs !== undefined && { staleMs }),
+  });
   missing.push(() => {
     if (question.known().value === undefined) {
       void question.look();
@@ -111,10 +115,13 @@ const viewsAt = <View>(kind: string, parse: (raw: unknown) => View | undefined) 
     return new Question(`${kind}${url}`, read, { isFinal: true, device: whole, restore: parse });
   });
 
+// agent-default (not a user rule): 2027-01-01 — plan limits change slowly; avoid refetching on every minute tick or screen change.
+const LIMITS_STALE_MS = 300_000;
+
 /** Everything screens ask the Worker, each kept so that no screen waits for it twice. */
 export const answers = {
   signIns: kept("sign-ins", api.signIns),
-  limits: kept("limits", api.limits),
+  limits: kept("limits", api.limits, whole, LIMITS_STALE_MS),
   credentials: kept("credentials", api.credentials),
   connectors: kept("connectors", api.connectors),
   directory: kept("directory", api.directory),

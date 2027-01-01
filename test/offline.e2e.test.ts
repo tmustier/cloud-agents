@@ -10269,6 +10269,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("pauses a hidden chat and resumes only the missing replies from the kept cursor", async () => {
     const id = await start("On the tree");
     await says(id, "assistant", "You said: On the tree");
+    await worker.api("POST", `/drafts/${id}`, { message: ["On my phone"], at: Date.now() });
     const { page, until, shows, during } = await openPage(
       `/a/${id}`,
       { width: 390, height: 844 },

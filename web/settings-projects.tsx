@@ -1,6 +1,6 @@
 import "./workspace.css";
 import { Input } from "@earendil-works/elanor-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { useSections } from "./agent-list.tsx";
@@ -168,13 +168,9 @@ function ProjectForm({
   const [repo, setRepo] = useState(project?.repo ?? null);
   const [sharing, setSharing] = useState<Sharing | typeof USUAL>(project?.sharing ?? USUAL);
   const [size, setSize] = useState(project?.sandboxSize ?? null);
-  const [repositories, setRepositories] = useState<Array<string>>();
-  useEffect(() => {
-    api.repositories().then(
-      (found) => setRepositories(found.map((one) => one.repo)),
-      () => setRepositories([]),
-    );
-  }, []);
+  const foundRepositories = useAnswer(answers.repositories);
+  const repositories =
+    foundRepositories.value ?? (foundRepositories.problem === undefined ? undefined : []);
   return (
     <SaveForm
       label={project === undefined ? "Create" : "Save"}

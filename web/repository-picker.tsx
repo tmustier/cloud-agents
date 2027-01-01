@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { api } from "./api.ts";
+import { useState } from "react";
+import { answers } from "./answers.ts";
+import { useAnswer } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { matches, Picker, PickList, useClosePicker } from "./picker.tsx";
 
@@ -65,13 +66,8 @@ export function RepositoriesPicker({
   onChange: (repos: Array<string> | null) => void;
   onClose?: () => void;
 }) {
-  const [repositories, setRepositories] = useState<Array<string>>();
-  useEffect(() => {
-    api.repositories().then(
-      (found) => setRepositories(found.map((one) => one.repo)),
-      () => setRepositories([]),
-    );
-  }, []);
+  const found = useAnswer(answers.repositories);
+  const repositories = found.value ?? (found.problem === undefined ? undefined : []);
   return (
     <Picker
       label="Repositories"
