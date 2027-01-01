@@ -68,7 +68,7 @@ The image was of cloud-agents 60 commits back, with its packages: 422 MB. Three 
 
 The first unit test passed every time. Machine start comes on top: median 1.4 s on Cloudflare, 7.8 s on E2B, 16.5 s on Sailbox (trial, since 31 December).
 
-**From start to ready, old and new:** Cloudflare 28 s → about 5 s. E2B 146 s → about 21 s. Sailbox 136 s → about 24 s, which I calculated from the file upload rate above and did not run.
+**From start to ready, old and new, as estimated before it was built (4.1 has what it came to):** Cloudflare 28 s → about 5 s. E2B 146 s → about 21 s. Sailbox 136 s → about 24 s, which I calculated from the file upload rate above and did not run.
 
 An image stays useful for long: 52 of the last 2,550 commits changed the lock files or `.agents/setup`.
 
@@ -114,6 +114,18 @@ As built, in `src/project-image.ts` (the machine's side), `src/project-images.ts
 - **Keeping images:** an image stays while an agent's backups are on it, or new agents start from it. New agents start from none older than 72 hours (agent default from before, as in Amp).
 - **Setups that write outside `/workspace`:** the image notes that, and setup then runs on every machine, as before.
 - **Older backups** stay as they are: an agent that has one comes back as before.
+
+**Measured in production on 1 January 2027**, on cloud-agents (image 422 MB), from start to ready; medians, with the number of starts:
+
+| | New, set up from scratch | New, from the image | Coming back on a fresh machine |
+|---|---|---|---|
+| Cloudflare | 27 s (2) | 5.7 s (7) | 3.7 s (5, on a test copy) |
+| E2B | 57 s (7) | 27.9 s (7) | 27 s (8), 20 to 36 s |
+| Sailbox | 62 s (7) | 28.1 s (5) | 24.0 s (5) |
+
+Most agents come back sooner than that, from Cloudflare's container snapshot (1 s) or the paused machine's memory (3 to 4 s), as before. Of E2B's 28 s, sending the image takes 15 to 23 s, as each connection from Europe carries 4 to 5 MB/s. Of Sailbox's, starting the machine and its tools takes 17 s.
+
+A changed secret forgets a project's images, unless it is a card or a text for web forms. Several agents started at once without an image each set up from scratch, and each makes one.
 
 ### 4.2 Machine object
 
