@@ -13214,6 +13214,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("lets go of the keyboard held for a new agent's box once another screen shows", async () => {
+    const id = await start("Water the medlar");
+    await says(id, "assistant", "You said: Water the medlar");
+    const { page, until, during } = await openPage(
+      "/new",
+      { width: 678, height: 445 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    const project = `document.querySelector('.start [aria-label="Project"]')`;
+    await during(async () => {
+      await until(`${project} !== null`);
+      await page.run(
+        `navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open: "/a/${id}" } }))`,
+      );
+      await until(`document.querySelector(".agent .dock") !== null`);
+      await page.run("history.back()");
+      await until(`${project} !== null && ${BOX} !== null`);
+      await page.run(`${BOX}.focus()`);
+      await until("window.keyboardTop() < innerHeight");
+      await page.run(
+        `${project}.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); ${project}.click()`,
+      );
+      await until(
+        `document.querySelector(".sheet.picker:not([inert]) [role=option]") !== null && document.activeElement !== ${BOX}`,
+      );
+      const { value } = await page.run(`(async () => {
+        document.querySelector(".sheet.picker [role=option]").click();
+        await new Promise(requestAnimationFrame);
+        const isHeld = document.querySelector(".keyboard-hold") !== null;
+        const moved = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        history.forward();
+        await moved;
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+        return { isHeld, height: document.querySelector("main").clientHeight, held: document.querySelectorAll(".keyboard-hold").length, at: location.pathname };
+      })()`);
+      expect(value).toEqual({ isHeld: true, height: 445, held: 0, at: `/a/${id}` });
+      await until("window.keyboardTop() === innerHeight");
+    });
+  });
+
+  it("gives a chat on its side its height back with its bars, once an answer in words is given up for an option", async () => {
+    const id = await start(
+      ask({
+        question: "Prune the medlar?",
+        options: [{ label: "Prune it" }, { label: "Not yet" }],
+      }),
+    );
+    await says(id, "assistant", "It returned: Asked");
+    const { page, until, during } = await openPage(
+      `/a/${id}`,
+      { width: 678, height: 445 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    await during(async () => {
+      await until(
+        `document.querySelector(".option.other") !== null && (document.querySelector(".option.other").click(), true)`,
+      );
+      await until(`document.querySelector("main").clientHeight < 200`);
+      const { value } = await page.run(`(async () => {
+        const words = document.querySelector(".own-words input");
+        words.blur();
+        const before = document.querySelector("main").clientHeight;
+        [...document.querySelectorAll(".option")].find((one) => one.innerText.includes("Not yet")).click();
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+        return { isGone: !words.isConnected, before, after: document.querySelector("main").clientHeight };
+      })()`);
+      expect(value).toEqual({ isGone: true, before: 120, after: 445 });
+    });
+  });
+
   it("leaves the simulated page in place when a keyboard opens just after a swipe", async () => {
     const { page, until, during } = await openPage(
       "/archive",

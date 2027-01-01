@@ -23,7 +23,7 @@ import { ownerSignal } from "./owner.ts";
 import { isReading, whileReading } from "./reading.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
-import { holdKeyboard, isIPhoneOnItsSide } from "./keyboard.ts";
+import { holdKeyboard, isIPhoneOnItsSide, releaseKeyboard } from "./keyboard.ts";
 import { ONE_PANE, THREE_PANES } from "./panes.ts";
 import { problemOf, stillShowing } from "./problem.ts";
 import type { Problem } from "./problem.ts";
@@ -190,6 +190,7 @@ export function useClosedByBack(close: () => void): void {
 }
 
 const told = () => {
+  releaseKeyboard();
   arriveAt(location.pathname);
   moved.dispatchEvent(new Event("move"));
 };
@@ -262,14 +263,14 @@ function tell(towards: "forward" | "back", isShown = false, fromList = false): v
 export function go(path: string, replace = false): void {
   const before = location.pathname;
   const next = new URL(path, location.href).pathname;
-  if (next === "/new" && !isIPhoneOnItsSide()) {
-    holdKeyboard();
-  }
   // Another way to what is open already would take two swipes to leave.
   if (replace || next === before) {
     history.replaceState(history.state, "", path);
   } else {
     history.pushState({ inside: true, from: before }, "", path);
+  }
+  if (next === "/new" && !isIPhoneOnItsSide()) {
+    holdKeyboard();
   }
   tell(
     placeAt(next) === undefined ? "forward" : "back",

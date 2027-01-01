@@ -29,6 +29,9 @@ export function resizeAboveKeyboard(): void {
   }
 }
 
+/** The hidden field that has the keyboard, and the screen whose box it is kept for. */
+let held: { stand: HTMLInputElement; path: string } | undefined;
+
 /**
  * A phone opens its keyboard only for a field focused during a press, and the next screen focuses its box after the
  * press, once it has slid in. A hidden field takes the focus during the press; the box then takes it over with the
@@ -45,7 +48,16 @@ export function holdKeyboard(): void {
   document.body.append(stand);
   stand.addEventListener("blur", () => stand.remove(), { once: true });
   stand.focus({ preventScroll: true });
+  held = { stand, path: location.pathname };
   setTimeout(() => stand.blur(), HOLD_MS);
+}
+
+/** Lets go of a keyboard held for the box of a screen that no longer shows. */
+export function releaseKeyboard(): void {
+  if (held !== undefined && held.path !== location.pathname) {
+    held.stand.blur();
+    held = undefined;
+  }
 }
 
 /** What a phone opens its keyboard for. */
@@ -402,6 +414,21 @@ export function followKeyboard(viewport: VisualViewport): void {
     timer = setTimeout(measure, MOVING_EVERY_MS);
   };
   heedFocus = refocus;
+  /**
+   * With what was written in gone from the page, as after an answer or on the way to another screen, the bars that waited
+   * for it are back, and would cover the rest in the little room above a keyboard that is leaving.
+   */
+  const removed = new MutationObserver(() => {
+    if (markedWritten?.isConnected === false) {
+      // A press that takes the focus from it may remove it before its click.
+      requestAnimationFrame(() => {
+        if (!isWritten(document.activeElement)) {
+          follow();
+        }
+      });
+    }
+  });
+  removed.observe(document.body, { childList: true, subtree: true });
   const comeOrGo = () => {
     const height = Number.parseFloat(root.style.getPropertyValue("--page-height"));
     if (document.visibilityState === "hidden") {
