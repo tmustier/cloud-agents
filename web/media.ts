@@ -35,8 +35,18 @@ type Kept = {
 };
 type Pending = { result: Promise<Media | undefined>; stop: AbortController; users: number };
 const held = new Map<string, Kept>();
+const originalAliases = new Map<string, string>();
 const coming = new Map<string, Pending>();
 const claimedListeners = new Set<(src: string) => void>();
+
+function keptOf(src: string): Kept | undefined {
+  const direct = held.get(src);
+  if (direct !== undefined) {
+    return direct;
+  }
+  const alias = originalAliases.get(src);
+  return alias === undefined ? undefined : held.get(alias);
+}
 
 /** Calls `tell` when another reader joins an in-flight read of `src`. */
 export function hearMediaClaim(tell: (src: string) => void): () => void {
@@ -47,17 +57,68 @@ export function hearMediaClaim(tell: (src: string) => void): () => void {
 }
 
 export function keptPicture(src: string) {
-  const one = held.get(src);
+  const one = keptOf(src);
   return one?.file?.contentType.startsWith("image/") ? { ...one.file, size: one.bytes } : undefined;
 }
 
-export const blobNow = (src: string): Blob | undefined => held.get(src)?.blob;
+export const blobNow = (src: string): Blob | undefined => keptOf(src)?.blob;
 
-export const mediaNow = (src: string): Media | undefined => held.get(src)?.media;
+export const mediaNow = (src: string): Media | undefined => keptOf(src)?.media;
 
 /** The address of a recording's still; undefined for a recording that was only just picked on this device. */
 export const stillUrl = (src: string): string | undefined =>
   src.startsWith("blob:") ? undefined : `${src}${src.includes("?") ? "&" : "?"}as=still`;
+
+export type ThumbVariant = "thumb" | "strip";
+
+const WORKER_IMAGE_PATH =
+  /^\/api\/(?:files\/[^/?#]+|agents\/[^/?#]+(?:\/[^/?#]+)*\/images\/[^/?#]+)$/;
+
+/** Whether `src` points at an auth-gated file or agent entry image served by the Worker. */
+export function isWorkerImageUrl(src: string): boolean {
+  if (src.startsWith("data:") || src.startsWith("blob:")) {
+    return false;
+  }
+  const end = src.search(/[?#]/);
+  const path = end === -1 ? src : src.slice(0, end);
+  return WORKER_IMAGE_PATH.test(path);
+}
+
+/** The address of a downscaled WebP thumbnail for `/api/files/...` and `/api/agents/.../images/...` URLs. */
+export function thumbUrl(src: string, variant: ThumbVariant = "thumb"): string {
+  if (!isWorkerImageUrl(src)) {
+    return src;
+  }
+  const hashIndex = src.indexOf("#");
+  const withoutHash = hashIndex === -1 ? src : src.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : src.slice(hashIndex);
+  const queryIndex = withoutHash.indexOf("?");
+  const query = queryIndex === -1 ? "" : withoutHash.slice(queryIndex + 1);
+  if (query !== "" && new URLSearchParams(query).has("as")) {
+    return src;
+  }
+  const separator = query === "" ? "?" : "&";
+  return `${withoutHash}${separator}as=${variant}${hash}`;
+}
+
+function originalUrlOf(src: string): string | undefined {
+  const hashIndex = src.indexOf("#");
+  const withoutHash = hashIndex === -1 ? src : src.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : src.slice(hashIndex);
+  const queryIndex = withoutHash.indexOf("?");
+  if (queryIndex === -1) {
+    return undefined;
+  }
+  const path = withoutHash.slice(0, queryIndex);
+  const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+  const variant = params.get("as");
+  if (variant !== "thumb" && variant !== "strip") {
+    return undefined;
+  }
+  params.delete("as");
+  const nextQuery = params.toString();
+  return `${path}${nextQuery === "" ? "" : `?${nextQuery}`}${hash}`;
+}
 
 function makeRoom(newest?: string): void {
   let bytes = [...held.values()].reduce((sum, one) => sum + one.bytes, 0);
@@ -68,6 +129,11 @@ function makeRoom(newest?: string): void {
     if (one.users === 0 && src !== newest) {
       bytes -= one.bytes;
       held.delete(src);
+      for (const [original, alias] of originalAliases) {
+        if (alias === src) {
+          originalAliases.delete(original);
+        }
+      }
       URL.revokeObjectURL(one.media.url);
     }
   }
@@ -163,6 +229,7 @@ async function putCached(
   blob: Blob,
   contentType: string,
   disposition: string | null,
+  isOriginal = false,
 ): Promise<void> {
   if (
     typeof caches === "undefined" ||
@@ -183,6 +250,9 @@ async function putCached(
   }
   if (disposition !== null) {
     headers.set("content-disposition", disposition);
+  }
+  if (isOriginal) {
+    headers.set("x-image-original", "1");
   }
   const response = new Response(blob, { status: 200, headers });
   try {
@@ -241,6 +311,7 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
       const decoded = await decodeBlob(blob, signal);
       if (decoded !== undefined) {
         const name = pictureName(cached);
+        const isOriginal = cached.headers.get("x-image-original") === "1";
         const media: Media = { url: decoded.url, size: decoded.size };
         held.set(src, {
           media,
@@ -249,6 +320,12 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
           users: 0,
           ...(name !== undefined && { file: { name, contentType: blob.type } }),
         });
+        if (isOriginal) {
+          const original = originalUrlOf(src);
+          if (original !== undefined) {
+            originalAliases.set(original, src);
+          }
+        }
         makeRoom(src);
         void putCached(
           owner,
@@ -256,6 +333,7 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
           blob,
           cached.headers.get("content-type") ?? blob.type,
           cached.headers.get("content-disposition"),
+          isOriginal,
         );
         return media;
       }
@@ -276,6 +354,7 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
     return undefined;
   }
   const name = pictureName(response);
+  const isOriginal = response.headers.get("x-image-original") === "1";
   const media: Media = { url: decoded.url, size: decoded.size };
   held.set(src, {
     media,
@@ -284,6 +363,12 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
     users: 0,
     ...(name !== undefined && { file: { name, contentType: blob.type } }),
   });
+  if (isOriginal) {
+    const original = originalUrlOf(src);
+    if (original !== undefined) {
+      originalAliases.set(original, src);
+    }
+  }
   makeRoom(src);
   const ownerAfter = currentOwner();
   if (response.status === 200 && ownerAfter !== undefined) {
@@ -293,6 +378,7 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
       blob,
       response.headers.get("content-type") ?? blob.type,
       response.headers.get("content-disposition"),
+      isOriginal,
     );
   }
   return media;
@@ -303,10 +389,11 @@ export function readMedia(src: string, signal?: AbortSignal): Promise<Media | un
   if (signal?.aborted) {
     return Promise.resolve(undefined);
   }
-  const kept = held.get(src);
-  if (kept !== undefined) {
-    held.delete(src);
-    held.set(src, kept);
+  const keptKey = held.has(src) ? src : originalAliases.get(src);
+  const kept = keptKey === undefined ? undefined : held.get(keptKey);
+  if (kept !== undefined && keptKey !== undefined) {
+    held.delete(keptKey);
+    held.set(keptKey, kept);
     return Promise.resolve(kept.media);
   }
   let work = coming.get(src);
@@ -345,7 +432,7 @@ export function readMedia(src: string, signal?: AbortSignal): Promise<Media | un
 /** Keeps `src` in memory for as long as an element draws it. */
 export function useHeld(src: string, isDrawn: boolean): void {
   useEffect(() => {
-    const kept = isDrawn ? held.get(src) : undefined;
+    const kept = isDrawn ? keptOf(src) : undefined;
     if (kept === undefined) {
       return undefined;
     }
@@ -480,4 +567,5 @@ onDeparture(() => {
     URL.revokeObjectURL(media.url);
   }
   held.clear();
+  originalAliases.clear();
 });

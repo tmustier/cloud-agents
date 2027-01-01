@@ -55,6 +55,12 @@ import {
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
 const LIST_MS = 5000;
+// agent-default (not a user rule): 2027-01-01 — safety poll interval while the push-only list WebSocket is open.
+const WS_SAFETY_LIST_MS = 60_000;
+// agent-default (not a user rule): 2027-01-01 — initial and maximum reconnect backoff for the list WebSocket.
+const WS_RETRY_MIN_MS = 2000;
+const WS_RETRY_MAX_MS = 30_000;
+const LIST_WS_EXPIRED_CODE = 4401;
 // agent-default (not a user rule): 2026-12-29 — a list that takes longer than this says that the connection is slow.
 const SLOW_MS = 6000;
 // agent-default (not a user rule): 2026-12-22 — how often a streaming answer is drawn.
@@ -579,6 +585,7 @@ export function useAgents() {
   const [problem, setProblem] = useState<Problem>();
   const poll = useRef<ListPollState>({ phase: "paused", offline: false, lastRead: 0, request: 0 });
   const reading = useRef<AbortSignal>(undefined);
+  const repoll = useRef(false);
   const markRead = useCallback((id: string) => {
     if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
       return;
@@ -602,105 +609,113 @@ export function useAgents() {
   /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
   const read = useCallback(
     async (isAwaited: boolean) => {
-      const signal = reading.current;
-      if (signal === undefined || signal.aborted) {
-        return;
-      }
-      const prev = poll.current;
-      const request = prev.request + 1;
-      const wasFailed =
-        prev.phase === "failed" ||
-        (prev.phase === "paused" && prev.offline) ||
-        (prev.phase === "polling" && prev.wasFailed);
-      poll.current = {
-        phase: "polling",
-        lastRead: prev.lastRead,
-        request,
-        isSlow: false,
-        wasFailed,
-      };
-      const slow = setTimeout(() => {
-        const now = poll.current;
-        if (now.phase === "polling" && now.request === request) {
-          poll.current = { ...now, isSlow: true };
-          setProblem(
-            (previous) =>
-              previous ??
-              withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
-          );
-        }
-      }, SLOW_MS);
-      const cancel = () => clearTimeout(slow);
-      signal.addEventListener("abort", cancel, { once: true });
-      try {
-        const before = confirmed.current;
-        const answer = await api.list(before?.cursor, signal);
-        if (poll.current.request !== request || ownerSignal.aborted) {
+      for (let awaited = isAwaited; ; awaited = false) {
+        const signal = reading.current;
+        if (signal === undefined || signal.aborted) {
           return;
         }
-        const now = Date.now();
-        noteSignedIn(answer.owner);
-        if (ownerSignal.aborted) {
-          return;
+        const prev = poll.current;
+        const request = prev.request + 1;
+        const wasFailed =
+          prev.phase === "failed" ||
+          (prev.phase === "paused" && prev.offline) ||
+          (prev.phase === "polling" && prev.wasFailed);
+        poll.current = {
+          phase: "polling",
+          lastRead: prev.lastRead,
+          request,
+          isSlow: false,
+          wasFailed,
+        };
+        const slow = setTimeout(() => {
+          const now = poll.current;
+          if (now.phase === "polling" && now.request === request) {
+            poll.current = { ...now, isSlow: true };
+            setProblem(
+              (previous) =>
+                previous ??
+                withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
+            );
+          }
+        }, SLOW_MS);
+        const cancel = () => clearTimeout(slow);
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          const before = confirmed.current;
+          const answer = await api.list(before?.cursor, signal);
+          if (poll.current.request !== request || ownerSignal.aborted) {
+            return;
+          }
+          const now = Date.now();
+          noteSignedIn(answer.owner);
+          if (ownerSignal.aborted) {
+            return;
+          }
+          const currentPoll = poll.current;
+          const wasSlow = currentPoll.phase === "polling" && currentPoll.isSlow;
+          const recovered = currentPoll.phase === "polling" && currentPoll.wasFailed;
+          poll.current = { phase: "idle", lastRead: now, request };
+          if (recovered) {
+            saveDrafts();
+          }
+          if (answer.drafts !== undefined) {
+            noteRemoteDrafts(answer.drafts);
+          }
+          const found = updateRows(before?.agents, answer);
+          const waiting = answer.approvals ?? before?.approvals ?? [];
+          const hasNewAgents = found !== before?.agents || optimistic.current;
+          const hasNewApprovals = waiting !== before?.approvals;
+          optimistic.current = false;
+          if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
+            confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
+            storeList(confirmed.current, answer.drafts);
+          }
+          const checked = ++version.current;
+          if (awaited || wasSlow || recovered || hasNewAgents || hasNewApprovals || checked <= 1) {
+            const show = () => {
+              if (hasNewAgents) {
+                setAgents(found);
+              }
+              if (hasNewApprovals) {
+                setApprovals({ waiting, problem: undefined });
+              }
+              setListVersion(checked);
+              setProblem(undefined);
+            };
+            if (awaited) {
+              show();
+            } else {
+              startTransition(show);
+            }
+          }
+        } catch (error) {
+          if (poll.current.request !== request || ownerSignal.aborted) {
+            return;
+          }
+          const aged = withAge(problemOf(error));
+          poll.current = {
+            phase: "failed",
+            lastRead: poll.current.lastRead,
+            request,
+            problem: aged,
+          };
+          setProblem(aged);
+        } finally {
+          signal.removeEventListener("abort", cancel);
+          cancel();
+          if (poll.current.phase === "polling" && poll.current.request === request) {
+            poll.current = { phase: "idle", lastRead: poll.current.lastRead, request };
+          }
         }
-        const currentPoll = poll.current;
-        const wasSlow = currentPoll.phase === "polling" && currentPoll.isSlow;
-        const recovered = currentPoll.phase === "polling" && currentPoll.wasFailed;
-        poll.current = { phase: "idle", lastRead: now, request };
-        if (recovered) {
-          saveDrafts();
-        }
-        if (answer.drafts !== undefined) {
-          noteRemoteDrafts(answer.drafts);
-        }
-        const found = updateRows(before?.agents, answer);
-        const waiting = answer.approvals ?? before?.approvals ?? [];
-        const hasNewAgents = found !== before?.agents || optimistic.current;
-        const hasNewApprovals = waiting !== before?.approvals;
-        optimistic.current = false;
-        if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
-          confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
-          storeList(confirmed.current, answer.drafts);
-        }
-        const checked = ++version.current;
         if (
-          !isAwaited &&
-          !wasSlow &&
-          !recovered &&
-          !hasNewAgents &&
-          !hasNewApprovals &&
-          checked > 1
+          !repoll.current ||
+          poll.current.phase !== "idle" ||
+          signal.aborted ||
+          ownerSignal.aborted
         ) {
           return;
         }
-        const show = () => {
-          if (hasNewAgents) {
-            setAgents(found);
-          }
-          if (hasNewApprovals) {
-            setApprovals({ waiting, problem: undefined });
-          }
-          setListVersion(checked);
-          setProblem(undefined);
-        };
-        if (isAwaited) {
-          show();
-        } else {
-          startTransition(show);
-        }
-      } catch (error) {
-        if (poll.current.request !== request || ownerSignal.aborted) {
-          return;
-        }
-        const aged = withAge(problemOf(error));
-        poll.current = { phase: "failed", lastRead: poll.current.lastRead, request, problem: aged };
-        setProblem(aged);
-      } finally {
-        signal.removeEventListener("abort", cancel);
-        cancel();
-        if (poll.current.phase === "polling" && poll.current.request === request) {
-          poll.current = { phase: "idle", lastRead: poll.current.lastRead, request };
-        }
+        repoll.current = false;
       }
     },
     [withAge],
@@ -773,18 +788,152 @@ export function useAgents() {
     const stop = whileReading(
       (signal) => {
         reading.current = signal;
+        repoll.current = false;
         const first = opening && !wasBootedFresh() ? setTimeout(ask) : undefined;
         if (!opening) {
           ask();
         }
-        window.addEventListener("online", ask, { signal });
-        const timer = setInterval(() => {
-          if (poll.current.phase !== "polling") {
-            void read(false);
+        const triggerRead = () => {
+          if (signal.aborted || ownerSignal.aborted) {
+            return;
           }
-        }, LIST_MS);
+          if (poll.current.phase === "polling") {
+            repoll.current = true;
+            return;
+          }
+          repoll.current = false;
+          void read(false);
+        };
+        let pollMs = LIST_MS;
+        let timer: ReturnType<typeof setInterval> | undefined;
+        const schedulePoll = (ms: number) => {
+          if (timer !== undefined && pollMs === ms) {
+            return;
+          }
+          clearInterval(timer);
+          pollMs = ms;
+          timer = setInterval(() => {
+            if (poll.current.phase !== "polling") {
+              void read(false);
+            }
+          }, ms);
+        };
+        schedulePoll(LIST_MS);
+
+        let socket: WebSocket | undefined;
+        let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+        let retryMs = WS_RETRY_MIN_MS;
+        let hadClose = false;
+
+        const closeSocket = () => {
+          const current = socket;
+          socket = undefined;
+          if (current === undefined) {
+            return;
+          }
+          current.onopen = null;
+          current.onmessage = null;
+          current.onerror = null;
+          current.onclose = null;
+          if (
+            current.readyState === WebSocket.CONNECTING ||
+            current.readyState === WebSocket.OPEN
+          ) {
+            current.close(1000, "paused");
+          }
+        };
+
+        const scheduleReconnect = () => {
+          if (signal.aborted || ownerSignal.aborted || reconnectTimer !== undefined) {
+            return;
+          }
+          const delay = retryMs;
+          retryMs = Math.min(retryMs * 2, WS_RETRY_MAX_MS);
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = undefined;
+            connect();
+          }, delay);
+        };
+
+        const connect = () => {
+          if (signal.aborted || ownerSignal.aborted) {
+            return;
+          }
+          if (
+            typeof WebSocket !== "function" ||
+            (location.protocol !== "http:" && location.protocol !== "https:")
+          ) {
+            return;
+          }
+          closeSocket();
+          let ws: WebSocket;
+          try {
+            const url = new URL("/api/list/events", location.href);
+            url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+            ws = new WebSocket(url);
+          } catch {
+            schedulePoll(LIST_MS);
+            scheduleReconnect();
+            return;
+          }
+          socket = ws;
+          ws.onopen = () => {
+            if (socket !== ws || signal.aborted) {
+              ws.close(1000, "paused");
+              return;
+            }
+            retryMs = WS_RETRY_MIN_MS;
+            schedulePoll(WS_SAFETY_LIST_MS);
+            if (hadClose) {
+              hadClose = false;
+              triggerRead();
+            }
+          };
+          ws.onmessage = () => {
+            if (socket !== ws || signal.aborted) {
+              return;
+            }
+            triggerRead();
+          };
+          ws.onerror = () => {
+            if (socket !== ws || signal.aborted) {
+              return;
+            }
+            schedulePoll(LIST_MS);
+          };
+          ws.onclose = (event) => {
+            if (socket !== ws) {
+              return;
+            }
+            socket = undefined;
+            if (signal.aborted || ownerSignal.aborted) {
+              return;
+            }
+            hadClose = true;
+            schedulePoll(LIST_MS);
+            if (event.code === LIST_WS_EXPIRED_CODE) {
+              triggerRead();
+              return;
+            }
+            scheduleReconnect();
+          };
+        };
+
+        const onOnline = () => {
+          ask();
+          if (socket === undefined) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = undefined;
+            retryMs = WS_RETRY_MIN_MS;
+            connect();
+          }
+        };
+        window.addEventListener("online", onOnline, { signal });
+        connect();
+
         return () => {
           reading.current = undefined;
+          repoll.current = false;
           poll.current = {
             phase: "paused",
             offline: false,
@@ -792,7 +941,11 @@ export function useAgents() {
             request: poll.current.request + 1,
           };
           clearTimeout(first);
+          clearTimeout(reconnectTimer);
+          reconnectTimer = undefined;
           clearInterval(timer);
+          timer = undefined;
+          closeSocket();
         };
       },
       {

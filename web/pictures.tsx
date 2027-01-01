@@ -6,8 +6,8 @@ import type { PictureSize } from "../src/picture-size.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { ShareIcon } from "./icons.tsx";
 import { glideRow } from "./row-glide.ts";
-import { mediaNow, useMedia, useVisible } from "./media.ts";
-import type { Media } from "./media.ts";
+import { isWorkerImageUrl, mediaNow, thumbUrl, useHeld, useMedia, useVisible } from "./media.ts";
+import type { Media, ThumbVariant } from "./media.ts";
 import { fetchFile, useSaving } from "./save-file.ts";
 
 export type Shot = { src: string; alt: string; size?: PictureSize | undefined };
@@ -41,12 +41,24 @@ function SharePicture() {
 /** The picture in the viewer, or one beside it that a swipe brings in. */
 function Original({ item }: { item: Viewed }) {
   const media = useMedia(item.src, true);
+  const thumbSrc = thumbUrl(item.src, "thumb");
+  const stripSrc = thumbUrl(item.src, "strip");
+  const placeholderSrc =
+    media === undefined
+      ? thumbSrc !== item.src && mediaNow(thumbSrc) !== undefined
+        ? thumbSrc
+        : stripSrc !== item.src && mediaNow(stripSrc) !== undefined
+          ? stripSrc
+          : undefined
+      : undefined;
+  useHeld(placeholderSrc ?? "", placeholderSrc !== undefined);
+  const shown = media ?? (placeholderSrc === undefined ? undefined : mediaNow(placeholderSrc));
   return (
     <img
-      src={media?.url}
+      src={shown?.url}
       alt={item.alt}
       draggable={false}
-      data-awaited={media === undefined ? "" : undefined}
+      data-awaited={shown === undefined ? "" : undefined}
       style={{ width: "100%", height: "100%", objectFit: "contain" }}
     />
   );
@@ -58,9 +70,7 @@ export function PictureViewer() {
     <ImageViewer.Root handle={viewer}>
       <ImageViewer.Popup zoom={{}}>
         <ImageViewer.Picture<Viewed>
-          renderItem={(item) =>
-            item.src.startsWith("/api/files/") ? <Original item={item} /> : undefined
-          }
+          renderItem={(item) => (isWorkerImageUrl(item.src) ? <Original item={item} /> : undefined)}
         />
         <ImageViewer.Count>{() => <Place />}</ImageViewer.Count>
         <ImageViewer.Actions>
@@ -134,6 +144,7 @@ export function Picture({
   src,
   alt,
   size: told,
+  variant = "thumb",
   onSize,
   onMissing,
   style,
@@ -142,11 +153,14 @@ export function Picture({
   src: string;
   alt: string;
   size?: PictureSize | undefined;
+  variant?: ThumbVariant;
   onSize?: ((size: PictureSize) => void) | undefined;
   onMissing?: () => void;
 }) {
   const box = useRef<HTMLImageElement>(null);
-  const media = useMedia(src, useVisible(box));
+  const target = thumbUrl(src, variant);
+  const loadSrc = mediaNow(src) !== undefined && mediaNow(target) === undefined ? src : target;
+  const media = useMedia(loadSrc, useVisible(box));
   useMissing(media, onMissing);
   const [drawn, setDrawn] = useState<string>();
   const size = told ?? media?.size;
@@ -189,7 +203,8 @@ const isTall = (size: PictureSize | undefined): boolean =>
 /** Pictures in a grid; in a row to push sideways, each whole, once one of several turns out tall. */
 export function Pictures({ shots }: { shots: ReadonlyArray<Shot> }) {
   const [hasTall, setTall] = useState(false);
-  const sizeOf = ({ src, size }: Shot) => size ?? mediaNow(src)?.size;
+  const sizeOf = ({ src, size }: Shot) =>
+    size ?? mediaNow(thumbUrl(src, "thumb"))?.size ?? mediaNow(src)?.size;
   if (shots.length > 1 && (hasTall || shots.map(sizeOf).some(isTall))) {
     return <PictureStrip shots={shots} tall />;
   }
@@ -221,7 +236,9 @@ function InGrid({
   onSize: (size: PictureSize) => void;
 }) {
   const box = useRef<HTMLButtonElement>(null);
-  const media = useMedia(src, useVisible(box));
+  const target = thumbUrl(src, "thumb");
+  const loadSrc = mediaNow(src) !== undefined && mediaNow(target) === undefined ? src : target;
+  const media = useMedia(loadSrc, useVisible(box));
   return (
     <ImageGrid.Item ref={box} aria-haspopup="dialog" onClick={open}>
       {media === undefined ? (
@@ -262,7 +279,7 @@ export function PictureStrip({
     <div ref={glideRow} className="strip" data-tall={tall ? "" : undefined}>
       {shots.map(({ src, alt, size }) => (
         <button key={src} type="button" aria-haspopup="dialog" onClick={open}>
-          <Picture src={src} alt={alt} size={size} loading="lazy" />
+          <Picture src={src} alt={alt} size={size} variant="strip" loading="lazy" />
         </button>
       ))}
     </div>

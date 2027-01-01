@@ -75,6 +75,7 @@ import { addedSince } from "./archive";
 import { fileAnswer, noSuchPart, partOf, pictureAnswer } from "./downloads";
 import { cachedMedia, entryImageCacheKey, fileCacheKey, MAX_EDGE_CACHE_BYTES } from "./edge-cache";
 import { stillKey, stillOf } from "./stills";
+import { entryThumb, fileThumb, parseThumbVariant, thumbKeys } from "./thumbs";
 import { routeToOwner } from "./webhook-routing";
 import { proxiedModel, proxyModel } from "./model-proxy";
 import { answerGitHub } from "./github-events";
@@ -567,8 +568,25 @@ async function searchThreads(
 ): Promise<Search> {
   const index = exports.Directory.getByName(searchNameForOwner(owner));
   try {
+    const known = await index.searchKnownThreads(query, mayCorrect);
+    if (known !== undefined) {
+      return known;
+    }
     return await index.searchThreads(query, await control.threadIds(owner), mayCorrect);
   } catch (error) {
+    if (missingMethod(error, "searchKnownThreads")) {
+      try {
+        return await index.searchThreads(query, await control.threadIds(owner), mayCorrect);
+      } catch (fallbackError) {
+        if (
+          !missingMethod(fallbackError, "searchThreads") &&
+          !missingMethod(fallbackError, "threadIds")
+        ) {
+          throw fallbackError;
+        }
+        return { found: await index.searchSaid(query) };
+      }
+    }
     if (!missingMethod(error, "searchThreads") && !missingMethod(error, "threadIds")) {
       throw error;
     }
@@ -1463,6 +1481,28 @@ async function answerApi(
         ...(!own.sameDrafts && { drafts: own.drafts }),
       });
     }
+    if (
+      parts[0] === "list" &&
+      request.method === "GET" &&
+      parts.length === 2 &&
+      parts[1] === "events"
+    ) {
+      if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+        return json({ error: "websocket upgrade required" }, 426);
+      }
+      const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
+      const expiresAt = principal.sessionExpiresAt ?? signedInUntil(request);
+      return await control.fetch(
+        new Request("https://control.internal/list-events", {
+          headers: {
+            upgrade: "websocket",
+            "x-owner": owner,
+            ...(sessionId !== undefined && { "x-web-session-id": sessionId }),
+            ...(expiresAt !== undefined && { "x-session-expires-at": String(expiresAt) }),
+          },
+        }),
+      );
+    }
     if (parts[0] === "approvals") {
       if (request.method === "GET" && parts.length === 1) {
         const rows = await control.approvals(url.searchParams.get("all") !== "1");
@@ -1696,6 +1736,26 @@ async function answerApi(
             { waitUntil },
           );
         }
+        const thumbVariant = parseThumbVariant(url.searchParams.get("as"));
+        if (thumbVariant !== undefined && !request.headers.has("range")) {
+          return await cachedMedia(
+            fileCacheKey(owner, fileId, thumbVariant),
+            async () => {
+              const thumb = await fileThumb(env, meta, thumbVariant);
+              if (thumb !== undefined) {
+                return { response: pictureAnswer(thumb, "image/webp"), size: thumb.byteLength };
+              }
+              const object = await env.FILES.get(meta.r2Key);
+              if (object === null) {
+                return { response: json({ error: "file missing from storage" }, 404) };
+              }
+              const response = fileAnswer(object.body, meta);
+              response.headers.set("x-image-original", "1");
+              return { response, size: meta.size };
+            },
+            { waitUntil },
+          );
+        }
         const rangeHeader = request.headers.get("range");
         const part = partOf(rangeHeader, meta.size);
         if (part === "none") {
@@ -1725,7 +1785,11 @@ async function answerApi(
         if (removed === undefined) {
           return json({ error: "no such file" }, 404);
         }
-        await env.FILES.delete([removed.r2Key, stillKey(removed.r2Key)]);
+        await env.FILES.delete([
+          removed.r2Key,
+          stillKey(removed.r2Key),
+          ...thumbKeys(removed.r2Key),
+        ]);
         return json({ deleted: removed.id });
       }
     }
@@ -2472,12 +2536,20 @@ async function answerApi(
           if (image === undefined || parts.length !== 6) {
             return json({ error: "an image index is required" }, 400);
           }
+          const thumbVariant = parseThumbVariant(url.searchParams.get("as"));
           const cacheKey = request.headers.has("range")
             ? undefined
-            : entryImageCacheKey(owner, id, number, image);
+            : entryImageCacheKey(owner, id, number, image, thumbVariant ?? "full");
           return await cachedMedia(
             cacheKey,
-            async () => ({ response: await agent.entryImage(number, image) }),
+            async () => {
+              const original = await agent.entryImage(number, image);
+              const response =
+                thumbVariant === undefined
+                  ? original
+                  : await entryThumb(env, original, thumbVariant);
+              return { response };
+            },
             { waitUntil },
           );
         }

@@ -23,7 +23,7 @@ export function pluginOptions({ command, mode }: { command: string; mode: string
 
 function withoutContainers(config: CloudflareConfig): CloudflareConfig {
   const { worker } = config;
-  const { AI: _ai, MEDIA: _media, VISITS: _visits, ...env } = worker?.env ?? {};
+  const { AI: _ai, IMAGES: _images, MEDIA: _media, VISITS: _visits, ...env } = worker?.env ?? {};
   const exports: WorkerExports = {};
   for (const [name, value] of Object.entries(worker?.exports ?? {})) {
     if ("container" in value) {

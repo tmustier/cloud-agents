@@ -32,6 +32,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import type { DurableObjectCapability, WSMessage } from "agents/lifecycle";
 import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
 import { listOrder } from "../clients/pi-roam/shared/list-update.ts";
 import { matching } from "../clients/pi-roam/shared/agent-groups.ts";
@@ -467,6 +468,197 @@ async function runBackupPool(
   );
 }
 
+const LIST_WS_EXPIRED_CODE = 4401;
+
+type ListSocketAttachment = {
+  kind: "list";
+  owner: string;
+  sessionId?: string;
+  expiresAt?: number;
+};
+
+function readListSocketAttachment(ws: WebSocket): ListSocketAttachment | undefined {
+  const value: unknown = ws.deserializeAttachment();
+  if (typeof value !== "object" || value === null || !("kind" in value) || value.kind !== "list") {
+    return undefined;
+  }
+  if (!("owner" in value) || typeof value.owner !== "string") {
+    return undefined;
+  }
+  const sessionId =
+    "sessionId" in value && typeof value.sessionId === "string" ? value.sessionId : undefined;
+  const expiresAt =
+    "expiresAt" in value && typeof value.expiresAt === "number" && Number.isFinite(value.expiresAt)
+      ? value.expiresAt
+      : undefined;
+  return {
+    kind: "list",
+    owner: value.owner,
+    ...(sessionId !== undefined && { sessionId }),
+    ...(expiresAt !== undefined && { expiresAt }),
+  };
+}
+
+function parseExpiresAt(raw: string | null): number | undefined {
+  if (raw === null || !/^\d+$/.test(raw)) {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+function closeSocketQuietly(ws: WebSocket, code: number, reason: string): void {
+  try {
+    ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
+  } catch {
+    // Workerd throws when closing a socket that is already closing or closed.
+  }
+}
+
+export class ListEventsCapability implements DurableObjectCapability {
+  readonly #accept: (ws: WebSocket, tags: Array<string>) => void;
+  readonly #getSockets: (tag?: string) => ReadonlyArray<WebSocket>;
+  readonly #getOwner: () => string;
+  #pokeScheduled = false;
+
+  constructor(options: {
+    accept: (ws: WebSocket, tags: Array<string>) => void;
+    getSockets: (tag?: string) => ReadonlyArray<WebSocket>;
+    getOwner: () => string;
+  }) {
+    this.#accept = options.accept;
+    this.#getSockets = options.getSockets;
+    this.#getOwner = options.getOwner;
+  }
+
+  onWebSocketUpgrade({
+    request,
+  }: Parameters<NonNullable<DurableObjectCapability["onWebSocketUpgrade"]>>[0]):
+    | Response
+    | undefined {
+    if (new URL(request.url).pathname !== "/list-events") {
+      return undefined;
+    }
+    const expectedOwner = this.#getOwner();
+    const ownerHeader = request.headers.get("x-owner");
+    if (ownerHeader !== null && ownerHeader !== expectedOwner) {
+      return new Response("forbidden", { status: 403 });
+    }
+    const owner = ownerHeader ?? expectedOwner;
+    const rawSessionId = request.headers.get("x-web-session-id");
+    const sessionId = rawSessionId !== null && rawSessionId !== "" ? rawSessionId : undefined;
+    const expiresAt = parseExpiresAt(request.headers.get("x-session-expires-at"));
+    if (expiresAt !== undefined && expiresAt <= Date.now()) {
+      return new Response("session expired", { status: 401 });
+    }
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    const tags = [
+      "list",
+      `owner:${owner}`,
+      ...(sessionId !== undefined ? [`session:${sessionId}`] : []),
+    ];
+    const attachment: ListSocketAttachment = {
+      kind: "list",
+      owner,
+      ...(sessionId !== undefined && { sessionId }),
+      ...(expiresAt !== undefined && { expiresAt }),
+    };
+    this.#accept(server, tags);
+    server.serializeAttachment(attachment);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  onWebSocketMessage(ws: WebSocket, message: WSMessage): boolean {
+    const attachment = readListSocketAttachment(ws);
+    if (attachment === undefined) {
+      return false;
+    }
+    if (attachment.expiresAt !== undefined && attachment.expiresAt <= Date.now()) {
+      closeSocketQuietly(ws, LIST_WS_EXPIRED_CODE, "session expired");
+      return true;
+    }
+    if (message === "ping") {
+      try {
+        ws.send("pong");
+      } catch {
+        // Workerd throws when sending to a dying socket.
+      }
+    }
+    return true;
+  }
+
+  onWebSocketClose(ws: WebSocket, code: number, reason: string): boolean {
+    if (readListSocketAttachment(ws) === undefined) {
+      return false;
+    }
+    closeSocketQuietly(ws, code, reason);
+    return true;
+  }
+
+  onWebSocketError(ws: WebSocket): boolean {
+    if (readListSocketAttachment(ws) === undefined) {
+      return false;
+    }
+    closeSocketQuietly(ws, 1011, "socket error");
+    return true;
+  }
+
+  poke(): void {
+    if (this.#pokeScheduled) {
+      return;
+    }
+    this.#pokeScheduled = true;
+    queueMicrotask(() => {
+      this.#pokeScheduled = false;
+      this.#flushPoke();
+    });
+  }
+
+  revokeSession(sessionId?: string): void {
+    const sockets =
+      sessionId === undefined ? this.#getSockets("list") : this.#getSockets(`session:${sessionId}`);
+    for (const ws of sockets) {
+      const attachment = readListSocketAttachment(ws);
+      if (attachment === undefined) {
+        continue;
+      }
+      if (sessionId === undefined && attachment.sessionId === undefined) {
+        continue;
+      }
+      if (sessionId !== undefined && attachment.sessionId !== sessionId) {
+        continue;
+      }
+      closeSocketQuietly(ws, LIST_WS_EXPIRED_CODE, "session revoked");
+    }
+  }
+
+  #flushPoke(): void {
+    const sockets = this.#getSockets("list");
+    if (sockets.length === 0) {
+      return;
+    }
+    const now = Date.now();
+    const expectedOwner = this.#getOwner();
+    for (const ws of sockets) {
+      const attachment = readListSocketAttachment(ws);
+      if (attachment === undefined || attachment.owner !== expectedOwner) {
+        continue;
+      }
+      if (attachment.expiresAt !== undefined && attachment.expiresAt <= now) {
+        closeSocketQuietly(ws, LIST_WS_EXPIRED_CODE, "session expired");
+        continue;
+      }
+      try {
+        ws.send("1");
+      } catch {
+        // Workerd throws when sending to a dying socket; continue poking the rest.
+      }
+    }
+  }
+}
+
 export class Control extends DurableObject<Env> {
   readonly #askedLimits = new Map<string, { at: number }>();
   readonly #unreadLimits = new Set<string>();
@@ -488,6 +680,7 @@ export class Control extends DurableObject<Env> {
   #quietCheckedAt = 0;
   #isDeletingBackups = false;
   readonly connectors: Connectors;
+  readonly listEvents: ListEventsCapability;
   readonly lifecycle: Lifecycle<Env>;
   readonly #senders: GmailSenders;
   readonly #watches: GitHubWatches;
@@ -558,7 +751,7 @@ export class Control extends DurableObject<Env> {
     this.#github = new GitHubLedger(ctx.storage.sql);
     const detailsChanged = (id: string) => {
       this.#detailsChanged.add(id);
-      this.#listChanges.change(id);
+      this.#noteListChange(id);
     };
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
@@ -675,7 +868,16 @@ export class Control extends DurableObject<Env> {
       () => this.#imageCooling.isDone(),
     );
     this.#givenOnce = new GivenOnce(ctx.storage.sql);
+    const socketHost: Partial<Pick<DurableObjectState, "acceptWebSocket" | "getWebSockets">> = ctx;
+    this.listEvents = new ListEventsCapability({
+      accept: (ws, tags) => {
+        ctx.acceptWebSocket(ws, tags);
+      },
+      getSockets: (tag) => (socketHost.getWebSockets !== undefined ? ctx.getWebSockets(tag) : []),
+      getOwner: () => this.#owner(),
+    });
     this.lifecycle = Lifecycle.install(this)
+      .use(this.listEvents)
       .use(this.#approvalAlerts)
       .use(this.#givenOnce)
       .use(this.#senders)
@@ -2684,12 +2886,12 @@ export class Control extends DurableObject<Env> {
       draft.message,
       draft.at,
     );
-    this.#drafts = undefined;
+    this.#invalidateDrafts();
   }
 
   /** Forgets the text but remembers the revision so a retried save cannot restore it. */
   dropDraft(key: string, revision?: string): void {
-    this.#drafts = undefined;
+    this.#invalidateDrafts();
     if (revision !== undefined) {
       this.ctx.storage.sql.exec(
         `UPDATE draft_versions SET message = '[]'
@@ -2782,7 +2984,7 @@ export class Control extends DurableObject<Env> {
         revision,
       );
     }
-    this.#drafts = undefined;
+    this.#invalidateDrafts();
     return { count: this.#draftCount(key) };
   }
 
@@ -2859,6 +3061,7 @@ export class Control extends DurableObject<Env> {
         "DELETE FROM push_devices WHERE owner = ? AND session_id IS NOT NULL",
         this.#owner(),
       );
+      this.listEvents.revokeSession();
       return;
     }
     this.ctx.storage.sql.exec(
@@ -2866,6 +3069,7 @@ export class Control extends DurableObject<Env> {
       this.#owner(),
       sessionId,
     );
+    this.listEvents.revokeSession(sessionId);
   }
 
   /** Whether `endpoint` is told what the owner is told. */
@@ -3210,14 +3414,29 @@ export class Control extends DurableObject<Env> {
         key,
       ).rowsWritten === 0;
     if (!delivered) {
-      this.#pending = undefined;
+      this.#invalidateApprovals();
       this.#slackCards.changed();
     }
     return delivered;
   }
 
-  #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {
+  #noteListChange(id: string): void {
+    this.#listChanges.change(id);
+    this.listEvents.poke();
+  }
+
+  #invalidateDrafts(): void {
+    this.#drafts = undefined;
+    this.listEvents.poke();
+  }
+
+  #invalidateApprovals(): void {
     this.#pending = undefined;
+    this.listEvents.poke();
+  }
+
+  #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {
+    this.#invalidateApprovals();
     const row = this.ctx.storage.sql
       .exec<{ count: number; latest: number | null }>(
         "SELECT COUNT(*) AS count, MAX(created_at) AS latest FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
@@ -3244,7 +3463,7 @@ export class Control extends DurableObject<Env> {
       Date.now(),
       agentId,
     );
-    this.#listChanges.change(agentId);
+    this.#noteListChange(agentId);
   }
 
   /** The agent's current envd login, for Egress. Cleared when the machine is paused or removed. */
@@ -3461,7 +3680,7 @@ export class Control extends DurableObject<Env> {
     if (matched.length === 0) {
       throw new Error("Not a trial machine");
     }
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   async sandboxReport(window: ReportWindow): Promise<string> {
@@ -3672,7 +3891,7 @@ export class Control extends DurableObject<Env> {
         record.sandboxTrial ?? null,
       );
     });
-    this.#listChanges.change(record.id);
+    this.#noteListChange(record.id);
     return this.#registration(record, true);
   }
 
@@ -3711,7 +3930,7 @@ export class Control extends DurableObject<Env> {
         Date.now(),
       )
     ) {
-      this.#listChanges.change(id);
+      this.#noteListChange(id);
     }
     if (report.models !== undefined) {
       const agent = this.ctx.storage.sql
@@ -4422,21 +4641,21 @@ export class Control extends DurableObject<Env> {
 
   setAgentStep(owner: string, id: string, step: string | undefined): void {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   /** Keeps when a person last wrote to or answered an agent, and what questions remain open. */
   noteAsked(owner: string, id: string, asks: ReadonlyArray<Ask> = []): void {
     writeAsked(this.ctx.storage.sql, owner, id, asks, Date.now());
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   markSeen(owner: string, id: string, through: number): void {
     writeSeen(this.ctx.storage.sql, owner, id, through, Date.now());
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
     if (through > 0) {
       for (const child of writeSeenBelow(this.ctx.storage.sql, owner, id)) {
-        this.#listChanges.change(child.id);
+        this.#noteListChange(child.id);
       }
     }
   }
@@ -4457,7 +4676,7 @@ export class Control extends DurableObject<Env> {
         id,
       );
     }
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   /** The pinned families in the order their owner put them, top first, by the agent at the head of each. */
@@ -4473,7 +4692,7 @@ export class Control extends DurableObject<Env> {
       });
     });
     for (const id of order) {
-      this.#listChanges.change(id);
+      this.#noteListChange(id);
     }
   }
 
@@ -4482,7 +4701,7 @@ export class Control extends DurableObject<Env> {
     if (later?.pin === true) {
       this.pinAgent(owner, id, true);
     }
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   #listRows(owner: string, ids: ReadonlyArray<string> | undefined): Array<AgentSqlRow> {
@@ -4904,7 +5123,7 @@ export class Control extends DurableObject<Env> {
           ? this.#projects.agents(id)
           : [];
       for (const agent of affected) {
-        this.#listChanges.change(agent);
+        this.#noteListChange(agent);
       }
       const agents = sharing === undefined || sharing === null ? [] : affected;
       for (const agent of agents) {
@@ -4923,7 +5142,7 @@ export class Control extends DurableObject<Env> {
   /** Its agents stay as they are, in no project. */
   removeProject(id: string): boolean {
     for (const agent of this.#projects.agents(id)) {
-      this.#listChanges.change(agent);
+      this.#noteListChange(agent);
     }
     return this.#projects.remove(id);
   }
@@ -4983,7 +5202,7 @@ export class Control extends DurableObject<Env> {
         owner,
         id,
       );
-      this.#listChanges.change(id);
+      this.#noteListChange(id);
     }
   }
 
@@ -5077,7 +5296,7 @@ export class Control extends DurableObject<Env> {
         owner,
         id,
       );
-      this.#listChanges.change(id);
+      this.#noteListChange(id);
     }
   }
 
@@ -5146,7 +5365,7 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     for (const id of ids) {
       writeRestored(this.ctx.storage.sql, owner, id, now);
-      this.#listChanges.change(id);
+      this.#noteListChange(id);
     }
   }
 
@@ -5158,7 +5377,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   /** Keeps an agent's schedules for the list of agents. The agent itself runs them. */
@@ -5169,7 +5388,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   #agentRecord(row: AgentSqlRow): AgentRecord {
@@ -5189,7 +5408,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
     return isListed;
   }
 
@@ -5200,7 +5419,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
-    this.#listChanges.change(id);
+    this.#noteListChange(id);
   }
 
   /** The identity, sharing and status fields the Worker needs before routing a call. */

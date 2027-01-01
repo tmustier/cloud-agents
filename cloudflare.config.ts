@@ -98,6 +98,7 @@ const storage = live
       KB: bindings.r2({ name: "cloud-agents-kb" }),
       FILES: bindings.r2({ name: "cloud-agents-files" }),
       AI: bindings.ai(),
+      IMAGES: bindings.images(),
       ...(visitsD1Id !== "" && {
         VISITS: bindings.d1({
           name: process.env["VISITS_D1_NAME"] || "kb-telemetry",

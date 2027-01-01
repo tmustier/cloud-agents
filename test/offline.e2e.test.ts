@@ -8958,10 +8958,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("holds a conversation on the page", async () => {
-    const { page, send, shows, during } = await openPage();
+    const { page, send, shows, until, during } = await openPage();
     await during(async () => {
       await shows("Claude Opus");
       await send("Hello from the page");
+      await until('location.pathname.startsWith("/a/")');
       await shows("You said: Hello from the page");
       expect((await page.run("location.pathname")).value).toMatch(/^\/a\//);
       await send("And once more");
@@ -12283,10 +12284,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       window.microphone = source.stream.getAudioTracks()[0];
       return source.stream;
     };
+    const NativeWebSocket = window.WebSocket;
     window.WebSocket = class extends EventTarget {
       static OPEN = 1;
       readyState = 1;
       constructor(url) {
+        if (!String(url).includes("/voice/room")) {
+          return new NativeWebSocket(url);
+        }
         super();
         window.socket = this;
         this.url = String(url);

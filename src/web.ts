@@ -37,7 +37,8 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
     ),
   ],
 ]);
-const SOCKETS = /^\/agents\/[\w-]{1,100}\/(?:desktop\/(?:stream|control)|terminal|voice\/room)$/;
+const SOCKETS =
+  /^\/(?:list\/events|agents\/[\w-]{1,100}\/(?:desktop\/(?:stream|control)|terminal|voice\/room))$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
 const FILE_CACHE = "private, max-age=31536000, immutable";

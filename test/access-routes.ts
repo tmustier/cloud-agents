@@ -122,6 +122,7 @@ export const routes: ReadonlyArray<Route> = [
     `${upload}/parts?upload=u`,
     "/profiles/work",
   ]),
+  ...calls("socket", "account", "GET", ["/list/events"]),
   ...calls("page", "admin", "POST", ["/users"], "json"),
   ...calls("page", "admin", "DELETE", ["/users/bob"]),
   ...calls("page", "admin", "PUT", ["/workspace"], "json"),

@@ -7,7 +7,15 @@ import { fileUrl } from "./api.ts";
 import { hasBrief } from "./focus.ts";
 import type { Item } from "./focus.ts";
 import { onForget } from "./kept.ts";
-import { hearMediaClaim, hearSeen, mediaNow, readMedia, seenComing, stillUrl } from "./media.ts";
+import {
+  hearMediaClaim,
+  hearSeen,
+  mediaNow,
+  readMedia,
+  seenComing,
+  stillUrl,
+  thumbUrl,
+} from "./media.ts";
 import type { Place } from "./places.ts";
 import { askedOf, hasShown } from "./shown.ts";
 import { briefNow, readSinceAsked } from "./since-asked.ts";
@@ -71,6 +79,10 @@ export function picturesOn({ agent, kind }: Item): Array<string> {
   });
   return [...new Set(pictures)];
 }
+
+/** The thumbnail addresses of a card's pictures (and video stills) that Focus displays. */
+export const thumbsOn = (item: Item): Array<string> =>
+  picturesOn(item).map((url) => thumbUrl(url, "thumb"));
 
 /** Whether something in view loads or plays, which then has the connection to itself. */
 const isBusy = (): boolean =>
@@ -256,7 +268,7 @@ export function useCardsAhead(
       }
       const { signal } = (looking = new AbortController());
       const inFocus = place === "focus";
-      handOver(inFocus ? cards.slice(0, 2).flatMap(picturesOn) : []);
+      handOver(inFocus ? cards.slice(0, 2).flatMap(thumbsOn) : []);
       const [first, next, ...tail] = cards;
       if (first !== undefined && hasBrief(first)) {
         await readSinceAsked(first.agent, inFocus);
@@ -267,7 +279,7 @@ export function useCardsAhead(
       const nextRead =
         next !== undefined && hasBrief(next)
           ? readSinceAsked(next.agent, false).then(() =>
-              inFocus && !signal.aborted ? readAhead(picturesOn(next), signal) : undefined,
+              inFocus && !signal.aborted ? readAhead(thumbsOn(next), signal) : undefined,
             )
           : Promise.resolve();
       const tailReads = tail.map((card) =>

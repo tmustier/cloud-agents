@@ -14,11 +14,17 @@ export function entryImageCacheKey(
   agentId: string,
   entryId: number,
   index: number,
+  variant: "full" | "thumb" | "strip" = "full",
 ): string {
-  return `https://cache.internal/v1/entry-image/${encodeURIComponent(owner)}/${encodeURIComponent(agentId)}/${entryId}/${index}`;
+  const suffix = variant === "full" ? "" : `/${variant}`;
+  return `https://cache.internal/v1/entry-image/${encodeURIComponent(owner)}/${encodeURIComponent(agentId)}/${entryId}/${index}${suffix}`;
 }
 
-export function fileCacheKey(owner: string, fileId: string, variant: "full" | "still"): string {
+export function fileCacheKey(
+  owner: string,
+  fileId: string,
+  variant: "full" | "still" | "thumb" | "strip",
+): string {
   return `https://cache.internal/v1/file/${encodeURIComponent(owner)}/${encodeURIComponent(fileId)}/${variant}`;
 }
 
