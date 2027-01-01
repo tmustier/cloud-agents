@@ -53,7 +53,11 @@ export HOME=/root AGY_CLI_DISABLE_AUTO_UPDATE=true HTTPS_PROXY=${PROXY}
 exec 9>/run/agy.lock && flock 9
 is_proxying() { curl -fsS -m 2 ${PROXY}/ready >/dev/null 2>&1; }
 if ! is_proxying; then
-  (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 9>&- &)
+  if [ -x /usr/local/sbin/browser-proxy ]; then
+    (setsid nohup /usr/local/sbin/browser-proxy >/tmp/agy-proxy.log 2>&1 9>&- &)
+  else
+    (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 9>&- &)
+  fi
   for _ in $(seq 50); do is_proxying && break; sleep 0.2; done
 fi
 if [ ! -x ${AGY} ]; then

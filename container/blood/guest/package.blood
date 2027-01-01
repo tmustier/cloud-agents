@@ -1,0 +1,10 @@
+Package {
+    name: "cloud_agent_guest"
+    entry: "cloud_agent_guest.main"
+    deps: [
+        Dep { name: "image", source: .Path { path: "../blood-repo/pkg/image" } }
+    ]
+    ffi: Ffi {
+        symbols: ["open", "read", "write", "close", "stat", "lstat", "lchown", "chmod", "access"]
+    }
+}

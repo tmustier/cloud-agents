@@ -57,6 +57,7 @@ function isBackupCommand(args: Array<string>): boolean {
   }
   return (
     args.includes("python3") ||
+    command.includes("/usr/local/bin/workspace-files") ||
     command.includes(" scan /run/") ||
     command.includes("codes=") ||
     command.includes("zstd -dc | tar -x") ||

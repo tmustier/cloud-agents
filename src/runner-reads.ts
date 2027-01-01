@@ -181,7 +181,14 @@ async function readPreparedBatch(
       "process",
       {
         cwd: cwd ?? info.cwd,
-        argv: ["python3", "-I", "-c", prepare, batch],
+        argv: [
+          "sh",
+          "-c",
+          'if [ -x /usr/local/bin/read-image ]; then exec /usr/local/bin/read-image "$2"; else exec python3 -I -c "$1" "$2"; fi',
+          "sh",
+          prepare,
+          batch,
+        ],
         inheritEnv: true,
       },
       {

@@ -1,0 +1,137 @@
+namespace cloud_agent_guest
+
+pub shareable extern service PosixSys {
+    fn open_ro(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open";
+    fn read_fd(fd: i32, mut buf: [u8]) -> i64 fails { std.os.Errno } = "read";
+    fn write_fd(fd: i32, buf: [u8]) -> i64 fails { std.os.Errno } = "write";
+    fn close_fd(fd: i32) -> i32 fails { std.os.Errno } = "close";
+    fn stat_path(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat";
+    fn lstat_path(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "lstat";
+    fn lchown_path(path: std.ffi.CStr, uid: u32, gid: u32) -> i32 fails { std.os.Errno } = "lchown";
+    fn chmod_path(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod";
+    fn access_path(path: std.ffi.CStr, mode: i32) -> i32 fails { std.os.Errno } = "access";
+}
+
+pub const ACCESS_W_OK: i32 = 2i32
+pub const ACCESS_X_OK: i32 = 1i32
+
+@derive(Copy, Eq)
+pub struct FileMeta {
+    pub dev: u64,
+    pub ino: u64,
+    pub size: u64,
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub nlink: u64,
+    pub atime_ns: i64,
+    pub mtime_ns: i64,
+    pub ctime_ns: i64,
+}
+
+priv fn timespec_ns(ts: std.os.Timespec) -> i64 {
+    ts.sec * 1_000_000_000i64 + ts.nsec
+}
+
+pub fn meta_from_cstat(st: std.sys.CStat) -> FileMeta {
+    let raw_sz: i64 = std.sys.stat_size(st)
+    let sz: u64 = if raw_sz < 0i64 { 0u64 } else { raw_sz.to_u64() }
+    FileMeta {
+        dev: std.sys.stat_dev(st),
+        ino: std.sys.stat_ino(st),
+        size: sz,
+        mode: std.sys.stat_mode(st).to_u64().to_u32(),
+        uid: std.sys.stat_uid(st),
+        gid: std.sys.stat_gid(st),
+        nlink: std.sys.stat_nlink(st),
+        atime_ns: timespec_ns(std.sys.stat_atime(st)),
+        mtime_ns: timespec_ns(std.sys.stat_mtime(st)),
+        ctime_ns: timespec_ns(std.sys.stat_ctime(st)),
+    }
+}
+
+pub fn posix_lstat(path: str) -> FileMeta needs { PosixSys } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+        let st: std.sys.CStat = std.sys.zero_stat()
+        let _ = PosixSys.lstat_path(cpath, mut st)?
+        meta_from_cstat(st)
+    }
+}
+
+pub fn posix_stat(path: str) -> FileMeta needs { PosixSys } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+        let st: std.sys.CStat = std.sys.zero_stat()
+        let _ = PosixSys.stat_path(cpath, mut st)?
+        meta_from_cstat(st)
+    }
+}
+
+pub fn posix_lchown(path: str, uid: u32, gid: u32) needs { PosixSys } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+        let _ = PosixSys.lchown_path(cpath, uid, gid)?
+    }
+}
+
+pub fn posix_chmod(path: str, mode: u32) needs { PosixSys } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+        let _ = PosixSys.chmod_path(cpath, mode)?
+    }
+}
+
+pub fn posix_access(path: str, mode: i32) -> bool needs { PosixSys } {
+    provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return false }
+        (try PosixSys.access_path(cpath, mode)) is .Ok(_)
+    }
+}
+
+pub fn is_reg(mode: u32) -> bool {
+    (mode & 0o170000u32) == 0o100000u32
+}
+
+pub fn is_dir(mode: u32) -> bool {
+    (mode & 0o170000u32) == 0o040000u32
+}
+
+pub fn imode(mode: u32) -> u32 {
+    mode & 0o7777u32
+}
+
+pub fn sha256_file_parallel(path: str) -> Option<(str, FileMeta)> needs { PosixSys } {
+    let fd: i32 = provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return .None }
+        try {
+            PosixSys.open_ro(cpath, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)?
+        } catch {
+            std.os.Errno { .. } => return .None,
+        }
+    }
+    let hasher: std.crypto.Sha256 = std.crypto.Sha256.new()
+    let buf: Vec<u8> = Vec.filled(262_144u64, 0u8)
+    let ok: bool = true
+    while true {
+        let got: Result<i64, std.os.Errno> = try PosixSys.read_fd(fd, mut buf.view_of_mut())
+        match got {
+            .Ok(n) => {
+                if n <= 0i64 { break }
+                hasher.update(buf.view_of()[0u64..n.to_u64()])
+            },
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                ok = false
+                break
+            },
+        }
+    }
+    let _ = try PosixSys.close_fd(fd)
+    if !ok { return .None }
+    let after: Option<FileMeta> = try { Option.Some(posix_lstat(path)?) } catch { std.os.Errno { .. } => Option.None }
+    let .Some(ameta) = after else { return .None }
+    let raw: [u8; 32] = hasher.finish()
+    let hex: str = std.enc.hex_str(raw)
+    .Some((hex, ameta))
+}

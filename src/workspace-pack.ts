@@ -132,7 +132,11 @@ export function scanWorkspace(
   return `
 ${beginBackup(packed, marker, project, id)}
 printf '%s\\n' "$excluded" > ${marker}.excluded || exit
-printf '%s\\n' "$excluded" | nice -n 10 python3 -I -c "$1" scan ${cache} ${smallest} ${most}`;
+if [ -x /usr/local/bin/workspace-files ]; then
+  printf '%s\\n' "$excluded" | nice -n 10 /usr/local/bin/workspace-files scan ${cache} ${smallest} ${most}
+else
+  printf '%s\\n' "$excluded" | nice -n 10 python3 -I -c "$1" scan ${cache} ${smallest} ${most}
+fi`;
 }
 
 /** Packs the rest of a backup that scanWorkspace began, leaving out the files named on stdin. */

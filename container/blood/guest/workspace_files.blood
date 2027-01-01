@@ -1,0 +1,774 @@
+namespace cloud_agent_guest
+
+priv const WF_CHUNK: u64 = 1_048_576u64
+priv const WF_CHANGED: u8 = 1u8
+priv const WF_GONE: u8 = 2u8
+priv const WF_RAW: u8 = 0u8
+priv const WF_DEFLATED: u8 = 1u8
+priv const WF_SAMPLE: u64 = 65_536u64
+priv const WF_WORTH: f64 = 0.8
+priv const WF_SETTLED_NS: i64 = 2_000_000_000i64
+
+priv struct CacheEntry {
+    ino: u64,
+    size: u64,
+    mtime_ns: i64,
+    ctime_ns: i64,
+    digest: str,
+    settled: bool,
+}
+
+priv struct FoundFile {
+    path: str,
+    meta: FileMeta,
+}
+
+priv struct ScanWork {
+    idx: u64,
+    path: str,
+    mtime_ns: i64,
+    size: u64,
+}
+
+priv struct HashOutcome {
+    idx: u64,
+    digest: Option<str>,
+}
+
+priv struct FolderMeta {
+    mode: u32,
+    atime_ns: i64,
+    mtime_ns: i64,
+}
+
+priv fn load_cache(path: str) -> Map<str, CacheEntry> needs { std.sys.Fs } {
+    let out: Map<str, CacheEntry> = Map.new<str, CacheEntry>()
+    let text: str = try { std.sys.Fs.read_text(path)? } catch { _ => return out }
+    let root: std.json.Value = try { std.json.decode<std.json.Value>(text)? } catch { _ => return out }
+    let .Object { keys, values } = move root else { return out }
+    let n: u64 = std.num.min<u64>(keys.len(), values.len())
+    for i in 0u64..n {
+        let k: str = keys[i].clone()
+        let v: view std.json.Value = values[i]
+        if v is .List { items } && items.len() == 6u64 {
+            let ino_o: Option<u64> = items[0].as_u64()
+            let size_o: Option<u64> = items[1].as_u64()
+            let mtime_o: Option<i64> = items[2].as_i64()
+            let ctime_o: Option<i64> = items[3].as_i64()
+            let dig_o: Option<str> = items[4].as_str()
+            let set_o: Option<bool> = items[5].as_bool()
+            match (ino_o, size_o, mtime_o, ctime_o, dig_o, set_o) {
+                (.Some(ino), .Some(size), .Some(mtime_ns), .Some(ctime_ns), .Some(digest), .Some(settled)) => {
+                    out.insert(k, CacheEntry { ino, size, mtime_ns, ctime_ns, digest, settled })
+                },
+                _ => {},
+            }
+        }
+    }
+    out
+}
+
+priv fn save_cache(path: str, cache: Map<str, CacheEntry>) needs { std.sys.Fs } {
+    let w: std.json.Writer = std.json.Writer.with_capacity(4096u64)
+    w.begin_object()
+    for k in cache.keys_view() {
+        if cache.get_view(k) is .Some(e) {
+            w.key(k)
+            w.begin_array()
+            w.u64(e.ino)
+            w.u64(e.size)
+            w.i64(e.mtime_ns)
+            w.i64(e.ctime_ns)
+            w.str(e.digest)
+            w.bool(e.settled)
+            w.end_array()
+        }
+    }
+    w.end_object()
+    let bytes: std.bytes.Bytes = w.finish_bytes()
+    let tmp_path: str = "${path}.tmp"
+    let _ = try {
+        std.sys.Fs.write(tmp_path, std.bytes.Bytes.into_vec(move bytes))?
+        std.sys.Fs.rename(tmp_path, path)?
+    } catch {
+        _ => {},
+    }
+}
+
+priv fn cache_known(cache: Map<str, CacheEntry>, path: str, info: FileMeta) -> Option<str> {
+    if cache.get_view(path) is .Some(e) {
+        if e.settled && e.ino == info.ino && e.size == info.size && e.mtime_ns == info.mtime_ns && e.ctime_ns == info.ctime_ns {
+            return .Some(e.digest.clone())
+        }
+    }
+    .None
+}
+
+priv fn cache_remember(mut cache: Map<str, CacheEntry>, path: str, info: FileMeta, digest: str, settled: bool) {
+    cache.insert(path.clone(), CacheEntry {
+        ino: info.ino,
+        size: info.size,
+        mtime_ns: info.mtime_ns,
+        ctime_ns: info.ctime_ns,
+        digest: digest.clone(),
+        settled,
+    })
+}
+
+priv fn is_portable(path: str) -> bool {
+    let n: u64 = path.len()
+    for i in 0u64..n {
+        let b: u8 = path.byte(i)
+        if b == 10u8 || b == 92u8 { return false }
+    }
+    true
+}
+
+priv fn walk_dir(
+    top: str,
+    pruned: Set<str>,
+    smallest: u64,
+    mut found: Vec<FoundFile>,
+) needs { std.sys.Fs, PosixSys } {
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(top)? } catch { _ => return }
+    let subdirs: Vec<str> = []
+    for entry in entries {
+        let path: str = "${top}/${entry.name}"
+        let meta_opt: Option<FileMeta> = try { Option.Some(posix_lstat(path)?) } catch { std.os.Errno { .. } => Option.None }
+        let .Some(info) = meta_opt else { continue }
+        if is_dir(info.mode) {
+            if !pruned.contains(path) {
+                subdirs.push(path)
+            }
+        } else if is_reg(info.mode) && info.size >= smallest && info.nlink == 1u64 && is_portable(path) {
+            found.push(FoundFile { path, meta: info })
+        }
+    }
+    for sub in subdirs {
+        walk_dir(sub, pruned, smallest, mut found)
+    }
+}
+
+priv fn wf_scan(cache_path: str, smallest: u64, most: u64) -> i32 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, PosixSys } {
+    let stdin_bytes: std.bytes.Bytes = try {
+        std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+    } catch {
+        _ => std.bytes.Bytes.new(),
+    }
+    let stdin_str: str = try { stdin_bytes.to_str()? } catch { _ => "" }
+    let pruned: Set<str> = Set.new<str>()
+    for line in stdin_str.split("\n") {
+        if line.trim().len() > 0u64 {
+            let _ = pruned.insert(line.clone())
+        }
+    }
+
+    let cache: Map<str, CacheEntry> = load_cache(cache_path)
+    let begun: i64 = std.time.wall_ns()
+
+    let found: Vec<FoundFile> = []
+    walk_dir(".", pruned, smallest, mut found)
+
+    found.sort_by({ (a: FoundFile, b: FoundFile) -> std.Ordering => b.meta.size.cmp(a.meta.size) })
+    if found.len() > most {
+        found.truncate(most)
+    }
+
+    // Separate cache hits from misses; hash misses in parallel via PoolTasks!
+    let digests: Vec<Option<str>> = Vec.filled(found.len(), Option.None)
+    let from_cache: Vec<bool> = Vec.filled(found.len(), false)
+    let work: Vec<ScanWork> = []
+    for i in 0u64..found.len() {
+        let item: view FoundFile = found[i]
+        match cache_known(cache, item.path, item.meta) {
+            .Some(d) => {
+                digests[i] = .Some(d)
+                from_cache[i] = true
+            },
+            .None => {
+                work.push(ScanWork {
+                    idx: i,
+                    path: item.path.clone(),
+                    mtime_ns: item.meta.mtime_ns,
+                    size: item.meta.size,
+                })
+            },
+        }
+    }
+
+    if work.len() > 0u64 {
+        let results: Vec<HashOutcome> = std.tasks.par_map(work.view_of(), |w: ScanWork| -> HashOutcome {
+            match sha256_file_parallel(w.path) {
+                .Some((hex, after)) => {
+                    if after.mtime_ns == w.mtime_ns && after.size == w.size {
+                        HashOutcome { idx: w.idx, digest: .Some(hex) }
+                    } else {
+                        HashOutcome { idx: w.idx, digest: .None }
+                    }
+                },
+                .None => HashOutcome { idx: w.idx, digest: .None },
+            }
+        })
+        for res in move results {
+            digests[res.idx] = move res.digest
+        }
+    }
+
+    let kept: Map<str, CacheEntry> = Map.new<str, CacheEntry>()
+    let out: std.json.Writer = std.json.Writer.with_capacity(4096u64)
+    out.begin_object()
+    out.key("files")
+    out.begin_array()
+    for i in 0u64..found.len() {
+        let dig_opt: Option<str> = digests[i].clone()
+        let .Some(digest) = dig_opt else { continue }
+        let item: view FoundFile = found[i]
+        if from_cache[i] {
+            if cache.get_view(item.path) is .Some(ce) {
+                kept.insert(item.path.clone(), ce.to_owned())
+            }
+        } else {
+            let settled: bool = item.meta.ctime_ns < begun - WF_SETTLED_NS
+            cache_remember(mut kept, item.path.clone(), item.meta, digest.clone(), settled)
+        }
+        out.begin_array()
+        out.str(item.path)
+        out.u64(item.meta.size)
+        out.str(digest)
+        out.u64(imode(item.meta.mode).to_u64())
+        out.u64(item.meta.uid.to_u64())
+        out.u64(item.meta.gid.to_u64())
+        out.str("${item.meta.mtime_ns}")
+        out.end_array()
+    }
+    out.end_array()
+    out.end_object()
+    save_cache(cache_path, kept)
+    let out_bytes: std.bytes.Bytes = out.finish_bytes()
+    let _ = try std.sys.Stdio.write_out(out_bytes.view_of())
+    0i32
+}
+
+priv fn push_u32_be(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24u32) & 0xffu32).to_u8())
+    out.push(((v >> 16u32) & 0xffu32).to_u8())
+    out.push(((v >> 8u32) & 0xffu32).to_u8())
+    out.push((v & 0xffu32).to_u8())
+}
+
+priv fn push_u64_be(mut out: Vec<u8>, v: u64) {
+    out.push(((v >> 56u64) & 0xffu64).to_u8())
+    out.push(((v >> 48u64) & 0xffu64).to_u8())
+    out.push(((v >> 40u64) & 0xffu64).to_u8())
+    out.push(((v >> 32u64) & 0xffu64).to_u8())
+    out.push(((v >> 24u64) & 0xffu64).to_u8())
+    out.push(((v >> 16u64) & 0xffu64).to_u8())
+    out.push(((v >> 8u64) & 0xffu64).to_u8())
+    out.push((v & 0xffu64).to_u8())
+}
+
+priv fn read_u64_be(b: [u8]) -> u64 {
+    let v: u64 = 0u64
+    for i in 0u64..8u64 {
+        v = (v << 8u64) | b[i].to_u64()
+    }
+    v
+}
+
+priv fn write_chunk_out(data: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if data.len() == 0u64 { return }
+    let hdr: Vec<u8> = Vec.with_capacity(4u64)
+    push_u32_be(mut hdr, data.len().to_u32())
+    std.sys.Stdio.write_out(hdr.view_of())?
+    std.sys.Stdio.write_out(data)?
+}
+
+priv fn read_fd_up_to(fd: std.os.Fd, max_len: u64, mut dst: Vec<u8>) -> u64 needs { std.os.Libc } fails { std.os.Errno } {
+    dst.clear()
+    if max_len == 0u64 { return 0u64 }
+    let tmp: Vec<u8> = Vec.filled(std.num.min<u64>(max_len, 262_144u64), 0u8)
+    let total: u64 = 0u64
+    while total < max_len {
+        let want: u64 = std.num.min<u64>(max_len - total, tmp.len())
+        let got: u64 = try {
+            std.os.Fd.read(fd, mut tmp.slice_mut(0u64, want))?
+        } catch {
+            std.os.Errno { code } if code == std.os.EINTR => continue,
+            e => fail e,
+        }
+        if got == 0u64 { break }
+        dst.push_bytes(tmp.view_of()[0u64..got])
+        total += got
+    }
+    total
+}
+
+priv fn wf_send(cache_path: str) -> i32 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+    let cache: Map<str, CacheEntry> = load_cache(cache_path)
+    let begun: i64 = std.time.wall_ns()
+    let stdin_bytes: std.bytes.Bytes = try {
+        std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+    } catch {
+        _ => return 1i32,
+    }
+    let raw_in: [u8] = stdin_bytes.view_of()
+    let paths: Vec<str> = []
+    let line_start: u64 = 0u64
+    for i in 0u64..raw_in.len() {
+        if raw_in[i] == 10u8 {
+            let s: str = try { std.text.from_utf8_slice(raw_in[line_start..i])? } catch { _ => "" }
+            paths.push(s)
+            line_start = i + 1u64
+        }
+    }
+    if line_start < raw_in.len() {
+        let s: str = try { std.text.from_utf8_slice(raw_in[line_start..raw_in.len()])? } catch { _ => "" }
+        paths.push(s)
+    }
+
+    let scratch: std.compress.deflate.CompressScratch = std.compress.deflate.CompressScratch.new()
+    let sample_out: Vec<u8> = []
+    let first: Vec<u8> = []
+    let block: Vec<u8> = []
+    let full_buf: Vec<u8> = []
+    let zbuf: Vec<u8> = []
+
+    for path in paths {
+        let opened: Result<std.os.Fd, std.os.Errno> = try std.os.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)
+        let fd: std.os.Fd = match move opened {
+            .Ok(f) => move f,
+            .Err(_) => {
+                // struct.pack(">QBI", 0, RAW, 0) + bytes(32) + bytes([GONE])
+                let gone: Vec<u8> = Vec.filled(46u64, 0u8)
+                gone[45u64] = WF_GONE
+                let _ = try std.sys.Stdio.write_out(gone.view_of())
+                continue
+            },
+        }
+        let before_st: Result<std.sys.CStat, std.os.Errno> = try std.os.Fd.fstat(fd)
+        let before: FileMeta = match before_st {
+            .Ok(st) => meta_from_cstat(st),
+            .Err(_) => {
+                std.os.close_quiet(move fd)
+                let gone: Vec<u8> = Vec.filled(46u64, 0u8)
+                gone[45u64] = WF_GONE
+                let _ = try std.sys.Stdio.write_out(gone.view_of())
+                continue
+            },
+        }
+        let left: u64 = before.size
+        let _ = try { read_fd_up_to(fd, std.num.min<u64>(WF_CHUNK, left), mut first)? } catch { _ => 0u64 }
+        let sample_len: u64 = std.num.min<u64>(WF_SAMPLE, first.len())
+        let use_deflate: bool = if sample_len > 0u64 {
+            sample_out.clear()
+            let zlen: u64 = std.compress.deflate.deflate_zlib_level_with_scratch_into(
+                first.view_of()[0u64..sample_len],
+                1u8,
+                mut scratch,
+                mut sample_out,
+            )
+            zlen.to_f64() < WF_WORTH * sample_len.to_f64()
+        } else {
+            false
+        }
+
+        let hdr: Vec<u8> = Vec.with_capacity(9u64)
+        push_u64_be(mut hdr, left)
+        hdr.push(if use_deflate { WF_DEFLATED } else { WF_RAW })
+        let _ = try std.sys.Stdio.write_out(hdr.view_of())
+
+        let hasher: std.crypto.Sha256 = std.crypto.Sha256.new()
+        let flags: u8 = 0u8
+
+        if !use_deflate {
+            let rem: u64 = left
+            let cur_first: bool = true
+            while rem > 0u64 {
+                if cur_first {
+                    cur_first = false
+                    if first.len() == 0u64 {
+                        let pad: u64 = std.num.min<u64>(WF_CHUNK, rem)
+                        block = Vec.filled(pad, 0u8)
+                        flags = WF_CHANGED
+                        hasher.update(block.view_of())
+                        let _ = try write_chunk_out(block.view_of())
+                        rem -= pad
+                    } else {
+                        hasher.update(first.view_of())
+                        let _ = try write_chunk_out(first.view_of())
+                        rem -= first.len()
+                    }
+                } else {
+                    let want: u64 = std.num.min<u64>(WF_CHUNK, rem)
+                    let got: u64 = try { read_fd_up_to(fd, want, mut block)? } catch { _ => 0u64 }
+                    if got == 0u64 {
+                        block = Vec.filled(want, 0u8)
+                        flags = WF_CHANGED
+                    }
+                    hasher.update(block.view_of())
+                    let _ = try write_chunk_out(block.view_of())
+                    rem -= block.len()
+                }
+            }
+        } else {
+            full_buf.clear()
+            full_buf.reserve(left)
+            if first.len() > 0u64 {
+                full_buf.push_bytes(first.view_of())
+            }
+            let rem: u64 = left - full_buf.len()
+            while rem > 0u64 {
+                let want: u64 = std.num.min<u64>(WF_CHUNK, rem)
+                let got: u64 = try { read_fd_up_to(fd, want, mut block)? } catch { _ => 0u64 }
+                if got == 0u64 {
+                    let zeros: Vec<u8> = Vec.filled(want, 0u8)
+                    full_buf.push_bytes(zeros.view_of())
+                    flags = WF_CHANGED
+                    rem -= want
+                } else {
+                    full_buf.push_bytes(block.view_of())
+                    rem -= got
+                }
+            }
+            hasher.update(full_buf.view_of())
+            zbuf.clear()
+            let _ = std.compress.deflate.deflate_zlib_level_with_scratch_into(
+                full_buf.view_of(),
+                1u8,
+                mut scratch,
+                mut zbuf,
+            )
+            let off: u64 = 0u64
+            while off < zbuf.len() {
+                let take: u64 = std.num.min<u64>(WF_CHUNK, zbuf.len() - off)
+                let _ = try write_chunk_out(zbuf.view_of()[off..off + take])
+                off += take
+            }
+        }
+
+        let end_chunk: [u8; 4] = [0u8, 0u8, 0u8, 0u8]
+        let _ = try std.sys.Stdio.write_out(end_chunk)
+
+        let after_st: Result<std.sys.CStat, std.os.Errno> = try std.os.Fd.fstat(fd)
+        std.os.close_quiet(move fd)
+        let after: FileMeta = match after_st {
+            .Ok(st) => meta_from_cstat(st),
+            .Err(_) => {
+                flags = WF_CHANGED
+                before
+            },
+        }
+        if after.mtime_ns != before.mtime_ns || after.ctime_ns != before.ctime_ns || after.size != before.size {
+            flags = WF_CHANGED
+        }
+        let digest_raw: [u8; 32] = hasher.finish()
+        let trailer: Vec<u8> = Vec.with_capacity(33u64)
+        trailer.push_bytes(digest_raw)
+        trailer.push(flags)
+        let _ = try std.sys.Stdio.write_out(trailer.view_of())
+        if flags == 0u8 {
+            let hex: str = std.enc.hex_str(digest_raw)
+            cache_remember(mut cache, path.clone(), after, hex, after.ctime_ns < begun - WF_SETTLED_NS)
+        }
+    }
+    save_cache(cache_path, cache)
+    0i32
+}
+
+priv struct StdinReader {
+    buf: std.bytes.Bytes,
+    pos: u64,
+    eof: bool,
+}
+
+priv fn StdinReader.new() -> StdinReader {
+    StdinReader { buf: std.bytes.Bytes.with_capacity(65536u64), pos: 0u64, eof: false }
+}
+
+priv fn StdinReader.read_exact(mut r: StdinReader, count: u64, mut out: Vec<u8>) -> Result<(), u64> needs { std.sys.Stdio } {
+    out.clear()
+    if count == 0u64 { return .Ok(()) }
+    out.reserve(count)
+    let rem: u64 = count
+    while rem > 0u64 {
+        let avail: u64 = r.buf.len() - r.pos
+        if avail > 0u64 {
+            let take: u64 = std.num.min<u64>(avail, rem)
+            out.push_bytes(r.buf.view_of()[r.pos..r.pos + take])
+            r.pos += take
+            rem -= take
+            if r.pos >= r.buf.len() {
+                r.buf.clear()
+                r.pos = 0u64
+            }
+            continue
+        }
+        if r.eof { return .Err(rem) }
+        r.buf.clear()
+        r.pos = 0u64
+        let got: u64 = try { std.sys.Stdio.read_in(mut r.buf)? } catch { _ => 0u64 }
+        if got == 0u64 {
+            r.eof = true
+            return .Err(rem)
+        }
+    }
+    .Ok(())
+}
+
+priv fn StdinReader.has_more(mut r: StdinReader) -> bool needs { std.sys.Stdio } {
+    if r.buf.len() > r.pos { return true }
+    if r.eof { return false }
+    r.buf.clear()
+    r.pos = 0u64
+    let got: u64 = try { std.sys.Stdio.read_in(mut r.buf)? } catch { _ => 0u64 }
+    got > 0u64
+}
+
+priv fn dirname_posix(path: str) -> str {
+    let n: u64 = path.len()
+    let last_slash: Option<u64> = Option.None
+    for i in 0u64..n {
+        if path.byte(i) == 47u8 { last_slash = Option.Some(i) }
+    }
+    match last_slash {
+        .None => "",
+        .Some(0u64) => "/",
+        .Some(i) => path[0u64..i].clone(),
+    }
+}
+
+priv fn write_all_fd(fd: std.os.Fd, data: [u8]) needs { PosixSys } fails { std.os.Errno } {
+    let raw: i32 = fd.borrow().raw_fd()
+    let off: u64 = 0u64
+    while off < data.len() {
+        let written: i64 = try {
+            PosixSys.write_fd(raw, data[off..data.len()])?
+        } catch {
+            std.os.Errno { code } if code == std.os.EINTR => continue,
+            e => fail e,
+        }
+        if written <= 0i64 { fail std.os.Errno { code: std.os.EIO } }
+        off += written.to_u64()
+    }
+}
+
+priv fn wf_write(cache_path: str) -> i32 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, PosixSys } {
+    let reader: StdinReader = StdinReader.new()
+    let len_buf: Vec<u8> = []
+    match reader.read_exact(8u64, mut len_buf) {
+        .Ok(()) => {},
+        .Err(short) => {
+            std.sys.Stdio.eprintln("the stream ended ${short} bytes early")
+            return 1i32
+        },
+    }
+    let header_len: u64 = read_u64_be(len_buf.view_of())
+    let json_buf: Vec<u8> = []
+    match reader.read_exact(header_len, mut json_buf) {
+        .Ok(()) => {},
+        .Err(short) => {
+            std.sys.Stdio.eprintln("the stream ended ${short} bytes early")
+            return 1i32
+        },
+    }
+    let root: std.json.Value = try {
+        std.json.Value.parse_bytes(json_buf.view_of())?
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("invalid file list JSON")
+            return 1i32
+        },
+    }
+    let .List { items } = move root else {
+        std.sys.Stdio.eprintln("expected JSON array")
+        return 1i32
+    }
+
+    let folders: Map<str, FolderMeta> = Map.new<str, FolderMeta>()
+    let cache: Map<str, CacheEntry> = Map.new<str, CacheEntry>()
+    let is_root: bool = match std.os.current_euid() {
+        .Some(0u32) => true,
+        _ => false,
+    }
+    let block: Vec<u8> = []
+    let plain: Vec<u8> = []
+    let scratch: std.compress.deflate.InflateScratch = std.compress.deflate.InflateScratch.new()
+
+    for entry_idx in 0u64..items.len() {
+        let entry: view std.json.Value = items[entry_idx]
+        let .List { items: cols } = entry else {
+            std.sys.Stdio.eprintln("invalid file entry")
+            return 1i32
+        }
+        if cols.len() != 9u64 {
+            std.sys.Stdio.eprintln("invalid file entry length")
+            return 1i32
+        }
+        let .Some(path) = cols[0].as_str() else { return 1i32 }
+        let .Some(size) = cols[1].as_u64() else { return 1i32 }
+        let .Some(digest) = cols[2].as_str() else { return 1i32 }
+        let .Some(mode_u64) = cols[3].as_u64() else { return 1i32 }
+        let .Some(uid_u64) = cols[4].as_u64() else { return 1i32 }
+        let .Some(gid_u64) = cols[5].as_u64() else { return 1i32 }
+        let mtime_ns: i64 = match cols[6].as_str() {
+            .Some(ms) => try { std.num.parse_i64(ms)? } catch { _ => return 1i32 },
+            .None => match cols[6].as_i64() {
+                .Some(mi) => mi,
+                .None => return 1i32,
+            },
+        }
+        let .Some(stored) = cols[7].as_u64() else { return 1i32 }
+        let .Some(encoding) = cols[8].as_u64() else { return 1i32 }
+
+        let folder: str = dirname_posix(path)
+        if folder.len() > 0u64 && !folders.contains(folder) {
+            let _ = try std.sys.Fs.make_dir_all(folder)
+            let fmeta_res: Result<FileMeta, std.os.Errno> = try posix_lstat(folder)
+            let .Ok(finfo) = fmeta_res else {
+                std.sys.Stdio.eprintln("cannot stat folder ${folder}")
+                return 1i32
+            }
+            folders.insert(folder.clone(), FolderMeta {
+                mode: imode(finfo.mode),
+                atime_ns: finfo.atime_ns,
+                mtime_ns: finfo.mtime_ns,
+            })
+            if !posix_access(folder, ACCESS_W_OK | ACCESS_X_OK) {
+                let _ = try posix_chmod(folder, imode(finfo.mode) | 0o700u32)
+            }
+        }
+
+        let open_flags: i32 = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.o_nofollow() | std.os.O_CLOEXEC
+        let fd_res: Result<std.os.Fd, std.os.Errno> = try std.os.open(path, open_flags, 0o600u32)
+        let fd: std.os.Fd = match move fd_res {
+            .Ok(f) => move f,
+            .Err(std.os.Errno { code }) => {
+                std.sys.Stdio.eprintln("cannot open ${path} (errno ${code})")
+                return 1i32
+            },
+        }
+
+        let hasher: std.crypto.Sha256 = std.crypto.Sha256.new()
+        let written: u64 = 0u64
+        let write_ok: bool = true
+
+        if encoding == 0u64 {
+            let left: u64 = stored
+            while left > 0u64 {
+                let take: u64 = std.num.min<u64>(WF_CHUNK, left)
+                match reader.read_exact(take, mut block) {
+                    .Ok(()) => {},
+                    .Err(short) => {
+                        std.os.close_quiet(move fd)
+                        std.sys.Stdio.eprintln("the stream ended ${short} bytes early")
+                        return 1i32
+                    },
+                }
+                left -= take
+                hasher.update(block.view_of())
+                if (try write_all_fd(fd, block.view_of())) is .Err(_) {
+                    write_ok = false
+                    break
+                }
+                written += take
+            }
+        } else if encoding == 1u64 {
+            match reader.read_exact(stored, mut block) {
+                .Ok(()) => {},
+                .Err(short) => {
+                    std.os.close_quiet(move fd)
+                    std.sys.Stdio.eprintln("the stream ended ${short} bytes early")
+                    return 1i32
+                },
+            }
+            plain.clear()
+            let opts: std.compress.deflate.Options = std.compress.deflate.Options { max_out: size + 1u64 }
+            let inf: Result<u64, std.compress.deflate.Error> = try std.compress.deflate.inflate_zlib_with_scratch_into(
+                block.view_of(),
+                opts,
+                mut scratch,
+                mut plain,
+            )
+            match inf {
+                .Ok(n) => {
+                    hasher.update(plain.view_of())
+                    if (try write_all_fd(fd, plain.view_of())) is .Err(_) {
+                        write_ok = false
+                    }
+                    written = n
+                },
+                .Err(_) => {
+                    write_ok = false
+                },
+            }
+        } else {
+            std.os.close_quiet(move fd)
+            std.sys.Stdio.eprintln("unknown encoding ${encoding}")
+            return 1i32
+        }
+
+        std.os.close_quiet(move fd)
+        let got_hex: str = std.enc.hex_str(hasher.finish())
+        if !write_ok || written != size || got_hex != digest {
+            std.sys.Stdio.eprintln("${path} does not have the contents it was saved with")
+            return 1i32
+        }
+
+        if is_root {
+            let _ = try posix_lchown(path, uid_u64.to_u32(), gid_u64.to_u32())
+        }
+        let _ = try posix_chmod(path, mode_u64.to_u32())
+        let ts: std.sys.FileTime = .At { value: std.time.Timestamp { ns: mtime_ns } }
+        let _ = try std.sys.Fs.set_times(path, ts, ts)
+        if (try posix_lstat(path)) is .Ok(st) {
+            cache_remember(mut cache, path, st, digest, true)
+        }
+    }
+
+    if reader.has_more() {
+        std.sys.Stdio.eprintln("the stream has more than its files")
+        return 1i32
+    }
+
+    let folder_keys: Vec<str> = []
+    for k in folders.keys_view() {
+        folder_keys.push(k.clone())
+    }
+    folder_keys.sort_by({ (a: str, b: str) -> std.Ordering => b.len().cmp(a.len()) })
+    for fk in folder_keys {
+        if folders.get_view(fk) is .Some(fm) {
+            let _ = try posix_chmod(fk, fm.mode)
+            let at: std.sys.FileTime = .At { value: std.time.Timestamp { ns: fm.atime_ns } }
+            let mt: std.sys.FileTime = .At { value: std.time.Timestamp { ns: fm.mtime_ns } }
+            let _ = try std.sys.Fs.set_times_nofollow(fk, at, mt)
+        }
+    }
+
+    save_cache(cache_path, cache)
+    0i32
+}
+
+pub fn run_workspace_files(args: Vec<str>) -> i32 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, std.os.Libc, PosixSys } {
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: workspace-files <scan|send|write> <cache_file> [args...]")
+        return 1i32
+    }
+    let cmd: str = args[0].clone()
+    let cache_file: str = args[1].clone()
+    if cmd == "scan" {
+        if args.len() < 4u64 {
+            std.sys.Stdio.eprintln("usage: workspace-files scan <cache_file> <smallest> <most>")
+            return 1i32
+        }
+        let smallest: u64 = try { std.num.parse_u64(args[2])? } catch { _ => return 1i32 }
+        let most: u64 = try { std.num.parse_u64(args[3])? } catch { _ => return 1i32 }
+        wf_scan(cache_file, smallest, most)
+    } else if cmd == "send" {
+        wf_send(cache_file)
+    } else if cmd == "write" {
+        wf_write(cache_file)
+    } else {
+        std.sys.Stdio.eprintln("unknown command ${cmd}")
+        1i32
+    }
+}

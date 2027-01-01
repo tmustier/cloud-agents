@@ -1628,14 +1628,15 @@ async function preparedRead(
   const model = ref && api.models.getModel(ref.provider, ref.modelId);
   const limits = imageLimits(model);
   const absolute = getOrThrow(await env.absolutePath(path, context));
-  const args = ["-I", "-c", prepare, absolute, JSON.stringify({ ...limits, region })];
+  const optionsJson = JSON.stringify({ ...limits, region });
+  const args = ["-I", "-c", prepare, absolute, optionsJson];
   let output = "";
-  const run = async (command: Array<string>) => {
+  const run = async (command: Array<string>, commandArgs: Array<string> = args) => {
     output = "";
     let overflow = false;
     const status = getOrThrow(
       await env.exec(
-        [...command, ...args],
+        [...command, ...commandArgs],
         {
           onOutput(text, _context, { stream }) {
             if (stream === "stdout" && !overflow) {
@@ -1655,7 +1656,16 @@ async function preparedRead(
     return status.exitCode;
   };
   try {
-    let code = await run(["python3"]);
+    let code = await run(
+      ["sh", "-c"],
+      [
+        'if [ -x /usr/local/bin/read-image ]; then exec /usr/local/bin/read-image "$2" "$3"; else exec python3 -I -c "$1" "$2" "$3"; fi',
+        "sh",
+        prepare,
+        absolute,
+        optionsJson,
+      ],
+    );
     if (code === 78) {
       code = await run(["uv", "run", "--offline", "--no-project", "--with", "pillow", "python"]);
     }

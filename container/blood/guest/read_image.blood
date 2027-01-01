@@ -1,0 +1,683 @@
+namespace cloud_agent_guest
+
+priv struct RegionSpec {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+priv struct PrepareReq {
+    max_width: u32,
+    max_height: u32,
+    max_bytes: u64,
+    crop: Option<RegionSpec>,
+}
+
+priv struct LoadedImage {
+    img: image.Image,
+    format: image.Format,
+    is_animated: bool,
+}
+
+@derive(Copy, Eq)
+priv struct FileVersion {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime_ns: i64,
+    ctime_ns: i64,
+}
+
+priv fn image_caps() -> image.Caps {
+    image.Caps {
+        max_pixels: image.MAX_RASTER_PIXELS,
+        max_chunks: image.DEFAULT_MAX_CHUNKS,
+    }
+}
+
+priv fn isqrt_u64(n: u64) -> u64 {
+    if n == 0u64 { return 0u64 }
+    let x: u64 = std.f64.sqrt(n.to_f64()).to_u64()
+    while (x + 1u64) <= n / (x + 1u64) {
+        x += 1u64
+    }
+    while x > 0u64 && x > n / x {
+        x -= 1u64
+    }
+    x
+}
+
+priv fn ceil_div_u64(a: u64, b: u64) -> u64 {
+    if a == 0u64 { 0u64 } else { (a - 1u64) / b + 1u64 }
+}
+
+priv fn format_g8(val: f64) -> str {
+    if val == 0.0 { return "0" }
+    let neg: bool = val < 0.0
+    let x: f64 = if neg { -val } else { val }
+    let exp: i64 = 0i64
+    let mant: f64 = x
+    while mant >= 10.0 {
+        mant = mant / 10.0
+        exp += 1i64
+    }
+    while mant < 1.0 && mant > 0.0 {
+        mant = mant * 10.0
+        exp -= 1i64
+    }
+    // Scale to 8 significant digits (integer in [10_000_000, 99_999_999])
+    let scaled_f: f64 = mant * 10_000_000.0
+    let scaled: u64 = std.f64.round_ties_even(scaled_f).to_u64()
+    if scaled >= 100_000_000u64 {
+        scaled = 10_000_000u64
+        exp += 1i64
+    }
+    let digits: Vec<u8> = Vec.filled(8u64, 48u8)
+    let tmp: u64 = scaled
+    for rev in 0u64..8u64 {
+        let idx: u64 = 7u64 - rev
+        digits[idx] = (48u64 + (tmp % 10u64)).to_u8()
+        tmp = tmp / 10u64
+    }
+    let sig_len: u64 = 8u64
+    while sig_len > 1u64 && digits[sig_len - 1u64] == 48u8 {
+        sig_len -= 1u64
+    }
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(24u64)
+    if neg { out.push_byte(45u8) }
+    if exp >= -4i64 && exp < 8i64 {
+        if exp < 0i64 {
+            out.push_str("0.")
+            let zeros: u64 = (-exp - 1i64).to_u64()
+            for _ in 0u64..zeros { out.push_byte(48u8) }
+            for i in 0u64..sig_len { out.push_byte(digits[i]) }
+        } else {
+            let int_digits: u64 = (exp + 1i64).to_u64()
+            if int_digits >= sig_len {
+                for i in 0u64..sig_len { out.push_byte(digits[i]) }
+                for _ in sig_len..int_digits { out.push_byte(48u8) }
+            } else {
+                for i in 0u64..int_digits { out.push_byte(digits[i]) }
+                out.push_byte(46u8)
+                for i in int_digits..sig_len { out.push_byte(digits[i]) }
+            }
+        }
+    } else {
+        out.push_byte(digits[0])
+        if sig_len > 1u64 {
+            out.push_byte(46u8)
+            for i in 1u64..sig_len { out.push_byte(digits[i]) }
+        }
+        out.push_byte(101u8)
+        if exp >= 0i64 {
+            out.push_byte(43u8)
+            if exp < 10i64 { out.push_byte(48u8) }
+            out.push_i64(exp)
+        } else {
+            out.push_byte(45u8)
+            let ae: i64 = -exp
+            if ae < 10i64 { out.push_byte(48u8) }
+            out.push_i64(ae)
+        }
+    }
+    try { out.to_str()? } catch { _ => "1" }
+}
+
+priv fn check_webp_animated(bytes: [u8]) -> bool {
+    if bytes.len() < 30u64 { return false }
+    if bytes[0] != 82u8 || bytes[1] != 73u8 || bytes[2] != 70u8 || bytes[3] != 70u8 { return false }
+    if bytes[8] != 87u8 || bytes[9] != 69u8 || bytes[10] != 66u8 || bytes[11] != 80u8 { return false }
+    if bytes[12] == 86u8 && bytes[13] == 80u8 && bytes[14] == 56u8 && bytes[15] == 88u8 {
+        return (bytes[20] & 0x02u8) != 0u8
+    }
+    false
+}
+
+priv fn check_apng_animated(bytes: [u8]) -> bool {
+    if bytes.len() < 33u64 { return false }
+    let pos: u64 = 8u64
+    while pos + 12u64 <= bytes.len() {
+        let clen: u64 = (bytes[pos].to_u64() << 24u64)
+            | (bytes[pos + 1u64].to_u64() << 16u64)
+            | (bytes[pos + 2u64].to_u64() << 8u64)
+            | bytes[pos + 3u64].to_u64()
+        let t0: u8 = bytes[pos + 4u64]
+        let t1: u8 = bytes[pos + 5u64]
+        let t2: u8 = bytes[pos + 6u64]
+        let t3: u8 = bytes[pos + 7u64]
+        if t0 == 97u8 && t1 == 99u8 && t2 == 84u8 && t3 == 76u8 {
+            return true
+        }
+        if t0 == 73u8 && t1 == 68u8 && t2 == 65u8 && t3 == 84u8 {
+            return false
+        }
+        if clen > bytes.len() - pos - 12u64 { break }
+        pos += 12u64 + clen
+    }
+    false
+}
+
+priv fn check_gif_animated(bytes: [u8], caps: image.Caps) -> bool {
+    let r: image.GifReader = try {
+        image.gif_open(bytes, caps)?
+    } catch {
+        _ => return false,
+    }
+    let f1: Option<image.GifFrame> = try { image.gif_next(bytes, mut r)? } catch { _ => return false }
+    if f1 is .None { return false }
+    let f2: Option<image.GifFrame> = try { image.gif_next(bytes, mut r)? } catch { _ => return false }
+    f2 is .Some(_)
+}
+
+priv fn load_image(path: str) -> Result<LoadedImage, str> needs { std.sys.Fs } {
+    let bytes: Vec<u8> = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => return .Err("No such file or directory: '${path}'"),
+    }
+    let caps: image.Caps = image_caps()
+    let hdr: image.Header = try {
+        image.inspect(bytes.view_of(), caps)?
+    } catch {
+        image.Error.PixelLimit { w, h } => return .Err("Image size (${w}x${h}) exceeds limit of ${caps.max_pixels} pixels, could be decompression bomb DOS attack."),
+        image.Error.Malformed => return .Err("cannot identify image file '${path}'"),
+        image.Error.Unsupported => return .Err("cannot identify image file '${path}'"),
+    }
+    match hdr.format {
+        .Jpeg | .Png | .Gif | .Webp => {},
+        _ => return .Err("cannot identify image file '${path}'"),
+    }
+    let img: image.Image = try {
+        image.decode(bytes.view_of(), caps)?
+    } catch {
+        image.Error.PixelLimit { w, h } => return .Err("Image size (${w}x${h}) exceeds limit of ${caps.max_pixels} pixels, could be decompression bomb DOS attack."),
+        image.Error.Malformed => return .Err("image file is truncated or malformed: '${path}'"),
+        image.Error.Unsupported => return .Err("unsupported image format in '${path}'"),
+    }
+    let animated: bool = match hdr.format {
+        .Gif => check_gif_animated(bytes.view_of(), caps),
+        .Webp => check_webp_animated(bytes.view_of()),
+        .Png => check_apng_animated(bytes.view_of()),
+        _ => false,
+    }
+    .Ok(LoadedImage { img: move img, format: hdr.format, is_animated: animated })
+}
+
+priv fn has_transparency(img: view image.Image) -> bool {
+    let px: [u8] = img.pixels.view_of()
+    let i: u64 = 3u64
+    let n: u64 = px.len()
+    while i < n {
+        if px[i] != 255u8 { return true }
+        i += 4u64
+    }
+    false
+}
+
+priv fn encode_jpeg(img: view image.Image) -> Result<Vec<u8>, str> {
+    if has_transparency(img) {
+        let flat: image.Image = try {
+            image.flatten_rgba(img, 0x00ff_ffffu32)?
+        } catch {
+            _ => return .Err("failed to flatten alpha channel for JPEG"),
+        }
+        try { .Ok(image.jpeg_encode_420(flat, 92u32)?) } catch { _ => .Err("failed to encode JPEG") }
+    } else {
+        try { .Ok(image.jpeg_encode_420(img, 92u32)?) } catch { _ => .Err("failed to encode JPEG") }
+    }
+}
+
+priv fn encode_png(img: view image.Image) -> Result<Vec<u8>, str> {
+    try { .Ok(image.png_encode(img)?) } catch { _ => .Err("failed to encode PNG") }
+}
+
+priv fn encode_image(img: view image.Image, has_region: bool, max_bytes: u64, scanned: bool) -> Result<Vec<u8>, str> {
+    if scanned {
+        return encode_jpeg(img)
+    }
+    let png: Vec<u8> = match encode_png(img) {
+        .Ok(b) => move b,
+        .Err(e) => return .Err(e),
+    }
+    if has_region || png.len() <= max_bytes {
+        return .Ok(move png)
+    }
+    encode_jpeg(img)
+}
+
+/// Exact Pillow Image.thumbnail preserve_aspect_ratio() dimensions.
+priv fn thumbnail_dims(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if max_w >= w && max_h >= h {
+        return (w, h)
+    }
+    let mw: f64 = max_w.to_f64()
+    let mh: f64 = max_h.to_f64()
+    let aspect: f64 = w.to_f64() / h.to_f64()
+    if mw / mh >= aspect {
+        let num: f64 = mh * aspect
+        let lo: u64 = std.f64.floor(num).to_u64()
+        let hi: u64 = std.f64.ceil(num).to_u64()
+        let err_lo: f64 = std.f64.abs(aspect - lo.to_f64() / mh)
+        let err_hi: f64 = std.f64.abs(aspect - hi.to_f64() / mh)
+        let chosen: u64 = if err_lo <= err_hi { lo } else { hi }
+        let out_w: u32 = if chosen < 1u64 { 1u32 } else { chosen.to_u32() }
+        (out_w, max_h)
+    } else {
+        let num: f64 = mw / aspect
+        let lo: u64 = std.f64.floor(num).to_u64()
+        let hi: u64 = std.f64.ceil(num).to_u64()
+        let err_lo: f64 = if lo == 0u64 { 0.0 } else { std.f64.abs(aspect - mw / lo.to_f64()) }
+        let err_hi: f64 = if hi == 0u64 { 0.0 } else { std.f64.abs(aspect - mw / hi.to_f64()) }
+        let chosen: u64 = if err_lo <= err_hi { lo } else { hi }
+        let out_h: u32 = if chosen < 1u64 { 1u32 } else { chosen.to_u32() }
+        (max_w, out_h)
+    }
+}
+
+priv fn tile_axis(start: u64, size: u64, limit: u64) -> (u64, str) {
+    if size <= limit {
+        return (size, "${start}")
+    }
+    let overlap: u64 = std.num.min<u64>(32u64, limit / 2u64)
+    let intervals: u64 = ceil_div_u64(size - limit, limit - overlap)
+    let stride: u64 = ceil_div_u64(size - overlap, intervals + 1u64)
+    let length: u64 = stride + overlap
+    let last: u64 = start + size - length
+    if intervals <= 8u64 {
+        let parts: Vec<str> = []
+        let cur: u64 = start
+        while cur < last {
+            parts.push("${cur}")
+            cur += stride
+        }
+        parts.push("${last}")
+        (length, std.text.join(parts, ", "))
+    } else {
+        (length, "${start} up to but not including ${last} in steps of ${stride}, then ${last}")
+    }
+}
+
+priv fn tiles_advice(x: u64, y: u64, w: u64, h: u64, max_w: u64, max_h: u64, max_bytes: u64) -> str {
+    let pixels: u64 = std.num.max<u64>(1u64, max_bytes / 5u64)
+    let side: u64 = isqrt_u64(pixels)
+    let lim_w: u64 = std.num.min<u64>(max_w, pixels / std.num.min<u64>(side, h))
+    let (tw, xs): (u64, str) = tile_axis(x, w, lim_w)
+    let lim_h: u64 = std.num.min<u64>(max_h, pixels / tw)
+    let (th, ys): (u64, str) = tile_axis(y, h, lim_h)
+    "Read overlapping full-resolution tiles: region={\"x\":${x},\"y\":${y},\"width\":${tw},\"height\":${th}}. Use every combination of x: ${xs}; y: ${ys}."
+}
+
+priv fn prepare_image(source: view LoadedImage, req: PrepareReq) -> Result<(str, Vec<u8>), str> {
+    let max_w: u32 = req.max_width
+    let max_h: u32 = req.max_height
+    let max_bytes: u64 = (req.max_bytes / 4u64) * 3u64
+    let scanned: bool = source.format is .Jpeg
+    let width: u32 = source.img.w
+    let height: u32 = source.img.h
+    let frame_note: str = if source.is_animated { " First frame only." } else { "" }
+    let original: str = "${width}x${height}"
+
+    let edge: str = ""
+    let has_region: bool = false
+    let rx: u32 = 0u32
+    let ry: u32 = 0u32
+    let rw: u32 = 0u32
+    let rh: u32 = 0u32
+
+    let working: image.Image = match req.crop {
+        .Some(reg) => {
+            has_region = true
+            rx = reg.x
+            ry = reg.y
+            if rx >= width || ry >= height {
+                return .Err("Region starts outside the ${original} original. Coordinates start at (0,0).")
+            }
+            let clipped: bool = (rx.to_u64() + reg.width.to_u64() > width.to_u64()) || (ry.to_u64() + reg.height.to_u64() > height.to_u64())
+            rw = std.num.min<u64>(reg.width.to_u64(), width.to_u64() - rx.to_u64()).to_u32()
+            rh = std.num.min<u64>(reg.height.to_u64(), height.to_u64() - ry.to_u64()).to_u32()
+            if clipped {
+                edge = "Clipped to ${rw}x${rh} full-resolution pixels of ${original} at (${rx},${ry}). "
+            }
+            if rw > max_w || rh > max_h {
+                let advice: str = tiles_advice(rx.to_u64(), ry.to_u64(), rw.to_u64(), rh.to_u64(), max_w.to_u64(), max_h.to_u64(), max_bytes)
+                return .Err("${edge}Full-resolution regions can be at most ${max_w}x${max_h} pixels. ${advice}")
+            }
+            let rect: image.Rect = image.Rect { x: rx, y: ry, w: rw, h: rh }
+            try {
+                image.crop(source.img, rect)?
+            } catch {
+                _ => return .Err("failed to crop region"),
+            }
+        },
+        .None => {
+            let (tw, th): (u32, u32) = thumbnail_dims(width, height, max_w, max_h)
+            if tw == width && th == height {
+                image.Image { w: source.img.w, h: source.img.h, pixels: source.img.pixels.clone() }
+            } else {
+                try {
+                    image.resample(source.img, tw, th, .Lanczos)?
+                } catch {
+                    _ => return .Err("failed to resize image"),
+                }
+            }
+        },
+    }
+
+    let data: Vec<u8> = []
+    while true {
+        let encoded: Result<Vec<u8>, str> = encode_image(working, has_region, max_bytes, scanned)
+        match move encoded {
+            .Ok(b) => { data = move b },
+            .Err(e) => return .Err(e),
+        }
+        if data.len() <= max_bytes {
+            break
+        }
+        if has_region {
+            let kind_str: str = if scanned { "a JPEG" } else { "a lossless PNG" }
+            let advice: str = tiles_advice(rx.to_u64(), ry.to_u64(), rw.to_u64(), rh.to_u64(), max_w.to_u64(), max_h.to_u64(), max_bytes)
+            return .Err("${edge}That region is too large in bytes for ${kind_str}. ${advice}")
+        }
+        if working.w == 1u32 && working.h == 1u32 {
+            return .Err("The model's byte limit is too small for an image.")
+        }
+        let factor: f64 = std.f64.sqrt(max_bytes.to_f64() / data.len().to_f64())
+        let next_mw: u32 = std.num.max<u64>(1u64, std.f64.floor(working.w.to_f64() * factor).to_u64()).to_u32()
+        let next_mh: u32 = std.num.max<u64>(1u64, std.f64.floor(working.h.to_f64() * factor).to_u64()).to_u32()
+        let (nw, nh): (u32, u32) = thumbnail_dims(working.w, working.h, next_mw, next_mh)
+        if nw == working.w && nh == working.h {
+            nw = std.num.max<u32>(1u32, working.w - 1u32)
+            nh = std.num.max<u32>(1u32, working.h - 1u32)
+        }
+        working = try {
+            image.resample(working, nw, nh, .Lanczos)?
+        } catch {
+            _ => return .Err("failed to shrink image"),
+        }
+    }
+
+    let message: str = if has_region {
+        let prefix: str = if edge.len() > 0u64 { edge } else { "Full-resolution ${rw}x${rh} region of ${original}. " }
+        "${prefix}Add (${rx},${ry}) to map coordinates to the original."
+    } else {
+        let w: u32 = working.w
+        let h: u32 = working.h
+        let side: u64 = isqrt_u64(max_bytes / 5u64)
+        let ex_w: u64 = std.num.min<u64>(width.to_u64(), std.num.min<u64>(max_w.to_u64(), side))
+        let ex_h: u64 = std.num.min<u64>(height.to_u64(), std.num.min<u64>(max_h.to_u64(), side))
+        let sx: str = format_g8(width.to_f64() / w.to_f64())
+        let sy: str = format_g8(height.to_f64() / h.to_f64())
+        "Original ${original}; preview ${w}x${h}. For original coordinates multiply x by ${sx} and y by ${sy}. Small details such as handwriting may be lost. Read the same path at full resolution with region={\"x\":0,\"y\":0,\"width\":${ex_w},\"height\":${ex_h}} (original pixels from top left)."
+    }
+    .Ok(("${message}${frame_note}", move data))
+}
+
+priv fn parse_region(v: view std.json.Value) -> Option<RegionSpec> {
+    if v.is_null() { return .None }
+    let x_o: Option<u64> = match v.get_view("x") { .Some(n) => n.as_u64(), .None => .None }
+    let y_o: Option<u64> = match v.get_view("y") { .Some(n) => n.as_u64(), .None => .None }
+    let w_o: Option<u64> = match v.get_view("width") { .Some(n) => n.as_u64(), .None => .None }
+    let h_o: Option<u64> = match v.get_view("height") { .Some(n) => n.as_u64(), .None => .None }
+    match (x_o, y_o, w_o, h_o) {
+        (.Some(x), .Some(y), .Some(w), .Some(h)) => .Some(RegionSpec { x: x.to_u32(), y: y.to_u32(), width: w.to_u32(), height: h.to_u32() }),
+        _ => .None,
+    }
+}
+
+priv fn parse_prepare_req(v: view std.json.Value, reg_override: Option<RegionSpec>) -> Option<PrepareReq> {
+    let mw: u64 = match v.get_view("maxWidth") { .Some(n) => n.as_u64()?, .None => return .None }
+    let mh: u64 = match v.get_view("maxHeight") { .Some(n) => n.as_u64()?, .None => return .None }
+    let mb: u64 = match v.get_view("maxBytes") { .Some(n) => n.as_u64()?, .None => return .None }
+    let reg: Option<RegionSpec> = match reg_override {
+        .Some(r) => .Some(r),
+        .None => match v.get_view("region") {
+            .Some(rv) => parse_region(rv),
+            .None => .None,
+        },
+    }
+    .Some(PrepareReq { max_width: mw.to_u32(), max_height: mh.to_u32(), max_bytes: mb, crop: reg })
+}
+
+priv fn is_png_bytes(data: [u8]) -> bool {
+    data.len() >= 4u64 && data[0] == 0x89u8 && data[1] == 0x50u8 && data[2] == 0x4eu8 && data[3] == 0x47u8
+}
+
+priv fn emit_batch_item(
+    item: view std.json.Value,
+    message: str,
+    data: [u8],
+) needs { std.sys.Stdio } {
+    let mime: str = if is_png_bytes(data) { "image/png" } else { "image/jpeg" }
+    let unsupported_model: Option<str> = match item.get_view("model") {
+        .Some(m) if !m.is_null() => {
+            let has_image: bool = false
+            if m.get_view("input") is .Some(inp) && inp is .List { items } {
+                for idx in 0u64..items.len() {
+                    if items[idx].as_str() is .Some(s) && s == "image" {
+                        has_image = true
+                    }
+                }
+            }
+            if !has_image {
+                match m.get_view("id") {
+                    .Some(idv) => idv.as_str(),
+                    .None => .None,
+                }
+            } else {
+                .None
+            }
+        },
+        _ => .None,
+    }
+
+    let w: std.json.Writer = std.json.Writer.with_capacity(512u64)
+    w.begin_object()
+    w.field_u64("size", data.len())
+    w.field_str("mimeType", mime)
+    w.key("diagnostics")
+    w.begin_array()
+    w.begin_object()
+    w.field_str("severity", "info")
+    w.field_str("code", "image")
+    w.field_str("message", message)
+    w.end_object()
+    w.end_array()
+    if unsupported_model is .Some(mid) {
+        w.key("details")
+        w.begin_object()
+        w.field_str("imageUnsupportedByModel", mid)
+        w.end_object()
+    }
+    w.end_object()
+    w.newline()
+    let hdr_bytes: std.bytes.Bytes = w.finish_bytes()
+    let _ = try std.sys.Stdio.write_out(hdr_bytes.view_of())
+    let _ = try std.sys.Stdio.write_out(data)
+}
+
+priv fn emit_batch_error(msg: str) needs { std.sys.Stdio } {
+    let w: std.json.Writer = std.json.Writer.with_capacity(256u64)
+    w.begin_object()
+    w.field_bool("isError", true)
+    w.key("diagnostics")
+    w.begin_array()
+    w.begin_object()
+    w.field_str("severity", "error")
+    w.field_str("code", "image_region")
+    w.field_str("message", msg)
+    w.end_object()
+    w.end_array()
+    w.end_object()
+    w.newline()
+    let out: std.bytes.Bytes = w.finish_bytes()
+    let _ = try std.sys.Stdio.write_out(out.view_of())
+}
+
+priv fn stat_version(path: str) -> Option<FileVersion> needs { PosixSys } {
+    let m: FileMeta = try { posix_stat(path)? } catch { std.os.Errno { .. } => return .None }
+    .Some(FileVersion {
+        dev: m.dev,
+        ino: m.ino,
+        size: m.size,
+        mtime_ns: m.mtime_ns,
+        ctime_ns: m.ctime_ns,
+    })
+}
+
+priv fn run_batch(batch_json: str) -> i32 needs { std.sys.Fs, std.sys.Stdio, PosixSys } {
+    let root: std.json.Value = try {
+        std.json.decode<std.json.Value>(batch_json)?
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("invalid batch JSON")
+            return 1i32
+        },
+    }
+    let .List { items } = move root else {
+        std.sys.Stdio.eprintln("expected JSON array")
+        return 1i32
+    }
+
+    let cached_img: Option<LoadedImage> = .None
+    let cached_path: str = ""
+    let cached_ver: Option<FileVersion> = .None
+
+    for item_idx in 0u64..items.len() {
+        let item: view std.json.Value = items[item_idx]
+        let path_opt: Option<str> = match item.get_view("args") {
+            .Some(a) => match a.get_view("path") { .Some(p) => p.as_str(), .None => .None },
+            .None => .None,
+        }
+        let .Some(path) = path_opt else {
+            cached_ver = .None
+            emit_batch_error("missing args.path")
+            continue
+        }
+        let prep_opt: Option<view std.json.Value> = item.get_view("preparation")
+        let .Some(prep) = prep_opt else {
+            cached_ver = .None
+            emit_batch_error("missing preparation")
+            continue
+        }
+        let reg_opt: Option<RegionSpec> = match prep.get_view("region") {
+            .Some(rv) => parse_region(rv),
+            .None => .None,
+        }
+        let req_opt: Option<PrepareReq> = match prep.get_view("limits") {
+            .Some(lim) => parse_prepare_req(lim, reg_opt),
+            .None => .None,
+        }
+        let .Some(req) = req_opt else {
+            cached_ver = .None
+            emit_batch_error("missing preparation.limits")
+            continue
+        }
+
+        let current_ver: Option<FileVersion> = if reg_opt is .Some(_) {
+            let v: Option<FileVersion> = stat_version(path)
+            if v is .None {
+                cached_ver = .None
+                emit_batch_error("No such file or directory: '${path}'")
+                continue
+            }
+            v
+        } else {
+            .None
+        }
+
+        let reuse: bool = match (current_ver, cached_ver) {
+            (.Some(cv), .Some(pv)) => cv == pv && path == cached_path && (cached_img is .Some(_)),
+            _ => false,
+        }
+
+        if !reuse {
+            match load_image(path) {
+                .Ok(loaded) => {
+                    cached_img = .Some(move loaded)
+                    cached_path = path.clone()
+                    cached_ver = current_ver
+                },
+                .Err(err) => {
+                    cached_img = .None
+                    cached_ver = .None
+                    emit_batch_error(err)
+                    continue
+                },
+            }
+        }
+
+        let prep_res: Result<(str, Vec<u8>), str> = match cached_img {
+            .Some(src) => prepare_image(src, req),
+            .None => .Err("failed to load image"),
+        }
+        match move prep_res {
+            .Ok((msg, data)) => emit_batch_item(item, msg, data.view_of()),
+            .Err(err) => {
+                cached_ver = .None
+                emit_batch_error(err)
+            },
+        }
+    }
+    0i32
+}
+
+priv fn run_single(path: str, req_json: str) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    let req_val: std.json.Value = try {
+        std.json.decode<std.json.Value>(req_json)?
+    } catch {
+        _ => {
+            let w: std.json.Writer = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("error", "invalid request JSON")
+            w.end_object()
+            w.newline()
+            let _ = try std.sys.Stdio.write_out(w.finish_bytes().view_of())
+            return 0i32
+        },
+    }
+    let .Some(req) = parse_prepare_req(req_val, .None) else {
+        let w: std.json.Writer = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("error", "missing maxWidth/maxHeight/maxBytes")
+        w.end_object()
+        w.newline()
+        let _ = try std.sys.Stdio.write_out(w.finish_bytes().view_of())
+        return 0i32
+    }
+
+    let result: Result<(str, Vec<u8>), str> = match load_image(path) {
+        .Ok(loaded) => prepare_image(loaded, req),
+        .Err(e) => .Err(e),
+    }
+
+    let w: std.json.Writer = std.json.Writer.with_capacity(4096u64)
+    w.begin_object()
+    match move result {
+        .Ok((msg, data)) => {
+            let b64: str = std.enc.base64_str(data.view_of(), .Standard)
+            w.field_str("message", msg)
+            w.field_str("data", b64)
+        },
+        .Err(err) => {
+            w.field_str("error", err)
+        },
+    }
+    w.end_object()
+    w.newline()
+    let out: std.bytes.Bytes = w.finish_bytes()
+    let _ = try std.sys.Stdio.write_out(out.view_of())
+    0i32
+}
+
+pub fn run_read_image(args: Vec<str>) -> i32 needs { std.sys.Fs, std.sys.Stdio, PosixSys } {
+    if args.len() == 1u64 {
+        run_batch(args[0].clone())
+    } else if args.len() >= 2u64 {
+        run_single(args[0].clone(), args[1].clone())
+    } else {
+        std.sys.Stdio.eprintln("usage: read-image <batch_json> | read-image <path> <request_json>")
+        1i32
+    }
+}

@@ -16,6 +16,26 @@ RUN git clone --depth 1 --branch 0.9.8 https://github.com/labwc/labwc.git /src/l
       -Dxwayland=enabled -Dsvg=disabled -Dicon=disabled -Dnls=disabled -Dman-pages=disabled \
  && ninja -C /src/labwc/build && strip /src/labwc/build/labwc
 
+FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS blood-builder
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends binutils ca-certificates clang curl git lld \
+ && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /opt/blood \
+ && curl -fsSL -o /tmp/blood.tar.gz \
+      https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz \
+ && echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  /tmp/blood.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/blood.tar.gz -C /opt/blood \
+ && rm /tmp/blood.tar.gz
+COPY blood /src/blood-bins
+RUN git clone --depth 1 --branch v0.0.30 https://github.com/anomalyco/blood.git /src/blood-bins/blood-repo \
+ && test "$(git -C /src/blood-bins/blood-repo rev-parse HEAD)" = c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 \
+ && mkdir -p /out \
+ && cd /src/blood-bins \
+ && BLOOD_TOOLCHAIN=local BLOOD_CPU=generic /opt/blood/blood build browser_proxy.main --opt 2 -o /out/browser-proxy \
+ && strip /out/browser-proxy \
+ && BLOOD_TOOLCHAIN=local BLOOD_CPU=generic /opt/blood/blood build cloud_agent_guest.main --opt 2 -o /out/cloud-agent-guest \
+ && strip /out/cloud-agent-guest
+
 FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -78,7 +98,11 @@ RUN curl -fsSL -o /tmp/waymote.tar.gz \
  && tar -xzf /tmp/waymote.tar.gz -C /usr/local --strip-components 1 --wildcards '*/bin/*' \
  && rm /tmp/waymote.tar.gz
 COPY --from=compositor /src/labwc/build/labwc /usr/local/bin/labwc
-RUN ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd | grep 'not found'
+COPY --from=blood-builder /out/browser-proxy /usr/local/sbin/browser-proxy
+COPY --from=blood-builder /out/cloud-agent-guest /usr/local/bin/cloud-agent-guest
+RUN ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/workspace-files \
+ && ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/read-image \
+ && ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd /usr/local/sbin/browser-proxy /usr/local/bin/cloud-agent-guest | grep 'not found'
 COPY desktop/labwc /etc/xdg/labwc
 # Without it, a sign-in at Google in a page also signs in Chrome, and its owner's extensions, proxies and logins come along.
 COPY desktop/chrome-policy.json /etc/opt/chrome/policies/managed/cloud-agents.json

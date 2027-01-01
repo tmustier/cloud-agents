@@ -1,0 +1,252 @@
+namespace browser_proxy
+
+pub const WS_OP_CONT: u8 = 0x0u8
+pub const WS_OP_TEXT: u8 = 0x1u8
+pub const WS_OP_BIN: u8 = 0x2u8
+pub const WS_OP_CLOSE: u8 = 0x8u8
+pub const WS_OP_PING: u8 = 0x9u8
+pub const WS_OP_PONG: u8 = 0xau8
+
+pub const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+pub enum WsFrameEvent {
+    Text(str),
+    Binary(Vec<u8>),
+    Ping(Vec<u8>),
+    Pong(Vec<u8>),
+    Close,
+}
+
+pub enum WsParseError {
+    BadUpgrade,
+    BadFrame,
+    InvalidUtf8,
+}
+
+pub struct WsClientState {
+    pub handshaked: bool,
+    pub expected_accept: str,
+    pub rx: Vec<u8>,
+    pub rx_pos: u64,
+    pub frag_kind: u8,
+    pub frag_buf: Vec<u8>,
+}
+
+pub fn WsClientState.new() -> WsClientState {
+    WsClientState {
+        handshaked: false,
+        expected_accept: "",
+        rx: [],
+        rx_pos: 0u64,
+        frag_kind: 0u8,
+        frag_buf: [],
+    }
+}
+
+pub fn ws_build_handshake(
+    host_header: str,
+    path: str,
+    authority: str,
+    nonce: [u8],
+) -> (Vec<u8>, str) {
+    let key: str = std.enc.base64_str(nonce, .Standard)
+    let accept_input: str = "${key}${WS_GUID}"
+    let sha: [u8; 20] = std.crypto.sha1(std.bytes.of_str(accept_input).view_of())
+    let accept: str = std.enc.base64_str(sha, .Standard)
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    out.push_str("GET ")
+    out.push_str(path)
+    out.push_str(" HTTP/1.1\r\nHost: ")
+    out.push_str(host_header)
+    out.push_str("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ")
+    out.push_str(key)
+    out.push_str("\r\nSec-WebSocket-Version: 13\r\nx-browser-connect: ")
+    out.push_str(authority)
+    out.push_str("\r\n\r\n")
+    (std.bytes.Bytes.into_vec(move out), accept)
+}
+
+pub fn ws_encode_client_frame(
+    mut out: Vec<u8>,
+    opcode: u8,
+    payload: [u8],
+    mask: [u8; 4],
+) {
+    let n: u64 = payload.len()
+    out.push(0x80u8 | (opcode & 0x0fu8))
+    if n < 126u64 {
+        out.push(0x80u8 | n.to_u8())
+    } else if n < 65536u64 {
+        out.push(0x80u8 | 126u8)
+        out.push(((n >> 8u64) & 0xffu64).to_u8())
+        out.push((n & 0xffu64).to_u8())
+    } else {
+        out.push(0x80u8 | 127u8)
+        for shift in [56u64, 48u64, 40u64, 32u64, 24u64, 16u64, 8u64, 0u64] {
+            out.push(((n >> shift) & 0xffu64).to_u8())
+        }
+    }
+    out.push(mask[0])
+    out.push(mask[1])
+    out.push(mask[2])
+    out.push(mask[3])
+    let i: u64 = 0u64
+    while i < n {
+        out.push(payload[i] ^ mask[i & 3u64])
+        i += 1u64
+    }
+}
+
+priv fn find_crlfcrlf(buf: [u8], from: u64) -> Option<u64> {
+    let n: u64 = buf.len()
+    if n < from + 4u64 { return .None }
+    let i: u64 = from
+    let end: u64 = n - 3u64
+    while i < end {
+        if buf[i] == 13u8 && buf[i + 1u64] == 10u8 && buf[i + 2u64] == 13u8 && buf[i + 3u64] == 10u8 {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn compact_rx(mut st: WsClientState) {
+    let n: u64 = st.rx.len()
+    if st.rx_pos >= n {
+        st.rx.clear()
+        st.rx_pos = 0u64
+    } else if st.rx_pos > 4096u64 && st.rx_pos * 2u64 >= n {
+        let rem: u64 = n - st.rx_pos
+        st.rx.copy_within(0u64, st.rx_pos, rem)
+        st.rx.truncate(rem)
+        st.rx_pos = 0u64
+    }
+}
+
+priv fn check_upgrade_head(head: str, expected_accept: str) -> bool {
+    let lines: Vec<str> = head.split("\r\n")
+    if lines.len() == 0u64 { return false }
+    let status_line: str = lines[0].clone()
+    if !status_line.starts_with("HTTP/1.1 101") && !status_line.starts_with("HTTP/1.0 101") {
+        return false
+    }
+    let got_accept: bool = false
+    let got_upgrade: bool = false
+    for idx in 1u64..lines.len() {
+        let line: str = lines[idx].clone()
+        let colon: Option<u64> = try { Option.Some(line.find(":")?) } catch { std.NotFound {} => Option.None }
+        if colon is .Some(c) {
+            let name: str = std.text.ascii_lower_str(line[0u64..c].clone().trim())
+            let val: str = line[c + 1u64..line.len()].clone().trim()
+            if name == "sec-websocket-accept" {
+                if val == expected_accept { got_accept = true }
+            } else if name == "upgrade" {
+                if std.text.ascii_lower_str(val) == "websocket" { got_upgrade = true }
+            }
+        }
+    }
+    got_accept && got_upgrade
+}
+
+pub fn WsClientState.feed(mut st: WsClientState, data: [u8], mut events: Vec<WsFrameEvent>) -> bool fails { WsParseError } {
+    st.rx.push_bytes(data)
+    if !st.handshaked {
+        let end_opt: Option<u64> = find_crlfcrlf(st.rx.view_of(), st.rx_pos)
+        let .Some(end_idx) = end_opt else {
+            if st.rx.len() - st.rx_pos > 16384u64 { fail .BadUpgrade }
+            return false
+        }
+        let head_str: str = try {
+            std.text.from_utf8_slice(st.rx.view_of()[st.rx_pos..end_idx])?
+        } catch {
+            std.Malformed { .. } => fail .BadUpgrade,
+        }
+        if !check_upgrade_head(head_str, st.expected_accept) {
+            fail .BadUpgrade
+        }
+        st.rx_pos = end_idx + 4u64
+        st.handshaked = true
+    }
+
+    while true {
+        let avail: u64 = st.rx.len() - st.rx_pos
+        if avail < 2u64 { break }
+        let b0: u8 = st.rx[st.rx_pos]
+        let b1: u8 = st.rx[st.rx_pos + 1u64]
+        let fin: bool = (b0 & 0x80u8) != 0u8
+        let rsv: u8 = b0 & 0x70u8
+        let op: u8 = b0 & 0x0fu8
+        let masked: bool = (b1 & 0x80u8) != 0u8
+        let len7: u64 = (b1 & 0x7fu8).to_u64()
+        if rsv != 0u8 || masked { fail .BadFrame }
+
+        let hdr_len: u64 = 2u64
+        let payload_len: u64 = len7
+        if len7 == 126u64 {
+            if avail < 4u64 { break }
+            payload_len = (st.rx[st.rx_pos + 2u64].to_u64() << 8u64) | st.rx[st.rx_pos + 3u64].to_u64()
+            hdr_len = 4u64
+        } else if len7 == 127u64 {
+            if avail < 10u64 { break }
+            let v: u64 = 0u64
+            for k in 0u64..8u64 {
+                v = (v << 8u64) | st.rx[st.rx_pos + 2u64 + k].to_u64()
+            }
+            payload_len = v
+            hdr_len = 10u64
+        }
+        if payload_len > 16_777_216u64 { fail .BadFrame }
+        if avail < hdr_len + payload_len { break }
+
+        let start: u64 = st.rx_pos + hdr_len
+        let end: u64 = start + payload_len
+        let payload: Vec<u8> = st.rx.view_of()[start..end].to_vec()
+        st.rx_pos = end
+
+        if op == WS_OP_PING {
+            if !fin || payload_len > 125u64 { fail .BadFrame }
+            events.push(.Ping(move payload))
+        } else if op == WS_OP_PONG {
+            if !fin || payload_len > 125u64 { fail .BadFrame }
+            events.push(.Pong(move payload))
+        } else if op == WS_OP_CLOSE {
+            if !fin || payload_len > 125u64 { fail .BadFrame }
+            events.push(.Close)
+            break
+        } else if op == WS_OP_TEXT || op == WS_OP_BIN {
+            if st.frag_kind != 0u8 { fail .BadFrame }
+            if fin {
+                if op == WS_OP_TEXT {
+                    let s: str = try { std.text.from_utf8(payload)? } catch { std.Malformed { .. } => fail .InvalidUtf8 }
+                    events.push(.Text(s))
+                } else {
+                    events.push(.Binary(move payload))
+                }
+            } else {
+                st.frag_kind = op
+                st.frag_buf = move payload
+            }
+        } else if op == WS_OP_CONT {
+            if st.frag_kind == 0u8 { fail .BadFrame }
+            st.frag_buf.push_bytes(payload.view_of())
+            if st.frag_buf.len() > 16_777_216u64 { fail .BadFrame }
+            if fin {
+                let kind: u8 = st.frag_kind
+                st.frag_kind = 0u8
+                let assembled: Vec<u8> = std.mem.replace(mut st.frag_buf, [])
+                if kind == WS_OP_TEXT {
+                    let s: str = try { std.text.from_utf8(assembled)? } catch { std.Malformed { .. } => fail .InvalidUtf8 }
+                    events.push(.Text(s))
+                } else {
+                    events.push(.Binary(move assembled))
+                }
+            }
+        } else {
+            fail .BadFrame
+        }
+    }
+    compact_rx(mut st)
+    st.handshaked
+}

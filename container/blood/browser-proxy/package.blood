@@ -1,0 +1,5 @@
+Package {
+    name: "browser_proxy"
+    entry: "browser_proxy.main"
+    ffi: Ffi {}
+}

@@ -44,7 +44,13 @@ close_chrome() {
   timeout 30 "${browser[@]}" close "$profile"
 }
 
-proxy='node /usr/local/sbin/browser-proxy.ts'
+if [ -x /usr/local/sbin/browser-proxy ]; then
+  proxy='/usr/local/sbin/browser-proxy'
+  proxy_cmd=(/usr/local/sbin/browser-proxy)
+else
+  proxy='node /usr/local/sbin/browser-proxy.ts'
+  proxy_cmd=(node /usr/local/sbin/browser-proxy.ts)
+fi
 if [[ ${1:-} == --route-on || ${1:-} == --route-off ]]; then
   if [[ $1 == --route-on ]]; then
     if [ -e "$STATE/routed" ] && [ ! -e "$STATE/restarting" ]; then
@@ -93,7 +99,7 @@ proxy_ready() {
 proxy_args=()
 if [ -e "$STATE/routed" ]; then
   if ! proxy_pid=$(pgrep -fx "$proxy"); then
-    run proxy node /usr/local/sbin/browser-proxy.ts
+    run proxy "${proxy_cmd[@]}"
     proxy_pid=$!
   fi
   started proxy_ready

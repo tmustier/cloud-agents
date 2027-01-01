@@ -17,7 +17,13 @@ rm -f /run/antigravity-memory`;
 
 // The desktop's launcher ends the proxy when the owner turns routing off, and finds a running one by this command line.
 const KEEP_PROXY = `while pgrep -fx "${BRIDGE}" >/dev/null; do
-  curl -fsS -m 2 ${PROXY}/ready >/dev/null 2>&1 || (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 &)
+  if ! curl -fsS -m 2 ${PROXY}/ready >/dev/null 2>&1; then
+    if [ -x /usr/local/sbin/browser-proxy ]; then
+      (setsid nohup /usr/local/sbin/browser-proxy >/tmp/agy-proxy.log 2>&1 &)
+    else
+      (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 &)
+    fi
+  fi
   sleep 5
 done`;
 

@@ -1,0 +1,65 @@
+namespace cloud_agent_guest
+
+priv fn basename_of(path: str) -> str {
+    let last: Option<u64> = Option.None
+    for i in 0u64..path.len() {
+        if path.byte(i) == 47u8 { last = Option.Some(i) }
+    }
+    match last {
+        .Some(i) => path[i + 1u64..path.len()].clone(),
+        .None => path.clone(),
+    }
+}
+
+priv fn resolve_command() -> (str, Vec<str>) needs { std.sys.Env } {
+    let args: Vec<str> = std.os.args()
+    let prog: str = match std.sys.Env.arg0_bytes() {
+        .Some(b) => try { basename_of(b.to_str()?) } catch { _ => "" },
+        .None => "",
+    }
+    if prog == "workspace-files" || prog == "read-image" {
+        return (prog, move args)
+    }
+    if args.len() == 0u64 {
+        return ("", [])
+    }
+    let sub: str = args[0].clone()
+    let rest: Vec<str> = []
+    for i in 1u64..args.len() {
+        rest.push(args[i].clone())
+    }
+    (sub, move rest)
+}
+
+pub fn main() {
+    let (sub, rest): (str, Vec<str>) = provide { std.sys.Host } { resolve_command() }
+    let code: i32 = if sub == "workspace-files" {
+        if rest.len() > 0u64 && rest[0] == "scan" {
+            provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, PosixSys } {
+                run_workspace_files(rest)
+            }
+        } else {
+            provide { std.sys.Host, std.tasks.Tasks = std.tasks.Tasks.Deterministic, std.os.Libc, PosixSys } {
+                run_workspace_files(rest)
+            }
+        }
+    } else if sub == "read-image" {
+        provide { std.sys.Host, PosixSys } {
+            run_read_image(rest)
+        }
+    } else {
+        provide { std.sys.Host } {
+            if sub.len() == 0u64 {
+                std.sys.Stdio.eprintln("usage: cloud-agent-guest <workspace-files|read-image> [args...]")
+            } else {
+                std.sys.Stdio.eprintln("unknown subcommand: ${sub}")
+            }
+        }
+        1i32
+    }
+    if code != 0i32 {
+        provide { std.sys.Host } {
+            std.sys.Process.exit(code.to_u8())
+        }
+    }
+}
