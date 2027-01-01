@@ -10897,12 +10897,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       until(
         `document.querySelector(".group h2 button").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
       );
-    const middleOf = async (which: string) => {
+    /** How far the cloud that reacts is from its place in the bar. */
+    const strays = async () => {
       const { value } = await page.run(`(() => {
-        const { left, top, width, height } = document.querySelector(\`.list \${${JSON.stringify(which)}}\`).getBoundingClientRect();
-        return [left + width / 2, top + height / 2].map(Math.round).join();
+        const [home, now] = ["[data-cloud-home]", ".pulled > div"].map((one) => {
+          const { left, top, width, height } = document.querySelector(\`.list \${one}\`).getBoundingClientRect();
+          return { x: left + width / 2, y: top + height / 2 };
+        });
+        return Math.hypot(now.x - home.x, now.y - home.y);
       })()`);
-      return String(value);
+      return Number(value);
     };
     /** The one cloud in sight: that of the bar, one on its way, or the one that holds the heading. */
     const isOut = (which: ".cloud-button" | ".pulled > div" | ".tugging") =>
@@ -10912,7 +10916,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await until(`${rowNamed("Mend the fence")} !== undefined`);
       await isOut(".cloud-button");
-      const home = await middleOf("[data-cloud-home]");
       await finger("touchstart");
       await pull(8);
       await isOut(".cloud-button");
@@ -10925,7 +10928,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".pulled").getAnimations({ subtree: true }).length === 0`,
       );
       await isOut(".pulled > div");
-      expect(await middleOf(".pulled > div")).toBe(home);
+      expect(await strays()).toBeLessThan(1);
       await tugs(false);
       await pull(120);
       await isOut(".tugging");
