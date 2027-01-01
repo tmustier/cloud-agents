@@ -7744,11 +7744,7 @@ export class Agent extends DurableObject<Env> {
       }
       await this.#takeTitle(title);
       await this.#report(record);
-      this.#suggesting.start(
-        ended.through,
-        (suggesting) => this.#suggestNext(record, suggesting),
-        () => {},
-      );
+      this.#startSuggesting(record);
     };
     if (
       answer !== undefined &&
@@ -7839,6 +7835,7 @@ export class Agent extends DurableObject<Env> {
       });
       if (changed) {
         await this.#report(record);
+        this.#suggestHeld(record);
       }
       return;
     }
@@ -7851,6 +7848,35 @@ export class Agent extends DurableObject<Env> {
       truncated: answer?.message.stopReason === "length",
     });
     await commitVerdict(judged, title, isStillOpen, undefined, answer?.text ?? "", run.at);
+  }
+
+  #startSuggesting(record: AgentRecord): void {
+    const outcome = settledOutcomeOf(this.#turn());
+    if (outcome !== undefined) {
+      this.#suggesting.start(
+        outcome.through,
+        (signal) => this.#suggestNext(record, signal),
+        () => {},
+      );
+    }
+  }
+
+  #suggestHeld(record: AgentRecord): void {
+    if (settledOutcomeOf(this.#turn())?.repliesHeld === true) {
+      this.#startSuggesting(record);
+    }
+  }
+
+  /** An agent below this one came to rest, and has handed over what it owed. */
+  async helperRested(): Promise<void> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record === undefined || activeRunOf(this.#turn()) !== undefined) {
+      return;
+    }
+    this.#suggestHeld(record);
+    if (record.parentId !== undefined) {
+      await exports.Agent.getByName(record.parentId).helperRested();
+    }
   }
 
   /** Has the agent's own model write what its owner may want to send next, where the answer to them leaves that open. */
@@ -7866,6 +7892,10 @@ export class Agent extends DurableObject<Env> {
     const beforeThrough = isOpen(this.#turn());
     const { answer } = await this.#lastSaid.get();
     if (beforeThrough === undefined || answer === undefined) {
+      return;
+    }
+    if (await this.#controlFor(record.owner).isWorkBelow(record.owner, record.id)) {
+      this.#applyTurn({ kind: "repliesHeld", through: beforeThrough });
       return;
     }
     const { provider, model: id } = answer.message;
@@ -8139,14 +8169,12 @@ export class Agent extends DurableObject<Env> {
     const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
     const ended = !busy && pendingOps.size === 0;
     const how = failure !== undefined ? "failed" : aborted ? "aborted" : "answered";
+    const hasJustEnded = ended && activeRunOf(this.#turn()) !== undefined;
     const settled = ended ? await this.#settleRun(record, how) : undefined;
     if (failure !== undefined) {
       this.#logOutOfMemory(failure);
     }
     await this.#report(record);
-    if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
-      await this.sandbox.saveWorkspace().catch(() => {});
-    }
     const control = this.#controlFor(record.owner);
 
     const { sql } = this.ctx.storage;
@@ -8237,6 +8265,14 @@ export class Agent extends DurableObject<Env> {
       },
       { has: (id) => pendingOps.has(answeredBy(id)) },
     );
+    if (hasJustEnded && record.parentId !== undefined) {
+      await exports.Agent.getByName(record.parentId)
+        .helperRested()
+        .catch(() => {});
+    }
+    if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
+      await this.sandbox.saveWorkspace().catch(() => {});
+    }
     if (
       this.#overtakes.hasPending() &&
       !(await this.#settleInOrder(() => this.#overtakeApprovals(record.owner)))

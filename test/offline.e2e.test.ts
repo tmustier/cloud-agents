@@ -7110,6 +7110,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
+  it("offers what to write next only once the helpers of an agent are done", async () => {
+    const offered = ["now do the second town too", "why is the second town left open?"];
+    const release = (name: string) => worker.api("POST", "/offline/release", { name });
+    const towns = `towns-${crypto.randomUUID()}`;
+    const task = `/refuse ${JSON.stringify({ times: 1, status: 429, until: towns })}\n/reply ${JSON.stringify("Found both.\n/quiet")}`;
+    const answer = `/reply ${JSON.stringify("A helper is on it. Left open: the second town.")}`;
+    const id = await start(`/agent_start ${JSON.stringify({ task, name: "Scout" })}\n${answer}`);
+    const line = async () => {
+      const row = await listing(id);
+      return { status: row?.["status"], replies: row?.["replies"], unread: row?.["unread"] };
+    };
+    const held = { status: "idle", replies: [], unread: true };
+    await vi.waitFor(async () => expect(await line()).toEqual(held), WAIT);
+    await expect(
+      vi.waitFor(async () => expect((await line()).replies).not.toEqual([]), { timeout: 3000 }),
+    ).rejects.toThrow();
+    await release(towns);
+    await says(id, "assistant", "NO_REPLY");
+    await vi.waitFor(async () => expect((await line()).replies).toEqual(offered), WAIT);
+
+    const child = (await rows("/agents")).find((row) => row["parentId"] === id);
+    const more = `more-${crypto.randomUUID()}`;
+    await worker.api("POST", `/agents/${String(child?.["id"])}/messages`, {
+      text: `/refuse ${JSON.stringify({ times: 1, status: 429, until: more })}\n/reply "Looked again"`,
+    });
+    await worker.api("POST", `/agents/${id}/messages`, { text: answer });
+    const before = (await rows(`/agents/${id}/transcript`)).length;
+    await vi.waitFor(async () => expect(await line()).toEqual(held), WAIT);
+    await release(more);
+    await vi.waitFor(async () => expect((await line()).replies).toEqual(offered), WAIT);
+    expect((await rows(`/agents/${id}/transcript`)).length).toBeLessThanOrEqual(before + 1);
+  });
+
   it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
     const id = await start(
       ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),

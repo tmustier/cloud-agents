@@ -551,3 +551,53 @@ it("clears suggested replies for non-owed runs and applies repliesSuggested only
     }).state,
   ).toBe(suggested);
 });
+
+const endedFrom = (from: TurnState, at: number, through: number, byOwner: boolean) =>
+  [
+    {
+      kind: "runStarted",
+      text: "Research the towns",
+      owed: byOwner,
+      byOwner,
+      source: byOwner ? "user" : "child_result",
+      at,
+    } as const,
+    { kind: "runEnded", end: "answered", through, isChild: false, now: at + 1 } as const,
+  ].reduce<TurnState>((state, event) => transitionTurn(state, event).state, from);
+
+it("holds suggested replies while helpers work, across quiet wakes, until some are written or none fit", () => {
+  const answered = transitionTurn(endedFrom(INITIAL_TURN_STATE, 10, 5, true), {
+    kind: "verdictApplied",
+    runAt: 10,
+    endedThrough: 5,
+    verdict: { needsAnswer: false, replies: [], line: "Two helpers are on it" },
+    targetText: "Two helpers are on it",
+    priorAt: 10,
+    hadAsksAtEnd: false,
+    currentAsks: [],
+    isChild: false,
+    now: 12,
+  }).state;
+  expect(transitionTurn(answered, { kind: "repliesHeld", through: 4 }).state).toBe(answered);
+  const held = transitionTurn(answered, { kind: "repliesHeld", through: 5 }).state;
+  expect(settledOutcomeOf(held)).toMatchObject({ replies: [], repliesHeld: true });
+  const quiet = transitionTurn(endedFrom(held, 20, 9, false), {
+    kind: "quietSettled",
+    runAt: 20,
+    endedThrough: 9,
+    answer: "NO_REPLY",
+    currentAsks: [],
+  }).state;
+  expect(settledOutcomeOf(quiet)).toMatchObject({ through: 9, replies: [], repliesHeld: true });
+  for (const replies of [["Compare the two"], []]) {
+    const said = transitionTurn(quiet, {
+      kind: "repliesSuggested",
+      through: 9,
+      replies,
+      hasAsks: false,
+    }).state;
+    expect(settledOutcomeOf(said)?.replies).toEqual(replies);
+    expect(settledOutcomeOf(said)?.repliesHeld).toBeUndefined();
+  }
+  expect(settledOutcomeOf(endedFrom(held, 30, 12, true))).toBeUndefined();
+});

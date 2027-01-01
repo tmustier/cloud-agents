@@ -40,6 +40,8 @@ export type SettledOutcome = Ended & {
   readonly needsAnswer: boolean;
   readonly unsure?: boolean;
   readonly replies: ReadonlyArray<string>;
+  /** What the owner may write next is still to be suggested, once the agents below this one are done. */
+  readonly repliesHeld?: true;
   readonly quietSince?: number;
 };
 
@@ -150,6 +152,7 @@ export type TurnEvent =
       readonly delivered: boolean;
       readonly now: number;
     }
+  | { readonly kind: "repliesHeld"; readonly through: number }
   | {
       readonly kind: "repliesSuggested";
       readonly through: number;
@@ -481,6 +484,7 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
         owed: before?.outcome.owed === true,
         needsAnswer: quiet.needsAnswer,
         replies: quiet.replies,
+        ...(before?.outcome.repliesHeld === true && { repliesHeld: true }),
         ...(quiet.unsure !== undefined && { unsure: quiet.unsure }),
         ...(quiet.quietSince !== undefined && { quietSince: quiet.quietSince }),
         ...(event.refreshedLine !== undefined
@@ -520,6 +524,20 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
       return { state: withQuestion(nextPhase, state.openQuestion), effects: NO_EFFECTS };
     }
 
+    case "repliesHeld": {
+      if (
+        phase.kind !== "settled" ||
+        phase.outcome.through !== event.through ||
+        !phase.outcome.owed ||
+        phase.outcome.replies.length > 0 ||
+        phase.outcome.repliesHeld === true
+      ) {
+        return { state, effects: NO_EFFECTS };
+      }
+      const nextPhase: TurnPhase = { ...phase, outcome: { ...phase.outcome, repliesHeld: true } };
+      return { state: withQuestion(nextPhase, state.openQuestion), effects: NO_EFFECTS };
+    }
+
     case "repliesSuggested": {
       if (
         phase.kind !== "settled" ||
@@ -527,13 +545,14 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
         !phase.outcome.owed ||
         phase.outcome.replies.length > 0 ||
         event.hasAsks ||
-        event.replies.length === 0
+        (event.replies.length === 0 && phase.outcome.repliesHeld !== true)
       ) {
         return { state, effects: NO_EFFECTS };
       }
+      const { repliesHeld: _, ...outcome } = phase.outcome;
       const nextPhase: TurnPhase = {
         ...phase,
-        outcome: { ...phase.outcome, replies: [...event.replies] },
+        outcome: { ...outcome, replies: [...event.replies] },
       };
       return { state: withQuestion(nextPhase, state.openQuestion), effects: NO_EFFECTS };
     }

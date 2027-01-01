@@ -4859,8 +4859,12 @@ export class Control extends DurableObject<Env> {
 
   /** Whether a watch, a schedule or an agent below it that is at work may still wake `id`. */
   mayWake(owner: string, id: string): boolean {
-    const { members, waiting } = this.archivePlan(owner, id);
-    return waiting.length > 0 || members.some((member) => member.id !== id && member.busy);
+    return this.archivePlan(owner, id).waiting.length > 0 || this.isWorkBelow(owner, id);
+  }
+
+  /** Whether an agent that `id` started, or one of theirs, is at work. */
+  isWorkBelow(owner: string, id: string): boolean {
+    return this.archivePlan(owner, id).members.some((member) => member.id !== id && member.busy);
   }
 
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
