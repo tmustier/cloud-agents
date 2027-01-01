@@ -1071,10 +1071,18 @@ const answered = (id, text, at) => ({
   cached: 0.93,
 });
 
+/** As the Worker sends them: what isn't text, as JSON. */
+const asText = (args) =>
+  Object.fromEntries(
+    Object.entries(args).map(([name, value]) => [
+      name,
+      typeof value === "string" ? value : JSON.stringify(value),
+    ]),
+  );
 const calls = (id, callId, name, args, at) => ({
   id,
   role: "assistant",
-  parts: [{ type: "tool_call", callId, name, arguments: args }],
+  parts: [{ type: "tool_call", callId, name, arguments: asText(args) }],
   at,
 });
 const results = (id, callId, name, text, at) => ({
