@@ -513,26 +513,24 @@ export abstract class RemoteMachine implements SandboxMachine {
             ...(count > 1 ? pieces : []),
           ],
     );
-    const code = await finish.exitCode;
+    const { exitCode, stderr } = await finish.output();
     if (failed) {
       throw failed.reason;
     }
-    if (code !== 0) {
-      throw new Error(`${this.label} got another size of file than was sent`);
+    if (exitCode !== 0) {
+      const said = new TextDecoder().decode(stderr).trim();
+      throw new Error(said || `${this.label} got another size of file than was sent`);
     }
-    if (this.options.measured) {
-      const timed = { uploadMs: uploaded - begun, joinMs: Date.now() - uploaded };
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(
-        JSON.stringify({
-          event: "file_parts",
-          provider: this.instance,
-          lanes,
-          size: source.size,
-          ...timed,
-        }),
-      );
-    }
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({
+        event: "file_uploaded",
+        provider: this.instance,
+        size: source.size,
+        uploadMs: uploaded - begun,
+        joinMs: Date.now() - uploaded,
+      }),
+    );
   }
   protected daemonScript() {
     return `mkdir -p /workspace /usr/local/bin

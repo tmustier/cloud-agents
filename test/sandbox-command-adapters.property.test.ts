@@ -9,7 +9,10 @@ import { fc } from "./property.ts";
 const unused = async () => {
   throw new Error("unexpected request");
 };
-const machineProcess = async () => fake<MachineProcess>({ exitCode: Promise.resolve(0) });
+const machineProcess = async () =>
+  fake<MachineProcess>({
+    output: async () => ({ exitCode: 0, stdout: new ArrayBuffer(0), stderr: new ArrayBuffer(0) }),
+  });
 const options = {
   load: () => ({ id: "vm", cpu: 2, memory: 2048, until: null }),
   save() {},
