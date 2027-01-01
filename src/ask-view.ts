@@ -326,7 +326,7 @@ export function addedTo(message: string, args: JsonObject, draft?: JsonObject): 
     // An answer's addresses are Gmail's own to find, so that it names them alone only if the call did.
     const isFound = args["messageId"] !== undefined && args[name.toLowerCase()] === undefined;
     if (!seen.has(name) && !isFound && onCard.get(name) !== "") {
-      added.push(`It doesn’t name ${name}: ${words(letter[name.toLowerCase()] ?? "")}`);
+      added.push(`Missing ${name}: ${words(letter[name.toLowerCase()] ?? "")}`);
     }
   }
   const note = GMAIL_NOTE.exec(text)?.[1];

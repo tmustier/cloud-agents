@@ -587,8 +587,8 @@ export function ApprovalCard({
               <>
                 <p className="quiet">
                   {approval.draft?.["mail"] === "gmail"
-                    ? "What Gmail says"
-                    : "What the service says"}
+                    ? "Note from Gmail"
+                    : "Note from your email service"}
                 </p>
                 <div className="letter" data-plain="">
                   {says}
