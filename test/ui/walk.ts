@@ -11,6 +11,7 @@ import {
   turnWhileCompacting,
   writeAtTheEnd,
 } from "./return.ts";
+import { sendMessage } from "./send-message.ts";
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
 
@@ -33,6 +34,7 @@ export async function walk(url: string, seed: number): Promise<boolean> {
     backWhileLoading,
     leaveAfterViews,
     dragMenu,
+    sendMessage,
   ];
   let broken = 0;
   try {

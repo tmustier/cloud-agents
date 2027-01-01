@@ -2385,10 +2385,9 @@ const longChat = (at) =>
     .flat()
     .map((entry, index) => ({ ...entry, id: index + 1 }));
 
-/** Entries are numbered from 1. */
 const withEnd = (one) => ({
   ...one,
-  ...(one.status !== "running" && { saidThrough: entriesOf(one).length }),
+  ...(one.status !== "running" && { saidThrough: entriesOf(one).at(-1)?.id ?? 0 }),
 });
 let longAnswer;
 const live = (id) => {

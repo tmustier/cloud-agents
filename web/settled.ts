@@ -28,3 +28,12 @@ export function repliesAt(
       : newest;
   return agent.saidThrough === through || agent.saidThrough === newest ? (agent.replies ?? []) : [];
 }
+
+/** Whether the list has heard of the chat's last answer, and so of what it asks. */
+export function isInList(
+  agent: Pick<AgentRow, "saidThrough"> | undefined,
+  entries: ReadonlyArray<Pick<TimelineEntry, "id" | "role">> | undefined,
+): boolean {
+  const answer = entries?.findLast((entry) => entry.role === "assistant")?.id ?? 0;
+  return agent?.saidThrough !== undefined && agent.saidThrough >= answer;
+}

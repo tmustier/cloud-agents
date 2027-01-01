@@ -18,7 +18,7 @@ An agent can put a specific decision to its owner with `ask_owner`. This makes a
 | The agent’s `where_it_stands` | A “Topics” strip at the top of the chat (from two topics on) | Opens a panel grouped by state with “Reply” buttons on active topics. |
 | An answer that ends on a yes/no question | “Yes” and “No” after the answer | Sends at once. |
 | Any other answer to the owner | Up to three messages they may want to send next, after the answer, written as they write | Goes into the message box to edit or send. |
-| Finished work on a tracked branch | Archive can appear after the answer | The same action as Archive in the header. See [Archiving](archiving.md). |
+| Finished work on a tracked branch | Archive can appear after the answer, once the list has heard of it and it asks nothing | The same action as Archive in the header. See [Archiving](archiving.md). |
 
 There are no reply buttons in the list. A list row can say what is being asked; open the chat or Focus to answer.
 

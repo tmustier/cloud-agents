@@ -155,7 +155,7 @@ import type { ChatViewportMode } from "./chat-viewport.ts";
 import { rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
-import { repliesAt, settledEntry } from "./settled.ts";
+import { isInList, repliesAt, settledEntry } from "./settled.ts";
 import { Standing } from "./standing.tsx";
 import { startedPath, startedSummary } from "./started.ts";
 import { StartedView } from "./started-view.tsx";
@@ -2135,6 +2135,7 @@ export function Chat({
                 onArchive={
                   isLanded &&
                   displayed !== undefined &&
+                  isInList(agent, known?.entries) &&
                   plan !== undefined &&
                   !plan.busy &&
                   plan.ends.length === 0 &&

@@ -6804,14 +6804,17 @@ img[data-awaited] {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  margin-block-start: -20px;
   transition:
     grid-template-rows var(--semantic-transition-movement-indicator),
+    margin-block-start var(--semantic-transition-movement-indicator),
     opacity var(--semantic-transition-fade),
     visibility var(--semantic-transition-movement-indicator-duration) allow-discrete;
 }
 
 .next-wrap[data-open] {
   grid-template-rows: 1fr;
+  margin-block-start: 0;
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -6897,6 +6900,7 @@ img[data-awaited] {
 
 .chat:has(> .dock .field:not([data-empty])) .next-wrap {
   grid-template-rows: 0fr;
+  margin-block-start: -20px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -7734,6 +7738,18 @@ dialog.later h2 {
   .spoken:not([data-acts]):nth-last-child(n + 2 of .spoken) > .acts {
     display: none;
   }
+
+  .said[data-leaving] {
+    position: relative;
+  }
+
+  .said[data-leaving] > .acts:not(:has(button)) {
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline-end: 16px;
+    min-block-size: 20px;
+    white-space: nowrap;
+  }
 }
 
 @media (pointer: coarse) {
@@ -7770,6 +7786,10 @@ dialog.later h2 {
 
 .said .acts {
   justify-content: flex-end;
+}
+
+.said[data-leaving] > .acts {
+  min-block-size: 24px;
 }
 
 .start {

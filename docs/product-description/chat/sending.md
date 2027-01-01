@@ -34,7 +34,7 @@ stateDiagram-v2
 
 ### Starting
 
-Press Send or use the [keyboard](composing.md#text-and-keys). A blank message, a file that failed to upload, active recording or a voice-recording/model mismatch blocks submission. In the archive the box first says “Send to restore”; sending reactivates just the recipient. In an existing chat the page clears the editor, follows the end and shows a right-hand bubble with “Sending…”. The list may show work before the server has accepted it. The owner can type again immediately. The [new-agent screen](../start/new-agent.md) clears in the same way and hands the task to the outbox.
+Press Send or use the [keyboard](composing.md#text-and-keys). A blank message, a file that failed to upload, active recording or a voice-recording/model mismatch blocks submission. In the archive the box first says “Send to restore”; sending reactivates just the recipient. In an existing chat the page clears the editor, follows the end and shows a right-hand bubble with “Sending…”, on a touch screen in the gap below it, so that the chat stays where it is as the message arrives. The list may show work before the server has accepted it. The owner can type again immediately. The [new-agent screen](../start/new-agent.md) clears in the same way and hands the task to the outbox.
 
 The queue option is available while busy or another send is on its way. Hold the arrow for 380 ms, right-click it, or use Alt+Enter on desktop. The shortcut queues directly. The menu item says “Queue after this run”. A move of more than 10 px before the hold takes cancels the hold. The menu can be dismissed without sending. Normal Send always asks to steer, including a quick second press before the page has seen the run start.
 
