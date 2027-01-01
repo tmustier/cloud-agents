@@ -11848,7 +11848,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await page.run(LIVE_VOICE);
       await until(
-        `document.querySelector('.reply-ways [aria-label^="Dictate a reply to"]') !== null`,
+        `document.querySelector('.reply-ways [aria-label^="Dictate a reply to"]') !== null && document.querySelector(".focus-card")?.getAnimations().every((a) => a.playState !== "running")`,
       );
       await page.pressAt('.reply-ways [aria-label^="Dictate a reply to"]', 12);
       await until(`document.querySelector(".reply-box .voice")?.innerText.includes("Finish")`);
