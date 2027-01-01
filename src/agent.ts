@@ -360,7 +360,7 @@ import type {
   RunFailure,
 } from "./protocol";
 import { EntryView } from "./entry-view";
-import { endedOnFailedStep, lastSaid, previousAnswer } from "./last-said";
+import { endedOnFailedStep, lastSaid, previousAnswer, saidInRun } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
 import { earlierContext } from "./earlier-context";
@@ -1624,7 +1624,10 @@ export class Agent extends DurableObject<Env> {
           }
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
-        const sourceOfRun = () => activeRunOf(this.#turn())?.source;
+        const sourceOfRun = () => {
+          const run = activeRunOf(this.#turn());
+          return run?.byOwner === true ? "user" : run?.source;
+        };
         this.#models.setProvider(
           providerWithOwnContext(
             providerWithoutRambling(this.#antigravityProvider(images), sourceOfRun),
@@ -7851,6 +7854,7 @@ export class Agent extends DurableObject<Env> {
       }
       const shouldRecover =
         carry?.unjudged !== undefined ||
+        startTurn.phase.quiet === undefined ||
         (carry?.before === undefined && answer.text === NO_REPLY && run.source !== "user");
       if (shouldRecover) {
         const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
@@ -8038,12 +8042,16 @@ export class Agent extends DurableObject<Env> {
     record: AgentRecord,
     end: "answered" | "failed" | "aborted",
   ): Promise<number | undefined> {
-    const { through, answer } = await this.#lastSaid.get();
+    const said = await this.#lastSaid.get();
+    const { through, answer } = said;
     const run = activeRunOf(this.#turn());
     if (run === undefined) {
       return undefined;
     }
-    const quiet = this.#quietIn(answer, run);
+    const { phase } = this.#turn();
+    const carry = "carry" in phase ? phase.carry : undefined;
+    const isNews = carry?.unjudged === undefined && saidInRun(said, run, carry?.before?.outcome);
+    const quiet = isNews ? undefined : this.#quietIn(answer, run);
     const { effects } = this.ctx.storage.transactionSync(() => {
       if (end === "aborted") {
         applyAskSet(this.ctx.storage.kv, { kind: "aborted" });

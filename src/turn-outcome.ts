@@ -230,6 +230,9 @@ function carryFor(phase: TurnPhase, byOwner: boolean): Carry | undefined {
     case "running":
       return phase.carry;
     case "judging": {
+      if (phase.quiet !== undefined) {
+        return phase.carry ?? {};
+      }
       const unjudged: Unjudged = {
         asked: phase.run.text,
         at: phase.run.at,

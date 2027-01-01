@@ -148,6 +148,7 @@ describe("a model that was woken and has nothing to say", () => {
   });
 });
 
+const user = (content: string) => ({ role: "user" as const, content, timestamp: 0 });
 const from = (source: string) => `[source=${source} author=Bash requester=bash]\n\nIt ended.`;
 const textAfter = async (text: string, asked: string, sourceOfRun?: () => string) =>
   (await reply(fauxAssistantMessage(text), asked, sourceOfRun)).said.content;
@@ -188,6 +189,25 @@ describe("a model that says something before NO_REPLY", () => {
     ]) {
       expect(await textAfter(said + end, asked)).toMatchObject([{ text: said }]);
     }
+  });
+
+  it("keeps an answer to its owner that news joined while it was at work", async () => {
+    const { provider, getModel, setResponses } = faux();
+    const models = createModels();
+    models.setProvider(providerWithoutRambling(provider));
+    const replyTo = async (
+      ...messages: ReadonlyArray<ReturnType<typeof user> | AssistantMessage>
+    ) => {
+      setResponses([fauxAssistantMessage(`${STATUS}\n\nNO_REPLY`)]);
+      return (await models.completeSimple(getModel(), { messages: [...messages] })).content;
+    };
+    const question = user("Do the pictures hold up?");
+    const news = user(from("child_result"));
+    const step = fauxAssistantMessage([fauxToolCall("look", {})], { stopReason: "toolUse" });
+    expect(await replyTo(question, step, news)).toMatchObject([{ text: STATUS }]);
+    expect(await replyTo(question, fauxAssistantMessage("Yes"), news)).toMatchObject([
+      { text: "NO_REPLY" },
+    ]);
   });
 
   it("leaves a sentence about it alone", async () => {

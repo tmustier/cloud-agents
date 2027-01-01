@@ -22,17 +22,30 @@ const ENDS_SILENT = new RegExp(`(?:\\n\\s*|(?<=[^\\s\\w\`]))${NO_REPLY}\\s*$`);
 /** News that nobody waits for an answer to. */
 const EVENTS: ReadonlySet<string> = new Set(["schedule", "webhook", "watchdog", "child_result"]);
 
-/** What the model answers: a message of the run, which a compaction can have taken out of `messages`. */
-function sourceOf(
-  messages: ReadonlyArray<Pick<Message, "role" | "content">>,
+/** Where each message comes from that the model has yet to answer, newest first. `ofRun` says it for those compacted. */
+function sourcesOf(
+  messages: ReadonlyArray<Message>,
   ofRun: () => string | undefined,
-): string {
-  const content = messages.findLast(({ role }) => role === "user")?.content ?? "";
-  const text =
-    (typeof content === "string" ? content : content.find((part) => part.type === "text")?.text) ??
-    "";
-  const source = text.startsWith(SUMMARY) ? ofRun() : /^\[source=([\w-]+) /.exec(text)?.[1];
-  return source ?? "user";
+): ReadonlyArray<string> {
+  const answered = messages.findLastIndex(
+    (message) =>
+      message.role === "assistant" &&
+      message.stopReason === "stop" &&
+      !message.content.some((part) => part.type === "toolCall"),
+  );
+  const sources = messages.slice(answered + 1).flatMap((message) => {
+    if (message.role !== "user") {
+      return [];
+    }
+    const { content } = message;
+    const text =
+      (typeof content === "string"
+        ? content
+        : content.find((part) => part.type === "text")?.text) ?? "";
+    const source = text.startsWith(SUMMARY) ? ofRun() : /^\[source=([\w-]+) /.exec(text)?.[1];
+    return [source ?? "user"];
+  });
+  return sources.toReversed();
 }
 
 const withText = (message: AssistantMessage, text: string): AssistantMessage => {
@@ -50,25 +63,29 @@ const withText = (message: AssistantMessage, text: string): AssistantMessage => 
  * `message`, which calls no tool, as it was meant when it has `NO_REPLY` and more; undefined when it is fine as it is.
  *
  * - Nothing but `NO_REPLY` is left of one that begins with it, unless the owner asked: they may ask what it is.
- * - A line of status before it goes too when only news woke the agent. It would pass for an answer, and have a thread
- *   come back to its owner who had read it.
+ * - A line of status before it goes too when nothing but news waits for an answer. It would pass for an answer, and
+ *   have a thread come back to its owner who had read it.
  * - Anything else before it is an answer, which keeps its words and loses the `NO_REPLY`.
  */
-function asMeant(message: AssistantMessage, source: string): AssistantMessage | undefined {
+function asMeant(
+  message: AssistantMessage,
+  sources: ReadonlyArray<string>,
+): AssistantMessage | undefined {
   if (message.content.some((part) => part.type === "toolCall")) {
     return undefined;
   }
   const text = textOf(message);
   if (STARTS_SILENT.test(text)) {
-    return source === "user" ? undefined : withText(message, NO_REPLY);
+    return (sources[0] ?? "user") === "user" ? undefined : withText(message, NO_REPLY);
   }
   const end = message.stopReason === "length" ? null : ENDS_SILENT.exec(text);
   if (end === null) {
     return undefined;
   }
   const said = text.slice(0, end.index).trimEnd();
+  const isNews = sources.length > 0 && sources.every((source) => EVENTS.has(source));
   const isStatus = !said.includes("\n") && !said.includes("?");
-  return withText(message, EVENTS.has(source) && isStatus ? NO_REPLY : said);
+  return withText(message, isNews && isStatus ? NO_REPLY : said);
 }
 
 /**
@@ -95,7 +112,7 @@ export function providerWithoutRambling<TApi extends Api>(
       return lazyStream(model, async () =>
         withoutRambling(
           provider.streamSimple(model, context, { ...options, signal }),
-          (message) => asMeant(message, sourceOf(context.messages, sourceOfRun)),
+          (message) => asMeant(message, sourcesOf(context.messages, sourceOfRun)),
           () => repeating.abort(),
         ),
       );

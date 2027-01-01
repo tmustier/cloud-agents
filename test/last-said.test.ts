@@ -2,7 +2,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vite-plus/test";
 import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move";
 import { rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model";
-import { endedOnFailedStep, lastSaid, previousAnswer } from "../src/last-said";
+import { endedOnFailedStep, lastSaid, previousAnswer, saidInRun } from "../src/last-said";
 import { leftUndone } from "../src/plan";
 import { judge, outcomeAlert } from "../src/outcome";
 import { IDLE } from "../src/timeline";
@@ -117,6 +117,19 @@ it("finds the prior non-quiet answer and what it answered when a later wake ends
     asked: "Upgrade the library",
   });
   expect(previousAnswer([quiet, webhook], 5)).toBeUndefined();
+});
+
+it("knows an answer that the same run gave before it had nothing to add", () => {
+  const webhook = { ...asked, id: 4, data: { source: "webhook" } };
+  const said3 = entry(3, said("It is live."));
+  const end = lastSaid([entry(5, said("NO_REPLY")), webhook, said3, asked]);
+  expect(saidInRun(end, { byOwner: true }, undefined)).toBe(true);
+  expect(saidInRun(end, { byOwner: false }, { through: 2 })).toBe(true);
+  expect(saidInRun(end, { byOwner: false }, { through: 3 })).toBe(false);
+  expect(saidInRun(end, { byOwner: false }, undefined)).toBe(false);
+  const unanswered = [entry(6, said("NO_REPLY")), webhook, { ...asked, id: 4 }, said3, asked];
+  expect(saidInRun(lastSaid(unanswered), { byOwner: true }, undefined)).toBe(false);
+  expect(lastSaid([said3, asked]).earlier).toBeUndefined();
 });
 
 const result = (id: number, isError: boolean) => ({

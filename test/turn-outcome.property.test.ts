@@ -235,6 +235,44 @@ it("quiet wakes preserve scheduled alerts, keep quietSince anchored, and block s
   );
 });
 
+const step = (state: TurnState, event: Parameters<typeof transitionTurn>[1]) =>
+  transitionTurn(state, event).state;
+
+it("keeps what stood before a burst of quiet wakes, each starting while the last is judged", () => {
+  const ends = (state: TurnState, through: number, quiet?: string) =>
+    step(state, {
+      kind: "runEnded",
+      end: "answered",
+      through,
+      isChild: false,
+      now: through * 10,
+      ...(quiet !== undefined && { quiet }),
+    });
+  const wakes = (state: TurnState, at: number, byOwner = false) =>
+    step(state, { kind: "runStarted", text: "", owed: true, byOwner, source: "webhook", at });
+  const unjudged = ends(wakes(INITIAL_TURN_STATE, 10, true), 2);
+  const settled = step(unjudged, {
+    kind: "verdictApplied",
+    runAt: 10,
+    endedThrough: 2,
+    verdict: { needsAnswer: true, replies: [], line: "Ship it?" },
+    targetText: "Ship it?",
+    priorAt: 10,
+    hadAsksAtEnd: false,
+    currentAsks: [],
+    isChild: false,
+    now: 25,
+  });
+  for (const from of [settled, unjudged]) {
+    const once = ends(wakes(from, 30), 4, NO_REPLY);
+    const twice = ends(wakes(once, 50), 6, NO_REPLY);
+    expect("carry" in twice.phase && twice.phase.carry).toEqual(
+      "carry" in once.phase && once.phase.carry,
+    );
+    expect(reportProjectionOf(twice).outcome).toMatchObject({ quietSince: 2, owed: true });
+  }
+});
+
 it("rejects stale verdicts, stale quiet settlements, and stale alert delivery confirmations", () => {
   let state: TurnState = transitionTurn(INITIAL_TURN_STATE, {
     kind: "runStarted",

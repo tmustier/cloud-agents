@@ -312,6 +312,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       WAIT,
     );
 
+  const fromGitHub = async (id: string, text: string) =>
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text,
+      source: "webhook",
+      author: "GitHub",
+    });
+
   const decline = (key: unknown, reason?: string) =>
     worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason });
 
@@ -3127,6 +3134,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
       ({ role }) => role === "assistant",
     );
     expect(last?.["text"]).toBe(report);
+  });
+
+  it("keeps an answer as news when news that was queued behind it leaves nothing to add", async () => {
+    const newsBehind = async (id: string) => {
+      const waiting = await approval(id);
+      const before = await agent(id);
+      await worker.api("POST", `/agents/${id}/seen`, {
+        through: Number(before?.["saidThrough"] ?? 0),
+      });
+      await fromGitHub(id, "The checks ended\n/quiet");
+      await worker.api("POST", `/approvals/${String(waiting)}`, {
+        allow: false,
+        reason: "not today",
+      });
+      await says(id, "assistant", "NO_REPLY");
+      await vi.waitFor(async () => {
+        const now = await agent(id);
+        expect(now).toMatchObject({ status: "idle", unread: true });
+        expect(String(now?.["activity"])).toContain("It returned");
+        expect(Number(now?.["saidAt"])).toBeGreaterThan(Number(before?.["saidAt"] ?? 0));
+      }, WAIT);
+    };
+    const asked = await start(`Is it live?\n${mail("queued@example.com")}`);
+    await newsBehind(asked);
+    const read = await start("Release it");
+    await vi.waitFor(async () => expect((await agent(read))?.["unread"]).toBe(true), WAIT);
+    await fromGitHub(read, `The release ended\n${mail("behind@example.com")}`);
+    await newsBehind(read);
   });
 
   it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {

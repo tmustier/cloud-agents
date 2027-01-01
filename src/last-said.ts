@@ -1,6 +1,8 @@
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { isQuiet, textOf } from "./outcome";
+import type { Ended } from "./outcome";
+import { isJsonObject } from "./parse";
 import { toTimelineEntry } from "./timeline-view";
 
 type Entry = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
@@ -40,7 +42,12 @@ function latestAssistant(items: ReadonlyArray<Entry>) {
 export function lastSaid(items: ReadonlyArray<Entry>) {
   const latest = latestAssistant(items);
   const text = latest === undefined ? "" : answeredText(latest.message);
+  const earlier =
+    latest !== undefined && isQuiet(text) ? previousAnswer(items, latest.entry) : undefined;
+  const asked = items.find(({ data }) => isJsonObject(data) && data["source"] === "user")?.id ?? 0;
   return {
+    /** The one before a quiet answer, and whether it came after all that a person wrote. */
+    earlier: earlier && { entry: earlier.entry, followsPerson: earlier.entry > asked },
     answer: latest !== undefined && text !== "" ? { ...latest, text } : undefined,
     settledBy: latest?.entry,
     at: items.flatMap((entry) => entry.model ?? []).find((message) => "timestamp" in message)
@@ -61,6 +68,18 @@ export function endedOnFailedStep(items: ReadonlyArray<Entry>, beforeEntry: numb
     }
   }
   return false;
+}
+
+/** Whether the run of a quiet last answer gave another before it, as when news was queued while the agent wrote that one. */
+export function saidInRun(
+  { earlier }: Pick<ReturnType<typeof lastSaid>, "earlier">,
+  run: { readonly byOwner: boolean },
+  before: Pick<Ended, "through"> | undefined,
+): boolean {
+  return (
+    earlier !== undefined &&
+    (before === undefined ? run.byOwner && earlier.followsPerson : earlier.entry > before.through)
+  );
 }
 
 /** Entries are newest first. The last non-quiet answer strictly before `beforeEntry`, with the message it answered. */
