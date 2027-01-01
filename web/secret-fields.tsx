@@ -1,4 +1,5 @@
 import { Input, Switch } from "@earendil-works/elanor-react";
+import { withSlash } from "./card-expiry.ts";
 
 /** The ways an agent can use a secret, as the form for a new one offers them. */
 export const KINDS = {
@@ -86,7 +87,7 @@ export function CardFields({
           inputMode="numeric"
           placeholder="MM/YY"
           value={card.expiry}
-          onChange={(event) => onChange({ ...card, expiry: event.target.value })}
+          onChange={(event) => onChange({ ...card, expiry: withSlash(event.target.value) })}
         />
       </label>
       <label>

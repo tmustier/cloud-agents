@@ -10,6 +10,7 @@ import {
   secretsText,
 } from "../src/secrets.ts";
 import { parseCard, parseTyping, toType, withoutTyped } from "../src/typed-secrets.ts";
+import { withSlash } from "../web/card-expiry.ts";
 
 const VISA = { number: "4242 4242 4242 4242", expiry: "3/30", code: "737", name: " Ada Lovelace " };
 const STORED = {
@@ -20,6 +21,7 @@ const STORED = {
   name: "Ada Lovelace",
 };
 const card = (parts: Partial<typeof VISA> = {}) => JSON.stringify({ ...VISA, ...parts });
+const typed = (keys: string) => keys.split("").reduce((entry, key) => withSlash(entry + key), "");
 
 /** Stands in for a platform object with only the parts used here. */
 function fake<T>(parts: unknown): T {
@@ -63,7 +65,20 @@ describe("a card", () => {
   it("is read however it was typed, and stored one way", () => {
     expect(parseCard(card())).toEqual(STORED);
     expect(parseCard(card({ number: "4242-4242-4242-4242", expiry: "03 / 2030" }))).toEqual(STORED);
+    expect(parseCard(card({ expiry: "0330" }))).toEqual(STORED);
+    expect(parseCard(card({ expiry: "032030" }))).toEqual(STORED);
     expect(parseCard(JSON.stringify(STORED))).toEqual(STORED);
+  });
+
+  it("can be typed on a keypad without a slash, and corrected", () => {
+    expect(typed("0330")).toBe("03/30");
+    expect(typed("1230")).toBe("12/30");
+    expect(typed("330")).toBe("3/30");
+    expect(typed("032030")).toBe("03/2030");
+    expect(typed("03/30")).toBe("03/30");
+    for (const entry of ["", "0", "03", "03/", "3/30", "03 / 30"]) {
+      expect(withSlash(entry)).toBe(entry);
+    }
   });
 
   it("is refused when mistyped, without repeating it", () => {
@@ -71,7 +86,8 @@ describe("a card", () => {
       [{ number: "4242 4242 4242 4241" }, "check digit"],
       [{ number: "4242" }, "check digit"],
       [{ expiry: "13/30" }, "expiry"],
-      [{ expiry: "0330" }, "expiry"],
+      [{ expiry: "1330" }, "expiry"],
+      [{ expiry: "330" }, "expiry"],
       [{ code: "12" }, "security code"],
       [{ name: " " }, "name"],
     ] as const) {

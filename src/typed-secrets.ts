@@ -42,8 +42,8 @@ function isLuhn(digits: string): boolean {
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
 /**
- * Reads a card as the page and the CLI send it, or as stored: JSON with `number`, `expiry` (MM/YY) or `month` and
- * `year`, `code` and `name`. Throws an Error saying what is wrong, without the value.
+ * Reads a card as the page and the CLI send it, or as stored: JSON with `number`, `expiry` (MM/YY or MMYY) or `month`
+ * and `year`, `code` and `name`. Throws an Error saying what is wrong, without the value.
  */
 export function parseCard(value: string): Card {
   let given: unknown;
@@ -59,7 +59,7 @@ export function parseCard(value: string): Card {
   if (!/^\d{12,19}$/.test(number) || !isLuhn(number)) {
     throw new Error("the card number is mistyped: its check digit does not fit");
   }
-  const expiry = /^(\d{1,2})\s*\/\s*(\d{2}|\d{4})$/.exec(text(given["expiry"]));
+  const expiry = /^(\d{2}|\d(?=\s*\/))\s*\/?\s*(\d{2}|\d{4})$/.exec(text(given["expiry"]));
   const month = (expiry?.[1] ?? text(given["month"])).padStart(2, "0");
   const shortYear = expiry?.[2] ?? text(given["year"]);
   const year = shortYear.length === 2 ? `20${shortYear}` : shortYear;
