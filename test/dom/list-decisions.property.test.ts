@@ -58,6 +58,7 @@ function useList(rows: ReadonlyArray<AgentRow>) {
 }
 
 async function mount() {
+  show();
   const root = createRoot(document.createElement("div"));
   const writes = listWrites(() => {});
   let current: ReturnType<typeof useList> | undefined;
@@ -90,6 +91,10 @@ async function mount() {
     },
     close: () => act(() => root.unmount()),
   };
+}
+
+function show() {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 }
 
 function hide() {
@@ -433,6 +438,7 @@ it("a changed group keeps the undo but not the skip button of the group it repla
         return found;
       };
       skip.mockClear();
+      show();
       try {
         await draw(false);
         const down = button();
