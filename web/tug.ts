@@ -1,36 +1,28 @@
-/** The cloud's tug of war with a finger: one heave after another, all its parts on the same clock. */
+/** The cloud's tug of war with a finger: it digs in once and then pulls without a rest, all its parts on the same clock. */
 
-// agent-default (not a user rule): 2027-01-01 — how long a heave takes, rest included.
-export const HEAVE_MS = 2100;
-const STEPS = 130;
+// agent-default (not a user rule): 2027-01-01 — how long it takes from its first grip to pulling with all it has, and after how long its trembling, its swelling and its sweat come round again.
+const DIGS_IN_MS = 440;
+const ROUND_MS = 2100;
+const FRAME_MS = 1000 / 60;
 const DEGREES = 2 * Math.PI;
 
 type Way = ReadonlyArray<readonly [at: number, value: number]>;
 
-// agent-default (not a user rule): 2027-01-01 — when within a heave the cloud gathers itself, pulls, trembles with its eyes squeezed shut and gets its breath back.
-const PULLS: Way = [
+/** How hard it pulls as it digs in: 1 is as hard as it does from then on. */
+const DIGS_IN: Way = [
   [0, 0],
-  [0.09, -0.3],
-  [0.25, 1.06],
-  [0.33, 0.97],
-  [0.7, 1],
-  [0.87, -0.05],
-  [0.95, 0],
-  [1, 0],
+  [0.3, -0.3],
+  [0.82, 1.08],
+  [1, 1],
 ];
-const TREMBLES: Way = [
-  [0, 0],
-  [0.25, 0],
-  [0.34, 1],
-  [0.64, 1],
-  [0.74, 0],
-  [1, 0],
-];
-const SHUTS = { at: 0.1, opens: 0.77, takes: 0.035 };
-/** How many times it trembles in a heave: two that don't go together, so that no round of it is seen. */
+/** How much harder it pulls in the middle of a round. */
+const SWELLS = 0.25;
+/** When in digging in it squeezes its eyes shut. */
+const SHUTS = { at: 0.24, takes: 0.18 };
+/** How many times it trembles in a round: two that don't go together, so that no round of it is seen. */
 const TREMORS = [19, 31] as const;
-/** When each drop of sweat flies off. */
-const DROPS = [0.28, 0.37, 0.5, 0.59];
+/** When in a round each drop of sweat flies off. */
+const DROPS = [0.04, 0.15, 0.52, 0.63];
 const DROP_LASTS = 0.24;
 
 const within = (value: number) => Math.min(1, Math.max(0, value));
@@ -44,56 +36,72 @@ function on(way: Way, now: number): number {
   return to === from ? was : mix(was, will, smooth((now - from) / (to - from)));
 }
 
-const tremorOf = (now: number, turn: number) =>
-  on(TREMBLES, now) *
-  TREMORS.reduce((sum, times, one) => sum + Math.sin(DEGREES * (times * now + turn * one)) / 2, 0);
+/** How hard it pulls at a time, which is less than 0 while it digs in. */
+const pullAt = (ms: number) =>
+  ms < 0
+    ? on(DIGS_IN, 1 + ms / DIGS_IN_MS)
+    : 1 + (SWELLS * (1 - Math.cos((DEGREES * ms) / ROUND_MS))) / 2;
 
-/** How far its eyes are shut: 1 where it has them squeezed. */
-const shutAt = (now: number) =>
-  smooth(within((now - SHUTS.at) / SHUTS.takes)) *
-  (1 - smooth(within((now - SHUTS.opens) / SHUTS.takes)));
+const tremorAt = (ms: number, turn: number) =>
+  within(pullAt(ms)) *
+  TREMORS.reduce(
+    (sum, times, one) => sum + Math.sin(DEGREES * ((times * ms) / ROUND_MS + turn * one)) / 2,
+    0,
+  );
 
-const framesOf = (at: (now: number) => Keyframe): Array<Keyframe> =>
-  Array.from({ length: STEPS + 1 }, (_, step) => ({ offset: step / STEPS, ...at(step / STEPS) }));
+type Frames = Array<Keyframe>;
+/** What a part does as the cloud digs in, and what it then does over and over. */
+type Motion = { readonly digsIn?: Frames; readonly pulls?: Frames };
+
+function framesOf(from: number, to: number, at: (ms: number) => Keyframe): Frames {
+  const steps = Math.round((to - from) / FRAME_MS);
+  return Array.from({ length: steps + 1 }, (_, step) => at(mix(from, to, step / steps)));
+}
+
+const motionOf = (at: (ms: number) => Keyframe): Motion => ({
+  digsIn: framesOf(-DIGS_IN_MS, 0, at),
+  pulls: framesOf(0, ROUND_MS, at),
+});
 
 /** It leans back and gets a little taller and slimmer, always as the same cloud. */
-const BODY = framesOf((now) => {
-  const pull = on(PULLS, now);
-  const turned = 7 * pull + 0.8 * tremorOf(now, 0);
+const BODY = motionOf((ms) => {
+  const pull = pullAt(ms);
+  const turned = 7 * pull + 0.8 * tremorAt(ms, 0);
   return {
-    transform: `translateX(${(0.5 * tremorOf(now, 0.3)).toFixed(2)}px) rotate(${turned.toFixed(2)}deg) scale(${(1 - 0.03 * pull).toFixed(4)}, ${(1 + 0.07 * pull).toFixed(4)})`,
+    transform: `translateX(${(0.5 * tremorAt(ms, 0.3)).toFixed(2)}px) rotate(${turned.toFixed(2)}deg) scale(${(1 - 0.03 * pull).toFixed(4)}, ${(1 + 0.07 * pull).toFixed(4)})`,
   };
 });
 
 /** What it holds comes up with its paws. */
-const HELD = framesOf((now) => {
-  const up = 7 * Math.max(0, on(PULLS, now)) + 0.35 * tremorOf(now, 0.6);
+const HELD = motionOf((ms) => {
+  const up = 7 * Math.max(0, pullAt(ms)) + 0.35 * tremorAt(ms, 0.6);
   return { transform: `translateY(${(-up).toFixed(2)}px)` };
 });
 
-const OPEN_EYES = framesOf((now) => ({
-  transform: `scaleY(${(1 - 1.7 * Math.min(0.5, shutAt(now))).toFixed(3)})`,
-}));
-const SHUT_EYES = framesOf((now) => ({
-  transform: `scale(${mix(0.6, 1, within(2 * shutAt(now) - 1)).toFixed(3)})`,
-}));
-/** One pair of eyes gives way to the other at once, half way through a blink. */
-const swapped = (before: number, after: number): Array<Keyframe> => {
-  const offsets = [SHUTS.at, SHUTS.opens].map((at) => at + SHUTS.takes / 2);
-  const [shut = 0, opens = 1] = offsets;
-  return [
-    { offset: 0, opacity: before },
-    { offset: shut, opacity: before },
-    { offset: shut, opacity: after },
-    { offset: opens, opacity: after },
-    { offset: opens, opacity: before },
-    { offset: 1, opacity: before },
-  ];
+/** Its open eyes close, and give way at once to those squeezed shut, which stay so for as long as it pulls. */
+const GIVE_WAY = SHUTS.at + SHUTS.takes / 2;
+const OPEN_EYES: Motion = {
+  digsIn: [
+    { offset: 0, opacity: 1, transform: "none" },
+    { offset: SHUTS.at, opacity: 1, transform: "none", easing: "ease-in" },
+    { offset: GIVE_WAY, opacity: 1, transform: "scaleY(0.15)" },
+    { offset: GIVE_WAY, opacity: 0, transform: "scaleY(0.15)" },
+    { offset: 1, opacity: 0, transform: "scaleY(0.15)" },
+  ],
+};
+const SHUT_EYES: Motion = {
+  digsIn: [
+    { offset: 0, opacity: 0, transform: "scale(0.6)" },
+    { offset: GIVE_WAY, opacity: 0, transform: "scale(0.6)" },
+    { offset: GIVE_WAY, opacity: 1, transform: "scale(0.6)", easing: "ease-out" },
+    { offset: SHUTS.at + SHUTS.takes, opacity: 1, transform: "none" },
+    { offset: 1, opacity: 1, transform: "none" },
+  ],
 };
 
-const dropFrames = (begins: number, side: number) =>
-  framesOf((now) => {
-    const way = within((now - begins) / DROP_LASTS);
+const dropOf = (begins: number, side: number): Motion => ({
+  pulls: framesOf(0, ROUND_MS, (ms) => {
+    const way = within((ms / ROUND_MS - begins) / DROP_LASTS);
     const x = side * 24 * way;
     const y = -34 * way + 52 * way * way;
     const size = smooth(within(way * 5));
@@ -103,24 +111,28 @@ const dropFrames = (begins: number, side: number) =>
       opacity: way === 0 || way === 1 ? 0 : Number((1 - within((way - 0.6) / 0.4)).toFixed(2)),
       transform: `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${turned.toFixed(0)}deg) scale(${size.toFixed(2)})`,
     };
-  });
+  }),
+});
 
-/** Has all parts of `tugging` and the heading it holds heave until the returned animations are cancelled. */
+/** Has all parts of `tugging` and the heading it holds pull until the returned animations are cancelled. */
 export function heave(tugging: HTMLElement, heading: HTMLElement | null): Array<Animation> {
-  const parts: ReadonlyArray<readonly [Element | null, Array<Keyframe>]> = [
+  const parts: ReadonlyArray<readonly [Element | null, Motion]> = [
     [tugging.querySelector(".heaves"), BODY],
     [tugging.querySelector(".hauls"), HELD],
     [heading, HELD],
     [tugging.querySelector(".open-eyes"), OPEN_EYES],
-    [tugging.querySelector(".open-eyes"), swapped(1, 0)],
     [tugging.querySelector(".shut-eyes"), SHUT_EYES],
-    [tugging.querySelector(".shut-eyes"), swapped(0, 1)],
     ...[...tugging.querySelectorAll(".sweat > i")].map(
       (drop, which) =>
-        [drop, dropFrames(DROPS[which] ?? 0, which < DROPS.length / 2 ? 1 : -1)] as const,
+        [drop, dropOf(DROPS[which] ?? 0, which < DROPS.length / 2 ? 1 : -1)] as const,
     ),
   ];
-  return parts.flatMap(([part, frames]) =>
-    part === null ? [] : [part.animate(frames, { duration: HEAVE_MS, iterations: Infinity })],
-  );
+  return parts.flatMap(([part, { digsIn, pulls }]) => [
+    ...(part !== null && digsIn !== undefined
+      ? [part.animate(digsIn, { duration: DIGS_IN_MS, fill: "forwards" })]
+      : []),
+    ...(part !== null && pulls !== undefined
+      ? [part.animate(pulls, { duration: ROUND_MS, delay: DIGS_IN_MS, iterations: Infinity })]
+      : []),
+  ]);
 }

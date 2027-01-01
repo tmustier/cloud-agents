@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { TuggingCloud } from "../../web/pulled-cloud.tsx";
 import { heave } from "../../web/tug.ts";
 
-type Move = { readonly part: Element; readonly frames: Array<Keyframe> };
+type Move = { readonly part: Element; readonly frames: Array<Keyframe>; readonly isRound: boolean };
 
 const animate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
 let moves: Array<Move> = [];
@@ -15,22 +15,24 @@ let unmount = () => {};
 const numbersIn = (frame: Keyframe | undefined) =>
   [...String(frame?.["transform"]).matchAll(/-?[\d.]+/g)].map(([one]) => Number(one) + 0);
 
-const framesOf = (selector: string): Array<Array<Keyframe>> =>
-  moves.filter(({ part }) => part.matches(selector)).map(({ frames }) => frames);
+const framesOf = (selector: string, isRound: boolean): Array<Keyframe> =>
+  moves.find((move) => move.part.matches(selector) && move.isRound === isRound)?.frames ?? [];
+const startOf = (selector: string) => framesOf(selector, false);
+const roundOf = (selector: string) => framesOf(selector, true);
 
-const shownIn = (selector: string) =>
-  framesOf(selector)
-    .flat()
-    .flatMap(({ opacity, offset }) =>
-      opacity === undefined ? [] : [{ opacity: Number(opacity), offset }],
-    );
+const leanIn = (frame: Keyframe) => numbersIn(frame)[1] ?? 0;
+const opacitiesOf = (selector: string) =>
+  startOf(selector).map(({ opacity, offset }) => ({ opacity: Number(opacity), offset }));
+
+const shownAt = (selector: string, at: number) =>
+  opacitiesOf(selector).findLast(({ offset }) => Number(offset) <= at)?.opacity ?? 0;
 
 beforeEach(() => {
   moves = [];
   Object.defineProperty(Element.prototype, "animate", {
     configurable: true,
-    value(this: Element, frames: Array<Keyframe>) {
-      moves.push({ part: this, frames });
+    value(this: Element, frames: Array<Keyframe>, { iterations }: KeyframeAnimationOptions) {
+      moves.push({ part: this, frames, isRound: iterations === Infinity });
       return { cancel: vi.fn() };
     },
   });
@@ -59,23 +61,32 @@ afterEach(() => {
   }
 });
 
-describe("the heave of the cloud that holds a heading", () => {
-  it("moves every part, and ends as it begins, so that one goes on into the next", () => {
-    expect(framesOf(".sweat > i")).toHaveLength(4);
-    for (const part of [".heaves", ".hauls", "button", ".open-eyes", ".shut-eyes"]) {
-      expect(framesOf(part), part).not.toHaveLength(0);
-      for (const frames of framesOf(part)) {
-        expect(numbersIn(frames.at(-1)), part).toEqual(numbersIn(frames.at(0)));
-        expect(frames.at(-1)?.["opacity"], part).toBe(frames.at(0)?.["opacity"]);
-      }
+describe("the pull of the cloud that holds a heading", () => {
+  it("goes from digging in straight into a round, and from each round into the next", () => {
+    for (const part of [".heaves", ".hauls", "button"]) {
+      const round = roundOf(part);
+      expect(round, part).not.toHaveLength(0);
+      expect(numbersIn(round.at(0)), part).toEqual(numbersIn(startOf(part).at(-1)));
+      expect(numbersIn(round.at(-1)), part).toEqual(numbersIn(round.at(0)));
     }
+    expect(moves.filter(({ part }) => part.matches(".sweat > i"))).toHaveLength(4);
+  });
+
+  // Thomas, 30 December 2026: "should be tugging constantly"; 1 January 2027: "it should be consrantly pulling, here you have it pulling then pausing".
+  it("never lets up once it has dug in", () => {
+    const leans = roundOf(".heaves").map(leanIn);
+    expect(Math.min(...leans)).toBeGreaterThan(0.6 * Math.max(...leans));
+    const lifts = roundOf("button").map((frame) => -(numbersIn(frame)[0] ?? 0));
+    expect(Math.min(...lifts)).toBeGreaterThan(0.6 * Math.max(...lifts));
+    for (const eyes of [".open-eyes", ".shut-eyes"]) {
+      expect(roundOf(eyes), eyes).toHaveLength(0);
+    }
+    expect(opacitiesOf(".shut-eyes").at(-1)?.opacity).toBe(1);
   });
 
   // Thomas, 1 January 2027: "the cloud isn’t really recognisable when distorted / feels like a separate character".
   it("leaves the cloud within a tenth of its own shape", () => {
-    const body = framesOf(".heaves").flat();
-    expect(body).not.toHaveLength(0);
-    for (const frame of body) {
+    for (const frame of [...startOf(".heaves"), ...roundOf(".heaves")]) {
       const [, , wide = 0, tall = 0] = numbersIn(frame);
       expect(Math.abs(wide - 1)).toBeLessThan(0.1);
       expect(Math.abs(tall - 1)).toBeLessThan(0.1);
@@ -83,14 +94,13 @@ describe("the heave of the cloud that holds a heading", () => {
   });
 
   it("shows one pair of eyes at a time", () => {
-    const shut = shownIn(".shut-eyes");
-    expect(shut).not.toHaveLength(0);
-    expect(shownIn(".open-eyes")).toEqual(
-      shut.map(({ opacity, offset }) => ({ opacity: 1 - opacity, offset })),
-    );
+    for (const at of [0, 0.2, 0.3, 0.4, 0.7, 1]) {
+      expect(shownAt(".open-eyes", at) + shownAt(".shut-eyes", at)).toBe(1);
+    }
   });
 
   it("moves the heading as the paws that hold it", () => {
-    expect(framesOf("button")).toEqual(framesOf(".hauls"));
+    expect(startOf("button")).toEqual(startOf(".hauls"));
+    expect(roundOf("button")).toEqual(roundOf(".hauls"));
   });
 });
