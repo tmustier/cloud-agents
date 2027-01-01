@@ -16,6 +16,7 @@ import { controlNames } from "./scripts/control-names.ts";
 import { installedPage } from "./scripts/page-worker.ts";
 import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
 import { partialFlagIndexes } from "./patches/pi-durable-partial-flag-indexes.ts";
+import { recentTalk } from "./patches/pi-durable-recent-talk.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -31,6 +32,7 @@ const inDependencies = {
     plugins: [
       narrowUpsert,
       partialFlagIndexes,
+      recentTalk,
       {
         name: "pi-roam-code",
         resolveId: (source: string) =>
@@ -242,6 +244,7 @@ export default defineConfig((run) => ({
   plugins: [
     narrowUpsert,
     partialFlagIndexes,
+    recentTalk,
     reader,
     {
       name: "guest-skills",
