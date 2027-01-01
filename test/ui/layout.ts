@@ -9,6 +9,7 @@ import { cutOffBox } from "./cut-off-box.ts";
 import { checkInsets } from "./layout-insets.ts";
 import type { Device } from "./devices.ts";
 import { checkNames } from "./layout-names.ts";
+import { aimAt, checkWritten, hearFrames, isWriting, writable } from "./layout-writing.ts";
 
 let one: Example;
 let pending = 0;
@@ -24,6 +25,7 @@ function openFromHomeScreen() {
 
 function start(example: Example) {
   one = example;
+  hearFrames();
   localStorage.setItem("appearance", one.scheme);
   if (one.answers === "signed-out") {
     sessionStorage.setItem("signed-in-at", String(Date.now()));
@@ -261,4 +263,15 @@ function checkOn(device: Device): Array<string> {
   ];
 }
 
-Object.assign(window, { layout: { start, ready, check, checkOn } });
+Object.assign(window, {
+  layout: {
+    start,
+    ready,
+    check,
+    checkOn,
+    aimAt,
+    checkWritten,
+    isWriting,
+    countWritable: () => writable().length,
+  },
+});

@@ -1220,7 +1220,7 @@ const PREVIEW_FILES = new Map([
     {
       type: "text/html; charset=utf-8",
       body: livePage(
-        `<main style="padding:24px"><h1>This week</h1><button onclick="week.textContent = week.textContent === 'Bars' ? 'Line' : 'Bars'">Switch</button><p id="week">Bars</p></main>`,
+        `<main style="padding:24px"><h1>This week</h1><button onclick="week.textContent = week.textContent === 'Bars' ? 'Line' : 'Bars'">Switch</button><p id="week">Bars</p><label style="display:grid;gap:8px;margin-top:160px">What to change<input style="font:inherit;padding:10px"></label></main>`,
       ),
     },
   ],

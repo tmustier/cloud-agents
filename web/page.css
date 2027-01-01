@@ -5042,7 +5042,7 @@ img[data-awaited] {
   scroll-padding-block-end: 72px;
 }
 
-.chat:has(.letter-tools) .to-end {
+.chat:has(.letter-tools, > .scroll [data-written], .agent-plan > ol[data-open]) .to-end {
   visibility: hidden;
 }
 
@@ -5903,6 +5903,12 @@ img[data-awaited] {
   opacity: 1;
   scale: none;
   transition: none;
+}
+
+.whole:has([data-written]) {
+  inset-block: 0 auto;
+  block-size: var(--page-height, 100%);
+  max-block-size: none;
 }
 
 .whole[open] {
@@ -7284,6 +7290,10 @@ button.chip-picture {
     }
   }
 
+  .picker:has([data-written]) :is(.grab, .picker-head) {
+    display: none;
+  }
+
   :root[style*="--page-height"] .dock {
     .agent-plan {
       display: none;
@@ -7479,6 +7489,12 @@ dialog {
     translate var(--semantic-transition-movement-navigation),
     overlay var(--semantic-transition-fade-duration) allow-discrete,
     display var(--semantic-transition-fade-duration) allow-discrete;
+}
+
+/* iOS lays what lies over the page out under its keyboard too. */
+dialog:has([data-written]) {
+  inset-block: env(safe-area-inset-top) calc(100% - var(--page-height, 100%));
+  max-block-size: calc(var(--page-height, 100%) - env(safe-area-inset-top) - 16px);
 }
 
 dialog[open] {
@@ -8430,11 +8446,6 @@ button.setup-line:is(:active, [data-popup-open]) {
   background: var(--pressed);
 }
 
-.picker-view:has(input:focus) {
-  /* iOS lays the page out under its keyboard. */
-  block-size: var(--page-height, 100dvh);
-}
-
 .picker {
   overflow: hidden;
 }
@@ -9300,6 +9311,16 @@ button.number {
   }
 }
 
+.palette {
+  max-block-size: min(
+    var(--semantic-dimension-size-max-height-search-dialog),
+    calc(
+      var(--page-height, 100dvh) - var(--semantic-dimension-space-padding-xxxx-large) -
+        var(--semantic-dimension-space-padding-medium)
+    )
+  );
+}
+
 @media (width < 860px), (height < 500px) {
   .only-wide {
     display: none;
@@ -9916,6 +9937,10 @@ button.number {
 
   padding-inline: max(var(--least), env(safe-area-inset-left))
     max(var(--least), env(safe-area-inset-right));
+}
+
+.clear-of-edges:has([data-written]) {
+  block-size: var(--page-height, 100%);
 }
 
 .clear-of-edges:has(> .usage) {

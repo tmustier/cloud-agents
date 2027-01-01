@@ -73,6 +73,7 @@ import {
   SupersededViewsContext,
 } from "./chat-rows.tsx";
 import { supersededUiViews } from "../src/ui-views.ts";
+import { isWrittenIn } from "./keyboard.ts";
 import { lineWords } from "./line-comment.ts";
 import { liveCall } from "./live-call.ts";
 import { LiveAnswers } from "./live-answers.ts";
@@ -558,6 +559,9 @@ export function Chat({
     const element = scroller.current;
     const mode = viewportRef.current;
     if (element === null || !isFollowingMode(mode)) {
+      return;
+    }
+    if (isWrittenIn(element)) {
       return;
     }
     // The browser can run layout effects and ResizeObserver before delivering an upward scroll.

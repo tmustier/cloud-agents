@@ -58,6 +58,7 @@ import {
   useReducedMotion,
 } from "./hooks.ts";
 import { BackIcon, ChevronIcon, DesktopIcon, MapIcon, PlayIcon } from "./icons.tsx";
+import { isWrittenIn } from "./keyboard.ts";
 import { useListWrites } from "./list-writes.ts";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
@@ -810,7 +811,7 @@ function useKeepsEnd(ref: RefObject<HTMLElement | null>): void {
     };
     const resized = new ResizeObserver(() => {
       height = scroller.clientHeight;
-      if (isAtEnd) {
+      if (isAtEnd && !isWrittenIn(scroller)) {
         scroller.scrollTop = scroller.scrollHeight;
       }
     });

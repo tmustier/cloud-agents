@@ -1039,6 +1039,10 @@ main > .place {
     background: var(--under-card);
   }
 
+  .focus-card:has(> .what [data-written]) > footer {
+    position: static;
+  }
+
   .focus-card .reply-box {
     .box {
       padding-block-end: 6px;

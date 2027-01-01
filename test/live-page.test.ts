@@ -34,6 +34,24 @@ describe("a web page an agent sent", () => {
 });
 
 describe("what its script says", () => {
+  it("is where something is written in it, as far as that can be in the frame", () => {
+    const written = { channel: CHANNEL, kind: "written" };
+    expect(said({ ...written, top: 300, bottom: 344 })).toEqual({
+      kind: "written",
+      at: { top: 300, bottom: 344 },
+    });
+    for (const nowhere of [
+      {},
+      { top: 300 },
+      { top: 344, bottom: 300 },
+      { top: -5000, bottom: 10 },
+      { top: 0, bottom: 1e9 },
+      { top: "x", bottom: 10 },
+    ]) {
+      expect(said({ ...written, ...nowhere })).toEqual({ kind: "written", at: undefined });
+    }
+  });
+
   it("is an answer, a height or that it is ready, and nothing else", () => {
     expect(said({ channel: CHANNEL, kind: "ready" })).toEqual({ kind: "ready" });
     expect(said({ channel: CHANNEL, kind: "height", height: 1e9 })).toEqual({

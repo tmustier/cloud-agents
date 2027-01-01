@@ -588,6 +588,31 @@ const lostBox = extract(({ document }) =>
 /** 31 December 2026: Reply on a long Focus card put the box under the end of the card, out of sight. */
 export const theBoxWrittenInIsSeen = always(() => lostBox.current === null);
 
+/** What lies over the page and reaches under the keyboard that came for something in it. */
+const sunkenSurface = extract(({ document }) => {
+  const { activeElement: field, documentElement: root } = document;
+  const room = Number.parseFloat(root.style.getPropertyValue("--page-height"));
+  const surface =
+    field?.matches(WRITTEN) === true
+      ? field.closest("dialog[open], [role=dialog], :popover-open")
+      : null;
+  if (surface === null || !(room > 0)) {
+    return null;
+  }
+  for (let up: Element | null = surface; up !== null; up = up.parentElement) {
+    if (up.getAnimations().some(({ playState }) => playState === "running")) {
+      return null;
+    }
+  }
+  const { bottom } = surface.getBoundingClientRect();
+  return bottom > room + 1
+    ? `${document.location.pathname}: ${surface.ariaLabel ?? surface.className} ends at ${Math.round(bottom)}, the keyboard is at ${room}`
+    : null;
+});
+
+/** Thomas, 1 January 2027: "there should not be a situation where pulling up the keyboard obscures an input box". */
+export const whatIsWrittenOnEndsAboveTheKeyboard = always(() => sunkenSurface.current === null);
+
 /** What sticks out of what scrolls, except in rows made to be pushed sideways. */
 const sticksOut = extract(({ document }) =>
   [...document.querySelectorAll(".chat > .scroll, .list > .scroll, .sheet, .plan")].flatMap(

@@ -1,9 +1,11 @@
 import process from "node:process";
 import { fc } from "../property.ts";
 import { DEVICES } from "./devices.ts";
+import type { Device } from "./devices.ts";
 import { SCREENS } from "./screens.ts";
 import { lists } from "./layout-data.ts";
 import type { Screen } from "./screens.ts";
+import { WRITTEN } from "./written.ts";
 
 export type Answers =
   | "typical"
@@ -27,6 +29,8 @@ export type Example = {
   keyboard?: string;
   /** Typed once the keyboard is up. */
   draft?: string;
+  /** Each field there is gets written in, with the keyboard of this device. */
+  writesOn?: Device;
   /** Goes through every device of `devices.ts` with the page left open. */
   isTour?: true;
 };
@@ -92,6 +96,9 @@ const REPLY: Screen = {
   shows: '.reply-box [role="textbox"]',
 };
 const LONG_DRAFT = "The second one reads better on a phone, as its title does not wrap. ".repeat(6);
+
+// agent-default (not a user rule): 2027-01-01 — the phone upright and on its side, and the menus and dialogs of a wide page.
+const WRITES_ON = new Set(["iPhone", "iPhone on its side", "iPad mini on its side"]);
 
 const WRITTEN_IN = new Set(["/new", "/a/asks", "/a/works"]);
 
@@ -243,6 +250,26 @@ export async function examples(): Promise<Array<Example>> {
       { ...reply, width: 860, height: 500 },
       { ...reply, width: 951, height: 589 },
     );
+  }
+  for (const screen of WRITTEN) {
+    for (const writesOn of DEVICES.filter(({ name }) => WRITES_ON.has(name))) {
+      const { width, height } = writesOn;
+      if (
+        screen.on === undefined ||
+        screen.on === (width < 860 || height < 500 ? "phone" : "wide")
+      ) {
+        all.push({
+          screen,
+          width,
+          height,
+          scheme: "dark",
+          scale: 1,
+          answers: "typical",
+          letters: 60,
+          writesOn,
+        });
+      }
+    }
   }
   return all;
 }

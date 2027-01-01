@@ -3,6 +3,7 @@ import { heightFor, rememberHeight, useUnmeasured } from "./view-cover.tsx";
 import { CHANNEL } from "../src/live-page.ts";
 import { useColorScheme } from "./color-scheme.ts";
 import type { ColorScheme } from "./color-scheme.ts";
+import { writeInFrame } from "./keyboard.ts";
 import { said } from "./live-answers.ts";
 import type { LiveAnswers, Told } from "./live-answers.ts";
 
@@ -103,6 +104,8 @@ export function LivePage({
           return;
         }
         answers?.offer(id, message.answer);
+      } else if (message?.kind === "written") {
+        writeInFrame(frame.current, message.at);
       } else if (message?.kind === "ready") {
         if (phaseRef.current.phase === "loading" || phaseRef.current.phase === "failed") {
           const next: LivePagePhase = { phase: "ready", height: undefined };

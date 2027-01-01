@@ -63,6 +63,80 @@ const isTextControl = (
 ): element is HTMLInputElement | HTMLTextAreaElement =>
   element !== null && /^(?:input|textarea)$/.test(element.localName);
 
+/** What the keyboard is or was last there for, until it has gone: what lies over the page ends above it meanwhile. */
+const WRITTEN_IN = "data-written";
+function markWritten(field: Element | null): void {
+  const marked = document.querySelector(`[${WRITTEN_IN}]`);
+  if (marked !== field) {
+    marked?.removeAttribute(WRITTEN_IN);
+    field?.setAttribute(WRITTEN_IN, "");
+  }
+}
+
+/** Whether the keyboard is there for something in `element`, which then stays where it is in sight. */
+export const isWrittenIn = (element: Element): boolean =>
+  element.querySelector(`[${WRITTEN_IN}]`) !== null;
+
+// agent-default (not a user rule): 2027-01-01 — what is left to see around what is written in, above and below.
+const AROUND_PX = 24;
+
+type Span = { top: number; bottom: number };
+/** Where a live page has the field that is written in, in the frame of that page, which is as tall as the page. */
+const inFrames = new WeakMap<Element, Span>();
+const isWritten = (focused: Element | null): boolean =>
+  focused !== null && (focused.matches(WRITTEN) || inFrames.has(focused));
+
+/** Of a field that grows with what is in it, the line of the caret. */
+function spanOf(field: Element): Span {
+  const { top, bottom } = field.getBoundingClientRect();
+  const inFrame = inFrames.get(field);
+  if (inFrame !== undefined) {
+    return { top: top + inFrame.top, bottom: top + inFrame.bottom };
+  }
+  const selection = getSelection();
+  if (isTextControl(field) || !selection?.rangeCount || !field.contains(selection.focusNode)) {
+    return { top, bottom };
+  }
+  const caret = selection.getRangeAt(0);
+  const line = caret.getBoundingClientRect();
+  // An empty line has no box of its own.
+  return line.height > 0
+    ? line
+    : (elementOf(caret.startContainer)?.getBoundingClientRect() ?? { top, bottom });
+}
+
+/** Scrolls `field` between the edges of all it scrolls in, and leaves the page as a whole where it is. */
+function bringInSight(field: Element): void {
+  for (let up = field.parentElement; up !== null && up !== root; up = up.parentElement) {
+    const style = getComputedStyle(up);
+    if (/^(?:auto|scroll)$/.test(style.overflowY) && up.scrollHeight > up.clientHeight) {
+      const { top, bottom } = spanOf(field);
+      const start = up.getBoundingClientRect().top + up.clientTop;
+      const from = start + (Number.parseFloat(style.scrollPaddingBlockStart) || 0);
+      const to = start + up.clientHeight - (Number.parseFloat(style.scrollPaddingBlockEnd) || 0);
+      const around = Math.max(0, Math.min(AROUND_PX, (to - from - (bottom - top)) / 2));
+      const below = bottom + around - to;
+      const above = top - around - from;
+      if (below > 0 && above > 0) {
+        up.scrollTop += Math.min(below, above);
+      } else if (above < 0 && below < 0) {
+        up.scrollTop += Math.max(above, below);
+      }
+    }
+  }
+}
+
+let heedFocus = () => {};
+/** A live page says where in its `frame` something is written, or that nothing is any more. */
+export function writeInFrame(frame: Element, at: Span | undefined): void {
+  if (at === undefined) {
+    inFrames.delete(frame);
+  } else {
+    inFrames.set(frame, at);
+  }
+  heedFocus();
+}
+
 /** Where the height of this device's keyboard is kept, for a page as large as now: a turned phone has another one. */
 const KEPT = "keyboard/";
 const { documentElement: root } = document;
@@ -209,10 +283,19 @@ export function followKeyboard(viewport: VisualViewport): void {
       localStorage.setItem(as, String(taken));
     }
   };
+  /** What is written in has the focus, and may not be in sight yet. */
+  let isToShow = false;
+  const show = () => {
+    isToShow = false;
+    const { activeElement } = document;
+    if (activeElement !== null && isWritten(activeElement)) {
+      bringInSight(activeElement);
+    }
+  };
   /** The height left above the keyboard, or undefined for all of it. */
   const room = (): number | undefined => {
     const focused = document.activeElement;
-    const isWriting = focused?.matches(WRITTEN) === true;
+    const isWriting = isWritten(focused);
     const whole = root.clientHeight;
     const left = viewport.height * viewport.scale;
     if (left >= whole && isWriting && awaited !== undefined && performance.now() < awaited.until) {
@@ -240,17 +323,21 @@ export function followKeyboard(viewport: VisualViewport): void {
   const fit = () => {
     const height = room();
     // From the caret on, as a finger can be on its way when the keyboard comes.
-    if (height !== undefined || document.activeElement?.matches(WRITTEN) === true) {
+    if (height !== undefined || isWritten(document.activeElement)) {
       document.addEventListener("touchmove", holdStill, { passive: false });
     } else {
       document.removeEventListener("touchmove", holdStill);
     }
+    if (height === undefined) {
+      markWritten(null);
+    } else if (document.activeElement?.matches(`${WRITTEN}, iframe`) === true) {
+      markWritten(document.activeElement);
+    }
     const wanted = height === undefined ? "" : `${height}px`;
     if (root.style.getPropertyValue("--page-height") !== wanted) {
       root.style.setProperty("--page-height", wanted);
-      const { activeElement } = document;
-      if (height !== undefined && isTextControl(activeElement)) {
-        activeElement.scrollIntoView({ block: "nearest" });
+      if (height !== undefined) {
+        show();
       }
     }
     const isMoved = window.scrollX !== 0 || window.scrollY !== 0 || viewport.offsetTop !== 0;
@@ -266,10 +353,16 @@ export function followKeyboard(viewport: VisualViewport): void {
     }
     fit();
     if (performance.now() < movesUntil) {
-      timer = setTimeout(measure, MOVING_EVERY_MS);
-    } else if (document.activeElement?.matches(WRITTEN) === true) {
-      timer = setTimeout(measure, RESTING_EVERY_MS);
+      timer = setTimeout(measureAgain, MOVING_EVERY_MS);
+    } else if (isWritten(document.activeElement)) {
+      timer = setTimeout(measureAgain, RESTING_EVERY_MS);
     }
+  };
+  const measureAgain = () => {
+    if (isToShow && root.style.getPropertyValue("--page-height") !== "") {
+      show();
+    }
+    measure();
   };
   const follow = () => {
     clearTimeout(timer);
@@ -281,7 +374,9 @@ export function followKeyboard(viewport: VisualViewport): void {
    * from under the finger before its click. The viewport says when the keyboard goes, or else a later measure finds it.
    */
   const refocus = () => {
-    if (document.activeElement?.matches(WRITTEN) === true) {
+    if (isWritten(document.activeElement)) {
+      // Scrolled only by a later measure: the press that gave it the focus may still be on its way to a click.
+      isToShow = true;
       follow();
       return;
     }
@@ -289,6 +384,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     movesUntil = performance.now() + MOVING_MS;
     timer = setTimeout(measure, MOVING_EVERY_MS);
   };
+  heedFocus = refocus;
   const comeOrGo = () => {
     const height = Number.parseFloat(root.style.getPropertyValue("--page-height"));
     if (document.visibilityState === "hidden") {

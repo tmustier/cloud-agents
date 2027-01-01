@@ -20,6 +20,8 @@ const SEND_MS = 30_000;
 const SEND_ODD_MS = 3000;
 // agent-default (not a user rule): 2026-12-30 — how long after a finger or a key the page counts as still.
 const STILL_MS = 1000;
+// agent-default (not a user rule): 2027-01-01 — how much of what is written in has to be in sight.
+const A_LINE_PX = 24;
 // agent-default (not a user rule): 2026-12-30 — how long things settle before they are looked at.
 const SETTLED_MS = 700;
 // agent-default (not a user rule): 2026-12-30 — what a page without a connection holds at most, the oldest go first.
@@ -434,7 +436,9 @@ export function record(): () => void {
         odd("keyboard not believed");
       }
       const [, top = 0, , bottom = 0] = place(document.activeElement) ?? [];
-      if (top > viewport.offsetTop + Math.min(left, given || left) || bottom < viewport.offsetTop) {
+      const to = viewport.offsetTop + Math.min(left, given || left);
+      const inSight = Math.min(bottom, to) - Math.max(top, viewport.offsetTop);
+      if (inSight < Math.min(bottom - top, A_LINE_PX)) {
         odd("box out of sight");
       }
     }

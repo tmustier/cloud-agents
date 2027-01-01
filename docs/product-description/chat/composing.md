@@ -240,13 +240,14 @@ Source: `web/draft.ts`, `web/message-box.tsx`, `web/kept.ts`, `src/drafts.ts`, `
 - iOS can misreport its visual viewport height as less than nothing after rotation ([WebKit 323322](https://bugs.webkit.org/show_bug.cgi?id=323322) is a like fault). With a box focused the page leaves room for the keyboard as high as this phone last measured it, or half of the page before it ever has. With none focused no keyboard counts, so one that has gone, or that another app opened, takes no room.
 - iOS moves the whole page to show a box that takes the focus, and to the caret at each key where it takes that to be under the keyboard. The page is fixed (`#root`), and on an iPhone or iPad a message box or text field is focused without scrolling, with the caret where it was pressed. Coming back to the app with the box still focused, the page keeps the room that it left for the keyboard for a second, as iOS opens it again a moment later.
 - With the keyboard over the page iOS also lets a finger push all of it when there is nothing to scroll under that finger: the top bar, the card of a new agent, the box itself. While something is written the page therefore intercepts such moves (`holdStill` in `web/keyboard.ts`). What scrolls still scrolls, and what a finger drags still follows it.
+- That holds for every field, not just the message box: a dialog, sheet, full card or Search in which something is written ends above the keyboard too, and the field is scrolled into sight when the keyboard comes or the focus moves on to another field. The rest of a dialog scrolls. A live page tells the page around it where its field is. What is guaranteed, and how it is tested: [Above the keyboard](../../properties/layout.md#above-the-keyboard).
 - Only non-iOS browsers are asked to lay the page out above their keyboard (`interactive-widget`).
 - Pressing anything inside the rounded field that is not the text (the "+", Send, Stop, the padding) does not take the caret out of the text, so the keyboard stays up after a send.
 - Opening the new-agent screen from a press focuses a hidden stand-in field during the press so that the keyboard opens, and the real box takes the caret over when the screen has slid in; the stand-in gives up after 2 s. Opening a chat does not open the keyboard.
 - Enter on the on-screen keyboard is a new line. The only way to send is the Send button.
 - A right swipe can go back from an unfocused box, but not from the box being edited ([navigation](../foundations/navigation.md)).
 
-Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/keyboard-room.ts`, `web/hooks.ts` (`go`).
+Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/keyboard-room.ts`, `src/live-page.ts`, `web/hooks.ts` (`go`).
 
 ## Variants
 

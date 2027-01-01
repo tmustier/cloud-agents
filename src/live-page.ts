@@ -1,7 +1,8 @@
 /**
  * How a web page an agent sent runs inside the conversation. The `sandbox` in its policy gives it an origin of its own,
  * so it has neither the sign-in nor anything of the page around it, and it reaches no network. All it can do outside its
- * frame is say how tall it is and offer an answer, which its reader sends or not (`web/live-page.tsx`).
+ * frame is say how tall it is and where in it something is written, and offer an answer, which its reader sends or not
+ * (`web/live-page.tsx`).
  */
 
 export const CHANNEL = "cloud-agents/live-page";
@@ -83,8 +84,23 @@ const SCRIPT = `(() => {
     onShow: (hear) => { heard.show.push(hear); if (shown !== undefined) hear(shown); },
   };
   Object.defineProperty(globalThis, "pi", { value: Object.freeze(pi), configurable: true });
+  const WRITTEN = "textarea, [contenteditable]:not([contenteditable='false']), input:not([type='button'], [type='checkbox'], [type='color'], [type='file'], [type='radio'], [type='range'], [type='reset'], [type='submit'])";
+  const sayWritten = () => {
+    const { activeElement: field } = document;
+    if (field?.matches(WRITTEN)) {
+      const { top, bottom } = field.getBoundingClientRect();
+      post({ kind: "written", top, bottom });
+    }
+  };
+  addEventListener("focusin", sayWritten);
+  addEventListener("focusout", ({ target }) => {
+    if (target.matches?.(WRITTEN)) post({ kind: "written" });
+  });
   addEventListener("DOMContentLoaded", () => {
-    const measure = () => post({ kind: "height", height: Math.ceil(document.body.getBoundingClientRect().height) });
+    const measure = () => {
+      post({ kind: "height", height: Math.ceil(document.body.getBoundingClientRect().height) });
+      sayWritten();
+    };
     new ResizeObserver(measure).observe(document.body);
     measure();
     post({ kind: "ready" });

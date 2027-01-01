@@ -7,6 +7,9 @@ import { closeChrome, openInChrome } from "../test/chrome.ts";
 import { examples } from "../test/ui/layout-cases.ts";
 import { DEVICES } from "../test/ui/devices.ts";
 import type { Example } from "../test/ui/layout-cases.ts";
+import type { Device } from "../test/ui/devices.ts";
+import { OPENED } from "../test/ui/written.ts";
+import { isJsonObject } from "../src/parse.ts";
 import { previewPage } from "./preview.ts";
 
 const root = join(import.meta.dirname, "../test/ui");
@@ -22,10 +25,15 @@ const nameOf = ({
   keyboard,
   draft,
   isTour,
-}: Example) =>
-  isTour
-    ? `${screen.name}, on devices${keyboard ? " keyboard" : ""}${draft ? " draft" : ""}`
-    : `${screen.name}, ${width}×${height} ${Math.round(scale * 100)}% ${scheme} ${answers}${keyboard ? " keyboard" : ""}${draft ? " draft" : ""}`;
+  writesOn,
+}: Example) => {
+  const more = `${keyboard ? " keyboard" : ""}${draft ? " draft" : ""}`;
+  return writesOn !== undefined
+    ? `${screen.name}, written in, ${writesOn.name}`
+    : isTour
+      ? `${screen.name}, on devices${more}`
+      : `${screen.name}, ${width}×${height} ${Math.round(scale * 100)}% ${scheme} ${answers}${more}`;
+};
 const remaining = (await examples()).filter((one) =>
   words.every((word) => nameOf(one).toLowerCase().includes(word)),
 );
@@ -64,7 +72,7 @@ function failuresFolder() {
 type Page = Awaited<ReturnType<typeof openInChrome>>;
 
 const start = (one: Example) =>
-  `if (self === top) {${one.keyboard || one.isTour ? phone : ""}\n${chunk.code}\nwindow.layout.start(${JSON.stringify(one)});}`;
+  `if (self === top) {${one.keyboard || one.isTour || one.writesOn ? phone : ""}\n${chunk.code}\nwindow.layout.start(${JSON.stringify(one)});}`;
 
 const readyIn = (page: Page) => (expected?: string) =>
   page.run(`window.layout.ready(${JSON.stringify(expected)})`);
@@ -189,6 +197,49 @@ async function tour(one: Example): Promise<boolean> {
   }
 }
 
+const OPENED_TO_WRITE = new Set(OPENED.map(({ name }) => name));
+
+/** Each field of a screen in turn, as a finger finds it. */
+async function write(one: Example, device: Device): Promise<boolean> {
+  const { screen } = one;
+  const page = await openInChrome(`${origin}${screen.path}`, device, start(one), false);
+  const title = nameOf(one);
+  let isBroken = false;
+  const see = async (field: string) => {
+    const found = await faultsIn(page, "window.layout.checkWritten()");
+    isBroken = (await report(`${title}: ${field}`, page, found)) || isBroken;
+  };
+  try {
+    await page.enableTouch();
+    await arrive(page, one);
+    const { value: hasFocus } = await page.run("window.layout.isWriting()");
+    if (hasFocus === true) {
+      await see("as it opens");
+    }
+    const { value: fields } = await page.run("window.layout.countWritable()");
+    if (fields === 0 && OPENED_TO_WRITE.has(screen.name)) {
+      throw new Error("There is nothing to write in");
+    }
+    for (let which = 0; which < Number(fields); which += 1) {
+      const { value: at } = await page.run(`window.layout.aimAt(${which})`);
+      if (!isJsonObject(at)) {
+        throw new Error("Missing a field");
+      }
+      await page.touch("touchStart", Number(at["x"]), Number(at["y"]));
+      await page.touch("touchEnd");
+      await see(String(at["name"]));
+    }
+    return isBroken;
+  } catch (error) {
+    return await report(title, page, [String(error)]);
+  } finally {
+    await page.close();
+  }
+}
+
+const run = (one: Example): Promise<boolean> =>
+  one.writesOn !== undefined ? write(one, one.writesOn) : one.isTour ? tour(one) : check(one);
+
 // agent-default (not a user rule): 2026-12-30 — how many pages Chrome lays out together.
 const SIDE_BY_SIDE = 3;
 let broken = 0;
@@ -197,7 +248,7 @@ try {
   await Promise.all(
     Array.from({ length: SIDE_BY_SIDE }, async () => {
       for (let next = remaining.shift(); next !== undefined; next = remaining.shift()) {
-        if (await (next.isTour ? tour(next) : check(next))) {
+        if (await run(next)) {
           broken++;
         }
       }

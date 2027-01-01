@@ -151,6 +151,7 @@ export function said(
 ):
   | { kind: "ready" }
   | { kind: "height"; height: number }
+  | { kind: "written"; at: { top: number; bottom: number } | undefined }
   | { kind: "answer"; answer: LiveAnswer | undefined }
   | undefined {
   if (typeof data !== "object" || data === null || !("channel" in data) || !("kind" in data)) {
@@ -166,6 +167,14 @@ export function said(
     return Number.isFinite(data.height) && data.height >= 0
       ? { kind: "height", height: Math.min(data.height, TALLEST) }
       : undefined;
+  }
+  if (data.kind === "written") {
+    const top = "top" in data ? Number(data.top) : Number.NaN;
+    const bottom = "bottom" in data ? Number(data.bottom) : Number.NaN;
+    return {
+      kind: "written",
+      at: top >= 0 && bottom >= top && bottom <= TALLEST ? { top, bottom } : undefined,
+    };
   }
   if (data.kind === "answer" && "text" in data && typeof data.text === "string") {
     const text = data.text.trim();

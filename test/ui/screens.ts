@@ -12,9 +12,9 @@ export type Screen = {
 };
 
 /** Presses, one after the other, what says one of these words. */
-const press = (...labels: ReadonlyArray<string>): string => `(async () => {
+export const press = (...labels: ReadonlyArray<string>): string => `(async () => {
   for (const label of ${JSON.stringify(labels)}) {
-    const find = () => [...document.querySelectorAll("button, summary, [role=menuitem], a")].findLast(
+    const find = () => [...document.querySelectorAll("button, summary, [role=menuitem], a, label.choice")].findLast(
       (one) => (one.ariaLabel ?? one.textContent.trim()).startsWith(label) && one.checkVisibility() && one.closest("[inert]") === null);
     for (let tries = 0; find() === undefined && tries < 60; tries += 1) {
       await new Promise((done) => setTimeout(done, 50));

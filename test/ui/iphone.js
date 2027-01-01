@@ -25,7 +25,7 @@
   const FADES_MS = 330;
   const REST_PX = 0.5;
   const WRITTEN =
-    "textarea, [contenteditable='true'], input:not([type]), input:is([type='text'], [type='search'], [type='email'], [type='url'], [type='password'])";
+    "textarea, [contenteditable='true'], input:not([type]), input:is([type='text'], [type='search'], [type='email'], [type='url'], [type='tel'], [type='number'], [type='password'])";
 
   function scrollerOf(target, isSideways) {
     for (let up = target; up !== null && up !== document.body; up = up.parentElement) {
@@ -100,7 +100,10 @@
       const size =
         KEYBOARDS.get(window.innerWidth) ??
         (sideways ? Math.round(window.innerHeight * SIDEWAYS_SHARE) : KEYBOARD_PX);
-      const next = document.activeElement?.matches(WRITTEN) === true ? size : 0;
+      const isWritten =
+        document.activeElement?.matches(WRITTEN) === true ||
+        (document.activeElement?.localName === "iframe" && isWrittenInFrame);
+      const next = isWritten ? size : 0;
       if (next !== covered) {
         covered = next;
         push(pushed);
@@ -121,6 +124,14 @@
     viewport.dispatchEvent(new Event("resize"));
   });
   document.addEventListener("focusin", follow);
+  // A page sees nothing of what is written in a frame of another origin, but its keyboard comes all the same.
+  let isWrittenInFrame = false;
+  window.addEventListener("message", ({ data }) => {
+    if (data?.kind === "written") {
+      isWrittenInFrame = "top" in data;
+      follow();
+    }
+  });
   // A field removed by its own blur handler no longer sends focusout to the document in Chrome.
   document.addEventListener("blur", follow, { capture: true });
 

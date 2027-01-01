@@ -1,5 +1,12 @@
 /** Hit-test controls, including their padding and pseudo-elements, where a finger can scroll them. */
 export function checkControls(): Array<string> {
+  return faultsOf(document.querySelector("dialog:modal, main[data-menu] .place-menu") ?? document);
+}
+
+/** What in `root` can't be scrolled to where a finger finds it, however small it is there. */
+export const outOfReach = (root: Element): Array<string> => faultsOf(root, true);
+
+function faultsOf(root: ParentNode, anySize = false): Array<string> {
   const selector = [
     "button",
     "a[href]",
@@ -17,7 +24,7 @@ export function checkControls(): Array<string> {
   const finger = 44;
   const errors: Array<string> = [];
   const saved = new Map<Element, ScrollToOptions>();
-  const root = document.querySelector("dialog:modal, main[data-menu] .place-menu") ?? document;
+  const shownTo = window.visualViewport?.height ?? innerHeight;
   const name = (one: Element | null) => {
     if (one === null) {
       return "outside the viewport";
@@ -71,6 +78,7 @@ export function checkControls(): Array<string> {
       getComputedStyle(control).display === "inline" ||
       control.matches("p .link, p .inline, .agent-chip, .title .agent-link");
     const needsRoom =
+      !anySize &&
       coarse &&
       !isInline &&
       !control.matches(
@@ -96,7 +104,9 @@ export function checkControls(): Array<string> {
       }
       const button = hit?.closest(selector) ?? null;
       return (
-        button === control || (button === null && label?.control === control && label.contains(hit))
+        y < shownTo &&
+        (button === control ||
+          (button === null && label?.control === control && label.contains(hit)))
       );
     };
     const middleX = rect.x + rect.width / 2;

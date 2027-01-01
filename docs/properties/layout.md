@@ -10,6 +10,20 @@ What differs between devices comes down to one thing, how many panes there are, 
 
 This found two columns on a phone 402 px high, with Settings a letter wide; sheets, Search and the menu under the clock of a folded Duo; an arrow on an iPad whose tap chose the answer beside it, and cards of files that didn't hear a tap on their left half on any iPhone.
 
+## Above the keyboard
+
+Thomas, 1 January 2027, of a dialog whose field lay under his iPhone's keyboard: "there should not be a situation where pulling up the keyboard obscures an input box (and perhaps there is a different / stronger statement of the UI guarantee". What the page guarantees while something is written:
+
+1. **The surface ends above the keyboard.** The page, or the dialog, sheet, full card or Search over it, is laid out in the room that is left.
+2. **What is written in is in sight**, all of a field or the line of a longer text, with nothing over it. That goes for a field that gets the focus as it appears, one pressed or stepped to with the keyboard already up, one in a live page of an agent, and after the device was turned.
+3. **The rest stays in reach.** Every other field and button of that form can be scrolled there without putting the keyboard away.
+
+`npm run test:layout -- "written in"` opens [every screen and form there is to write in](../../test/ui/written.ts), on a phone upright and on its side and on an iPad, moves each field to where the keyboard will come, taps it and [checks the three](../../test/ui/layout-writing.ts). A new form belongs in that list. `whatIsWrittenOnEndsAboveTheKeyboard` in the explorer holds the first for any order of presses. On the code of 31 December it failed for Move to a project, Rename and New project on a phone, for an email, a key and Search on an iPad; the arrow to the end of a chat lay over the fields of questions. On an iPhone simulator a field in a live page went behind the bar at the top, as the chat scrolled to its end.
+
+How it is kept is in one place, `web/keyboard.ts`: iOS is kept from moving the page for a field, as that fights with the layout, so the page has to do all of it. It says how much room there is in `--page-height` and marks what the keyboard came for with `data-written` until the keyboard has gone; `web/page.css` lays out `dialog` and `.clear-of-edges`, in which all sheets are, by these two. A new kind of surface has to do the same.
+
+A page of another origin in a Preview can't be asked where its field is. It gets a frame that ends above the keyboard, and has to scroll by itself.
+
 ## What it checks
 
 - [Text](../../test/ui/layout-text.ts) fits or signals there is more. [Rows](../../test/ui/layout-rows.ts) align, links match surrounding prose and percentages fit inside their rings. Empty lists and errors explain themselves; [names](../../test/ui/layout-names.ts) aren't blanks or IDs. This caught disappearing names and UUIDs on bills, long names and branches crossing edges, a clock under its marker, split switch labels and `100` touching the ring at 125%.
