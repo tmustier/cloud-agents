@@ -712,7 +712,12 @@ function Large({ src, alt }: { src: string; alt: string }) {
       data-fit={fit}
       aria-disabled={other === undefined}
       onClick={() =>
-        setFit(other === undefined ? { fit, isPressed: true } : { fit: other, other: fit })
+        // It may have loaded since this was drawn.
+        setFit((now) =>
+          now.other === undefined
+            ? { fit: now.fit, isPressed: true }
+            : { fit: now.other, other: now.fit },
+        )
       }
     >
       <VisibleImage
