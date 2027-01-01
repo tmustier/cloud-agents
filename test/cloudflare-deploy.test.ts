@@ -373,6 +373,10 @@ describe("Cloudflare test copy deployments", () => {
     expect((await request.formData()).get("metadata")).toBe(JSON.stringify(metadata));
     await allowed("PUT", `${other}/content`, upload({ main_module: "index.js" }));
     await allowed("DELETE", `${other}?force=true`);
+    const service = other.replace("workers/scripts/", "workers/services/");
+    await allowed("DELETE", `${service}?force=true`);
+    await refused("DELETE", `${service}/environments/production`);
+    await refused("PUT", service, "{}");
     await allowed("PUT", `${other}/secrets`, '{"type":"secret_text","name":"K","text":"v"}');
     await allowed("POST", `${other}/deployments`, "{}");
     await allowed("PUT", `${other}/schedules`, "[]");
@@ -439,6 +443,8 @@ describe("Cloudflare test copy deployments", () => {
       }
     }
     await refused("DELETE", "workers/scripts/CLOUD-AGENTS");
+    await refused("DELETE", "workers/services/CLOUD-AGENTS");
+    await refused("DELETE", "workers/services/cloud-agents?force=true");
     await allowed("GET", "workers/scripts/other/versions?page=1");
   });
 
@@ -759,19 +765,21 @@ describe("Cloudflare test copy deployments", () => {
       },
     );
     expect("status" in staleDelete).toBe(false);
-    const activeDelete = await cloudflareRequest(
-      new Request(`${root}workers/scripts/cloud-agents-test-named`, {
-        method: "DELETE",
-        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
-      }),
-      account,
-      "test-token",
-      {
-        agentId: "agent-cleaner",
-        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: true }),
-      },
-    );
-    expect("status" in activeDelete && activeDelete.status).toBe(403);
+    for (const kind of ["scripts", "services"]) {
+      const activeDelete = await cloudflareRequest(
+        new Request(`${root}workers/${kind}/cloud-agents-test-named`, {
+          method: "DELETE",
+          headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+        }),
+        account,
+        "test-token",
+        {
+          agentId: "agent-cleaner",
+          testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: true }),
+        },
+      );
+      expect("status" in activeDelete && activeDelete.status).toBe(403);
+    }
     const read = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents-test-named-sandbox" } }))

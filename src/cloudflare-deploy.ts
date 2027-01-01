@@ -618,7 +618,10 @@ async function checkedRequest(
   const json = (data: JsonObject, type = "application/json") =>
     new Request(url, { method, headers: { "content-type": type }, body: JSON.stringify(data) });
   const empty = () => new Request(url, { method });
-  const script = /^workers\/scripts\/([^/]+)(.*)$/.exec(path);
+  // `wrangler delete` names a Worker by its service, which is the same Worker as the script of that name.
+  const script =
+    /^workers\/scripts\/([^/]+)(.*)$/.exec(path) ??
+    (method === "DELETE" ? /^workers\/services\/([^/]+)()$/.exec(path) : null);
   const worker = script?.[1];
   if (worker !== undefined) {
     checkWorker(worker, worker);
