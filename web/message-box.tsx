@@ -281,8 +281,10 @@ export function MessageBox({
   const field = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prompt = field.current?.querySelector('[role="textbox"]');
+    const over = document.querySelector('dialog:modal, [role="dialog"]');
+    const isBehind = over !== null && !over.contains(field.current);
     // One that a press focused has its caret where that was, and `focus` would put it at the end.
-    if (focused && prompt !== document.activeElement) {
+    if (focused && !isBehind && prompt !== document.activeElement) {
       actionsRef.current?.focus();
     }
   }, [focused, actionsRef]);

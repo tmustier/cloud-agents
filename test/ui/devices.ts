@@ -1,5 +1,5 @@
 export type Insets = { top: number; right: number; bottom: number; left: number };
-export type Device = { name: string; width: number; height: number; insets: Insets };
+export type Device = { name: string; width: number; height: number; insets: Insets; bars?: number };
 
 const inset = (top: number, right: number, bottom: number, left: number): Insets => ({
   top,
@@ -24,3 +24,15 @@ export const DEVICES: ReadonlyArray<Device> = [
   { name: "iPad Pro", width: 1032, height: 1344, insets: inset(0, 0, 20, 0) },
   { name: "iPad Pro on its side", width: 1376, height: 1000, insets: inset(0, 0, 20, 0) },
 ];
+
+/**
+ * An iPhone on its side in Safari, with one tab and with several: 64 and 110 px of its bars, measured on a simulator on
+ * 1 January 2027, and the 292 px that Thomas's iPhone had that day.
+ */
+export const IN_SAFARI: ReadonlyArray<Device> = [64, 110].map((bars) => ({
+  name: `iPhone on its side in Safari, ${402 - bars} px`,
+  width: 874,
+  height: 402 - bars,
+  insets: inset(0, 62, 20, 62),
+  bars,
+}));

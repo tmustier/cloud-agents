@@ -7343,6 +7343,16 @@ button.chip-picture {
   padding-block-start: 2px;
 }
 
+/* agent-default (not a user rule): 2027-01-01 — an iPad mini on its side keeps 304 px: an email written in a chat then gets the room of what is below the chat's message box. */
+@media (height <= 720px) {
+  :root[style*="--page-height"] .chat:has(> .scroll [data-written]) > .dock {
+    .agent-plan,
+    .footer {
+      display: none;
+    }
+  }
+}
+
 /*
  * agent-default (not a user rule): 2027-01-01 — a phone on its side keeps 110px above its keyboard. What is written in
  * has them to itself, and every bar around it waits. Of a message box, voice bar included, the text is beside its
@@ -11388,6 +11398,16 @@ fieldset.does {
 
 .toast[data-dragging] {
   transition: none;
+}
+
+.turn-to-write {
+  position: fixed;
+  inset: calc(env(safe-area-inset-top) + 12px) 0 auto;
+  margin: 0 auto;
+  padding-inline: 16px;
+  border: 0;
+  color: inherit;
+  pointer-events: none;
 }
 
 @starting-style {

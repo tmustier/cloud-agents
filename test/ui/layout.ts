@@ -11,7 +11,14 @@ import { checkInsets } from "./layout-insets.ts";
 import type { Device } from "./devices.ts";
 import { keyboardTop } from "./keyboard-top.ts";
 import { checkNames } from "./layout-names.ts";
-import { aimAt, checkWritten, hearFrames, isWriting, writable } from "./layout-writing.ts";
+import {
+  aimAt,
+  checkNotWritten,
+  checkWritten,
+  hearFrames,
+  isWriting,
+  writable,
+} from "./layout-writing.ts";
 
 let one: Example;
 let pending = 0;
@@ -286,7 +293,12 @@ Object.assign(window, {
     check,
     checkOn,
     aimAt,
-    checkWritten: async () => [...(await checkWritten()), ...checkCorners()],
+    checkNotWritten,
+    checkWritten: async () => [
+      ...(await checkWritten()),
+      // Cut short by a height that isn't so, what scrolls in a card ends near a corner of it.
+      ...(one.wasTurned ? [] : checkCorners()),
+    ],
     isWriting,
     countWritable: () => writable().length,
   },

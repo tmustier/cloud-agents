@@ -5,7 +5,14 @@ import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { takeListMiss } from "./kept.ts";
 import { outcomeOf } from "./outcome-path.ts";
-import { isIPhoneOnItsSide, isZoomed, keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
+import {
+  isIPhoneOnItsSide,
+  isZoomed,
+  keptHeight,
+  saidHeight,
+  wasTurned,
+  WRITTEN,
+} from "./keyboard.ts";
 import { DRAG_SURFACE } from "./haptics.ts";
 import { hearNotes } from "./note.ts";
 import { canPersist, fetchForOwner, ownerSignal, session, TIMEOUT_MS } from "./owner.ts";
@@ -370,7 +377,7 @@ export function record(): () => void {
 
   const viewport = window.visualViewport;
   const measured = () => ({
-    left: viewport === null ? null : whole(viewport.height),
+    left: viewport === null ? null : whole(saidHeight()),
     moved: viewport === null ? null : whole(viewport.offsetTop),
     scale: viewport?.scale ?? null,
     pageHeight: root.style.getPropertyValue("--page-height"),
@@ -405,11 +412,11 @@ export function record(): () => void {
       sendIn(SEND_ODD_MS);
     }
   };
-  let lastRoom = viewport?.height;
+  let lastRoom = viewport === null ? undefined : saidHeight();
   /** iOS at times changes the room a keyboard leaves without an event. */
   const lookAtRoom = (isTold: boolean) => {
-    if (viewport !== null && (isTold || viewport.height !== lastRoom)) {
-      lastRoom = viewport.height;
+    if (viewport !== null && (isTold || saidHeight() !== lastRoom)) {
+      lastRoom = saidHeight();
       add("room", { ...measured(), isWriting: writes(), ...(!isTold && { isUntold: true }) });
     }
   };
@@ -419,7 +426,7 @@ export function record(): () => void {
       return;
     }
     const isWriting = writes();
-    const left = viewport.height;
+    const left = saidHeight();
     if (left <= 0) {
       odd("keyboard as high as the screen");
     } else if (!isWriting && document.activeElement?.localName !== "iframe") {

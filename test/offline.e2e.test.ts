@@ -11507,7 +11507,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until, during } = await openPage("/new", { width: 402, height: 874 });
     const leaves = (height: number) =>
       page.run(
-        `Object.defineProperty(visualViewport, "height", { configurable: true, value: ${height} })`,
+        `Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => ${height} })`,
       );
     const endsBy = (from: number, to: number) =>
       until(`(() => {
@@ -11610,7 +11610,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await write("marzipan");
       await page.run(
-        `Object.defineProperty(visualViewport, "height", { configurable: true, value: -62 })`,
+        `Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => -62 })`,
       );
       await write(" and more marzipan");
       const [[details = ""] = []] = await found(
@@ -11619,7 +11619,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(JSON.parse(String(details))).toMatchObject({ left: -62, page: [402, 874] });
       await page.run(`(() => {
         localStorage.setItem("keyboard/402x874", "386");
-        Object.defineProperty(visualViewport, "height", { configurable: true, value: 806 });
+        Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => 806 });
         visualViewport.dispatchEvent(new Event("resize"));
       })()`);
       const [[overruled = ""] = []] = await found(

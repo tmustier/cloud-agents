@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { roomAbove } from "../web/keyboard-room.ts";
+import { isRoomToWrite, roomAbove } from "../web/keyboard-room.ts";
 import type { Told } from "../web/keyboard-room.ts";
 
 /** Pages as an upright iPhone has them, each with the height its keyboard has there. */
@@ -14,6 +14,8 @@ const PAGES = [
 const said = (whole: number) => Array.from({ length: whole + 200 }, (_, at) => at - 150);
 const told = (more: Partial<Told> & Pick<Told, "whole" | "left">): Told => ({
   isIPhone: true,
+  width: 402,
+  bars: 0,
   kept: undefined,
   hasRealKeys: false,
   wasTurned: false,
@@ -50,6 +52,41 @@ describe("the room a page takes above a phone's keyboard", () => {
           }
         }
       }
+    }
+  });
+
+  it("has no room to write in a browser on an iPhone on its side, whose bars take what the keyboard leaves", () => {
+    for (const screen of [375, 402, 440]) {
+      expect(isRoomToWrite(screen, 0)).toBe(true);
+      // Safari on an iPhone 18 Pro simulator: 338 px of page, or 292 with several tabs.
+      for (const bars of [64, 110]) {
+        expect(isRoomToWrite(screen - bars, bars)).toBe(false);
+      }
+    }
+    // An iPhone Duo folded, in an app: the clock takes 21 px.
+    expect(roomAbove(told({ width: 678, whole: 445, bars: 21, left: 169 })).height).toBe(104);
+  });
+
+  it("writes above the keyboard of an iPad or an open iPhone Duo that was turned, whatever iOS says", () => {
+    for (const [width, whole, keyboard] of [
+      [1376, 1000, 498],
+      [1376, 900, 498],
+      [1032, 1344, 403],
+      [1133, 712, 408],
+      [744, 1101, 368],
+      [951, 648, 295],
+      [669, 930, 364],
+    ] as const) {
+      const turned = { isIPhone: false, width, whole, wasTurned: true };
+      for (const left of [...said(whole), -33_554_432]) {
+        const { height } = roomAbove(told({ ...turned, left }));
+        expect(height, `${width}x${whole}, ${left} left`).toBeLessThanOrEqual(whole - keyboard);
+        expect(height, `${width}x${whole}, ${left} left`).toBeGreaterThan(60);
+      }
+      // With a real keyboard there is none, or just a bar.
+      const typed = { ...turned, hasRealKeys: true };
+      expect(roomAbove(told({ ...typed, left: whole })).height).toBeUndefined();
+      expect(roomAbove(told({ ...typed, left: whole - 68 })).height).toBe(whole - 68);
     }
   });
 

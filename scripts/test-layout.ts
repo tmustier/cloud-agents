@@ -1,5 +1,6 @@
 // npm run test:layout -- [words in the name of a case, such as: "on devices" focus]
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
 import { build } from "rolldown";
@@ -27,10 +28,11 @@ const nameOf = ({
   draft,
   isTour,
   writesOn,
+  wasTurned,
 }: Example) => {
   const more = `${keyboard ? " keyboard" : ""}${draft ? " draft" : ""}`;
   return writesOn !== undefined
-    ? `${screen.name}, written in, ${writesOn.name}`
+    ? `${screen.name}, written in, ${writesOn.name}${wasTurned ? ", once turned" : ""}`
     : isTour
       ? `${screen.name}, on devices${more}`
       : `${screen.name}, ${width}×${height} ${Math.round(scale * 100)}% ${scheme} ${answers}${more}`;
@@ -211,6 +213,7 @@ async function tour(one: Example): Promise<boolean> {
 
 /** Of `iphone.js`: what a real iPhone said of its keyboard once it had been turned. */
 const MISREPORTS = ["bar", "screen", "other side", "nonsense"];
+const ONCE_TURNED = [...MISREPORTS, "none"];
 
 const OPENED_TO_WRITE = new Set(OPENED.map(({ name }) => name));
 
@@ -221,8 +224,16 @@ async function write(one: Example, device: Device): Promise<boolean> {
   const title = nameOf(one);
   let isBroken = false;
   const isPhone = Math.min(device.width, device.height) < 500;
+  // What is true comes last once it was turned, so that the page can't know it from before.
+  const reports = one.wasTurned
+    ? [...ONCE_TURNED, undefined]
+    : [undefined, ...(isPhone ? MISREPORTS : [])];
+  let seen = 0;
   const see = async (field: string) => {
-    for (const misreport of [undefined, ...(isPhone ? MISREPORTS : [])]) {
+    // How high a form is laid out doesn't hang on its field: the first is tried with each, the others take turns.
+    const tried = one.wasTurned && seen > 0 ? [reports[seen % reports.length]] : reports;
+    seen += 1;
+    for (const misreport of tried) {
       await page.run(
         `dispatchEvent(new CustomEvent("misreport", { detail: ${JSON.stringify(misreport)} }))`,
       );
@@ -235,6 +246,13 @@ async function write(one: Example, device: Device): Promise<boolean> {
   try {
     await page.enableTouch();
     await arrive(page, one);
+    if (one.wasTurned) {
+      const { width, height, bars = 0 } = device;
+      await page.resize({ width: height, height: width });
+      await page.run(`window.browserBars = ${bars}`);
+      await page.resize(device);
+      await readyIn(page)();
+    }
     const { value: hasFocus } = await page.run("window.layout.isWriting()");
     if (hasFocus === true) {
       await see("as it opens");
@@ -253,6 +271,11 @@ async function write(one: Example, device: Device): Promise<boolean> {
       }
       await page.touch("touchStart", Number(at["x"]), Number(at["y"]));
       await page.touch("touchEnd");
+      if (device.bars !== undefined) {
+        const found = await faultsIn(page, "window.layout.checkNotWritten()");
+        isBroken = (await report(`${title}: ${String(at["name"])}`, page, found)) || isBroken;
+        continue;
+      }
       await see(String(at["name"]));
     }
     return isBroken;
@@ -266,8 +289,8 @@ async function write(one: Example, device: Device): Promise<boolean> {
 const run = (one: Example): Promise<boolean> =>
   one.writesOn !== undefined ? write(one, one.writesOn) : one.isTour ? tour(one) : check(one);
 
-// agent-default (not a user rule): 2026-12-30 — how many pages Chrome lays out together.
-const SIDE_BY_SIDE = 3;
+// agent-default (not a user rule): 2027-01-01 — how many pages Chrome lays out together. They mostly wait, but with six on two processors a long list took over 8 s.
+const SIDE_BY_SIDE = availableParallelism() + 1;
 let broken = 0;
 const count = remaining.length;
 try {

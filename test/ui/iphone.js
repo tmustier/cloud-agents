@@ -80,18 +80,23 @@
    * What a real iPhone said while its keyboard was up once it had been turned, on 30 December 2026 to 1 January 2027: the
    * bar above its keys alone, no keyboard, one higher than the screen, the one of the other side, and nonsense.
    */
+  const OTHER_SIDES = new Map([
+    [951, 669],
+    [669, 951],
+    [1032, 1376],
+    [1376, 1032],
+    [744, 1133],
+  ]);
   const MISREPORTS = {
     bar: (whole) => whole - 68,
     none: (whole) => whole,
     screen: () => -62,
-    "other side": (whole) => whole - (whole < 500 ? 396 : 292),
+    "other side": (whole) =>
+      whole - (KEYBOARDS.get(OTHER_SIDES.get(window.innerWidth)) ?? (whole < 500 ? 396 : 292)),
     nonsense: () => -33_554_432,
   };
   let covered = 0;
   let misreport;
-  /** Only a phone was seen to. */
-  const misreports = () =>
-    misreport !== undefined && Math.min(window.innerWidth, window.innerHeight) < 500;
   let turns = 0;
   const keyboardHere = () =>
     KEYBOARDS.get(window.innerWidth) ??
@@ -104,14 +109,21 @@
    * Until then, the lower of the two is what a page can be held against.
    */
   window.keyboardTop = () => window.innerHeight - Math.min(covered, keyboardHere());
+  /** iOS gives the screen as it is upright; a browser's bars take some of the height. */
+  window.browserBars = 0;
+  Object.defineProperties(window.screen, {
+    width: { get: () => Math.min(window.innerWidth, window.innerHeight + window.browserBars) },
+    height: { get: () => Math.max(window.innerWidth, window.innerHeight + window.browserBars) },
+  });
   let pushed = 0;
   let reported;
   let sideways = window.innerWidth > window.innerHeight;
-  Object.defineProperties(viewport, {
+  Object.defineProperties(VisualViewport.prototype, {
     height: {
+      configurable: true,
       get: () =>
         reported ??
-        (covered > 0 && misreports()
+        (covered > 0 && misreport !== undefined
           ? MISREPORTS[misreport](window.innerHeight)
           : window.innerHeight - covered),
     },
@@ -146,7 +158,7 @@
     if (sideways !== turned) {
       sideways = turned;
       if (window.misreportsOnceTurned) {
-        misreport = ["bar", "screen", "other side", "nonsense", undefined][turns++ % 5];
+        misreport = ["bar", "screen", "other side", "nonsense", "none", undefined][turns++ % 6];
       }
       window.dispatchEvent(new Event("orientationchange"));
     }

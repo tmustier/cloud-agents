@@ -1,6 +1,6 @@
 import process from "node:process";
 import { fc } from "../property.ts";
-import { DEVICES } from "./devices.ts";
+import { DEVICES, IN_SAFARI } from "./devices.ts";
 import type { Device } from "./devices.ts";
 import { press, SCREENS } from "./screens.ts";
 import { lists } from "./layout-data.ts";
@@ -31,6 +31,8 @@ export type Example = {
   draft?: string;
   /** Each field there is gets written in, with the keyboard of this device. */
   writesOn?: Device;
+  /** It was turned before anything was written, after which iOS says wrong heights. */
+  wasTurned?: true;
   /** Goes through every device of `devices.ts` with the page left open. */
   isTour?: true;
 };
@@ -134,6 +136,7 @@ const REPLY: Screen = {
 const LONG_DRAFT = "The second one reads better on a phone, as its title does not wrap. ".repeat(6);
 
 // agent-default (not a user rule): 2027-01-01 — phones upright and on their side, and the menus and dialogs of a wide page.
+const LOW = 500;
 const WRITES_ON = new Set([
   "iPhone",
   "iPhone on its side",
@@ -305,7 +308,12 @@ export async function examples(): Promise<Array<Example>> {
     );
   }
   for (const screen of WRITTEN) {
-    for (const writesOn of DEVICES.filter(({ name }) => WRITES_ON.has(name))) {
+    for (const [writesOn, wasTurned] of [
+      ...DEVICES.filter(({ name }) => WRITES_ON.has(name)).map((one) => [one, false] as const),
+      // On its side a phone goes by nothing that iOS says, turned or not.
+      ...DEVICES.filter(({ height }) => height >= LOW).map((one) => [one, true] as const),
+      ...IN_SAFARI.map((one) => [one, true] as const),
+    ]) {
       const { width, height } = writesOn;
       if (
         screen.on === undefined ||
@@ -320,6 +328,7 @@ export async function examples(): Promise<Array<Example>> {
           answers: "typical",
           letters: 60,
           writesOn,
+          ...(wasTurned && { wasTurned }),
         });
       }
     }

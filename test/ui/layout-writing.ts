@@ -31,7 +31,8 @@ export function hearFrames(): void {
 const keyboardAt = () => keyboardTop();
 
 /** What lies over all else, which alone hears a finger. */
-const onTop = () => [...document.querySelectorAll("dialog:modal, :popover-open")].at(-1);
+const onTop = () =>
+  [...document.querySelectorAll("dialog:modal, :popover-open:not(.turn-to-write)")].at(-1);
 
 export const writable = (): Array<HTMLElement> =>
   [
@@ -115,6 +116,17 @@ export async function aimAt(which: number): Promise<{ x: number; y: number; name
     y: field.localName === "iframe" ? bottom - FIELD_IN_FRAME : bottom - Math.min(height / 2, LINE),
     name: nameOf(field),
   };
+}
+
+/** In Safari on an iPhone on its side the keyboard would leave no line to write in: it stays away, and the page says why. */
+export async function checkNotWritten(): Promise<Array<string>> {
+  await settled(() => keyboardAt() >= innerHeight && !isWriting());
+  const found = isWriting() || keyboardAt() < innerHeight ? ["The keyboard is up"] : [];
+  const said = document.querySelector(".turn-to-write");
+  const { top = -1, bottom = 0 } = said?.getBoundingClientRect() ?? {};
+  return said?.matches(":popover-open") && top >= 0 && bottom <= innerHeight
+    ? found
+    : [...found, "Nothing says to turn it"];
 }
 
 /**

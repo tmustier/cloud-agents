@@ -2100,9 +2100,11 @@ main > .place {
    * the cloud's room too. Not asked of the container: iOS 27 then hides the cloud and goes on keeping its room.
    */
   @media (height <= 720px) {
-    :root[style*="--page-height"] .focus:has(.focus-card[data-replying]) {
+    :root[style*="--page-height"]
+      .focus:has(.focus-card [data-written], .focus-card[data-replying]) {
       --around-writing: 32px;
 
+      > .pager,
       .hero {
         display: none;
       }

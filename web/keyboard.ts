@@ -1,6 +1,7 @@
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { DRAG_SURFACE } from "./haptics.ts";
-import { LOW, roomAbove } from "./keyboard-room.ts";
+import { isRoomToWrite, LOW, roomAbove } from "./keyboard-room.ts";
+import { sayToTurn } from "./turn-to-write.ts";
 import { elementOf } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how long the stand-in keeps the keyboard for the next screen's box.
@@ -38,7 +39,7 @@ let held: { stand: HTMLInputElement; path: string } | undefined;
  * keyboard already open.
  */
 export function holdKeyboard(): void {
-  if (!TOUCH.matches) {
+  if (!TOUCH.matches || !canWrite()) {
     return;
   }
   const stand = document.createElement("input");
@@ -161,6 +162,15 @@ export function writeInFrame(frame: Element, at: Span | undefined): void {
 /** An iPhone on its side, whose keyboard leaves room for what is written and no more. */
 export const isIPhoneOnItsSide = (): boolean => isIPhoneOrIPad && root.clientHeight < LOW;
 
+/** A key was pressed that no keyboard on the glass has, or as only a real one can be. */
+let hasRealKeys = false;
+/** What a browser takes of the height of an iPhone's screen on its side. iOS gives the screen as it is upright. */
+const browserBars = (): number =>
+  isIPhoneOnItsSide() ? Math.max(0, Math.min(screen.width, screen.height) - root.clientHeight) : 0;
+/** Not in a browser on an iPhone on its side, where nothing is left between its bars and the keyboard. */
+const canWrite = (): boolean =>
+  !isIPhoneOnItsSide() || hasRealKeys || isRoomToWrite(root.clientHeight, browserBars());
+
 /** Where the height of this device's keyboard is kept, for a page as large as now: a turned phone has another one. */
 const KEPT = "keyboard/";
 const keptAs = () => `${KEPT}${root.clientWidth}x${root.clientHeight}`;
@@ -178,6 +188,10 @@ export const wasTurned = (): boolean => sessionStorage.getItem(TURNED) !== null;
 
 /** Keys that no keyboard on the glass has. */
 const REAL_KEY = /^(?:Escape|Meta|Control|Alt|F\d)/;
+/** Of these a keyboard on the glass says at odd times that they were pressed. */
+const SHIFTS = /^(?:Shift|CapsLock)/;
+// agent-default (not a user rule): 2027-01-01 — how long a key is down that is a real one. On the glass of an iPad simulator it was 0 ms, however long a finger held it.
+const REAL_MS = 20;
 
 function press(event: MouseEvent): void {
   const box = boxOf(event.target);
@@ -186,6 +200,10 @@ function press(event: MouseEvent): void {
     return;
   }
   event.preventDefault();
+  if (!canWrite()) {
+    sayToTurn();
+    return;
+  }
   if (isTextControl(box)) {
     const at = document.caretPositionFromPoint(event.clientX, event.clientY);
     // Fields such as one for an email address have no caret to set.
@@ -293,11 +311,30 @@ function holdStill(event: TouchEvent): void {
   }
 }
 
+let said: (() => number) | undefined;
+/** What iOS says the keyboard leaves. `visualViewport.height` says what the page takes for true once it follows the keyboard. */
+export const saidHeight = (): number =>
+  said?.() ?? window.visualViewport?.height ?? root.clientHeight;
+
+/** The menus of our components are laid out by `visualViewport` too, so they get the height that the page goes by. */
+function correct(viewport: VisualViewport, believed: () => number | undefined): void {
+  const ofAll = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height");
+  const ask = () => Number(ofAll?.get?.call(viewport));
+  said = ask;
+  Object.defineProperty(viewport, "height", {
+    configurable: true,
+    get: () => (isZoomed() ? undefined : believed()) ?? ask(),
+  });
+}
+
 /** Keeps the page above a phone's keyboard, as far as `roomAbove` believes what iOS says of it. */
 export function followKeyboard(viewport: VisualViewport): void {
+  let believed: number | undefined;
+  if (isIPhoneOrIPad) {
+    correct(viewport, () => believed);
+  }
   /** What was left above a keyboard that was open as the app was put away: iOS opens it again once the app is back. */
   let awaited: { height: number; until: number } | undefined;
-  let hasRealKeys = false;
   let resting: { as: string; taken: number; since: number } | undefined;
   /** iOS says other heights on the way, as the keyboard comes, goes or turns. */
   const keepOnceItRests = (taken: number) => {
@@ -323,7 +360,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     const focused = document.activeElement;
     const isWriting = isWritten(focused);
     const whole = root.clientHeight;
-    const left = viewport.height * (isZoomed() ? viewport.scale : 1);
+    const left = saidHeight() * (isZoomed() ? viewport.scale : 1);
     const isAwaited = awaited !== undefined && performance.now() < awaited.until;
     if (left >= whole && isWriting && awaited !== undefined && isAwaited) {
       return awaited.height;
@@ -331,10 +368,12 @@ export function followKeyboard(viewport: VisualViewport): void {
     if (!isWriting) {
       return focused?.matches("iframe") === true && left > 0 && left < whole ? left : undefined;
     }
-    const isTurned = wasTurned();
+    const isTurned = isIPhoneOrIPad && wasTurned();
     const { height, isOnGlass } = roomAbove({
       isIPhone: isIPhoneOrIPad && Math.min(root.clientWidth, whole) < LOW,
+      width: root.clientWidth,
       whole,
+      bars: browserBars(),
       left,
       kept: keptHeight(),
       hasRealKeys,
@@ -362,6 +401,8 @@ export function followKeyboard(viewport: VisualViewport): void {
     } else if (document.activeElement?.matches(`${WRITTEN}, iframe`) === true) {
       markWritten(document.activeElement);
     }
+    const before = viewport.height;
+    believed = height;
     const wanted = height === undefined ? "" : `${height}px`;
     if (root.style.getPropertyValue("--page-height") !== wanted) {
       root.style.setProperty("--page-height", wanted);
@@ -373,12 +414,22 @@ export function followKeyboard(viewport: VisualViewport): void {
     if (isMoved && !isZoomed()) {
       window.scrollTo(0, 0);
     }
+    if (isIPhoneOrIPad && viewport.height !== before) {
+      viewport.dispatchEvent(new Event("resize"));
+    }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let movesUntil = 0;
   const measure = () => {
     if (document.visibilityState === "hidden") {
       return;
+    }
+    const { activeElement } = document;
+    if (isWritten(activeElement) && !canWrite()) {
+      // A frame that holds the focus is no `:focus`.
+      const frame = [...document.querySelectorAll("iframe")].find((one) => one === activeElement);
+      (frame ?? document.querySelector<HTMLElement>(":focus"))?.blur();
+      sayToTurn();
     }
     fit();
     if (performance.now() < movesUntil) {
@@ -446,12 +497,31 @@ export function followKeyboard(viewport: VisualViewport): void {
     follow();
   };
   window.addEventListener("orientationchange", turn);
+  const findRealKeys = () => {
+    if (!hasRealKeys) {
+      hasRealKeys = true;
+      follow();
+    }
+  };
+  const pressed = new Map<string, number>();
   document.addEventListener(
     "keydown",
-    ({ key }) => {
-      if (!hasRealKeys && REAL_KEY.test(key)) {
-        hasRealKeys = true;
-        follow();
+    ({ key, code, repeat, timeStamp }) => {
+      if (REAL_KEY.test(key)) {
+        findRealKeys();
+      } else if (!repeat) {
+        pressed.set(code, timeStamp);
+      }
+    },
+    { capture: true },
+  );
+  document.addEventListener(
+    "keyup",
+    ({ key, code, timeStamp }) => {
+      const since = pressed.get(code);
+      pressed.delete(code);
+      if (since !== undefined && timeStamp - since >= REAL_MS && !SHIFTS.test(key)) {
+        findRealKeys();
       }
     },
     { capture: true },
