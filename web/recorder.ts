@@ -439,7 +439,11 @@ export function record(): () => void {
       const to = viewport.offsetTop + Math.min(left, given || left);
       const inSight = Math.min(bottom, to) - Math.max(top, viewport.offsetTop);
       if (inSight < Math.min(bottom - top, A_LINE_PX)) {
-        odd("box out of sight");
+        if (checkingAgain) {
+          odd("box out of sight");
+        } else {
+          looking = setTimeout(() => look(true), SETTLED_MS);
+        }
       }
     }
     if ((place(document.querySelector("main"))?.[3] ?? 0) < 100) {

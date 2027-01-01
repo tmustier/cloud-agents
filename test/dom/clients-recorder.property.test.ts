@@ -314,6 +314,40 @@ it("reports a persistently short viewport but not one still growing as the keybo
   );
 });
 
+it("reports a field that stays under the keyboard but not one the page is about to make room for", async () => {
+  await fc.assert(
+    fc.property(
+      fc.integer({ min: 200, max: 650 }),
+      fc.integer({ min: 0, max: 1250 }),
+      fc.boolean(),
+      (height, delay, makesRoom) => {
+        const { field, viewport, finish } = visit();
+        const at = vi.spyOn(field, "getBoundingClientRect");
+        at.mockReturnValue(new DOMRect(60, 730, 220, 40));
+        const stop = record();
+        try {
+          field.focus();
+          viewport.height = height;
+          vi.advanceTimersByTime(delay);
+          if (makesRoom) {
+            at.mockReturnValue(new DOMRect(60, height - 60, 220, 40));
+          }
+          vi.advanceTimersByTime(3000);
+          expect(
+            finish().some(
+              ([, kind, , details]) => kind === "odd" && details?.["what"] === "box out of sight",
+            ),
+          ).toBe(!makesRoom);
+        } finally {
+          stop();
+          at.mockRestore();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  );
+});
+
 it("drains the newest offline batches without another gesture, retrying identical bytes only on transient failures", async () => {
   const reply = fc.record({ status: fc.constantFrom(204, 400, 503, 0), last: fc.boolean() });
   await fc.assert(
