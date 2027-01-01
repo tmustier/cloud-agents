@@ -17,10 +17,11 @@ export type Step = {
 export const COMPARE_HELP = `npm run phone -- compare <steps file> <before> [<after>]
 
 Takes the same steps on an iPhone 18 Pro for each of two commits, each on a Mac of GitHub's, which cost nothing and
-take no minutes from other agents. It returns at once; the pictures and a recording of each are there about ten
-minutes later. Without <after> that is HEAD. Everything about the run is public, as the repository is.
---preview "PREVIEW_ONLY=works,child PREVIEW_MANY=900" has settings of scripts/preview-page.mjs, --light leaves dark
-mode off.
+take no minutes from other agents. It returns at once; the pictures and a recording of each are there about a quarter
+of an hour later, or half an hour when nobody used it for a week. GitHub lends five Macs at once, so a third run waits
+for the first. Without <after> that is HEAD. Everything about the run is public, as the repository is.
+--preview "PREVIEW_ONLY=works,child PREVIEW_MANY=900" has settings of scripts/preview-page.mjs, and a file they name has
+to be in both commits. --light leaves dark mode off.
 
 The steps file has one step a line, with places in points on a screen of 402 by 874, and # before a remark:
 

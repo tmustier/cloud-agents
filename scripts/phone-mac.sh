@@ -1,12 +1,63 @@
 #!/usr/bin/env bash
-# Runs on GitHub's Mac: serves the page of the checkout in page/, opens it on an iPhone and takes the steps in $STEPS.
+# Runs on GitHub's Mac. settle: makes an iPhone that has done what iOS does when it is new, and leaves it in .phone.
+# steps: serves the page of the checkout in page/, opens it on that iPhone and takes the steps in $STEPS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+since() { echo "$1 after ${SECONDS} s"; }
+devices=~/Library/Developer/CoreSimulator/Devices
+
+# Waits until the processors were half idle <$1> times in a row, or for <$2> seconds: while iOS starts, a tap can take
+# ten seconds and the page minutes.
+settled() {
+  local calm=0 until=$((SECONDS + $2)) idle
+  while ((SECONDS < until && calm < $1)); do
+    idle=$(top -l 2 -n 0 -s 5 | awk '/CPU usage/ {idle = $7} END {print int(idle)}')
+    if ((idle > 50)); then calm=$((calm + 1)); else calm=0; fi
+    sleep 3
+  done
+  since "Calm $calm times, $idle% idle"
+}
+
+# The Mac's own search and Finder look into everything that is new on it.
+sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.metadata.mds.plist || true
+launchctl bootout "gui/$UID/com.apple.Finder" || true
+
+# A full iPhone starts some thirty widgets and wallpapers of 150 to 370 MB each, which swamp this Mac of 7 GB for ten
+# minutes. An empty folder over each leaves them out.
+runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
+shopt -s nullglob
+xcrun simctl list runtimes -j | jq -er --arg id "$runtime" '.runtimes[] | select(.identifier == $id) | .runtimeRoot' |
+  while read -r root; do
+    for extra in "$root"/Applications/*.app/{PlugIns,Extensions}/*.appex \
+      "$root"/System/Library/{ExtensionKit/Extensions,LocationBundles,PrivateFrameworks/*.framework/PlugIns,CoreServices/*.app/Extensions}/*.appex; do
+      name=$(basename "$extra")
+      if [[ $name =~ Widget|Poster|NewsToday|NewsTag && ! $name =~ ^(Mercury|Null|Loading|Legacy|Collections)Poster ]]; then
+        sudo mount_tmpfs -o nobrowse -s 64k "$extra"
+      fi
+    done
+  done
+mount | grep -c ^tmpfs
+since "Widgets left out"
+
+if [[ $1 == settle ]]; then
+  phone=$(xcrun simctl create phone "iPhone 18 Pro" "$runtime")
+  xcrun simctl boot "$phone"
+  xcrun simctl bootstatus "$phone" -b >/dev/null
+  # Else iOS explains its keyboard over it the first time.
+  xcrun simctl spawn "$phone" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+  since "Phone started"
+  settled 4 1200
+  xcrun simctl shutdown "$phone"
+  mkdir .phone
+  mv "$devices/$phone" .phone/device
+  since "Phone settled"
+  exit
+fi
+
 out=$PWD/out
 mkdir -p "$out"
 # GitHub waits for every program that is left.
 trap 'pkill -P $$ || true; pkill -f preview-page.mjs || true' EXIT
-since() { echo "$1 after ${SECONDS} s"; }
 
 read -ra settings <<<"${PREVIEW:-}"
 for setting in ${settings[@]+"${settings[@]}"}; do
@@ -15,38 +66,32 @@ done
 (cd page && npm ci --ignore-scripts --no-audit --no-fund)
 since "Page installed"
 (cd page && exec env ${settings[@]+"${settings[@]}"} node scripts/preview-page.mjs 4173) >"$out/page.log" 2>&1 &
-
-xcodegen --version >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
-since "XcodeGen installed"
-(cd test/iphone && xcodegen generate -q)
-xcodebuild build-for-testing -quiet -project test/iphone/Steps.xcodeproj -scheme Steps \
-  -destination "generic/platform=iOS Simulator" -derivedDataPath .build
-since "Test built"
-defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-
-# A full iPhone starts some thirty widgets and wallpapers of 150 to 370 MB each, which swamp this Mac of 7 GB for ten
-# minutes. An empty folder over each leaves them out. iOS 27.0 lies there as a plain disk image; 27.2 wasn't tried.
-ios=$(xcrun simctl list runtimes -j | jq -c '[.runtimes[] | select(.identifier | endswith("iOS-27-0"))][0]')
-root=$(jq -r .runtimeRoot <<<"$ios")
-find "$root/Applications" "$root/System/Library" -maxdepth 7 -name '*.appex' 2>/dev/null |
-  grep -iE 'widget|poster|NewsToday|NewsTag' | grep -vE '/(Mercury|Null|Loading|Legacy|Collections)Poster' |
-  while read -r extra; do sudo mount_tmpfs -s 64k "$extra"; done
-sudo mdutil -a -i off >/dev/null
-since "Widgets left out"
-
-phone=$(xcrun simctl create phone "iPhone 18 Pro" "$(jq -r .identifier <<<"$ios")")
-xcrun simctl boot "$phone"
-xcrun simctl bootstatus "$phone" -b >/dev/null
-since "Phone started"
-# Else iOS explains its keyboard over it the first time.
-xcrun simctl spawn "$phone" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-xcrun simctl ui "$phone" appearance "${APPEARANCE:-dark}"
 until curl -sf -o /dev/null localhost:4173; do
   if [[ -z $(jobs -rp) ]]; then cat "$out/page.log"; exit 1; fi
   sleep 1
 done
 since "Page served: $(head -1 "$out/page.log")"
+
+xcodegen --version >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+(cd test/iphone && xcodegen generate -q)
+xcodebuild build-for-testing -quiet -project test/iphone/Steps.xcodeproj -scheme Steps \
+  -destination "generic/platform=iOS Simulator" -derivedDataPath .build
+since "Test built"
+
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+phone=$(plutil -extract UDID raw .phone/device/device.plist)
+mkdir -p "$devices"
+mv .phone/device "$devices/$phone"
+# It only looks for iPhones as it starts.
+killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+xcrun simctl boot "$phone"
+xcrun simctl bootstatus "$phone" -b >/dev/null
+xcrun simctl ui "$phone" appearance "${APPEARANCE:-dark}"
+since "Phone started"
+# agent-default (not a user rule): 2027-01-01
+settled 3 480
 xcrun simctl openurl "$phone" http://localhost:4173/
+settled 2 60
 
 {
   until [[ -e $out/ready ]]; do sleep 0.1; done
