@@ -16,7 +16,7 @@ RUN git clone --depth 1 --branch 0.9.8 https://github.com/labwc/labwc.git /src/l
       -Dxwayland=enabled -Dsvg=disabled -Dicon=disabled -Dnls=disabled -Dman-pages=disabled \
  && ninja -C /src/labwc/build && strip /src/labwc/build/labwc
 
-FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS blood-builder
+FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS blood
 RUN apt-get update \
  && apt-get install -y --no-install-recommends binutils ca-certificates clang curl git lld \
  && rm -rf /var/lib/apt/lists/*
@@ -98,8 +98,8 @@ RUN curl -fsSL -o /tmp/waymote.tar.gz \
  && tar -xzf /tmp/waymote.tar.gz -C /usr/local --strip-components 1 --wildcards '*/bin/*' \
  && rm /tmp/waymote.tar.gz
 COPY --from=compositor /src/labwc/build/labwc /usr/local/bin/labwc
-COPY --from=blood-builder /out/browser-proxy /usr/local/sbin/browser-proxy
-COPY --from=blood-builder /out/cloud-agent-guest /usr/local/bin/cloud-agent-guest
+COPY --from=blood /out/browser-proxy /usr/local/sbin/browser-proxy
+COPY --from=blood /out/cloud-agent-guest /usr/local/bin/cloud-agent-guest
 RUN ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/workspace-files \
  && ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/read-image \
  && ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd /usr/local/sbin/browser-proxy /usr/local/bin/cloud-agent-guest | grep 'not found'
