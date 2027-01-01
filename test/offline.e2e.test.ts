@@ -8892,8 +8892,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const looked = `document.querySelector(".view[aria-current=true]")?.ariaLabel`;
       await during(async () => {
         await until(`${looked} === "Drawer, full size"`);
-        await until(
-          `(() => {
+        const isFramed = `(() => {
             const at = (selector) => document.querySelector(selector)?.getBoundingClientRect();
             const [lead, card, choose, dock] = [".lead", ".questions", ".questions .choose", ".dock"].map(at);
             const rest = [...document.querySelectorAll(".chat .spoken")].at(-1);
@@ -8904,8 +8903,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
               lead.top >= 0 &&
               choose.bottom <= dock.top
             );
-          })()`,
-        );
+          })()`;
+        await until(isFramed);
+        // What changes the size of the chat afterwards leaves the question where it can be answered.
+        for (const height of [843, 760, 844]) {
+          await page.resize({ width: 390, height });
+          await page.run("new Promise((done) => setTimeout(done, 300))");
+          await until(isFramed);
+        }
         await press(".view:first-child");
         await until(`${looked} === "Tabs, full size"`);
         await until(`document.querySelector(".view img").naturalWidth === 1`);

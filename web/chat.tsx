@@ -228,7 +228,9 @@ function askTop(scroller: Element): { top: number; above: number } | undefined {
     const bottom = (card ?? lead).getBoundingClientRect().bottom;
     const room = scroller.clientHeight - underBar(scroller);
     const start = startOfExchange(scroller, lead);
-    if (bottom - start <= room) {
+    // Pictures of the options take the room that is left, so there is none for more above them.
+    const fillsRoom = card !== null && card.querySelector(".views") !== null;
+    if (!fillsRoom && bottom - start <= room) {
       return { top: start, above: 0 };
     }
     if (card === null || bottom - top <= room - ABOVE_LEAD) {
@@ -647,7 +649,9 @@ export function Chat({
     }
     const answer = isNew && !isAtAsk && isPlaced.current ? answerIn(element, newest) : null;
     if (answer !== null && newest !== undefined) {
-      const start = element.scrollTop + startOfExchange(element, answer) - top;
+      const ask = answer.classList.contains("lead") ? askTop(element) : undefined;
+      const from = ask === undefined ? startOfExchange(element, answer) : ask.top - ask.above;
+      const start = element.scrollTop + from - top;
       if (start < element.scrollHeight - element.clientHeight - 1) {
         element.scrollTop = start;
         hold(newest, answer.getBoundingClientRect().top - top, answer);
