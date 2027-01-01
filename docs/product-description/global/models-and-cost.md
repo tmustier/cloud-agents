@@ -17,9 +17,11 @@ Cost starts on this month. It shows the figures last seen on this device at once
 
 On Models, “Alerts” under “Cache” has the lowest share of cache hits that needs no look, 95% until it is changed, and how many million tokens a provider was sent that day before its rate counts, 100 until changed. Once a provider’s rate of the day is lower, an agent looks into it while the day goes on, and its owner hears of it in Slack. The choice is the same: it fixes what is safe to fix, only reports, or does not start. While the rate stays low there is one look. The next comes on a later day, once the rate was up again and falls.
 
+On Models, “Keep warm” under “Cache” says whether Claude’s cache of a resting agent is renewed: “While it pays”, which it is until changed, or “Off”. Claude’s cache lasts an hour and reading it starts the hour anew, so a resting agent’s chat is read once every 55 minutes with a request for a single token, which wakes neither the agent nor its sandbox. For how many hours that goes on is learned once a day from the pauses of the last 28 days, per project, whether the agent was started by another, and how many messages it got (one, 2 to 5, 6 or more). A project with few pauses of its own goes by all agents of that kind. Opened, it lists for how long each kind is kept warm now and how many of them went on in that time. An archived agent’s cache isn’t renewed, nor is one that turned out to be gone.
+
 Press “With 5 agents it started” to see each of those agents’ own part, or an agent’s name to open its chat.
 
-Source: `web/usage-bills.tsx`, `web/cost-ask.tsx`, `web/cost-settings.tsx`, `src/cost-settings.ts`, `src/sandbox-report-tool.ts`.
+Source: `web/usage-bills.tsx`, `web/cost-ask.tsx`, `web/cost-settings.tsx`, `src/cost-settings.ts`, `src/keep-warm.ts`, `src/keep-warm-jobs.ts`, `src/sandbox-report-tool.ts`.
 
 ## The interaction, event by event
 
@@ -68,6 +70,8 @@ Source: `web/usage-bills.tsx`, `web/usage-models.tsx`, `web/hooks.ts`, `src/cont
 **Models.** Tokens, and what they would cost at the providers’ API prices. Each table gives a row’s share of that and, on a wide page, its tokens and how much came from the cache.
 
 **Cache misses.** What the request before had already sent and the provider’s cache no longer had, when it is more than 2,000 tokens and 5% of the request. New messages are no miss, nor is the first request of a chat. The price is what reading it cost beyond what the cache would have. Each has one cause, the first that holds: “Chat compacted”, “Model or thinking changed”, “Old pictures left out” to fit a request, “Cache expired in a pause” (an hour for Claude, 30 minutes for OpenAI’s models, 5 minutes for others), “Tools changed”, “Instructions changed”, else “Unexplained”. “Misses” beside a provider is their share of all tokens sent to it on the days since they are recorded; Gemini through Antigravity has none, as its client sends many requests for one answer. “Cache hits” is what came from the cache of all tokens sent, as “Cached” in the other tables, for every provider. Hits and misses don’t add up to all: the rest was new. The days and project picked above hold here too.
+
+**Kept warm.** What the renewals cost, and what agents saved that went on over an hour after their last request and found their chat in the cache: writing it again less reading it, at API prices. By project for all projects together. Renewals count as use, but not towards the hit rate, which they would flatter.
 
 **Project.** An agent’s spend goes to the project the agent is in *now*, or its top parent’s; “Agents in no project” for agents in none. An agent that another one started in the repository of another project counts for that project, with those it started itself, wherever the list keeps it. What no agent had counts for the project its owner chose, else for the one with its repository or whose name or repository it is named after (“acme-files” for “acme”), else it stands by itself. Scheduled jobs already in a project count there; jobs without a project of their own are grouped together. Moving an agent to another project moves all its past spend with it. “API price” leaves out models paid by key, which are billed. The table is shown only while no project is selected.
 

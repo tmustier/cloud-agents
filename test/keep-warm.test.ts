@@ -80,9 +80,9 @@ function worthOf(chances: ReadonlyArray<number>, share: number, renewals: number
   return worth;
 }
 
-it("stops where it is worth most, whatever the pauses were like", () => {
+it("stops where it is worth most, whatever the pauses were like", async () => {
   const count = 1e9;
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.array(fc.integer({ min: 0, max: 30 }), { minLength: 1, maxLength: 24 }),
       fc.integer({ min: 1, max: 40 }),
@@ -203,11 +203,7 @@ function setUp(pays: number, provider = "anthropic") {
       vi.setSystemTime(Math.max(at, Date.now()) + late);
       const outcome = await warm.onJob();
       jobs.delete("keep-warm");
-      if (
-        outcome !== undefined &&
-        "rescheduleAt" in outcome &&
-        outcome.rescheduleAt !== undefined
-      ) {
+      if (typeof outcome === "object" && outcome.rescheduleAt !== undefined) {
         jobs.set("keep-warm", Number(outcome.rescheduleAt));
       }
     }

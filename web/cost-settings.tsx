@@ -158,7 +158,7 @@ export function WarmthSetting({ isOn, rules }: { isOn: boolean; rules: ReadonlyA
   const [next, setNext] = useState(isOn);
   return (
     <Group label="Keep Claude’s cache warm">
-      <Item name="Renew for resting agents" value={isOn ? "While it pays" : "Off"}>
+      <Item name="Keep warm" value={isOn ? "While it pays" : "Off"}>
         {(close): ReactNode => (
           <SaveForm isReady save={() => saveSettings({ warm: { isOn: next } })} onSaved={close}>
             <p className="quiet">
