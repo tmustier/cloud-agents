@@ -531,7 +531,7 @@ export const aPressIsHeard = always(
 const covered = extract(({ document, window }) => {
   const FLOATING = ".bar button, .dock button, button.new, .chat > .scroll";
   const OVER =
-    "dialog[open], [role=dialog], [role=listbox], [role=menu], .sheet, :popover-open, main[data-menu]";
+    "dialog[open], [role=dialog], [role=listbox], [role=menu], .sheet, :popover-open, main[data-menu], .agent-plan > [data-open], .topics-list[data-open]";
   if (document.querySelector(OVER) !== null) {
     return [];
   }

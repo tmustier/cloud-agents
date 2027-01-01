@@ -8692,6 +8692,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("Boil the water");
       await press(line);
       await until(`document.querySelector(".agent-plan ol") === null`);
+      await press(line);
+      await until(`document.querySelector(".agent-plan ol[data-open]") !== null`);
+      await page.run(`document.querySelector(".dock .field [contenteditable]").focus()`);
+      await until(`document.querySelector(".agent-plan ol") === null`);
       await worker.api("POST", "/offline/release", { name: held });
       await until(`document.querySelector(".agent-plan") === null`);
     });

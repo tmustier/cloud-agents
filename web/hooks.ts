@@ -165,7 +165,7 @@ export function onMoved(heard: () => void): () => void {
   return () => moved.removeEventListener("move", heard);
 }
 
-/** Calls `close` on a press outside `root` and on Escape, while `isOpen`. `close` stays the same between renders. */
+/** Calls `close` on a press outside `root`, once the focus goes there, and on Escape, while `isOpen`. `close` stays the same between renders. */
 export function useDismissal(
   isOpen: boolean,
   root: RefObject<Element | null>,
@@ -175,16 +175,18 @@ export function useDismissal(
     if (!isOpen) {
       return undefined;
     }
-    const heard = (event: PointerEvent | KeyboardEvent) => {
+    const heard = (event: PointerEvent | FocusEvent | KeyboardEvent) => {
       const isInside = root.current !== null && event.composedPath().includes(root.current);
       if ("key" in event ? event.key === "Escape" : !isInside) {
         close();
       }
     };
     document.addEventListener("pointerdown", heard);
+    document.addEventListener("focusin", heard);
     document.addEventListener("keydown", heard);
     return () => {
       document.removeEventListener("pointerdown", heard);
+      document.removeEventListener("focusin", heard);
       document.removeEventListener("keydown", heard);
     };
   }, [isOpen, root, close]);
