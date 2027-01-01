@@ -8531,15 +8531,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("says in words what a command does, how long it has run, and what it printed last", async () => {
     await onRunner("clock", async (cwd) => {
       const id = await start(
-        '/bash {"command":"echo begun; sleep 7; echo over","doing":"Waiting for the tide"}',
+        '/bash {"command":"echo begun; until [ -e over ]; do sleep 0.2; done; echo over","doing":"Waiting for the tide"}',
         { target: "runner:clock", cwd },
       );
       const { page, until } = await openPage(`/a/${id}`);
       await until(
-        `/^Waiting for the tide\\s+0:(0[5-9]|1\\d)$/.test(document.querySelector(".fold > summary:has(.busy)")?.innerText.trim() ?? "")`,
+        `/^Waiting for the tide\\s+0:(0[5-9]|[1-5]\\d)$/.test(document.querySelector(".fold > summary:has(.busy)")?.innerText.trim() ?? "")`,
       );
       await until(`document.querySelector(".tail")?.innerText === "begun"`);
       expect((await listing(id))?.["activity"]).toBe("Waiting for the tide");
+      writeFileSync(join(cwd, "over"), "");
       await until(`document.querySelector(".fold > summary .busy") === null`);
       await page.close();
     });
