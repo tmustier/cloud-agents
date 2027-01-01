@@ -622,6 +622,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       screen: HTMLElement;
       target: Element;
       wasOpen: boolean;
+      /** Where the screen was as the finger took hold of it, which may be on its way. */
+      from: number;
       isPicking: boolean;
       /** Whether the finger went up or down along the menu, rather than rested there. */
       hasSlid: boolean;
@@ -673,7 +675,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         const isIn =
           wasOpen || (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
         return screen !== null && isIn && !rowClosed.byPress
-          ? { screen, target, wasOpen, isPicking: false, hasSlid: false }
+          ? { screen, target, wasOpen, from: 0, isPicking: false, hasSlid: false }
           : undefined;
       },
       canRest: ({ isPicking }) => isPicking,
@@ -696,13 +698,14 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           cloud = element.querySelector<HTMLElement>(":scope > .menu-cloud");
           dot = element.querySelector<HTMLElement>(":scope > .menu-dot");
           catchScreen(element);
+          swipe.from =
+            swipe.screen.getBoundingClientRect().left - element.getBoundingClientRect().left;
           element.dataset["menuPeek"] = "";
           letCloudOut(element);
           sliding = swipe.screen;
           sliding.style.transition = "none";
         }
-        const from = swipe.wasOpen ? width : 0;
-        const out = Math.min(Math.max(from + by, 0), width);
+        const out = Math.min(Math.max(swipe.from + by, 0), width);
         swipe.screen.style.translate = `${out}px 0`;
         for (const one of [menu, cloud, dot]) {
           one?.style.setProperty("--menu-out", String(out / width));

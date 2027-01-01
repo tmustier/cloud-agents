@@ -5241,18 +5241,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run(`${card}.dataset.came ?? null`)).value).toBe(null);
 
       await page.run(`(() => {
-        window.onTheWay = { frames: 0, dots: 0, over: 0 };
+        window.onTheWay = { frames: 0, dots: 0, behind: 0, off: 0 };
+        window.cut = () => {
+          const box = ${cloud}.getBoundingClientRect();
+          const size = box.width / ${cloud}.offsetWidth;
+          const corner = getComputedStyle(${cloud}).clipPath.split(",")[3].trim().split(" ");
+          const [x, y] = corner.map(parseFloat);
+          return [box.left + x * size, box.top + y * size];
+        };
         const look = () => {
           if (${main}.dataset.cloudOut === "over") {
             const seen = window.onTheWay;
             const box = ${cloud}.getBoundingClientRect();
-            const inset = parseFloat(getComputedStyle(${cloud}).clipPath.split(" ")[2] ?? "-60");
-            const bottom = box.bottom - Math.max(0, inset) * (box.width / ${cloud}.offsetWidth);
+            const at = ${card}.getBoundingClientRect();
             const isLeaving = ${main}.dataset.menu === undefined;
             seen.frames += isLeaving ? 1 : 0;
-            const isBeside = box.right <= ${card}.getBoundingClientRect().left;
-            const over = bottom - document.querySelector(".deck").getBoundingClientRect().top - ${card}.offsetTop;
-            seen.over = Math.max(seen.over, isBeside ? 0 : over);
+            const { right, bottom } = box;
+            if (right > at.left + 1 && bottom > at.top + 1) {
+              const [x, y] = cut();
+              seen.off = Math.max(seen.off, Math.abs(x - at.left), Math.abs(y - at.top));
+              seen.behind += 1;
+            }
             const dot = document.querySelector(".menu-dot");
             seen.dots += dot !== null && getComputedStyle(dot).visibility === "visible" ? 1 : 0;
           }
@@ -5266,7 +5275,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const cloud = ${cloud};
         return {
           isBehind: cloud.hasAttribute("data-behind"),
-          behind: parseFloat(cloud.style.getPropertyValue("--home-behind")) > 0,
+          behind: parseFloat(cloud.style.getPropertyValue("--card-y")) > 0,
           puffs: cloud.querySelector("svg").getAnimations().length,
           hero: getComputedStyle(${hero}).visibility,
         };
@@ -5276,19 +5285,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const box = ${cloud}.getBoundingClientRect();
         return ${cloud}.getAnimations().length === 0 && Math.round(box.left) === 22 && Math.round(box.width) === 66;
       })()`);
-      expect((await page.run(`getComputedStyle(${cloud}).clipPath`)).value).toBe("inset(-60px)");
-      const { value: tall } = await page.run(`(() => {
-        const cloud = ${cloud};
-        const behind = cloud.style.getPropertyValue("--home-behind");
-        const y = cloud.style.getPropertyValue("--home-y");
-        cloud.style.setProperty("--home-behind", "28px");
-        cloud.style.setProperty("--home-y", "12px");
-        const clip = getComputedStyle(cloud).clipPath;
-        cloud.style.setProperty("--home-behind", behind);
-        cloud.style.setProperty("--home-y", y);
-        return clip;
-      })()`);
-      expect(tall, "the cloud in the menu of a card as tall as the screen").toBe("inset(-60px)");
+      const { value: isWhole } = await page.run(
+        `window.cut()[0] >= ${cloud}.getBoundingClientRect().right`,
+      );
+      expect(isWhole, "the whole cloud in the menu, however tall the card beside it is").toBe(true);
       await page.run(`document.querySelector(".place-shade").click()`);
       await until(
         `${main}.dataset.cloudOut === undefined && getComputedStyle(${hero}).visibility === "visible"`,
@@ -5300,7 +5300,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       expect(Number(onTheWay["frames"])).toBeGreaterThan(0);
       expect(onTheWay["dots"], "Focus has no dot on its menu button").toBe(0);
-      expect(Number(onTheWay["over"]), "px of the cloud over the card").toBeLessThan(2);
+      expect(Number(onTheWay["behind"])).toBeGreaterThan(0);
+      expect(
+        Number(onTheWay["off"]),
+        "px between the card's corner and where the cloud is cut",
+      ).toBeLessThan(3);
 
       const { value: first } = await page.run(`${card}.querySelector(".who")?.textContent ?? ""`);
       await page.run(
@@ -5715,23 +5719,54 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await until(`document.querySelector("main").hasAttribute("data-menu-peek")`);
       await listDotShows(false);
-      await until(`(() => {
-        const dot = document.querySelector(".menu-dot");
-        const count = document.querySelector(".place-menu .count[data-asks]");
-        const box = dot.getBoundingClientRect();
-        const to = count.getBoundingClientRect();
-        const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-        return getComputedStyle(dot).visibility === "visible" && Number(getComputedStyle(dot).scale) > 0.9 &&
-          Math.abs(Number(getComputedStyle(count).scale)) < 0.01 &&
-          x > window.dotFrom[0] + 10 && x < to.x && y > window.dotFrom[1] + 10;
-      })()`);
-      for (const x of [260, 380]) {
-        await page.touch("touchMove", x, 600);
-      }
+      const dotNow = async () => {
+        const { value } = await page.run(`(() => {
+          const middle = (one) => {
+            const box = document.querySelector(one).getBoundingClientRect();
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width };
+          };
+          const list = document.querySelector("main > .list").getBoundingClientRect();
+          const cloud = document.querySelector(".menu-cloud").getBoundingClientRect();
+          const dot = middle(".menu-dot");
+          return {
+            isShown: getComputedStyle(document.querySelector(".menu-dot")).visibility === "visible" && dot.width > 8,
+            isOnCloud: Math.hypot(dot.x - cloud.right, dot.y - cloud.top) < 14,
+            isBesideList: dot.x + dot.width / 2 < list.left,
+          };
+        })()`);
+        return value;
+      };
+      await vi.waitFor(async () => {
+        expect(await dotNow()).toMatchObject({ isShown: true, isOnCloud: true });
+      }, WAIT);
+      await page.touch("touchMove", 260, 600);
+      await vi.waitFor(async () => {
+        expect(await dotNow()).toMatchObject({
+          isShown: true,
+          isOnCloud: false,
+          isBesideList: true,
+        });
+      }, WAIT);
+      await page.touch("touchMove", 380, 600);
       await areSizes(0, 1);
       await page.touch("touchEnd");
       await until(`document.querySelector("main").dataset.menu === "open"`);
       await areSizes(0, 1);
+
+      // A finger that closes it part of the way, and trembles where it stays.
+      await page.touch("touchStart", 290, 600);
+      for (const x of [270, 230, 200, 201, 200, 201, 200, 201, 200]) {
+        await page.touch("touchMove", x, 600);
+      }
+      expect(await dotNow(), "the dot under a finger that closes the menu").toMatchObject({
+        isShown: true,
+        isOnCloud: false,
+        isBesideList: true,
+      });
+      await page.touch("touchMove", 290, 600);
+      await page.touch("touchEnd");
+      await areSizes(0, 1);
+
       await page.run(`document.querySelector(".place-shade").click()`);
       await areSizes(1, 0);
       await listDotShows(true);

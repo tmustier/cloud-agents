@@ -548,8 +548,8 @@ function Page() {
           <LaterDialog agents={agents ?? []} />
           {narrow && (
             <>
-              <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
               <MenuCloud needs={items.length} onPress={menu.toggle} />
+              <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
             </>
           )}
           {(keepList || under === "threads") && (

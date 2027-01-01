@@ -1,5 +1,12 @@
 /* The places the menu leads to, the menu, and Focus. */
 
+/* How far the screen has moved aside for the menu: 0 when it covers it, 1 when the menu is open. */
+@property --menu-out {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
 @property --cloud-way {
   syntax: "<number>";
   inherits: false;
@@ -1478,8 +1485,9 @@ main > .place {
     background: linear-gradient(var(--dusk) 20%, var(--horizon) 105%);
   }
 
+  /* iOS keeps the strip behind its clock in the colour that an app on the Home Screen opened with, dusk, whatever the page asks for later. */
   main:is([data-menu], [data-menu-peek], [data-cloud-out]) {
-    background: var(--under-menu);
+    background: linear-gradient(var(--dusk), var(--under-menu) 180px);
   }
 
   main > .place-menu {
@@ -1493,19 +1501,70 @@ main > .place {
     padding: 0 10px calc(10px + env(safe-area-inset-bottom));
     overflow-y: auto;
     visibility: hidden;
-    transition: visibility 0s 240ms;
   }
 
   main:is([data-menu], [data-menu-peek]) > .place-menu {
     visibility: visible;
+  }
+
+  /*
+   * All that moves with the screen goes by --menu-out. A finger sets it on each part, which follows at once. Without a
+   * finger it goes to where the menu rests, 0 or 1, in the time the screen takes. Their transitions are all here, so that
+   * none can run against a finger.
+   */
+  main > :is(.place-menu, .menu-cloud, .menu-dot) {
+    --menu-out: 0;
     transition: none;
+  }
+
+  main > .menu-cloud .look {
+    transition: none;
+  }
+
+  main[data-menu] > :is(.place-menu, .menu-cloud, .menu-dot) {
+    --menu-out: 1;
+  }
+
+  main:not([data-menu-peek], [data-menu-cut]) {
+    > .place-menu {
+      transition:
+        --menu-out 240ms var(--slide-ease, ease-out),
+        visibility 240ms;
+    }
+
+    > .menu-cloud {
+      transition:
+        translate 240ms var(--slide-ease, ease-out),
+        scale 240ms var(--slide-ease, ease-out),
+        --cloud-way 240ms var(--slide-ease, ease-out),
+        pointer-events 0s var(--pressed-after, 0s) allow-discrete;
+    }
+
+    > .menu-dot {
+      transition: --menu-out 240ms var(--slide-ease, ease-out);
+    }
+
+    > .menu-cloud .look {
+      transition: translate 160ms ease-out;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    main:not([data-menu-peek], [data-menu-cut]) {
+      > .place-menu {
+        transition: visibility 240ms;
+      }
+
+      > :is(.menu-dot, .menu-cloud .look) {
+        transition: none;
+      }
+    }
   }
 
   /* From its place on the screen that moves aside to the top of the menu. As large as it ever gets, and scaled down from that, so that it stays sharp. */
   main > .menu-cloud {
     --cloud-edge: var(--cloud);
     --width: 176;
-    --menu-out: 0;
     --home: calc(1 - var(--menu-out));
     --cloud-way: var(--menu-out);
 
@@ -1522,43 +1581,43 @@ main > .place {
       )
       calc(var(--home-y, 14px) * var(--home) + (20px + env(safe-area-inset-top)) * var(--menu-out));
     scale: calc((var(--home-width, 38) * var(--home) + 66 * var(--menu-out)) / var(--width));
-    transition:
-      translate 240ms var(--slide-ease, ease-out),
-      scale 240ms var(--slide-ease, ease-out),
-      --cloud-way 240ms var(--slide-ease, ease-out);
     pointer-events: none;
   }
 
   /* Pressed only once it is there: on its way it passes over the menu's rows. */
   main[data-menu] > .menu-cloud {
-    --menu-out: 1;
+    --pressed-after: 240ms;
 
     pointer-events: auto;
-    transition:
-      translate 240ms var(--slide-ease, ease-out),
-      scale 240ms var(--slide-ease, ease-out),
-      --cloud-way 240ms var(--slide-ease, ease-out),
-      pointer-events 0s 240ms allow-discrete;
   }
 
-  /* The big cloud of Focus looks over a card: what the card hides of it stays hidden, in each frame of its way, until it has risen past the card's edge. A tall card's edge is above where the cloud rests in the menu: what is left comes out once the card has moved past it. */
+  /* The big cloud of Focus looks over a card, which hides what of it is below the card's top and right of its left edge, wherever both are by then. */
   main > .menu-cloud:where([data-behind]) {
     --size: calc(
       (var(--home-width, 38) * (1 - var(--cloud-way)) + 66 * var(--cloud-way)) / var(--width)
     );
-    --rise: calc(
-      var(--home-y, 14px) - 20px - env(safe-area-inset-top) + (var(--home-width, 38) - 66) * 60px /
-        71
+    --edge-x: calc(
+      (
+          var(--card-x, 0px) + var(--menu) * var(--cloud-way) - var(--home-x, 13px) *
+            (1 - var(--cloud-way)) - (22px + env(safe-area-inset-left)) * var(--cloud-way)
+        ) /
+        var(--size)
     );
-    --left-over: max(0px, var(--home-behind, 0px) - var(--rise));
-    --hidden: max(
-      0px,
-      var(--home-behind, 0px) - var(--rise) * var(--cloud-way) - var(--left-over) *
-        clamp(0, (var(--cloud-way) - 0.78) / 0.22, 1)
+    --edge-y: calc(
+      (
+          var(--card-y, 0px) - var(--home-y, 14px) * (1 - var(--cloud-way)) -
+            (20px + env(safe-area-inset-top)) * var(--cloud-way)
+        ) /
+        var(--size)
     );
 
-    clip-path: inset(
-      -60px -60px min(var(--hidden) / var(--size), var(--hidden) * 1000 - 60px) -60px
+    clip-path: polygon(
+      -60px -60px,
+      calc(100% + 60px) -60px,
+      calc(100% + 60px) var(--edge-y),
+      var(--edge-x) var(--edge-y),
+      var(--edge-x) calc(100% + 60px),
+      -60px calc(100% + 60px)
     );
   }
 
@@ -1572,7 +1631,6 @@ main > .place {
           1px
       )
       calc((var(--look-y, 0) * 3 + var(--home-look-y, 0) * 5 * var(--home)) * 1px);
-    transition: translate 160ms ease-out;
   }
 
   main[data-cloud-out] > .menu-cloud {
@@ -1590,48 +1648,54 @@ main > .place {
     visibility: hidden;
   }
 
-  main:is([data-menu-peek], [data-menu-cut]) > :is(.menu-cloud, .menu-dot),
-  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud .look {
-    transition: none;
-  }
-
   .menu-cloud > svg {
     display: block;
     overflow: visible;
   }
 
-  /* From the menu button of the screen that moves aside to Focus, where it becomes the count. */
+  /*
+   * The dot rides on the cloud's corner, leaves it for Focus once there is room, and becomes the count there. Off the
+   * cloud it goes under the screen that moves aside and under the count, and keeps short of the screen's edge: it is
+   * never over what is read.
+   */
   main > .menu-dot {
-    --menu-out: 0;
-    /* agent-default (not a user rule): 2026-12-31 — the dot reaches Focus as the screen that moves aside uncovers it. */
-    --way: clamp(0, var(--menu-out) / 0.78, 1);
-    --landed: clamp(0, (var(--menu-out) - 0.78) / 0.22, 1);
-    --from-size: var(--dot-from-size, 14);
+    /* agent-default (not a user rule): 2027-01-01 — when it leaves the cloud, is clear of it, and has the count over it. */
+    --leaves: clamp(0, (var(--menu-out) - 0.35) / 0.57, 1);
+    --is-off: min(1, max(0, var(--leaves) - 0.12) * 1000);
+    --lands: clamp(0, (var(--menu-out) - 0.94) / 0.06, 1);
+    --from-size: var(--dot-from-size, 10);
+    --on-cloud-x: calc(
+      var(--dot-from-x, 0px) * (1 - var(--menu-out)) + (81px + env(safe-area-inset-left)) *
+        var(--menu-out)
+    );
+    --on-cloud-y: calc(
+      var(--dot-from-y, 0px) * (1 - var(--menu-out)) + (27px + env(safe-area-inset-top)) *
+        var(--menu-out)
+    );
 
     position: absolute;
-    z-index: 2;
+    z-index: calc(2 - 2 * var(--is-off));
     inset: 0 auto auto 0;
     display: block;
     inline-size: calc(var(--from-size) * 1px);
     block-size: calc(var(--from-size) * 1px);
-    border: 2px solid var(--semantic-color-background-canvas);
     border-radius: var(--round-full);
     background: var(--asks);
-    box-sizing: border-box;
+    box-shadow: 0 0 0 var(--dot-ring, 2px)
+      color-mix(
+        in srgb,
+        var(--under-menu) calc(min(1, var(--menu-out) * 3) * 100%),
+        var(--semantic-color-background-canvas)
+      );
     visibility: hidden;
     translate: calc(
-        var(--dot-from-x, 0px) + (var(--dot-to-x, 0px) - var(--dot-from-x, 0px)) * var(--way) - 50%
+        var(--on-cloud-x) + (var(--dot-to-x, 0px) - var(--on-cloud-x)) * var(--leaves) - 50%
       )
-      calc(
-        var(--dot-from-y, 0px) + (var(--dot-to-y, 0px) - var(--dot-from-y, 0px)) * var(--way) - 50%
-      );
+      calc(var(--on-cloud-y) + (var(--dot-to-y, 0px) - var(--on-cloud-y)) * var(--leaves) - 50%);
     scale: calc(
-      (var(--from-size) + (var(--dot-to-size, 14) - var(--from-size)) * var(--way)) /
-        var(--from-size) * (1 - var(--landed))
+      (var(--from-size) + (var(--dot-to-size, 14) - var(--from-size)) * var(--leaves)) /
+        var(--from-size) * (1 - var(--lands))
     );
-    transition:
-      translate 220ms ease-in-out 60ms,
-      scale 90ms ease-out;
     pointer-events: none;
   }
 
@@ -1639,40 +1703,11 @@ main > .place {
     visibility: visible;
   }
 
-  main[data-menu] > .menu-dot {
-    --menu-out: 1;
-
-    transition:
-      translate 220ms ease-in-out,
-      scale 90ms ease-in 200ms;
-  }
-
-  /* agent-default (not a user rule): 2026-12-31 — what waits in Focus pops as the screen that moves aside uncovers it. */
+  /* agent-default (not a user rule): 2027-01-01 — what waits in Focus pops as the screen that moves aside uncovers it. */
   .place-menu .count[data-asks] {
-    --left: calc(clamp(0, (var(--menu-out, 0) - 0.78) / 0.22, 1) - 1);
+    --left: calc(clamp(0, (var(--menu-out) - 0.84) / 0.16, 1) - 1);
 
     scale: calc(1 + var(--left) * var(--left) * (2.7 * var(--left) + 1.7));
-    transition: scale 90ms ease-in;
-  }
-
-  main[data-menu] > .place-menu {
-    --menu-out: 1;
-  }
-
-  main[data-menu] > .place-menu .count[data-asks] {
-    transition: scale 220ms cubic-bezier(0.34, 1.56, 0.64, 1) 190ms;
-  }
-
-  main:is([data-menu-peek], [data-menu-cut]) > .place-menu .count[data-asks] {
-    transition: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    main > .menu-dot,
-    main > .menu-cloud .look,
-    main > .place-menu .count[data-asks] {
-      transition: none;
-    }
   }
 
   /* A list too short to scroll would hand a pull to the page, which iOS then drags along with the bar and all. */
@@ -1776,18 +1811,26 @@ main > .place {
     touch-action: pan-y;
   }
 
-  main[data-menu] > .place,
-  main[data-menu]:not([data-inside]) > .list {
+  main:is([data-menu], [data-menu-peek]) > .place,
+  main:is([data-menu], [data-menu-peek]):not([data-inside]) > .list {
     overflow: hidden;
     border-radius: var(--round-card);
     box-shadow: 0 0 32px rgb(0 0 0 / 0.25);
+  }
+
+  main[data-menu] > .place,
+  main[data-menu]:not([data-inside]) > .list {
     translate: var(--menu) 0;
   }
 
   main[data-menu-peek] > .place,
   main[data-menu-peek]:not([data-inside]) > .list {
-    box-shadow: 0 0 32px rgb(0 0 0 / 0.25);
     will-change: translate;
+  }
+
+  /* iOS keeps a row pressed for as long as the finger is down, which moves the screen by now. */
+  main[data-menu-peek] .row > a:active {
+    background: var(--semantic-color-background-canvas);
   }
 
   main[data-menu-cut] > :is(.list, .place) {

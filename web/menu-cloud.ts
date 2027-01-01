@@ -109,13 +109,16 @@ function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
   }
   const from = screen?.querySelector("[data-menu-button] > :is(i, .dot)");
   const spot = from ? spotOf(from) : undefined;
-  const leaves = screen !== null && spot !== undefined && spot.width > 0;
-  dot.toggleAttribute("data-leaves", leaves);
-  if (leaves) {
-    dot.style.setProperty("--dot-from-x", `${screen.offsetLeft + spot.x + spot.width / 2}px`);
-    dot.style.setProperty("--dot-from-y", `${screen.offsetTop + spot.y + spot.width / 2}px`);
-    dot.style.setProperty("--dot-from-size", String(spot.width));
+  if (screen === null || !from || spot === undefined || spot.width === 0) {
+    dot.removeAttribute("data-leaves");
+    return;
   }
+  dot.setAttribute("data-leaves", "");
+  const ring = Number.parseFloat(getComputedStyle(from).borderTopWidth) || 0;
+  dot.style.setProperty("--dot-from-x", `${screen.offsetLeft + spot.x + spot.width / 2}px`);
+  dot.style.setProperty("--dot-from-y", `${screen.offsetTop + spot.y + spot.width / 2}px`);
+  dot.style.setProperty("--dot-from-size", String(spot.width - 2 * ring));
+  dot.style.setProperty("--dot-ring", `${ring}px`);
 }
 
 /**
@@ -146,18 +149,24 @@ function findHome(main: HTMLElement): void {
       ? screen.querySelector<HTMLElement>(".focus-card:not([inert])")
       : null;
   const deck = card?.offsetParent?.getBoundingClientRect();
-  const behind =
-    card === null || deck === undefined || home === null || home === undefined
-      ? 0
-      : home.getBoundingClientRect().bottom - deck.top - card.offsetTop;
-  cloud.toggleAttribute("data-behind", behind > 0);
-  if (behind > 0) {
-    const looks = getComputedStyle(home ?? cloud);
-    cloud.style.setProperty("--home-behind", `${behind}px`);
+  const isBehind =
+    card !== null &&
+    deck !== undefined &&
+    home !== null &&
+    home !== undefined &&
+    home.getBoundingClientRect().bottom > deck.top + card.offsetTop;
+  cloud.toggleAttribute("data-behind", isBehind);
+  if (isBehind) {
+    const looks = getComputedStyle(home);
+    const on = screen.getBoundingClientRect();
+    const cardX = offsetLeft + deck.left - on.left + card.offsetLeft;
+    const cardY = offsetTop + deck.top - on.top + card.offsetTop;
+    cloud.style.setProperty("--card-x", `${cardX}px`);
+    cloud.style.setProperty("--card-y", `${cardY}px`);
     cloud.style.setProperty("--home-look-x", looks.getPropertyValue("--look-x") || "0");
     cloud.style.setProperty("--home-look-y", looks.getPropertyValue("--look-y") || "0");
   } else {
-    for (const name of ["--home-behind", "--home-look-x", "--home-look-y"]) {
+    for (const name of ["--card-x", "--card-y", "--home-look-x", "--home-look-y"]) {
       cloud.style.removeProperty(name);
     }
   }
@@ -224,7 +233,12 @@ export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined)
 /** Has the menu's cloud stand in for that of the screen that moves aside, from the very place that has. */
 export function letCloudOut(main: HTMLElement): void {
   const cloud = cloudOf(main);
-  if (cloud === null || main.dataset["cloudOut"] !== undefined) {
+  if (cloud === null) {
+    return;
+  }
+  if (main.dataset["cloudOut"] !== undefined) {
+    // What needs its owner may have come since the menu opened.
+    placeDot(main, screenOf(main));
     return;
   }
   nextGeneration(main);

@@ -859,7 +859,11 @@ const lostDots = extract(({ window }) => {
   return seen;
 });
 
-/** From a recording by Thomas, 1 January 2027: opened from Focus, whose button has no dot, the menu sent one from where it had last left Threads. */
+/**
+ * From a recording by Thomas, 1 January 2027: opened from Focus, whose button has no dot, the menu sent one from where it
+ * had last left Threads. And from three pictures of the same day: the dot lay on the list as he opened the menu slowly,
+ * and was gone as he slowly closed it.
+ */
 export const theDotFliesFromADot = always(() => lostDots.current.length === 0);
 
 const boldWhileWorking = extract(({ document }) =>
