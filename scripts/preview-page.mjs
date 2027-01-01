@@ -6,7 +6,7 @@
 // PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
 // PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
-// PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
+// PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js. PREVIEW_IPHONE=misreports also has it say wrong heights of the keyboard once it was turned, as a real one does.
 // PREVIEW_HEAD=file.html puts that file at the start of the page's head, to try the page with a script or a style of one's own.
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -69,7 +69,11 @@ if (!workerData?.folder && process.env.PREVIEW_IPHONE !== undefined) {
   const phone = readFileSync(join(root, "test/ui/iphone.js"), "utf8");
   writeFileSync(
     index,
-    readFileSync(index, "utf8").replace("<head>", () => `<head><script>${phone}</script>`),
+    readFileSync(index, "utf8").replace(
+      "<head>",
+      () =>
+        `<head><script>window.misreportsOnceTurned = ${process.env.PREVIEW_IPHONE === "misreports"};${phone}</script>`,
+    ),
   );
 }
 

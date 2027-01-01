@@ -42,7 +42,7 @@ async function preview(phone) {
     env: {
       ...process.env,
       PREVIEW_MANY: "1",
-      ...(phone && { PREVIEW_IPHONE: "1" }),
+      ...(phone && { PREVIEW_IPHONE: "misreports" }),
     },
     stdio: ["ignore", "pipe", "inherit"],
   });

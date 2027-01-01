@@ -57,7 +57,7 @@ async function until(page: ChromePage, condition: string): Promise<void> {
   const { value } = await page.run(`(async () => {
     const end = performance.now() + 5000;
     while (!(${condition})) {
-      if (performance.now() >= end) return { path: location.pathname, words: ${BOX}?.textContent, field: ${BOX}?.getBoundingClientRect().toJSON(), room: visualViewport.height, missed, saved };
+      if (performance.now() >= end) return { path: location.pathname, words: ${BOX}?.textContent, field: ${BOX}?.getBoundingClientRect().toJSON(), room: keyboardTop(), missed, saved };
       await new Promise(requestAnimationFrame);
     }
     return true;
@@ -81,7 +81,7 @@ async function focus(page: ChromePage) {
     getSelection().removeAllRanges();
     getSelection().addRange(end);
   }`);
-  await until(page, `${BOX} === document.activeElement && visualViewport.height < innerHeight`);
+  await until(page, `${BOX} === document.activeElement && keyboardTop() < innerHeight`);
 }
 
 /** Judge the box against the glass, not the viewport size WebKit sometimes invents. */
@@ -113,7 +113,7 @@ export async function writeAtTheEnd(url: string): Promise<string> {
       await page.run(`{
         const scroll = document.querySelector('.agent > .chat > .scroll');
         const { style } = document.documentElement;
-        style.setProperty('--page-height', '154px');
+        style.setProperty('--page-height', '108px');
         scroll.scrollTop = 0;
         scroll.dispatchEvent(new Event('scroll'));
         if (${isBackAtOnce}) style.removeProperty('--page-height');
@@ -219,7 +219,7 @@ export async function turnWhileCompacting(url: string): Promise<string> {
     await page.resize(SIDEWAYS);
     await until(
       page,
-      `visualViewport.height === 154 && !${MORE}.checkVisibility({ visibilityProperty: true })`,
+      `keyboardTop() === 110 && !${MORE}.checkVisibility({ visibilityProperty: true })`,
     );
     await until(page, `${loops} === 0`);
     await page.resize(PORTRAIT);
@@ -256,10 +256,10 @@ export async function returnToDraft(url: string, seed: number): Promise<string> 
       await focus(page);
       if (step === "turn") {
         await page.resize(SIDEWAYS);
-        await until(page, "visualViewport.height === 154");
-        await aboveKeyboard(page, 154);
+        await until(page, "keyboardTop() === 110");
+        await aboveKeyboard(page, 110);
         await page.resize(PORTRAIT);
-        await until(page, "visualViewport.height === 416");
+        await until(page, "keyboardTop() === 416");
         await page.run(`room(${stale})`);
         await aboveKeyboard(page, 416);
         await page.run("room(null)");

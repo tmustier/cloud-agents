@@ -1,3 +1,4 @@
+import { keyboardTop } from "./keyboard-top.ts";
 import { outOfReach } from "./layout-controls.ts";
 
 const WRITTEN =
@@ -27,7 +28,7 @@ export function hearFrames(): void {
   );
 }
 
-const keyboardAt = () => window.visualViewport?.height ?? innerHeight;
+const keyboardAt = () => keyboardTop();
 
 /** What lies over all else, which alone hears a finger. */
 const onTop = () => [...document.querySelectorAll("dialog:modal, :popover-open")].at(-1);

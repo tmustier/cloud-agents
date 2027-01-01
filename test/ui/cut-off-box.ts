@@ -1,3 +1,5 @@
+import { keyboardTop } from "./keyboard-top.ts";
+
 // agent-default (not a user rule): 2027-01-01 — less than this of a line can't be read.
 const LEAST_PX = 16;
 
@@ -5,7 +7,7 @@ type Span = { from: number; to: number };
 
 function shownAround(inner: Element | null): Span {
   let from = 0;
-  let to = Infinity;
+  let to = keyboardTop();
   for (let up = inner; up !== null && up !== document.body; up = up.parentElement) {
     if (up.matches("main") || getComputedStyle(up).overflowY !== "visible") {
       const rect = up.getBoundingClientRect();

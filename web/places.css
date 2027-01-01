@@ -1065,7 +1065,13 @@ main > .place {
     .field > [role="presentation"] {
       flex: 1;
       order: 0;
-      max-block-size: min(var(--page-height, 100dvh) * 0.3, 100cqb - var(--around-writing, 92px));
+      max-block-size: max(
+        40px,
+        min(
+          var(--page-height, 100dvh) * var(--for-writing, 0.3),
+          100cqb - var(--around-writing, 92px)
+        )
+      );
     }
 
     .field[data-roomy] > button:first-of-type {
@@ -1992,6 +1998,63 @@ main > .place {
 
     @media (height < 500px) {
       padding-block-start: calc(12px + env(safe-area-inset-top));
+    }
+  }
+}
+
+/* The menu and the pager on one side, the cloud and a new agent on the other, as on a folded iPhone Duo. Where the card has room without this, iOS would keep an answer as high as it was while the page turned. */
+@media (height < 500px) and (600px <= width < 800px) {
+  .focus:not([data-clear]) > .deck {
+    max-inline-size: calc(100% - 192px);
+  }
+}
+
+/* On a phone on its side the card has all of the height, and what stands around it has the sides. */
+@media (height < 500px) and (width >= 600px) {
+  .focus {
+    --under-deck: calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .focus:not([data-clear]) > .deck {
+    padding-block-start: calc(8px + env(safe-area-inset-top));
+  }
+
+  :root[style*="--page-height"] .focus-card {
+    --for-writing: 0.6;
+  }
+
+  :root[style*="--page-height"] .focus-card[data-replying] > footer {
+    padding-block-start: 12px;
+  }
+
+  /* Its box says whom a reply goes to. What it answers keeps how far it was scrolled. */
+  :root[style*="--page-height"] .focus-card[data-replying] > .what {
+    max-block-size: 0;
+    padding-block: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+
+  :root[style*="--page-height"] .focus-card[data-replying] > .who,
+  :root[style*="--page-height"] .focus:has([data-written]) .hero {
+    display: none;
+  }
+
+  .focus:not([data-clear]) .hero {
+    position: absolute;
+    inset: auto 0 calc(50% - 30px) auto;
+    margin: 0;
+    translate: calc(100% - var(--behind-card) - 12px) 0;
+  }
+
+  .pager {
+    display: grid;
+    grid-template-columns: 44px 44px;
+    inset-block-end: calc(8px + env(safe-area-inset-bottom));
+
+    > span {
+      grid-row: 1;
+      grid-column: 1 / -1;
     }
   }
 }

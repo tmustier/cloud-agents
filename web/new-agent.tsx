@@ -42,6 +42,7 @@ import type { Place } from "./project-picker.tsx";
 import { startAgent } from "./start-agent.ts";
 import { PictureViewer } from "./pictures.tsx";
 import { beginStart } from "./starting.ts";
+import { isIPhoneOnItsSide } from "./keyboard.ts";
 import { afterSwipe } from "./swipe-back.ts";
 import { namesIn } from "./unsent.ts";
 import { withArrived } from "./uploads.ts";
@@ -155,6 +156,7 @@ export function NewAgent({
   const [picks, setPicks] = useState<Place>();
   const inCall = useSyncExternalStore(liveCall.subscribe, () => liveCall.view() !== undefined);
   const leaves = useNarrow() && !inCall;
+  const [opensKeyboard] = useState(() => !isIPhoneOnItsSide());
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(
     () =>
@@ -516,7 +518,7 @@ export function NewAgent({
           received={checkedStarts ? received : undefined}
           model={choice?.model}
           placeholder="Describe a task"
-          focused
+          focused={opensKeyboard}
           sendsAtOnce
           actionsRef={actions}
           send={async (message) => {

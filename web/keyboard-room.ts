@@ -5,8 +5,15 @@ const USUAL = 0.5;
 // agent-default (not a user rule): 2027-01-01 — after a turn iOS counts the keyboard of the side before against the new page until it has turned too. A message box is cut off in less than 60 px; the least that a keyboard was seen to leave is 110.
 const ROOM_TO_WRITE = 96;
 
+/** A phone on its side: `ONE_PANE` in web/panes.ts. */
+export const LOW = 500;
+// agent-default (not a user rule): 2027-01-01 — the part of it that an iPhone 18 Pro's keyboard leaves with a row of suggestions: 110 of 402 px. Without them it is 154.
+const LEFT_ON_ITS_SIDE = 0.27;
+
 /** What a page knows of the keyboard while something is written in it. */
 export type Told = {
+  /** An iPhone, whose keyboard lies over the page. Others make the page lower, which then looks like one on its side. */
+  isIPhone: boolean;
   /** The height of the page. */
   whole: number;
   /** What iOS says the keyboard leaves of it: `visualViewport.height`. */
@@ -31,20 +38,25 @@ export type Room = {
  * isn't so. Once the device was turned, iOS can go on counting with where the keyboard was on its other side, until
  * the app ends: an iPhone then took its keyboard for one as high as the screen, which leaves less than nothing, and
  * another time for the bar above the keys alone, which leaves nearly all. Nothing else tells a page where the keyboard
- * is, so iOS is believed only as far as it agrees with the height kept from before.
+ * is, so iOS is believed only as far as it agrees with the height kept from before. A phone on its side has always been
+ * turned, and has none to keep: there iOS isn't asked at all.
  * https://bugs.webkit.org/show_bug.cgi?id=323322
  */
-export function roomAbove({ whole, left, kept, hasRealKeys, wasTurned }: Told): Room {
+export function roomAbove({ isIPhone, whole, left, kept, hasRealKeys, wasTurned }: Told): Room {
+  if (isIPhone && whole < LOW && !hasRealKeys) {
+    return { height: Math.floor(whole * LEFT_ON_ITS_SIDE), isOnGlass: false };
+  }
   const taken = whole - left;
   if (taken <= 0) {
     return { height: undefined, isOnGlass: false };
   }
+  const known = kept ?? (isIPhone && wasTurned ? whole * USUAL : undefined);
   const hasRoom = left > (wasTurned ? ROOM_TO_WRITE : 0);
   if (taken >= whole * LEAST && hasRoom) {
-    return { height: wasTurned ? whole - Math.max(taken, kept ?? 0) : left, isOnGlass: true };
+    return { height: wasTurned ? whole - Math.max(taken, known ?? 0) : left, isOnGlass: true };
   }
-  if (hasRoom && (hasRealKeys || kept === undefined)) {
+  if (hasRoom && (hasRealKeys || known === undefined)) {
     return { height: left, isOnGlass: false };
   }
-  return { height: whole - (kept ?? whole * USUAL), isOnGlass: false };
+  return { height: whole - (known ?? whole * USUAL), isOnGlass: false };
 }

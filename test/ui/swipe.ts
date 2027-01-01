@@ -1,3 +1,5 @@
+import { keyboardTop } from "./keyboard-top.ts";
+
 const frame = () => new Promise(requestAnimationFrame);
 
 /** Swipes on whatever is there. The finger can let go, turn back, or be interrupted. */
@@ -12,7 +14,7 @@ export async function swipe(
   until: "cancel" | "notification" | "return" | "lift",
 ): Promise<void> {
   delete window.lastPress;
-  const height = window.visualViewport?.height ?? window.innerHeight;
+  const height = keyboardTop(window);
   const at = { x: x * window.innerWidth, y: y * height };
   const target = document.elementFromPoint(at.x, at.y);
   if (target === null) {

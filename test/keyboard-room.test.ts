@@ -1,17 +1,19 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { roomAbove } from "../web/keyboard-room.ts";
 import type { Told } from "../web/keyboard-room.ts";
 
-/** Pages as an iPhone has them, upright and on its side, each with the height its keyboard has there. */
+/** Pages as an upright iPhone has them, each with the height its keyboard has there. */
 const PAGES = [
   { whole: 812, kept: 396 },
   { whole: 874, kept: 386 },
-  { whole: 402, kept: 292 },
   { whole: 667, kept: 260 },
 ];
 /** Every height iOS could say is left, from a keyboard higher than the screen to none. */
 const said = (whole: number) => Array.from({ length: whole + 200 }, (_, at) => at - 150);
 const told = (more: Partial<Told> & Pick<Told, "whole" | "left">): Told => ({
+  isIPhone: true,
   kept: undefined,
   hasRealKeys: false,
   wasTurned: false,
@@ -33,22 +35,32 @@ describe("the room a page takes above a phone's keyboard", () => {
     expect(roomAbove(told({ ...iPhone, left: 812 })).height).toBeUndefined();
   });
 
-  it("keeps the page usable while a turn still reports the portrait keyboard", () => {
-    const turning = { whole: 402, left: 402 - 396, wasTurned: true };
-    expect(roomAbove(told(turning))).toEqual({ height: 201, isOnGlass: false });
-    expect(roomAbove(told({ ...turning, kept: 292 }))).toEqual({ height: 110, isOnGlass: false });
-    expect(roomAbove(told({ ...turning, left: 110 }))).toEqual({ height: 110, isOnGlass: true });
+  it("writes above the keyboard of an iPhone on its side whatever iOS says", () => {
+    // Thomas, 1 January 2027, 10:20 UTC: 334 of 402 px, as for the bar above the keys alone, with a keyboard that left 110.
+    expect(roomAbove(told({ whole: 402, left: 334, wasTurned: true })).height).toBe(108);
+    for (const whole of [375, 402, 445]) {
+      for (const left of [...said(whole), -33_554_432]) {
+        for (const kept of [undefined, 292]) {
+          for (const wasTurned of [true, false]) {
+            expect(roomAbove(told({ whole, left, kept, wasTurned }))).toEqual({
+              height: Math.floor(whole * 0.27),
+              isOnGlass: false,
+            });
+          }
+        }
+      }
+    }
   });
 
-  it("keeps room for the message box while a turn still reports the keyboard of the side before", () => {
-    // The explorer, 1 January 2027: 49 px, in which a reply in Focus showed 5 px of its box.
-    const turning = { whole: 445, left: 445 - 396, wasTurned: true };
-    expect(roomAbove(told(turning))).toEqual({ height: 222.5, isOnGlass: false });
-    for (const { whole } of PAGES) {
-      for (const left of said(whole).filter((one) => one < whole)) {
-        const { height } = roomAbove(told({ whole, left, wasTurned: true }));
-        expect(height, `${whole} of which ${left} are left`).toBeGreaterThan(60);
-      }
+  it("leaves a low window of another browser its height, and an Android phone whose keyboard made the page lower", () => {
+    expect(roomAbove(told({ isIPhone: false, whole: 380, left: 380 })).height).toBeUndefined();
+  });
+
+  it("writes above the keyboard of a phone that was turned before iOS ever said how high that is", () => {
+    for (const left of said(812).filter((one) => one < 812)) {
+      const { height } = roomAbove(told({ whole: 812, left, wasTurned: true }));
+      expect(height, `812 of which ${left} are left`).toBeLessThanOrEqual(812 - 396);
+      expect(height, `812 of which ${left} are left`).toBeGreaterThan(60);
     }
   });
 
@@ -97,4 +109,15 @@ describe("the room a page takes above a phone's keyboard", () => {
       }
     }
   });
+});
+
+/** On 1 January 2027 every check passed while a reply lay under the keys: page and checks went by the same wrong number. */
+it("is checked against the keyboard itself: nothing in test/ui goes by the height that iOS gives", () => {
+  const folder = join(import.meta.dirname, "ui");
+  const asking = readdirSync(folder)
+    .filter((file) => file.endsWith(".ts") && file !== "keyboard-top.ts")
+    .filter((file) =>
+      /[vV]isualViewport\??\.height/.test(readFileSync(join(folder, file), "utf8")),
+    );
+  expect(asking).toEqual([]);
 });

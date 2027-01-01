@@ -1,6 +1,6 @@
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { DRAG_SURFACE } from "./haptics.ts";
-import { roomAbove } from "./keyboard-room.ts";
+import { LOW, roomAbove } from "./keyboard-room.ts";
 import { elementOf } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how long the stand-in keeps the keyboard for the next screen's box.
@@ -14,6 +14,7 @@ const RESTING_EVERY_MS = 1000;
 // agent-default (not a user rule): 2026-12-30 — how long an app that is back waits for the keyboard it was left with. An iPhone took 0.3 s.
 const RETURN_MS = 1000;
 
+const { documentElement: root } = document;
 const TOUCH = window.matchMedia("(pointer: coarse)");
 
 /**
@@ -103,10 +104,14 @@ function spanOf(field: Element): Span {
   }
   const caret = selection.getRangeAt(0);
   const line = caret.getBoundingClientRect();
-  // An empty line has no box of its own.
-  return line.height > 0
-    ? line
-    : (elementOf(caret.startContainer)?.getBoundingClientRect() ?? { top, bottom });
+  if (line.height > 0) {
+    return line;
+  }
+  // An empty line has no box of its own, nor has the caret that a tap below the text puts after the last line.
+  const { startContainer, startOffset } = caret;
+  const { childNodes } = startContainer;
+  const at = childNodes[Math.min(startOffset, childNodes.length - 1)] ?? startContainer;
+  return elementOf(at)?.getBoundingClientRect() ?? { top, bottom };
 }
 
 /** Scrolls `field` between the edges of all it scrolls in, and leaves the page as a whole where it is. */
@@ -141,9 +146,11 @@ export function writeInFrame(frame: Element, at: Span | undefined): void {
   heedFocus();
 }
 
+/** An iPhone on its side, whose keyboard leaves room for what is written and no more. */
+export const isIPhoneOnItsSide = (): boolean => isIPhoneOrIPad && root.clientHeight < LOW;
+
 /** Where the height of this device's keyboard is kept, for a page as large as now: a turned phone has another one. */
 const KEPT = "keyboard/";
-const { documentElement: root } = document;
 const keptAs = () => `${KEPT}${root.clientWidth}x${root.clientHeight}`;
 
 /** How high the keyboard was when iOS last said so for a second, in a visit in which the device had not been turned. */
@@ -230,14 +237,17 @@ function movesOwn(target: Element, isSideways: boolean): boolean {
 // agent-default (not a user rule): 2026-12-30 — how far a finger goes before it is no press but a swipe. iOS takes 10.
 export const SWIPED = 6;
 
+/** Two fingers were on the page since it last had its own size. An iPhone also gives a scale of 1.18 for a while once it was turned, when nothing is larger. */
+let hasPinched = false;
 /** A finger moves the part that shows of a page that was pinched larger. */
-const isZoomed = () => (window.visualViewport?.scale ?? 1) > 1;
+export const isZoomed = (): boolean => hasPinched && (window.visualViewport?.scale ?? 1) > 1;
 
 /** Where a finger landed, and whether the page keeps still under it once it is clear which way it goes. */
 let finger: { x: number; y: number; isHeld?: boolean } | undefined;
 
 function land({ touches }: TouchEvent): void {
   const [touch] = touches;
+  hasPinched = touches.length > 1 || isZoomed();
   finger =
     touch === undefined || touches.length > 1 ? undefined : { x: touch.clientX, y: touch.clientY };
 }
@@ -301,7 +311,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     const focused = document.activeElement;
     const isWriting = isWritten(focused);
     const whole = root.clientHeight;
-    const left = viewport.height * viewport.scale;
+    const left = viewport.height * (isZoomed() ? viewport.scale : 1);
     if (left >= whole && isWriting && awaited !== undefined && performance.now() < awaited.until) {
       return awaited.height;
     }
@@ -310,6 +320,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     }
     const isTurned = wasTurned();
     const { height, isOnGlass } = roomAbove({
+      isIPhone: isIPhoneOrIPad && Math.min(root.clientWidth, whole) < LOW,
       whole,
       left,
       kept: keptHeight(),
@@ -345,7 +356,7 @@ export function followKeyboard(viewport: VisualViewport): void {
       }
     }
     const isMoved = window.scrollX !== 0 || window.scrollY !== 0 || viewport.offsetTop !== 0;
-    if (isMoved && viewport.scale === 1) {
+    if (isMoved && !isZoomed()) {
       window.scrollTo(0, 0);
     }
   };
@@ -416,6 +427,10 @@ export function followKeyboard(viewport: VisualViewport): void {
     },
     { capture: true },
   );
+  // An editor can put the caret elsewhere once it has the focus.
+  document.addEventListener("selectionchange", () => {
+    isToShow ||= performance.now() < movesUntil;
+  });
   viewport.addEventListener("resize", follow);
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", refocus);

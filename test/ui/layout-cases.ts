@@ -133,8 +133,14 @@ const REPLY: Screen = {
 };
 const LONG_DRAFT = "The second one reads better on a phone, as its title does not wrap. ".repeat(6);
 
-// agent-default (not a user rule): 2027-01-01 — the phone upright and on its side, and the menus and dialogs of a wide page.
-const WRITES_ON = new Set(["iPhone", "iPhone on its side", "iPad mini on its side"]);
+// agent-default (not a user rule): 2027-01-01 — phones upright and on their side, and the menus and dialogs of a wide page.
+const WRITES_ON = new Set([
+  "iPhone",
+  "iPhone on its side",
+  "Duo folded",
+  "Duo folded on its side",
+  "iPad mini on its side",
+]);
 
 const WRITTEN_IN = new Set(["/new", "/a/asks", "/a/works"]);
 

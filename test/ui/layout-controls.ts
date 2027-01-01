@@ -1,3 +1,4 @@
+import { keyboardTop } from "./keyboard-top.ts";
 /** Hit-test controls, including their padding and pseudo-elements, where a finger can scroll them. */
 export function checkControls(): Array<string> {
   return faultsOf(document.querySelector("dialog:modal, main[data-menu] .place-menu") ?? document);
@@ -24,7 +25,7 @@ function faultsOf(root: ParentNode, anySize = false): Array<string> {
   const finger = 44;
   const errors: Array<string> = [];
   const saved = new Map<Element, ScrollToOptions>();
-  const shownTo = window.visualViewport?.height ?? innerHeight;
+  const shownTo = keyboardTop();
   const name = (one: Element | null) => {
     if (one === null) {
       return "outside the viewport";

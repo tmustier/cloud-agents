@@ -5,7 +5,7 @@ import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { takeListMiss } from "./kept.ts";
 import { outcomeOf } from "./outcome-path.ts";
-import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
+import { isIPhoneOnItsSide, isZoomed, keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
 import { DRAG_SURFACE } from "./haptics.ts";
 import { hearNotes } from "./note.ts";
 import { canPersist, fetchForOwner, ownerSignal, session, TIMEOUT_MS } from "./owner.ts";
@@ -415,7 +415,7 @@ export function record(): () => void {
   };
   const look = (checkingAgain = false) => {
     lookAtRoom(false);
-    if (document.visibilityState !== "visible" || viewport === null || viewport.scale !== 1) {
+    if (document.visibilityState !== "visible" || viewport === null || isZoomed()) {
       return;
     }
     const isWriting = writes();
@@ -432,11 +432,13 @@ export function record(): () => void {
       }
     } else if (isWriting) {
       const given = Number.parseFloat(root.style.getPropertyValue("--page-height"));
-      if (given > 0 && Math.abs(given - left) > 1) {
+      const isOnItsSide = isIPhoneOnItsSide();
+      if (given > 0 && !isOnItsSide && Math.abs(given - left) > 1) {
         odd("keyboard not believed");
       }
       const [, top = 0, , bottom = 0] = place(document.activeElement) ?? [];
-      const to = viewport.offsetTop + Math.min(left, given || left);
+      const to =
+        viewport.offsetTop + (isOnItsSide && given > 0 ? given : Math.min(left, given || left));
       const inSight = Math.min(bottom, to) - Math.max(top, viewport.offsetTop);
       if (inSight < Math.min(bottom - top, A_LINE_PX)) {
         if (checkingAgain) {

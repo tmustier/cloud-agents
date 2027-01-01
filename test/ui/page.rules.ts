@@ -8,6 +8,7 @@ import { cutOffBox } from "./cut-off-box.ts";
 import { noWayOut, strandedFocus, wrongScreen } from "./on-screen.ts";
 import { watchDotFlights } from "./dot-flight.ts";
 import { DEVICES } from "./devices.ts";
+import { keyboardTop } from "./keyboard-top.ts";
 import { links, visit } from "./explore.ts";
 import { leftMoving, swipe } from "./swipe.ts";
 import { followFrames, onReaderInput } from "./frames.ts";
@@ -589,14 +590,14 @@ const lostBox = extract(({ document }) =>
 export const theBoxWrittenInIsSeen = always(() => lostBox.current === null);
 
 /** What lies over the page and reaches under the keyboard that came for something in it. */
-const sunkenSurface = extract(({ document }) => {
-  const { activeElement: field, documentElement: root } = document;
-  const room = Number.parseFloat(root.style.getPropertyValue("--page-height"));
+const sunkenSurface = extract(({ document, window }) => {
+  const { activeElement: field } = document;
+  const room = keyboardTop(window);
   const surface =
     field?.matches(WRITTEN) === true
       ? field.closest("dialog[open], [role=dialog], :popover-open")
       : null;
-  if (surface === null || !(room > 0)) {
+  if (surface === null) {
     return null;
   }
   for (let up: Element | null = surface; up !== null; up = up.parentElement) {

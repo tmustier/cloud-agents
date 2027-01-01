@@ -9,6 +9,7 @@ import { cutOffBox } from "./cut-off-box.ts";
 import { checkCorners } from "./layout-corners.ts";
 import { checkInsets } from "./layout-insets.ts";
 import type { Device } from "./devices.ts";
+import { keyboardTop } from "./keyboard-top.ts";
 import { checkNames } from "./layout-names.ts";
 import { aimAt, checkWritten, hearFrames, isWriting, writable } from "./layout-writing.ts";
 
@@ -30,6 +31,9 @@ function start(example: Example) {
   localStorage.setItem("appearance", one.scheme);
   if (one.answers === "signed-out") {
     sessionStorage.setItem("signed-in-at", String(Date.now()));
+  }
+  if (one.writesOn !== undefined) {
+    sessionStorage.setItem("keyboard/turned", "1");
   }
   if (one.isTour) {
     openFromHomeScreen();
@@ -190,7 +194,7 @@ function check() {
   if (one.scale > 1 && !(Number.parseFloat(root.style.getPropertyValue("--text-body")) > 16)) {
     found.push("Text size didn't change");
   }
-  if (keyboard && (window.visualViewport?.height ?? innerHeight) >= innerHeight) {
+  if (keyboard && keyboardTop() >= innerHeight) {
     found.push("Keyboard never opened");
   }
   const cutOff = keyboard ? cutOffBox() : null;
@@ -223,7 +227,7 @@ function check() {
 /** What is written in stands between the top of the page and the keyboard, all of it that a line needs. */
 function checkWriting(): Array<string> {
   const field = document.activeElement;
-  const left = window.visualViewport?.height ?? innerHeight;
+  const left = keyboardTop();
   if (field === null || field === document.body || left >= innerHeight) {
     return ["Keyboard never opened"];
   }
@@ -241,6 +245,8 @@ function checkWriting(): Array<string> {
 
 // agent-default (not a user rule): 2026-12-31 — two lines.
 const LEAST_OF_A_QUESTION = 40;
+// agent-default (not a user rule): 2027-01-01 — the part of a phone on its side that shows what a card says, or all of it. It was a third, of which pictures seen before took most.
+const MOST_OF_A_PHONE = 0.5;
 
 /** On a phone on its side the offer of notifications left a card nothing but its head and Reply. */
 function checkFocus(): Array<string> {
@@ -251,9 +257,11 @@ function checkFocus(): Array<string> {
   const card = words.closest(".focus-card")?.getBoundingClientRect();
   const { top, bottom } = words.getBoundingClientRect();
   const height = Math.min(bottom, card?.bottom ?? bottom) - Math.max(top, card?.top ?? top);
-  return height >= LEAST_OF_A_QUESTION
-    ? []
-    : [`The card shows ${Math.round(height)} px of its question`];
+  const least =
+    innerHeight < 500
+      ? Math.min(innerHeight * MOST_OF_A_PHONE, words.scrollHeight)
+      : LEAST_OF_A_QUESTION;
+  return height >= least ? [] : [`The card shows ${Math.round(height)} px of its question`];
 }
 
 /** What holds for a screen on any device, however it got there. */

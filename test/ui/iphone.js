@@ -6,9 +6,9 @@
  */
 {
   const KEYBOARD_PX = 396;
-  // What the keyboard covers by how wide the page is, on simulators of an iPhone 18 Pro, an iPhone Duo and an iPad Pro.
+  // What the keyboard covers by how wide the page is: on a real iPhone 18 Pro with a row of suggestions, and on simulators of an iPhone Duo and an iPad Pro.
   const KEYBOARDS = new Map([
-    [874, 248],
+    [874, 292],
     [466, 320],
     [951, 295],
     [669, 364],
@@ -76,12 +76,36 @@
   navigator.canShare = () => true;
   navigator.share = () => Promise.resolve();
   const viewport = window.visualViewport;
+  /**
+   * What a real iPhone said while its keyboard was up once it had been turned, on 30 December 2026 to 1 January 2027: the
+   * bar above its keys alone, no keyboard, one higher than the screen, the one of the other side, and nonsense.
+   */
+  const MISREPORTS = {
+    bar: (whole) => whole - 68,
+    none: (whole) => whole,
+    screen: () => -62,
+    "other side": (whole) => whole - (whole < 500 ? 396 : 292),
+    nonsense: () => -33_554_432,
+  };
   let covered = 0;
+  let misreport;
+  /** Only a phone was seen to. */
+  const misreports = () =>
+    misreport !== undefined && Math.min(window.innerWidth, window.innerHeight) < 500;
+  let turns = 0;
+  /** Where the keyboard truly begins, which no page on a phone can ask. */
+  window.keyboardTop = () => window.innerHeight - covered;
   let pushed = 0;
   let reported;
   let sideways = window.innerWidth > window.innerHeight;
   Object.defineProperties(viewport, {
-    height: { get: () => reported ?? window.innerHeight - covered },
+    height: {
+      get: () =>
+        reported ??
+        (covered > 0 && misreports()
+          ? MISREPORTS[misreport](window.innerHeight)
+          : window.innerHeight - covered),
+    },
     offsetTop: { get: () => pushed },
     pageTop: { get: () => pushed },
   });
@@ -114,6 +138,9 @@
     const turned = window.innerWidth > window.innerHeight;
     if (sideways !== turned) {
       sideways = turned;
+      if (window.misreportsOnceTurned) {
+        misreport = ["bar", "screen", "other side", "nonsense", undefined][turns++ % 5];
+      }
       window.dispatchEvent(new Event("orientationchange"));
     }
     follow();
@@ -121,6 +148,10 @@
   // https://bugs.webkit.org/show_bug.cgi?id=323322 — what WebKit reports after a turn can differ from what is covered.
   window.addEventListener("report-room", ({ detail }) => {
     reported = detail;
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  window.addEventListener("misreport", ({ detail }) => {
+    misreport = detail ?? undefined;
     viewport.dispatchEvent(new Event("resize"));
   });
   document.addEventListener("focusin", follow);

@@ -209,6 +209,9 @@ async function tour(one: Example): Promise<boolean> {
   }
 }
 
+/** Of `iphone.js`: what a real iPhone said of its keyboard once it had been turned. */
+const MISREPORTS = ["bar", "screen", "other side", "nonsense"];
+
 const OPENED_TO_WRITE = new Set(OPENED.map(({ name }) => name));
 
 /** Each field of a screen in turn, as a finger finds it. */
@@ -217,9 +220,17 @@ async function write(one: Example, device: Device): Promise<boolean> {
   const page = await openInChrome(`${origin}${screen.path}`, device, start(one), false);
   const title = nameOf(one);
   let isBroken = false;
+  const isPhone = Math.min(device.width, device.height) < 500;
   const see = async (field: string) => {
-    const found = await faultsIn(page, "window.layout.checkWritten()");
-    isBroken = (await report(`${title}: ${field}`, page, found)) || isBroken;
+    for (const misreport of [undefined, ...(isPhone ? MISREPORTS : [])]) {
+      await page.run(
+        `dispatchEvent(new CustomEvent("misreport", { detail: ${JSON.stringify(misreport)} }))`,
+      );
+      const found = await faultsIn(page, "window.layout.checkWritten()");
+      const told = misreport === undefined ? "" : `, iOS says ${misreport}`;
+      isBroken = (await report(`${title}: ${field}${told}`, page, found)) || isBroken;
+    }
+    await page.run(`dispatchEvent(new CustomEvent("misreport"))`);
   };
   try {
     await page.enableTouch();

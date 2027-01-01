@@ -7281,18 +7281,26 @@ button.chip-picture {
 }
 
 /*
- * agent-default (not a user rule): 2026-12-30 — a phone on its side keeps 154px above its keyboard. The message
- * box stays within that, voice bar included: text beside its buttons, and the model and usage below it wait, as does
- * the bar above, so that a few lines of what is answered can be read.
+ * agent-default (not a user rule): 2027-01-01 — a phone on its side keeps 110px above its keyboard. What is written in
+ * has them to itself, and every bar around it waits. Of a message box, voice bar included, the text is beside its
+ * buttons, and the model and usage below it wait too.
  */
 @media (height < 500px) {
-  :root[style*="--page-height"] .chat:has(> .dock, .setup-room) {
+  :root[style*="--page-height"] section:has([data-written]) {
     --over: calc(8px + env(safe-area-inset-top));
 
-    > .bar {
-      --loops: paused;
+    > :is(.bar, .dock):not(:has([data-written])),
+    .setup-room:not(:has([data-written])),
+    .approval-head {
+      display: none;
+    }
 
-      visibility: hidden;
+    .file > summary {
+      position: static;
+    }
+
+    .approval-head + .approval-rest {
+      scroll-padding-block-end: 0;
     }
   }
 
@@ -7320,7 +7328,7 @@ button.chip-picture {
     .field > [role="presentation"] {
       flex: 1;
       order: 0;
-      max-block-size: calc(var(--page-height) * 0.3);
+      max-block-size: max(40px, var(--page-height) * 0.6);
     }
 
     .field[data-roomy] > button:first-of-type {

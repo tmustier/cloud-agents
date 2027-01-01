@@ -121,10 +121,7 @@ export function ApprovalCards({
 // agent-default (not a user rule): 2026-12-30 — about as long as an iPhone's own sheets take.
 const GROW = { duration: 340, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
 
-const isKeyboardUp = () =>
-  window.visualViewport !== null &&
-  window.visualViewport.height * window.visualViewport.scale <
-    document.documentElement.clientHeight - 100;
+const isKeyboardUp = () => document.documentElement.style.getPropertyValue("--page-height") !== "";
 
 /** The page takes its whole height back once a phone's keyboard has gone, and what is in it its place. */
 async function keyboardGone(): Promise<void> {

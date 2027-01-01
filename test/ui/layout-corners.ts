@@ -1,3 +1,4 @@
+import { keyboardTop } from "./keyboard-top.ts";
 const CORNERS = [
   ["borderTopLeftRadius", "left", "top"],
   ["borderTopRightRadius", "right", "top"],
@@ -88,7 +89,8 @@ function checkKinds(): Array<string> {
   const faults = new Set<string>();
   const root = getComputedStyle(document.documentElement);
   // A sheet stands flat on the keyboard, as it does on the bottom of the screen.
-  const bottom = window.visualViewport?.height ?? innerHeight;
+  const given = document.documentElement.style.getPropertyValue("--page-height");
+  const bottom = given === "" ? keyboardTop() : Number.parseFloat(given);
   for (const { what, name, selector } of KINDS) {
     const wanted = Number.parseFloat(root.getPropertyValue(name));
     for (const one of document.querySelectorAll(selector)) {

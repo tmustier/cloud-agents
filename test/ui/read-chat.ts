@@ -1,3 +1,4 @@
+import { keyboardTop } from "./keyboard-top.ts";
 import { openInChrome } from "../chrome.ts";
 import { fc } from "../property.ts";
 
@@ -117,7 +118,7 @@ async function read(e: typeof visit extends fc.Arbitrary<infer T> ? T : never) {
       setTimeout(resolve, e.after);
     });
     await more();
-    await until("keyboard", () => (visualViewport?.height ?? innerHeight) < innerHeight);
+    await until("keyboard", () => keyboardTop() < innerHeight);
     check("typing");
     box.blur();
   };

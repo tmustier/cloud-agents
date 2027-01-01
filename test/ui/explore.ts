@@ -2,6 +2,7 @@ import { actions, extract, registerCustomAction } from "@antithesishq/bombadil/b
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { ONE_PANE } from "../../web/panes.ts";
+import { keyboardTop } from "./keyboard-top.ts";
 import { SCREENS } from "./screens.ts";
 
 export const OVERLAY = "dialog[open], [role=dialog], [role=alertdialog]";
@@ -22,9 +23,7 @@ export const visit = extract(({ document, window }) => {
     ...(visible(OVERLAY) ? ["dialog"] : []),
     ...(visible("main[data-menu]") ? ["menu"] : []),
     ...(visible(".row[data-open]:not([inert] *)") ? ["swiped row"] : []),
-    ...((window.visualViewport?.height ?? window.innerHeight) < window.innerHeight
-      ? ["keyboard"]
-      : []),
+    ...(keyboardTop(window) < window.innerHeight ? ["keyboard"] : []),
     ...([...document.querySelectorAll(".field [contenteditable=true]")].some(
       (field) => field.checkVisibility() && field.textContent.trim() !== "",
     )
