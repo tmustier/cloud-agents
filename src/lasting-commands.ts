@@ -25,13 +25,14 @@ export type CommandRun = { id: string; isRestarted: boolean };
 const folderOf = (id: string, commands = COMMANDS) => `${commands}/${id}`;
 
 // Whoever follows a command waits for its lock: after a restart nobody reaps it, so its pid stays in use once it ends.
+// Ubuntu 26.04's date (uutils 0.10.0) prints %3N without its leading zeros, so it counts in %N.
 const RUN = String.raw`
 echo $$ > "$1/pid.tmp"; mv "$1/pid.tmp" "$1/pid"
 merged='exec 2>&1; exec "$@"'
 if [ -n "$3" ]; then
-  begun=$(date +%s%3N)
+  begun=$(date +%s%N)
   timeout -s KILL "$3" sh -c "$merged" sh bash -c "$2" 9>&-; code=$?
-  if { [ "$code" = 124 ] || [ "$code" = 137 ]; } && [ $(($(date +%s%3N) - begun)) -ge "$4" ]; then touch "$1/timed-out"; fi
+  if { [ "$code" = 124 ] || [ "$code" = 137 ]; } && [ $(($(date +%s%N) - begun)) -ge "$4"000000 ]; then touch "$1/timed-out"; fi
 else
   sh -c "$merged" sh bash -c "$2" 9>&-; code=$?
 fi

@@ -131,7 +131,16 @@ describe.runIf(process.platform === "linux")("lasting shell commands", () => {
     );
     expect(killed).toEqual({ output: "ready", exit: 137 });
     expect(await run("kill", "echo unexpected", true)).toEqual(killed);
-    expect((await run("timeout", "sleep 2", false, undefined, 0.1)).exit).toBe("timeout");
+  });
+
+  it("says that a command ran out of time, whenever in a second it began", async () => {
+    const ends = await Promise.all(
+      Array.from({ length: 20 }, async (_, at) => {
+        await sleep(at * 50);
+        return (await run(`timeout-${at}`, "sleep 2", false, undefined, 0.1)).exit;
+      }),
+    );
+    expect(ends).toEqual(ends.map(() => "timeout"));
   });
 
   it("streams to both followers and cleans up only expired, unlocked runs", async () => {

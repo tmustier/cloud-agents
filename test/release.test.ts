@@ -248,10 +248,10 @@ beforeEach(() => {
   writeFileSync(
     join(dir, "suite.sh"),
     [
-      'echo "start $1 $(git rev-parse HEAD) $RELEASE_HOLDER $(date +%s%3N)" >> "$SUITE_LOG"',
+      'echo "start $1 $(git rev-parse HEAD) $RELEASE_HOLDER $(date +%s%N)" >> "$SUITE_LOG"',
       'if [ -n "${SUITE_HOOK:-}" ]; then sh -c "$SUITE_HOOK" hook "$1" || exit 1; fi',
       'sleep "${SUITE_SLEEP:-0.1}"',
-      'echo "end $1 $(git rev-parse HEAD) $RELEASE_HOLDER $(date +%s%3N)" >> "$SUITE_LOG"',
+      'echo "end $1 $(git rev-parse HEAD) $RELEASE_HOLDER $(date +%s%N)" >> "$SUITE_LOG"',
     ].join("\n"),
   );
   git(dir, "init", "--quiet", "--bare", "--initial-branch=main", "origin.git");
