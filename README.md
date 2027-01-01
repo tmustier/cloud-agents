@@ -238,6 +238,10 @@ Read [SECURITY.md](SECURITY.md) and [docs/guide/credentials-and-egress.md](docs/
 - **[State Checks & TLA+ Specs](specs/README.md)** — formal models (`SandboxLifecycle`, `AgentOrchestration`, `ApprovalLifecycle`, `ScheduleLifecycle`) and concurrency checks
 - **[Third-Party Notices](THIRD-PARTY-NOTICES.md)** — full licences, copyrights, and trademark notices
 
+## Agent traces
+
+500 scrubbed execution traces from building `cloud-agents` itself are published on Hugging Face at **[thomasmustier/cloud-agents-traces](https://huggingface.co/datasets/thomasmustier/cloud-agents-traces)** (MIT, Pi Session v3 JSONL with parent/child agent lineage). They were triaged and surgically redacted with **[scrub-traces](https://github.com/tmustier/scrub-traces)**.
+
 ## Acknowledgments
 
 `cloud-agents` stands on a lot of great open-source work and ideas from across the agent ecosystem. Full copyright and licence notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
