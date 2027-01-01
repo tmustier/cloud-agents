@@ -6,7 +6,7 @@ Search combines navigation, actions and things said in conversations. It is not 
 
 ## The simple case
 
-Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in the list” on a wide screen. The palette closes and the next rendered row opens. A collapsed child is not a stop along the way. On a phone, use Search at the top of the list to look up a name instead.
+Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in the list” on a wide screen. The palette closes and the next rendered row opens. A collapsed child is not a stop along the way. On a phone, use Search at the top of the list or in the menu to look up a name instead.
 
 ## The interaction, event by event
 
@@ -28,7 +28,7 @@ Opening a result navigates; an action runs the same underlying operation as its 
 
 ### While the agent works
 
-After 150 ms without typing the Worker searches indexed messages. Old excerpts can remain while the next request is pending. Names and text match case- and accent-insensitively by word starts (handling Unicode letters and digits consistently) and by common English forms such as “swipe” and “swiping”, rather than arbitrary internal fragments. It returns the newest matching message per agent, for up to 30 threads and 30 children. Threads asked about it at the start, or with it in many of their messages, come first, and a message’s age counts against it. Threads with the words only in separate messages follow. If nothing has the words, a word that nobody said is replaced by the closest common one (within edit distance), and a line says “Nothing has “*query*”. These have “*corrected*”.” A lone letter only matches names. Tool calls, results, private thoughts and parent copies of child reports do not count. Active runs can have text on screen that is not yet in the index.
+Opening Search puts the cursor in its field during the press, so a phone’s keyboard comes up by itself. What was said in the owner’s own threads is found on the device within a frame or two of each letter: the page keeps the newest 12 million characters of it (agent default), gets what is new a few seconds after it opens and each time Search opens, and forgets all of it when the sign-in ends. After 150 ms without typing the Worker searches too, and adds below what only it has: children, older messages and corrected typos. Names and text match case- and accent-insensitively by word starts (handling Unicode letters and digits consistently) and by common English forms such as “swipe” and “swiping”, rather than arbitrary internal fragments. It returns the newest matching message per agent, for up to 30 threads and 30 children. Threads asked about it at the start, or with it in many of their messages, come first, and a message’s age counts against it. Threads with the words only in separate messages follow. If nothing has the words, a word that nobody said is replaced by the closest common one (within edit distance), and a line says “Nothing has “*query*”. These have “*corrected*”.” A lone letter only matches names. Tool calls, results, private thoughts and parent copies of child reports do not count. Active runs can have text on screen that is not yet in the index.
 
 ### When it ends
 
@@ -59,13 +59,13 @@ stateDiagram-v2
     Action --> Closed: finish
 ```
 
-Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.tsx`, `web/suggestions.tsx`, `web/chat.tsx`, `clients/pi-roam/shared/agent-groups.ts`, `src/said.ts`, `src/search-words.ts`, `src/agent.ts`.
+Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.tsx`, `web/suggestions.tsx`, `web/chat.tsx`, `clients/pi-roam/shared/agent-groups.ts`, `src/said.ts`, `src/search-words.ts`, `web/said-here.ts`, `web/said-worker.ts`, `web/said-texts.ts`, `web/said-store.ts`, `src/agent.ts`.
 
 ## Variants
 
 | | Set before | Changed during |
 | --- | --- | --- |
-| Device | Wide field or narrow magnifier | The same shortcut opens Search at either width. |
+| Device | Wide field, or narrow magnifier and menu | The same shortcut opens Search at either width. |
 | The agent’s state | Working affects available commands | Stop and compact can trade places. |
 | Whose agent | Shared agent | Fewer actions; an inaccessible hit is omitted. |
 | Kind of agent | Projects, children and repositories can match | Project actions follow the list. |

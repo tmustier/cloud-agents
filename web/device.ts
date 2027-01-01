@@ -5,8 +5,8 @@ import { isUnsent, namesIn } from "./unsent.ts";
 
 /**
  * What the page keeps on a device for good holds nothing its person wrote or named: choices are kept under a mark
- * that tells nothing, such as which groups are folded. The list and recent chats (`kept.ts`), and what the Worker does
- * not have yet (`unsent.ts`), stay only until the sign-in ends.
+ * that tells nothing, such as which groups are folded. The list and recent chats (`kept.ts`), what the Worker does
+ * not have yet (`unsent.ts`) and what Search looks through (`said-here.ts`), stay only until the sign-in ends.
  */
 const LASTING =
   /^(?:last-choice|appearance|beside|cloud-agents\.voice-prefs|cloud-agents\.desktop-touch-mode|notifications-declined|keyboard\/(?:\d+x\d+|real)|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;

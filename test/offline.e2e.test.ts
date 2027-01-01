@@ -13783,6 +13783,59 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("finds what was said on the device while the server's search is out, until the sign-in ends", async () => {
+    const id = await start("Hello", { name: "Beekeeping" });
+    await says(id, "assistant", "You said: Hello");
+    await worker.api("POST", `/agents/${id}/messages`, { text: "The hives hum with propolis" });
+    await says(id, "assistant", "You said: The hives hum");
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", "/search/said");
+      expect(JSON.stringify(json)).toContain("propolis");
+    }, WAIT);
+    const phone = await openThreads();
+    await phone.during(async () => {
+      await phone.page.run(`(() => {
+        const read = window.fetch;
+        window.fetch = (path, init) => {
+          const [asked] = String(path).split("?");
+          if (asked === "/api/search") return new Promise(() => {});
+          if (window.expired && ["/api/list", "/api/whoami"].includes(asked))
+            return Promise.resolve(new Response(null, { status: 401 }));
+          return read(path, init);
+        };
+      })()`);
+      const keyboardIsUp = `(document.querySelector('.list button[aria-label="Search"]').click(),
+        document.activeElement.matches(".palette input"))`;
+      expect((await phone.page.run(keyboardIsUp)).value).toBe(true);
+      await phone.page.type("prop");
+      const found = `document.querySelector('.palette [aria-label="Said in"] a[href^="/a/${id}#m"]')`;
+      // What is new arrives on the device while Search is open, for the next letter.
+      for (const letter of "olis") {
+        await phone.page.run("new Promise((resolve) => setTimeout(resolve, 500))");
+        await phone.page.type(letter);
+      }
+      await phone.until(`${found}?.querySelector("mark")?.textContent === "propolis"`);
+      const kept = `indexedDB.databases().then((all) => all.some(({ name }) => name === "said"))`;
+      expect((await phone.page.run(kept)).value).toBe(true);
+      await phone.page.run("window.expired = true");
+      await vi.waitFor(async () => {
+        expect((await phone.page.run(kept)).value).toBe(false);
+      }, WAIT);
+    });
+  });
+
+  it("opens Search from a phone's menu", async () => {
+    const phone = await openThreads();
+    await phone.during(async () => {
+      await phone.press(".cloud-button");
+      await phone.until(`document.querySelector("main[data-menu] .place-menu") !== null`);
+      await phone.press(".place-menu button.place-link");
+      await phone.until(
+        `document.activeElement.matches(".palette input") && document.querySelector("main[data-menu]") === null`,
+      );
+    });
+  });
+
   it("corrects a typo in a search", async () => {
     const ids: Array<string> = [];
     for (const task of ["A gentian", "Two gentians", "Water the gentian"]) {

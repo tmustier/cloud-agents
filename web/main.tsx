@@ -70,6 +70,7 @@ import { followRecording } from "./recording.ts";
 import { NotSent } from "./not-sent.tsx";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette, useListNeeded } from "./palette.tsx";
+import { useSaidKept } from "./said-here.ts";
 import { ignoreRounds } from "./stirring.ts";
 import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
@@ -444,6 +445,7 @@ function Page() {
       Promise.all([loadChat(), loadNewAgent(), loadFocus()]).catch(() => {});
     }
   }, [hasAgents]);
+  useSaidKept(hasAgents);
   const newKey = `${route.fresh} ${route.project ?? ""}`;
   const main = useRef<HTMLElement>(null);
   useSwipeBack(

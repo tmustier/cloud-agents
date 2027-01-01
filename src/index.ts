@@ -52,6 +52,7 @@ import { NO_PARENT_AGENT } from "./control";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
 import type { Search } from "./said";
+import type { SaidPage } from "./search-rank";
 import { isMonth, parsePrice } from "./bills";
 import { visibleMembers } from "./members";
 import { readMailEdit } from "./mail-edit";
@@ -1628,6 +1629,23 @@ async function answerApi(
         return json({ found: said.corrected === undefined ? said.found : [], ids });
       }
       return json({ ...said, ids: await inTasks(said.corrected) });
+    }
+    if (
+      parts[0] === "search" &&
+      parts[1] === "said" &&
+      request.method === "GET" &&
+      parts.length === 2
+    ) {
+      const after = countOf(url.searchParams.get("after") ?? undefined);
+      const index = exports.Directory.getByName(searchNameForOwner(owner));
+      try {
+        return json(await index.saidSince(after));
+      } catch (error) {
+        if (!missingMethod(error, "saidSince")) {
+          throw error;
+        }
+        return json({ said: [], more: false } satisfies SaidPage);
+      }
     }
     if (
       parts[0] === "sessions" &&

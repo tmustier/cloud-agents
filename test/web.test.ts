@@ -170,6 +170,7 @@ describe("what the page may ask for", () => {
       "/usage-report",
       "/bills",
       "/search",
+      "/search/said",
       "/files/f1",
       "/agents/a1/entries/4/images/0",
     ]) {

@@ -11,9 +11,11 @@ import { parentOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { hasWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
 import { go, MODELS_PATH, newIn, useClosedByBack, useNarrow } from "./hooks.ts";
+import { holdKeyboard } from "./keyboard.ts";
 import { note } from "./note.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
+import { useSaidHere } from "./said-here.ts";
 import { SETTINGS_PARTS } from "./settings-parts.ts";
 import {
   focusOf,
@@ -231,13 +233,18 @@ export function SearchTrigger() {
       handle={palette}
       className="search only-wide"
       shortcut={<KeysView keys={OPEN} />}
+      onClick={holdKeyboard}
     >
       Search
     </SearchDialog.Trigger>
   );
 }
 
-export const openSearch = (): void => palette.open(null);
+/** A phone opens its keyboard only for a field that takes the focus during the press. */
+export function openSearch(): void {
+  flushSync(() => palette.open(null));
+  document.querySelector<HTMLElement>(".palette input")?.focus({ preventScroll: true });
+}
 
 /** Finds any agent, action or thing said, from a press of ⌘K or the list's search. */
 export function Palette({
@@ -305,6 +312,7 @@ function Results({
     found,
     corrected,
   } = useMatching(agents, query, true);
+  const here = useSaidHere(query);
   const words = corrected ?? query;
   const narrow = useNarrow();
   const each = useMemo(() => newInEach(agents), [agents]);
@@ -340,7 +348,7 @@ function Results({
   const known = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
   const [said, helpers] = useMemo(() => {
     const shown = new Set(named);
-    const others: Array<Other> = found.flatMap((one) => {
+    const others: Array<Other> = [...here, ...found].flatMap((one) => {
       const agent = known.get(one.agentId);
       if (agent === undefined || shown.has(agent)) {
         return [];
@@ -360,7 +368,7 @@ function Results({
       others.filter(({ agent }) => !isHelper(agent)),
       others.filter(({ agent }) => isHelper(agent)),
     ];
-  }, [known, named, found, matches, isSearching]);
+  }, [known, named, here, found, matches, isSearching]);
   const count = named.length + actions.length + said.length + helpers.length;
   const list = useRef<HTMLDivElement>(null);
   useSwipedResults(list);
@@ -408,15 +416,8 @@ function Results({
       row={row}
       at={at}
       starter={parentOf(agents, agent.id)?.name}
-    >
-      {excerpt !== undefined && (
-        <SearchDialog.ResultExcerpt>
-          {excerpt
-            .map(withoutMarks)
-            .map((piece, index) => (index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece))}
-        </SearchDialog.ResultExcerpt>
-      )}
-    </AgentResult>
+      excerpt={excerpt}
+    />
   );
   return (
     <SearchDialog.Results>
@@ -490,7 +491,7 @@ const AgentResult = memo(function AgentResult({
   row,
   at,
   starter,
-  children,
+  excerpt,
 }: {
   agent: AgentRow;
   /** The row of its chat to show. */
@@ -498,7 +499,7 @@ const AgentResult = memo(function AgentResult({
   at: number;
   /** The name of the agent that started it. */
   starter: string | undefined;
-  children?: ReactNode;
+  excerpt: Array<string> | undefined;
 }) {
   const now = useMinute();
   const path = `/a/${agent.id}${row === undefined ? "" : `#m${row}`}`;
@@ -521,7 +522,13 @@ const AgentResult = memo(function AgentResult({
         </span>
       </span>
       {starter !== undefined && <span className="quiet starter">Started by {starter}</span>}
-      {children}
+      {excerpt !== undefined && (
+        <SearchDialog.ResultExcerpt>
+          {excerpt
+            .map(withoutMarks)
+            .map((piece, index) => (index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece))}
+        </SearchDialog.ResultExcerpt>
+      )}
     </SearchDialog.Result>
   );
 });

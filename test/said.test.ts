@@ -90,6 +90,38 @@ describe("searching", () => {
   });
 });
 
+const entries = ({ said }: ReturnType<SaidIndex["since"]>) => said.map(([, , entry]) => entry);
+
+describe("what a device keeps", () => {
+  const index = new SaidIndex(nodeSql());
+  const say = (agentId: string, entry: number, isOwn: boolean) =>
+    index.add(agentId, [{ entry, at: entry, text: `Message ${entry}` }], isOwn);
+  say("own", 1, true);
+  say("helper", 2, false);
+  say("own", 3, true);
+  say("other", 4, true);
+
+  it("is what was said in the owner's threads, in pages, and then what is new", () => {
+    expect(index.since()).toEqual({
+      said: [
+        [1, "own", 1, null, 1, "Message 1"],
+        [3, "own", 3, null, 3, "Message 3"],
+        [4, "other", 4, null, 4, "Message 4"],
+      ],
+      more: false,
+    });
+    const first = index.since(undefined, 1000, 10);
+    expect([entries(first), first.more]).toEqual([[1, 3], true]);
+    expect(entries(index.since(3))).toEqual([4]);
+    expect(index.since(4)).toEqual({ said: [], more: false });
+  });
+
+  it("begins with the newest when there is more than it has room for", () => {
+    expect(entries(index.since(undefined, 20))).toEqual([3, 4]);
+    expect(entries(index.since(undefined, 1))).toEqual([]);
+  });
+});
+
 describe("ranking", () => {
   const index = new SaidIndex(nodeSql());
   const now = Date.now();

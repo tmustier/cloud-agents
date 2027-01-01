@@ -6,6 +6,7 @@
 // PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
 // PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
+// PREVIEW_SAID=8000000 has that many characters said in the threads, from the messages of commits, for how fast Search is with them.
 // PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js. PREVIEW_IPHONE=misreports also has it say wrong heights of the keyboard once it was turned, as a real one does.
 // PREVIEW_HEAD=file.html puts that file at the start of the page's head, to try the page with a script or a style of one's own.
 import { execFileSync } from "node:child_process";
@@ -3020,14 +3021,34 @@ function bills(asked) {
   };
 }
 
-function search(query, mayCorrect) {
-  const index = new SaidIndex(nodeSql());
-  for (const [id, entries] of chats) {
-    index.add(id, saidIn(entries));
+const saidIndex = new SaidIndex(nodeSql());
+const saidChars = Number(process.env.PREVIEW_SAID ?? 0);
+if (saidChars > 0) {
+  const paragraphs = execFileSync("git", ["log", "-20000", "--format=%B"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 2 ** 30,
+  }).split(/\n{2,}/);
+  const heads = agents.filter(({ parentId }) => parentId === undefined);
+  let left = saidChars;
+  for (let entry = 1; left > 0; entry += 1) {
+    const text = Array.from(
+      { length: 1 + (entry % 5) },
+      (_, at) => paragraphs[(entry * 7919 + at) % paragraphs.length],
+    ).join("\n\n");
+    left -= text.length;
+    const at = Date.now() - entry * 60_000;
+    saidIndex.add(heads[entry % heads.length].id, [{ entry: 100_000 + entry, part: 0, at, text }]);
   }
-  const own = agents.flatMap(({ id, parentId }) => (parentId === undefined ? [id] : []));
-  return index.search(query, own, mayCorrect);
 }
+function indexOfSaid() {
+  for (const [id, entries] of chats) {
+    saidIndex.add(id, saidIn(entries));
+  }
+  saidIndex.setOwn(agents.flatMap(({ id, parentId }) => (parentId === undefined ? [id] : [])));
+  return saidIndex;
+}
+const search = (query, mayCorrect) => indexOfSaid().search(query, undefined, mayCorrect);
 
 const READS = {
   usage: (one) => ({
@@ -3731,6 +3752,9 @@ async function answer(method, path, body, query) {
   }
   if (kind === "usage-report") {
     return usageReport(Number(query.get("days")));
+  }
+  if (kind === "search" && id === "said") {
+    return indexOfSaid().since(query.has("after") ? Number(query.get("after")) : undefined);
   }
   if (kind === "search") {
     const text = query.get("q") ?? "";

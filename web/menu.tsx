@@ -22,11 +22,13 @@ import {
   ClockIcon,
   FocusIcon,
   MenuIcon,
+  SearchIcon,
   ThreadsIcon,
   CostIcon,
   ModelsIcon,
   SettingsIcon,
 } from "./icons.tsx";
+import { openSearch } from "./palette.tsx";
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import {
@@ -265,6 +267,17 @@ export function Menu({
           }}
         />
       ))}
+      <button
+        type="button"
+        className="place-link"
+        onClick={() => {
+          onClose(true);
+          openSearch();
+        }}
+      >
+        <SearchIcon />
+        Search
+      </button>
       <div>
         <AddToHomeScreen isInMenu />
         {OTHERS.map((link) => (

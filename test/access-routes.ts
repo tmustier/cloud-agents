@@ -41,6 +41,7 @@ export const routes: ReadonlyArray<Route> = [
     "/usage-report?days=1",
     "/bills",
     "/search",
+    "/search/said",
     "/repositories",
     "/files/one",
     "/sandbox-provider",

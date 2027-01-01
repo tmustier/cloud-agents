@@ -1,4 +1,13 @@
 import { withoutEnvelope, writtenBy } from "../clients/pi-roam/shared/chat-model.ts";
+import {
+  ASKED_WEIGHT,
+  EXCERPT_WORDS,
+  HALF_AS_MUCH_MS,
+  MOST_FOUND,
+  rowKey,
+  searchedWords,
+} from "./search-rank.ts";
+import type { SaidPage, SaidRow } from "./search-rank.ts";
 import { lettersApart, plain, startsOf, wordsOf } from "./search-words.ts";
 import type { Sql } from "./sql";
 import type { TimelineEntry } from "./timeline";
@@ -31,19 +40,14 @@ export type Search = {
   corrected?: string;
 };
 
-// agent-default (not a user rule): 2026-12-30 — agents one search answers with, of the owner's own threads and of all others.
-const MOST_FOUND = 30;
 // agent-default (not a user rule): 2026-12-30 — letters from which on a word is corrected by one letter, and by two.
 const ONE_WRONG = 4;
 const TWO_WRONG = 8;
 // agent-default (not a user rule): 2026-12-30 — messages that have a word before another is corrected to it, as others are typos too.
 const COMMON = 3;
-// agent-default (not a user rule): 2026-12-30 — how much it says about a conversation that its first message has the words, where 1 is that they are in 10 of its 100 messages.
-const ASKED_WEIGHT = 1;
-// agent-default (not a user rule): 2026-12-30 — the age at which a message counts for half as much as a new one.
-const HALF_AS_MUCH_MS = 14 * 24 * 3_600_000;
-// agent-default (not a user rule): 2026-12-26 — words shown around a match.
-const EXCERPT_WORDS = 16;
+// agent-default (not a user rule): 2027-01-02 — how much of what was said a device gets at first, the newest, and in one answer.
+const DEVICE_CHARS = 12_000_000;
+const PAGE_CHARS = 1_000_000;
 const CUT = "\u0001";
 
 /**
@@ -181,6 +185,45 @@ export class SaidIndex {
     }
   }
 
+  /** What was said in the root threads after message `after`, or else the newest that a device keeps, in pages. */
+  since(after?: number, most = DEVICE_CHARS, page = PAGE_CHARS): SaidPage {
+    const own = "said JOIN said_agents sa ON sa.agent_id = said.agent_id WHERE sa.is_own = 1";
+    let from = after ?? 0;
+    if (after === undefined) {
+      let left = most;
+      for (const { id, size } of this.#sql.exec<{ id: number; size: number }>(
+        `SELECT said.id, LENGTH(said.text) AS size FROM ${own} ORDER BY said.id DESC`,
+      )) {
+        left -= size;
+        if (left < 0) {
+          from = id;
+          break;
+        }
+      }
+    }
+    const said: Array<SaidRow> = [];
+    let left = page;
+    for (const { id, agent_id, entry, part, at, text } of this.#sql.exec<{
+      id: number;
+      agent_id: string;
+      entry: number;
+      part: number | null;
+      at: number;
+      text: string;
+    }>(
+      `SELECT said.id, said.agent_id, said.entry, said.part, said.at, said.text
+       FROM ${own} AND said.id > ? ORDER BY said.id`,
+      from,
+    )) {
+      if (left <= 0) {
+        return { said, more: true };
+      }
+      left -= text.length;
+      said.push([id, agent_id, entry, part, at, text]);
+    }
+    return { said, more: false };
+  }
+
   /** Whether every indexed agent already has its root-thread ownership (`is_own`) recorded. */
   allOwnKnown(): boolean {
     if (this.#allOwnKnown === undefined) {
@@ -213,7 +256,7 @@ export class SaidIndex {
    */
   search(text: string, own?: ReadonlyArray<string>, mayCorrect = false): Search {
     // SQLite takes seconds to cut excerpts around a letter that starts words everywhere.
-    const words = wordsOf(text).filter((word) => !/^[a-z]$/i.test(word));
+    const words = searchedWords(wordsOf(text));
     const hits = this.#together(words, own);
     if (words.length > 1 && hits.own.length < MOST_FOUND) {
       const known = new Set(hits.own.map(({ agent_id }) => agent_id));
@@ -387,7 +430,7 @@ export class SaidIndex {
         : [
             {
               agentId: row.agent_id,
-              row: row.part === null ? `${row.entry}` : `${row.entry}-${row.part}`,
+              row: rowKey(row.entry, row.part),
               at: row.at,
               excerpt: row.excerpt.split(CUT),
             },

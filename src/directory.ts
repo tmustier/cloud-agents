@@ -24,6 +24,7 @@ import type {
 import type { SlackThreadTarget } from "./protocol";
 import { SaidIndex } from "./said";
 import type { Found, Said, Search } from "./said";
+import type { SaidPage } from "./search-rank";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { REVISION } from "./revision";
@@ -379,6 +380,10 @@ export class Directory extends DurableObject<Env> {
   searchKnownThreads(text: string, mayCorrect: boolean): Search | undefined {
     const index = this.#index();
     return index.allOwnKnown() ? index.search(text, undefined, mayCorrect) : undefined;
+  }
+
+  saidSince(after?: number): SaidPage {
+    return this.#index().since(after);
   }
 
   #index(): SaidIndex {
