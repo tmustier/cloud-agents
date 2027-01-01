@@ -250,16 +250,18 @@ export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined)
  * draws, which on a busy phone can be half the way later.
  */
 function turnTogether(main: HTMLElement): void {
-  const now = document.timeline.currentTime;
   const moves = [
     screenOf(main),
     cloudOf(main),
     dotOf(main),
     main.querySelector<HTMLElement>(":scope > .place-menu"),
   ].flatMap((one) => one?.getAnimations() ?? []);
-  if (moves.some(({ pending, startTime }) => !pending && startTime === now)) {
+  const turned = moves.find(
+    ({ pending, startTime, timeline }) => !pending && startTime === timeline?.currentTime,
+  );
+  if (typeof turned?.startTime === "number") {
     for (const move of moves.filter(({ pending }) => pending)) {
-      move.startTime = now;
+      move.startTime = turned.startTime;
     }
   }
 }
