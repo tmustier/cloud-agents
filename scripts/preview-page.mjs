@@ -2,7 +2,7 @@
 // PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
 // PREVIEW_READABLE=1 keeps the names of functions, for a profile.
 // PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
-// PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message, a task or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 // PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
 // PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
@@ -3840,6 +3840,10 @@ async function answer(method, path, body, query) {
   if (kind === "push") {
     notified = method === "GET" ? notified : id !== "remove";
     return method === "GET" ? { key: PUSH_KEY, on: notified } : { ok: true };
+  }
+  const task = (kind === "said" && body.text) || (kind === "agents" && body.task);
+  if (method === "POST" && id === undefined && task && task.includes("fail")) {
+    return undefined;
   }
   if (kind === "said") {
     return id === undefined ? sayOf(body) : sendOne(id, Number(action), body.to);
