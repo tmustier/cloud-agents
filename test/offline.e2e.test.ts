@@ -11507,7 +11507,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until, during } = await openPage("/new", { width: 402, height: 874 });
     const leaves = (height: number) =>
       page.run(
-        `Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => ${height} })`,
+        `Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => ${height} }); 0`,
       );
     const endsBy = (from: number, to: number) =>
       until(`(() => {
@@ -11610,7 +11610,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await write("marzipan");
       await page.run(
-        `Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => -62 })`,
+        `Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => -62 }); 0`,
       );
       await write(" and more marzipan");
       const [[details = ""] = []] = await found(
