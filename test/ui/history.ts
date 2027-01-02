@@ -268,6 +268,7 @@ export async function menuWhileLoading(url: string): Promise<string> {
       if (!Array.isArray(lost) || lost.length > 0) {
         throw new Error(JSON.stringify(lost));
       }
+      await pressAsItLoads(`${url}${from}`, place, from);
     } catch (error) {
       throw new Error(`The menu while /${place} loads`, { cause: error });
     } finally {
@@ -275,4 +276,46 @@ export async function menuWhileLoading(url: string): Promise<string> {
     }
   }
   return `The menu opens, leads to Threads and keeps its dot while ${places.map(({ place }) => place).join(", ")} load`;
+}
+
+/** The loaded screen replaces the menu button between a finger's landing and its lift. */
+async function pressAsItLoads(url: string, place: string, from: string): Promise<void> {
+  const page = await openInChrome(
+    url,
+    { width: 402, height: 812 },
+    `Object.defineProperty(navigator.serviceWorker, "controller", {value: null})`,
+    false,
+  );
+  const until = waitFor(page);
+  try {
+    await until(`document.querySelector('main > :is(.list, .place) [data-menu-button]')`);
+    const release = await page.holdScripts();
+    await page.run(`{
+      history.pushState({ inside: true, from: '${from}' }, '', '/${place}');
+      dispatchEvent(new PopStateEvent('popstate'));
+    }`);
+    await until(`document.querySelector('.place [data-loading-screen]')?.checkVisibility()`);
+    // React shows a loading screen for at least 300 ms, and a finger that waits for the rest of them holds instead of tapping.
+    await page.run(`new Promise((rested) => { setTimeout(rested, 400); })`);
+    // Without the click that Chrome makes of a tap on the new button, as the explorer's finger has none there either.
+    await page.run(`{
+      const held = document.querySelector('.place [data-menu-button]');
+      const { left, top, width, height } = held.getBoundingClientRect();
+      const at = { clientX: left + width / 2, clientY: top + height / 2 };
+      const finger = { ...at, bubbles: true, pointerId: 9, pointerType: 'touch', isPrimary: true };
+      held.dispatchEvent(new PointerEvent('pointerdown', finger));
+      window.liftOnceReplaced = async () => {
+        while (held.isConnected) {
+          await new Promise(requestAnimationFrame);
+        }
+        await new Promise(requestAnimationFrame);
+        document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent('pointerup', finger));
+      };
+    }`);
+    await release();
+    await page.run(`window.liftOnceReplaced()`);
+    await until(`document.querySelector('main[data-menu="open"]')`);
+  } finally {
+    await page.close();
+  }
 }

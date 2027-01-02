@@ -359,13 +359,27 @@ const HOLD_MS = 260;
 const BUTTON_SLIDE_PX = 8;
 const BUTTON_SLIDE_TOUCH_PX = 20;
 
+/** A loaded place brings its own menu button in place of the one that the finger landed on. */
+const hasMenuButton = (screen: Element | null): boolean =>
+  screen?.isConnected === true &&
+  !screen.hasAttribute("data-under") &&
+  screen.querySelector("[data-menu-button]") !== null;
+
 function useMenuButton(onPress: () => void) {
   const { isOpen, picker } = use(MenuContext);
   const button = useRef<HTMLButtonElement>(null);
-  const pressing = useRef<{ press: Press; isPicking: boolean }>(undefined);
+  const pressing = useRef<{ press: Press; isPicking: boolean; screen: Element | null }>(undefined);
   const haptics = useRef<HeldTicks>(undefined);
 
-  useEffect(() => () => pressing.current?.press.end(), []);
+  useEffect(
+    () => () => {
+      const last = pressing.current;
+      if (last !== undefined && !hasMenuButton(last.screen)) {
+        last.press.end();
+      }
+    },
+    [],
+  );
   useEffect(() => {
     if (button.current === null) {
       return undefined;
@@ -430,7 +444,8 @@ function useMenuButton(onPress: () => void) {
         }
       },
     });
-    const current = { press, isPicking: false };
+    const screen = event.currentTarget.closest(".list, .place");
+    const current = { press, isPicking: false, screen };
     pressing.current = current;
   };
   const onClick = () => {
