@@ -10,22 +10,21 @@ export interface Database {
   readonly size: number;
   /** Settles once what was committed so far would outlive this machine; `undefined` when it does already. */
   confirmed(): Promise<void> | undefined;
+  /** Nothing more of this is stored before `first` is. */
+  after?(first: Promise<void>): void;
   close(): void;
 }
 
-export interface ObjectStore {
-  /** The caller is the only one that has this object open. */
-  open(kind: string, id: string): Promise<Database>;
-  /** As of a `Database`, for alarms and names. */
+/** When objects are to be woken. It outlives the process. */
+export interface Wakes {
+  /** `undefined` for never. */
+  set(kind: string, id: string, name: string | undefined, at: number | undefined): void;
+  /** Those due by `now`, and when the next one is. */
+  due(now: number): { due: Array<Wake>; next?: number };
+  all(): Array<Wake>;
   confirmed(): Promise<void> | undefined;
-  /** When an object is to be woken; `undefined` for never. It outlives the process. */
-  setAlarm(kind: string, id: string, name: string | undefined, at: number | undefined): void;
-  alarm(kind: string, id: string): number | undefined;
-  /** Alarms due by `now`, and when the next one is. */
-  due(now: number): { due: Array<{ kind: string; id: string; name?: string; at: number }>; next?: number };
-  remember(kind: string, id: string, name: string): void;
-  nameOf(kind: string, id: string): string | undefined;
 }
+export type Wake = { kind: string; id: string; name?: string; at: number };
 
 export type BlobMeta = {
   size: number;
@@ -55,8 +54,8 @@ export interface BlobStore {
 export interface Log {
   /** Answers `false` when there is an entry `at` already. */
   append(name: string, at: number, entry: Uint8Array): Promise<boolean>;
-  /** The newest base, and the entries after it in order. */
-  read(name: string): Promise<{ base?: { at: number; bytes: Uint8Array }; entries: Array<{ at: number; entry: Uint8Array }> }>;
+  /** The newest base, and the entries after it in order. With `after`, only what is newer than that entry. */
+  read(name: string, after?: number): Promise<{ base?: { at: number; bytes: Uint8Array }; entries: Array<{ at: number; entry: Uint8Array }> }>;
   /** Stores what all entries up to `at` come to, which may then go. */
   rebase(name: string, at: number, bytes: Uint8Array): Promise<void>;
 }

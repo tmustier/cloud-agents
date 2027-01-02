@@ -4,55 +4,108 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as rest } from "node:timers/promises";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
-import { fileDatabase, objectsIn } from "./disk.ts";
+import { fileDatabase } from "./disk.ts";
 import { gate } from "./gate.ts";
-import type { Database, Log, ObjectStore } from "./ports.ts";
+import type { Database, Log } from "./ports.ts";
 
 // agent-default (not a user rule): 2027-01-01
 const REBASE_BYTES = 4 * 2 ** 20;
-const HEAD = 32;
+const HEAD = 24;
 
-/** A server. The later one started, the higher its rank: the number under which it claimed the log that all open first. */
-type Writer = { id: Buffer; rank: number };
+/** A server, as others reach it. */
+export type Peer = { id: string; address: string };
 
-/** An entry: who wrote it, where in the write-ahead log its bytes belong, and those bytes. */
-const entryOf = (writer: Writer, offset: number, bytes: Uint8Array): Uint8Array => {
+/** Another server took the object. `isFresh` when nothing this one did with it was stored, so that it can be done again there. */
+export class Lost extends Error {
+  readonly isFresh: boolean;
+  constructor(name: string, isFresh: boolean) {
+    super(`Another server has taken over ${name}`);
+    this.isFresh = isFresh;
+  }
+}
+
+/** Another server has the object, and is there as far as this one knows. */
+export class HeldBy extends Error {
+  readonly peer: Peer;
+  constructor(name: string, peer: Peer) {
+    super(`${name} is on ${peer.address}`);
+    this.peer = peer;
+  }
+}
+
+const CLAIM = -1;
+const RELEASE = -2;
+
+/** An entry: who wrote it, where in the write-ahead log its bytes belong, and those bytes. A claim and a release have no place there. */
+const entryOf = (writer: Buffer, offset: number, bytes: Uint8Array): Uint8Array => {
   const head = Buffer.alloc(HEAD);
-  writer.id.copy(head);
+  writer.copy(head);
   head.writeDoubleBE(offset, 16);
-  head.writeDoubleBE(writer.rank, 24);
   return Buffer.concat([head, zstdCompressSync(bytes)]);
 };
 
-const baseOf = ({ rank }: Writer, file: Uint8Array): Uint8Array => {
-  const head = Buffer.alloc(8);
-  head.writeDoubleBE(rank);
-  return Buffer.concat([head, zstdCompressSync(file)]);
+/** What all entries up to one come to, and who had the object then. */
+const baseOf = (holder: Peer, file: Uint8Array): Uint8Array => {
+  const who = Buffer.from(JSON.stringify(holder));
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(who.length);
+  return Buffer.concat([length, who, zstdCompressSync(file)]);
+};
+const fileOf = (base: Uint8Array) => zstdDecompressSync(base.subarray(4 + Buffer.from(base).readUInt32BE(0)));
+
+/** Who has the log, by its last claim that no release followed. */
+const holderOf = (base: { bytes: Uint8Array } | undefined, entries: ReadonlyArray<{ entry: Uint8Array }>): Peer | undefined => {
+  const last = entries.findLast(({ entry }) => Buffer.from(entry).readDoubleBE(16) < 0);
+  if (last !== undefined) {
+    return Buffer.from(last.entry).readDoubleBE(16) === CLAIM ? JSON.parse(zstdDecompressSync(last.entry.subarray(HEAD)).toString()) : undefined;
+  }
+  return base && JSON.parse(Buffer.from(base.bytes).subarray(4, 4 + Buffer.from(base.bytes).readUInt32BE(0)).toString());
+};
+
+export type Logged = Database & {
+  /** The number of the entry with which this server took it. */
+  readonly claimed: number;
+  /** Nothing more of this is stored before `first` is. */
+  after(first: Promise<void>): void;
+  /** Says in the log that this server no longer has it, so that the next needn't ask. */
+  release(): Promise<void>;
 };
 
 /**
  * SQLite beside the program, as its answers must come at once, whose every commit goes to a log elsewhere. This machine
- * keeps nothing that matters: whoever opens the log next has all that anybody was told.
+ * keeps nothing that matters: whoever opens the log next has all that anybody was told, and the one before it can
+ * store nothing more.
  */
-export function loggedObjects(folder: string, log: Log, lost: (why: Error) => void): Promise<ObjectStore> {
+export function loggedObjects(folder: string, log: Log, self: Peer) {
   rmSync(folder, { recursive: true, force: true });
-  const writer: Writer = { id: randomBytes(16), rank: 0 };
-  const opened = new Map<string, Database>();
-  return objectsIn((name) =>
-    gate.exit(async () => {
-      const path = join(folder, `${name}.sqlite`);
-      mkdirSync(dirname(path), { recursive: true });
-      // One that was reset may still have entries on their way, which the next has to find.
-      for (let wait = opened.get(name)?.confirmed(); wait !== undefined; wait = opened.get(name)?.confirmed()) {
-        await wait;
-      }
-      const from = await restore(path, name, log, writer, lost);
-      writer.rank ||= from;
-      const made = shipped(path, name, log, writer, from, lost);
-      opened.set(name, made);
-      return made;
-    }),
-  );
+  const writer = randomBytes(16);
+  const claim = Buffer.from(JSON.stringify(self));
+  const opened = new Map<string, Logged>();
+  return {
+    /** Fails with `HeldBy` when a server has it from which this one `mayTake` nothing. */
+    open: (name: string, lost: (why: Lost) => void, mayTake: (holder: Peer) => boolean | Promise<boolean> = () => true): Promise<Logged> =>
+      gate.exit(async () => {
+        const path = join(folder, `${name}.sqlite`);
+        mkdirSync(dirname(path), { recursive: true });
+        // One that was reset may still have entries on their way, which the next has to find.
+        for (let wait = opened.get(name)?.confirmed(); wait !== undefined; wait = opened.get(name)?.confirmed()) {
+          if ((await wait.then(() => true, () => false)) === false) {
+            break;
+          }
+        }
+        const from = await restore(path, log, name, entryOf(writer, CLAIM, claim), mayTake);
+        const made = shipped(path, name, log, writer, self, from, lost);
+        const { close } = made;
+        made.close = () => {
+          close();
+          void Promise.resolve(made.confirmed())
+            .catch(() => {})
+            .then(() => void (opened.get(name) === made && opened.delete(name)));
+        };
+        opened.set(name, made);
+        return made;
+      }),
+  };
 }
 
 const retried = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -66,18 +119,16 @@ const retried = async <T>(work: () => Promise<T>): Promise<T> => {
   }
 };
 
-/** Claims the log, so that its owner until now can't write to it any more, and builds the database it holds. */
-async function restore(path: string, name: string, log: Log, writer: Writer, lost: (why: Error) => void): Promise<number> {
+/** Claims the log, so that whoever had it can't write to it any more, and builds the database it holds. */
+async function restore(path: string, log: Log, name: string, claim: Uint8Array, mayTake: (holder: Peer) => boolean | Promise<boolean>): Promise<number> {
   for (;;) {
     const { base, entries } = await retried(() => log.read(name));
-    const at = (entries.at(-1)?.at ?? base?.at ?? 0) + 1;
-    const ranks = [base && Buffer.from(base.bytes).readDoubleBE(0), ...entries.map(({ entry }) => Buffer.from(entry).readDoubleBE(24))];
-    if (writer.rank > 0 && ranks.some((rank) => rank !== undefined && rank > writer.rank)) {
-      // One that was replaced may still be asked for an object it never had, and must not take that from its successor.
-      lost(new Error(`A newer server has ${name}`));
-      await new Promise(() => {});
+    const holder = holderOf(base, entries);
+    if (holder !== undefined && !(await mayTake(holder))) {
+      throw new HeldBy(name, holder);
     }
-    if (!(await retried(() => log.append(name, at, entryOf(writer, -1, new Uint8Array()))))) {
+    const at = (entries.at(-1)?.at ?? base?.at ?? 0) + 1;
+    if (!(await retried(() => log.append(name, at, claim)))) {
       continue;
     }
     const wal = `${path}-wal`;
@@ -90,7 +141,7 @@ async function restore(path: string, name: string, log: Log, writer: Writer, los
       db.exec("PRAGMA journal_mode = WAL");
       db.close();
     } else {
-      writeFileSync(path, zstdDecompressSync(base.bytes.subarray(8)));
+      writeFileSync(path, fileOf(base.bytes));
     }
     const fold = () => {
       const db = new DatabaseSync(path);
@@ -118,7 +169,7 @@ async function restore(path: string, name: string, log: Log, writer: Writer, los
   }
 }
 
-function shipped(path: string, name: string, log: Log, writer: Writer, from: number, lost: (why: Error) => void): Database {
+function shipped(path: string, name: string, log: Log, writer: Buffer, self: Peer, from: number, lost: (why: Lost) => void): Logged {
   const db = fileDatabase(path, "PRAGMA wal_autocheckpoint = 0; PRAGMA cache_spill = OFF; PRAGMA synchronous = OFF;");
   const wal = `${path}-wal`;
   let at = from;
@@ -128,6 +179,11 @@ function shipped(path: string, name: string, log: Log, writer: Writer, from: num
   let isShipping = false;
   let onItsWay: Promise<void> | undefined;
   let next = Promise.withResolvers<void>();
+  let failed: Promise<void> | undefined;
+  let firsts: Array<Promise<void>> = [];
+  let isClosed = false;
+  const quiet = (one: Promise<void>) => (one.catch(() => {}), one);
+  quiet(next.promise);
 
   const append = async (offset: number, bytes: Uint8Array) => {
     const entry = entryOf(writer, offset, bytes);
@@ -141,8 +197,7 @@ function shipped(path: string, name: string, log: Log, writer: Writer, from: num
       return there !== undefined && Buffer.compare(there.entry, entry) === 0;
     });
     if (!isOurs) {
-      lost(new Error(`Another server has taken over ${name}`));
-      await new Promise(() => {});
+      throw new Lost(name, at === from);
     }
     at = number;
   };
@@ -150,26 +205,36 @@ function shipped(path: string, name: string, log: Log, writer: Writer, from: num
     isShipping = true;
     while (waiting.length > 0) {
       const batch = waiting;
-      const { promise, resolve } = next;
+      const { promise, resolve, reject } = next;
       waiting = [];
       onItsWay = promise;
       next = Promise.withResolvers();
-      for (let first = 0; first < batch.length; ) {
-        const one = batch[first]!;
-        if ("base" in one) {
-          const upTo = at;
-          void retried(() => log.rebase(name, upTo, baseOf(writer, one.base)));
-          first++;
-          continue;
+      quiet(next.promise);
+      try {
+        await Promise.all(firsts.splice(0));
+        for (let first = 0; first < batch.length; ) {
+          const one = batch[first]!;
+          if ("base" in one) {
+            const upTo = at;
+            void retried(() => log.rebase(name, upTo, baseOf(self, one.base)));
+            first++;
+            continue;
+          }
+          const parts: Array<Buffer> = [];
+          let end = one.offset;
+          for (let part = batch[first]; part !== undefined && "bytes" in part && part.offset === end; part = batch[first]) {
+            parts.push(part.bytes);
+            end += part.bytes.length;
+            first++;
+          }
+          await append(one.offset, Buffer.concat(parts));
         }
-        const parts: Array<Buffer> = [];
-        let end = one.offset;
-        for (let part = batch[first]; part !== undefined && "bytes" in part && part.offset === end; part = batch[first]) {
-          parts.push(part.bytes);
-          end += part.bytes.length;
-          first++;
-        }
-        await append(one.offset, Buffer.concat(parts));
+      } catch (error) {
+        failed = quiet(Promise.reject(error));
+        reject(error);
+        next.reject(error);
+        lost(error instanceof Lost ? error : new Lost(name, false));
+        return;
       }
       onItsWay = undefined;
       resolve();
@@ -190,7 +255,7 @@ function shipped(path: string, name: string, log: Log, writer: Writer, from: num
         taken = 0;
         waiting.push({ base: readFileSync(path) });
       }
-      if (!isShipping) {
+      if (!isShipping && failed === undefined) {
         // What stores it must not itself wait for it.
         gate.exit(() => void ship());
       }
@@ -215,7 +280,22 @@ function shipped(path: string, name: string, log: Log, writer: Writer, from: num
     get size() {
       return db.size;
     },
-    confirmed: () => (waiting.length > 0 ? next.promise : onItsWay),
-    close: () => db.close(),
+    confirmed: () => failed ?? (waiting.length > 0 ? next.promise : onItsWay),
+    claimed: from,
+    after: (first) => void firsts.push(first),
+    release: async () => {
+      if (failed === undefined && !isShipping && waiting.length === 0) {
+        await log.append(name, at + 1, entryOf(writer, RELEASE, new Uint8Array())).catch(() => {});
+      }
+    },
+    close: () => {
+      if (!isClosed) {
+        isClosed = true;
+        db.close();
+        for (const end of ["", "-wal", "-shm"]) {
+          rmSync(path + end, { force: true });
+        }
+      }
+    },
   };
 }

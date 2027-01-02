@@ -7,7 +7,7 @@ import { stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { Readable } from "node:stream";
 import type { BlobMeta, BlobStore } from "./ports.ts";
-import { settled } from "./gate.ts";
+import { settled, waiting } from "./gate.ts";
 import { LocalSocket } from "./sockets.ts";
 
 type Any = any;
@@ -142,7 +142,7 @@ Object.assign(globalThis, {
       [(this as Any)[0], (this as Any)[1]] = LocalSocket.pair();
     }
   },
-  scheduler: { wait: (ms: number, of?: Any) => rest(ms, undefined, of) },
+  scheduler: { wait: (ms: number, of?: Any) => waiting(rest(ms, undefined, of)) },
 });
 Object.defineProperty(globalThis, "caches", {
   configurable: true,

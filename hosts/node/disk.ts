@@ -5,41 +5,38 @@ import { dirname, join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { BlobMeta, BlobStore, Database, ObjectStore, Value } from "./ports.ts";
+import type { BlobMeta, BlobStore, Database, Value, Wake, Wakes } from "./ports.ts";
 
 /** One SQLite file for each object, in a folder. */
-export const diskObjects = (folder: string): Promise<ObjectStore> =>
-  objectsIn(async (name) => {
+export const diskObjects = (folder: string) => ({
+  open: async (name: string): Promise<Database> => {
     mkdirSync(dirname(join(folder, name)), { recursive: true });
     return fileDatabase(join(folder, `${name}.sqlite`));
-  });
+  },
+});
 
-/** One database for each object, and one more for what each is called and when it is to be woken. */
-export async function objectsIn(open: (name: string) => Promise<Database>): Promise<ObjectStore> {
-  const index = await open("index");
-  index.script(`CREATE TABLE IF NOT EXISTS alarms (kind TEXT, id TEXT, name TEXT, at INTEGER, PRIMARY KEY (kind, id)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS alarms_at ON alarms (at);
-    CREATE TABLE IF NOT EXISTS names (kind TEXT, id TEXT, name TEXT, PRIMARY KEY (kind, id)) WITHOUT ROWID;`);
-  const rows = (sql: string, ...bindings: Array<Value>) => index.all(sql, bindings).rows;
+/** A server's list of the objects it is to wake. The time in an object's own storage decides; this finds it in time. */
+export function wakesIn(db: Database): Wakes {
+  db.script(`CREATE TABLE IF NOT EXISTS alarms (kind TEXT, id TEXT, name TEXT, at INTEGER, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS alarms_at ON alarms (at);`);
+  const rows = (sql: string, ...bindings: Array<Value>) => db.all(sql, bindings).rows;
+  const wake = ([kind, id, name, at]: Array<Value>): Wake => ({
+    kind: String(kind),
+    id: String(id),
+    ...(name !== null && { name: String(name) }),
+    at: Number(at),
+  });
   return {
-    open: (kind, id) => open(`${kind}/${id}`),
-    confirmed: () => index.confirmed(),
-    setAlarm: (kind, id, name, at) =>
+    set: (kind, id, name, at) =>
       void (at === undefined
         ? rows("DELETE FROM alarms WHERE kind = ? AND id = ?", kind, id)
         : rows("INSERT OR REPLACE INTO alarms VALUES (?, ?, ?, ?)", kind, id, name ?? null, at)),
-    alarm: (kind, id) => rows("SELECT at FROM alarms WHERE kind = ? AND id = ?", kind, id)[0]?.[0] as number | undefined,
     due: (now) => ({
-      due: rows("SELECT kind, id, name, at FROM alarms WHERE at <= ? ORDER BY at", now).map(([kind, id, name, at]) => ({
-        kind: String(kind),
-        id: String(id),
-        ...(name !== null && { name: String(name) }),
-        at: Number(at),
-      })),
+      due: rows("SELECT kind, id, name, at FROM alarms WHERE at <= ? ORDER BY at", now).map(wake),
       next: (rows("SELECT MIN(at) FROM alarms WHERE at > ?", now)[0]?.[0] ?? undefined) as number | undefined,
     }),
-    remember: (kind, id, name) => void rows("INSERT OR IGNORE INTO names VALUES (?, ?, ?)", kind, id, name),
-    nameOf: (kind, id) => rows("SELECT name FROM names WHERE kind = ? AND id = ?", kind, id)[0]?.[0] as string | undefined,
+    all: () => rows("SELECT kind, id, name, at FROM alarms").map(wake),
+    confirmed: () => db.confirmed(),
   };
 }
 

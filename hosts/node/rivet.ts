@@ -16,9 +16,9 @@ const held = actor({
   actions: {
     append: async (c, at: number, entry: Uint8Array) =>
       (await c.db.execute("INSERT INTO entries VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING at", at, entry)).length === 1,
-    read: async (c) => {
-      const [base] = (await c.db.execute("SELECT at, bytes FROM base")) as Array<{ at: number; bytes: ArrayLike<number> }>;
-      const entries = (await c.db.execute("SELECT at, entry FROM entries WHERE at > ? ORDER BY at", base?.at ?? 0)) as Array<Entry>;
+    read: async (c, seen: number) => {
+      const [base] = (await c.db.execute("SELECT at, bytes FROM base WHERE at > ?", seen)) as Array<{ at: number; bytes: ArrayLike<number> }>;
+      const entries = (await c.db.execute("SELECT at, entry FROM entries WHERE at > ? ORDER BY at", base?.at ?? seen)) as Array<Entry>;
       return { base, entries };
     },
     rebase: async (c, at: number, bytes: Uint8Array) => {
@@ -40,8 +40,8 @@ export function rivet(endpoint: string): Log {
   const of = (name: string) => client.held.getOrCreate([name]);
   return {
     append: async (name, at, entry) => await of(name).append(at, entry),
-    read: async (name) => {
-      const { base, entries } = await of(name).read();
+    read: async (name, seen = 0) => {
+      const { base, entries } = await of(name).read(seen);
       return {
         ...(base && { base: { at: base.at, bytes: Uint8Array.from(base.bytes) } }),
         entries: entries.map(({ at, entry }) => ({ at, entry: Uint8Array.from(entry) })),

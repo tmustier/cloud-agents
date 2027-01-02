@@ -24,6 +24,10 @@ export function conforms(name: string, log: Log | undefined, blobs: BlobStore): 
       assert.deepEqual(base && { at: base.at, text: Buffer.from(base.bytes).toString() }, { at: 2, text: "one and two" });
       assert.deepEqual(entries.map(({ at, entry }) => [at, Buffer.from(entry).toString()]), [[3, "e3"]]);
       assert.deepEqual((await log.read(`${here}/none`)).entries, []);
+      assert.equal(await log.append(`${here}/base`, 4, bytes("e4")), true);
+      const since = await log.read(`${here}/base`, 3);
+      assert.deepEqual([since.base, since.entries.map(({ at }) => at)], [undefined, [4]]);
+      assert.equal((await log.read(`${here}/base`, 1)).base?.at, 2);
     });
   }
   test(`${name}: keeps blobs with what is said about them`, async () => {

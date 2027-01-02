@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { deserialize, serialize } from "node:v8";
-import type { Database, ObjectStore, Value } from "./ports.ts";
-import { gate, settled } from "./gate.ts";
+import { type Call, NotThere } from "./calls.ts";
+import { gate, settled, waiting } from "./gate.ts";
+import { HeldBy, Lost, type Peer } from "./logged.ts";
+import type { Database, Value, Wakes } from "./ports.ts";
 import { LocalSocket } from "./sockets.ts";
 
 type Any = any;
@@ -66,24 +68,27 @@ class Cursor {
 
 /** What `storage` is to an object. What it writes without a pause in between is stored together or not at all. */
 class Storage {
-  readonly #host: ObjectHost;
-  readonly #kind: string;
-  readonly #id: string;
-  readonly #name: string | undefined;
+  readonly #wake: (at: number | undefined) => Promise<void> | undefined;
   #db: Database | undefined;
   #isOpen = false;
   #savepoints = 0;
   ended: Error | undefined;
+  /** What it waits for, which keeps it from resting. */
+  busy = 0;
+  timers = 0;
+  active = Date.now();
+  /** Set while its alarm rings, when the alarm counts as gone unless it is set anew. */
+  ring: { isSetAnew: boolean } | undefined;
+  readonly intervals = new Set<NodeJS.Timeout>();
   readonly sql: Any;
   readonly kv: Any;
 
-  constructor(host: ObjectHost, kind: string, id: string, name: string | undefined, opened: Database) {
-    this.#host = host;
-    this.#kind = kind;
-    this.#id = id;
-    this.#name = name;
+  /** `wake` puts the object on this server's list of those to wake, and answers when that is stored. */
+  constructor(opened: Database, wake: (at: number | undefined) => Promise<void> | undefined) {
+    this.#wake = wake;
     this.#db = opened;
-    this.#db.script("CREATE TABLE IF NOT EXISTS _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID");
+    this.#db.script(`CREATE TABLE IF NOT EXISTS _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS _host (key TEXT PRIMARY KEY, value) WITHOUT ROWID;`);
     const run = (sql: string, ...bindings: Array<unknown>) => this.#run(sql, bindings);
     const db = this.#db;
     this.sql = {
@@ -122,8 +127,23 @@ class Storage {
     return this.#db;
   }
 
+  /** Counts as waiting for something until the answer is called. A timer of its own keeps it for less long than work does. */
+  hold(isTimer = false): () => void {
+    const count = isTimer ? "timers" : "busy";
+    this[count]++;
+    let isHeld = true;
+    return () => {
+      if (isHeld) {
+        isHeld = false;
+        this[count]--;
+        this.active = Date.now();
+      }
+    };
+  }
+
   #run(sql: string, bindings: Array<unknown>): Cursor {
     const db = this.#live();
+    this.active = Date.now();
     if (!this.#isOpen) {
       this.#isOpen = true;
       db.script("BEGIN");
@@ -148,8 +168,7 @@ class Storage {
   /** Settles once what was written so far is safe to tell others. */
   confirmed(): Promise<void> | undefined {
     this.flush();
-    const waits = [this.#db?.confirmed(), this.#host.store.confirmed()].filter((wait) => wait !== undefined);
-    return waits.length === 0 ? undefined : Promise.all(waits).then(() => {});
+    return this.#db?.confirmed();
   }
 
   end(why: Error): void {
@@ -160,6 +179,9 @@ class Storage {
       }
       this.#db?.close();
       this.#db = undefined;
+      for (const interval of this.intervals) {
+        clearInterval(interval);
+      }
     }
   }
 
@@ -218,19 +240,37 @@ class Storage {
     await this.confirmed();
   }
 
+  /** When it is to be woken, as stored. */
+  get alarmAt(): number | undefined {
+    const [row] = this.#run("SELECT value FROM _host WHERE key = 'alarm'", []).toArray();
+    return row?.["value"] ?? undefined;
+  }
+
+  setAlarmAt(at: number | undefined): void {
+    // The list that finds it in time is stored first, or an object that nobody calls would sleep through it.
+    const listed = this.#wake(at);
+    if (listed !== undefined) {
+      this.#live().after?.(listed);
+    }
+    this.#run(at === undefined ? "DELETE FROM _host WHERE key = 'alarm'" : "INSERT OR REPLACE INTO _host VALUES ('alarm', ?)", at === undefined ? [] : [at]);
+  }
+
   async setAlarm(at: number | Date) {
-    this.#live();
-    this.#host.setAlarm(this.#kind, this.#id, this.#name, Number(at));
+    if (this.ring !== undefined) {
+      this.ring.isSetAnew = true;
+    }
+    this.setAlarmAt(Number(at));
   }
 
   async getAlarm() {
-    this.#live();
-    return this.#host.alarm(this.#kind, this.#id) ?? null;
+    return this.ring?.isSetAnew === false ? null : (this.alarmAt ?? null);
   }
 
   async deleteAlarm() {
-    this.#live();
-    this.#host.setAlarm(this.#kind, this.#id, this.#name, undefined);
+    if (this.ring !== undefined) {
+      this.ring.isSetAnew = true;
+    }
+    this.setAlarmAt(undefined);
   }
 }
 
@@ -252,9 +292,12 @@ class ObjectId {
 type Live = {
   instance: Any;
   storage: Storage;
+  db: Database & { claimed?: number; release?(): Promise<void> };
   ready: Promise<unknown>;
   broken: Promise<never>;
   sockets: Map<LocalSocket, Array<string>>;
+  failedRings: number;
+  ringing?: Promise<void> | undefined;
 };
 
 /** Passes a value to another object: data is copied, and what has a life of its own goes as it is. */
@@ -285,21 +328,88 @@ export function pass(value: Any): Any {
     : value;
 }
 
-/** Runs the objects of an application, each once, by name. */
+const RING = "\0ring";
+// As on Cloudflare: ten seconds after the last thing that happened to it, or seventy while a timer of its own is set.
+const REST_MS = Number(process.env["HOST_REST_MS"] ?? 10_000);
+const REST_WITH_TIMERS_MS = 7 * REST_MS;
+// agent-default (not a user rule): 2027-01-02
+const WAKE_AGAIN_MS = 2000;
+
+/** Keeps `storage` from resting until `stream` was read or dropped. */
+function held(stream: ReadableStream<Uint8Array>, storage: Storage): ReadableStream<Uint8Array> {
+  const release = storage.hold();
+  const reader = stream.getReader();
+  return new ReadableStream({
+    pull: async (to) => {
+      try {
+        const { done, value } = await reader.read();
+        storage.active = Date.now();
+        if (done) {
+          release();
+          to.close();
+        } else {
+          to.enqueue(value);
+        }
+      } catch (error) {
+        release();
+        to.error(error);
+      }
+    },
+    cancel: (why) => {
+      release();
+      return reader.cancel(why);
+    },
+  });
+}
+
+/** The other servers of the setup, for a server that is one of several. */
+export interface Others {
+  readonly self: Peer;
+  /** Whom to ask for an object that isn't live here, and whether it is taken to have it. Nothing: this server opens it. */
+  askFor(key: string): Promise<{ peer: Peer; isHolder: boolean } | undefined>;
+  /** `peer` didn't have it or didn't answer. */
+  wasWrong(key: string, peer: Peer, isUnreachable: boolean): void;
+  /** `peer` has it, as the object's own log says. */
+  isOn(key: string, peer: Peer): void;
+  /** This server no longer has it. */
+  lost(key: string): void;
+  call(peer: Peer, call: Call): Promise<Any>;
+  took(key: string, at: number): void;
+  freed(key: string, at: number): void;
+}
+
+export type Objects = {
+  /** Takes the object, or fails with `HeldBy` when a server that is there has it. `lost` says that another took it since. */
+  open(name: string, lost: (why: Error) => void): Promise<Database & { claimed?: number; release?(): Promise<void> }>;
+  wakes: Wakes;
+  others?: Others;
+  /** Set by the host, for whoever changes the list of those to wake besides it. */
+  woken?: () => void;
+};
+
+/** Runs the objects of an application, each once, by name: here, or on the server that has it. */
 export class ObjectHost {
-  readonly store: ObjectStore;
+  readonly #objects: Objects;
   readonly #classes = new Map<string, Class>();
   readonly #live = new Map<string, Live>();
   readonly #opening = new Map<string, Promise<Live>>();
-  readonly #ringing = new Map<string, { isSetAnew: boolean }>();
-  readonly #failedRings = new Map<string, number>();
+  readonly #waking = new Set<string>();
   #env: unknown;
   #exports: unknown;
   #timer: NodeJS.Timeout | undefined;
   #started = false;
 
-  constructor(store: ObjectStore) {
-    this.store = store;
+  constructor(objects: Objects) {
+    this.#objects = objects;
+  }
+
+  get live(): number {
+    return this.#live.size;
+  }
+
+  /** What keeps each live object from resting. */
+  get held(): Array<string> {
+    return [...this.#live].map(([key, { storage, sockets, ringing }]) => `${key.slice(0, key.indexOf("/") + 7)} waits=${storage.busy} timers=${storage.timers} sockets=${sockets.size} rings=${ringing !== undefined} idle=${Date.now() - storage.active}ms`);
   }
 
   start(classes: Record<string, Class>, env: unknown, exports: unknown): void {
@@ -309,96 +419,150 @@ export class ObjectHost {
     this.#env = env;
     this.#exports = exports;
     this.#started = true;
-    this.#wake();
+    this.#objects.woken = () => this.wake();
+    this.wake();
+    setInterval(() => this.#rest(), Math.max(50, REST_MS / 4)).unref();
   }
 
-  setAlarm(kind: string, id: string, name: string | undefined, at: number | undefined): void {
-    const ring = this.#ringing.get(`${kind}:${id}`);
-    if (ring !== undefined) {
-      ring.isSetAnew = true;
-    }
-    this.store.setAlarm(kind, id, name, at);
-    this.#wake();
-  }
-
-  /** When the object is to be woken next, which the alarm that rings now no longer is. */
-  alarm(kind: string, id: string): number | undefined {
-    return this.#ringing.get(`${kind}:${id}`)?.isSetAnew === false ? undefined : this.store.alarm(kind, id);
-  }
-
-  #wake(): void {
+  /** Looks at the list of those to wake, after it changed. */
+  wake(): void {
     if (!this.#started) {
       return;
     }
     clearTimeout(this.#timer);
     const now = Date.now();
-    const { due, next = Infinity } = this.store.due(now);
-    for (const { kind, id, name } of due) {
-      // An object's alarm rings again only once it is done with the last one.
-      if (!this.#ringing.has(`${kind}:${id}`)) {
-        void this.#ring(kind, id, name);
+    const { due, next = Infinity } = this.#objects.wakes.due(now);
+    for (const one of due) {
+      if (!this.#waking.has(`${one.kind}/${one.id}`)) {
+        void this.#wakeOne(one.kind, one.id, one.name);
       }
     }
     if (next !== Infinity) {
-      this.#timer = setTimeout(() => this.#wake(), Math.min(2 ** 31 - 1, Math.max(0, next - now)));
+      this.#timer = setTimeout(() => this.wake(), Math.min(2 ** 31 - 1, Math.max(0, next - now)));
     }
   }
 
-  /** Stays stored until it was handled, so that a server that ends meanwhile rings it again. */
-  async #ring(kind: string, id: string, name: string | undefined): Promise<void> {
-    const key = `${kind}:${id}`;
-    const ring = { isSetAnew: false };
-    this.#ringing.set(key, ring);
-    const retryCount = this.#failedRings.get(key) ?? 0;
+  /** Has the object ring wherever it lives. Its entry here stays until that worked, so that a server that ends meanwhile leaves it to the next. */
+  async #wakeOne(kind: string, id: string, name: string | undefined): Promise<void> {
+    const key = `${kind}/${id}`;
+    const { wakes, others } = this.#objects;
+    this.#waking.add(key);
     try {
-      await this.#call(kind, id, name, async ({ instance }) =>
-        instance.alarm?.({ retryCount, isRetry: retryCount > 0 }),
-      );
-      this.#failedRings.delete(key);
-      if (!ring.isSetAnew) {
-        this.store.setAlarm(kind, id, name, undefined);
+      const rang: string | undefined = await gate.exit(() => this.#route(kind, id, name, RING, []));
+      if (rang !== others?.self.id && others !== undefined) {
+        // The server that has it lists it from now on.
+        wakes.set(kind, id, name, undefined);
       }
     } catch (error) {
-      console.error(`The alarm of ${kind} failed`, error);
-      this.#failedRings.set(key, retryCount + 1);
-      if (!ring.isSetAnew) {
-        // As on Cloudflare: six more tries, from two seconds on.
-        this.store.setAlarm(kind, id, name, retryCount < 6 ? Date.now() + 2 ** (retryCount + 1) * 1000 : undefined);
-      }
+      console.error(`${kind} could not be woken`, error);
+      wakes.set(kind, id, name, Date.now() + WAKE_AGAIN_MS);
     } finally {
-      this.#ringing.delete(key);
-      this.#wake();
+      this.#waking.delete(key);
+      this.wake();
+    }
+  }
+
+  /** Rings the alarm of an object here if it is due, and leaves this server's list as the object has it. */
+  async #ring(kind: string, id: string, name: string | undefined, live: Live): Promise<string | undefined> {
+    const { storage } = live;
+    const at = storage.alarmAt;
+    if (live.ringing === undefined && at !== undefined && at <= Date.now()) {
+      const ring = { isSetAnew: false };
+      storage.ring = ring;
+      const retryCount = live.failedRings;
+      live.ringing = (async () => {
+        try {
+          await live.instance.alarm?.({ retryCount, isRetry: retryCount > 0 });
+          live.failedRings = 0;
+          if (!ring.isSetAnew) {
+            storage.setAlarmAt(undefined);
+          }
+        } catch (error) {
+          console.error(`The alarm of ${kind} failed`, error);
+          live.failedRings = retryCount + 1;
+          if (!ring.isSetAnew && storage.ended === undefined) {
+            // As on Cloudflare: six more tries, from two seconds on.
+            storage.setAlarmAt(retryCount < 6 ? Date.now() + 2 ** (retryCount + 1) * 1000 : undefined);
+          }
+        } finally {
+          storage.ring = undefined;
+          live.ringing = undefined;
+        }
+      })();
+    }
+    // An object's alarm rings again only once it is done with the last one.
+    await live.ringing;
+    if (storage.ended === undefined) {
+      this.#objects.wakes.set(kind, id, name, storage.alarmAt);
+    }
+    return this.#objects.others?.self.id;
+  }
+
+  /** Closes the objects that wait for nothing and that nobody called for a while. Their storage is all of them. */
+  #rest(): void {
+    const now = Date.now();
+    for (const [key, live] of this.#live) {
+      const { storage } = live;
+      const isIdle = () => storage.busy === 0 && live.sockets.size === 0 && live.ringing === undefined && this.#live.get(key) === live;
+      if (isIdle() && now - storage.active >= (storage.timers > 0 ? REST_WITH_TIMERS_MS : REST_MS)) {
+        const since = storage.active;
+        void Promise.resolve(storage.confirmed())
+          .catch(() => {})
+          .then(() => {
+            if (isIdle() && storage.active === since && storage.ended === undefined) {
+              this.#live.delete(key);
+              const { claimed } = live.db;
+              void Promise.resolve(live.db.release?.()).then(() => {
+                storage.end(new Error("The object was at rest"));
+                if (claimed !== undefined) {
+                  this.#objects.others?.freed(key, claimed);
+                }
+              });
+            }
+          });
+      }
     }
   }
 
   #open(kind: string, id: string, name: string | undefined): Live | Promise<Live> {
-    const key = `${kind}:${id}`;
+    const key = `${kind}/${id}`;
     const known = this.#live.get(key) ?? this.#opening.get(key);
     if (known !== undefined) {
       return known;
     }
-    const opening = this.store
-      .open(kind, id)
-      .then((opened) => this.#begin(kind, id, name, opened))
+    let lost: (why: Error) => void = () => {};
+    const opening = this.#objects
+      .open(key, (why) => {
+        this.#objects.others?.lost(key);
+        lost(why);
+      })
+      .then((opened) => {
+        const live = this.#begin(kind, id, name, opened, (abort) => void (lost = abort));
+        if (opened.claimed !== undefined) {
+          this.#objects.others?.took(key, opened.claimed);
+        }
+        return live;
+      })
       .finally(() => this.#opening.delete(key));
     this.#opening.set(key, opening);
     return opening;
   }
 
-  #begin(kind: string, id: string, name: string | undefined, opened: Database): Live {
-    const key = `${kind}:${id}`;
+  #begin(kind: string, id: string, name: string | undefined, opened: Database, onLost: (abort: (why: Error) => void) => void): Live {
+    const key = `${kind}/${id}`;
     const Kind = this.#classes.get(kind);
     if (Kind === undefined) {
       throw new Error(`No objects of ${kind} here`);
     }
-    const of = name ?? this.store.nameOf(kind, id);
-    if (of !== undefined) {
-      this.store.remember(kind, id, of);
-    }
-    const storage = new Storage(this, kind, id, of, opened);
+    const { wakes } = this.#objects;
+    const storage = new Storage(opened, (at) => {
+      wakes.set(kind, id, name, at);
+      this.wake();
+      return wakes.confirmed();
+    });
     const { promise: broken, reject } = Promise.withResolvers<never>();
     broken.catch(() => {});
-    const live: Live = { instance: undefined, storage, ready: Promise.resolve(), broken, sockets: new Map() };
+    const live: Live = { instance: undefined, storage, db: opened, ready: Promise.resolve(), broken, sockets: new Map(), failedRings: 0 };
     const abort = (why?: unknown) => {
       const error = why instanceof Error ? why : new Error(String(why ?? "The object was reset"));
       if (this.#live.get(key) === live) {
@@ -410,17 +574,23 @@ export class ObjectHost {
       }
       reject(error);
     };
+    onLost(abort);
     const ctx = {
-      id: new ObjectId(id, of),
+      id: new ObjectId(id, name),
       storage,
       exports: this.#exports,
       props: {},
-      waitUntil: (work: Promise<unknown>) =>
-        void Promise.resolve(work).catch((error) => console.error(`${kind} failed after its answer`, error)),
+      waitUntil: (work: Promise<unknown>) => {
+        const release = storage.hold();
+        void Promise.resolve(work)
+          .catch((error) => console.error(`${kind} failed after its answer`, error))
+          .finally(release);
+      },
       blockConcurrencyWhile: (work: () => Promise<unknown>) => {
+        const release = storage.hold();
         const done = live.ready.then(work);
         live.ready = done;
-        done.catch(abort);
+        done.catch(abort).finally(release);
         return done;
       },
       abort: (why?: unknown) => {
@@ -429,10 +599,13 @@ export class ObjectHost {
       },
       acceptWebSocket: (socket: LocalSocket, tags: Array<string> = []) => {
         live.sockets.set(socket, tags);
-        const tell = (what: string, ...args: Array<unknown>) =>
+        const tell = (what: string, ...args: Array<unknown>) => {
+          const release = storage.hold();
           void live.ready
             .then(() => gate.run(storage, () => live.instance[what]?.(socket, ...args)))
-            .catch((error: unknown) => console.error(`${kind}.${what} failed`, error));
+            .catch((error: unknown) => console.error(`${kind}.${what} failed`, error))
+            .finally(release);
+        };
         socket.receiveWith({
           message: (data) => tell("webSocketMessage", data),
           close: (code, reason, wasClean) => {
@@ -451,6 +624,12 @@ export class ObjectHost {
     this.#live.set(key, live);
     try {
       live.instance = gate.run(storage, () => new Kind(ctx, this.#env));
+      // Whoever had it before listed it on a server of its own, which may be gone.
+      const at = gate.run(storage, () => storage.alarmAt);
+      if (at !== undefined) {
+        wakes.set(kind, id, name, at);
+        this.wake();
+      }
     } catch (error) {
       abort(error);
       throw error;
@@ -458,13 +637,76 @@ export class ObjectHost {
     return live;
   }
 
-  async #call<T>(kind: string, id: string, name: string | undefined, work: (live: Live) => Promise<T>): Promise<T> {
+  /** Makes a call on the object here. */
+  async #call(kind: string, id: string, name: string | undefined, method: string, args: Array<Any>): Promise<Any> {
     const live = await this.#open(kind, id, name);
-    const done = live.ready.then(() => gate.run(live.storage, () => work(live)));
-    done.catch(() => {});
-    const made = await Promise.race([done, live.broken]);
-    await live.storage.confirmed();
-    return made;
+    const { storage } = live;
+    const release = storage.hold();
+    try {
+      const done = live.ready.then(() =>
+        gate.run(storage, async () => {
+          if (method === RING) {
+            return await this.#ring(kind, id, name, live);
+          }
+          if (method === "constructor" || typeof live.instance[method] !== "function") {
+            throw new TypeError(`The RPC receiver does not implement the method "${method}".`);
+          }
+          return await live.instance[method](...(method === "fetch" ? [asRequest(args)] : args));
+        }),
+      );
+      done.catch(() => {});
+      const made = await Promise.race([done, live.broken]);
+      await Promise.all([storage.confirmed(), this.#objects.wakes.confirmed()]);
+      if (made instanceof ReadableStream) {
+        return held(made, storage);
+      }
+      if (made instanceof Response && made.body !== null && (made as Any).webSocket == null) {
+        const kept = new Response(held(made.body, storage), made);
+        return kept;
+      }
+      return made;
+    } finally {
+      release();
+    }
+  }
+
+  /** Makes a call on the object wherever it lives. */
+  async #route(kind: string, id: string, name: string | undefined, method: string, args: Array<Any>): Promise<Any> {
+    const key = `${kind}/${id}`;
+    const { others } = this.#objects;
+    for (let tries = 0; ; tries++) {
+      const ask = others === undefined || this.#live.has(key) || this.#opening.has(key) ? undefined : await others.askFor(key);
+      try {
+        return ask === undefined || others === undefined
+          ? await this.#call(kind, id, name, method, args)
+          : await others.call(ask.peer, { kind, id, ...(name !== undefined && { name }), method, args, isHolder: ask.isHolder });
+      } catch (error) {
+        // agent-default (not a user rule): 2027-01-02
+        if (tries < 20 && error instanceof NotThere && ask !== undefined) {
+          others?.wasWrong(key, ask.peer, error.isUnreachable);
+          if (error.holder !== undefined) {
+            others?.isOn(key, error.holder);
+          }
+        } else if (tries < 20 && error instanceof HeldBy) {
+          others?.isOn(key, error.peer);
+        } else if (!(tries < 20 && error instanceof Lost && error.isFresh)) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  /** A call from another server. */
+  async serve({ kind, id, name, method, args, isHolder }: Call): Promise<Any> {
+    const key = `${kind}/${id}`;
+    if (isHolder && !this.#live.has(key) && !this.#opening.has(key)) {
+      throw new NotThere(false);
+    }
+    try {
+      return await this.#call(kind, id, name, method, args);
+    } catch (error) {
+      throw error instanceof HeldBy ? new NotThere(false, error.peer) : error;
+    }
   }
 
   /** The objects of `kind`, as `exports.Kind` of a Worker. */
@@ -476,12 +718,7 @@ export class ObjectHost {
         async (method, args) => {
           const given = args.map(pass);
           await settled();
-          const answer = await this.#call(kind, String(id), id.name, async ({ instance }) => {
-            if (method === "constructor" || typeof instance[method] !== "function") {
-              throw new TypeError(`The RPC receiver does not implement the method "${method}".`);
-            }
-            return await instance[method](...(method === "fetch" ? [asRequest(given)] : given));
-          }).catch((error) => {
+          const answer = await waiting(gate.exit(() => this.#route(kind, String(id), id.name, method, given))).catch((error) => {
             throw pass(error);
           });
           return pass(answer);
@@ -490,13 +727,44 @@ export class ObjectHost {
       );
     return {
       idFromName,
-      idFromString: (text: string) => new ObjectId(text, this.store.nameOf(kind, text)),
+      idFromString: (text: string) => new ObjectId(text),
       newUniqueId: () => new ObjectId(randomBytes(32).toString("hex")),
       get,
       getByName: (name: string) => get(idFromName(name)),
     };
   }
 }
+
+const plain = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval };
+const timers = new WeakMap<object, () => void>();
+// An object that waits for an answer from outside, or for a timer of its own, isn't at rest.
+globalThis.fetch = ((...of: Parameters<typeof fetch>) => waiting(plain.fetch(...of))) as typeof fetch;
+globalThis.setTimeout = Object.assign((work: Any, ms?: number, ...args: Array<Any>) => {
+  const release = typeof work === "function" ? gate.getStore()?.hold(true) : undefined;
+  if (release === undefined) {
+    return plain.setTimeout(work, ms, ...args);
+  }
+  const timer = plain.setTimeout(() => {
+    release();
+    work(...args);
+  }, ms);
+  timers.set(timer, release);
+  return timer;
+}, plain.setTimeout) as typeof setTimeout;
+globalThis.clearTimeout = ((timer: Any) => {
+  if (typeof timer === "object" && timer !== null) {
+    timers.get(timer)?.();
+  }
+  plain.clearTimeout(timer);
+}) as typeof clearTimeout;
+globalThis.setInterval = Object.assign((work: Any, ms?: number, ...args: Array<Any>) => {
+  const interval = plain.setInterval(work, ms, ...args);
+  const storage = gate.getStore();
+  if (storage instanceof Storage) {
+    storage.intervals.add(interval);
+  }
+  return interval;
+}, plain.setInterval) as typeof setInterval;
 
 const asRequest = ([input, init]: Array<Any>) =>
   input instanceof Request && init === undefined ? input : new Request(input, init);

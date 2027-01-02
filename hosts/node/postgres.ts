@@ -11,9 +11,9 @@ export async function postgres(pool: Pool): Promise<{ log: Log; blobs: BlobStore
   const log: Log = {
     append: async (name, at, entry) =>
       (await rows("INSERT INTO log_entries VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING at", [name, at, entry])).length === 1,
-    read: async (name) => {
-      const [base] = await rows("SELECT at, bytes FROM log_bases WHERE name = $1", [name]);
-      const entries = await rows("SELECT at, entry FROM log_entries WHERE name = $1 AND at > $2 ORDER BY at", [name, base?.at ?? 0]);
+    read: async (name, seen = 0) => {
+      const [base] = await rows("SELECT at, bytes FROM log_bases WHERE name = $1 AND at > $2", [name, seen]);
+      const entries = await rows("SELECT at, entry FROM log_entries WHERE name = $1 AND at > $2 ORDER BY at", [name, base?.at ?? seen]);
       return {
         ...(base !== undefined && { base: { at: Number(base.at), bytes: base.bytes } }),
         entries: entries.map(({ at, entry }) => ({ at: Number(at), entry })),

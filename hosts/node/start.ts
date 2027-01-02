@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
+import { answerOf, bridge, decoded, isKey, MAX_MESSAGE } from "./calls.ts";
 import { place } from "./place.ts";
 import { assets, bucket, provide } from "./names.ts";
 import { ObjectHost, stateless } from "./objects.ts";
@@ -15,7 +16,7 @@ type Any = any;
 const [build = "", data = "", port = "8787"] = process.argv.slice(2);
 const config = JSON.parse(readFileSync(join(build, "worker.config.json"), "utf8"));
 
-const { objects, blobs } = await place(data, process.env);
+const { objects, blobs, key, leave } = await place(data, process.env, process.env["HOST_ADDRESS"] ?? `http://127.0.0.1:${port}`);
 const env: Record<string, unknown> = {};
 for (const [name, binding] of Object.entries<Any>(config.env)) {
   env[name] =
@@ -65,11 +66,23 @@ const answer = async (incoming: IncomingMessage, gone: AbortSignal): Promise<Any
   });
 };
 
-const http = createServer({ keepAliveTimeout: 30_000 }, async (incoming, outgoing) => {
+const bodyOf = async (incoming: IncomingMessage) => {
+  const parts: Array<Buffer> = [];
+  for await (const part of incoming) {
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+};
+const isFromPeer = (incoming: IncomingMessage) => key !== undefined && isKey(String(incoming.headers["x-host-key"]), key);
+
+const http = createServer({ keepAliveTimeout: 30_000, maxHeaderSize: 2 ** 20 }, async (incoming, outgoing) => {
   const gone = new AbortController();
   outgoing.once("close", () => outgoing.writableFinished || gone.abort());
   try {
-    const response: Response = await answer(incoming, gone.signal);
+    const response: Response =
+      incoming.url === "/__host/call" && isFromPeer(incoming)
+        ? await answerOf(async () => host.serve(decoded(await bodyOf(incoming))))
+        : await answer(incoming, gone.signal);
     for (const [name, value] of response.headers) {
       outgoing.appendHeader(name, value);
     }
@@ -100,37 +113,42 @@ const http = createServer({ keepAliveTimeout: 30_000 }, async (incoming, outgoin
   }
 });
 
-const upgrades = new WebSocketServer({ noServer: true, maxPayload: 64 * 2 ** 20 });
+const upgrades = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
 http.on("upgrade", async (incoming, socket, first) => {
   try {
-    const response = await answer(incoming, new AbortController().signal);
+    const isPeer = incoming.url === "/__host/socket" && isFromPeer(incoming);
+    let joined: Response | undefined;
+    const answered: Response = isPeer
+      ? await answerOf(async () => {
+          const made: Response = await host.serve(decoded(Buffer.from(String(incoming.headers["x-host-call"]), "base64")));
+          // A socket is joined to the server that asked; any other answer goes back as one.
+          joined = made?.webSocket ? made : undefined;
+          return joined === undefined ? made : undefined;
+        })
+      : await answer(incoming, new AbortController().signal);
+    const response = joined ?? answered;
     const near: LocalSocket | null = response.webSocket;
     if (!near) {
-      const body = await response.text();
-      socket.end(`HTTP/1.1 ${response.status} No\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`);
+      const body = Buffer.from(await response.arrayBuffer());
+      const headers = isPeer ? [...response.headers].map(([name, value]) => `${name}: ${value}\r\n`).join("") : "";
+      socket.write(`HTTP/1.1 ${response.status} No\r\n${headers}content-length: ${body.length}\r\nconnection: close\r\n\r\n`);
+      socket.end(body);
       return;
     }
     const protocol = response.headers.get("sec-websocket-protocol");
     upgrades.options.handleProtocols = () => protocol ?? false;
-    upgrades.handleUpgrade(incoming, socket, first, (far) => {
-      const sendable = (code: number) => code === 1000 || (code >= 1001 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code < 5000);
-      near.receiveWith({
-        message: (data) => far.send(data),
-        close: (code, reason) => (sendable(code) ? far.close(code, reason) : far.close()),
-        error: () => far.terminate(),
-      });
-      far.on("message", (data: Buffer, isBinary) => {
-        if (near.readyState === 1) {
-          near.send(isBinary ? data : data.toString());
-        }
-      });
-      far.on("close", (code, reason) => (code === 1006 ? near.lose() : near.close(code, reason.toString())));
-      far.on("error", () => near.lose());
-    });
+    upgrades.handleUpgrade(incoming, socket, first, (far) => bridge(near, far));
   } catch (error) {
     console.error(incoming.url, error);
     socket.destroy();
   }
 });
+if (process.env["HOST_STATS"]) {
+  setInterval(() => console.error(`stats live=${host.live} rss=${Math.round(process.memoryUsage.rss() / 2 ** 20)}${process.env["HOST_HELD"] ? ` ${host.held.join("; ")}` : ""}`), Number(process.env["HOST_STATS"])).unref();
+}
+if (process.env["HOST_ENDS_WITH_INPUT"]) {
+  process.stdin.resume().once("end", () => process.exit());
+}
+process.once("SIGTERM", () => void leave().finally(() => process.exit(0)));
 process.on("unhandledRejection", (error) => console.error("Nobody handled", error));
 http.listen(Number(port), "127.0.0.1", () => console.log(`Listening on ${port}`));

@@ -31,10 +31,10 @@ export function s3(of: { url: string; key: string; secret: string; region?: stri
   const log: Log = {
     append: async (name, at, entry) =>
       (await ask("PUT", `log/${name}/e/${numbered(at)}`, { headers: { "if-none-match": "*" }, body: entry as never }, [409, 412])).ok,
-    read: async (name) => {
+    read: async (name, seen = 0) => {
       const [bases, entries] = [await list(`log/${name}/b/`), await list(`log/${name}/e/`)];
-      const newest = bases.toSorted().at(-1);
-      const from = newest === undefined ? 0 : numberOf(newest);
+      const newest = bases.toSorted().findLast((key) => numberOf(key) > seen);
+      const from = newest === undefined ? seen : numberOf(newest);
       const after = entries.toSorted().filter((key) => numberOf(key) > from);
       return {
         ...(newest !== undefined && { base: { at: from, bytes: await bytes(newest) } }),
