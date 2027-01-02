@@ -398,6 +398,51 @@ describe("map media mirroring and Google Places enrichment", () => {
     expect(seenKeys).toEqual(["test-places-key", "test-places-key"]);
   });
 
+  it("sends the Places key only to Google's API, never where a photo redirects, and returns nothing of it", async () => {
+    const key = "private-places-key";
+    const sent: Array<{ url: string; key: string | null }> = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = urlOfInput(input);
+      sent.push({ url, key: new Headers(init?.headers).get("x-goog-api-key") });
+      if (url === "https://places.googleapis.com/v1/places:searchText") {
+        return Response.json({
+          places: [
+            {
+              googleMapsUri: "https://maps.google.com/?cid=1",
+              photos: [{ name: "places/p1/photos/ph1" }],
+            },
+          ],
+        });
+      }
+      if (url.startsWith("https://places.googleapis.com/v1/places/p1/photos/ph1/media")) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://lh3.googleusercontent.com/photo" },
+        });
+      }
+      if (url === "https://lh3.googleusercontent.com/photo") {
+        return new Response(PNG, { headers: { "content-type": "image/png" } });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const result = await enrichPlaceWithGooglePlaces(
+      { name: "Bar", lat: 0, lng: 0, wantPhoto: true },
+      key,
+      { fetchImpl: fakeFetch },
+    );
+    expect(result?.photo?.contentType).toBe("image/png");
+    expect(sent.map(({ url }) => new URL(url).host)).toEqual([
+      "places.googleapis.com",
+      "places.googleapis.com",
+      "lh3.googleusercontent.com",
+    ]);
+    expect(sent.map(({ key: sentKey }) => sentKey)).toEqual([key, key, null]);
+    expect(sent.some(({ url }) => url.includes(key))).toBe(false);
+    expect(
+      JSON.stringify({ ...result, photo: { ...result?.photo, bytes: undefined } }),
+    ).not.toContain(key);
+  });
+
   it("extracts and mirrors OpenGraph/Twitter preview images from venue pages safely", async () => {
     const html = `<!doctype html><html><head>
       <meta name="twitter:image" content="/img/twitter.png">

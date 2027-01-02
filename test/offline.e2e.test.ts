@@ -3797,6 +3797,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/secrets/CARD");
   });
 
+  it("asks who is signed in before it looks in the edge cache, so a file cached for one member never reaches another", async () => {
+    const upload = await fetch(`${worker.url}/files?name=cached.png`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "image/png" },
+      body: DOT,
+    });
+    const file: unknown = await upload.json();
+    if (!isJsonObject(file) || typeof file["id"] !== "string") {
+      throw new Error("Upload failed");
+    }
+    const id = file["id"];
+    const get = (path: string, token?: string) =>
+      fetch(`${worker.url}${path}`, {
+        headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+      });
+    for (const path of [`/files/${id}`, `/files/${id}?as=thumb`]) {
+      expect((await get(path, worker.token)).status).toBe(200);
+      expect((await get(path, worker.token)).status).toBe(200);
+    }
+    await worker.api("POST", "/users", { owner: "carol" });
+    const { json: made } = await worker.api("POST", "/tokens", { owner: "carol" });
+    const carol = isJsonObject(made) ? String(made["token"]) : "";
+    for (const path of [`/files/${id}`, `/files/${id}?as=thumb`, `/files/${id}?as=still`]) {
+      expect((await get(path, carol)).status).toBe(404);
+      expect((await get(path)).status).toBe(401);
+    }
+  });
+
   it("shares an agent with another member, to read and then to prompt", async () => {
     const admin = (method: string, path: string, body?: unknown) => worker.api(method, path, body);
     await admin("POST", "/users", { owner: "bob", displayName: "Bob", email: "Bob@example.com" });
