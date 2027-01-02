@@ -298,7 +298,7 @@ async function serveOnNode(of: {
   const servers = process.env["OFFLINE_SERVERS"];
   const args = [join(ROOT, servers ? "hosts/node/many.ts" : "hosts/node/start.ts"), of.worker, of.state, String(of.port), ...(servers ? [servers] : [])];
   const child = spawn(process.execPath, args, {
-    env: { ...process.env, NODE_OPTIONS: "", STATE_PREFIX: `${basename(of.state)}-${createHash("sha256").update(of.state).digest("hex").slice(0, 12)}/`, ...of.env },
+    env: { ...process.env, NODE_OPTIONS: "", HOST_ONE_OUTSIDE: "1", STATE_PREFIX: `${basename(of.state)}-${createHash("sha256").update(of.state).digest("hex").slice(0, 12)}/`, ...of.env },
     stdio: ["ignore", "inherit", "inherit"],
   });
   const kill = () => child.kill("SIGKILL");

@@ -21,7 +21,8 @@ export class NotThere extends Error {
   }
 }
 
-const plainFetch = globalThis.fetch;
+/** The fetch of this process, which the application may replace after it loaded. */
+export const plainFetch = globalThis.fetch;
 const RESULT = "x-host-result";
 const KEY = "x-host-key";
 

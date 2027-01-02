@@ -68,7 +68,11 @@ export async function place(
     self,
     askFor: async (of) => {
       const holder = await who.holder(of);
-      if (holder !== null && holder.id !== self.id && (await all.isAlive(holder.id))) {
+      if (holder?.id === self.id) {
+        // It ended here without resting, and its log still names this server.
+        return undefined;
+      }
+      if (holder !== null && (await all.isAlive(holder.id))) {
         return holder;
       }
       const to = fallsTo(of, all.alive().filter((peer) => mayHold(peer, of)));

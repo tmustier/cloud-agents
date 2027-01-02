@@ -42,6 +42,12 @@ const host = new ObjectHost(objects);
 const exports: Record<string, unknown> = {};
 provide(exports, env);
 const server = await import(pathToFileURL(join(build, "bundle/index.js")).href);
+// The offline build on several servers: see trials/one-outside.ts.
+const outsideAt = process.env["HOST_OUTSIDE"];
+const oneOutside = process.env["HOST_ONE_OUTSIDE"] && key !== undefined ? await import("./trials/one-outside.ts") : undefined;
+if (oneOutside !== undefined && outsideAt !== undefined && key !== undefined) {
+  oneOutside.sendOutsideTo(outsideAt, key);
+}
 const classes: Record<string, Any> = {};
 for (const [name, one] of Object.entries(server)) {
   if (name in config.exports) {
@@ -91,7 +97,11 @@ handle = async (incoming, outgoing) => {
     const response: Response =
       incoming.url === "/__host/call" && isFromPeer(incoming)
         ? await answerOf(async () => host.serve(decoded(await bodyOf(incoming))))
-        : await answer(incoming, gone.signal);
+        : oneOutside !== undefined && incoming.url === "/__host/outside" && isFromPeer(incoming)
+          ? await oneOutside.answerOutside(incoming, await bodyOf(incoming))
+          : oneOutside !== undefined && outsideAt !== undefined && incoming.url?.startsWith("/offline/")
+            ? await oneOutside.askFirst(outsideAt, incoming)
+            : await answer(incoming, gone.signal);
     for (const [name, value] of response.headers) {
       outgoing.appendHeader(name, value);
     }

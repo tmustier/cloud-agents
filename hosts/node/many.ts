@@ -9,7 +9,7 @@ const ports: Array<number> = [];
 for (let one = 0; one < Number(count); one++) {
   // It ends when this one does, as its input then closes.
   const server = spawn(process.execPath, [join(import.meta.dirname, "start.ts"), build, join(data, String(one)), "0"], {
-    env: { ...process.env, HOST_ENDS_WITH_INPUT: "1" },
+    env: { ...process.env, HOST_ENDS_WITH_INPUT: "1", ...(ports[0] !== undefined && { HOST_OUTSIDE: `http://127.0.0.1:${ports[0]}` }) },
     stdio: ["pipe", "pipe", "inherit"],
   });
   ports.push(
