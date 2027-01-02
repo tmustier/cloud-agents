@@ -6,7 +6,9 @@ import { useReducedMotion } from "./hooks.ts";
 import { chase, flyHome, startle } from "./startle.ts";
 import { haul, leftAfter, springUp, wrest } from "./haul.ts";
 import type { Haul } from "./haul.ts";
-import { flyOff, forceOf, snapUp, tumbleHome } from "./sling.ts";
+import { bounce, comeRound, hop, ride, shut, widen } from "./fling.ts";
+import { isSling, shoot } from "./sling.ts";
+import type { Flight, Shot } from "./sling.ts";
 import { heave } from "./tug.ts";
 
 // agent-default (not a user rule): 2027-01-02 — how far the list is pulled down before the cloud notices, before it runs after the first heading and takes hold of it, how far back up it lets go, and how far down it leans back the most.
@@ -20,15 +22,13 @@ const HOLDING = 0.92;
 const IN_PX = { least: 30, most: 46 };
 // agent-default (not a user rule): 2027-01-01 — how long the heading takes back to its place once the cloud lets go.
 const DROPS_MS = 240;
-// agent-default (not a user rule): 2027-01-02 — where a cloud that is flung disappears: how far across the screen and below its top, and how small it is by then. Not 0: a matrix without a size can’t be interpolated.
-const FAR = { way: 0.56, y: 20, size: 0.04 };
 
 type Place = { readonly x: number; readonly y: number; readonly size: number };
 
 const within = (value: number) => Math.min(1, Math.max(0, value));
 
-const transformAt = ({ x, y, size }: Place) =>
-  `translate(${x - CLOUD.width / 2}px, ${y - CLOUD.height}px) scale(${size})`;
+const transformAt = ({ x, y, size }: Place, tall = 1) =>
+  `translate(${x - CLOUD.width / 2}px, ${y - CLOUD.height}px) scale(${size / Math.sqrt(tall)}, ${size * tall})`;
 
 const transformOf = (element: Element | null) =>
   new DOMMatrix(element === null ? undefined : getComputedStyle(element).transform);
@@ -121,7 +121,7 @@ export function PulledCloud({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const isStill = useReducedMotion();
-  const [face, setFace] = useState<"open" | "glad" | "dizzy">();
+  const [face, setFace] = useState<"open" | "glad" | "squish" | "dizzy">();
   useEffect(() => {
     const list = scroller.current;
     const place = ref.current;
@@ -132,7 +132,6 @@ export function PulledCloud({
     if (list === null || !place || !cloud || !body || !tugging || !leans) {
       return undefined;
     }
-    const glint = place.querySelector<SVGElement>(":scope > .glint");
     const screen = place.closest(".list");
     let doing: Doing = "rests";
     let pulled = 0;
@@ -141,7 +140,7 @@ export function PulledCloud({
     let letGoAt = 0;
     let movedAt = 0;
     let pxPerMsUp = 0;
-    let stopSnapping = () => {};
+    let stopBouncing = () => {};
     let heading: HTMLElement | null = null;
     let grip: Place = { x: 0, y: 0, size: 0 };
     let home = grip;
@@ -311,41 +310,86 @@ export function PulledCloud({
       show("bar");
       then(flyHome(cloud, body, pose, from, transformAt(home)), comeToRest);
     };
-    const snapList = (force: number) => {
+    const letFly = (cloudOnIt?: Shot["cloud"]): Flight => {
       cancelAnimationFrame(watching);
       const from = pulled * leftAfter(performance.now() - letGoAt) - (hauling?.lifted() ?? 0);
+      const shot = { pulled: Math.max(0, from) };
+      const flight = shoot(cloudOnIt === undefined ? shot : { ...shot, cloud: cloudOnIt });
       hauling?.stop();
       hauling = undefined;
-      stopSnapping();
+      stopBouncing();
       wrest(list);
-      stopSnapping = snapUp(list, Math.max(0, from), force);
+      stopBouncing = bounce(list, flight);
       pulled = 0;
+      return flight;
     };
-    const sling = (force: number) => {
-      if (doing === "flung" || doing === "rests") {
-        snapList(force);
+    const comeDown = (flight: Flight) => {
+      const last = flight.moments.at(-1);
+      stopMoving();
+      setFace("dizzy");
+      const way = {
+        from: transformAt({ ...grip, y: grip.y + (last?.foot ?? 0) }, last?.tall),
+        heading: transformAt(grip),
+        to: transformAt(home),
+      };
+      then(comeRound(cloud, body, way), comeToRest);
+    };
+    const fling = () => {
+      const above = -transformOf(tugging.querySelector(".hauls")).f;
+      const stands = transformOf(leans).multiply(transformOf(tugging.querySelector(".heaves")));
+      let flight: Flight | undefined;
+      leave(() => {
+        flight = letFly({
+          height: CLOUD.height * grip.size,
+          above,
+          stretched: Math.hypot(stands.c, stands.d),
+          turned: (Math.atan2(stands.b, stands.a) * 180) / Math.PI,
+          room: grip.y + place.getBoundingClientRect().top,
+        });
+      });
+      if (flight === undefined) {
         return;
       }
-      const holds = doing === "tugs";
-      const { from, pose } = leave(() => snapList(force));
-      const { top, width } = place.getBoundingClientRect();
-      const far = { ...FAR, x: width * FAR.way, y: FAR.y - top };
-      const away = transformAt(far);
+      const flown = flight;
       doing = "flung";
       setFace("open");
       place.style.setProperty("--look-y", "-1");
       show("bar");
       const eyes = body.querySelector(".look");
-      then(flyOff(cloud, body, eyes, { pose, from, to: away, holds }, force), () => {
-        stopMoving();
-        setFace("dizzy");
-        place.style.setProperty("--look-y", "0");
-        const way = { from: away, heading: transformAt(grip), to: transformAt(home) };
-        if (glint) {
-          glint.style.translate = `${far.x}px ${far.y}px`;
+      if (eyes !== null) {
+        widen(eyes, flown.hitsAt).addEventListener("finish", () => {
+          setFace("squish");
+          place.style.setProperty("--look-y", "0");
+          shut(eyes).addEventListener("finish", () => setFace("dizzy"));
+        });
+      }
+      cloud.style.transform = transformAt(grip);
+      then(ride(cloud, body, flown), () => comeDown(flown));
+    };
+    const sling = () => {
+      switch (doing) {
+        case "tugs":
+          fling();
+          return;
+        case "chases":
+          goHome();
+          letFly();
+          return;
+        case "startled":
+        case "waits": {
+          const { hitsAt } = letFly();
+          stopMoving();
+          doing = "flung";
+          setFace("open");
+          place.style.setProperty("--look-y", "0");
+          then(hop(body, body.querySelector(".look"), hitsAt), comeToRest);
+          return;
         }
-        then(tumbleHome(cloud, body, glint, heading, way, force), comeToRest);
-      });
+        case "rests":
+        case "home":
+        case "flung":
+          letFly();
+      }
     };
     const look = () => {
       switch (doing) {
@@ -407,11 +451,12 @@ export function PulledCloud({
       }
       isHeld = false;
       letGoAt = timeStamp;
-      const force = forceOf(down(), pxPerMsUp, timeStamp - movedAt);
-      if (isStill || type === "touchcancel" || force === undefined) {
-        look();
+      const slings =
+        !isStill && type === "touchend" && isSling(down(), pxPerMsUp, timeStamp - movedAt);
+      if (slings) {
+        sling();
       } else {
-        sling(force);
+        look();
       }
     };
     const press = (event: Event) => {
@@ -437,7 +482,7 @@ export function PulledCloud({
       }
       cancelAnimationFrame(watching);
       hauling?.stop();
-      stopSnapping();
+      stopBouncing();
       rest();
     };
   }, [scroller, isStill]);
@@ -451,9 +496,6 @@ export function PulledCloud({
           <path d="M6 5v13M6 29v0.01" />
         </svg>
       </div>
-      <svg className="glint" viewBox="-12 -12 24 24">
-        <path d="M0-12Q1.6-1.6 12 0Q1.6 1.6 0 12Q-1.6 1.6-12 0Q-1.6-1.6 0-12Z" />
-      </svg>
     </div>
   );
 }

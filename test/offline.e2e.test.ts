@@ -11591,13 +11591,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await pull(150);
         await isOut(isTugging ? ".tugging" : ".pulled > div");
         await finger("touchend");
-        await until(`${shiftOfList} < -5`);
-        await until(isDizzy);
-        await isOut(".pulled > div");
-        await isInPlace();
+        await until(`document.querySelector(".list > .scroll").getAnimations().length === 1`);
         if (isTugging) {
-          await isOut(".cloud-button");
+          await until(isDizzy);
+          await isOut(".pulled > div");
         }
+        await isInPlace();
       }
       await press(".list .cloud-button");
       await until(`document.querySelector(".list").dataset.pulled === undefined`);

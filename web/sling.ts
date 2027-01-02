@@ -1,154 +1,157 @@
-// agent-default (not a user rule): 2027-01-02 — how far down a list shoots up when it is let go and how far down it does so the hardest, how fast a finger on its way up just scrolls, and how long the list, the flight, the time it is but a glint and the way back take.
+// A list that is let go far down is a spring, and the cloud that holds it a soft weight on top: two halves with a spring
+// between them. What the two do follows from that alone, up to the top of the page, which stops the cloud, and the bar,
+// which stops the list.
+
+// agent-default (not a user rule): 2027-01-02 — how far down a list is a slingshot, and how fast a finger on its way up just scrolls.
 const SLINGS_PX = 90;
-const HARDEST_PX = 160;
-const SCROLLS_PX_PER_MS = 0.4;
+const SCROLLS_PX_PER_S = 400;
 const STILL_MS = 60;
-const SNAPS_MS = 520;
-const HITS_AT = 0.24;
-const FLIES_MS = 520;
-const AWAY_MS = { least: 200, more: 200 };
-const RETURNS_MS = 1500;
 
-const LANDS_AT = 0.17;
-const LEAPS_AT = 0.5;
-const HOME_AT = 0.66;
-const MIDDLE_PX = 35.5;
-const ROOM_PX = 40;
+// agent-default (not a user rule): 2027-01-02 — the spring of the list, whose weight is 1, and where it hits the bar, and that of the cloud; per second and in px.
+const LIST = { swings: 17, damping: 0.07, rubs: 700, bounces: 0.65, hitsBar: -15 };
+const CLOUD = { weight: 0.4, swings: 110, damping: 0.12, firm: 50, gives: 0.3 };
+const LEAN = { swings: 15, damping: 0.14 };
+const GRAVITY = 1800;
+const STEP_S = 0.0005;
+const LONGEST_S = 2;
 
-const down = (px: number) => `translateY(${px.toFixed(1)}px)`;
+// agent-default (not a user rule): 2027-01-02 — how far a drawn way may be from the reckoned one, in px, as a part of the cloud's height and in degrees.
+const SLACK = { list: 0.5, foot: 0.5, tall: 0.01, turned: 0.5 };
 
-const posed = (turned: number, wide = 1, tall = 1) =>
-  `translateY(${-MIDDLE_PX}px) rotate(${turned}deg) translateY(${MIDDLE_PX}px) scale(${wide}, ${tall})`;
+/** All in px from where the list is at rest, and down. */
+export type Shot = {
+  readonly pulled: number;
+  /** The cloud that holds the list, if one does, and from the top of the list to that of the page. */
+  readonly cloud?: {
+    readonly height: number;
+    /** How far its feet are above the top of the list. */
+    readonly above: number;
+    readonly stretched: number;
+    readonly turned: number;
+    readonly room: number;
+  };
+};
 
-/** From 0 to 1, or undefined for a list that isn't far enough down or that the finger was scrolling back up. */
-export function forceOf(
-  pulled: number,
-  pxPerMsUp: number,
-  msSinceMoved: number,
-): number | undefined {
-  const scrolls = pxPerMsUp > SCROLLS_PX_PER_MS && msSinceMoved < STILL_MS;
-  if (pulled < SLINGS_PX || scrolls) {
-    return undefined;
+export type Moment = {
+  readonly ms: number;
+  readonly list: number;
+  readonly foot: number;
+  readonly tall: number;
+  readonly turned: number;
+};
+
+export type Flight = {
+  readonly moments: ReadonlyArray<Moment>;
+  /** When the cloud hits the top of the page, or a list without one the bar. */
+  readonly hitsAt: number;
+};
+
+export function isSling(pulled: number, pxPerMsUp: number, msSinceMoved: number): boolean {
+  const scrolls = pxPerMsUp * 1000 > SCROLLS_PX_PER_S && msSinceMoved < STILL_MS;
+  return pulled >= SLINGS_PX && !scrolls;
+}
+
+export function shoot({ pulled, cloud }: Shot): Flight {
+  const half = CLOUD.weight / 2;
+  const height = cloud?.height ?? 1;
+  const list = { at: pulled, speed: 0 };
+  const foot = { at: pulled - (cloud?.above ?? 0), speed: 0 };
+  const head = { at: foot.at - height * (cloud?.stretched ?? 1), speed: 0 };
+  const lean = { at: cloud?.turned ?? 0, speed: 0 };
+  const moments: Array<Moment> = [];
+  let hitsAt: number | undefined;
+  let calmSince = 0;
+
+  const note = (seconds: number) =>
+    moments.push({
+      ms: Math.round(seconds * 1000),
+      list: list.at,
+      foot: foot.at,
+      tall: (foot.at - head.at) / height,
+      turned: lean.at,
+    });
+
+  for (let step = 0; step * STEP_S < LONGEST_S; step += 1) {
+    const now = step * STEP_S;
+    if (step % 16 === 0) {
+      note(now);
+    }
+    list.speed +=
+      (-(LIST.swings ** 2) * list.at - 2 * LIST.damping * LIST.swings * list.speed) * STEP_S;
+    const rub = LIST.rubs * STEP_S;
+    list.speed = Math.abs(list.speed) < rub ? 0 : list.speed - Math.sign(list.speed) * rub;
+    list.at += list.speed * STEP_S;
+    if (list.at < LIST.hitsBar && list.speed < 0) {
+      list.at = LIST.hitsBar;
+      list.speed *= -LIST.bounces;
+      hitsAt ??= cloud === undefined ? now : undefined;
+    }
+
+    if (cloud !== undefined) {
+      const short = height - (foot.at - head.at);
+      const firm = 1 + CLOUD.firm * (short / (CLOUD.gives * height)) ** 2;
+      const pushes =
+        (CLOUD.swings ** 2 * short * firm) / 2 -
+        CLOUD.damping * CLOUD.swings * (foot.speed - head.speed);
+      foot.speed += (GRAVITY + pushes) * STEP_S;
+      head.speed += (GRAVITY - pushes) * STEP_S;
+      foot.at += foot.speed * STEP_S;
+      head.at += head.speed * STEP_S;
+      if (foot.at >= list.at) {
+        if (foot.speed > list.speed) {
+          const both = (foot.speed * half + list.speed) / (half + 1);
+          foot.speed = both;
+          list.speed = both;
+        }
+        foot.at = list.at;
+      }
+      const isAtTop = head.at < -cloud.room;
+      if (isAtTop) {
+        hitsAt ??= now;
+        head.at = -cloud.room;
+        head.speed = Math.max(0, head.speed);
+      }
+      const damping = isAtTop ? 1 : LEAN.damping;
+      lean.speed +=
+        (-(LEAN.swings ** 2) * lean.at - 2 * damping * LEAN.swings * lean.speed) * STEP_S;
+      lean.at += lean.speed * STEP_S;
+    }
+
+    const isCalm = Math.abs(list.speed) < 8 && Math.abs(foot.speed) < 30 && foot.at > list.at - 0.5;
+    if (!isCalm) {
+      calmSince = now;
+    } else if (now - calmSince > 0.06) {
+      note(now);
+      break;
+    }
   }
-  return Math.min(1, (pulled - SLINGS_PX) / (HARDEST_PX - SLINGS_PX));
+  return { moments, hitsAt: Math.round((hitsAt ?? 0) * 1000) };
 }
 
-export function snapUp(list: HTMLElement, from: number, force: number): () => void {
-  const past = 14 + 12 * force;
-  list.style.marginBlockEnd = `${-ROOM_PX}px`;
-  const animation = list.animate(
-    [
-      { transform: down(from), easing: "cubic-bezier(0.3, 0.25, 0.75, 0.75)" },
-      { transform: down(0), offset: HITS_AT, easing: "cubic-bezier(0.39, 0.575, 0.565, 1)" },
-      { transform: down(-past), offset: 0.42, easing: "ease-in-out" },
-      { transform: down(past * 0.35), offset: 0.7, easing: "ease-in-out" },
-      { transform: down(0) },
-    ],
-    SNAPS_MS,
-  );
-  const clear = () => {
-    list.style.marginBlockEnd = "";
-  };
-  animation.addEventListener("finish", clear);
-  return () => {
-    animation.cancel();
-    clear();
-  };
-}
-
-const turnsOf = (force: number) => (force < 0.5 ? 360 : 720);
-
-/** Head over heels into the distance: along with the list it holds, or from the bar once the list hits that. */
-export function flyOff(
-  cloud: Element,
-  body: Element,
-  eyes: Element | null,
-  way: {
-    readonly pose: string;
-    readonly from: string;
-    readonly to: string;
-    readonly holds: boolean;
-  },
-  force: number,
-): Animation {
-  const timing: KeyframeAnimationOptions = {
-    duration: FLIES_MS,
-    delay: way.holds ? 0 : SNAPS_MS * HITS_AT * 0.8,
-    fill: "both",
-  };
-  const starts = 0.16;
-  eyes?.animate([{ scale: "1" }, { scale: "1.45", offset: starts }, { scale: "1.45" }], timing);
-  body.animate(
-    [
-      { transform: way.pose, easing: "ease-out" },
-      {
-        transform: way.holds ? posed(0, 0.92, 1.1) : posed(0, 1.15, 0.82),
-        offset: starts,
-      },
-      { transform: posed(turnsOf(force)) },
-    ],
-    timing,
-  );
-  return cloud.animate(
-    [{ transform: way.from, easing: "cubic-bezier(0.4, 0.45, 0.75, 0.95)" }, { transform: way.to }],
-    timing,
-  );
-}
-
-/** Head over heels onto the heading, which it bounces off, and up into the bar, where it sways until its head is clear. */
-export function tumbleHome(
-  cloud: Element,
-  body: Element,
-  glint: Element | null,
-  heading: Element | null,
-  way: { readonly from: string; readonly heading: string; readonly to: string },
-  force: number,
-): Animation {
-  const away = AWAY_MS.least + AWAY_MS.more * force;
-  const timing: KeyframeAnimationOptions = { duration: RETURNS_MS, delay: away, fill: "both" };
-  glint?.animate(
-    [
-      { opacity: 1, transform: "rotate(-30deg) scale(0)", easing: "ease-out" },
-      { opacity: 1, transform: "rotate(10deg) scale(1)", offset: 0.4, easing: "ease-in" },
-      { opacity: 1, transform: "rotate(50deg) scale(0)" },
-    ],
-    away,
-  );
-  heading?.animate(
-    [
-      { transform: "none" },
-      { transform: "none", offset: LANDS_AT, easing: "ease-out" },
-      { transform: down(7), offset: LANDS_AT + 0.04, easing: "ease-in-out" },
-      { transform: down(-2), offset: LANDS_AT + 0.11, easing: "ease-in-out" },
-      { transform: "none", offset: LANDS_AT + 0.2 },
-      { transform: "none" },
-    ],
-    { ...timing, fill: "none" },
-  );
-  body.animate(
-    [
-      { transform: posed(turnsOf(force), 0.95, 1.06) },
-      { transform: posed(0, 0.95, 1.06), offset: LANDS_AT, easing: "ease-out" },
-      { transform: posed(0, 1.16, 0.8), offset: LANDS_AT + 0.04, easing: "ease-in-out" },
-      { transform: posed(-9, 0.97, 1.04), offset: 0.3, easing: "ease-in-out" },
-      { transform: posed(9), offset: 0.41, easing: "ease-in-out" },
-      { transform: posed(0, 1.1, 0.88), offset: LEAPS_AT, easing: "ease-out" },
-      { transform: posed(0, 0.92, 1.1), offset: 0.56, easing: "ease-in-out" },
-      { transform: posed(0, 1.1, 0.88), offset: HOME_AT + 0.02, easing: "ease-in-out" },
-      { transform: posed(-10), offset: 0.77, easing: "ease-in-out" },
-      { transform: posed(7), offset: 0.88, easing: "ease-in-out" },
-      { transform: posed(0) },
-    ],
-    timing,
-  );
-  return cloud.animate(
-    [
-      { transform: way.from, easing: "cubic-bezier(0.5, 0.2, 0.9, 0.8)" },
-      { transform: way.heading, offset: LANDS_AT },
-      { transform: way.heading, offset: LEAPS_AT, easing: "cubic-bezier(0.2, 0.7, 0.4, 1)" },
-      { transform: way.to, offset: HOME_AT },
-      { transform: way.to },
-    ],
-    timing,
-  );
+/** Leaves out the moments that a straight line between the others passes closely enough. */
+export function thinned(
+  moments: ReadonlyArray<Moment>,
+  part: keyof typeof SLACK,
+): ReadonlyArray<Moment> {
+  const first = moments.at(0);
+  const last = moments.at(-1);
+  if (first === undefined || last === undefined) {
+    return moments;
+  }
+  let furthest = SLACK[part];
+  let split = 0;
+  for (const [which, moment] of moments.entries()) {
+    const way = (moment.ms - first.ms) / (last.ms - first.ms);
+    const off = Math.abs(first[part] + (last[part] - first[part]) * way - moment[part]);
+    if (off > furthest) {
+      furthest = off;
+      split = which;
+    }
+  }
+  return split === 0
+    ? [first, last]
+    : [
+        ...thinned(moments.slice(0, split + 1), part),
+        ...thinned(moments.slice(split), part).slice(1),
+      ];
 }

@@ -8071,15 +8071,6 @@ dialog.later h2 {
   opacity: 0;
 }
 
-.pulled .glint {
-  position: absolute;
-  inset: -13px auto auto -13px;
-  inline-size: 26px;
-  block-size: 26px;
-  fill: var(--cloud);
-  opacity: 0;
-}
-
 :is(.heaves, .pulled > div > div) > span {
   position: absolute;
   inset: 0;
