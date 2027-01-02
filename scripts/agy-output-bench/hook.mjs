@@ -52,10 +52,13 @@ function headTail(full, spill, headChars, tailChars) {
   return `${header(spill)}${head}\n<truncated ${cut} of ${Buffer.byteLength(full)} bytes from the middle of the output>\n${tail}`;
 }
 
-/** Pi's bash: the last 2,000 lines or 50 KB, whichever is less, and where the rest is. Its read keeps the start. */
+/**
+ * Pi's bash keeps the last 2,000 lines or 50 KB and says where the rest is; its read keeps the start. agy cuts any
+ * result a hook gives back to its first 49,152 bytes, so this keeps 48,000 bytes, which gets through whole.
+ */
 function piStyle(full, spill, keepEnd) {
   const lines = full.split("\n");
-  const maxBytes = 50 * 1024;
+  const maxBytes = 48_000;
   const maxLines = 2000;
   if (lines.length <= maxLines && Buffer.byteLength(full) <= maxBytes) return full;
   const picked = [];
@@ -111,10 +114,8 @@ function show(arm, full, agyPreview, spill, tool) {
       return withSignal(full, agyPreview, spill);
     case "g40":
       return headTail(full, spill, 8_000, 32_000);
-    case "pi50":
-      return piStyle(full, spill, tool === "run_command" || tool.startsWith("command"));
-    case "full":
-      return headTail(full, spill, 128_000, 128_000);
+    case "tail48":
+      return piStyle(full, spill, tool === "run_command");
     case "warmup":
       return full;
     default:

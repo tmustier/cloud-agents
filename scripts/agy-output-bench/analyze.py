@@ -3,7 +3,7 @@
 import json, math, os, random, sys
 from collections import defaultdict
 
-ARMS = ["ship", "note", "signal", "g40", "pi50", "full"]
+ARMS = ["ship", "note", "signal", "g40", "tail48", "pi50", "full"]
 PRICE = {"input": 3.0, "cached": 0.15, "output": 15.0}  # Gemini 4 Neon, $ per million tokens
 
 

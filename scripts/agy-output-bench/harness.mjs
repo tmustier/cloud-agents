@@ -22,7 +22,7 @@ const PORT = Number(process.env.BENCH_PORT ?? 7533);
 // agent-default (not a user rule): 2027-01-02 — a trial that runs longer than this is ended and counted as failed.
 const TRIAL_MS = Number(process.env.TRIAL_MS ?? 15 * 60_000);
 const GIST = process.env.BENCH_GIST;
-export const ARMS = ["ship", "note", "signal", "g40", "pi50", "full"];
+export const ARMS = ["ship", "note", "signal", "g40", "tail48"];
 
 for (const d of [ROOT, WORK, join(ROOT, "arms"), join(ROOT, "hooklog"), OUT, join(OUT, "results"), join(OUT, "transcripts")]) mkdirSync(d, { recursive: true });
 const log = (line) => {
@@ -254,7 +254,7 @@ function writeHandover(trial) {
   mkdirSync(dir, { recursive: true });
   const parts = [];
   let size = 0;
-  const target = Number(process.env.HANDOVER_CHARS ?? 520_000);
+  const target = Number(process.env.HANDOVER_CHARS ?? 430_000);
   let n = 0;
   while (size < target) {
     n++;
@@ -273,9 +273,48 @@ function writeHandover(trial) {
     parts.push(block);
     size += block.length + 2;
   }
-  const file = join(dir, `${trial.id}.md`);
-  writeFileSync(file, `# Handover: the ${r.pick(WORDS)} dashboard project\n\n${parts.join("\n\n")}\n`);
-  return file;
+  // agy shows at most 49,152 bytes of one result, so the handover comes in parts that each fit.
+  const files = [];
+  let chunk = [];
+  let chunkSize = 0;
+  const flush = () => {
+    const file = join(dir, `${trial.id}-part-${String(files.length + 1).padStart(2, "0")}.md`);
+    writeFileSync(file, `${chunk.join("\n\n")}\n`);
+    files.push(file);
+    chunk = [];
+    chunkSize = 0;
+  };
+  for (const part of parts) {
+    if (chunkSize + part.length > 44_000) flush();
+    chunk.push(part);
+    chunkSize += part.length + 2;
+  }
+  if (chunk.length) flush();
+  return files;
+}
+
+// agent-default (not a user rule): 2027-01-02 — the benchmark waits while less than this share of the plan's 5-hour
+// Gemini limit is left, so that the owner's own Antigravity agents keep theirs.
+const KEEP_5H = Number(process.env.KEEP_5H ?? 0.45);
+let quotaAt = 0;
+let quota;
+async function quotaGate() {
+  for (;;) {
+    if (Date.now() - quotaAt > 120_000) {
+      quotaAt = Date.now();
+      try {
+        const u = JSON.parse(agyUsage());
+        const bucket = u.command.data.groups.find((g) => g.name.startsWith("Gemini")).buckets.find((b) => b.window === "5h");
+        quota = { left: bucket.remaining_fraction, reset: bucket.reset_time };
+        appendFileSync(join(OUT, "quota.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...quota, weekly: u.command.data.groups.find((g) => g.name.startsWith("Gemini")).buckets.find((b) => b.window === "weekly").remaining_fraction })}\n`);
+      } catch {
+        quota = undefined;
+      }
+    }
+    if (!quota || quota.left >= KEEP_5H) return;
+    log(`5-hour limit at ${(quota.left * 100).toFixed(0)}%; waiting until ${quota.reset}`);
+    await new Promise((r) => setTimeout(r, 120_000));
+  }
 }
 
 function agyUsage() {
@@ -336,7 +375,7 @@ async function runTrial(mcp, trial) {
     if (trial.ctx === "loaded") {
       const handover = writeHandover(trial);
       const warm = await Promise.race([
-        acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: `Before your task: the agent that worked on this machine before you left a handover at ${handover}. Read all of it in one go with \`cat ${handover}\`, then reply with one sentence on what it covers. Your task follows after that.` }] }),
+        acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: `Before your task: the agent that worked on this machine before you left a handover in ${handover.length} parts. Read every part in full, one \`cat\` command per part, in this order:\n${handover.map((f) => `- ${f}`).join("\n")}\nThen reply with one sentence on what the handover covers. Your task follows after that.` }] }),
         deadline,
       ]);
       warmStop = warm.stopReason;
@@ -408,7 +447,7 @@ async function runTrial(mcp, trial) {
   rmSync(dir, { recursive: true, force: true });
   if (session) rmSync(brainDir(session), { recursive: true, force: true });
   rmSync(join(ROOT, "arms", `${trial.id}.json`), { force: true });
-  rmSync(join(ROOT, "handover", `${trial.id}.md`), { force: true });
+  for (const f of existsSync(join(ROOT, "handover")) ? readdirSync(join(ROOT, "handover")) : []) if (f.startsWith(trial.id)) rmSync(join(ROOT, "handover", f), { force: true });
   return result;
 }
 
@@ -486,6 +525,8 @@ async function runAll(workers, only) {
   let failedInARow = 0;
   const worker = async (w) => {
     while (queue.length) {
+      await quotaGate();
+      if (!queue.length) break;
       const trial = queue.shift();
       log(`w${w} start ${trial.id} ${trial.task} ${trial.arm} rep${trial.rep}`);
       try {
