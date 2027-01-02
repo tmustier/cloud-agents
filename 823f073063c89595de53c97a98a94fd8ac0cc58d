@@ -1,3 +1,5 @@
 2027-01-02T00:31:38Z test:offline failed on 823f073063c89595de53c97a98a94fd8ac0cc58d by e3b5627c-cce0-43bc-85aa-a184231d1cb6 after 3.5 min
 
 2027-01-02T00:28:38Z check passed on 823f073063c89595de53c97a98a94fd8ac0cc58d by e3b5627c-cce0-43bc-85aa-a184231d1cb6 in 0.5 min (https://github.com/tmustier/cloud-agents/actions/runs/53222929893)
+
+2027-01-02T00:30:15Z test passed on 823f073063c89595de53c97a98a94fd8ac0cc58d by e3b5627c-cce0-43bc-85aa-a184231d1cb6 in 2.1 min (https://github.com/tmustier/cloud-agents/actions/runs/53222929893)
