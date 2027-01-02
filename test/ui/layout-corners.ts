@@ -175,7 +175,13 @@ export function checkCorners(): Array<string> {
         }
         const least = Math.max(0, outerRadius - gap);
         const most = Math.max(0, outerRadius - Math.min(...gaps));
-        const isCut = gap <= Number.parseFloat(around.borderTopWidth) + 0.5 && clips(around);
+        const border = Number.parseFloat(around.borderTopWidth);
+        // A corner past the curve of what clips it isn't seen, such as that of a slice under a thin one in a bar.
+        const isCut =
+          clips(around) &&
+          (gap <= border + 0.5 ||
+            (gap < outerRadius &&
+              Math.hypot(...gaps.map((one) => outerRadius - one)) > outerRadius - border));
         const isSharp = !isCut && radius < least - MARGIN;
         const isRound = gap < FOLLOWS && radius > most + MARGIN;
         if (isSharp || isRound) {
