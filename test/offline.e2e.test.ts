@@ -14349,12 +14349,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await opensKeyboard();
       const top = `document.querySelector(".palette [role=listbox] [role=option]").getBoundingClientRect().top`;
       const { value: before } = await page.run(top);
-      await page.touch("touchStart", 200, 330);
-      for (const y of [300, 260, 210, 160]) {
+      await page.touch("touchStart", 200, 160);
+      for (const y of [210, 260, 300, 330]) {
         await page.touch("touchMove", 200, y);
       }
       await page.touch("touchEnd");
-      await until(`${top} <= ${Number(before) - 60}`);
+      await until(`${top} >= ${Number(before) + 60}`);
       await until(`!document.activeElement.matches("input")`);
       expect(await page.run("window.visualViewport.offsetTop")).toEqual({ value: 0 });
 
