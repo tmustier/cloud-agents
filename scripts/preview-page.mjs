@@ -1988,7 +1988,15 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       })),
       answered(
         14,
-        "Two baptisms fit, and the third needs the county archive. **Sign in to it on my desktop** and I go on from there.",
+        `Two baptisms fit, and the third needs the county archive. **Sign in to it on my desktop** and I go on from there.
+
+How well each model read the registers:
+
+| Reader | Index entries found | Fathers matching | Stands alone on a name or date | Cost per page (API price, with agents) |
+| --- | --- | --- | --- | --- |
+| Opus 5.5 | 95% | 97% | 2.0% | about $0.20 |
+| Sonnet 5.5 | 92% | 88% | 4.9% | about $0.07 |
+| Haiku 5.5 | 81% | 79% | 9.4% | about $0.01 |`,
         updatedAt,
       ),
     ];
