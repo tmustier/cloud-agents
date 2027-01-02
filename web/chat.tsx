@@ -584,6 +584,7 @@ export function Chat({
   }
   const [compacting, setCompacting] = useState(false);
   const laidOutFor = useRef<number | undefined>(undefined);
+  const readerScrolls = useRef<"until-lift" | "until-scrolled">(undefined);
   const isPlaced = useRef(target !== undefined);
   const openedAt = useRef(0);
   useLayoutEffect(() => {
@@ -973,7 +974,7 @@ export function Chat({
       const viewport = changes.find((change) => change.target === view);
       if (viewport !== undefined) {
         laidOutFor.current = viewport.target.clientHeight;
-        if (isHoldingMode(viewportRef.current)) {
+        if (isHoldingMode(viewportRef.current) && readerScrolls.current === undefined) {
           scrolledTo.current = viewport.target.scrollTop;
         }
         setRoomForArrow(viewport.contentRect.height >= TO_END_SPACE);
@@ -1724,16 +1725,37 @@ export function Chat({
           ref={scroller}
           className="scroll"
           onPointerDown={leaveAsk}
-          onWheel={leaveAsk}
+          onWheel={() => {
+            readerScrolls.current ??= "until-scrolled";
+            leaveAsk();
+          }}
           onKeyDown={leaveAsk}
+          onTouchStart={() => {
+            readerScrolls.current = "until-lift";
+          }}
+          onTouchEnd={({ touches }) => {
+            readerScrolls.current = touches.length > 0 ? "until-lift" : undefined;
+          }}
+          onTouchCancel={() => {
+            // Chrome on Android cancels the touch once it scrolls, with the finger still down.
+            readerScrolls.current = "until-scrolled";
+          }}
           onScroll={(event) => {
             const element = event.currentTarget;
             // Safari fires a scroll to the top once the view is covered.
             if (element.clientHeight === 0 || coveredAt.current !== undefined) {
               return;
             }
+            const isByReader = readerScrolls.current !== undefined;
+            if (readerScrolls.current === "until-scrolled") {
+              readerScrolls.current = undefined;
+            }
             // iOS fires the scroll from its own keyboard layout before ResizeObserver reports the new height.
-            if (element.clientHeight !== laidOutFor.current && isPinnedMode(viewportRef.current)) {
+            if (
+              element.clientHeight !== laidOutFor.current &&
+              isPinnedMode(viewportRef.current) &&
+              !isByReader
+            ) {
               scrolledTo.current = element.scrollTop;
               // ResizeObserver doesn't report a height that is back to its previous value by the next frame.
               toEnd();

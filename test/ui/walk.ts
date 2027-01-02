@@ -17,6 +17,7 @@ import {
   turnWhileCompacting,
   writeAtTheEnd,
 } from "./return.ts";
+import { scrollWhileResizing } from "./scroll-while-resizing.ts";
 import { sendMessage } from "./send-message.ts";
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
@@ -42,6 +43,7 @@ export async function walk(url: string, seed: number): Promise<boolean> {
     leaveAfterViews,
     dragMenu,
     sendMessage,
+    scrollWhileResizing,
   ];
   let broken = 0;
   try {
