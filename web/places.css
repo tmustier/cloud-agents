@@ -211,12 +211,22 @@ main[data-place="focus"] .place-switch .count {
   transition: var(--press);
 }
 
-.project-button[data-open] .shows {
-  z-index: 11;
+.project-button[data-open] .veil {
+  z-index: 12;
+}
+
+.project-button[data-open] .shows,
+.project-button .foot-menu {
+  z-index: 13;
 }
 
 .project-button .shows[data-picked] {
+  padding-inline: 14px;
   color: var(--semantic-color-text-primary);
+}
+
+.project-button .shows[data-picked] > svg {
+  display: none;
 }
 
 .project-button .shows > span {
@@ -238,16 +248,18 @@ main[data-place="focus"] .place-switch .count {
 }
 
 @media (width < 370px) {
-  .project-button .shows {
+  .project-button .shows,
+  .project-button .shows[data-picked] {
     padding-inline: 0;
     inline-size: 44px;
   }
 
-  .project-button .shows > :is(span, svg:last-child) {
+  .project-button .shows > :is(span, svg ~ svg) {
     display: none;
   }
 
-  .project-button .shows > svg:first-child {
+  .project-button .shows > svg:first-child,
+  .project-button .shows[data-picked] > svg:first-child {
     display: block;
     inline-size: 22px;
     block-size: 22px;
