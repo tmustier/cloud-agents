@@ -138,6 +138,13 @@ function bringInSight(field: Element): void {
   }
 }
 
+function openerOf(field: Element): Element | null {
+  const popup = field.closest("[role=dialog][id]");
+  return popup === null
+    ? null
+    : document.querySelector(`[aria-expanded="true"][aria-controls="${CSS.escape(popup.id)}"]`);
+}
+
 let heedFocus = () => {};
 export function writeInFrame(frame: Element, at: Span | undefined): void {
   if (at === undefined) {
@@ -339,6 +346,10 @@ export function followKeyboard(viewport: VisualViewport): void {
     isToShow = false;
     const { activeElement } = document;
     if (activeElement !== null && isWritten(activeElement)) {
+      const opener = openerOf(activeElement);
+      if (opener !== null) {
+        bringInSight(opener);
+      }
       bringInSight(activeElement);
     }
   };

@@ -73,6 +73,10 @@ export const OPENED: ReadonlyArray<Written> = [
   settings("app", "Add app"),
   settings("new secret", "Add secret"),
   settings("secret", "NPM_TOKEN"),
+  {
+    ...settings("repositories of a secret", "NPM_TOKEN", "Repositories"),
+    shows: ".picker input",
+  },
   settings("phone", "Phone"),
   settings("email", "Email"),
   settings("address", "Add address"),

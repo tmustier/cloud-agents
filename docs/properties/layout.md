@@ -28,7 +28,7 @@ Nobody has seen an iPad say a wrong height. It and an open iPhone Duo are tried 
 
 In Safari on an iPhone on its side nothing is written at all. Its bars take 64 px, or 110 with several tabs, of the 110 that the keyboard leaves with suggestions. The keyboard stays away there, and a line says to turn the phone upright. An app from the Home Screen has no such bars.
 
-How it is kept is in one place, `web/keyboard.ts`: iOS is kept from moving the page for a field, as that fights with the layout, so the page has to do all of it. It says how much room there is in `--page-height` and marks what the keyboard came for with `data-written` until the keyboard has gone; `web/page.css` lays out `dialog` and `.clear-of-edges`, in which all sheets are, by these two. A new kind of surface has to do the same.
+How it is kept is in one place, `web/keyboard.ts`: iOS is kept from moving the page for a field, as that fights with the layout, so the page has to do all of it. It says how much room there is in `--page-height` and marks what the keyboard came for with `data-written` until the keyboard has gone; `web/page.css` lays out `dialog` and `.clear-of-edges`, in which all sheets are, by these two. A new kind of surface has to do the same. A popover is laid out beside what opened it, so the page scrolls that into sight too: until 2 January 2027 the repositories of a secret in Settings, on an iPad, opened under the keyboard that came for their search field, beside a button that the keyboard covered.
 
 A page of another origin in a Preview can't be asked where its field is. It gets a frame that ends above the keyboard, and has to scroll by itself.
 
