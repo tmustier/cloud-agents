@@ -43,7 +43,8 @@ import {
   runWords,
   toldRun,
 } from "../clients/pi-roam/shared/schedule-label.ts";
-import { askLine, askView } from "../src/ask-view.ts";
+import { askLine } from "../src/ask-view.ts";
+import { viewOfApproval } from "./approval-view.ts";
 import { useListWrites } from "./list-writes.ts";
 import type { Models } from "./api.ts";
 import { NappingCloud, BusyCloud, PosingCloud, SunnyCloud, useAllClear } from "./cloud.tsx";
@@ -289,7 +290,7 @@ function List({
   const { presses } = useHeld();
   const calls = useMemo(() => {
     const all = approvals.waiting.map((one) => {
-      const view = askView(one.tool, one.arguments, one.draft);
+      const view = viewOfApproval(one);
       return {
         agentId: one.agentId,
         title: view.title,

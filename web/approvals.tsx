@@ -9,10 +9,12 @@ import { flushSync } from "react-dom";
 import { elementOf, SLOP } from "./swipe.ts";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { moment } from "../clients/pi-roam/shared/schedule-label.ts";
-import { askView, isRelinked, RELINKED } from "../src/ask-view.ts";
+import { isRelinked, RELINKED } from "../src/ask-view.ts";
 import { editableMail, losesFiles, mailChanges } from "../src/mail-edit.ts";
 import type { MailEdit } from "../src/mail-edit.ts";
 import { PromptLinks } from "./approval-details.tsx";
+import { viewOfApproval } from "./approval-view.ts";
+import { FastMarkdown } from "./fast-markdown.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Approval } from "./api.ts";
@@ -67,7 +69,7 @@ export function ApprovalCards({
     if (held === undefined) {
       return [];
     }
-    const { title } = askView(approval.tool, approval.arguments, approval.draft);
+    const { title } = viewOfApproval(approval);
     return [{ key, said: held.said, about: title.replace(/\?$/, "") }];
   });
   const waitingKeys = new Set(waiting.map(callOf));
@@ -364,11 +366,7 @@ export function ApprovalCard({
   isFirst: boolean;
   leaves?: boolean;
 }) {
-  const { title, why, fields, body, quoted, says, warning, url } = askView(
-    approval.tool,
-    approval.arguments,
-    approval.draft,
-  );
+  const { title, why, fields, body, format, quoted, says, warning, url } = viewOfApproval(approval);
   const [isOpen, setOpen] = useState(asker === undefined);
   const isLong = (body ?? "").length > SHORT_BODY || (body ?? "").split("\n").length > SHORT_LINES;
   const key = callOf(approval);
@@ -639,7 +637,12 @@ export function ApprovalCard({
                 </div>
               </>
             )}
-            {editable === undefined && body !== undefined && (
+            {editable === undefined && body !== undefined && format === "markdown" && (
+              <div className="letter" data-markdown="" data-cut={isCut ? "" : undefined}>
+                <FastMarkdown text={body} mode="answer" />
+              </div>
+            )}
+            {editable === undefined && body !== undefined && format !== "markdown" && (
               <div className="letter" data-plain="" data-cut={isCut ? "" : undefined}>
                 {body}
               </div>

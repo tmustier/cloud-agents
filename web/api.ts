@@ -12,6 +12,7 @@ import type { UserRecord } from "../src/auth.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { AskView } from "../src/ask-view.ts";
 import type { TerminalSize } from "../src/terminal.ts";
 import type { DesktopChannel } from "../clients/pi-roam/shared/desktop-session.ts";
 import type { AgentFiles } from "../src/changes.ts";
@@ -363,6 +364,8 @@ export type Approval = {
   tool: string;
   arguments: JsonObject;
   draft?: JsonObject;
+  /** The card as the Worker draws it, which knows tools that a page loaded before a release doesn't. */
+  view?: AskView;
   until: number;
 };
 

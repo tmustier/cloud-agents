@@ -11,6 +11,8 @@ export type AskView = {
   why?: string;
   fields: ReadonlyArray<{ name: string; value: string }>;
   body?: string;
+  /** How `body` is written, when not as plain text. */
+  format?: "markdown";
   quoted?: string;
   says?: string;
   warning?: string;
@@ -145,15 +147,22 @@ export function askView(tool: string, said: JsonObject, draft?: JsonObject): Ask
   return reason === undefined ? view : { ...view, why: reason };
 }
 
-/** Each change to the text about how the owner decides, as it would be made. */
+const quote = (text: string): string =>
+  text
+    .trim()
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+
+/** Each change to the text about how the owner decides, as it would be made, in Markdown as the text is. */
 export function editsText(edits: ReadonlyArray<Edit>): string {
   return edits
     .map(({ old, new: added }) =>
       old === undefined
-        ? `Add:\n${added ?? ""}`
+        ? `**Add**\n\n${added ?? ""}`
         : added === undefined
-          ? `Remove:\n${old.trim()}`
-          : `Replace:\n${old.trim()}\n\nWith:\n${added}`,
+          ? `**Remove**\n\n${quote(old)}`
+          : `**Replace**\n\n${quote(old)}\n\n**With**\n\n${added}`,
     )
     .join("\n\n");
 }
@@ -167,7 +176,7 @@ function viewOfCall(tool: string, args: JsonObject, draft?: JsonObject): AskView
     return {
       title: "Change what agents read about how you decide?",
       fields: [],
-      ...(Array.isArray(edits) && { body: editsText(edits) }),
+      ...(Array.isArray(edits) && { body: editsText(edits), format: "markdown" as const }),
     };
   }
   if (tool === "agent_start" && typeof args["target"] === "string") {

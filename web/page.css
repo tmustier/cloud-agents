@@ -4959,6 +4959,24 @@ img[data-awaited] {
   list-style: decimal;
 }
 
+/* Markdown brings its own indent for a list's items. */
+.letter[data-markdown] :is(ul, ol) {
+  padding-inline-start: 0;
+}
+
+.letter[data-markdown] :is(p, ul, ol, blockquote) {
+  margin-block-end: 0.5lh;
+}
+
+.letter[data-markdown] li + li {
+  margin-block-start: 0.4lh;
+}
+
+/* What an edit takes out is marked by the line beside it alone. */
+.letter[data-markdown] blockquote::before {
+  content: none;
+}
+
 .letter blockquote,
 .letter.quoted {
   color: var(--quiet);

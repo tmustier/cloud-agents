@@ -3885,6 +3885,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await asked(refused)).toMatchObject({
         tool: "how_owner_decides",
         arguments: { edits: [{ new: added }], reason: WHY },
+        view: {
+          title: "Change what agents read about how you decide?",
+          why: WHY,
+          body: `**Add**\n\n${added}`,
+          format: "markdown",
+        },
+      });
+      const card = await openPage(`/a/${refused}`, { width: 390, height: 844 });
+      await card.during(async () => {
+        const letter = `document.querySelector(".chat .approval .letter")`;
+        await card.until(`${letter}?.querySelector("li strong")?.textContent === "Show it."`);
+        expect((await card.page.run(`${letter}.innerText`)).value).toBe(
+          'Add\n\nShow it. "wherever they can show pics/video they should"',
+        );
       });
       await decline(await approval(refused), "in fewer words");
       await says(refused, "assistant", "in fewer words");

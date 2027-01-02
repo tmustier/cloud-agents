@@ -185,6 +185,20 @@ const isApproval = fields<Approval>({
   tool: text,
   arguments: record,
   draft: maybe(record),
+  view: maybe(
+    fields({
+      title: text,
+      why: maybe(text),
+      fields: list(fields({ name: text, value: text })),
+      body: maybe(text),
+      format: maybe(oneOf("markdown")),
+      quoted: maybe(text),
+      says: maybe(text),
+      warning: maybe(text),
+      note: maybe(text),
+      url: maybe(text),
+    }),
+  ),
   until: instant,
   prompts: maybe(list(fields({ author: text, entry: number }))),
 });
