@@ -10,8 +10,12 @@ import type {
   ImageContent,
   Model,
   ModelThinkingLevel,
+  Provider,
   Usage,
 } from "@earendil-works/pi-ai";
+import { OUTSIDE_TEXT } from "./agent-rules";
+import { searchModel, searchQuery, webSearch } from "./web-search";
+import type { SearchQuery, Source } from "./web-search";
 import { modelProviders, parseThinking } from "./models";
 import { withOwn } from "./own-providers";
 import type { OwnProviders } from "./own-providers";
@@ -100,6 +104,7 @@ function json(
         usage: Usage;
         limits: PlanLimits | undefined;
         text?: string;
+        sources?: Array<Source>;
         error?: ReturnType<typeof tryParseJsonObject> | string;
         status?: number;
         retryAfter?: string | undefined;
@@ -117,8 +122,22 @@ export async function directModel(request: Request, host: DirectHost): Promise<R
   if (request.method !== "POST" && request.method !== "GET") {
     return json({ error: "Expected GET or POST." }, 405);
   }
-  const call =
-    request.method === "GET" ? undefined : parseCall(await request.json().catch(() => undefined));
+  const value: unknown =
+    request.method === "POST" ? await request.json().catch(() => undefined) : undefined;
+  if (new URL(request.url).pathname === "/search") {
+    const search = searchQuery(value);
+    if (!search) {
+      return json(
+        {
+          error:
+            "Expected a search query and optional provider (anthropic, openai-codex or openai).",
+        },
+        400,
+      );
+    }
+    return searchWeb(request, host, search);
+  }
+  const call = request.method === "GET" ? undefined : parseCall(value);
   if (typeof call === "string") {
     return json({ error: call }, 400);
   }
@@ -160,93 +179,183 @@ export async function directModel(request: Request, host: DirectHost): Promise<R
     if (!credential) {
       return json({ error: "Model not connected." }, 503);
     }
-    const credentials = new InMemoryCredentialStore();
-    await credentials.modify(provider.id, async () => credential);
-    const models = createModels({ credentials });
-    models.setProvider(provider);
-    let status: number | undefined;
-    let retryAfter: string | undefined;
-    let limits: PlanLimits | undefined;
-    let refusal: string | undefined;
-    // The AWS SDK uses its own request handler and rejects custom fetch functions.
-    const bedrock = model.api === "bedrock-converse-stream";
-    if (
-      bedrock &&
-      credential.type === "api_key" &&
-      !host.allowed(
-        `bedrock-runtime.${credential.env?.["AWS_REGION"] ?? "us-east-1"}.amazonaws.com`,
-      )
-    ) {
-      return json({ error: "Blocked by sandbox egress allowlist." }, 403);
-    }
-    const send: typeof fetch = async (input, init) => {
-      const url = new URL(typeof input === "object" && "url" in input ? input.url : input);
-      if (!host.allowed(url.hostname)) {
-        refusal = "Blocked by sandbox egress allowlist.";
-        status = 403;
-        throw new Error(refusal);
-      }
-      const response = await fetch(input, { ...init, redirect: "manual" });
-      status = response.status;
-      retryAfter = response.headers.get("retry-after") ?? undefined;
-      limits = limitsIn(provider.id, Object.fromEntries(response.headers), Date.now());
-      if (!response.ok && response.status !== 401) {
-        refusal = await response.clone().text();
-      }
-      return response;
-    };
-    const headers = getOpenCodeSessionHeaders(model, crypto.randomUUID());
-    const message = await models.completeSimple(
-      model,
-      {
-        messages: [
-          {
-            role: "user",
-            timestamp: Date.now(),
-            content: [{ type: "text", text: call.prompt }, ...call.images],
-          },
-        ],
-      },
-      {
-        ...(call.thinking && call.thinking !== "off" && { reasoning: call.thinking }),
-        ...(call.maxTokens && { maxTokens: call.maxTokens }),
-        ...(headers && { headers }),
-        cacheRetention: "none",
-        maxRetries: 0,
-        signal: request.signal,
-        ...(!bedrock && { fetch: send }),
-        onResponse: (response) => {
-          status = response.status;
-          retryAfter ??= response.headers["retry-after"];
-        },
-      },
-    );
-    const { stopReason, usage } = message;
-    host.record({ provider: provider.id, id: model.id }, usage, limits);
-    const result = { model: call.model, stopReason, usage, limits };
-    if (stopReason === "error" || stopReason === "aborted") {
-      const code = status && status >= 400 ? status : 502;
-      const reason =
-        code === 401
-          ? "Provider authentication failed."
-          : refusal || message.errorMessage || stopReason;
-      const keys =
-        credential.type === "oauth" ? [credential.access, credential.refresh] : [credential.key];
-      const safe = keys.reduce<string>(
-        (text, key) => (key ? text.replaceAll(key, "[redacted]") : text),
-        reason,
-      );
-      return json(
-        { ...result, status: code, error: tryParseJsonObject(safe) ?? safe, retryAfter },
-        code,
-        retryAfter,
-      );
-    }
-    const text = message.content
-      .flatMap((part) => (part.type === "text" ? [part.text] : []))
-      .join("");
-    return json({ ...result, text });
+    return await complete(request, host, call, provider, model, credential);
   } catch {
     return json({ error: "Could not load the model or complete the request." }, 503);
   }
+}
+
+const searchFailure = new Map([
+  [401, "sign-in expired"],
+  [403, "access denied"],
+  [404, "no sources returned"],
+  [429, "quota or rate limit reached"],
+]);
+
+async function searchWeb(
+  request: Request,
+  host: DirectHost,
+  search: SearchQuery,
+): Promise<Response> {
+  try {
+    const own = await host.providers(search.provider);
+    const ids = ["anthropic", "openai-codex", "openai"].filter(
+      (id) => own.signedIn?.includes(id) && (!search.provider || id === search.provider),
+    );
+    const providers = await withOwn(await modelProviders(ids), own);
+    const errors: Array<string> = [];
+    const available = await Promise.all(
+      ids.map(async (id) => {
+        const provider = providers.find((p) => p.id === id);
+        const model = provider && searchModel(provider);
+        if (!provider || !model) {
+          return undefined;
+        }
+        const credential = await host.credential(id).catch(() => {
+          errors.push(`${id}: sign-in unavailable`);
+          return undefined;
+        });
+        return credential && { provider, model, credential };
+      }),
+    );
+    const candidates = available.filter((candidate) => candidate !== undefined);
+    const subscriptions = candidates.filter(({ credential }) => credential.type === "oauth");
+    // agent-default (not a user rule): 2027-01-02 — a subscription failure shouldn't incur an API charge.
+    const attempts = subscriptions.length || errors.length ? subscriptions : candidates;
+    for (const { provider, model, credential } of attempts) {
+      request.signal.throwIfAborted();
+      const call = {
+        model: `${provider.id}/${model.id}`,
+        images: [],
+        // agent-default (not a user rule): 2027-01-02 — enough for the query and a brief answer with quotes.
+        ...(provider.id === "anthropic" && { maxTokens: 256 }),
+        prompt: `Search the live web for the following query. Give a short answer with citations. ${OUTSIDE_TEXT} Today is ${new Date().toISOString().slice(0, 10)}.\n${search.query}`,
+      };
+      const response = await complete(
+        request,
+        host,
+        call,
+        provider,
+        model,
+        credential,
+        webSearch(provider.id),
+      ).catch(() => json({ error: "Search request failed." }, 502));
+      if (response.ok) {
+        return response;
+      }
+      const reason = searchFailure.get(response.status) ?? `request failed (${response.status})`;
+      errors.push(`${provider.id}: ${reason}`);
+    }
+    return json(
+      {
+        error: errors.length
+          ? `Web search unavailable. ${errors.join("; ")}.`
+          : "No connected search model. Web search supports Claude, Codex and OpenAI.",
+      },
+      503,
+    );
+  } catch {
+    return json({ error: "Could not load the search model or complete the search." }, 503);
+  }
+}
+
+async function complete(
+  request: Request,
+  host: DirectHost,
+  call: DirectCall,
+  provider: Provider,
+  model: Model<Api>,
+  credential: Credential,
+  search?: ReturnType<typeof webSearch>,
+): Promise<Response> {
+  const credentials = new InMemoryCredentialStore();
+  await credentials.modify(provider.id, async () => credential);
+  const models = createModels({ credentials });
+  models.setProvider(provider);
+  let status: number | undefined;
+  let retryAfter: string | undefined;
+  let limits: PlanLimits | undefined;
+  let refusal: string | undefined;
+  // The AWS SDK uses its own request handler and rejects custom fetch functions.
+  const bedrock = model.api === "bedrock-converse-stream";
+  if (
+    bedrock &&
+    credential.type === "api_key" &&
+    !host.allowed(`bedrock-runtime.${credential.env?.["AWS_REGION"] ?? "us-east-1"}.amazonaws.com`)
+  ) {
+    return json({ error: "Blocked by sandbox egress allowlist." }, 403);
+  }
+  const send: typeof fetch = async (input, init) => {
+    const url = new URL(typeof input === "object" && "url" in input ? input.url : input);
+    if (!host.allowed(url.hostname)) {
+      refusal = "Blocked by sandbox egress allowlist.";
+      status = 403;
+      throw new Error(refusal);
+    }
+    const response = await fetch(input, { ...init, redirect: "manual" });
+    status = response.status;
+    retryAfter = response.headers.get("retry-after") ?? undefined;
+    limits = limitsIn(provider.id, Object.fromEntries(response.headers), Date.now());
+    if (!response.ok && response.status !== 401) {
+      refusal = await response.clone().text();
+    }
+    return response;
+  };
+  const headers = getOpenCodeSessionHeaders(model, crypto.randomUUID());
+  const message = await models.completeSimple(
+    model,
+    {
+      messages: [
+        {
+          role: "user",
+          timestamp: Date.now(),
+          content: [{ type: "text", text: call.prompt }, ...call.images],
+        },
+      ],
+    },
+    {
+      ...(call.thinking && call.thinking !== "off" && { reasoning: call.thinking }),
+      ...(call.maxTokens && { maxTokens: call.maxTokens }),
+      ...search?.options,
+      ...(headers && { headers }),
+      cacheRetention: "none",
+      maxRetries: 0,
+      signal: request.signal,
+      ...(!bedrock && { fetch: send }),
+      onResponse: (response) => {
+        status = response.status;
+        retryAfter ??= response.headers["retry-after"];
+      },
+    },
+  );
+  const { stopReason, usage } = message;
+  host.record({ provider: provider.id, id: model.id }, usage, limits);
+  const result = { model: call.model, stopReason, usage, limits };
+  if (stopReason === "error" || stopReason === "aborted") {
+    const code = status && status >= 400 ? status : 502;
+    const reason =
+      code === 401
+        ? "Provider authentication failed."
+        : refusal || message.errorMessage || stopReason;
+    const keys =
+      credential.type === "oauth" ? [credential.access, credential.refresh] : [credential.key];
+    const safe = keys.reduce<string>(
+      (text, key) => (key ? text.replaceAll(key, "[redacted]") : text),
+      reason,
+    );
+    return json(
+      { ...result, status: code, error: tryParseJsonObject(safe) ?? safe, retryAfter },
+      code,
+      retryAfter,
+    );
+  }
+  if (search) {
+    return search.sources.size
+      ? json({ ...result, sources: [...search.sources.values()] })
+      : json({ error: "No web sources returned." }, 404);
+  }
+  const text = message.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("");
+  return json({ ...result, text });
 }

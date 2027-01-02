@@ -167,6 +167,7 @@ cat >/usr/local/bin/model-call <<'MODEL_CALL'
 ${modelCall}
 MODEL_CALL
 chmod +x /usr/local/bin/model-call
+ln -sf model-call /usr/local/bin/web-search
 umask 077
 if cat > ${ENVIRONMENT} <<'EOF' && ${FETCH_SECRETS} -o ${SECRETS}.new && mv ${SECRETS}.new ${SECRETS}
 [ ! -f ${PROJECT_ENV} ] || . ${PROJECT_ENV}

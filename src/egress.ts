@@ -607,7 +607,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         ? new Response("No knowledge base image", { status: 404 })
         : new Response(object.body, { status: 206, headers: { "cache-control": "no-store" } });
     }
-    if (url.pathname === "/model") {
+    if (url.pathname === "/model" || url.pathname === "/search") {
       const { target, owner, agentId: caller, allowedDomains } = this.ctx.props;
       if (target !== "sandbox" || !caller || url.port || url.search) {
         return new Response("Forbidden", { status: 403 });

@@ -225,3 +225,143 @@ it("gives each OpenCode Go request an independent routing session", async () => 
   expect(sessions.has(null)).toBe(false);
   expect(sessions.size).toBe(2);
 });
+
+const search = (value: unknown, props?: Partial<EgressProps>) =>
+  sandbox(props).fetch(
+    new Request(endpoint.replace("/model", "/search"), {
+      method: "POST",
+      body: JSON.stringify(value),
+    }),
+  );
+const query = "British Museum opening times";
+const url = "https://www.britishmuseum.org/visit";
+function stream<T extends { type: string }>(events: Array<T>) {
+  return new Response(
+    events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+it("searches only with a query and a known, connected provider", async () => {
+  for (const value of [
+    { query: "" },
+    { query, provider: "other" },
+    { query, tools: [] },
+    { query: 42 },
+  ]) {
+    expect((await search(value)).status).toBe(400);
+  }
+  expect(await (await search({ query, provider: "openai" })).json()).toMatchObject({
+    error: expect.stringContaining("No connected search model"),
+  });
+  expect(credential).not.toHaveBeenCalled();
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  expect((await search({ query }, { allowedDomains: [] })).ok).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("returns Claude search records and citations, not prose, private fields or invented links", async () => {
+  let sent = "";
+  const send: typeof fetch = async (_input, init) => {
+    sent = await new Response(init?.body).text();
+    return stream([
+      {
+        type: "message_start",
+        message: {
+          id: "m",
+          model: "claude-haiku-4-5",
+          usage: { input_tokens: 50, output_tokens: 1 },
+        },
+      },
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: {
+          type: "web_search_tool_result",
+          content: [
+            { type: "web_search_result", title: "Visit", url, encrypted_content: "private" },
+            { type: "web_search_result", url: "javascript:alert(1)" },
+            { type: "web_search_result", url },
+          ],
+        },
+      },
+      { type: "content_block_stop", index: 0 },
+      {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "text", text: "https://made-up.test/" },
+      },
+      {
+        type: "content_block_delta",
+        index: 1,
+        delta: {
+          type: "citations_delta",
+          citation: { type: "web_search_result_location", url, cited_text: "Open daily" },
+        },
+      },
+      { type: "content_block_stop", index: 1 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 10 } },
+      { type: "message_stop" },
+    ]);
+  };
+  vi.stubGlobal("fetch", send);
+  const result = await search({ query, provider: "anthropic" });
+  expect(parseJsonObject(sent)).toMatchObject({
+    tools: [{ type: "web_search_20250305", name: "web_search" }],
+  });
+  const answer = parseJsonObject(await result.text());
+  expect(answer["sources"]).toEqual([{ url, title: "Visit", quotes: ["Open daily"] }]);
+  expect(answer).not.toHaveProperty("text");
+  expect(recordDirectUsage).toHaveBeenCalledOnce();
+});
+
+it("falls back to the next subscription on quota errors and keeps only provider sources", async () => {
+  credential.mockResolvedValueOnce({
+    type: "oauth",
+    access: key,
+    refresh: "refresh",
+    expires: Date.now() + 3_600_000,
+  });
+  const item = {
+    type: "web_search_call",
+    status: "completed",
+    action: { type: "search", sources: [{ type: "url", url }] },
+  };
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ error: { message: "over quota" } }, { status: 429 }))
+    .mockResolvedValueOnce(
+      stream([
+        { type: "response.output_item.done", item },
+        {
+          type: "response.output_text.annotation.added",
+          annotation: { type: "url_citation", title: "Visit", url },
+        },
+        {
+          type: "response.completed",
+          response: {
+            status: "completed",
+            output: [item],
+            usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 },
+          },
+        },
+      ]),
+    );
+  vi.stubGlobal("fetch", send);
+  expect(await (await search({ query })).json()).toMatchObject({
+    model: call.model,
+    sources: [{ url, title: "Visit" }],
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("reports exhausted subscriptions without falling through to a paid key", async () => {
+  const send = vi.fn(async () => Response.json({ error: { message: key } }, { status: 429 }));
+  vi.stubGlobal("fetch", send);
+  const response = await search({ query });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({
+    error: "Web search unavailable. openai-codex: quota or rate limit reached.",
+  });
+  expect(send).toHaveBeenCalledOnce();
+});

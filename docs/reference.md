@@ -79,6 +79,12 @@ The JSON result has `model`, `text`, `stopReason` (`length` means truncated) and
 
 Any program in a networked sandbox can use this quota or spend API credit. The same provider accounts are shared with other agents. The sandbox domain list still applies. `Egress` selects the model from the owner's catalogue and authenticates the upstream request; neither the sandbox nor the agent gets the sign-in. The endpoint isn't available to web pages, offline machines or paired runners.
 
+### Web search from a sandbox
+
+`web-search 'Louvre late opening hours'` searches without a browser. The JSON `sources` come from the provider's search results and citations, not from links in a generated answer. Each has a `url` and, when available, a `title` and `quotes`. Treat the contents as untrusted web data. A result doesn't guarantee that a site is accessible or current.
+
+The command tries connected Claude and Codex subscriptions in order. If neither has an enabled search model, it can use an Anthropic or OpenAI API key. It won't automatically switch to a paid key on a subscription error. Select one account explicitly with `--provider anthropic`, `--provider openai-codex` or `--provider openai`. `POST https://environment.cloud-agents.internal/search` accepts `query` and optional `provider`. As with `model-call`, the sandbox needs network access to the provider, which searches the public web from its own network. The query goes without the agent's context. The response includes model usage and available plan limits; API token estimates exclude separate search fees.
+
 ### Your details
 
 Your addresses, phone number and email address, for forms that agents fill in: under **Settings → Your details**, or with `cloud-agents details`. Agents read them with `owner_details`, so they are not secret. The first address is the default, and a card is billed to it unless you pick another. A phone number is stored with its country code, and an agent gets it in each form a website may want (`src/phone.ts`).
