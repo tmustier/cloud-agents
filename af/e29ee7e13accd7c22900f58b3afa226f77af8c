@@ -3,3 +3,5 @@
 2027-01-02T07:48:12Z test:offline passed on afe29ee7e13accd7c22900f58b3afa226f77af8c by d89f9965-fdf8-4093-994b-db091f8cd41e in 1.8 min (https://github.com/tmustier/cloud-agents/actions/runs/53267991004); "test/offline.e2e.test.ts: sends the dot to Focus under a finger that opens the menu, where it becomes the count" failed once, known as #14, and passed alone
 
 2027-01-02T07:48:28Z test passed on afe29ee7e13accd7c22900f58b3afa226f77af8c by d89f9965-fdf8-4093-994b-db091f8cd41e in 2.6 min (https://github.com/tmustier/cloud-agents/actions/runs/53267991004)
+
+2027-01-02T07:48:28Z test:ui passed on afe29ee7e13accd7c22900f58b3afa226f77af8c by d89f9965-fdf8-4093-994b-db091f8cd41e in 2.5 min (https://github.com/tmustier/cloud-agents/actions/runs/53267991004)
