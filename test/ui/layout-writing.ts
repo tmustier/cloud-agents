@@ -77,11 +77,15 @@ const nameOf = (field: HTMLElement): string =>
   field.getAttribute("placeholder") ??
   field.className;
 
-async function settled(isSo: () => boolean): Promise<void> {
+/** Also one that still waits for its delay, such as that of a Focus card, which goes back 400 ms after its field was left. */
+const isToMove = () => document.getAnimations().some((one) => "transitionProperty" in one);
+
+/** Waits until `isSo` holds and `of`, or else what is written in, stays where it is. */
+async function settled(isSo: () => boolean, of?: HTMLElement): Promise<void> {
   let as = "";
   let since = performance.now();
   for (const until = since + TIMEOUT; performance.now() < until;) {
-    const { top, bottom } = spanOf(writtenIn() ?? document.body);
+    const { top, bottom } = spanOf(of ?? writtenIn() ?? document.body);
     const now = `${top} ${bottom} ${keyboardAt()} ${isSo()}`;
     if (now !== as || !isSo()) {
       as = now;
@@ -96,6 +100,22 @@ async function settled(isSo: () => boolean): Promise<void> {
   throw new Error(`Never settled: ${as}`);
 }
 
+const isPartOf = (field: HTMLElement, hit: Element | null): boolean =>
+  field.contains(hit) || hit?.closest("label")?.control === field;
+
+function pressOn(field: HTMLElement) {
+  const { left, bottom, width, height } = field.getBoundingClientRect();
+  return {
+    x: left + Math.min(width / 2, 60),
+    y: field.localName === "iframe" ? bottom - FIELD_IN_FRAME : bottom - Math.min(height / 2, LINE),
+  };
+}
+
+function isPressable(field: HTMLElement): boolean {
+  const { x, y } = pressOn(field);
+  return isPartOf(field, document.elementFromPoint(x, y));
+}
+
 /** Puts a field where the keyboard will come, as far as it scrolls that low, and says where a finger finds it. */
 export async function aimAt(which: number): Promise<{ x: number; y: number; name: string }> {
   writtenIn()?.blur();
@@ -108,14 +128,21 @@ export async function aimAt(which: number): Promise<{ x: number; y: number; name
   if (field === undefined) {
     throw new Error("A field went away");
   }
-  field.scrollIntoView({ block: "end", behavior: "instant" });
-  await settled(() => true);
-  const { left, bottom, width, height } = field.getBoundingClientRect();
-  return {
-    x: left + Math.min(width / 2, 60),
-    y: field.localName === "iframe" ? bottom - FIELD_IN_FRAME : bottom - Math.min(height / 2, LINE),
-    name: nameOf(field),
-  };
+  // What sticks to the end of a card covers what is scrolled there.
+  const lowest = { behavior: "instant", block: "end" } as const;
+  await settled(() => {
+    field.scrollIntoView(lowest);
+    if (!isPressable(field)) {
+      field.scrollIntoView({ ...lowest, block: "center" });
+    }
+    return !isToMove();
+  }, field);
+  if (!isPressable(field)) {
+    const { x, y } = pressOn(field);
+    const hit = document.elementFromPoint(x, y)?.outerHTML.slice(0, 90);
+    throw new Error(`A press on ${nameOf(field)} lands on ${hit}`);
+  }
+  return { ...pressOn(field), name: nameOf(field) };
 }
 
 /** In Safari on an iPhone on its side the keyboard would leave no line to write in: it stays away, and the page says why. */
@@ -168,7 +195,7 @@ export async function checkWritten(): Promise<Array<string>> {
     // agent-default (not a user rule): 2027-01-01 — inside the round ends of a field.
     for (const at of [from + 4, (from + to) / 2, to - 4]) {
       const hit = document.elementFromPoint(left + width / 2, at);
-      if (!field.contains(hit) && hit?.closest("label")?.control !== field) {
+      if (!isPartOf(field, hit)) {
         found.push(`Written at ${Math.round(at)} under ${hit?.outerHTML.slice(0, 90)}`);
       }
     }

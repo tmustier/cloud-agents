@@ -105,7 +105,7 @@ function inspect(raw: string) {
   }
   if (check === "test:layout") {
     const layout =
-      /^✗ (.+?, (?:\d+×\d+ \d+% (?:dark|light) [\w-]+(?: keyboard)?|on devices(?: keyboard)?, [\w ]+)) — /.exec(
+      /^✗ (.+?, (?:\d+×\d+ \d+% (?:dark|light) [\w-]+(?: keyboard)?(?: draft)?|on devices(?: keyboard)?(?: draft)?, [\w ]+|written in, [\w ]+(?:, \d+ px)?(?:, once turned)?))(?:: .+)? — /.exec(
         line,
       )?.[1];
     if (layout) {

@@ -220,6 +220,24 @@ it("keeps replayable layout and write cases without paths, browser errors or dup
       "test:loads: Focus",
     ]);
     expect(loads).not.toMatch(/private/);
+    const written = run(
+      "test:layout",
+      "node -e",
+      `
+      console.log("✓ Search, written in, iPhone: as it opens");
+      console.log("✗ Reply on a card, written in, iPhone on its side — /private/a.png");
+      console.log("✗ Reply on a card, written in, iPhone on its side: private question?, iOS says bar — /private/b.png");
+      console.log("✗ Search, written in, iPhone on its side in Safari, 338 px, once turned: as it opens — /private/c.png");
+      console.log("✗ Reply, on devices keyboard draft, Duo open — /private/d.png");
+      process.exitCode = 1;
+    `,
+    );
+    expect(casesIn(written)).toEqual([
+      "test:layout: Reply on a card, written in, iPhone on its side",
+      "test:layout: Search, written in, iPhone on its side in Safari, 338 px, once turned",
+      "test:layout: Reply, on devices keyboard draft, Duo open",
+    ]);
+    expect(written).not.toMatch(/private/);
     writeFileSync(
       join(cwd, "fake.mjs"),
       `
@@ -231,6 +249,7 @@ it("keeps replayable layout and write cases without paths, browser errors or dup
       }});
     `,
     );
+    rmSync(join(checks, "test-layout.log"));
     const layout = run(
       "test:layout",
       "node --import ./fake.mjs",
