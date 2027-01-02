@@ -41,6 +41,8 @@ import { suitesFor } from "./release-plan.ts";
 const LAST = ".wrangler/ci/last";
 // agent-default (not a user rule): 2027-01-01 — how often `--wait` looks.
 const LOOK_MS = 10_000;
+// agent-default (not a user rule): 2027-01-02 — how long GitHub, or the way to it, can be away meanwhile.
+const AWAY_MS = 600_000;
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
 
@@ -150,10 +152,18 @@ async function start(names: ReadonlyArray<string>, { times, at, waits }: How): P
 }
 
 async function ended(repo: string, id: number): Promise<RunState> {
+  let answered = Date.now();
   for (;;) {
-    const state = await stateOf(repo, id);
-    if (state.isOver) {
-      return state;
+    try {
+      const state = await stateOf(repo, id);
+      if (state.isOver) {
+        return state;
+      }
+      answered = Date.now();
+    } catch (error) {
+      if (Date.now() - answered > AWAY_MS) {
+        throw error;
+      }
     }
     await sleep(LOOK_MS);
   }
