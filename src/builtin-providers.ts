@@ -66,13 +66,7 @@ export const BUILTIN_SIGN_INS: ReadonlyArray<{
   { provider: "moonshotai", name: "Moonshot AI", signsIn: false, takesKey: true },
   { provider: "moonshotai-cn", name: "Moonshot AI CN", signsIn: false, takesKey: true },
   { provider: "nvidia", name: "NVIDIA", signsIn: false, takesKey: true },
-  {
-    provider: "openai",
-    name: "OpenAI",
-    subscription: "OpenAI (ChatGPT subscription)",
-    signsIn: true,
-    takesKey: true,
-  },
+  { provider: "openai", name: "OpenAI", signsIn: false, takesKey: true },
   {
     provider: "openai-codex",
     name: "OpenAI Codex",

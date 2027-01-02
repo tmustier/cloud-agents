@@ -36,11 +36,41 @@ function throughLender<TApi extends Api>(provider: Provider<TApi>): Provider<TAp
   return { ...provider, auth: { ...provider.auth, oauth: { ...oauth, toAuth } } };
 }
 
+/**
+ * Providers that take a key here and no sign-in, though Pi has one. OpenAI's leads to an address on the person's own
+ * computer, to be copied from a page that doesn't load, and it refuses any other. ChatGPT's plan is `openai-codex`,
+ * which signs in with a code.
+ */
+export const BY_KEY_ONLY: ReadonlySet<string> = new Set(["openai"]);
+
+/** Keeps a sign-in made by Pi and uploaded with `creds push` working, and begins none. */
+function withoutLogin(provider: Provider): Provider {
+  const { oauth } = provider.auth;
+  return oauth === undefined
+    ? provider
+    : {
+        ...provider,
+        auth: {
+          ...provider.auth,
+          oauth: {
+            ...oauth,
+            login: async () => {
+              throw new Error(
+                "OpenAI takes an API key here. To use a ChatGPT plan, sign in to openai-codex.",
+              );
+            },
+          },
+        },
+      };
+}
+
 /** One of Pi's providers as this server uses it. */
 export function adapted(provider: Provider): Provider {
   switch (provider.id) {
     case "anthropic":
       return throughLender(cachedForAnHour(provider));
+    case "openai":
+      return withoutLogin(provider);
     case "openai-codex":
       return providerWithLimitReasons(overEvents(provider));
     case "azure":

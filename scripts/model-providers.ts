@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Provider } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
-import { adapted } from "../src/provider-adapters.ts";
+import { adapted, BY_KEY_ONLY } from "../src/provider-adapters.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const OUT = "src/builtin-providers.ts";
@@ -31,11 +31,12 @@ function makers(): Array<{ module: string; name: string }> {
 }
 
 function signIn({ id, name, auth }: Provider) {
+  const oauth = BY_KEY_ONLY.has(id) ? undefined : auth.oauth;
   return {
     provider: id,
     name,
-    ...(auth.oauth?.isSubscription === true && { subscription: auth.oauth.name }),
-    signsIn: auth.oauth !== undefined,
+    ...(oauth?.isSubscription === true && { subscription: oauth.name }),
+    signsIn: oauth !== undefined,
     takesKey: auth.apiKey?.login !== undefined,
   };
 }
