@@ -57,15 +57,8 @@ describe("what a deployment's agents can do", () => {
       featureExtensions([...WITH_NOTES, sandboxOnly], hosts(target).hostFor).map(
         ({ name }) => name,
       );
-    expect(names("sandbox")).toEqual([
-      "feedback",
-      "audio",
-      "page-use",
-      "track-record",
-      "notes",
-      "sandbox-only",
-    ]);
-    expect(names("runner")).toEqual(["feedback", "audio", "page-use", "track-record", "notes"]);
+    expect(names("sandbox")).toEqual(["feedback", "audio", "page-use", "notes", "sandbox-only"]);
+    expect(names("runner")).toEqual(["feedback", "audio", "page-use", "notes"]);
   });
 
   it("refuses two features of one name, and a name that could not key its values", () => {

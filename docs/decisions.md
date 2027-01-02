@@ -34,8 +34,8 @@ SELECT kind, way, verdict, COUNT(*) FROM decisions WHERE verdict IS NOT NULL GRO
 
 ## What agents are shown
 
-The feature `track-record` ([features.md](features.md)) gives an agent that its owner started, as it starts, the
-counts of the four weeks before, in its instructions:
+The feature `track-record` ([features.md](features.md)), which is not yet in the standard list, gives an agent that
+its owner started, as it starts, the counts of the four weeks before, in its instructions:
 
 ```
 How your owner decided in the four weeks before you started, counted from the transcripts of all their agents, by what
