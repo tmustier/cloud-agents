@@ -91,6 +91,8 @@ export type ImageStore = {
   readBytes?(id: string): AsyncIterable<Uint8Array>;
   warm(ids: Iterable<string>): Promise<void>;
   carried(ids: Iterable<string>): void;
+  readonly hasRemovals?: boolean;
+  removal?(id: string): string | undefined;
 };
 
 export type ChunkKey = { imageId: string; seq: number };
@@ -99,6 +101,7 @@ export type ColdImages = {
   put(key: string, length: number, body: AsyncIterable<Uint8Array>): Promise<void>;
   get(key: string, start: number, length: number): Promise<ReadableStream<Uint8Array> | undefined>;
   key(): string;
+  erase?(key: string, start: number, length: number): Promise<void>;
 };
 
 export function r2ColdImages(bucket: R2Bucket, prefix: string): ColdImages {
@@ -120,11 +123,45 @@ export function r2ColdImages(bucket: R2Bucket, prefix: string): ColdImages {
       })();
       await Promise.all([bucket.put(key, readable), written]);
     },
+    async erase(key, start, length) {
+      const object = await bucket.get(key);
+      if (!object) {
+        return;
+      }
+      if (start === 0 && length === object.size) {
+        await object.body.cancel();
+        await bucket.delete(key);
+        return;
+      }
+      await this.put(key, object.size, withoutRange(object.body, start, length));
+    },
     async get(key, start, length) {
       const object = await bucket.get(key, { range: { offset: start, length } });
       return object?.body;
     },
   };
+}
+
+export async function* withoutRange(
+  body: AsyncIterable<Uint8Array>,
+  start: number,
+  length: number,
+): AsyncIterable<Uint8Array> {
+  let offset = 0;
+  for await (const bytes of body) {
+    const end = offset + bytes.length;
+    if (offset < start + length && end > start) {
+      const copy = bytes.slice();
+      copy.fill(0, Math.max(0, start - offset), Math.min(bytes.length, start + length - offset));
+      yield copy;
+    } else {
+      yield bytes;
+    }
+    offset = end;
+  }
+  if (offset < start + length) {
+    throw new Error("Incomplete image bundle");
+  }
 }
 
 type ChunkStorage = {
@@ -217,6 +254,7 @@ export class SqlImageStore implements ImageStore {
   readonly #recent: (() => AsyncIterable<EntryRecord>) | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   readonly #warming = new Map<string, Promise<void>>();
+  readonly #removed = new Map<string, string>();
   #isCooling = false;
   #isAskedAgain = false;
   #isRegistered = false;
@@ -243,12 +281,59 @@ export class SqlImageStore implements ImageStore {
          object TEXT, start INTEGER, length INTEGER, text INTEGER
        ) WITHOUT ROWID`,
     );
+    storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS removed_images (image_id TEXT PRIMARY KEY, note TEXT NOT NULL) WITHOUT ROWID",
+    );
+    for (const { image_id: id, note } of storage.sql
+      .exec("SELECT image_id, note FROM removed_images")
+      .toArray()) {
+      if (typeof id === "string" && typeof note === "string") {
+        this.#removed.set(id, note);
+      }
+    }
     storage.sql.exec("CREATE INDEX IF NOT EXISTS stored_images_used ON stored_images (used)");
     storage.sql.exec("CREATE INDEX IF NOT EXISTS stored_images_hot ON stored_images (hot, used)");
   }
 
+  get hasRemovals(): boolean {
+    return this.#removed.size > 0;
+  }
+
+  removal(id: string): string | undefined {
+    return this.#removed.get(id);
+  }
+
+  remove(id: string, note: string): Promise<void> {
+    const done = this.#queue.then(async () => {
+      const cold = this.#place(id)?.cold;
+      if (cold) {
+        if (!this.#cold?.erase) {
+          throw new Error("Cannot erase cold images here");
+        }
+        await this.#cold.erase(cold.object, cold.start, cold.length);
+      }
+      while (this.#warming.has(id)) {
+        await this.#warming.get(id);
+      }
+      this.#storage.transactionSync(() => {
+        this.#storage.sql.exec(
+          "INSERT OR IGNORE INTO removed_images (image_id, note) VALUES (?, ?)",
+          id,
+          note,
+        );
+        this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
+        this.#storage.sql.exec("DELETE FROM stored_images WHERE image_id = ?", id);
+      });
+      if (!this.#removed.has(id)) {
+        this.#removed.set(id, note);
+      }
+    });
+    this.#queue = done.catch(() => {});
+    return done;
+  }
+
   save(id: string, data: string, again = false): void {
-    if (again && this.#place(id) !== undefined) {
+    if (this.#removed.has(id) || (again && this.#place(id) !== undefined)) {
       return;
     }
     this.#storage.transactionSync(() => {
@@ -834,22 +919,53 @@ export function storedBlock(image: ImageContent, store: ImageStore, again = fals
   return { ...image, data: `stored:${id}:${image.data.length}` };
 }
 
-function storeImages<T extends Content>(
-  content: ReadonlyArray<T>,
+function storeImages(
+  content: ReadonlyArray<Content>,
   store: ImageStore,
   again = false,
-): ReadonlyArray<T | ImageContent> {
-  const result: Array<T | ImageContent> = [];
+): ReadonlyArray<Content> {
+  const result: Array<Content> = [];
   let changed = false;
   for (const block of content) {
-    if (block.type !== "image" || parseRef(block.data) !== undefined) {
+    if (block.type !== "image") {
       result.push(block);
       continue;
     }
-    result.push(storedBlock(block, store, again));
-    changed = true;
+    const saved = parseRef(block.data) ? block : storedBlock(block, store, again);
+    const next = store.hasRemovals ? retainedImage(saved, store) : saved;
+    result.push(next);
+    changed ||= next !== block;
   }
   return changed ? result : content;
+}
+
+export function storedImageId(image: ImageContent): string | undefined {
+  return parseRef(image.data)?.id;
+}
+
+function retainedImage(image: ImageContent, store: ImageStore): Content {
+  const id = storedImageId(image);
+  const note = id && store.removal?.(id);
+  return note ? { type: "text", text: note } : image;
+}
+
+function retainedContext(context: TranscriptContext, store: ImageStore): TranscriptContext {
+  if (!store.hasRemovals) {
+    return context;
+  }
+  return {
+    ...context,
+    messages: context.messages.map((message) =>
+      holdsBlocks(message)
+        ? {
+            ...message,
+            content: message.content.map((block) =>
+              block.type === "image" ? retainedImage(block, store) : block,
+            ),
+          }
+        : message,
+    ),
+  };
 }
 
 async function storeEntryImages(entry: EntryRecord, store: ImageStore): Promise<EntryRecord> {
@@ -1212,7 +1328,7 @@ export function providerWithImages<TApi extends Api>(
         }
         return provider.streamSimple(model, context, options);
       }
-      const fitted = fitContext(model, context);
+      const fitted = fitContext(model, retainedContext(context, store));
       store.carried(refsIn({ model: fitted.messages }).map(({ id }) => id));
       if (provider.id === INLINE_ONLY) {
         return afterwards(model, async () => {
@@ -1254,12 +1370,14 @@ export function providerWithOwnContext<TApi extends Api>(
   return {
     ...provider,
     stream: (model, context, options) => {
-      note(context);
-      return provider.stream(model, context, options);
+      const retained = retainedContext(context, store);
+      note(retained);
+      return provider.stream(model, retained, options);
     },
     streamSimple: (model, context, options) => {
-      note(context);
-      return provider.streamSimple(model, context, options);
+      const retained = retainedContext(context, store);
+      note(retained);
+      return provider.streamSimple(model, retained, options);
     },
   };
 }

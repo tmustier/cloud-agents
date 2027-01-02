@@ -66,4 +66,8 @@ it("checks route access from the latest record without decoding or sending the r
   expect(archived).not.toHaveProperty("sharing");
   expect(archived).not.toHaveProperty("needsYou");
   expect(archived?.archivedAt).toBe(9);
+  expect(control.agentForRoute(owner, "one", true)?.noImageCache).toBeUndefined();
+  control.disableImageCache("one");
+  expect(new Control(state, env).agentForRoute(owner, "one", true)?.noImageCache).toBe(true);
+  expect(control.agentForRoute(owner, "one")).toEqual(archived);
 });

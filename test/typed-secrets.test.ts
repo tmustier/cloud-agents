@@ -305,6 +305,10 @@ describe("what a tool printed after a secret was typed", () => {
     const cleaned = withoutTyped(snapshot, typed);
     expect(cleaned).toContain('"Card number" [required, ref=e430]: [CARD number]');
     expect(cleaned).toContain('"Security code" [required, ref=e432]: [CARD security code]');
+    expect(cleaned).toContain('"Expiry date" [required, ref=e431]: [CARD expiry]');
+    expect(withoutTyped("textbox: 03 / 30\ntextbox: 03 / 2030\nflight 203/30", typed)).toBe(
+      "textbox: [CARD expiry]\ntextbox: [CARD expiry]\nflight 203/30",
+    );
     expect(cleaned).toContain("Pay €7.37");
     expect(withoutTyped('{"cardnumber":"4242424242424242","cvc":"737"}\n', typed)).toBe(
       '{"cardnumber":"[CARD number]","cvc":"737"}\n',

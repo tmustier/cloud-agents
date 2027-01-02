@@ -23,6 +23,7 @@ import {
   Harness,
   MemoryStorage,
   ToolResultEntry,
+  ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import type { Storage } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -30,6 +31,7 @@ import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { int, obj, str } from "@earendil-works/pi-schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  SqlImageStore,
   carriedBy,
   uncompressed,
   storedBlock,
@@ -48,6 +50,8 @@ import {
 import type { ImageStore } from "../src/images.ts";
 import { audioBlock } from "../src/audio";
 import { modelProvider, providerWithModes } from "../src/models.ts";
+import { chunkStorage } from "./image-storage";
+import { transcriptImages } from "../src/transcript-images";
 import { chatGptSignIn } from "./chatgpt.ts";
 
 /** Everything `items` gives, in order. */
@@ -644,6 +648,93 @@ async function runReads(
 }
 
 const read = (path: string) => fauxToolCall("read", { path }, { id: path });
+
+const pictureCall = (args: Record<string, string | number | boolean>) =>
+  fauxAssistantMessage(fauxToolCall("transcript_images", args), { stopReason: "toolUse" });
+
+it("takes one tool picture out of the chat, its next request, and view_image while keeping the original file", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "images-"));
+  const env = new NodeExecutionEnv({ cwd });
+  const store = new SqlImageStore(chunkStorage().storage);
+  const storage = withStoredImages(new MemoryStorage(), store);
+  const registry = createRegistry();
+  const beforeRemoval = vi.fn(async () => {});
+  const query = transcriptImages({
+    async *entries(min) {
+      const { items } = await storage.scanEntries(
+        { conversationId: ROOT_CONVERSATION_ID, order: "ascending" },
+        100,
+        undefined,
+        BACKGROUND_CONTEXT,
+      );
+      yield* items.filter((item) => item.id >= min);
+    },
+    store: () => store,
+    beforeRemoval,
+    ready: async () => {},
+  });
+  registry.install(readImagesSafely(createCodingTools()));
+  registry.install(imagesExtension(store));
+  const { deferred, ...ready } = query;
+  expect(deferred).toBe(true);
+  registry.install(defineExtension({ name: "pictures", tools: [ready] }));
+  const faux = fauxProvider({ models: [{ id: "faux", input: ["text", "image"] }] });
+  const models = createModels();
+  models.setProvider(providerWithImages(faux.provider, store));
+  const harness = await Harness.open(
+    storage,
+    { models, registry, env: () => env },
+    BACKGROUND_CONTEXT,
+  );
+  const model = faux.getModel();
+  const root = await harness.root(BACKGROUND_CONTEXT, {
+    agent: { model: { provider: model.provider, modelId: model.id } },
+  });
+  const picture = pngOf(123, 234);
+  await writeFile(join(cwd, "picture.png"), picture);
+  let imageId = "";
+  let folder = "";
+  let number = 0;
+  let next: Array<string> = [];
+  faux.setResponses([
+    fauxAssistantMessage(read("picture.png"), { stopReason: "toolUse" }),
+    ({ messages }) => {
+      imageId = imagesIn(messages)[0]?.split(":")[1] ?? "";
+      return pictureCall({ save: true });
+    },
+    ({ messages }) => {
+      const text = JSON.stringify(messages.at(-1));
+      folder = /copied to (\/tmp\/transcript-images-[\da-f-]+)/.exec(text)?.[1] ?? "";
+      number = Number(/(\d+)-0.png/.exec(text)?.[1]);
+      return pictureCall({ remove: number, reason: "sensitive field" });
+    },
+    ({ messages }) => {
+      next = imagesIn(messages);
+      return fauxAssistantMessage(fauxToolCall("view_image", { id: imageId }), {
+        stopReason: "toolUse",
+      });
+    },
+    fauxAssistantMessage("done"),
+  ]);
+  try {
+    const submission = await root.submit({ type: "input", content: "Look." }, BACKGROUND_CONTEXT);
+    expect(await submission.wait(BACKGROUND_CONTEXT)).toMatchObject({ status: "done" });
+    const { messages } = await root.context(BACKGROUND_CONTEXT);
+    expect(JSON.stringify(messages)).toContain("Picture removed by this agent");
+    expect(JSON.stringify(messages)).toContain(`No stored image ${imageId}`);
+    expect(beforeRemoval).toHaveBeenCalledOnce();
+    expect(next).toEqual([]);
+    expect(imagesIn(messages)).toEqual([]);
+    expect(await readFile(join(folder, `${number}-0.png`))).toEqual(picture);
+    expect(await readFile(join(cwd, "picture.png"))).toEqual(picture);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+    await rm(cwd, { recursive: true });
+    if (folder) {
+      await rm(folder, { recursive: true });
+    }
+  }
+});
 
 describe("readImagesSafely", () => {
   it("waits for the command naming each picture, in either call order, before opening it", async () => {

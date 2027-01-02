@@ -5440,7 +5440,11 @@ export class Control extends DurableObject<Env> {
     this.#noteListChange(id);
   }
 
-  agentForRoute(owner: string, id: string): RouteAgent | undefined {
+  disableImageCache(id: string): void {
+    this.ctx.storage.kv.put(`noImageCache:${id}`, true);
+  }
+
+  agentForRoute(owner: string, id: string, image = false): RouteAgent | undefined {
     const row = this.ctx.storage.sql
       .exec<RouteRow>(
         `SELECT id, owner, sandbox_provider, sandbox_trial, model, status, target, pending_approvals, sharing, archived_at,
@@ -5450,7 +5454,14 @@ export class Control extends DurableObject<Env> {
         id,
       )
       .toArray()[0];
-    return row === undefined ? undefined : routeAgent(row);
+    if (row === undefined) {
+      return undefined;
+    }
+    const route = routeAgent(row);
+    if (image && this.ctx.storage.kv.get<boolean>(`noImageCache:${id}`)) {
+      route.noImageCache = true;
+    }
+    return route;
   }
 
   agent(owner: string, id: string): AgentRecord | undefined {
@@ -6335,7 +6346,7 @@ export type RouteAgent = Pick<
   | "archivedAt"
   | "unread"
   | "needsYou"
->;
+> & { noImageCache?: boolean };
 
 function routeAgent(row: RouteRow): RouteAgent {
   const status = parseRunState(row.status);

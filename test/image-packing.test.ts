@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { ImageCooling } from "../src/image-cooling.ts";
 import { ImagePacking } from "../src/image-packing.ts";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { expandBody, SqlImageStore, storedBlock } from "../src/images.ts";
+import { expandBody, SqlImageStore, storedBlock, withoutRange } from "../src/images.ts";
 import type { ChunkKey, ColdImages } from "../src/images.ts";
 import { chunkStorage, gather } from "./image-storage.ts";
 import { nodeSql } from "./node-sql.ts";
@@ -138,6 +138,15 @@ function coldBucket() {
       expect(bytes.length).toBe(length);
       objects.set(key, new Uint8Array(bytes));
     },
+    async erase(key, start, length) {
+      const bytes = objects.get(key);
+      if (bytes) {
+        const body = await this.get(key, 0, bytes.length);
+        if (body) {
+          await this.put(key, bytes.length, withoutRange(body, start, length));
+        }
+      }
+    },
     async get(key, start, length) {
       reads.push(`${key}@${start}+${length}`);
       const bytes = objects.get(key)?.subarray(start, start + length);
@@ -167,6 +176,29 @@ const hot = (database: DatabaseSync) =>
 
 describe("images no request will send again", () => {
   const keepTwo = { count: 2, size: 100_000_000 };
+
+  it("erases a picture from both stores, even across several pieces in a bundle, leaving its neighbours intact", async () => {
+    const { database, storage } = chunkStorage();
+    const { cold, objects } = coldBucket();
+    const store = new SqlImageStore(storage, cold);
+    const data = base64Of(950_000, 8);
+    store.save("first", "YQ==");
+    store.save("target", data);
+    store.save("last", "Yw==");
+    await store.cool({ count: 0, size: 0 }, true);
+    await store.warm(["target"]);
+    expect(hot(database)).toEqual(["target"]);
+    await store.remove("target", "note");
+    const reopened = new SqlImageStore(storage, cold);
+    reopened.save("target", data);
+    expect(reopened.removal("target")).toBe("note");
+    expect(hot(database)).toEqual([]);
+    expect(await whole(reopened, "target")).toBe("");
+    expect(await whole(reopened, "first")).toBe("YQ==");
+    expect(await whole(reopened, "last")).toBe("Yw==");
+    const bytes = [...objects.values()][0];
+    expect(bytes?.subarray(1, -1).every((value) => value === 0)).toBe(true);
+  });
 
   it("go to R2 together, read back the same, and leave only the newest in SQLite", async () => {
     const { database, storage } = chunkStorage();

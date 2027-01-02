@@ -338,6 +338,7 @@ import {
   tableNotes,
 } from "./session-query";
 import { roomAfter, roomFor } from "./answer-room";
+import { transcriptImages } from "./transcript-images";
 import { transcriptPage } from "./transcript-page";
 import type { TranscriptLine } from "./transcript-page";
 import type { AnswerRoom } from "./answer-room";
@@ -3492,7 +3493,7 @@ export class Agent extends DurableObject<Env> {
       name: TYPE_SECRET,
       deferred: true,
       description:
-        "Have the platform type one of your typed secrets, or what your owner gave you for one use from ask_owner's `fill`, into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
+        "Have the platform type one of your typed secrets, or what your owner gave you for one use from ask_owner's `fill`, into the page open in your sandbox's Chrome. The tool returns no secret and masks the fields with dots, but the page itself can reveal a value. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
       parameters: {
         type: "object",
         properties: {
@@ -3538,7 +3539,10 @@ export class Agent extends DurableObject<Env> {
           ticket: made.ticket,
           expectedFrameHost,
         });
-        return { isError: !ok, output: [{ type: "text", text: said }] };
+        return toolSays(
+          ok ? `${said} If a screenshot reveals a value, transcript_images can remove it.` : said,
+          !ok,
+        );
       },
     };
   }
@@ -3867,6 +3871,17 @@ export class Agent extends DurableObject<Env> {
   ): Array<ToolRegistration> {
     const inSandbox = target === "sandbox";
     return [
+      transcriptImages({
+        entries: (min) => this.#entriesFrom(min),
+        store: () => this.#images(),
+        ready: async () => {
+          await this.#sandboxReady();
+        },
+        beforeRemoval: async () => {
+          await (await this.#control()).disableImageCache(self);
+          this.ctx.storage.kv.put("removedImages", true);
+        },
+      }),
       {
         name: "owner_details",
         deferred: true,
@@ -7045,9 +7060,10 @@ export class Agent extends DurableObject<Env> {
         }
         const record = this.ctx.storage.kv.get<AgentRecord>("record");
         const isLegacy = record !== undefined && record.createdAt < Date.UTC(2026, 11, 24);
-        const storage = isLegacy
-          ? withStoredImages(raw, this.#images(), { fastScan: () => false })
-          : raw;
+        const storage =
+          isLegacy || this.ctx.storage.kv.get<boolean>("removedImages") === true
+            ? withStoredImages(raw, this.#images(), { fastScan: () => false })
+            : raw;
         const entries: EntryPageReader = (query, limit) =>
           storage.scanEntries(
             { ...query, conversationId: ROOT_CONVERSATION_ID },
@@ -7469,7 +7485,10 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #entryForImage(id: number): Promise<EntryRecord | undefined> {
-    if (this.#submissions !== undefined) {
+    if (
+      this.#submissions !== undefined ||
+      this.ctx.storage.kv.get<boolean>("removedImages") === true
+    ) {
       return this.#entry(id);
     }
     try {

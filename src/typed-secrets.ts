@@ -134,8 +134,15 @@ export function withoutTyped(output: string, secrets: ReadonlyArray<TypedSecret>
       return cleaned;
     }
     const spaced = new RegExp(card.number.split("").join(String.raw`[\s-]*`), "g");
+    const expiry = new RegExp(
+      String.raw`(?<!\d)${card.month}[ \t]*[/\-][ \t]*(?:${card.year}|${card.year.slice(2)})(?=["']?[ \t]*$)`,
+      "gm",
+    );
     return without(
-      without(cleaned, card.number, `${name} number`, spaced),
+      without(cleaned, card.number, `${name} number`, spaced).replaceAll(
+        expiry,
+        `[${name} expiry]`,
+      ),
       card.code,
       `${name} security code`,
     );

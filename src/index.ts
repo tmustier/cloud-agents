@@ -304,17 +304,21 @@ function forRoute(
   owner: string,
   id: string,
   defaultOwner: string,
+  image = false,
 ): Promise<RouteAgent | undefined> {
-  return readThroughDeploy(() => askForRoute(controlForOwner(owner, defaultOwner), owner, id));
+  return readThroughDeploy(() =>
+    askForRoute(controlForOwner(owner, defaultOwner), owner, id, image),
+  );
 }
 
 async function askForRoute(
   control: ReachedAgent["control"],
   owner: string,
   id: string,
+  image: boolean,
 ): Promise<RouteAgent | undefined> {
   try {
-    return await control.agentForRoute(owner, id);
+    return await control.agentForRoute(owner, id, image);
   } catch (error) {
     if (!missingMethod(error, "agentForRoute")) {
       throw error;
@@ -327,15 +331,16 @@ async function reachAgent(
   person: string,
   id: string,
   defaultOwner: string,
+  image = false,
 ): Promise<ReachedAgent | undefined> {
-  const record = await forRoute(person, id, defaultOwner);
+  const record = await forRoute(person, id, defaultOwner, image);
   if (record !== undefined) {
     return { record, access: "owner", control: controlForOwner(person, defaultOwner) };
   }
   const sharers = await readThroughDeploy(async () => getDirectory().sharers(person));
   const shared = await Promise.all(
     sharers.map(async (sharer) => {
-      const theirs = await forRoute(sharer, id, defaultOwner);
+      const theirs = await forRoute(sharer, id, defaultOwner, image);
       const access = theirs === undefined ? undefined : accessTo(theirs, person);
       return theirs === undefined || access === undefined
         ? undefined
@@ -2345,7 +2350,10 @@ async function answerApi(
         return json({ ...record, operationId }, created ? 201 : 200);
       }
       const id = parts[1];
-      const reached = id === undefined ? undefined : await reachAgent(owner, id, env.OWNER);
+      const reached =
+        id === undefined
+          ? undefined
+          : await reachAgent(owner, id, env.OWNER, parts[4] === "images");
       if (id === undefined || reached === undefined) {
         return json({ error: "no such agent" }, 404);
       }
@@ -2615,9 +2623,10 @@ async function answerApi(
             return json({ error: "an image index is required" }, 400);
           }
           const thumbVariant = parseThumbVariant(url.searchParams.get("as"));
-          const cacheKey = request.headers.has("range")
-            ? undefined
-            : entryImageCacheKey(owner, id, number, image, thumbVariant ?? "full");
+          const cacheKey =
+            agentRecord.noImageCache || request.headers.has("range")
+              ? undefined
+              : entryImageCacheKey(owner, id, number, image, thumbVariant ?? "full");
           return await cachedMedia(
             cacheKey,
             async () => {
