@@ -1,8 +1,3 @@
-/**
- * Safe public image mirroring and optional Google Places enrichment for native map views.
- * Runs in stateless `Egress` so `GOOGLE_PLACES_API_KEY` stays in `Control` and never enters `Agent` or sandboxes.
- */
-
 import { isJsonObject } from "./parse.ts";
 
 export type MirroredImage = {
@@ -92,7 +87,6 @@ function isPrivateHost(hostname: string): boolean {
   return isPrivateIpv4(host);
 }
 
-/** Validates that `raw` is a public `https:` URL safe to fetch from the Worker. */
 export function parsePublicHttpsUrl(
   raw: string,
   blockedHosts: ReadonlyArray<string | undefined> = [],
@@ -128,7 +122,6 @@ export function parsePublicHttpsUrl(
   return url;
 }
 
-/** Inspects leading magic bytes to verify an image buffer is PNG, JPEG, WebP, or GIF. */
 export function sniffImageType(bytes: Uint8Array): string | undefined {
   if (bytes.byteLength < 12) {
     return undefined;
@@ -240,7 +233,6 @@ export type FetchImageOptions = {
   fetchImpl?: typeof fetch;
 };
 
-/** Fetches a public `https:` image with redirect validation, size cap, and magic-byte verification. */
 export async function fetchPublicImage(
   rawUrl: string,
   options: FetchImageOptions = {},
@@ -324,10 +316,6 @@ export async function fetchPublicImage(
   return { error: "too many redirects" };
 }
 
-/**
- * Looks up a place via Google Places API (New) to retrieve its canonical Google Maps URL
- * and (when requested) a mirrored venue photo.
- */
 export async function enrichPlaceWithGooglePlaces(
   query: PlaceEnrichQuery,
   apiKey: string,
@@ -481,7 +469,6 @@ const META_IMAGE_PRIORITY = new Map<string, number>([
   ["twitter:image:src", 3],
 ]);
 
-/** Extracts prioritized public `https:` preview image URLs (`og:image` / `twitter:image`) from HTML. */
 export function extractPageImageUrls(
   html: string,
   baseUrl: URL,
@@ -528,7 +515,6 @@ export function extractPageImageUrls(
   return out;
 }
 
-/** Fetches a venue page's OpenGraph/Twitter preview image when no explicit place photo was supplied. */
 export async function fetchPagePreviewImage(
   pageUrl: string,
   options: FetchImageOptions = {},

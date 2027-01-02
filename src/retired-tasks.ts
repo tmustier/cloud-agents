@@ -1,7 +1,7 @@
 import { defineExtension, defineTask } from "@earendil-works/pi-durable";
 import type { YieldDecision } from "@earendil-works/pi-durable";
 
-/** Pi leaves a stored task that nothing defines waiting for good, and its run with it. An answer that a second reader was at when it was taken out stands as it is. */
+// Pi leaves a stored task that no code defines pending for good, and its run with it.
 export function retiredTasks() {
   return defineExtension({
     name: "retired-tasks",

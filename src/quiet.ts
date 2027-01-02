@@ -47,9 +47,6 @@ function keeps({
   );
 }
 
-/**
- * Every active member of each quiet family, descendants first. An agent whose parent is archived heads its own family.
- */
 export function quietFamilies<T extends Resting>(agents: ReadonlyArray<T>, now: number): Array<T> {
   const descendants = familiesOf(agents);
   const byId = new Map(agents.map((agent) => [agent.id, agent]));

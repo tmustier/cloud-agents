@@ -1,10 +1,7 @@
 import type { AgentTarget } from "./runner-protocol";
 
-/** What an owner wants of every agent. */
 export type Instructions = {
-  /** From the published file at `SHARED_INSTRUCTIONS_URL`. */
   shared?: string;
-  /** The owner's own, which count where the two differ. */
   personal?: string;
 };
 
@@ -23,10 +20,8 @@ export async function fetchInstructions(url: string): Promise<string> {
   return text;
 }
 
-/** Sections about sharing a Mac with its owner, which only an agent on a runner does. */
 const ON_A_MAC = new Set(["working locally"]);
 
-/** `markdown` without its second-level sections named in `left`, compared in lower case. */
 export function withoutSections(markdown: string, left: ReadonlySet<string>): string {
   let skipping = false;
   let fenced = false;

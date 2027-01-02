@@ -10,16 +10,15 @@ import { SUMMARY } from "./antigravity/conversation.ts";
 import { headedSource, isEvent, NO_REPLY, textOf } from "./outcome.ts";
 import { isOnePiece, REPEATED_CHARS } from "./repeats.ts";
 
-/** pi-durable asks again after an error it knows as passing, which it tells by words such as "stream was interrupted". */
+// pi-durable retries after an error it recognises as transient by words such as "stream was interrupted".
 export const REPEATED_ITSELF =
   "The model got stuck repeating itself, so its stream was interrupted.";
 
 const STARTS_SILENT = new RegExp(`^\\s*${NO_REPLY}(?![A-Z_])`);
 
-// On a line of its own, or right behind a sentence, as Gemini writes it.
+// On a line of its own, or right after a sentence, as Gemini writes it.
 const ENDS_SILENT = new RegExp(`(?:\\n\\s*|(?<=[^\\s\\w\`]))${NO_REPLY}\\s*$`);
 
-/** Where each message comes from that the model has yet to answer, newest first. `ofRun` says it for those compacted. */
 function sourcesOf(
   messages: ReadonlyArray<Message>,
   ofRun: () => string | undefined,
@@ -56,14 +55,6 @@ const withText = (message: AssistantMessage, text: string): AssistantMessage => 
   };
 };
 
-/**
- * `message`, which calls no tool, as it was meant when it has `NO_REPLY` and more; undefined when it is fine as it is.
- *
- * - Nothing but `NO_REPLY` is left of one that begins with it, unless the owner asked: they may ask what it is.
- * - A line of status before it goes too when nothing but news waits for an answer. It would pass for an answer, and
- *   have a thread come back to its owner who had read it.
- * - Anything else before it is an answer, which keeps its words and loses the `NO_REPLY`.
- */
 function asMeant(
   message: AssistantMessage,
   sources: ReadonlyArray<string>,
@@ -85,15 +76,8 @@ function asMeant(
   return withText(message, isNews && isStatus ? NO_REPLY : said);
 }
 
-/**
- * `provider`, whose replies keep nothing that a model only rambles, since it takes that up again from the conversation:
- * after `NO_REPLY` and a stray word, about half of GPT's next ones had such a word too, until one never ended.
- *
- * - What is beside `NO_REPLY` goes, or the `NO_REPLY` itself, as `asMeant` has it. `sourceOfRun` says what the run
- *   answers, for when the conversation no longer does.
- * - A reply fails once it only repeats itself, instead of going on to its output limit and passing for an answer. What a
- *   tool is called with may repeat: a file can.
- */
+// After `NO_REPLY` and a stray word, about half of GPT's next replies had such a word too, until one never ended, so a
+// reply keeps nothing that a model only rambles.
 export function providerWithoutRambling<TApi extends Api>(
   provider: Provider<TApi>,
   sourceOfRun: () => string | undefined = () => undefined,

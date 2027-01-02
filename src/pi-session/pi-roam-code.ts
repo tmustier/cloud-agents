@@ -1,4 +1,4 @@
-/** Stands in for Pi Roam's module of the same name, which finds its own files on disk. A Worker has none. */
+// Replaces Pi Roam's module of the same name, which reads its own files from disk. A Worker has no disk.
 export const PI_ROAM_CODE = {
   root: "/",
   plugins: "/",

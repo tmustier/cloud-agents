@@ -65,16 +65,12 @@ const MENTIONS_MS = 60_000;
 
 export type SessionSource = {
   readonly durable: Harness;
-  /** How long the connection stays open once nothing of Pi's uses it and the agent does not work. */
   readonly idleMs: number;
-  /** Whether the agent has a provider of this name, so its models can run here. */
   readonly hasProvider: (provider: string) => boolean;
   readonly model: (provider: string, id: string) => Model<Api> | undefined;
   readonly env: () => ExecutionEnv;
-  /** An entry with the image data its transcript only refers to. */
   readonly withImageData: (entry: EntryRecord) => Promise<EntryRecord>;
   readonly onMessage: (text: string) => void;
-  /** The model chosen last for the main conversation, by Pi or by another client. */
   readonly choice: ChoiceKeeper;
   readonly onWake: (listener: (wake: Wake) => void) => () => void;
   readonly onError: (what: string, error: unknown) => void;
@@ -83,9 +79,7 @@ export type SessionSource = {
 export type Choice = { provider: string; model: string; thinking: string };
 
 export type ChoiceKeeper = {
-  /** What another client chose and Pi doesn't show yet. */
   readonly elsewhere: () => Choice | undefined;
-  /** What Pi's own setting last was. */
   readonly inPi: () => Choice | undefined;
   readonly fromPi: (choice: Choice) => Promise<void>;
   readonly onElsewhere: (listener: () => void) => () => void;
@@ -107,7 +101,6 @@ function principalKey(principal: PiRoamPrincipal): string {
   }
 }
 
-/** Serves Pi's session protocol for one agent's harness, so Pi's own coding chat works against it. */
 export async function connectSession(
   id: string,
   socket: WebSocketLike,
@@ -151,7 +144,6 @@ const sessionsFacet = defineFacet((host) => {
   serveNaming(host);
 });
 
-/** What Pi reads of a message's mentions and attached files. Skills, models and things need parts not served here. */
 const mentionsFacet = defineFacet((host, self) => {
   host.serve(MentionExpanders, {
     compose: (table, context) =>
@@ -245,7 +237,6 @@ function contributeHarness(
   const wake = durable.wake();
   const active = self.writable(wake.active);
   const deadline = self.writable<Deadline>(deadlineOf(wake));
-  // Unlike a worker on Pi's machine, the agent wakes itself at its deadline: only its work keeps Pi connected.
   self.contribute(
     WorkerBusy,
     self.derive([active], ([now]) => (now ? 1 : 0)),
@@ -302,7 +293,6 @@ function contributeHarness(
     };
   };
 
-  /** Pi's name for `choice`, if it offers that model through the same provider. */
   const offeredInPi = async (choice: Choice, context: Ctx<PiRoamPrincipal>) => {
     const rows = (await models.list?.({}, context)) ?? [];
     const thinking = parseThinking(choice.thinking);
@@ -329,7 +319,6 @@ function contributeHarness(
     }
   };
 
-  /** Whether another client chose the main conversation's model since Pi last did, which Pi is then told. */
   const chosenElsewhere = async (known: KnownSettings, context: Ctx<PiRoamPrincipal>) => {
     const own = known.conversations.get(known.main)?.model ?? known.model;
     if (own === null) {

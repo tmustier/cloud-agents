@@ -1,4 +1,3 @@
-/** What a device shows once its sign-in has ended: only that something waits, not what or from whom. */
 export const SIGNED_OUT_PUSH = {
   title: "Agents",
   body: "An agent has something for you. Sign in to see it.",

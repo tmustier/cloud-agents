@@ -7,15 +7,10 @@ const POLL_MS = 15_000;
 // Sandbox starts took up to 24 s in live tests.
 const STARTING_MS = 60_000;
 
-/** How long until a run that began `age` ms ago is looked at again. */
 export function pollDelay(age: number): number {
   return Math.min(POLL_MS, Math.max(FIRST_POLL_MS, age / 4));
 }
 
-/**
- * Whether a run whose container doesn't run is still starting rather than lost: a container is only lost once it was
- * seen to stop, or once it had long enough to start.
- */
 export function isStarting(age: number, sawItStop: boolean): boolean {
   return !sawItStop && age < STARTING_MS;
 }

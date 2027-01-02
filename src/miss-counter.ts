@@ -47,31 +47,26 @@ function keptForMs(provider: string): number {
 const LEAST_TOKENS = 2000;
 const LEAST_SHARE = 0.05;
 
-/** What tells whether, and why, the next request can't use the cache of this one. */
 export type Sent = {
   session: string;
   at: number;
   provider: string;
-  /** With its thinking level, as Anthropic's cache holds for one only. */
+  // With its thinking level, as Anthropic caches for one level only.
   model: string;
-  /** When the first message after the instructions was written: a summary's, once there is one. */
   start: number | undefined;
   pictures: number;
   instructions: string;
   tools: string;
 };
 
-/** `restedAt`: when the agent last asked by itself, once its cache was renewed since. */
 export type Answered = Sent & { prompt: number; restedAt?: number };
 
-/** All that a request to keep a cache warm adds to the chat. Nobody reads the answer. */
 export const RENEWAL =
   "[This message is from the platform and keeps the cache warm. Answer with a dot.]";
 
 const isRenewal = ({ messages }: Pick<TranscriptContext, "messages">): boolean =>
   messages.at(-1)?.role === "user" && messages.at(-1)?.content === RENEWAL;
 
-/** Why, of the causes that the provider itself may know better, such as a client opened anew. */
 export function causeOf(before: Sent, now: Sent, known?: MissCause): MissCause {
   if (now.start !== before.start) {
     return "compaction";
@@ -105,10 +100,8 @@ const KNOWN: ReadonlyArray<MissCause> = ["restarted", "instructions", "tools"];
 const numberIn = (value: JsonObject, key: string): number =>
   typeof value[key] === "number" ? value[key] : 0;
 
-/**
- * The requests that made `message`: those the provider lists in its diagnostic `requests`, as the Antigravity CLI
- * takes several for some answers and none for others, or else the message's own.
- */
+// The Antigravity CLI makes several requests for some answers and none for others, and lists them in its diagnostic
+// `requests`.
 export function requestsOf(
   message: Pick<AssistantMessage, "usage" | "diagnostics">,
 ): Array<Request> {
@@ -142,7 +135,6 @@ export function requestsOf(
   });
 }
 
-/** What of the `before` tokens of the request before was read again; undefined when next to nothing was. */
 export function missedOf(
   before: number,
   usage: Used,
@@ -187,7 +179,6 @@ function sentOf(
 const SENT_KEY = "cacheSent";
 const MISSES_KEY = "cacheMisses";
 
-/** Counts what an agent's own chat makes its providers read again, by model and cause. */
 export class CacheMisses {
   readonly #kv: Pick<SyncKvStorage, "get" | "put">;
   readonly #onAnswered: () => void;
@@ -197,12 +188,10 @@ export class CacheMisses {
     this.#onAnswered = onAnswered;
   }
 
-  /** All so far; undefined while there are none. */
   get total(): MissesByModel | undefined {
     return this.#kv.get<MissesByModel>(MISSES_KEY);
   }
 
-  /** The latest request of the chat; undefined before the first. */
   get last(): Answered | undefined {
     return this.#kv.get<Answered>(SENT_KEY);
   }
@@ -237,7 +226,6 @@ export class CacheMisses {
     const prompt = promptOf(lastRequest);
     const { last } = this;
     if (last === undefined || last.session !== sent.session || last.at <= sent.at) {
-      // A summary is asked for at the end of the chat, and the next request goes on without that question.
       this.#kv.put(
         SENT_KEY,
         isSummary && last !== undefined ? { ...last, at: sent.at } : { ...sent, prompt },
@@ -264,7 +252,6 @@ export class CacheMisses {
     }
   }
 
-  /** `provider`, whose answers in a chat are counted. Requests that use no cache, such as a summary's own, are not. */
   wrap<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
     return {
       ...provider,

@@ -16,7 +16,7 @@ export type InProcessApiCaller = (request: Request, url: URL) => Promise<Respons
 
 const NO_STORE = { "cache-control": "no-store" };
 
-/** Validates the HTTP Origin header per MCP Streamable HTTP spec, rejecting cross-origin browser requests. */
+// The MCP Streamable HTTP spec requires rejecting cross-origin browser requests by their Origin header.
 export function isAllowedMcpOrigin(origin: string | null, url: URL, env: WorkerMcpEnv): boolean {
   if (origin === null) {
     return true;
@@ -56,7 +56,6 @@ function negotiatedVersionFrom(request: Request, parsed: unknown): string {
   return DEFAULT_PROTOCOL_VERSION;
 }
 
-/** Handles stateless Streamable HTTP MCP requests (`POST /mcp`) by invoking `answerApi` in-process. */
 export async function handleMcpHttp(
   request: Request,
   url: URL,

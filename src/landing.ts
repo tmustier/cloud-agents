@@ -5,25 +5,17 @@ import { parseRepo } from "./project.ts";
 import type { AskGitHub } from "./project.ts";
 import type { Sql } from "./sql.ts";
 
-/** A branch that ends in a commit an agent made, as its sandbox last had it. */
 export type BranchHead = {
-  /** `owner/name` on GitHub. */
   repo: string;
   branch: string;
   head: string;
-  /** Whether the sandbox knows of a branch on GitHub with that commit. A clone of one branch doesn't, for the others it pushed. */
   pushed: boolean;
 };
 
-/**
- * How far a branch got. `pushed` is on GitHub but not on the default branch, `merged` is on the default branch, and
- * `released` is on the branch a repository releases from.
- */
 export type Stage = "unpushed" | "pushed" | "open" | "closed" | "merged" | "released";
 
 export type KnownStage = Exclude<Stage, "unpushed">;
 
-/** Explicit polling and visibility state of a tracked branch, replacing overloaded `stage IS NULL`. */
 export type LandingPollState =
   | { readonly kind: "unpushed_unchecked" }
   | { readonly kind: "unpushed_retrying"; readonly checkedAt?: number }
@@ -38,14 +30,11 @@ export type LandingPollState =
       readonly checkedAt: number;
     };
 
-/** How far a branch an agent committed to has got, as GitHub last said. */
 export type Landing = {
   repo: string;
   branch: string;
   stage: Stage;
-  /** Its pull request, if it has one. */
   pull?: number;
-  /** Nothing more is expected: it is as far as its repository takes work, or its pull request was closed. */
   over: boolean;
 };
 
@@ -171,7 +160,6 @@ export function landingDueAt(state: LandingPollState, reportedAt: number): numbe
   }
 }
 
-/** Where a repository's work ends up. */
 export type FinishLine = { main: string; release?: string };
 
 // agent-default (not a user rule): 2026-12-26 — a repository with a branch of this name releases from it.
@@ -181,7 +169,6 @@ const MAX_BRANCHES = 30;
 const MAX_NAME = 255;
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** Reads the output of `src/branches.py`, which a sandbox could have tampered with. */
 export function parseBranchHeads(text: string): Array<BranchHead> {
   const value: unknown = JSON.parse(text);
   const heads: Array<BranchHead> = [];
@@ -241,7 +228,6 @@ export async function finishLineOf(repo: string, ask: AskGitHub): Promise<Finish
 
 const GITHUB_PAGE = 100;
 
-/** A cherry-pick or a rebase keeps who wrote a commit, when, and the message. */
 type Authored = { sha: string; date: string; key: string };
 
 function authoredOf(entry: JsonObject): Authored | undefined {
@@ -256,7 +242,6 @@ function authoredOf(entry: JsonObject): Authored | undefined {
   return { sha, date, key: JSON.stringify([author["email"], date, title]) };
 }
 
-/** What a commit changes, whatever the lines it is at. */
 async function changeOf(repo: string, sha: string, ask: AskGitHub): Promise<string> {
   const commit = await objectFrom(await ask(`/repos/${repo}/commits/${sha}`), sha);
   const files = Array.isArray(commit["files"]) ? commit["files"].filter(isJsonObject) : [];
@@ -271,10 +256,8 @@ async function changeOf(repo: string, sha: string, ask: AskGitHub): Promise<stri
   ]);
 }
 
-/** `missing` are the commits the branch lacks up to a commit, unless there are more than GitHub names at once. */
 type Comparison = { holds: boolean; missing?: Array<Authored> };
 
-/** How `branch` stands to the commit `sha`; undefined when GitHub knows no such commit. */
 async function compare(
   repo: string,
   branch: string,
@@ -298,7 +281,6 @@ async function compare(
   };
 }
 
-/** The newest commit on `branch` that `missing` came in by, if each is there as a copy that changes the same. */
 async function copyOn(
   repo: string,
   branch: string,
@@ -348,7 +330,6 @@ type Pull = {
   mergedAs?: string;
 };
 
-/** The pull requests from `branch`, newest first. */
 async function pullsFrom(repo: string, branch: string, ask: AskGitHub): Promise<Array<Pull>> {
   const owner = repo.slice(0, repo.indexOf("/"));
   const head = encodeURIComponent(`${owner}:${branch}`);
@@ -376,7 +357,6 @@ async function pullsFrom(repo: string, branch: string, ask: AskGitHub): Promise<
   return pulls;
 }
 
-/** The pull request that carries `head`: the one that ends in it, or the newest if `head` is part of that. */
 async function pullOf(
   { repo, branch, head }: BranchHead,
   ask: AskGitHub,
@@ -390,7 +370,6 @@ async function pullOf(
   return (await compare(repo, newest.head, head, ask))?.holds === true ? newest : undefined;
 }
 
-/** Asks GitHub how far a branch has got. Throws when GitHub can't say now. */
 export async function findLanding(
   branch: BranchHead,
   line: FinishLine,
@@ -470,7 +449,6 @@ const isKnownStage = (value: string | null): value is KnownStage =>
   value !== null && KNOWN_STAGES.has(value);
 const UNPUSHED: Stage = "unpushed";
 
-/** Reads explicit `LandingPollState`, lazily migrating legacy rows without `poll_state`. */
 export function readLandingPollState(
   row: Pick<LandingRow, "pushed" | "stage" | "pull" | "over" | "checked_at" | "poll_state">,
 ): LandingPollState {
@@ -540,14 +518,12 @@ function columnsOf(state: LandingPollState): LandingColumns {
   }
 }
 
-/** The branches agents committed to, and how far GitHub last said each has got. */
 export class LandingBook {
   readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: Sql;
   readonly #ask: () => AskGitHub | undefined;
   readonly #isArchived: (agentId: string) => boolean;
 
-  /** `ask` gives nothing while the owner has no GitHub login. An archived agent's branches are left as they are. */
   constructor(
     sql: Sql,
     ask: () => AskGitHub | undefined,
@@ -576,12 +552,6 @@ export class LandingBook {
     sql.exec("CREATE INDEX IF NOT EXISTS landings_open ON landings (reported_at) WHERE over = 0");
   }
 
-  /**
-   * Takes what an agent's sandbox says its branches are now. A branch it no longer names stays as it was if GitHub
-   * had its commit, and is forgotten if the commit was only ever in the sandbox. A commit that was pushed stays
-   * pushed: the sandbox forgets where GitHub had it when the branch is deleted there after a merge. One the
-   * sandbox knows no copy of counts as not pushed until GitHub says it has it, which is asked once for every report.
-   */
   report(agentId: string, heads: ReadonlyArray<BranchHead>, now: number): void {
     const named = new Set(heads.map(({ repo, branch }) => `${repo} ${branch}`));
     for (const row of this.#rows(agentId)) {
@@ -644,7 +614,6 @@ export class LandingBook {
     }
   }
 
-  /** What is known of each agent's branches, by agent. */
   all(agentId?: string): Map<string, Array<Landing>> {
     const found = new Map<string, Array<Landing>>();
     for (const row of this.#rows(agentId)) {
@@ -656,7 +625,6 @@ export class LandingBook {
     return found;
   }
 
-  /** A close invalidates an open label. Only the branch comparison can say whether it reached main or release. */
   closed(repo: string, pull: number, closure: PullClosure): boolean {
     const tracked = this.#sql
       .exec(
@@ -737,13 +705,11 @@ export class LandingBook {
     return "new";
   }
 
-  /** When the next branch is due to be asked about; undefined when none is, or there is no GitHub login to ask with. */
   nextLookAt(): number | undefined {
     const due = this.#ask() === undefined ? [] : this.#open().map(({ due }) => due);
     return due.length === 0 ? undefined : Math.min(...due);
   }
 
-  /** Asks GitHub about every branch that is due. One that GitHub can't speak of now is asked about again later. */
   async look(now: number): Promise<void> {
     const ask = this.#ask();
     if (ask === undefined) {
@@ -823,7 +789,6 @@ export class LandingBook {
     );
   }
 
-  /** The branches GitHub may yet say something new about. One it said it lacks changes only when its agent works again. */
   #open(): Array<{ row: LandingRow; state: LandingPollState; due: number }> {
     const open: Array<{ row: LandingRow; state: LandingPollState; due: number }> = [];
     for (const row of this.#sql
@@ -854,12 +819,8 @@ export class LandingBook {
   }
 }
 
-/**
- * The job that asks GitHub again. A Durable Object's capabilities share one set of job ids, so each id names its
- * capability.
- */
+// A Durable Object's capabilities share one namespace of job ids, so each id names its capability.
 export const LOOK = "landings:look";
-/** What the job was called in the release that brought it, which is the id of GitHub watches' own job. */
 const FORMER_LOOK = "look";
 // agent-default (not a user rule): 2026-12-26 — how long one round of questions to GitHub may take before it counts as hung.
 const HUNG_S = 10 * 60;
@@ -872,11 +833,9 @@ type Jobs = {
     singleflight: boolean;
     hungTimeoutSeconds: number;
   }): Promise<object>;
-  /** Only a job of the capability that asks is cancelled. */
   cancel(id: string): Promise<boolean>;
 };
 
-/** Plans the next look for `next`, in place of one planned before; none when nothing is due. */
 export async function planLook(jobs: Jobs, next: number | undefined, now: number): Promise<void> {
   await jobs.cancel(FORMER_LOOK);
   if (next !== undefined) {

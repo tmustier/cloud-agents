@@ -1,10 +1,9 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
 
-/** A commit an agent put on GitHub, by its repository's `owner/name` in lower case. */
 export type Push = { repo: string; sha: string };
 
-/** A pull request merged through GraphQL, whose answer doesn't name the commit. */
+// GitHub's GraphQL response to a merge doesn't name the commit.
 export type Merge = { pullRequest: string };
 
 const REPO = String.raw`([\w.-]+\/[\w.-]+?)`;
@@ -19,10 +18,6 @@ const NONE = "0".repeat(40);
 const isCommit = (sha: JsonObject[string] | undefined): sha is string =>
   typeof sha === "string" && SHA.test(sha) && sha !== NONE;
 
-/**
- * What the agent puts on GitHub with `request`, once its answer is there; undefined for a request that puts nothing.
- * Reads copies of both, so call this before the request is sent, and what it returns before the answer is passed on.
- */
 export function pushesIn(
   request: Request,
 ): ((response: Response) => Promise<Array<Push | Merge>>) | undefined {
@@ -80,7 +75,6 @@ function mergeIn(asked: string): Array<Merge> {
     : [];
 }
 
-/** GitHub's answer about a pull request, as the commit it was merged as. */
 export function mergedIn(answer: string): Push | undefined {
   const { data } = jsonOf(answer);
   const node = isJsonObject(data) ? data["node"] : undefined;
@@ -91,7 +85,6 @@ export function mergedIn(answer: string): Push | undefined {
   return isCommit(sha) && typeof repo === "string" ? { repo: repo.toLowerCase(), sha } : undefined;
 }
 
-/** Git's push begins with a line for each branch, `<old> <new> <name>`, up to a `0000`; what is pushed follows. */
 export async function receivedCommits(
   body: ReadableStream<Uint8Array> | null,
 ): Promise<Array<string>> {
@@ -125,7 +118,8 @@ export async function receivedCommits(
       }
     }
   } finally {
-    // The rest is the pack, which only GitHub needs. A copy's cancelling only settles once the original is cancelled too.
+    // The rest is the pack, which only GitHub needs. Cancelling one branch of a tee settles only once the other is
+    // cancelled too.
     reader.cancel().catch(() => undefined);
   }
 }

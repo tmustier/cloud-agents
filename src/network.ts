@@ -7,7 +7,6 @@ export const FRAME_BYTES = 64 * 1024;
 
 export type NetworkStreamPhase = "open" | "sendClosed" | "closed";
 
-/** One duplex HTTP exchange. Empty frames finish a body; readers return credit as they drain it. */
 export class NetworkStream {
   readonly body: ReadableStream<Uint8Array>;
   readonly #ws: WebSocket;

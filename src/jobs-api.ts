@@ -3,7 +3,6 @@ import type { Control } from "./control";
 import { parseJobSpec } from "./job-spec";
 import { formatError } from "./parse";
 
-/** The `/jobs` part of the API, for one owner's scheduled jobs. */
 export async function answerJobs(
   request: Request,
   url: URL,
@@ -60,7 +59,6 @@ export async function answerJobs(
       if (removed === false) {
         return Response.json({ deleting: name }, { status: 202 });
       }
-      // Objects on earlier Worker releases leave deregistration to the caller.
       if (removed === undefined) {
         await control.removeJob(name);
       }

@@ -74,10 +74,8 @@ function textWithOwnLinks(raw: string, isHtml: boolean, written: string): string
   return `${kept}${gap}${toBase64(binaryOf(new TextEncoder().encode(own)))}`;
 }
 
-/**
- * An email, as the bytes of its MIME source in a string, with its own links in place of those Google's Gmail server put
- * through its own page. All else stays as it is, byte for byte. `written` is the text as it was handed to Google.
- */
+// Gmail's MCP server routes links through Google's redirect page. This puts the email's own links back in its MIME
+// source and leaves every other byte as it is. `written` is the text as it was sent to Google.
 export function withOwnLinks(raw: string, written = ""): string {
   const { head, gap, body } = split(raw);
   const type = header(head, "Content-Type");
@@ -95,7 +93,7 @@ export function withOwnLinks(raw: string, written = ""): string {
     const pieces = body.split(
       new RegExp(String.raw`((?:^|\r?\n)--${mark}(?:--)?[ \t]*(?:\r?\n|$))`),
     );
-    // The text before the first mark and after the last one belongs to no part.
+    // In MIME, the text before the first boundary and after the last belongs to no part.
     return `${head}${gap}${pieces
       .map((piece, index) =>
         index % 2 === 1 || index === 0 || index === pieces.length - 1

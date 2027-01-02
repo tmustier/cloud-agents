@@ -13,7 +13,6 @@ export type JobEgressProps = {
   readonly credentials: ReadonlyArray<JobCredential>;
 };
 
-/** Everything a scheduled job's container sends: only to its allowed hosts, with its credentials added here. */
 export class JobEgress extends WorkerEntrypoint<Env, JobEgressProps> {
   override async fetch(request: Request): Promise<Response> {
     const started = Date.now();
@@ -61,7 +60,6 @@ export class JobEgress extends WorkerEntrypoint<Env, JobEgressProps> {
     try {
       const forwarded =
         rule === undefined ? new Request(url, request) : await this.#authorise(url, request, rule);
-      // Redirects return to the job, so a credential never follows one to another host.
       const response = await fetch(forwarded, { redirect: "manual" });
       return rule === undefined
         ? { response, allowed: true }

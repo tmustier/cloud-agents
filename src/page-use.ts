@@ -20,7 +20,6 @@ const SIDEWAYS_PX = 40;
 // agent-default (not a user rule): 2027-01-01
 const DEFAULT_MOST = 12;
 
-/** The screen at an address, with what is open beside a chat, such as `chat/changes`. */
 export function screenOf(path: string): string {
   const page = pageAt(path);
   if (page === undefined) {
@@ -39,7 +38,6 @@ export function screenOf(path: string): string {
 type Job = { ms: Array<number>; presses: Array<number>; scrolls: Array<number>; routes: Tally };
 type Step = { at: number; name: string; control: string; screen: string };
 
-/** Counts by name. */
 class Tally {
   readonly #counts = new Map<string, number>();
   get total(): number {
@@ -81,10 +79,6 @@ function into<T>(map: Map<string, T>, key: string, make: () => T): T {
   return made;
 }
 
-/**
- * How one person uses the page, from what its recorder kept (`web/recorder.ts`): where their time goes, the ways they
- * take, what each thing they get done costs them, and where presses lead nowhere.
- */
 export class PageUse {
   readonly #window: UseWindow;
   readonly #active = new Map<string, number>();
@@ -111,7 +105,6 @@ export class PageUse {
     this.#window = window;
   }
 
-  /** Takes in all of one visit, in any order. */
   addVisit({ device, events }: Omit<VisitEvents, "visit">): void {
     const { from, to } = this.#window;
     const inOrder = events
@@ -177,7 +170,6 @@ export class PageUse {
         }
       }
     };
-    /** Something took effect at `at`, by the last press when that was just now. */
     const finish = (at: number, what: string) => {
       const last = steps.at(-1);
       if (last === undefined || last === used || at - last.at > CAUSED_MS) {
@@ -299,7 +291,6 @@ export class PageUse {
     }
   }
 
-  /** What was found, as Markdown, each list with its most frequent first. */
   text(): string {
     const { from, to, control, most = DEFAULT_MOST } = this.#window;
     const all = [...this.#active.values()].reduce((sum, ms) => sum + ms, 0);

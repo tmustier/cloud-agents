@@ -16,7 +16,6 @@ type Options = {
   report: (name: string, complete: boolean) => void;
 };
 
-/** One expectation per job, independent of its registration, schedule and container. */
 export class JobWatches extends LifecycleCapability {
   readonly #options: Options;
 

@@ -34,7 +34,6 @@ export type McpToolDefinition = {
   description: string;
   inputSchema: JsonObject;
   annotations: McpToolAnnotations;
-  /** Marks approval-deciding tools so --no-approvals can hide them when requested. */
   isApprovalDecision?: boolean;
   handler: (args: JsonObject, ctx: McpCallContext) => Promise<McpToolResult>;
 };
@@ -263,7 +262,6 @@ function scrubToolResult(
   };
 }
 
-/** Zero-dependency plain-TypeScript MCP JSON-RPC 2.0 server shared by local stdio and Worker HTTP transports. */
 export class McpServer {
   private readonly name: string;
   private readonly version: string;
@@ -301,7 +299,6 @@ export class McpServer {
     this.extraSecrets = options.extraSecrets ?? (() => []);
   }
 
-  /** Parses and dispatches a single JSON-RPC message or batch. Returns undefined when only notifications were received. */
   async handlePayload(
     raw: unknown,
     notify?: (notification: JsonObject) => Promise<void>,
@@ -317,7 +314,6 @@ export class McpServer {
     return this.handleMessage(raw, notify);
   }
 
-  /** Parses a raw UTF-8 JSON string and handles it, returning a parse-error response on invalid JSON. */
   async handleJsonText(
     text: string,
     notify?: (notification: JsonObject) => Promise<void>,

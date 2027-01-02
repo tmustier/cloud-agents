@@ -3,12 +3,10 @@ import type { AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-a
 import type { SignInRow } from "./models";
 import { formatError } from "./parse";
 
-/** What the person has to answer. With `options`, one of their ids. */
 export type LoginAsk = {
   message: string;
   placeholder?: string;
   secret: boolean;
-  /** Whether no answer is one too. */
   isOptional?: true;
   options?: Array<{ id: string; label: string }>;
 };
@@ -17,11 +15,8 @@ export type WaitingLoginStep = {
   id: string;
   provider: string;
   state: "waiting";
-  /** A page of the provider to open. */
   open?: { url: string; instructions?: string };
-  /** A code to type on the page at `url`. */
   code?: { url: string; text: string };
-  /** Whether the provider also signs in by a link whose last page is pasted here. */
   takesLink?: true;
   ask?: LoginAsk;
   note?: string;
@@ -31,7 +26,6 @@ export type DoneLoginStep = {
   id: string;
   provider: string;
   state: "done";
-  /** The saved sign-in once this flow is done. */
   row?: SignInRow;
   note?: string;
 };
@@ -41,33 +35,27 @@ export type FailedLoginStep = {
   provider: string;
   state: "failed";
   error: string;
-  /** Whether the provider also signs in by a link whose last page is pasted here. */
   takesLink?: true;
 };
 
-/** What a sign-in waits for, as the page shows it (`GET /logins/:id`). */
 export type LoginStep = WaitingLoginStep | DoneLoginStep | FailedLoginStep;
 
-/** Runs a provider's sign-in with `interaction`, or asks for its key, and keeps what it ends with. */
 export type RunLogin = (
   provider: string,
   interaction: AuthInteraction,
   type: AuthType,
 ) => Promise<SignInRow | void>;
 
-/** The method that asks for a provider's key, and whatever else it needs with one, rather than signing in. */
 export const BY_KEY = "api_key";
 
 type Session = {
   step: LoginStep;
   abort: AbortController;
   answer?: (text: string) => void;
-  /** Resolves when `step` next changes. */
   changed: PromiseWithResolvers<void>;
   startedAt: number;
 };
 
-/** The ways of signing in that need no browser on the machine that asks, by the names pi-ai's flows give them. */
 const WITHOUT_A_BROWSER: ReadonlySet<string> = new Set(["copy_code", "device_code", "device-code"]);
 
 // agent-default (not a user rule): 2026-12-26 — a provider's device code lasts 15 minutes.
@@ -80,7 +68,6 @@ const BEAT_MS = 15_000;
 // agent-default (not a user rule): 2026-12-26 — a flow's own error may carry a request, an answer and a stack trace.
 const MOST_ERROR = 300;
 
-/** Why a sign-in failed, in a line: what the provider said where the flow quotes it, or the start of its error. */
 export function whyOf(error: unknown): string {
   const text = formatError(error);
   const said = /"error_description":\s*"([^"]+)"/.exec(text)?.[1];
@@ -89,14 +76,9 @@ export function whyOf(error: unknown): string {
     : `The provider said: ${said}`;
 }
 
-/** Whether the sign-in can only go on once the person has done something. */
 const isSettled = (step: LoginStep): boolean =>
   step.state !== "waiting" || step.ask !== undefined || step.code !== undefined;
 
-/**
- * Sign-ins in progress, each a provider's own flow whose questions and links go to the page. They live in memory: one
- * that the Worker's restart ends has to be started again.
- */
 export class Logins {
   readonly #sessions = new Map<string, Session>();
   #beat: ReturnType<typeof setInterval> | undefined;
@@ -108,7 +90,6 @@ export class Logins {
     this.#now = now;
   }
 
-  /** Starts a sign-in, by `method` where the provider offers several. Answers once it waits for the person. */
   async start(provider: string, method?: string): Promise<LoginStep> {
     this.#forgetOld();
     for (const [id, { step }] of this.#sessions) {
@@ -148,7 +129,7 @@ export class Logins {
         const asked: LoginAsk = {
           message: withoutAnswers(prompt.message),
           secret: prompt.type === "secret",
-          // Pi says it in words alone: "GitHub Enterprise URL/domain (blank for github.com)".
+          // Pi marks an optional prompt only in its text: "GitHub Enterprise URL/domain (blank for github.com)".
           ...(/\(blank for /.test(prompt.message) && { isOptional: true }),
           ...("placeholder" in prompt &&
             prompt.placeholder !== undefined && {
@@ -245,7 +226,6 @@ export class Logins {
     return this.#sessions.get(id)?.step;
   }
 
-  /** Gives the sign-in what it asked for. Answers once it is over or waits for the person again. */
   async answer(id: string, text: string): Promise<LoginStep | undefined> {
     this.#forgetOld();
     const session = this.#sessions.get(id);
@@ -264,10 +244,8 @@ export class Logins {
     return wasThere;
   }
 
-  /**
-   * A Durable Object that waits only for its next request leaves memory after about a minute, and these sign-ins
-   * with it, while their person is still at the provider. A pending timer keeps it.
-   */
+  // Cloudflare evicts a Durable Object about a minute after its last request, and these sign-ins with it, while the
+  // person is still at the provider. A pending timer keeps it in memory.
   #stayWhileWaiting(): void {
     const waits = [...this.#sessions.values()].some(({ step }) => step.state === "waiting");
     if (waits && this.#beat === undefined) {

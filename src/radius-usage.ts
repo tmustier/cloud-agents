@@ -7,7 +7,6 @@ const RADIUS = "https://radius.pi.dev/v1";
 // agent-default (not a user rule): 2026-12-29 — Radius took over 4 s for both answers.
 const TIMEOUT_MS = 30_000;
 
-/** What Radius says of the membership that `access` signs in to. One without a plan has no windows. */
 export async function radiusUsage(access: string, now: number): Promise<PlanLimits | undefined> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   const read = async (path: string) => {
@@ -31,7 +30,6 @@ export async function radiusUsage(access: string, now: number): Promise<PlanLimi
   return membershipIn(answer, principal, now);
 }
 
-/** What is used of the seat `principal` has in a membership, in dollars of its monthly allowance. */
 export function membershipIn(
   answer: unknown,
   principal: string,

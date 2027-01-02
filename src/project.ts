@@ -5,12 +5,9 @@ import { isJsonObject, parseJsonObject } from "./parse";
 import type { RepositoryOption } from "./protocol";
 import { parseAgentTarget } from "./runner-protocol";
 
-/** The GitHub repository an agent starts in, as it was then. */
 export type Project = {
-  /** `owner/name` */
   repo: string;
   branch: string;
-  /** Who its commits are by. */
   author: { name: string; login: string; email: string };
   agentsMd?: string;
   skills: Array<string>;
@@ -21,7 +18,6 @@ export type RepoRef = { repo: string; branch?: string };
 const REPO =
   /^(?:https:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?(?:@([\w./-]+))?$/;
 
-/** `owner/name`, `owner/name@branch` or the repository's address. */
 export function parseRepo(text: string): RepoRef | undefined {
   const [, repo, branch] = REPO.exec(text.trim()) ?? [];
   if (repo === undefined || repo.split("/").some((part) => /^\.+$/.test(part))) {
@@ -30,7 +26,6 @@ export function parseRepo(text: string): RepoRef | undefined {
   return branch === undefined ? { repo } : { repo, branch };
 }
 
-/** Why an agent with this target can't start in a repository, which is cloned into a sandbox. */
 export function repoRefusal(target: string | undefined): string | undefined {
   return parseAgentTarget(target).kind === "runner"
     ? "only an agent in a sandbox can start in a repository"
@@ -45,15 +40,13 @@ const MAX_AGENTS_MD = 50_000;
 
 export type AskGitHub = (path: string, accept?: string) => Promise<Response>;
 
-/** GitHub turned a request away for a while: a rate limit or a fault of its own, not an answer about the repository.
- * https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#rate-limit-errors
- */
+// A rate limit or a fault at GitHub, not an answer about the repository:
+// https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#rate-limit-errors
 export const isBusy = ({ status, headers }: Response): boolean =>
   status === 429 ||
   status >= 500 ||
   (status === 403 && (headers.get("x-ratelimit-remaining") === "0" || headers.has("retry-after")));
 
-/** Why no agent could start in a repository just now, which goes away by itself. */
 export class GitHubBusy extends Error {
   override name = "GitHubBusy";
   constructor(readonly status: number) {
@@ -90,7 +83,6 @@ async function listOf(response: Response): Promise<Array<JsonObject>> {
   return Array.isArray(list) ? list.filter(isJsonObject) : [];
 }
 
-/** Canonical repository name and checked branch, without reading the repository's files. */
 export async function resolveRepository({ repo, branch }: RepoRef, ask: AskGitHub) {
   const [found, ref] = await Promise.all([
     ask(`/repos/${repo}`),
@@ -119,7 +111,6 @@ export async function resolveRepository({ repo, branch }: RepoRef, ask: AskGitHu
   return { repo: about["full_name"], branch: branch ?? String(about["default_branch"]) };
 }
 
-/** Throws what to tell whoever asked. */
 export async function openProject(request: RepoRef, ask: AskGitHub): Promise<Project> {
   const [{ repo, branch }, user] = await Promise.all([
     resolveRepository(request, ask),
@@ -162,10 +153,9 @@ export async function openProject(request: RepoRef, ask: AskGitHub): Promise<Pro
   return project;
 }
 
-/** The repositories the owner can push to, last worked in first. */
 export async function listRepositories(ask: AskGitHub): Promise<Array<RepositoryOption>> {
   const found: Array<RepositoryOption> = [];
-  // GitHub's page size, which a last page falls short of.
+  // GitHub's largest page size; a last page has fewer.
   const size = 100;
   for (let page = 1; ; page++) {
     const response = await ask(`/user/repos?sort=pushed&per_page=${size}&page=${page}`);
@@ -186,22 +176,18 @@ export async function listRepositories(ask: AskGitHub): Promise<Array<Repository
 }
 
 const FOLDER = "/run/project";
-/** Sourced by every shell command of the agent's: puts what the setup script installed on its path. */
 export const PROJECT_ENV = `${FOLDER}/env`;
 const LOG = `${FOLDER}/log`;
 const RESULT = `${FOLDER}/result`;
-/** Holds the commit that was set up. Outside /run, as it is about what is installed on this machine. */
+// Outside /run, which a snapshot of the machine doesn't include.
 export const SET_UP = "/var/lib/project-set-up";
-/** Says which project image a new agent's workspace started from, if any. In /run, as no snapshot of a machine has that. */
+// In /run, which a snapshot of the machine doesn't include.
 export const FROM = "/run/project-from";
-/** There if the workspace came back as an image and the agent's layer, which leaves out packages it installed. */
 export const RETURNED = "/run/project-returned";
-/** Where the parts are that a workspace on a project image is put together from. */
 export const LAYERS = "/var/lib/workspace";
 const FRESH = "/var/tmp/project";
 // agent-default (not a user rule): 2026-12-23
 const SETUP_MINUTES = 30;
-/** Holds the commit, and a file that the setup wrote outside the workspace if there is one, while the workspace, just prepared, waits to be kept for others. */
 export const HELD = `${FOLDER}/held`;
 const RELEASED = `${FOLDER}/released`;
 // agent-default (not a user rule): 2026-12-26 — longest an agent waits for that, which takes well under a second.
@@ -210,20 +196,13 @@ export const HOLD_SECONDS = 30;
 const WORTH_AN_IMAGE_SECONDS = 5;
 
 export const AWAIT_CODE = `while [ -d ${FOLDER} ] && [ ! -e ${FOLDER}/cloned ]; do sleep 0.2; done`;
-/** Prints something if the code is not there. */
 export const READ_CHECKOUT = `${AWAIT_CODE}; [ ! -e ${FOLDER}/cloned ] || cat ${FOLDER}/cloned`;
-/** Waits for the scripts too. Prints why something failed, if it did. */
 export const AWAIT_PROJECT = `while [ -d ${FOLDER} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; [ ! -e ${RESULT} ] || cat ${RESULT}`;
 
-/** Prints what HELD has once the workspace was prepared from scratch; nothing if that failed or was quick. */
 export const AWAIT_HELD = `while [ ! -e ${HELD} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; cat ${HELD} 2>/dev/null || true`;
-/** Lets the machine go on. Prints "held" if it waited until now; it doesn't wait forever, and only one of the two moves. */
 export const RELEASE = `mv ${HELD} ${RELEASED} 2>/dev/null && echo held || true`;
 
-/**
- * Starts, unless this container has it already, what goes on by itself: the clone, then the repository's own scripts.
- * The clone runs without the owner's secrets, as one named like a variable of Git's or ours could change what is cloned.
- */
+// The clone runs without the owner's secrets: one named like a Git variable could change what is cloned.
 export function startProject(ready: string, worth = WORTH_AN_IMAGE_SECONDS): string {
   const work = `
 export PROJECT_REPO=$1 PROJECT_BRANCH=$2 GIT_NAME=$3 GITHUB_NOREPLY_EMAIL=$4 GITHUB_ACTOR=$5
@@ -352,7 +331,7 @@ export function projectEnv({ repo, branch, author }: Project) {
     PROJECT_REPO: repo,
     PROJECT_BRANCH: branch,
     GIT_NAME: author.name,
-    // The names Amp's machines have, which setup scripts look for.
+    // Amp's machines set these names, and setup scripts look for them.
     GITHUB_NOREPLY_EMAIL: author.email,
     GITHUB_ACTOR: author.login,
   };

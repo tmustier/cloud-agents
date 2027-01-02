@@ -1,23 +1,19 @@
-/** Secrets the platform takes off a web page for an agent, which never reads them. Pure, so tests can use it. */
 import { isJsonObject } from "./parse.ts";
 import { parseAskedUse, SECRET_ASK_PARAMETERS } from "./secret-ask.ts";
 import { SECRET_NAME } from "./secrets.ts";
 import type { SecretUse } from "./secrets.ts";
 import { siteOf } from "./typed-secrets.ts";
 
-/** What a sign-in at a service is for: `agents` reach it there, or what its owner approves goes out through it. */
 export const PURPOSES = ["agents", "send"] as const;
 export type Purpose = (typeof PURPOSES)[number];
 
 export const isPurpose = (value: unknown): value is Purpose =>
   PURPOSES.some((one) => one === value);
 
-/** Where a value goes: among the owner's secrets, or to a connection, as the secret of the app that its sign-in uses. */
 export type KeepIn =
   | { kind: "secret"; name: string; use?: SecretUse }
   | { kind: "app"; connector: string; purpose: Purpose };
 
-/** What the sandbox does: finds the value beside `label` on a page of `site`, after it pressed a button if need be. */
 export type Taking = { site: string; press?: string; label: string; idLabel?: string };
 
 export type Keeping = { from: Taking; to: KeepIn };
@@ -88,7 +84,6 @@ export const KEEP_SECRET_TOOL = {
 const given = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
-/** Reads the arguments of `keep_secret`: an Error says what is wrong with them. */
 export function parseKeeping(args: unknown): Keeping | Error {
   if (!isJsonObject(args)) {
     return new Error("Give site, label, and either name or app.");
@@ -132,7 +127,6 @@ export function parseKeeping(args: unknown): Keeping | Error {
   return { from: { ...from, idLabel }, to: { kind: "app", connector, purpose } };
 }
 
-/** What the sandbox sends for a ticket. */
 export type Kept = { secret: string; id?: string };
 
 export function parseKept(value: unknown): Kept | undefined {

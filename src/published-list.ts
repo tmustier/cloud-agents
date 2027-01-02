@@ -35,8 +35,6 @@ function restore(kv: SyncKvStorage, key: string) {
   };
 }
 
-/** Checkpoint only what list readers have been offered. The first read of an incarnation
- * compares the actual rows, including changes by a Worker that never maintained a cursor. */
 export class PublishedList {
   #known: ReturnType<typeof restore> | undefined;
   readonly #scope: "own" | "shared";
