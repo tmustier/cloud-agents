@@ -193,7 +193,7 @@ export async function signInToAntigravity(
   }
   interaction.notify({ type: "auth_url", url: link.url });
   const code = await interaction.prompt({
-    type: "text",
+    type: "manual_code",
     message:
       "Sign in there, then paste the code Google shows. The Antigravity CLI waits five minutes for it.",
     placeholder: "4/0A…",

@@ -1401,6 +1401,7 @@ Sign in there, then come back. There’s nothing to copy.
 Sign out
 Signed in
 The last page won’t load. Copy its address and paste it below.
+The last page won’t load. Press and hold its address, tap Copy, then paste it below.
 Try again
 Use a code instead
 Use a link instead

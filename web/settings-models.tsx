@@ -9,7 +9,7 @@ import type { CustomApi } from "../src/own-providers.ts";
 import { mayHavePlan } from "../src/plan-limits.ts";
 import { answers } from "./answers.ts";
 import { api } from "./api.ts";
-import { canComeBack } from "./home-screen.tsx";
+import { canComeBack, isIPhoneOrIPad } from "./home-screen.tsx";
 import { signInsChanged, useAction } from "./hooks.ts";
 
 import { RowsCover } from "./in-order.tsx";
@@ -619,7 +619,11 @@ function SignIn({
             <p className="quiet">Sign in there, then come back. There’s nothing to copy.</p>
           )}
           {(method === BY_LINK || LOOPBACK.test(step.ask?.placeholder ?? "")) && (
-            <p className="quiet">The last page won’t load. Copy its address and paste it below.</p>
+            <p className="quiet">
+              {isIPhoneOrIPad
+                ? "The last page won’t load. Press and hold its address, tap Copy, then paste it below."
+                : "The last page won’t load. Copy its address and paste it below."}
+            </p>
           )}
         </>
       )}

@@ -71,6 +71,29 @@ describe("signing in to Antigravity", () => {
     expect(ran[1]).toEqual({ script: "finish", env: { AGY_CODE: "4/0Acode" } });
   });
 
+  it("keeps the sign-in open when an address without a code is pasted", async () => {
+    const given: Array<string | undefined> = [];
+    const logins = new Logins(async (_provider, interaction) => {
+      await signInToAntigravity(
+        async (script, env) => {
+          given.push(env["AGY_CODE"]);
+          return script === "finish" ? "OK\n" : ASKS;
+        },
+        interaction,
+        "finish",
+      );
+    });
+    const { id } = await logins.start("antigravity");
+    expect(await logins.answer(id, LINK)).toMatchObject({
+      state: "waiting",
+      ask: { problem: expect.stringContaining("doesn’t contain a sign-in code") },
+    });
+    expect(given).toEqual([undefined]);
+    const address = "https://antigravity.google/oauth-callback?code=4/0Acode&state=abc";
+    expect(await logins.answer(id, address)).toMatchObject({ state: "done" });
+    expect(given).toEqual([undefined, address]);
+  });
+
   it("says why when the CLI gives no link, and asks for no code", async () => {
     const { done, asked } = signIn({
       start: "FAILED The Antigravity CLI could not be installed: curl: (6) no host",
