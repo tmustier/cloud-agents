@@ -15,6 +15,21 @@ const room = (html: string) =>
     /style="([^"]*)"/.exec(tag)?.[1],
   ]);
 
+const shown = (html: string) =>
+  html
+    .replaceAll(/ class="([^"]*)"/g, (_all, names: string) =>
+      names
+        .split(" ")
+        .filter((name) => /_(together|display|formula)__/.test(name))
+        .map((name) => ` ${name}`)
+        .join(""),
+    )
+    .replaceAll(/<(\w+)((?: [\w-]*module_\w+__[\w-]+)*)[^>]*>/g, "<$1$2>")
+    .replaceAll(/<button>.*?<\/button>|<svg>.*?<\/svg>/g, "")
+    .replaceAll("&quot;", '"')
+    .replaceAll("<input>", "")
+    .replaceAll("<br>\n", "<br>");
+
 describe("fast-render Rust/Wasm engine", () => {
   it("loads synchronously in Node/Vitest", () => {
     expect(isFastRenderReady()).toBe(true);
@@ -123,6 +138,52 @@ describe("fast-render Rust/Wasm engine", () => {
     expect(expected).toContainEqual(["16", "--table-cell-measure:16ch"]);
     expect(expected).toContainEqual(["24", "--table-cell-measure:24ch"]);
     expect(room(renderMarkdownHtml(sample, { mode: "chat" })?.html ?? "")).toEqual(expected);
+  });
+
+  it.each([
+    ["a tight list", "- one or two words\n- and a few more words here"],
+    ["a list with gaps", "- one or two words\n\n- and a few more words here"],
+    [
+      "a gap inside a nested list",
+      "- outer words here\n  - inner one here\n\n  - inner two here\n- last words here",
+    ],
+    [
+      "a gap after a nested list",
+      "- outer words here\n  - inner one here\n\n  more of the outer\n- last words here",
+    ],
+    [
+      "a gap inside code in a list",
+      "1. run this code\n   ```sh\n   one\n\n   two\n   ```\n2. then read it again",
+    ],
+    [
+      "words after code in a list",
+      "- before the code\n  ```sh\n  one\n  ```\n  after the code\n- last words here",
+    ],
+    ["a quote in a list", "- before the quote\n  > what was said there\n- last words here"],
+    ["tasks", "- [x] one that is done\n- [ ] one that is not"],
+    ["spaces at the end", "- ends in spaces here  \n- and the next one"],
+    ["a paragraph of two words", "Two words"],
+    ["signs at the end", "It is about a < b && c\n\nLong last-words-of-a-paragraph here"],
+    ["lines that break", "first line here\nthe second line"],
+    [
+      "a formula in a sentence",
+      String.raw`It says $$x^2 + 1$$ here and \[y_1\] there, $z$ and \(w\) too`,
+    ],
+    ["a formula below a sentence", "It says\n$$\nx^2\n$$\nand goes on here"],
+    ["a formula in a list", "- It says\n  $$\n  x^2\n  $$\n- and goes on here"],
+    ["a line that starts with a formula", "It says\n$$x$$ and goes on here"],
+    ["prices and variables", String.raw`It costs $5 or $6, in $HOME/$USER and \[ or \]`],
+    ["a formula that never ends", "It costs\n$$\nfive\n\nand no more $$"],
+    ["italics that end bold", "**Dutch East Indies *Almanak*** and more words"],
+    ["italics that begin bold", "***Almanak* of the Indies** and more words"],
+    ["bold inside italics", '*a **b** c* and *said "...**court**"* and more words'],
+    ["italics inside italics", "*whether *this* or that* and more words"],
+    ["pipes in a table", "| Code | Text |\n|---|---|\n| `a\\|b` | c\\|d |"],
+  ])("reads %s as Elanor does", (_, text) => {
+    const rendered = renderMarkdownHtml(text, { breaks: true, mode: "answer", wrapRoot: true });
+    expect(shown(rendered?.html ?? "")).toBe(
+      shown(renderToStaticMarkup(createElement(Markdown, { text, breaks: true, writing: false }))),
+    );
   });
 
   it("blocks unsafe link and image URLs and strips machine file links", () => {

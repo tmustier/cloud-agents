@@ -3,6 +3,7 @@ namespace fast_render
 const MAX_NESTING: u64 = 32u64
 const MAX_TABLE_COLS: u64 = 64u64
 const MAX_TABLE_CELLS: u64 = 20000u64
+const MAX_DISPLAY_FORMULA: u64 = 4000u64
 
 @derive(Copy)
 struct LineSpan {
@@ -114,6 +115,7 @@ pub fn render_document_into(
         opts,
         index,
         0u64,
+        false,
         mut has_chips,
     )
 
@@ -392,6 +394,7 @@ fn render_blocks(
     opts: u32,
     index: AgentIndex,
     depth: u64,
+    tight: bool,
     mut has_chips: bool,
 ) {
     if depth > MAX_NESTING {
@@ -488,7 +491,8 @@ fn render_blocks(
                 i = dm.next_i
                 continue
             }
-            if writing && i + 1 >= n {
+            let closing = if s.byte(t_start) == B_DOLLAR { B_DOLLAR } else { B_RBRACK }
+            if writing && i + 1 >= n && find_byte_in_str(s, t_start + 2u64, sp.end, closing) >= sp.end {
                 out.push_str(r#"<span data-reveal="hold"></span>"#)
                 i += 1
                 continue
@@ -588,6 +592,7 @@ fn render_blocks(
                 inner_opts,
                 index,
                 depth + 1u64,
+                false,
                 mut has_chips,
             )
             out.push_str("</blockquote>")
@@ -698,11 +703,17 @@ fn render_blocks(
         }
 
         let is_tail = writing && i >= n
+        if !is_tail && para_lines.len() > 0u64 {
+            let last_idx = para_lines.len() - 1u64
+            let last = para_lines[last_idx]
+            let (_, trimmed_to) = trim_ws_bounds(s, last.start, last.end)
+            para_lines[last_idx] = LineSpan { start: last.start, end: trimmed_to }
+        }
         let joined = join_line_spans(s, para_lines.view_of())
         if setext_level is .Some(level) {
             emit_heading(mut out, level, joined, refs, opts, index, is_tail, mut has_chips)
         } else {
-            emit_paragraph(mut out, joined, refs, opts, index, is_tail, mut has_chips)
+            emit_paragraph(mut out, joined, refs, opts, index, is_tail, tight, mut has_chips)
         }
     }
 }
@@ -770,15 +781,18 @@ fn emit_paragraph(
     opts: u32,
     index: AgentIndex,
     is_tail: bool,
+    tight: bool,
     mut has_chips: bool,
 ) {
     if is_tail && is_hold_only_para(content) {
         out.push_str(r#"<span data-reveal="hold"></span>"#)
         return
     }
-    out.push_str(r#"<p class=""#)
-    out.push_str(CLS_P)
-    out.push_str(r#"" dir="auto">"#)
+    if !tight {
+        out.push_str(r#"<p class=""#)
+        out.push_str(CLS_P)
+        out.push_str(r#"" dir="auto">"#)
+    }
 
     let st = InlineState {
         opts: if is_tail { opts } else { opts & (0xFFFFFFFFu32 ^ OPT_WRITING) },
@@ -797,7 +811,9 @@ fn emit_paragraph(
         render_inline(mut out, content, index, refs, mut st, true)
         has_chips = st.has_chips
     }
-    out.push_str("</p>")
+    if !tight {
+        out.push_str("</p>")
+    }
 }
 
 @derive(Copy, Eq)
@@ -891,21 +907,18 @@ fn parse_list_marker(s: str, sp: LineSpan) -> Option<ListMarker> {
     .None
 }
 
-fn parse_and_emit_list(
-    mut out: std.bytes.Bytes,
-    s: str,
-    lines: [LineSpan],
-    start_i: u64,
-    first: ListMarker,
-    refs: Map<str, RefEntry>,
-    opts: u32,
-    index: AgentIndex,
-    depth: u64,
-    mut has_chips: bool,
-) -> u64 {
+struct ListScan {
+    items: Vec<Vec<LineSpan>>
+    end: u64
+    has_gap_between: bool
+    has_gap_after: bool
+}
+
+fn scan_list(s: str, lines: [LineSpan], start_i: u64, first: ListMarker) -> ListScan {
     let n = lines.len()
     let items = Vec.new<Vec<LineSpan>>()
-    let loose = false
+    let has_gap_between = false
+    let saw_blank = false
     let i = start_i
 
     while i < n {
@@ -914,6 +927,9 @@ fn parse_and_emit_list(
         }
         if marker.kind != first.kind || marker.indent != first.indent {
             break
+        }
+        if saw_blank {
+            has_gap_between = true
         }
         let item_lines = Vec.new<LineSpan>()
         let sp = lines[i]
@@ -925,7 +941,7 @@ fn parse_and_emit_list(
         }
         i += 1
 
-        let saw_blank = false
+        saw_blank = false
         while i < n {
             let l = lines[i]
             let (lt_start, ind) = line_trim_start_spaces(s, l)
@@ -936,9 +952,6 @@ fn parse_and_emit_list(
                 continue
             }
             if ind >= marker.content_col {
-                if saw_blank {
-                    loose = true
-                }
                 let l_len = l.end - l.start
                 let skip_col = if marker.content_col < l_len { marker.content_col } else { l_len }
                 item_lines.push(LineSpan { start: l.start + skip_col, end: l.end })
@@ -966,14 +979,73 @@ fn parse_and_emit_list(
                 break
             }
         }
-        if saw_blank && i < n {
-            if parse_list_marker(s, lines[i]) is .Some(m) {
-                if m.kind == first.kind && m.indent == first.indent {
-                    loose = true
+        items.push(move item_lines)
+    }
+    ListScan { items: move items, end: i, has_gap_between: has_gap_between, has_gap_after: saw_blank }
+}
+
+fn has_gap_between_blocks(s: str, lines: [LineSpan]) -> bool {
+    let n = lines.len()
+    let has_content = false
+    let is_after_gap = false
+    let i: u64 = 0
+    while i < n {
+        let l = lines[i]
+        let (lt_start, ind) = line_trim_start_spaces(s, l)
+        if lt_start >= l.end {
+            is_after_gap = has_content
+            i += 1
+            continue
+        }
+        if is_after_gap {
+            return true
+        }
+        has_content = true
+        if ind <= 3u64 {
+            if fence_open_str(s, lt_start, l.end) is .Some(fence) {
+                i += 1
+                while i < n {
+                    let (c_start, c_ind) = line_trim_start_spaces(s, lines[i])
+                    i += 1
+                    if c_ind <= 3u64 && is_fence_close_str(s, c_start, lines[i - 1].end, fence.ch, fence.len) {
+                        break
+                    }
                 }
+                continue
+            }
+            if parse_list_marker(s, l) is .Some(marker) {
+                let nested = scan_list(s, lines, i, marker)
+                i = nested.end
+                is_after_gap = nested.has_gap_after
+                continue
             }
         }
-        items.push(move item_lines)
+        i += 1
+    }
+    false
+}
+
+fn parse_and_emit_list(
+    mut out: std.bytes.Bytes,
+    s: str,
+    lines: [LineSpan],
+    start_i: u64,
+    first: ListMarker,
+    refs: Map<str, RefEntry>,
+    opts: u32,
+    index: AgentIndex,
+    depth: u64,
+    mut has_chips: bool,
+) -> u64 {
+    let n = lines.len()
+    let scan = scan_list(s, lines, start_i, first)
+    let i = scan.end
+    let loose = scan.has_gap_between
+    let items = move scan.items
+    let g: u64 = 0
+    while !loose && g < items.len() {
+        loose = has_gap_between_blocks(s, items[g].view_of())
+        g += 1
     }
 
     let ordered = match first.kind {
@@ -1001,6 +1073,7 @@ fn parse_and_emit_list(
     }
 
     let writing = (opts & OPT_WRITING) != 0u32
+    let no_skip = Vec.new<bool>()
     let item_count = items.len()
     let last_item = if item_count > 0u64 { item_count - 1u64 } else { 0u64 }
     let idx: u64 = 0
@@ -1031,15 +1104,17 @@ fn parse_and_emit_list(
             out.push_str(r#"<li dir="auto" class=""#)
             out.push_str(CLS_TASK_LI)
             out.push_str(r#"">"#)
-            emit_list_item_body(
+            render_blocks(
                 mut out,
                 s,
                 item_lines.view_of(),
-                ListItemMode { loose: loose, is_tail: is_tail },
+                false,
+                no_skip.view_of(),
                 refs,
                 item_opts,
                 index,
-                depth,
+                depth + 1u64,
+                !loose,
                 mut has_chips,
             )
             let state_attr = if checked { r#"data-checked="""# } else { r#"data-unchecked="""# }
@@ -1061,15 +1136,17 @@ fn parse_and_emit_list(
             out.push_str(r#"<li dir="auto" data-reveal="with-next" class=""#)
             out.push_str(CLS_LI)
             out.push_str(r#"">"#)
-            emit_list_item_body(
+            render_blocks(
                 mut out,
                 s,
                 item_lines.view_of(),
-                ListItemMode { loose: loose, is_tail: is_tail },
+                false,
+                no_skip.view_of(),
                 refs,
                 item_opts,
                 index,
-                depth,
+                depth + 1u64,
+                !loose,
                 mut has_chips,
             )
             out.push_str("</li>")
@@ -1083,115 +1160,6 @@ fn parse_and_emit_list(
         out.push_str("</ul>")
     }
     i
-}
-
-@derive(Copy)
-struct ListItemMode {
-    loose: bool
-    is_tail: bool
-}
-
-fn emit_list_item_body(
-    mut out: std.bytes.Bytes,
-    s: str,
-    item_lines: [LineSpan],
-    mode: ListItemMode,
-    refs: Map<str, RefEntry>,
-    opts: u32,
-    index: AgentIndex,
-    depth: u64,
-    mut has_chips: bool,
-) {
-    let loose = mode.loose
-    let is_tail = mode.is_tail
-    let has_nested_block = false
-    let k: u64 = 0
-    while k < item_lines.len() {
-        let l = item_lines[k]
-        let (lt_start, _) = line_trim_start_spaces(s, l)
-        if lt_start >= l.end
-            || parse_list_marker(s, l).is_some()
-            || is_block_starter(s, lt_start, l.end)
-        {
-            has_nested_block = true
-            break
-        }
-        k += 1
-    }
-    if !loose && !has_nested_block {
-        let joined = join_line_spans(s, item_lines)
-        let repaired = joined
-        let held = false
-        if is_tail {
-            let r = repair_open_tail(repaired)
-            repaired = move r.text
-            held = r.held
-        }
-        let st = InlineState {
-            opts: opts,
-            in_link: false,
-            depth: 0u64,
-            has_chips: has_chips,
-        }
-        render_inline(mut out, repaired, index, refs, mut st, false)
-        has_chips = st.has_chips
-        if held {
-            out.push_str(r#"<span data-reveal="hold"></span>"#)
-        }
-    } else if !loose {
-        let first_block_end: u64 = 0
-        while first_block_end < item_lines.len() {
-            let l = item_lines[first_block_end]
-            let (lt_start, _) = line_trim_start_spaces(s, l)
-            if lt_start >= l.end
-                || parse_list_marker(s, l).is_some()
-                || is_block_starter(s, lt_start, l.end)
-            {
-                break
-            }
-            first_block_end += 1
-        }
-        if first_block_end > 0u64 {
-            let joined = join_line_spans(s, item_lines[0..first_block_end])
-            let st = InlineState {
-                opts: opts & (0xFFFFFFFFu32 ^ OPT_WRITING),
-                in_link: false,
-                depth: 0u64,
-                has_chips: has_chips,
-            }
-            render_inline(mut out, joined, index, refs, mut st, false)
-            has_chips = st.has_chips
-        }
-        if first_block_end < item_lines.len() {
-            let empty_skip = Vec.new<bool>()
-            render_blocks(
-                mut out,
-                s,
-                item_lines[first_block_end..item_lines.len()],
-                false,
-                empty_skip.view_of(),
-                refs,
-                opts,
-                index,
-                depth + 1u64,
-                mut has_chips,
-            )
-        }
-    } else {
-        let empty_skip = Vec.new<bool>()
-        render_blocks(
-            mut out,
-            s,
-            item_lines,
-            false,
-            empty_skip.view_of(),
-            refs,
-            opts,
-            index,
-            depth + 1u64,
-            mut has_chips,
-        )
-    }
 }
 
 @derive(Copy)
@@ -1278,7 +1246,7 @@ fn split_table_row(s: str, from: u64, to: u64) -> Vec<str> {
             in_code = !in_code
             cur.push_byte(B_BACKTICK)
             i += 1
-        } else if !in_code && b == B_BSLASH && i + 1 < hi && s.byte(i + 1) == B_PIPE {
+        } else if b == B_BSLASH && i + 1 < hi && s.byte(i + 1) == B_PIPE {
             cur.push_byte(B_PIPE)
             i += 2
         } else if !in_code && b == B_PIPE {
@@ -1479,13 +1447,14 @@ fn parse_display_math(s: str, lines: [LineSpan], start: u64) -> Option<DisplayMa
     let rest_to = fhi
     if rest_to - rest_from >= 2u64 && ends_with_range(s, rest_from, rest_to, close) {
         let (tlo, thi) = trim_ws_bounds(s, rest_from, rest_to - 2u64)
-        if tlo < thi {
+        if tlo < thi && (is_dollar || has_tex(s, tlo, thi)) {
             return .Some(DisplayMathMatch {
                 source: slice_to_str(s, flo, fhi),
                 tex: slice_to_str(s, tlo, thi),
                 next_i: start + 1u64,
             })
         }
+        return .None
     }
     let body = Vec.new<LineSpan>()
     let (rlo, rhi) = trim_ws_bounds(s, rest_from, rest_to)
@@ -1496,6 +1465,15 @@ fn parse_display_math(s: str, lines: [LineSpan], start: u64) -> Option<DisplayMa
     while j < lines.len() {
         let sp = lines[j]
         let (tlo, thi) = trim_ws_bounds(s, sp.start, sp.end)
+        if tlo >= thi || sp.end - sp0.start > MAX_DISPLAY_FORMULA {
+            return .None
+        }
+        if parse_table_delim(s, sp.start, sp.end).is_some()
+            && (find_byte_in_str(s, tlo, thi, B_PIPE) < thi
+                || find_byte_in_str(s, lines[j - 1].start, lines[j - 1].end, B_PIPE) < lines[j - 1].end)
+        {
+            return .None
+        }
         if ends_with_range(s, tlo, thi, close) {
             let before_to = thi - 2u64
             let (blo, bhi) = trim_ws_bounds(s, tlo, before_to)
@@ -1504,6 +1482,9 @@ fn parse_display_math(s: str, lines: [LineSpan], start: u64) -> Option<DisplayMa
             }
             let body_joined = join_line_spans(s, body.view_of())
             let (tex_lo, tex_hi) = trim_ws_bounds(body_joined, 0u64, body_joined.len())
+            if tex_lo >= tex_hi || (is_brack && !has_tex(body_joined, tex_lo, tex_hi)) {
+                return .None
+            }
             let tex = slice_to_str(body_joined, tex_lo, tex_hi)
             let source = join_line_spans(s, lines[start..j + 1u64])
             return .Some(DisplayMathMatch {
@@ -1619,12 +1600,10 @@ fn is_block_starter(s: str, from: u64, to: u64) -> bool {
         || is_thematic_break(s, from, to)
         || (from < to && s.byte(from) == B_GT)
         || is_standalone_br(s, from, to)
-        || starts_with_at(s, from, to, r#"$$"#)
-        || starts_with_at(s, from, to, r#"\["#)
 }
 
 fn is_paragraph_interrupt(s: str, from: u64, to: u64, lines: [LineSpan], idx: u64) -> bool {
-    if is_block_starter(s, from, to) {
+    if is_block_starter(s, from, to) || parse_display_math(s, lines, idx).is_some() {
         return true
     }
     let sp = lines[idx]

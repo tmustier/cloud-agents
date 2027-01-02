@@ -156,10 +156,21 @@ fn render_inline_range(
                 if next == B_LPAREN {
                     if match_paren_math(s, i, to) is .Some(m) {
                         flush_inline_text(mut out, s, text_start, i, index, mut st)
-                        push_inline_math(mut out, s, i, m.end, m.tex_from, m.tex_to)
+                        push_formula(mut out, CLS_FORMULA, s, i, m.end, m.tex_from, m.tex_to)
                         i = m.end
                         text_start = i
                         continue
+                    }
+                }
+                if next == B_LBRACK {
+                    if match_line_formula(s, i, to, r#"\]"#) is .Some(tex_to) {
+                        if has_tex(s, i + 2, tex_to) {
+                            flush_inline_text(mut out, s, text_start, i, index, mut st)
+                            push_formula(mut out, CLS_FORMULA_DISPLAY, s, i, tex_to + 2, i + 2, tex_to)
+                            i = tex_to + 2
+                            text_start = i
+                            continue
+                        }
                     }
                 }
                 if is_ascii_punct(next) {
@@ -200,9 +211,18 @@ fn render_inline_range(
                 i += 1
             }
         } else if b == B_DOLLAR {
+            if starts_with_at(s, i, to, r#"$$"#) {
+                if match_line_formula(s, i, to, r#"$$"#) is .Some(tex_to) {
+                    flush_inline_text(mut out, s, text_start, i, index, mut st)
+                    push_formula(mut out, CLS_FORMULA_DISPLAY, s, i, tex_to + 2, i + 2, tex_to)
+                    i = tex_to + 2
+                    text_start = i
+                    continue
+                }
+            }
             if match_dollar_math(s, i, from, to) is .Some(end) {
                 flush_inline_text(mut out, s, text_start, i, index, mut st)
-                push_inline_math(mut out, s, i, end, i + 1, end - 1)
+                push_formula(mut out, CLS_FORMULA, s, i, end, i + 1, end - 1)
                 i = end
                 text_start = i
                 continue
@@ -582,20 +602,64 @@ struct ParenMathMatch {
     end: u64
 }
 
-fn match_paren_math(s: str, start: u64, to: u64) -> Option<ParenMathMatch> {
-    let base = start + 2u64
-    let i = base
-    while i + 1 < to {
-        if s.byte(i) == B_BSLASH && s.byte(i + 1) == B_RPAREN {
-            let (tlo, thi) = trim_ws_bounds(s, base, i)
-            if tlo < thi && find_byte_in_str(s, tlo, thi, B_BACKTICK) == thi {
-                return .Some(ParenMathMatch { tex_from: tlo, tex_to: thi, end: i + 2u64 })
-            }
-            return .None
+const MAX_LINE_FORMULA: u64 = 2000u64
+
+pub fn has_tex(s: str, from: u64, to: u64) -> bool {
+    let i = from
+    while i < to {
+        let b = s.byte(i)
+        if is_ascii_digit(b) || b >= 0x80u8 || (b >= B_A_UPPER && b <= B_Z_UPPER) || (b >= B_A_LOWER && b <= B_Z_LOWER) {
+            return true
         }
         i += 1
     }
+    false
+}
+
+fn match_line_formula(s: str, start: u64, to: u64, close: str) -> Option<u64> {
+    let base = start + 2u64
+    let i = base
+    let has_text = false
+    while i + 1 < to && i - base <= MAX_LINE_FORMULA {
+        let b = s.byte(i)
+        if b == B_LF {
+            return .None
+        }
+        if b == close.byte(0) && s.byte(i + 1) == close.byte(1) {
+            return if has_text { .Some(i) } else { .None }
+        }
+        if !is_ascii_ws(b) {
+            has_text = true
+        }
+        i += if b == B_BSLASH { 2u64 } else { 1u64 }
+    }
     .None
+}
+
+fn match_paren_math(s: str, start: u64, to: u64) -> Option<ParenMathMatch> {
+    let .Some(tex_to) = match_line_formula(s, start, to, r#"\)"#) else {
+        return .None
+    }
+    if !has_tex(s, start + 2, tex_to) {
+        return .None
+    }
+    .Some(ParenMathMatch { tex_from: start + 2, tex_to: tex_to, end: tex_to + 2 })
+}
+
+fn is_shell_variable(s: str, from: u64, to: u64) -> bool {
+    let b = s.byte(from)
+    if b != B_UNDER && (b < B_A_UPPER || b > B_Z_UPPER) {
+        return false
+    }
+    let i = from + 1
+    while i < to {
+        let c = s.byte(i)
+        if c != B_UNDER && !is_ascii_digit(c) && (c < B_A_UPPER || c > B_Z_UPPER) {
+            return i + 1 == to && !(c >= B_A_LOWER && c <= B_Z_LOWER) && !is_ascii_ws(c)
+        }
+        i += 1
+    }
+    true
 }
 
 fn match_dollar_math(s: str, start: u64, from: u64, to: u64) -> Option<u64> {
@@ -625,18 +689,11 @@ fn match_dollar_math(s: str, start: u64, from: u64, to: u64) -> Option<u64> {
             if i + 1 < to && is_ascii_digit(s.byte(i + 1)) {
                 return .None
             }
-            let all_num = true
-            let k = start + 1
-            while k < i {
-                let c = s.byte(k)
-                if !(is_ascii_digit(c) || c == B_COMMA || c == B_DOT) {
-                    all_num = false
-                    break
+            if i + 1 < to && is_shell_variable(s, start + 1, i) {
+                let next = s.byte(i + 1)
+                if next == B_UNDER || (next >= B_A_UPPER && next <= B_Z_UPPER) || (next >= B_A_LOWER && next <= B_Z_LOWER) {
+                    return .None
                 }
-                k += 1
-            }
-            if all_num {
-                return .None
             }
             return .Some(i + 1)
         }
@@ -645,9 +702,9 @@ fn match_dollar_math(s: str, start: u64, from: u64, to: u64) -> Option<u64> {
     .None
 }
 
-fn push_inline_math(mut out: std.bytes.Bytes, s: str, src_from: u64, src_to: u64, tex_from: u64, tex_to: u64) {
+fn push_formula(mut out: std.bytes.Bytes, cls: str, s: str, src_from: u64, src_to: u64, tex_from: u64, tex_to: u64) {
     out.push_str(r#"<span class=""#)
-    out.push_str(CLS_FORMULA)
+    out.push_str(cls)
     out.push_str(r#"" data-tex=""#)
     escape_attr_range(mut out, s, src_from, src_to)
     out.push_str(r#"" data-state="source" data-reveal="whole"><code class=""#)
@@ -706,6 +763,8 @@ fn match_emphasis(s: str, start: u64, from: u64, to: u64, marker: u8) -> Option<
     let max_end = if limit_candidate < to { limit_candidate } else { to }
     let i = start + run
     let backticks: u64 = 0
+    let inner_open: u64 = 0
+    let same_open: u64 = 0
     while i < max_end {
         let b = s.byte(i)
         if b == B_BSLASH && i + 1 < max_end {
@@ -730,9 +789,35 @@ fn match_emphasis(s: str, start: u64, from: u64, to: u64, marker: u8) -> Option<
             while i + close < to && s.byte(i + close) == marker {
                 close += 1
             }
-            if close >= run && i > start + run {
-                let prev_at = std.text.char_start_before(s, i)
-                let prev_d = std.text.decode_char(s, prev_at)
+            let prev_at = std.text.char_start_before(s, i)
+            let prev_d = std.text.decode_char(s, prev_at)
+            let is_inner_opener = close != run && i + close < to && !is_char_alphanumeric(prev_d.c)
+                && is_char_alphanumeric(std.text.decode_char(s, i + close).c)
+            let closes = i > start + run && !std.text.is_whitespace(prev_d.c) && !is_inner_opener
+            if run == 3u64 && close < 3u64 && closes {
+                run -= close
+                i += close
+                continue
+            }
+            if same_open > 0u64 && close == run && closes {
+                same_open -= 1
+                i += close
+                continue
+            }
+            if inner_open > 0u64 && close == inner_open && closes {
+                inner_open = 0u64
+                i += close
+                continue
+            }
+            if inner_open > 0u64 && close == run + inner_open && closes && marker == B_STAR {
+                return .Some(EmphMatch {
+                    level: run.to_u8(),
+                    inner_from: start + run,
+                    inner_to: i + inner_open,
+                    end: i + inner_open + run,
+                })
+            }
+            if close >= run && i > start + run && !is_inner_opener {
                 let after_ok = if marker == B_UNDER && i + run < to {
                     let after_d = std.text.decode_char(s, i + run)
                     let after_cp: u32 = after_d.c
@@ -747,6 +832,16 @@ fn match_emphasis(s: str, start: u64, from: u64, to: u64, marker: u8) -> Option<
                         inner_to: i,
                         end: i + run,
                     })
+                }
+            }
+            if close <= 2u64 && i + close < to && !closes {
+                let next_inner = std.text.decode_char(s, i + close)
+                if !std.text.is_whitespace(next_inner.c) {
+                    if close == run {
+                        same_open += 1
+                    } else {
+                        inner_open = close
+                    }
                 }
             }
             i += close
@@ -1406,83 +1501,55 @@ fn try_inline_html(
     .Some(InlineHtmlResult { end: total_end, html: move out })
 }
 
-fn count_utf8_chars_bytes(buf: [u8], from: u64, to: u64) -> u64 {
+fn shown_chars(html: [u8]) -> u64 {
     let count: u64 = 0
-    let i = from
-    while i < to {
-        if (buf[i] & 0xC0u8) != 0x80u8 {
-            count += 1
+    let i: u64 = 0
+    while i < html.len() {
+        let b = html[i]
+        if b == B_AMP {
+            while i < html.len() && html[i] != B_SEMI {
+                i += 1
+            }
+        }
+        if (b & 0xC0u8) != 0x80u8 {
+            count += if b >= 0xF0u8 { 2u64 } else { 1u64 }
         }
         i += 1
     }
     count
 }
 
-/// Wraps the final two words of a trailing plain-text segment inside `<span class="markdown-module_together__MvZ0x">`.
 fn apply_last_words_together(mut out: std.bytes.Bytes, start_len: u64) {
     let total = out.len()
-    if total <= start_len || out.byte(total - 1) == B_GT {
+    let text_from = total
+    while text_from > start_len && out.byte(text_from - 1) != B_GT {
+        text_from -= 1
+    }
+    let last_from = total
+    while last_from > text_from && !is_ascii_ws(out.byte(last_from - 1)) {
+        last_from -= 1
+    }
+    let gap = last_from
+    while gap > text_from && is_ascii_ws(out.byte(gap - 1)) {
+        gap -= 1
+    }
+    let pair_from = gap
+    while pair_from > text_from && !is_ascii_ws(out.byte(pair_from - 1)) {
+        pair_from -= 1
+    }
+    if last_from == total || pair_from == gap || pair_from == text_from {
         return
     }
-    let tail_offset = start_len
-    let p = total
-    while p > start_len {
-        p -= 1
-        if out.byte(p) == B_GT {
-            tail_offset = p + 1u64
-            break
-        }
-    }
-    let trimmed_end = total
-    while trimmed_end > tail_offset && out.byte(trimmed_end - 1) == B_SPACE {
-        trimmed_end -= 1
-    }
-    if trimmed_end <= tail_offset {
+    if shown_chars(out.view_range(last_from, total)) > 12u64 || shown_chars(out.view_range(pair_from, total)) > 24u64 {
         return
     }
-    let found_last = false
-    let last_space = tail_offset
-    let q = trimmed_end
-    while q > tail_offset {
-        q -= 1
-        if out.byte(q) == B_SPACE {
-            last_space = q
-            found_last = true
-            break
-        }
-    }
-    if !found_last {
-        return
-    }
-    let last_word_from = last_space + 1u64
-    let last_word_to = trimmed_end
-    let prev_word_from = tail_offset
-    let r = last_space
-    while r > tail_offset {
-        r -= 1
-        if out.byte(r) == B_SPACE {
-            prev_word_from = r + 1u64
-            break
-        }
-    }
-    let prev_word_to = last_space
-    if prev_word_from >= prev_word_to || last_word_from >= last_word_to {
-        return
-    }
-    let v = out.view_of()
-    let last_chars = count_utf8_chars_bytes(v, last_word_from, last_word_to)
-    let prev_chars = count_utf8_chars_bytes(v, prev_word_from, prev_word_to)
-    let pair_chars = prev_chars + 1u64 + last_chars
-    if last_chars <= 12u64 && pair_chars <= 24u64 {
-        let insert_at = prev_word_from
-        let suffix = out.view_range(insert_at, total).to_vec()
-        out.truncate(insert_at)
-        out.push_str(r#"<span class=""#)
-        out.push_str(CLS_TOGETHER)
-        out.push_str(r#"">"#)
-        out.push_bytes(suffix.view_of())
-        out.push_str("</span>")
-    }
+    let pair = out.view_range(pair_from, total).to_vec()
+    out.truncate(pair_from)
+    out.push_str(r#"<span class=""#)
+    out.push_str(CLS_TOGETHER)
+    out.push_str(r#"">"#)
+    out.push_bytes(pair.view_of())
+    out.push_str("</span>")
 }
 
 pub struct RepairedTail {
