@@ -14,10 +14,10 @@ import type { Press } from "./press.ts";
 import { spendClick } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-28 — how long the + is held before the projects show.
-const HOLD_MS = 260;
+export const HOLD_MS = 260;
 // agent-default (not a user rule): 2026-12-28 — how far a mouse or a thumb slides from the + before they show without the wait.
-const SLIDE_PX = 8;
-const SLIDE_TOUCH_PX = 28;
+export const SLIDE_PX = 8;
+export const SLIDE_TOUCH_PX = 28;
 // agent-default (not a user rule): 2026-12-29 — how much further to the left than up a pull goes.
 const SIDEWAYS = 1.2;
 // agent-default (not a user rule): 2026-12-29 — the same once the projects show, when a slide to one of them also goes left.
@@ -46,7 +46,7 @@ function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
   return projects.length === 0 ? [] : [...projects, NO_PROJECT];
 }
 
-function indexAt(menu: HTMLElement | null, y: number): number | undefined {
+export function indexAt(menu: HTMLElement | null, y: number): number | undefined {
   const found = [...(menu?.children ?? [])].findIndex((item) => {
     const { top, bottom } = item.getBoundingClientRect();
     return y >= top && y < bottom;
@@ -280,7 +280,7 @@ export function HoldNew({
     <div className="hold-new only-narrow" data-open={isOpen ? "" : undefined}>
       <div className="veil" aria-hidden="true" onClick={close} />
       {places !== undefined && (
-        <ul ref={menu} role="menu" aria-label="New thread in">
+        <ul ref={menu} className="foot-menu" role="menu" aria-label="New thread in">
           {places.map((place, index) => (
             <li key={place.id ?? "none"} role="none">
               <button

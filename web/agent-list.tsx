@@ -68,6 +68,7 @@ import { useHeld } from "./held.tsx";
 import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, isNarrow, newIn, useAt, useNarrow, useReducedMotion } from "./hooks.ts";
+import { ProjectButton } from "./project-button.tsx";
 import { PulledCloud, TuggingCloud } from "./pulled-cloud.tsx";
 import { ChevronIcon, DoneIcon, NewIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
@@ -408,10 +409,9 @@ function List({
   return (
     <section className="list" aria-label="Threads" data-from-foot={isTurned ? "" : undefined}>
       <header className="bar">
-        <h1 className="sr-only">Threads</h1>
+        <h1 className={swipes.narrow ? "shown" : "sr-only"}>Threads</h1>
         <CloudButton needs={counts.focus} isShown={isInSight} hops={isAllClear} onPress={onMenu} />
         <SearchTrigger />
-        {swipes.narrow && hasFilters && filters}
         <div className="buttons">
           {!swipes.narrow && (
             <button
@@ -502,6 +502,9 @@ function List({
       {!swipes.narrow && <AppLinks />}
       {!swipes.narrow && isAllClear && <SunnyCloud />}
       {swipes.narrow && <PlaceSwitch place="threads" needs={counts.focus} />}
+      {swipes.narrow && hasFilters && (
+        <ProjectButton projects={projects} picked={project} onPick={setPicked} />
+      )}
       {swipes.narrow && <FindButton />}
       {swipes.narrow && swipes.context.swiped === undefined && (
         <HoldNew

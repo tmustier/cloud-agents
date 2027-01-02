@@ -10618,7 +10618,8 @@ button.number {
   rotate: 45deg;
 }
 
-.hold-new .veil {
+.hold-new .veil,
+.project-button .veil {
   position: absolute;
   z-index: 10;
   inset: 0;
@@ -10629,12 +10630,13 @@ button.number {
   transition: opacity 160ms;
 }
 
-.hold-new[data-open] .veil {
+.hold-new[data-open] .veil,
+.project-button[data-open] .veil {
   opacity: 1;
   pointer-events: auto;
 }
 
-.hold-new ul {
+.foot-menu {
   position: absolute;
   z-index: 11;
   inset: auto 16px calc(84px + env(safe-area-inset-bottom)) auto;
@@ -10652,11 +10654,11 @@ button.number {
   scrollbar-width: none;
 }
 
-.hold-new li {
+.foot-menu li {
   flex: none;
 }
 
-.hold-new li button {
+.foot-menu li button {
   inline-size: 100%;
   min-block-size: 46px;
   padding: 0 14px;
@@ -10669,13 +10671,13 @@ button.number {
   white-space: nowrap;
 }
 
-.hold-new li button:is([data-over], :active) {
+.foot-menu li button:is([data-over], :active) {
   background: var(--accent);
   color: var(--on-accent);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hold-new ul {
+  .foot-menu {
     animation: rise-to-thumb 160ms ease-out backwards;
   }
 }
