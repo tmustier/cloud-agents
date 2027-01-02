@@ -11906,7 +11906,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       // Thomas, 2 January 2027: "slingshot effdct if i pull enough and release ? and appropriate reactioj from the cloud"; "pushed into the small space as a cloud and poof a bit, and then collect itself. it should be a bit annoyed".
       const shiftOfList = `new DOMMatrix(getComputedStyle(document.querySelector(".list > .scroll")).transform).f`;
-      const isAnnoyed = `document.querySelector(".pulled .look [stroke-width='3']") !== null`;
+      // Thomas, 2 January 2027: "not woth the mouth and face - havd it ve a cross sign".
+      const isAnnoyed = `document.querySelector(".pulled .cross").getBoundingClientRect().width > 10 && Number(getComputedStyle(document.querySelector(".pulled .cross")).opacity) === 1`;
       const isInPlace = () =>
         until(
           `${shiftOfList} === 0 && document.querySelector(".list > .scroll").style.marginBlockEnd === ""`,

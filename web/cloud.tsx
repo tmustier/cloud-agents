@@ -6,9 +6,9 @@ import { HeroPuff } from "./hero-puff.ts";
 import { useJustCounted, useReducedMotion } from "./hooks.ts";
 import { seenWhileInSight } from "./in-sight.ts";
 
-export type Mood = "open" | "glad" | "asleep" | "squish" | "winces" | "annoyed";
+export type Mood = "open" | "glad" | "asleep" | "squish" | "winces";
 
-const LIDS: Record<Exclude<Mood, "open" | "annoyed">, string> = {
+const LIDS: Record<Exclude<Mood, "open">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
   winces: "M36 43.2l7.5 4.8l-7.5 4.8M64 43.2l-7.5 4.8l7.5 4.8",
@@ -205,32 +205,7 @@ export function StrainingCloud() {
   );
 }
 
-function AnnoyedEyes() {
-  return (
-    <>
-      <path
-        d="M34.9 45.3L45.5 46.8A5.8 6.8 0 1 1 34.9 45.3ZM65.1 45.3L54.5 46.8A5.8 6.8 0 1 0 65.1 45.3Z"
-        fill="var(--cloud-eyes)"
-      />
-      <g fill="var(--cloud)">
-        <circle cx="41.8" cy="49.6" r="1.8" />
-        <circle cx="61.8" cy="49.6" r="1.8" />
-      </g>
-      <path
-        d="M33.4 45.3L46.6 47M66.6 45.3L53.4 47M46.5 60.4q3.5-2.6 7 0"
-        fill="none"
-        stroke="var(--cloud-eyes)"
-        strokeWidth="3"
-        strokeLinecap="round"
-      />
-    </>
-  );
-}
-
 function Face({ mood, blinks }: { mood: Mood; blinks?: boolean }) {
-  if (mood === "annoyed") {
-    return <AnnoyedEyes />;
-  }
   return mood === "open" ? (
     <g className={blinks ? "blink" : undefined}>
       <OpenEyes />

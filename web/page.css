@@ -8385,6 +8385,19 @@ dialog.later h2 {
   transition: translate 110ms ease-out;
 }
 
+/* On its brow. */
+.pulled .cross {
+  position: absolute;
+  inset: -3px -5px auto auto;
+  inline-size: 34px;
+  block-size: 34px;
+  fill: none;
+  stroke: #dc402c;
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
 /* Beside its head, clear of the projects in the bar. */
 .pulled .alarm {
   position: absolute;

@@ -124,7 +124,7 @@ export function PulledCloud({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const isStill = useReducedMotion();
-  const [face, setFace] = useState<"open" | "glad" | "winces" | "annoyed">();
+  const [face, setFace] = useState<"open" | "glad" | "winces">();
   useEffect(() => {
     const list = scroller.current;
     const place = ref.current;
@@ -363,9 +363,15 @@ export function PulledCloud({
       }
       then(gathers, () => {
         stopMoving();
-        setFace("annoyed");
+        setFace("open");
         gaze(0, 1);
-        then(sulk(cloud, body, { from: transformAt(at), to: transformAt(home) }), comeToRest);
+        then(
+          sulk(cloud, body, cloud.querySelector(":scope > .cross"), {
+            from: transformAt(at),
+            to: transformAt(home),
+          }),
+          comeToRest,
+        );
       });
     };
     const fling = () => {
@@ -513,6 +519,9 @@ export function PulledCloud({
         </div>
         <svg className="alarm" viewBox="0 0 12 34">
           <path d="M6 5v13M6 29v0.01" />
+        </svg>
+        <svg className="cross" viewBox="0 0 24 24">
+          <path d="M9 2.5V5.5Q9 9 5.5 9H2.5M15 2.5V5.5Q15 9 18.5 9H21.5M9 21.5V18.5Q9 15 5.5 15H2.5M15 21.5V18.5Q15 15 18.5 15H21.5" />
         </svg>
       </div>
     </div>

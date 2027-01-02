@@ -79,14 +79,30 @@ export function squash(body: Element, delay: number): void {
   );
 }
 
-/** Shakes itself, sulks where it is, and hops to where it belongs if that is elsewhere. */
+// An iPhone doesn't paint what is transparent as its animation begins, nor later in it: so it begins as a speck.
+const CROSS: Array<Keyframe> = [
+  { opacity: 1, transform: "rotate(-25deg) scale(0.01)" },
+  { opacity: 1, transform: "rotate(-25deg) scale(0.01)", offset: 0.12, easing: "ease-out" },
+  { opacity: 1, transform: "rotate(4deg) scale(1.35)", offset: 0.2, easing: "ease-in-out" },
+  { opacity: 1, transform: "scale(0.95)", offset: 0.27, easing: "ease-in-out" },
+  { opacity: 1, transform: "scale(1.2)", offset: 0.35, easing: "ease-in-out" },
+  { opacity: 1, transform: "scale(0.95)", offset: 0.43, easing: "ease-in-out" },
+  { opacity: 1, transform: "scale(1.15)", offset: 0.51, easing: "ease-in-out" },
+  { opacity: 1, transform: "none", offset: 0.59 },
+  { opacity: 1, transform: "none", offset: 0.9, easing: "ease-in" },
+  { opacity: 0, transform: "scale(0.4)" },
+];
+
+/** Shakes itself, sulks where it is under the sign of a cross one in a comic, and hops to where it belongs if that is elsewhere. */
 export function sulk(
   cloud: Element,
   body: Element,
+  cross: Element | null,
   way: { readonly from: string; readonly to: string },
 ): Animation {
   const timing: KeyframeAnimationOptions = { duration: ANNOYED_MS, fill: "forwards" };
   const easing = "ease-in-out";
+  cross?.animate(CROSS, ANNOYED_MS);
   const leaps: Array<Keyframe> =
     way.from === way.to
       ? []
