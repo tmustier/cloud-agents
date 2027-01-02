@@ -25,6 +25,8 @@ declare global {
     lostDots?: Set<string>;
     /** Of `iphone.js`. */
     heldClicks?: Set<string>;
+    /** Of `iphone.js`: how often the page opened its share sheet. */
+    shareSheets?: number;
     wrongSince?: Map<string, { path: string; at: number }>;
   }
 }
@@ -126,6 +128,7 @@ const fingerPress = registerCustomAction(
         ...[...document.querySelectorAll<HTMLInputElement>("input, textarea")].map(
           (one) => one.value,
         ),
+        window.shareSheets,
       ].join("|");
     const pointerId = (window.lastPointerId ?? 1) + 1;
     window.lastPointerId = pointerId;

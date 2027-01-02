@@ -80,9 +80,13 @@
     }
     return list;
   };
-  // Its share sheet, which leaves nothing in the page.
+  // Its share sheet, which covers the page and leaves nothing in it.
   navigator.canShare = () => true;
-  navigator.share = () => Promise.resolve();
+  window.shareSheets = 0;
+  navigator.share = () => {
+    window.shareSheets++;
+    return Promise.resolve();
+  };
   const viewport = window.visualViewport;
   /**
    * What a real iPhone said while its keyboard was up once it had been turned, on 30 December 2026 to 1 January 2027: the
