@@ -144,7 +144,23 @@ http.on("upgrade", async (incoming, socket, first) => {
   }
 });
 if (process.env["HOST_STATS"]) {
-  setInterval(() => console.error(`stats live=${host.live} rss=${Math.round(process.memoryUsage.rss() / 2 ** 20)}${process.env["HOST_HELD"] ? ` ${host.held.join("; ")}` : ""}`), Number(process.env["HOST_STATS"])).unref();
+  const { getHeapSpaceStatistics } = await import("node:v8");
+  const mb = (bytes: number) => Math.round(bytes / 2 ** 20);
+  setInterval(() => {
+    const { rss, heapUsed, heapTotal, external, arrayBuffers } = process.memoryUsage();
+    const spaces = getHeapSpaceStatistics().filter((one) => one.space_size > 2 ** 20).map((one) => `${one.space_name.replace("_space", "")} ${mb(one.space_used_size)}/${mb(one.space_size)}`);
+    console.error(`stats live=${host.live} rss=${mb(rss)} heap=${mb(heapUsed)}/${mb(heapTotal)} external=${mb(external)} buffers=${mb(arrayBuffers)} ${spaces.join(", ")}${process.env["HOST_HELD"] ? ` ${host.held.join("; ")}` : ""}`);
+  }, Number(process.env["HOST_STATS"])).unref();
+}
+if (process.env["HOST_TIDY"]) {
+  // What the objects that went to rest held is given back to the machine.
+  let had = 0;
+  setInterval(() => {
+    if (host.live === 0 && had > 0) {
+      (globalThis as Any).gc?.();
+    }
+    had = host.live;
+  }, 1000).unref();
 }
 if (process.env["HOST_ENDS_WITH_INPUT"]) {
   process.stdin.resume().once("end", () => process.exit());

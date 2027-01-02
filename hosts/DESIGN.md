@@ -110,6 +110,26 @@ that open, and cost little now:
 Strangers inside one process would be a ninth promise and a change to the core, on Cloudflare as well: it has one
 main owner for each setup (`OWNER`) and single objects by fixed names, such as `control` and `directory`.
 
+## What a program costs
+
+Measured on 2 January 2027 with `node/trials/memrun.sh`: one server on Postgres, its own memory (what no other
+process shares) after eight agents ran and went to rest.
+
+|                                                                                                 | Its own memory |
+| ----------------------------------------------------------------------------------------------- | -------------- |
+| As the spike starts it, from TypeScript                                                         | 159 MB         |
+| Built to JavaScript first                                                                       | 144 MB         |
+| And `--max-semi-space-size=1 --optimize-for-size`, one malloc arena, a collection when all rest | 87 MB          |
+| And `--lite-mode`, which leaves out the optimising compiler                                     | 78 MB          |
+| And the server's code minified                                                                  | 71 MB          |
+| Node alone                                                                                      | 9 MB           |
+
+It answers half a second after it starts, either way. What is left is the server's code: 12 MB of JavaScript, 6.5 MB
+of it loaded at start, and each program has its copy. So a program for each setup stays tens of megabytes whatever
+runs it. Two things would bring a setup's cost down by more: stopping the programs of setups that are idle, which
+needs something that starts them for a request or a wake-up, and one program for several setups (the ninth promise).
+A setup with fewer parts also has less code, which a build of the core alone would show.
+
 ## Known limits
 
 - Each owner's list, settings and sign-ins are one object, on Cloudflare too. More servers spread agents, not that.
