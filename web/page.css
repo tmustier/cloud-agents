@@ -7410,7 +7410,7 @@ button.chip-picture {
     }
   }
 
-  .picker:has([data-written]) :is(.grab, .picker-head) {
+  .picker:has([data-written]) :is(.grab, .picker-head, .picker-modes) {
     display: none;
   }
 
@@ -8406,28 +8406,28 @@ button.setup-line:is(:active, [data-popup-open]) {
 /*
  * agent-default (not a user rule): 2027-01-02 — on a phone the choices for a new agent are chips right above the
  * message box, in a thumb's reach while the keyboard is up: the project and the model by name, where it runs and its
- * Chrome profile or folder as an icon each. The model's levels and speeds are in its sheet. The cloud has the room
- * above them, while there are 190px of it.
+ * Chrome profile or folder as an icon each. The project has up to 45% of the row, and the model's name gives way first.
+ * The model's levels and speeds are in its sheet. The cloud has the room above them, while there are 160px of it.
  */
 @media (width < 860px), (height < 500px) {
   .start {
-    padding-block-end: 4px;
+    padding-block-end: 2px;
   }
 
   .setup-room {
     flex: 1 1 0;
-    min-block-size: 44px;
+    min-block-size: 48px;
     container: setup / size;
   }
 
   .start:has(> :not(.setup-room)) > .setup-room {
-    flex: 0 0 44px;
+    flex: 0 0 48px;
   }
 
   .setup-room > .setup {
     flex-flow: row nowrap;
-    gap: 8px;
-    padding-block: 4px;
+    gap: 6px;
+    padding-block: 6px;
     overflow-x: auto;
     border: 0;
     border-radius: 0;
@@ -8439,16 +8439,21 @@ button.setup-line:is(:active, [data-popup-open]) {
     flex: 0 1 auto;
     gap: 5px;
     min-block-size: 36px;
-    padding-inline: 10px;
+    padding-inline: 9px;
     border: 1px solid var(--glass-edge);
     border-radius: var(--round-full);
     background: color-mix(in srgb, var(--fill) 45%, var(--semantic-color-background-canvas));
     font-size: var(--text-dense);
   }
 
+  .setup-room > .setup > .setup-line:first-child {
+    flex-shrink: 0;
+    max-inline-size: 45%;
+  }
+
   .setup-room > .setup > .setup-line::before {
     position: absolute;
-    inset: -4px 0;
+    inset: -6px 0;
     border: 0;
     content: "";
   }
@@ -8474,7 +8479,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   .setup-room > .setup > :is(.profile-line, .cwd-line, .sandbox-line) {
     flex: none;
     justify-content: center;
-    inline-size: 36px;
+    inline-size: 44px;
     padding: 0;
   }
 
@@ -8499,7 +8504,7 @@ button.setup-line:is(:active, [data-popup-open]) {
     translate: 0 -18px;
   }
 
-  @container setup (height < 190px) {
+  @container setup (height < 160px) {
     .setup-room > .peeking {
       display: none;
     }
@@ -12036,6 +12041,10 @@ fieldset.does {
 
   .setup > .levels ~ .levels {
     margin-block-start: -4px;
+  }
+
+  .picker-modes > .levels {
+    padding-block: 5px;
   }
 
   .levels button,

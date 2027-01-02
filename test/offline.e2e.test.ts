@@ -12360,7 +12360,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
     const has = (model: string, level: string) =>
       until(
-        `document.querySelector('.start [aria-label="Model"] .gist')?.textContent === ${JSON.stringify(model)} && document.querySelector(".start [data-pressed]")?.textContent === ${JSON.stringify(level)}`,
+        `document.querySelector('.start [aria-label="Model"] .gist')?.textContent === ${JSON.stringify(model)} && document.querySelector('.start [aria-label="Model"] .mode')?.textContent === ${JSON.stringify(level)}`,
+      );
+    const level = (name: string) =>
+      until(
+        `[...document.querySelectorAll(".sheet.picker .levels > *")].some((one) => one.textContent === ${JSON.stringify(name)} && (one.click(), true))`,
       );
     const isWriting = `${BOX}.contains(document.activeElement)`;
     const focusBox = async () => {
@@ -12388,17 +12392,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await open();
       await choose("Claude Haiku 5.5");
       await until(`document.querySelector(".sheet.picker") === null && ${isWriting}`);
-      await page.run(
-        `[...document.querySelectorAll(".start .levels > *")].find((one) => one.textContent === "High").click()`,
-      );
-      await has("Claude Haiku 5.5", "High");
       await open();
+      await level("High");
+      await has("Claude Haiku 5.5", "High");
       await choose("Claude Fable 5.2");
       await until(isWriting);
-      await page.run(
-        `[...document.querySelectorAll(".start .levels > *")].find((one) => one.textContent === "Low").click()`,
-      );
+      await open();
+      await level("Low");
       await has("Claude Fable 5.2", "Low");
+      await page.run(
+        `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await until(`document.querySelector(".sheet.picker") === null && ${isWriting}`);
       await open();
       await until(`document.querySelector(".picker")?.innerText.includes("Your picks") === true`);
       expect((await page.run(`document.querySelector('.pick-row .from')?.textContent`)).value).toBe(
