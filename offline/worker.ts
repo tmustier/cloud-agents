@@ -3,7 +3,7 @@ import { NoContainer } from "./no-container.ts";
 import { outside } from "./outside.ts";
 import { gmailCalls } from "./gmail.ts";
 import { superhumanOutbox } from "./superhuman.ts";
-import { release } from "./model.ts";
+import { hold, release, whileHeld } from "./model.ts";
 import { parseJsonObject } from "../src/parse.ts";
 import { slackCalls } from "./slack.ts";
 import { answerOffline } from "./sign-in.ts";
@@ -40,6 +40,16 @@ export class Control extends LiveControl {
       this.ctx.abort(lostReads.how);
     }
     return super.credential(...args);
+  }
+
+  override async instructions(...args: Parameters<LiveControl["instructions"]>) {
+    await whileHeld("instructions");
+    return super.instructions(...args);
+  }
+
+  override async agentConnections() {
+    await whileHeld("connections");
+    return super.agentConnections();
   }
 }
 
@@ -89,6 +99,10 @@ export default {
           return ctx.exports
             .Egress({ props: { owner: env.OWNER, agentId: "trial", target: "sandbox" } })
             .fetch(new Request("https://environment.cloud-agents.internal/choice"));
+        case "/offline/hold": {
+          const { name } = parseJsonObject(await request.text());
+          return Response.json({ reached: hold(String(name)) });
+        }
         case "/offline/release": {
           const { name } = parseJsonObject(await request.text());
           release(String(name));

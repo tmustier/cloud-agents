@@ -66,6 +66,26 @@ export function release(name: string): void {
   released.add(name);
 }
 
+const reached = new Map<string, number>();
+
+/** Has `whileHeld(name)` wait from now on until `name` is released, and says how many calls wait or waited there. */
+export function hold(name: string): number {
+  const calls = reached.get(name) ?? 0;
+  reached.set(name, calls);
+  return calls;
+}
+
+export async function whileHeld(name: string): Promise<void> {
+  const calls = reached.get(name);
+  if (calls === undefined) {
+    return;
+  }
+  reached.set(name, calls + 1);
+  while (!released.has(name)) {
+    await scheduler.wait(HELD_LOOK_MS);
+  }
+}
+
 async function refusalOf(messages: ReadonlyArray<unknown>): Promise<Response | undefined> {
   const asked =
     messages

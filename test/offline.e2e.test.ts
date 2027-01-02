@@ -426,6 +426,61 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
+  /** Starts an agent while the Worker holds `name`, a call of an agent to `Control` as it starts, and waits until it is there. */
+  const startHeldAt = async (name: string, task: string, of: JsonObject = {}) => {
+    const reached = async () => {
+      const { json } = await worker.api("POST", "/offline/hold", { name });
+      return isJsonObject(json) && Number(json["reached"]) > 0;
+    };
+    await reached();
+    const failure = start(task, of).then(() => undefined, String);
+    await vi.waitUntil(reached, WAIT);
+    const [id] = await listed();
+    return { id: String(id), failure };
+  };
+  const withGpt = async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    return { model: "openai-codex/gpt-6.3-astra" };
+  };
+
+  it("answers for an agent that is asked for its transcript while it starts, which then runs on its own model", async () => {
+    const gpt = await withGpt();
+    const { id, failure } = await startHeldAt("instructions", "Hello GPT", gpt);
+    const asked = worker.api("GET", `/agents/${id}/transcript`).then(() => "answered", String);
+    // agent-default (not a user rule): 2027-01-02 — long enough for the request to reach the agent before it goes on.
+    await setTimeout(200);
+    await worker.api("POST", "/offline/release", { name: "instructions" });
+    expect(await asked).toBe("answered");
+    expect(await failure).toBeUndefined();
+    await says(id, "assistant", "Tier: standard");
+  });
+
+  it.each([
+    { what: "its own model", text: "Hello again", says: "Tier: standard" },
+    {
+      what: "its owner's instructions",
+      text: "/told Sign every",
+      says: "Told: Sign every answer with a fox.",
+    },
+  ])(
+    "runs an agent with $what when its start was cut off before it opened",
+    async ({ text, says: answer }) => {
+      await worker.api("PUT", "/instructions", { text: "Sign every answer with a fox." });
+      const of = answer.startsWith("Tier") ? await withGpt() : {};
+      const { id } = await startHeldAt("connections", "Hello", of);
+      const port = Number(new URL(worker.url).port);
+      await worker.stop();
+      await startAgain(port);
+      expect(await rows(`/agents/${id}/transcript`)).toEqual([]);
+      await worker.api("POST", `/agents/${id}/messages`, { text });
+      await says(id, "assistant", answer);
+    },
+  );
+
   it("keeps waiting for an agent when the connection to it is lost once", async () => {
     const id = await start("hello", { requestId: "lose-wait-1" });
     const { json } = await worker.api("GET", `/agents/${id}/wait/task:${id}`);
@@ -14172,6 +14227,7 @@ await tools.bash({ command: "touch never.txt" });`),
       throw new Error("The agent it started has no id");
     }
     await says(child, "assistant", "Tier: priority; efforts: disabled");
+    await says(parent, "assistant", "finished operation");
     const change = { id: child, thinking: "high", speed: "standard" };
     await worker.api("POST", `/agents/${parent}/messages`, {
       text: `/agent_settings ${JSON.stringify(change)}`,

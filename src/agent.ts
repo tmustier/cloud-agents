@@ -542,6 +542,8 @@ const SINCE_ASKED_KEY = "sinceAsked";
 const HOW_DECIDES = "howOwnerDecides";
 /** What an agent's session is made with, by whichever call is the first to need it. */
 const BEGINS_AS = "beginsAs";
+/** The kind of target whose owner's instructions a new agent has yet to take, which the same call does. */
+const INSTRUCTIONS_FOR = "instructionsFor";
 
 type CachedSinceAsked = {
   revision: string;
@@ -971,8 +973,6 @@ export class Agent extends DurableObject<Env> {
   readonly #piConnections = new PiConnections();
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
-  /** Until the record is stored. `Control` lists an agent before that, so a page may already ask for its messages. */
-  #settingUp: Promise<void> | undefined;
   #imageStore: SqlImageStore | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   #viewsGeneration = 0;
@@ -1305,7 +1305,6 @@ export class Agent extends DurableObject<Env> {
     this.callChain = new ShortCallChain(async () => (await this.#live()).live?.run !== undefined);
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
-        await this.#settingUp;
         this.#submissions = storage;
         const images = this.#images();
         this.registry.install(imagesExtension(images));
@@ -1379,7 +1378,11 @@ export class Agent extends DurableObject<Env> {
           catalogByName = new Map(catalog.map((tool) => [toolName(tool), tool]));
           return { connectors, problems, tools: extensions.flatMap(({ tools }) => tools ?? []) };
         };
-        const [connected, providers] = await Promise.all([connectAgain(), this.#ownProviders()]);
+        const [connected, providers] = await Promise.all([
+          connectAgain(),
+          this.#ownProviders(),
+          this.#takeInstructions(owner),
+        ]);
         let found = connected;
         this.#connectAgain = async () => {
           found = await connectAgain();
@@ -5572,35 +5575,19 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** One at a time, as a start that got no answer is sent again. */
-  async #setUp<Result>(work: () => Promise<Result>): Promise<Result> {
-    const before = this.#settingUp;
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.#settingUp = promise;
-    try {
-      await before;
-      return await work();
-    } finally {
-      resolve();
-    }
-  }
-
   async start(
     record: AgentRecord,
     replyTo?: ReplyTarget,
     first: FirstMessage = {},
   ): Promise<{ operationId: string }> {
-    const existing = await this.#setUp(async () => {
-      const known = await this.ctx.storage.get<AgentRecord>("record");
-      if (known !== undefined) {
-        return known;
-      }
+    const { kv } = this.ctx.storage;
+    const existing = kv.get<AgentRecord>("record");
+    if (existing === undefined) {
       const target = parseAgentTarget(record.target);
-      await this.#takeInstructions(record.owner, target.kind);
-      const { kv } = this.ctx.storage;
       if (first.usesSandboxSettings) {
         kv.put("usesSandboxSettings", true);
       }
+      kv.put(INSTRUCTIONS_FOR, target.kind);
       kv.put(BEGINS_AS, {
         model: selectModel(parseModel(record.model), first),
         cwd: target.kind === "runner" ? (record.cwd ?? ".") : SANDBOX_CWD,
@@ -5612,8 +5599,7 @@ export class Agent extends DurableObject<Env> {
       }
       this.#assigned(record);
       this.#takeProject(first.project);
-      return undefined;
-    });
+    }
     const activeRecord = existing ?? record;
     this.#ownerCache = activeRecord.owner;
     this.#configureTarget(activeRecord);
@@ -5661,11 +5647,7 @@ export class Agent extends DurableObject<Env> {
     sandboxSize?: SandboxSize,
   ): Promise<void> {
     const { kv } = this.ctx.storage;
-    const isNew = await this.#setUp(async () => {
-      if (kv.get("record")) {
-        return false;
-      }
-      await this.#takeInstructions(record.owner, "sandbox");
+    if (!kv.get("record")) {
       if (usesSandboxSettings) {
         kv.put("usesSandboxSettings", true);
       }
@@ -5673,9 +5655,7 @@ export class Agent extends DurableObject<Env> {
         kv.put("sandboxSize", sandboxSize);
       }
       this.#storePiSession(record, `${PI_AGENTS}/${record.id}`);
-      return true;
-    });
-    if (!isNew && (!kv.get("piSession") || kv.get("project"))) {
+    } else if (!kv.get("piSession") || kv.get("project")) {
       return;
     }
     this.#ownerCache = record.owner;
@@ -5683,47 +5663,50 @@ export class Agent extends DurableObject<Env> {
     this.#takeProject(project);
   }
 
-  async #takeInstructions(owner: string, target: AgentTarget["kind"]): Promise<void> {
+  async #takeInstructions(owner: string): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const target = kv.get<AgentTarget["kind"]>(INSTRUCTIONS_FOR);
+    if (target === undefined) {
+      return;
+    }
     const instructions = await this.#readFor(owner, (control) => control.instructions(owner));
     const text = instructionSections(instructions, target);
     if (text !== undefined) {
-      this.ctx.storage.kv.put("instructions", text);
+      kv.put("instructions", text);
     }
     const decides = sectionText(instructions.decides);
     if (decides !== undefined) {
-      this.ctx.storage.kv.put(HOW_DECIDES, decides);
+      kv.put(HOW_DECIDES, decides);
     }
+    kv.delete(INSTRUCTIONS_FOR);
   }
 
   async open(of: { id: string; owner: string }): Promise<SpawnAgentInput | undefined> {
-    const { record, isNew } = await this.#setUp(async () => {
-      const existing = await this.ctx.storage.get<AgentRecord>("record");
-      if (existing !== undefined) {
-        return { record: existing, isNew: false };
+    const { kv } = this.ctx.storage;
+    const existing = kv.get<AgentRecord>("record");
+    if (existing !== undefined) {
+      if (existing.owner !== of.owner) {
+        return undefined;
       }
-      await this.#takeInstructions(of.owner, "sandbox");
-      const { record } = await this.#controlFor(of.owner).spawnAgent({
-        ...of,
-        requester: of.owner,
-        name: PI_SESSION_NAME,
-        task: PI_SESSION_NAME,
-        model: DEFAULT_MODEL,
-        status: "idle",
-        workspaceSharing: await readAgain(() =>
-          exports.Directory.getByName("directory").defaultSharing(),
-        ),
-      });
-      this.#storePiSession(record, `${PI_SCRATCH}/${of.id}`);
-      return { record, isNew: true };
+      kv.put("piSession", true);
+      return spawnInputOf(existing);
+    }
+    const { record } = await this.#controlFor(of.owner).spawnAgent({
+      ...of,
+      requester: of.owner,
+      name: PI_SESSION_NAME,
+      task: PI_SESSION_NAME,
+      model: DEFAULT_MODEL,
+      status: "idle",
+      workspaceSharing: await readAgain(() =>
+        exports.Directory.getByName("directory").defaultSharing(),
+      ),
     });
-    if (record.owner !== of.owner) {
-      return undefined;
+    if (kv.get("record") === undefined) {
+      this.#storePiSession(record, `${PI_SCRATCH}/${of.id}`);
     }
-    this.ctx.storage.kv.put("piSession", true);
-    if (isNew) {
-      this.#ownerCache = of.owner;
-      await this.harness.root();
-    }
+    this.#ownerCache = of.owner;
+    await this.harness.root();
     return spawnInputOf(record);
   }
 
@@ -5731,6 +5714,7 @@ export class Agent extends DurableObject<Env> {
     const { kv } = this.ctx.storage;
     kv.put("folder", folder);
     kv.put("piSession", true);
+    kv.put(INSTRUCTIONS_FOR, "sandbox");
     kv.put(BEGINS_AS, { cwd: folder });
     kv.put("record", record);
     this.#assigned(record);
