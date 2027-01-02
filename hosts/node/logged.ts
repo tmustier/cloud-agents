@@ -281,6 +281,7 @@ function shipped(path: string, name: string, log: Log, writer: Buffer, self: Pee
       return db.size;
     },
     confirmed: () => failed ?? (waiting.length > 0 ? next.promise : onItsWay),
+    quiet: () => void (isClosed || db.quiet?.()),
     claimed: from,
     after: (first) => void firsts.push(first),
     release: async () => {

@@ -10,6 +10,8 @@ export interface Database {
   readonly size: number;
   /** Settles once what was committed so far would outlive this machine; `undefined` when it does already. */
   confirmed(): Promise<void> | undefined;
+  /** The object waits for nothing: what was kept to answer it faster, such as pages and prepared statements, is given back. */
+  quiet?(): void;
   /** Nothing more of this is stored before `first` is. */
   after?(first: Promise<void>): void;
   close(): void;

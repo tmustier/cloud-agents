@@ -6,8 +6,8 @@ import { LocalSocket } from "./sockets.ts";
 
 type Any = any;
 
-/** A call to an object from another server. `isHolder`: that one takes this server to have it; otherwise it is to open it. */
-export type Call = { kind: string; id: string; name?: string; method: string; args: Array<Any>; isHolder: boolean };
+/** A call to an object from another server. */
+export type Call = { kind: string; id: string; name?: string; method: string; args: Array<Any> };
 
 /** The server asked doesn't have the object, or can't be reached. */
 export class NotThere extends Error {

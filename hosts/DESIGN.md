@@ -112,29 +112,47 @@ main owner for each setup (`OWNER`) and single objects by fixed names, such as `
 
 ## What a program costs
 
-Measured on 2 January 2027 with `node/trials/memrun.sh`: one server on Postgres, its own memory (what no other
-process shares) after eight agents ran and went to rest.
+Memory that no other program on the machine can share, on 2 January 2027 (`node/trials/maps.sh`; one server on
+Postgres, a stand-in model). Node's own code, about 60 MB, is loaded once for all programs and not counted.
 
-|                                                                                                 | Its own memory |
-| ----------------------------------------------------------------------------------------------- | -------------- |
-| As the spike starts it, from TypeScript                                                         | 159 MB         |
-| Built to JavaScript first                                                                       | 144 MB         |
-| And `--max-semi-space-size=1 --optimize-for-size`, one malloc arena, a collection when all rest | 87 MB          |
-| And `--lite-mode`, which leaves out the optimising compiler                                     | 78 MB          |
-| And the server's code minified                                                                  | 71 MB          |
-| Node alone                                                                                      | 9 MB           |
+|                               | Before | Host layer fixed (`node/lean.sh`) | And the server's build, on a changed copy |
+| ----------------------------- | ------ | --------------------------------- | ----------------------------------------- |
+| No agents yet                 | 85 MB  | 57 MB                             | 43 MB                                     |
+| 88 agents in use              | 362 MB | 176 MB                            | 135 MB                                    |
+| For each agent in use         | 3.1 MB | 1.35 MB                           | 1.05 MB                                   |
+| 88 agents ran, all at rest    | 244 MB | 70 MB                             | 57 MB                                     |
+| An agent with five tool calls | 189 ms | 190 ms                            | not measured                              |
 
-It answers half a second after it starts, either way. What is left is the server's code: 12 MB of JavaScript, 6.5 MB
-of it loaded at start, and each program has its copy. So a program for each setup stays tens of megabytes whatever
-runs it. Two things would bring a setup's cost down by more: stopping the programs of setups that are idle, which
-needs something that starts them for a request or a wake-up, and one program for several setups (the ninth promise).
-A setup with fewer parts also has less code, which a build of the core alone would show.
+Node alone holds 10 MB. Of what this server loads, 52% ran when agents worked (`trials/cover.sh`). So the least a
+program of its own can hold is near 25 MB: Node, the code that runs, and what is in use. An agent's own data was
+0.24 MB.
+
+What was wrong, each found by measuring and fixed where the numbers say so:
+
+| Cause                                                                                                  | Cost                                 | Fix                                                           |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------ | ------------------------------------------------------------- |
+| TypeScript was compiled at every start                                                                 | 16 MB                                | built first                                                   |
+| The young generation grew to 32 MB for a burst and stayed                                              | up to 28 MB                          | `--max-semi-space-size=1`; no speed lost                      |
+| Freed memory stayed with the allocator                                                                 | 100 MB after 88 agents               | jemalloc with a thread that gives it back                     |
+| Nothing collected what resting objects left behind                                                     | until the next burst                 | a collection when objects went to rest and nothing is at work |
+| Pages and prepared statements of SQLite were kept for objects that nobody asked                        | 0.75 MB an agent                     | given back after a sweep without work (`quiet`)               |
+| Timers of an object outlived it, and so did all it held                                                | 0.5 MB an agent for a minute or more | they end with it                                              |
+| The server's text has 700 characters outside Latin-1, so V8 keeps two bytes for each of its 11 million | about 8 MB                           | in the build: ASCII only, minified                            |
+| The model lists of every provider are read when the first agent starts                                 | 20 MB                                | in the server: only those in use                              |
+| Half the code that is loaded never runs                                                                | about 10 MB                          | in the server: a part loads when first used                   |
+
+Tried and dropped: `--lite-mode` saved 9 MB and made an agent 55% slower; giving pages back at every commit, or
+statements at the end of every call, cost 10%.
+
+The last three rows are in the server and its build, and hold on Cloudflare too; they were measured on a copy of the
+build and are not done. Below Node's 10 MB a program of its own can't go: for less, setups have to share one.
 
 ## Known limits
 
 - Each owner's list, settings and sign-ins are one object, on Cloudflare too. More servers spread agents, not that.
 - The store has to be close: 30 ms away, five tool calls took 1.5 s instead of 0.2 s.
 - A disk as the store means one server.
+- An object with an open connection stays in memory: connections that outlive their object are not built.
 - Within one server all agents share a process. A fault there pauses them until another server has them.
 - A holder that was replaced can answer a question from its own copy until its next write or sign of life.
 - Desktop, previews and dictation exist on Cloudflare alone until someone writes those parts.

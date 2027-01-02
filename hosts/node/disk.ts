@@ -54,6 +54,9 @@ export function fileDatabase(path: string, settings = ""): Database {
     const made = db.prepare(sql);
     made.setReturnArrays(true);
     if (prepared.size > 500) {
+      for (const statement of prepared.values()) {
+        (statement as StatementSync & { close(): void }).close();
+      }
       prepared.clear();
     }
     prepared.set(sql, made);
@@ -71,6 +74,13 @@ export function fileDatabase(path: string, settings = ""): Database {
     get size() {
       const of = (what: string) => Object.values(db.prepare(`PRAGMA ${what}`).get() ?? {})[0] as number;
       return of("page_count") * of("page_size");
+    },
+    quiet: () => {
+      for (const statement of prepared.values()) {
+        (statement as StatementSync & { close(): void }).close();
+      }
+      prepared.clear();
+      db.exec("PRAGMA shrink_memory");
     },
     close: () => db.close(),
   };

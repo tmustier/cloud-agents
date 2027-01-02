@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export const gate = new AsyncLocalStorage<{
   confirmed(): Promise<void> | undefined;
   /** Counts as waiting for something until the answer is called, which keeps it from being put to rest. */
-  hold(isTimer?: boolean): () => void;
+  hold(): () => void;
 }>();
 export const settled = () => gate.getStore()?.confirmed();
 /** Has the object whose code runs wait for `work`. */

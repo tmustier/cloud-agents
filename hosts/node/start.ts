@@ -1,9 +1,10 @@
 /** Runs the built server on plain Node: node hosts/node/start.ts <build> <data> <port> */
 import "./names.ts";
 import { readFileSync } from "node:fs";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { type Duplex, Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
 import { answerOf, bridge, decoded, isKey, MAX_MESSAGE } from "./calls.ts";
@@ -16,7 +17,15 @@ type Any = any;
 const [build = "", data = "", port = "8787"] = process.argv.slice(2);
 const config = JSON.parse(readFileSync(join(build, "worker.config.json"), "utf8"));
 
-const { objects, blobs, key, leave } = await place(data, process.env, process.env["HOST_ADDRESS"] ?? `http://127.0.0.1:${port}`);
+type Handler = (incoming: IncomingMessage, outgoing: ServerResponse) => void;
+let handle: Handler = (_, outgoing) => void outgoing.writeHead(503).end();
+let upgrade: (incoming: IncomingMessage, socket: Duplex, first: Buffer) => void = (_, socket) => socket.destroy();
+// It listens first, on any free port for 0, so that the others can be told where it is.
+const http = createServer({ keepAliveTimeout: 30_000, maxHeaderSize: 2 ** 20 }, (incoming, outgoing) => handle(incoming, outgoing));
+http.on("upgrade", (incoming, socket, first) => upgrade(incoming, socket, first));
+await new Promise<void>((resolve) => void http.listen(Number(port), "127.0.0.1", resolve));
+const listening = (http.address() as AddressInfo).port;
+const { objects, blobs, key, leave } = await place(data, process.env, process.env["HOST_ADDRESS"] ?? `http://127.0.0.1:${listening}`);
 const env: Record<string, unknown> = {};
 for (const [name, binding] of Object.entries<Any>(config.env)) {
   env[name] =
@@ -75,7 +84,7 @@ const bodyOf = async (incoming: IncomingMessage) => {
 };
 const isFromPeer = (incoming: IncomingMessage) => key !== undefined && isKey(String(incoming.headers["x-host-key"]), key);
 
-const http = createServer({ keepAliveTimeout: 30_000, maxHeaderSize: 2 ** 20 }, async (incoming, outgoing) => {
+handle = async (incoming, outgoing) => {
   const gone = new AbortController();
   outgoing.once("close", () => outgoing.writableFinished || gone.abort());
   try {
@@ -111,10 +120,10 @@ const http = createServer({ keepAliveTimeout: 30_000, maxHeaderSize: 2 ** 20 }, 
     }
     outgoing.destroyed || outgoing.end();
   }
-});
+};
 
 const upgrades = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
-http.on("upgrade", async (incoming, socket, first) => {
+upgrade = async (incoming, socket, first) => {
   try {
     const isPeer = incoming.url === "/__host/socket" && isFromPeer(incoming);
     let joined: Response | undefined;
@@ -142,7 +151,7 @@ http.on("upgrade", async (incoming, socket, first) => {
     console.error(incoming.url, error);
     socket.destroy();
   }
-});
+};
 if (process.env["HOST_STATS"]) {
   const { getHeapSpaceStatistics } = await import("node:v8");
   const mb = (bytes: number) => Math.round(bytes / 2 ** 20);
@@ -152,14 +161,17 @@ if (process.env["HOST_STATS"]) {
     console.error(`stats live=${host.live} rss=${mb(rss)} heap=${mb(heapUsed)}/${mb(heapTotal)} external=${mb(external)} buffers=${mb(arrayBuffers)} ${spaces.join(", ")}${process.env["HOST_HELD"] ? ` ${host.held.join("; ")}` : ""}`);
   }, Number(process.env["HOST_STATS"])).unref();
 }
-if (process.env["HOST_TIDY"]) {
-  // What the objects that went to rest held is given back to the machine.
-  let had = 0;
+const collect: (() => void) | undefined = (globalThis as Any).gc;
+if (collect !== undefined) {
+  // With --expose-gc: what the objects that went to rest held goes back to the machine once nothing is at work,
+  // and not at the next burst of it.
+  let most = 0;
   setInterval(() => {
-    if (host.live === 0 && had > 0) {
-      (globalThis as Any).gc?.();
+    most = Math.max(most, host.live);
+    if (host.live < most && host.isQuiet) {
+      most = host.live;
+      collect();
     }
-    had = host.live;
   }, 1000).unref();
 }
 if (process.env["HOST_ENDS_WITH_INPUT"]) {
@@ -167,4 +179,4 @@ if (process.env["HOST_ENDS_WITH_INPUT"]) {
 }
 process.once("SIGTERM", () => void leave().finally(() => process.exit(0)));
 process.on("unhandledRejection", (error) => console.error("Nobody handled", error));
-http.listen(Number(port), "127.0.0.1", () => console.log(`Listening on ${port}`));
+console.log(`Listening on ${listening}`);

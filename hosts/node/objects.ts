@@ -72,14 +72,16 @@ class Storage {
   #db: Database | undefined;
   #isOpen = false;
   #savepoints = 0;
+  #isQuiet = false;
   ended: Error | undefined;
   /** What it waits for, which keeps it from resting. */
   busy = 0;
-  timers = 0;
+  /** When it last had work: a call, a message, an alarm, or an answer it waited for. Its own timers aren't work. */
   active = Date.now();
   /** Set while its alarm rings, when the alarm counts as gone unless it is set anew. */
   ring: { isSetAnew: boolean } | undefined;
-  readonly intervals = new Set<NodeJS.Timeout>();
+  /** Its timers, which end with it: an object at rest holds nothing, and what a timer would call is no longer there. */
+  readonly timers = { pending: new Set<NodeJS.Timeout>(), limits: new Set<NodeJS.Timeout>() };
   readonly sql: Any;
   readonly kv: Any;
 
@@ -127,23 +129,32 @@ class Storage {
     return this.#db;
   }
 
-  /** Counts as waiting for something until the answer is called. A timer of its own keeps it for less long than work does. */
-  hold(isTimer = false): () => void {
-    const count = isTimer ? "timers" : "busy";
-    this[count]++;
+  /** Counts as waiting for something until the answer is called. */
+  hold(): () => void {
+    this.busy++;
+    this.active = Date.now();
     let isHeld = true;
     return () => {
       if (isHeld) {
         isHeld = false;
-        this[count]--;
+        this.busy--;
         this.active = Date.now();
       }
     };
   }
 
+  /** Gives back what was kept to answer faster, once nothing has asked for a while. */
+  quiet(): void {
+    if (!this.#isQuiet && this.ended === undefined && this.#savepoints === 0) {
+      this.#isQuiet = true;
+      this.flush();
+      this.#db?.quiet?.();
+    }
+  }
+
   #run(sql: string, bindings: Array<unknown>): Cursor {
     const db = this.#live();
-    this.active = Date.now();
+    this.#isQuiet = false;
     if (!this.#isOpen) {
       this.#isOpen = true;
       db.script("BEGIN");
@@ -179,9 +190,11 @@ class Storage {
       }
       this.#db?.close();
       this.#db = undefined;
-      for (const interval of this.intervals) {
-        clearInterval(interval);
+      for (const timer of [...this.timers.pending, ...this.timers.limits]) {
+        plain.clearTimeout(timer);
       }
+      this.timers.pending.clear();
+      this.timers.limits.clear();
     }
   }
 
@@ -332,6 +345,7 @@ const RING = "\0ring";
 // As on Cloudflare: ten seconds after the last thing that happened to it, or seventy while a timer of its own is set.
 const REST_MS = Number(process.env["HOST_REST_MS"] ?? 10_000);
 const REST_WITH_TIMERS_MS = 7 * REST_MS;
+const SWEEP_MS = Math.max(50, REST_MS / 4);
 // agent-default (not a user rule): 2027-01-02
 const WAKE_AGAIN_MS = 2000;
 
@@ -365,8 +379,8 @@ function held(stream: ReadableStream<Uint8Array>, storage: Storage): ReadableStr
 /** The other servers of the setup, for a server that is one of several. */
 export interface Others {
   readonly self: Peer;
-  /** Whom to ask for an object that isn't live here, and whether it is taken to have it. Nothing: this server opens it. */
-  askFor(key: string): Promise<{ peer: Peer; isHolder: boolean } | undefined>;
+  /** Whom to ask for an object that isn't live here. Nothing: this server opens it. */
+  askFor(key: string): Promise<Peer | undefined>;
   /** `peer` didn't have it or didn't answer. */
   wasWrong(key: string, peer: Peer, isUnreachable: boolean): void;
   /** `peer` has it, as the object's own log says. */
@@ -407,9 +421,19 @@ export class ObjectHost {
     return this.#live.size;
   }
 
+  /** No object here waits for anything. */
+  get isQuiet(): boolean {
+    for (const { storage } of this.#live.values()) {
+      if (storage.busy > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** What keeps each live object from resting. */
   get held(): Array<string> {
-    return [...this.#live].map(([key, { storage, sockets, ringing }]) => `${key.slice(0, key.indexOf("/") + 7)} waits=${storage.busy} timers=${storage.timers} sockets=${sockets.size} rings=${ringing !== undefined} idle=${Date.now() - storage.active}ms`);
+    return [...this.#live].map(([key, { storage, sockets, ringing }]) => `${key.slice(0, key.indexOf("/") + 7)} waits=${storage.busy} timers=${storage.timers.pending.size} sockets=${sockets.size} rings=${ringing !== undefined} idle=${Date.now() - storage.active}ms`);
   }
 
   start(classes: Record<string, Class>, env: unknown, exports: unknown): void {
@@ -421,7 +445,7 @@ export class ObjectHost {
     this.#started = true;
     this.#objects.woken = () => this.wake();
     this.wake();
-    setInterval(() => this.#rest(), Math.max(50, REST_MS / 4)).unref();
+    setInterval(() => this.#rest(), SWEEP_MS).unref();
   }
 
   /** Looks at the list of those to wake, after it changed. */
@@ -504,7 +528,10 @@ export class ObjectHost {
     for (const [key, live] of this.#live) {
       const { storage } = live;
       const isIdle = () => storage.busy === 0 && live.sockets.size === 0 && live.ringing === undefined && this.#live.get(key) === live;
-      if (isIdle() && now - storage.active >= (storage.timers > 0 ? REST_WITH_TIMERS_MS : REST_MS)) {
+      if (storage.busy === 0 && now - storage.active >= SWEEP_MS) {
+        storage.quiet();
+      }
+      if (isIdle() && now - storage.active >= (storage.timers.pending.size > 0 ? REST_WITH_TIMERS_MS : REST_MS)) {
         const since = storage.active;
         void Promise.resolve(storage.confirmed())
           .catch(() => {})
@@ -679,11 +706,11 @@ export class ObjectHost {
       try {
         return ask === undefined || others === undefined
           ? await this.#call(kind, id, name, method, args)
-          : await others.call(ask.peer, { kind, id, ...(name !== undefined && { name }), method, args, isHolder: ask.isHolder });
+          : await others.call(ask, { kind, id, ...(name !== undefined && { name }), method, args });
       } catch (error) {
         // agent-default (not a user rule): 2027-01-02
         if (tries < 20 && error instanceof NotThere && ask !== undefined) {
-          others?.wasWrong(key, ask.peer, error.isUnreachable);
+          others?.wasWrong(key, ask, error.isUnreachable);
           if (error.holder !== undefined) {
             others?.isOn(key, error.holder);
           }
@@ -696,12 +723,8 @@ export class ObjectHost {
     }
   }
 
-  /** A call from another server. */
-  async serve({ kind, id, name, method, args, isHolder }: Call): Promise<Any> {
-    const key = `${kind}/${id}`;
-    if (isHolder && !this.#live.has(key) && !this.#opening.has(key)) {
-      throw new NotThere(false);
-    }
+  /** A call from another server. An object that isn't live here is opened, unless its log says that a server that is there has it. */
+  async serve({ kind, id, name, method, args }: Call): Promise<Any> {
     try {
       return await this.#call(kind, id, name, method, args);
     } catch (error) {
@@ -736,35 +759,55 @@ export class ObjectHost {
 }
 
 const plain = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval };
-const timers = new WeakMap<object, () => void>();
-// An object that waits for an answer from outside, or for a timer of its own, isn't at rest.
+const owners = new WeakMap<object, Storage>();
+// An object that waits for an answer from outside isn't at rest, and its timers are its own.
 globalThis.fetch = ((...of: Parameters<typeof fetch>) => waiting(plain.fetch(...of))) as typeof fetch;
-globalThis.setTimeout = Object.assign((work: Any, ms?: number, ...args: Array<Any>) => {
-  const release = typeof work === "function" ? gate.getStore()?.hold(true) : undefined;
-  if (release === undefined) {
-    return plain.setTimeout(work, ms, ...args);
-  }
+const timed = (set: typeof setTimeout | typeof setInterval, isOnce: boolean) =>
+  Object.assign((work: Any, ms?: number, ...args: Array<Any>) => {
+    const storage = gate.getStore();
+    if (!(storage instanceof Storage) || typeof work !== "function") {
+      return set(work, ms, ...args);
+    }
+    if (storage.ended !== undefined) {
+      // What is left of an object that ended sets no more timers, or they would keep it for good.
+      const never = set(() => {}, 0);
+      plain.clearTimeout(never);
+      return never;
+    }
+    const timer: NodeJS.Timeout = set(() => {
+      if (isOnce) {
+        storage.timers.pending.delete(timer);
+      }
+      work(...args);
+    }, ms);
+    storage.timers.pending.add(timer);
+    owners.set(timer, storage);
+    return timer;
+  }, set);
+globalThis.setTimeout = timed(plain.setTimeout, true) as typeof setTimeout;
+globalThis.setInterval = timed(plain.setInterval, false) as typeof setInterval;
+// A limit on how long something may take is the object's own too, but nothing it waits for.
+AbortSignal.timeout = (ms: number) => {
+  const storage = gate.getStore();
+  const limit = new AbortController();
   const timer = plain.setTimeout(() => {
-    release();
-    work(...args);
+    if (storage instanceof Storage) {
+      storage.timers.limits.delete(timer);
+    }
+    limit.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
   }, ms);
-  timers.set(timer, release);
-  return timer;
-}, plain.setTimeout) as typeof setTimeout;
+  timer.unref();
+  if (storage instanceof Storage) {
+    storage.timers.limits.add(timer);
+  }
+  return limit.signal;
+};
 globalThis.clearTimeout = ((timer: Any) => {
   if (typeof timer === "object" && timer !== null) {
-    timers.get(timer)?.();
+    owners.get(timer)?.timers.pending.delete(timer);
   }
   plain.clearTimeout(timer);
 }) as typeof clearTimeout;
-globalThis.setInterval = Object.assign((work: Any, ms?: number, ...args: Array<Any>) => {
-  const interval = plain.setInterval(work, ms, ...args);
-  const storage = gate.getStore();
-  if (storage instanceof Storage) {
-    storage.intervals.add(interval);
-  }
-  return interval;
-}, plain.setInterval) as typeof setInterval;
 
 const asRequest = ([input, init]: Array<Any>) =>
   input instanceof Request && init === undefined ? input : new Request(input, init);

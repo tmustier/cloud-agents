@@ -64,20 +64,18 @@ export async function place(
   const who = directory(log, self);
   const wakes = wakesIn(await logged.open(`wake/${self.id}`, ended));
   const key = keyOf(state, env["STATE_SECRET"] ?? "", prefix);
-  const denied = new Map<string, string>();
   const others: Others = {
     self,
     askFor: async (of) => {
       const holder = await who.holder(of);
-      if (holder !== null && holder.id !== self.id && denied.get(of) !== holder.id && (await all.isAlive(holder.id))) {
-        return { peer: holder, isHolder: true };
+      if (holder !== null && holder.id !== self.id && (await all.isAlive(holder.id))) {
+        return holder;
       }
       const to = fallsTo(of, all.alive().filter((peer) => mayHold(peer, of)));
-      return to === undefined || to.id === self.id ? undefined : { peer: to, isHolder: false };
+      return to === undefined || to.id === self.id ? undefined : to;
     },
     wasWrong: (of, peer, isUnreachable) => {
       who.forget(of);
-      denied.set(of, peer.id);
       if (isUnreachable) {
         all.suspect(peer.id);
       }
@@ -85,14 +83,11 @@ export async function place(
     isOn: who.learned,
     lost: who.forget,
     call: (peer, call) => callAt(peer, key, call),
-    took: (of, at) => {
-      denied.delete(of);
-      who.took(of, at);
-    },
+    took: who.took,
     freed: who.freed,
   };
-  const mayTake = (of: string) => async (holder: Peer) => holder.id === self.id || denied.get(of) === holder.id || !(await all.isAlive(holder.id));
-  const objects: Objects = { open: (name, lost) => logged.open(name, lost, mayTake(name)), wakes, others };
+  const mayTake = async (holder: Peer) => holder.id === self.id || !(await all.isAlive(holder.id));
+  const objects: Objects = { open: (name, lost) => logged.open(name, lost, mayTake), wakes, others };
 
   const adopting = new Set<string>();
   /** Takes over the list of a server that fell silent, which also keeps that one from writing to it. */
