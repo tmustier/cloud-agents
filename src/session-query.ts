@@ -1,4 +1,6 @@
 import { head } from "./clip.ts";
+import { fitsIn, headBytes, partsThatFit } from "./answer-room.ts";
+import type { AnswerRoom } from "./answer-room.ts";
 import { isJsonObject } from "./parse.ts";
 
 // agent-default (not a user rule): 2026-12-26 — rows one query answers with.
@@ -42,32 +44,56 @@ export function parseQueryResult(value: unknown): QueryResult {
   };
 }
 
+const cellText = (value: string | number | null, maxCell: number): string => {
+  const text =
+    value === null
+      ? "NULL"
+      : String(value)
+          .replaceAll("\t", " ")
+          .replaceAll("\n", String.raw`\n`);
+  return text.length > maxCell ? `${head(text, maxCell)}…` : text;
+};
+
+const linesOf = ({ columns, rows }: QueryResult, maxCell: number): Array<string> => [
+  columns.join("\t"),
+  ...rows.map((row) => row.map((value) => cellText(value, maxCell)).join("\t")),
+];
+
+const MORE_ROWS = "(more rows; add LIMIT or narrow the query)";
+
 /** `rows` as tab-separated lines under a header, each cell on one line and cut to `maxCell` characters. */
-export function asTable({ columns, rows, truncated }: QueryResult, maxCell = Infinity): string {
-  const cell = (value: string | number | null) => {
-    const text =
-      value === null
-        ? "NULL"
-        : String(value)
-            .replaceAll("\t", " ")
-            .replaceAll("\n", String.raw`\n`);
-    return text.length > maxCell ? `${head(text, maxCell)}…` : text;
-  };
-  const lines = [columns.join("\t"), ...rows.map((row) => row.map(cell).join("\t"))];
-  return `${lines.join("\n")}${truncated ? "\n(more rows; add LIMIT or narrow the query)" : ""}`;
+export function asTable(result: QueryResult, maxCell = Infinity): string {
+  return `${linesOf(result, maxCell).join("\n")}${result.truncated ? `\n${MORE_ROWS}` : ""}`;
 }
 
-// agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
-const MAX_TOOL_CELL = 2000;
-const MAX_TOOL_OUTPUT = 60_000;
+// agent-default (not a user rule): 2026-12-26 — how much of one cell a sessions_sql answer shows; 2027-01-02 — less when not one row would fit otherwise.
+const CELL_SIZES = [2000, 500, 150];
+const NOTE_ROOM: AnswerRoom = { bytes: 400, lines: 1 };
 
-/** The tool's display of a query, whether of recent rows or of an archive. */
-export function toolTable(result: QueryResult): string {
-  const table = asTable(result, MAX_TOOL_CELL);
-  const first = head(table, MAX_TOOL_OUTPUT);
-  return first === table
-    ? table
-    : `${first}\n… cut at ${first.length} characters; aggregate or select fewer columns.`;
+/** The tool's display of a query, whether of recent rows or of an archive: as many whole rows as fit in `room`. */
+export function toolTable(result: QueryResult, room: AnswerRoom): string {
+  const all = asTable(result, CELL_SIZES[0]);
+  if (fitsIn(all, room)) {
+    return all;
+  }
+  const total = `${result.rows.length}${result.truncated ? "+" : ""}`;
+  for (const [index, maxCell] of CELL_SIZES.entries()) {
+    const lines = linesOf(result, maxCell);
+    const cut =
+      index === 0 ? "" : ` Cells are cut to ${maxCell} characters; substr() reads the rest.`;
+    const whole = `${lines.join("\n")}\n(${result.truncated ? "More rows; add LIMIT or narrow the query" : "All rows"}.${cut})`;
+    if (index > 0 && fitsIn(whole, room)) {
+      return whole;
+    }
+    const fit = Math.min(partsThatFit(lines, room, NOTE_ROOM), lines.length - 1);
+    if (fit >= 2) {
+      return `${lines.slice(0, fit).join("\n")}\n(Rows 1–${fit - 1} of ${total}; the rest would not fit in one answer. Page with LIMIT and OFFSET, or select fewer columns, shorter substr() or aggregates.${cut})`;
+    }
+    if (index === CELL_SIZES.length - 1) {
+      return `${headBytes(lines[0] ?? "", room.bytes - NOTE_ROOM.bytes)}\n(Not one of ${total} rows fits in one answer, even with cells cut to ${maxCell} characters; select fewer columns.)`;
+    }
+  }
+  return all;
 }
 
 /** How the tables read, for the tool and the CLI. */

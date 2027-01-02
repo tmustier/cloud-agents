@@ -20,6 +20,7 @@ import {
 } from "../src/protocol";
 import type { AgentRecord } from "../src/protocol";
 import { readFleet, fleetText } from "../src/fleet";
+import { answerRoom, bytesOf } from "../src/answer-room";
 import { IDLE } from "../src/timeline";
 
 function makeAgent(overrides: Partial<AgentRecord> & { id: string }): AgentRecord {
@@ -307,6 +308,86 @@ describe("protocol helpers", () => {
       ["busy", 0],
       ["asks", 0],
     ]);
+  });
+
+  it("lists others in a line each, and its own family in full", () => {
+    const rows = [
+      makeAgent({ id: "parent-1", createdAt: 100, task: "the parent's task" }),
+      makeAgent({ id: "me", parentId: "parent-1", createdAt: 110, task: "my task" }),
+      makeAgent({ id: "mine", parentId: "me", createdAt: 120, task: "my child's task" }),
+      makeAgent({ id: "stranger", createdAt: 90, status: "running", task: "a stranger's task" }),
+    ];
+    const text = fleetText(rows, { self: "me", finished: false });
+    expect(text).toContain("task: the parent's task");
+    expect(text).toContain("task: my task");
+    expect(text).toContain("task: my child's task");
+    expect(text).toContain("stranger\t[running]\tstranger · ");
+    expect(text).not.toContain("a stranger's task");
+  });
+
+  it("fits in one answer on Antigravity, keeping its family and those that ask first", () => {
+    const rows = [
+      makeAgent({ id: "me", createdAt: 10 }),
+      makeAgent({ id: "mine", parentId: "me", createdAt: 11 }),
+      makeAgent({ id: "asks", createdAt: 5, needsYou: "question" }),
+      ...Array.from({ length: 300 }, (_, i) =>
+        makeAgent({
+          id: `busy-${String(i).padStart(3, "0")}`,
+          name: `A busy agent with a long name, number ${i}`,
+          createdAt: 1000 + i,
+          status: "running",
+        }),
+      ),
+    ];
+    const room = answerRoom("antigravity");
+    const text = fleetText(rows, { self: "me", finished: false, room });
+    expect(bytesOf(text)).toBeLessThanOrEqual(room.bytes);
+    expect(text).toContain("me (you)");
+    expect(text).toContain("task: task for mine");
+    expect(text).toContain("asks\t[idle]");
+    expect(text).toContain("busy-299");
+    expect(text).toMatch(/\d+ more agents are left out, as they would not fit in one answer/);
+    expect(text).toContain('{"search": "words"}');
+    const wide = fleetText(rows, { self: "me", finished: false, room: answerRoom("anthropic") });
+    expect(wide.length).toBeGreaterThan(text.length);
+    const many = [
+      ...rows,
+      ...Array.from({ length: 2000 }, (_, i) => makeAgent({ id: `done-${i}`, createdAt: i })),
+    ];
+    const pi = answerRoom("anthropic");
+    const everyone = fleetText(many, { self: "me", finished: true, room: pi });
+    expect(bytesOf(everyone)).toBeLessThanOrEqual(pi.bytes);
+    expect(everyone.split("\n").length).toBeLessThanOrEqual(pi.lines);
+    expect(everyone).toContain("me (you)");
+  });
+
+  it("shows one agent by its first characters with those below it, or those a search finds", () => {
+    const rows = [
+      makeAgent({ id: "abc12345-1", createdAt: 10, task: "x".repeat(1000) }),
+      makeAgent({ id: "kid-1", parentId: "abc12345-1", createdAt: 11, status: "stopped" }),
+      makeAgent({
+        id: "abd-2",
+        createdAt: 12,
+        name: "Fix the Gmail search",
+        model: "antigravity/gemini-4-neon",
+      }),
+      makeAgent({ id: "me", createdAt: 13 }),
+    ];
+    const one = fleetText(rows, { self: "me", finished: false, id: "abc12345" });
+    expect(one).toContain("abc12345-1\t[idle]");
+    expect(one).toContain("x".repeat(1000));
+    expect(one).toContain("  kid-1\t[stopped]");
+    expect(one).not.toContain("abd-2");
+    expect(fleetText(rows, { self: "me", finished: false, id: "ab" })).toBe(
+      "2 agents begin with ab: abc12345-1, abd-2.",
+    );
+    expect(fleetText(rows, { self: "me", finished: false, id: "zz" })).toContain("No agent zz");
+    const found = fleetText(rows, { self: "me", finished: false, search: "gmail GEMINI" });
+    expect(found).toContain("1 agent matches");
+    expect(found).toContain("abd-2\t[idle]\tFix the Gmail search");
+    expect(fleetText(rows, { self: "me", finished: false, search: "kid" })).toContain(
+      "started by abc12345-1",
+    );
   });
 
   it("renders the same short fleet with an older Control and counts a wide finished subtree once", async () => {

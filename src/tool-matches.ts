@@ -139,6 +139,28 @@ export function withinBudget<T extends Tool>(
   return chosen;
 }
 
+/**
+ * Which of `best` to load so that the answer that shows them takes `bytes` at most, each `sizeOf`; the best match loads
+ * whatever its size.
+ */
+export function withinBytes<T extends Tool>(
+  best: ReadonlyArray<T>,
+  limit: number,
+  bytes: number,
+  sizeOf: (tool: T) => number,
+): Array<T> {
+  const chosen: Array<T> = [];
+  let used = 0;
+  for (const tool of best) {
+    const more = sizeOf(tool);
+    if (chosen.length === 0 || (chosen.length < limit && used + more <= bytes)) {
+      chosen.push(tool);
+      used += more;
+    }
+  }
+  return chosen;
+}
+
 export const lineOf = ({ name, description }: Tool): string => {
   const [first = ""] = description
     .trim()

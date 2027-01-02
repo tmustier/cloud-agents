@@ -3,6 +3,7 @@ import { head, shortened, tail } from "../src/clip.ts";
 import { whyOf } from "../src/logins.ts";
 import { whyFailed } from "../src/schedule.ts";
 import { asTable, toolTable } from "../src/session-query.ts";
+import { answerRoom, bytesOf } from "../src/answer-room.ts";
 import { failuresText } from "../src/worker-failures.ts";
 import { MOST_PUSHED, pushedWords } from "../src/web-push.ts";
 import { noteIn } from "../src/work-views.ts";
@@ -90,24 +91,31 @@ it("log fields and query cells stop before a partial character and tell the agen
   );
 });
 
-it("a cut across query rows says where the last whole character ended", async () => {
+it("a cut across query rows keeps whole rows within the room and says how to page", async () => {
   await fc.assert(
-    fc.property(fc.integer({ min: -4, max: 0 }), words, (offset, suffix) => {
-      const rows = Array.from({ length: 29 }, () => ["a".repeat(1999)]);
-      rows.push(["x".repeat(1998 + offset) + "🪴" + suffix]);
-      const query = { columns: ["x"], rows, truncated: false };
-      const full = asTable(query, 2000);
-      const shown = toolTable(query);
-      expect(shown.isWellFormed()).toBe(true);
-      if (full.length <= 60_000) {
-        expect(shown).toBe(full);
-      } else {
-        const [prefix = "", mark] = shown.split("\n… cut at ");
-        expect(full.startsWith(prefix)).toBe(true);
-        expect(prefix.length).toBeGreaterThanOrEqual(59_999);
-        expect(prefix.length).toBeLessThanOrEqual(60_000);
-        expect(mark).toMatch(new RegExp(`^${prefix.length} characters`));
-      }
-    }),
+    fc.property(
+      fc.integer({ min: -4, max: 0 }),
+      words,
+      fc.constantFrom(answerRoom("antigravity"), answerRoom("anthropic")),
+      (offset, suffix, room) => {
+        const rows = Array.from({ length: 29 }, () => ["a".repeat(1999)]);
+        rows.push(["x".repeat(1998 + offset) + "🪴" + suffix]);
+        const query = { columns: ["x"], rows, truncated: false };
+        const full = asTable(query, 2000);
+        const shown = toolTable(query, room);
+        expect(shown.isWellFormed()).toBe(true);
+        expect(bytesOf(shown)).toBeLessThanOrEqual(room.bytes);
+        if (bytesOf(full) <= room.bytes) {
+          expect(shown).toBe(full);
+        } else {
+          const lines = shown.split("\n");
+          const note = lines.pop() ?? "";
+          expect(full.startsWith(`${lines.join("\n")}\n`)).toBe(true);
+          expect(note).toBe(
+            `(Rows 1–${lines.length - 1} of 30; the rest would not fit in one answer. Page with LIMIT and OFFSET, or select fewer columns, shorter substr() or aggregates.)`,
+          );
+        }
+      },
+    ),
   );
 });

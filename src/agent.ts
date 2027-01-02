@@ -324,6 +324,10 @@ import { exportLines, LOADER } from "./session-export";
 import { isAccessConfigured } from "./pairing";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import { toolTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
+import { roomAfter, roomFor } from "./answer-room";
+import { transcriptPage } from "./transcript-page";
+import type { TranscriptLine } from "./transcript-page";
+import type { AnswerRoom } from "./answer-room";
 import { withAgentIdRanges } from "./agent-id-prefix";
 import { costOf, rowsOf } from "./sessions";
 import type { RequestCost, SessionPage } from "./sessions";
@@ -797,8 +801,6 @@ export type AgentStatus = {
   runFailure?: { reason: string; detail?: string };
   usage: { input: number; output: number; cost: number };
 };
-
-export type TranscriptLine = { role: string; text: string; at?: number };
 
 /**
  * Coalesced Lifecycle capability that reports fleet state to Control and durably delivers settled child replies.
@@ -2401,6 +2403,7 @@ export class Agent extends DurableObject<Env> {
     query: string,
     spec: string,
     context: Parameters<ToolRegistration["execute"]>[2],
+    room: AnswerRoom,
   ): Promise<string> {
     const wanted = monthsIn(spec);
     if (wanted === undefined) {
@@ -2536,12 +2539,13 @@ export class Agent extends DurableObject<Env> {
     if (!read.ok) {
       throw new Error(`Could not read ${resultPath}: ${read.error.message}`);
     }
-    const text = toolTable(parseQueryResult(JSON.parse(read.value)));
     const fetched =
       chunks.length === 0
         ? "nothing new to download"
         : `${chunks.length} new files, ${Math.round(bytes / 1e6)} MB, downloaded and loaded in ${Math.round(loadedIn / 1000)} s`;
-    return `${text}\n(Archive months ${[...months].sort().join(", ") || "none yet"}: ${fetched}. The file is ${db}, which sqlite3, Python or DuckDB also read; the downloaded files are under ${dir}/raw as gzip JSON lines.)`;
+    const where = `(Archive months ${[...months].sort().join(", ") || "none yet"}: ${fetched}. The file is ${db}, which sqlite3, Python or DuckDB also read; the downloaded files are under ${dir}/raw as gzip JSON lines.)`;
+    const text = toolTable(parseQueryResult(JSON.parse(read.value)), roomAfter(where, room));
+    return `${text}\n${where}`;
   }
 
   /** Writes the owner's sessions database to `path` on this agent's machine, with compressed text opened. */
@@ -3772,24 +3776,40 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, what its tokens would cost at API prices, which a subscription doesn't charge, what wakes it, whose move it is, task) without waking other agents: yourself, those above you, those you started, and all that work, need your owner or will be woken. Finished ones are only counted, and archived ones left out. Your own id is marked. The first line says how much is left of each model subscription.",
+          "List your owner's cloud agents as a parent/child fleet tree without waking other agents: yourself, those above you, those you started, and all that work, need your owner or will be woken. Your own family comes in full (id, status, model, sandbox, what its tokens would cost at API prices, which a subscription doesn't charge, what wakes it, whose move it is, task); every other agent in one line (id, status, name, whose move it is). Finished ones are only counted, and archived ones left out. The first line says how much is left of each model subscription.",
         parameters: {
           type: "object",
           properties: {
+            id: {
+              type: "string",
+              description:
+                "One agent in full, by its id or first characters, with those it started, finished ones too.",
+            },
+            search: {
+              type: "string",
+              description:
+                "Words that each agent listed has in its name, task, model or id; finished ones are searched too.",
+            },
             finished: {
               type: "boolean",
               description:
-                "true lists the finished ones too, which can be a thousand; sessions_sql finds one by its name or task.",
+                "true lists the finished ones too, which can be a thousand; search finds one by its name or task.",
             },
           },
         },
         replay: "safe",
-        execute: async (rawArgs) => {
+        execute: async (rawArgs, api, context) => {
           const owner = await this.#owner();
           const control = this.#controlFor(owner);
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const id = typeof args["id"] === "string" ? args["id"] : undefined;
+          const search = typeof args["search"] === "string" ? args["search"].trim() : "";
           const text = await readFleet(control, owner, {
             self,
-            finished: isJsonObject(rawArgs) && rawArgs["finished"] === true,
+            finished: args["finished"] === true,
+            ...(id !== undefined && { id }),
+            ...(search !== "" && { search }),
+            room: await roomFor(api, context),
           });
           return { output: [{ type: "text", text }] };
         },
@@ -3809,11 +3829,14 @@ export class Agent extends DurableObject<Env> {
               type: "integer",
               description: "First line number (0-based); negative counts from the end. Default 0.",
             },
-            limit: { type: "integer", description: "Lines to return. Default 200." },
+            limit: {
+              type: "integer",
+              description: "Lines to return. Default 200, fewer when they don't fit in one answer.",
+            },
           },
         },
         replay: "safe",
-        execute: async (rawArgs) => {
+        execute: async (rawArgs, api, context) => {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
           const id = typeof args["id"] === "string" ? args["id"] : self;
           const fromArg = typeof args["from"] === "number" ? args["from"] : undefined;
@@ -3827,24 +3850,11 @@ export class Agent extends DurableObject<Env> {
           }
           const lines =
             id === self ? await this.transcript() : await exports.Agent.getByName(id).transcript();
-          // agent-default (not a user rule): 2026-12-09 — page size and per-line cap for transcript reads.
-          const limit = Math.max(1, limitArg ?? 200);
-          const start =
-            fromArg === undefined ? 0 : fromArg < 0 ? Math.max(0, lines.length + fromArg) : fromArg;
-          const page = lines.slice(start, start + limit);
-          const body = page.map(
-            (l, i) =>
-              `[${start + i}]${l.at === undefined ? "" : ` ${timeOf(l.at)}`} ${l.role}: ${l.text.length > 4000 ? `${head(l.text, 4000)}… (${l.text.length} chars)` : l.text}`,
-          );
-          const more =
-            start + page.length < lines.length
-              ? `\n(${lines.length - start - page.length} more lines; next from=${start + page.length})`
-              : "";
           return {
             output: [
               {
                 type: "text",
-                text: `Agent ${id}: ${lines.length} lines; showing ${start}–${start + page.length - 1}.\n${body.join("\n")}${more}`,
+                text: transcriptPage(id, lines, fromArg, limitArg, await roomFor(api, context)),
               },
             ],
           };
@@ -3905,7 +3915,7 @@ export class Agent extends DurableObject<Env> {
           },
         },
         replay: "safe",
-        execute: async (rawArgs, _api, context) => {
+        execute: async (rawArgs, api, context) => {
           const query =
             isJsonObject(rawArgs) && typeof rawArgs["query"] === "string" ? rawArgs["query"] : "";
           const exportTo =
@@ -3931,7 +3941,17 @@ export class Agent extends DurableObject<Env> {
           if (archive !== undefined) {
             try {
               return {
-                output: [{ type: "text", text: await this.#queryArchive(query, archive, context) }],
+                output: [
+                  {
+                    type: "text",
+                    text: await this.#queryArchive(
+                      query,
+                      archive,
+                      context,
+                      await roomFor(api, context),
+                    ),
+                  },
+                ],
               };
             } catch (error) {
               return { output: [{ type: "text", text: formatError(error) }], isError: true };
@@ -3957,8 +3977,9 @@ export class Agent extends DurableObject<Env> {
               notCopied.length === 0
                 ? ""
                 : `\n(Could not copy the newest entries of ${notCopied.length} agents: ${notCopied.join(", ")})`;
-            const text = toolTable(result);
-            return { output: [{ type: "text", text: `${text}${read}${unfetched}${note}` }] };
+            const after = `${read}${unfetched}${note}`;
+            const text = toolTable(result, roomAfter(after, await roomFor(api, context)));
+            return { output: [{ type: "text", text: `${text}${after}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
           }
@@ -8976,8 +8997,6 @@ function renderAssistant(message: AssistantMessage): Array<TranscriptLine> {
     return [];
   });
 }
-
-const timeOf = (at: number) => new Date(at).toISOString().slice(0, 19).replace("T", " ");
 
 function textOf(content: ReadonlyArray<{ type: string; text?: string }>): string {
   return content.map((part) => (part.type === "text" ? part.text : `[${part.type}]`)).join("\n");

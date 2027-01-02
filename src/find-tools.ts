@@ -11,7 +11,11 @@ import {
   namedAlready,
   namesOf,
   withinBudget,
+  withinBytes,
 } from "./tool-matches.ts";
+import { answerRoom } from "./answer-room.ts";
+import { loadedBytes } from "./antigravity/conversation.ts";
+import { ANTIGRAVITY } from "./antigravity/sign-in.ts";
 
 /** The connections an agent has, which of them don't work, and what they offer. */
 export type AgentConnections = {
@@ -22,6 +26,8 @@ export type AgentConnections = {
 
 // agent-default (not a user rule): 2026-12-31 — as many tools as pi-durable's own tool search loads at most.
 const DEFAULT_LIMIT = 8;
+// agent-default (not a user rule): 2027-01-02 — what an answer on Antigravity keeps for all but the loaded tools: the tools named near, and notes.
+const AGY_OTHER_BYTES = 2500;
 
 /**
  * `tool_search`, which loads what matches and only names what else comes near, as every later request carries what is
@@ -80,7 +86,13 @@ export function toolSearch(
       const asked = namedAlready(query, agent.tools);
       const inNamed = matchTools(asked.rest, all, asked.rest === "" ? new Set() : named);
       const found = inNamed.best.length === 0 ? matchTools(asked.rest, all, new Set()) : inNamed;
-      const chosen = withinBudget({ best: found.best.filter(({ name }) => !had.has(name)) }, limit);
+      const best = found.best.filter(({ name }) => !had.has(name));
+      const chosen =
+        agent.model?.provider === ANTIGRAVITY
+          ? withinBytes(best, limit, answerRoom(ANTIGRAVITY).bytes - AGY_OTHER_BYTES, (tool) =>
+              loadedBytes(tool, lineOf(tool)),
+            )
+          : withinBudget({ best }, limit);
       const loaded = chosen.map(({ name }) => name);
       const isLoaded = new Set(loaded);
       const already = new Set(

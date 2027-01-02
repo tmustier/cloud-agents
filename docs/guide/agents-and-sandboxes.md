@@ -23,7 +23,8 @@ Any agent can spawn and coordinate other agents while keeping clear parent/child
 
 - `agent_start` spawns a child idempotently by `(owner, requestId)`. By default it returns immediately and wakes the parent when the child finishes; `wait: true` parks the parent inline until the child settles.
 - `agent_send` messages an existing agent (`steer: true` interrupts after the current tool round; `steer: false` queues behind the active run).
-- `agents_list` reads the fleet from `Control` without waking idle `Agent` DOs: how much is left of each plan, the agent's own family, and what works, needs its owner or will be woken. It counts the finished ones, which `finished: true` lists.
+- `agents_list` reads the fleet from `Control` without waking idle `Agent` DOs: how much is left of each plan, the agent's own family in full, and what works, needs its owner or will be woken, in a line each. It counts the finished ones, which `finished: true` lists; `id` shows one agent with those below it, and `search` finds agents by name, task or model.
+- `agents_list`, `agent_transcript` and `sessions_sql` fit each answer in what the model's harness keeps whole (`src/answer-room.ts`): 9,000 bytes on Antigravity, whose CLI cuts the middle out of any tool result over 10,240 bytes, and 48,000 elsewhere, under Pi's 50 KB. What doesn't fit is left out whole, by agents, lines or rows, with how to ask for the rest. On Antigravity `tool_search` loads only as many tools as its answer can show the arguments of.
 - `send_file` and `read_file_ref` pass artifacts across agents via R2 without stuffing binary payloads into transcripts.
 - **Policy narrowing:** A child agent inherits its parent's `allowedDomains` by default and can narrow them further, never widen them.
 

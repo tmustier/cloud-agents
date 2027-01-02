@@ -9,9 +9,11 @@ import type {
   UserMessage,
 } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { JsonValue } from "../parse";
 import { isJsonObject } from "../parse";
 import type { CallEvent, Known, PromptBlock, ResultBlock, ToolEvent } from "./bridge-client";
 import { ANTIGRAVITY } from "./sign-in";
+import { answerRoom, bytesOf, headBytes } from "../answer-room.ts";
 
 /** The bridge's name for our tools' server (`MCP_SERVER` in bridge.mjs). */
 const SERVER = "cloud";
@@ -159,8 +161,6 @@ function told(message: Message): string {
   }
 }
 
-const bytesOf = (text: string): number => Buffer.byteLength(text);
-
 /** How many bytes of history the CLI takes in front of `texts`. */
 export const roomBefore = (texts: ReadonlyArray<string>): number =>
   Math.max(
@@ -227,9 +227,97 @@ function resultText(result: ToolResultMessage): string {
   return textOf(result.content);
 }
 
+const schemaLine = ({ name, parameters }: Pick<Tool, "name" | "parameters">): string =>
+  `${name}: ${JSON.stringify(parameters)}`;
+
+const SCHEMAS_INTRO = `Call them with ${CALL_TOOL}. Their arguments, as JSON Schema:`;
+
+/** What one loaded tool adds to a search's answer on Antigravity, in bytes: its line in the list and its arguments. */
+export const loadedBytes = (tool: Pick<Tool, "name" | "parameters">, line: string): number =>
+  bytesOf(line) + bytesOf(schemaLine(tool)) + 2;
+
+const isVendorKey = (key: string): boolean =>
+  key.startsWith("x-") || key === "$schema" || key === "title" || key === "examples";
+
+/** Keys whose value names what it holds, such as the arguments in `properties`, instead of saying something of it. */
+const NAMING_KEYS = new Set(["properties", "patternProperties", "$defs", "definitions"]);
+
+const isList = (value: JsonValue): value is ReadonlyArray<JsonValue> => Array.isArray(value);
+
+function plainerValue(value: JsonValue, chars: number): JsonValue {
+  return isList(value)
+    ? value.map((item) => plainerValue(item, chars))
+    : isJsonObject(value)
+      ? plainer(value, chars)
+      : value;
+}
+
+/** `schema` without keys that only vendors read, and with each description cut to `chars`. */
+function plainer(
+  schema: { readonly [key: string]: JsonValue },
+  chars: number,
+): { readonly [key: string]: JsonValue } {
+  return Object.fromEntries(
+    Object.entries(schema).flatMap(([key, value]): Array<[string, JsonValue]> => {
+      if (isVendorKey(key) || (key === "description" && chars === 0)) {
+        return [];
+      }
+      if (key === "description" && typeof value === "string") {
+        return [[key, shortened(value, chars)]];
+      }
+      if (NAMING_KEYS.has(key) && isJsonObject(value)) {
+        return [
+          [
+            key,
+            Object.fromEntries(
+              Object.entries(value).map(([name, inner]) => [name, plainerValue(inner, chars)]),
+            ),
+          ],
+        ];
+      }
+      return [[key, plainerValue(value, chars)]];
+    }),
+  );
+}
+
+// agent-default (not a user rule): 2027-01-02 — how much of each description is kept when loaded tools' arguments don't fit whole.
+const DESCRIPTION_CHARS = [Infinity, 300, 100, 0];
+
+/** The arguments of `tools`, as much of them as fits in `bytes`: whole, else with shorter descriptions. */
+function schemasWithin(tools: ReadonlyArray<Tool>, bytes: number): string {
+  const lines = (chars: number) => [
+    SCHEMAS_INTRO,
+    ...tools.map((tool) =>
+      schemaLine({
+        name: tool.name,
+        parameters:
+          chars === Infinity || !isJsonObject(tool.parameters)
+            ? tool.parameters
+            : plainer(tool.parameters, chars),
+      }),
+    ),
+  ];
+  const fitting = DESCRIPTION_CHARS.map((chars) => lines(chars).join("\n")).find(
+    (text) => bytesOf(text) <= bytes,
+  );
+  if (fitting !== undefined) {
+    return fitting;
+  }
+  const [intro, ...each] = lines(0);
+  return [
+    intro,
+    ...each.map((line) =>
+      bytesOf(line) <= bytes / Math.max(1, each.length)
+        ? line
+        : `${headBytes(line, Math.floor(bytes / Math.max(1, each.length)) - 60)}… (cut: too long for one answer)`,
+    ),
+  ].join("\n");
+}
+
 function toolSearchAddon(
   result: ToolResultMessage,
   tools: ReadonlyArray<Tool>,
+  text: string,
 ): string | undefined {
   const details: unknown = result.details;
   const loaded: unknown = isJsonObject(details) ? details["loaded"] : undefined;
@@ -239,16 +327,13 @@ function toolSearchAddon(
   const found = tools.filter(({ name }) => loaded.includes(name));
   return found.length === 0
     ? undefined
-    : [
-        `Call them with ${CALL_TOOL}. Their arguments, as JSON Schema:`,
-        ...found.map(({ name, parameters }) => `${name}: ${JSON.stringify(parameters)}`),
-      ].join("\n");
+    : schemasWithin(found, answerRoom(ANTIGRAVITY).bytes - bytesOf(text) - 1);
 }
 
 /** A result as the CLI gets it: with how to call what a search loaded, as its list of tools stays as it was. */
 export function answerText(result: ToolResultMessage, tools: ReadonlyArray<Tool>): string {
   const text = resultText(result);
-  const addon = toolSearchAddon(result, tools);
+  const addon = toolSearchAddon(result, tools, text);
   return addon === undefined ? text : `${text}\n${addon}`;
 }
 
@@ -278,7 +363,7 @@ export async function answerContent(
       return { type: "image", data: await dataOf(part), mimeType: part.mimeType };
     }),
   );
-  const addon = toolSearchAddon(result, tools);
+  const addon = toolSearchAddon(result, tools, resultText(result));
   if (addon !== undefined) {
     blocks.push({ type: "text", text: addon });
   }
