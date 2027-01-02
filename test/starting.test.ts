@@ -28,7 +28,7 @@ describe("withStarting", () => {
     const blank = agent("b", { name: "  " });
     const start = agent("starting-c", { name: "" });
     const rows = withStarting([...listed, blank], [{ row: start }]);
-    expect(rows.map(({ name }) => name)).toEqual(["Unnamed agent", "a", "Unnamed agent"]);
+    expect(rows.map(({ name }) => name)).toEqual(["Unnamed thread", "a", "Unnamed thread"]);
     expect(rows[1]).toBe(listed[0]);
     expect(blank.name).toBe("  ");
     expect(start.name).toBe("");

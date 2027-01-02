@@ -73,7 +73,9 @@ export function Projects({
                 name={project.name}
                 detail={detail === "" ? undefined : detail}
                 value={
-                  agents === undefined ? undefined : `${count} ${count === 1 ? "agent" : "agents"}`
+                  agents === undefined
+                    ? undefined
+                    : `${count} ${count === 1 ? "thread" : "threads"}`
                 }
               >
                 {(close) => (

@@ -213,7 +213,7 @@ export function withStarting(
   const missing = starting.filter((one) => listedAs(one, listed) === undefined);
   const rows = missing.length === 0 ? listed : [...missing.map(({ row }) => row), ...listed];
   return rows.some(unnamed)
-    ? rows.map((row) => (unnamed(row) ? { ...row, name: "Unnamed agent" } : row))
+    ? rows.map((row) => (unnamed(row) ? { ...row, name: "Unnamed thread" } : row))
     : rows;
 }
 

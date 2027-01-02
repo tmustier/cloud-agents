@@ -4327,11 +4327,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     await during(async () => {
       const tripRow = '.settings .item[aria-label="Trip"]';
-      await until(`document.querySelector('${tripRow} .value')?.innerText === '1 agent'`);
+      await until(`document.querySelector('${tripRow} .value')?.innerText === '1 thread'`);
       await press(`${tripRow} .item-head`);
       await press(`${tripRow} [data-risky]`);
       await shows("Everyone keeps the access they have now.");
-      await shows("All 2 agents will move to No project.");
+      await shows("All 2 threads will move to No project.");
       await shows("Remove project");
       await shows("Show them");
       await press(`${tripRow} summary`);
@@ -4347,10 +4347,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
           : original(url, init);
       }`);
       await press(`${tripRow} input[value="private"]`);
-      await shows("This changes access to all 24 agents in the project.");
+      await shows("This changes access to all 24 threads in the project.");
       await press(`${tripRow} input[value="view"]`);
       await press(`${tripRow} [data-risky]`);
-      await shows("All 24 agents will move to No project.");
+      await shows("All 24 threads will move to No project.");
       await press(`${tripRow} summary`);
       await shows("and 14 more");
       await until(`document.querySelectorAll('${tripRow} details[open] li').length === 10`);

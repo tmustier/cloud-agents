@@ -1717,7 +1717,7 @@ Your instructions
 
 ## web/starting.ts
 
-Unnamed agent
+Unnamed thread
 
 ## web/step-words.tsx
 
