@@ -161,6 +161,29 @@ const fileReaders: Plugin = {
   },
 };
 
+/**
+ * V8 keeps the text of every module it loads, at one byte a character while all of them are in Latin-1 and at two for
+ * the whole file from its first character outside. The minifier escapes those in strings; this fails the build for one
+ * it has to leave, in a tagged template or a comment it keeps.
+ */
+const oneByteServer: Plugin = {
+  name: "one-byte-server",
+  apply: "build",
+  generateBundle(_, bundle) {
+    if (this.environment.name === "client") {
+      return;
+    }
+    for (const [file, chunk] of Object.entries(bundle)) {
+      const at = chunk.type === "chunk" ? chunk.code.search(/[^\0-\u007f]/) : -1;
+      if (chunk.type === "chunk" && at !== -1) {
+        this.error(
+          `${file} has a character outside ASCII, which doubles what the server holds of it: ${JSON.stringify(chunk.code.slice(Math.max(0, at - 60), at + 20))}`,
+        );
+      }
+    }
+  },
+};
+
 const TOUCH_ICON = /href="(\/web\/touch-icon\.\w+\.png)"/;
 const MANIFEST = "manifest.webmanifest";
 const inPage = (file: string) =>
@@ -231,6 +254,20 @@ export default defineConfig((run) => ({
       build: {
         cssTarget: LIGHT_DARK_BROWSERS,
         rolldownOptions: { output: { codeSplitting: { groups: pageChunks } } },
+      },
+    },
+    ssr: {
+      build: {
+        rolldownOptions: {
+          output: {
+            minify: {
+              compress: true,
+              // `agents` keeps a Durable Object's class name with its jobs, and stack traces name functions.
+              mangle: { keepNames: true },
+              codegen: { removeWhitespace: true, asciiOnly: true },
+            },
+          },
+        },
       },
     },
   },
@@ -308,6 +345,7 @@ export default defineConfig((run) => ({
       },
     },
     controlNames,
+    oneByteServer,
     fileReaders,
     homeScreenIcons,
     namedFiles,
