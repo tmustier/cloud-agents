@@ -1,0 +1,56 @@
+name: Blood
+
+on:
+  pull_request:
+    paths:
+      - "**/*.blood"
+      - "**/abi_slot.c"
+      - blood-version.json
+      - web/fast-render/fast_render.wasm
+      - web/terminal/ghosttyvt.wasm
+      - scripts/blood.mjs
+      - .github/workflows/blood.yml
+  push:
+    branches: [main]
+    paths:
+      - "**/*.blood"
+      - "**/abi_slot.c"
+      - blood-version.json
+      - web/fast-render/fast_render.wasm
+      - web/terminal/ghosttyvt.wasm
+      - scripts/blood.mjs
+      - .github/workflows/blood.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  blood:
+    runs-on: ubuntu-latest
+    # agent-default (not a user rule): 2027-01-01 — several times what the Blood build takes, as GitHub would let one that hangs run for six hours.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install toolchain dependencies and Node packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld binutils
+          npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .wrangler/blood
+          key: blood-${{ runner.os }}-${{ hashFiles('blood-version.json') }}
+      - name: Check Blood builds and reproducibility
+        run: node scripts/blood.mjs check
+      - name: Run Wasm and Blood ops tests
+        run: npx vp test run test/fast-render.test.ts test/terminal-vt.test.ts test/blood-ops.test.ts
