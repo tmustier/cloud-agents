@@ -1,8 +1,22 @@
 import { useSyncExternalStore } from "react";
+import { saidOf } from "../src/answered.ts";
 import { ownerSignal, stillSignedInHere } from "./owner.ts";
 import { dropUnsent, isStoredObject, putUnsent, unsentAt, unsentOf } from "./unsent.ts";
 
-export type Reply = { text: string; own: boolean };
+/** `chosen` and `more` are there for a question that takes several of its options; `text` says both. */
+export type Reply = {
+  text: string;
+  own: boolean;
+  chosen?: ReadonlyArray<string>;
+  more?: string;
+};
+
+export const several = (chosen: ReadonlyArray<string>, more: string | undefined): Reply => ({
+  text: saidOf(chosen, more),
+  own: more !== undefined,
+  chosen,
+  ...(more !== undefined && { more }),
+});
 
 export type Replies = {
   at?: string;
@@ -27,7 +41,14 @@ const isReplies = (value: unknown): value is Replies =>
   Object.values(value.looks).every((one) => typeof one === "number") &&
   isStoredObject(value.picked) &&
   Object.values(value.picked).every(
-    (one) => isStoredObject(one) && typeof one.text === "string" && typeof one.own === "boolean",
+    (one) =>
+      isStoredObject(one) &&
+      typeof one.text === "string" &&
+      typeof one.own === "boolean" &&
+      (one.more === undefined || typeof one.more === "string") &&
+      (one.chosen === undefined ||
+        (Array.isArray(one.chosen) &&
+          one.chosen.every((label: unknown) => typeof label === "string"))),
   );
 
 const known = () => (all ??= unsentOf(KIND, isReplies));

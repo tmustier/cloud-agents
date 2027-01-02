@@ -75,7 +75,9 @@ export class LiveAnswers {
   #message: Message = [];
   #chips: ReadonlyArray<MessagePart> = NO_CHIPS;
   #change: ((change: (now: Message) => Message) => void) | undefined;
+  #written: Message = [];
   readonly #watching = new Set<() => void>();
+  readonly #reading = new Set<() => void>();
   readonly #hearing = new Map<string, (told: Told) => void>();
   readonly #shown = new Map<string, LiveAnswer | undefined>();
 
@@ -93,6 +95,18 @@ export class LiveAnswers {
     return () => this.#watching.delete(changed);
   };
 
+  /** All that is in the message box, while `message` only changes with its chips. */
+  readonly written = (): Message => this.#written;
+
+  readonly watchWritten = (changed: () => void): (() => void) => {
+    this.#reading.add(changed);
+    return () => this.#reading.delete(changed);
+  };
+
+  edit(change: (now: Message) => Message): void {
+    this.#change?.(change);
+  }
+
   replace(id: string, chip: Exclude<Message[number], string> | undefined): void {
     this.#change?.((now) =>
       now.flatMap((part) =>
@@ -102,6 +116,12 @@ export class LiveAnswers {
   }
 
   update(message: Message): void {
+    if (message !== this.#written) {
+      this.#written = message;
+      for (const changed of this.#reading) {
+        changed();
+      }
+    }
     let hasChip = false;
     for (const part of message) {
       if (typeof part !== "string") {

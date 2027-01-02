@@ -101,7 +101,7 @@ export function cloudToolCards(self: FacetSelf): void {
 type Question = {
 	readonly question: string;
 	readonly why: string;
-	readonly pick: string;
+	readonly picks: readonly string[];
 	readonly options: readonly { readonly label: string; readonly about: string }[];
 };
 
@@ -118,7 +118,14 @@ const questionsOf = (call: CardCall): Question[] =>
 				about: [text(about), cost === "" ? "" : `− ${cost}`, text(effect)].filter(Boolean).join(" "),
 			};
 		});
-		return [{ question, why: text(one.why), pick: text(one.pick), options }];
+		return [
+			{
+				question,
+				why: text(one.why),
+				picks: one.multiple === true ? list(one.picks).map(text) : [text(one.pick)],
+				options,
+			},
+		];
 	});
 
 function Questions({ call }: { readonly call: ToolCall }) {
@@ -145,7 +152,9 @@ function Asked({ asked, note }: { readonly asked: Question; readonly note?: Reac
 							<span className={styles.sign}>·</span>
 							<span>
 								{option.label}
-								{option.label === asked.pick && <span className={styles.quiet}> · {t("agentPick")}</span>}
+								{asked.picks.includes(option.label) && (
+									<span className={styles.quiet}> · {t("agentPick")}</span>
+								)}
 								{option.about !== "" && <span className={styles.quiet}> — {option.about}</span>}
 							</span>
 						</li>

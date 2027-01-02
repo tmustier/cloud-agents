@@ -4,7 +4,7 @@ import type { AskedWith, Made, Shown, Turn } from "../clients/pi-roam/shared/cha
 import type { TimelineFile } from "../src/timeline.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
-import { answeredIn } from "../src/answered.ts";
+import { answeredIn, BETWEEN_CHOSEN, picksOf } from "../src/answered.ts";
 
 export const isWeighed = ({ options }: Pick<AgentAsk, "options">): boolean =>
   options.some(({ shows }) => shows !== undefined);
@@ -12,9 +12,12 @@ export const isWeighed = ({ options }: Pick<AgentAsk, "options">): boolean =>
 export const hasShown = (ask: Pick<AgentAsk, "options" | "shows">): boolean =>
   ask.shows !== undefined || isWeighed(ask);
 
-export const firstOf = ({ options, pick }: Pick<AgentAsk, "options" | "pick">): number =>
+export const firstOf = ({
+  options,
+  ...ask
+}: Pick<AgentAsk, "options" | "pick" | "picks">): number =>
   Math.max(
-    options.findIndex(({ label }) => label === pick),
+    options.findIndex(({ label }) => picksOf(ask).includes(label)),
     0,
   );
 
@@ -54,7 +57,11 @@ export function shownFor(
   answer: string,
 ): { label: string; file: ShownFile } | undefined {
   const chosen = options
-    .filter(({ label }) => answer === label || answer.startsWith(`${label}, `))
+    .filter(({ label }) =>
+      ["", ", ", BETWEEN_CHOSEN].some((next) =>
+        next === "" ? answer === label : answer.startsWith(label + next),
+      ),
+    )
     .toSorted((one, other) => other.label.length - one.label.length)[0];
   return chosen !== undefined
     ? { label: chosen.label, file: chosen.shows }

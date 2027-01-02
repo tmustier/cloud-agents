@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePresence } from "./held.tsx";
 import { useRetained } from "./retained.ts";
 import { useAction } from "./hooks.ts";
 import { SendIcon } from "./icons.tsx";
+import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
+import { hasSuggestion } from "./suggestions.ts";
 
 const AT_ONCE: ReadonlySet<string> = new Set(["Yes", "No"]);
 
@@ -21,8 +23,9 @@ export function NextSteps({
   ready,
   catchingUp,
   busy,
+  box,
   onArchive,
-  onEdit,
+  onToggle,
   send,
 }: {
   replies: ReadonlyArray<string>;
@@ -30,11 +33,17 @@ export function NextSteps({
   ready: boolean;
   catchingUp: boolean;
   busy: boolean;
+  box: Pick<LiveAnswers, "watchWritten" | "written">;
   onArchive: (() => Promise<void>) | undefined;
-  onEdit: (text: string) => void;
+  onToggle: (text: string) => void;
   send: (text: string, key: string) => Promise<void>;
 }) {
   const { pending, problem, run } = useAction();
+  // A string, so that writing in the box draws this again only when a suggestion comes or goes.
+  const taken = useSyncExternalStore(box.watchWritten, () =>
+    replies.map((reply) => (hasSuggestion(box.written(), reply) ? "1" : "0")).join(""),
+  );
+  const isTaken = (reply: string) => taken[replies.indexOf(reply)] === "1";
   const tried = useRef<{ text: string; about: number | undefined; key: string }>(undefined);
   const [answered, setAnswered] = useState<number>();
 
@@ -66,7 +75,12 @@ export function NextSteps({
     return null;
   }
   return (
-    <div className="next-wrap" data-open={shown ? "" : undefined} inert={!hasContent || catchingUp}>
+    <div
+      className="next-wrap"
+      data-open={shown ? "" : undefined}
+      data-taken={taken.includes("1") ? "" : undefined}
+      inert={!hasContent || catchingUp}
+    >
       <div className="next-inner">
         <div className="next">
           <Notice problem={problem} />
@@ -76,14 +90,15 @@ export function NextSteps({
                 key={reply}
                 type="button"
                 className="step"
+                aria-pressed={AT_ONCE.has(reply) ? undefined : isTaken(reply)}
                 disabled={pending || !hasContent || !ready}
-                onClick={() => (AT_ONCE.has(reply) ? void said(reply) : onEdit(reply))}
+                onClick={() => (AT_ONCE.has(reply) ? void said(reply) : onToggle(reply))}
               >
                 {AT_ONCE.has(reply) && <SendIcon />}
                 <span className="gist">{reply}</span>
               </button>
             ))}
-            {view.hasArchive && (
+            {view.hasArchive && !taken.includes("1") && (
               <button
                 type="button"
                 className="step"

@@ -224,6 +224,8 @@ function toAsk(value: unknown): AskRow[] {
 						];
 			}),
 			...(typeof r.pick === "string" ? { pick: r.pick } : {}),
+			...(r.multiple === true ? { multiple: true } : {}),
+			...(Array.isArray(r.picks) ? { picks: r.picks.filter((one) => typeof one === "string") } : {}),
 			...(form === "" ? {} : { form }),
 			at: number(r.at),
 		},

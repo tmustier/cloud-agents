@@ -5556,6 +5556,47 @@ img[data-awaited] {
   }
 }
 
+.option .tick-box {
+  display: grid;
+  place-items: center;
+  block-size: 32px;
+}
+
+.option .tick-box svg {
+  inline-size: 22px;
+  block-size: 22px;
+}
+
+.questions .options[data-several] .option {
+  grid-template-columns: 24px minmax(0, 1fr);
+  padding-inline: 12px;
+}
+
+.options[data-several] {
+  gap: 4px;
+}
+
+.options[data-several] .option[data-pick]:not([aria-pressed="true"], :active, :hover) {
+  background: none;
+}
+
+.questions .choose:has(svg) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.questions .choose svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.questions .buttons .choose[aria-pressed="true"] {
+  background: var(--pressed);
+  color: inherit;
+}
+
 .option .words {
   display: flex;
   flex-direction: column;
@@ -7297,6 +7338,11 @@ img[data-awaited] {
   background: var(--semantic-color-background-fill-secondary-active);
 }
 
+.step[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 .step:disabled {
   opacity: var(--semantic-number-opacity-disabled);
 }
@@ -7315,7 +7361,7 @@ img[data-awaited] {
   padding-inline-end: 8px;
 }
 
-.chat:has(> .dock .field:not([data-empty])) .next-wrap {
+.chat:has(> .dock .field:not([data-empty])) .next-wrap:not([data-taken]) {
   grid-template-rows: 0fr;
   margin-block-start: -20px;
   opacity: 0;

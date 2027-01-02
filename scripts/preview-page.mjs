@@ -439,6 +439,56 @@ const agents = [
       },
     ],
   }),
+  agent("several", "Faster nightly runs", 4 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "Asks which speedups to build",
+    replies: [],
+    asks: [
+      {
+        id: "several",
+        question: "Which of these speedups shall I build?",
+        why: "Each works without the others.",
+        options: [
+          { label: "Cache the map tiles", about: "Saves 4 minutes a night." },
+          {
+            label: "Run tests side by side",
+            about: "Saves 9 minutes.",
+            against: "Needs a second machine.",
+            effect: "I add the machine and split the tests.",
+          },
+          { label: "Skip unchanged stations", about: "Saves 2 minutes on most nights." },
+        ],
+        multiple: true,
+        picks: ["Cache the map tiles", "Run tests side by side"],
+      },
+    ],
+  }),
+  agent("several-seen", "Icons for the towns", 4 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "Asks which icons to keep",
+    replies: [],
+    asks: [
+      {
+        id: "several-seen",
+        question: "Which of these shall I keep?",
+        options: [
+          { label: "Bars", about: "Rain at a glance.", shows: drawn("forecast-bars", "bars.svg") },
+          {
+            label: "A line",
+            about: "Shows how the days follow each other.",
+            shows: drawn("forecast-line", "line.svg"),
+          },
+          { label: "Icons", shows: drawn("forecast-icons", "icons.svg") },
+        ],
+        multiple: true,
+        picks: ["Bars", "Icons"],
+      },
+    ],
+  }),
   agent("connect", "Send button for Gmail", 4 * MINUTE, {
     unread: true,
     needsYou: "question",

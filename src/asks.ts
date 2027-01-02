@@ -2,6 +2,7 @@ import { head } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isLivePage } from "./live-page.ts";
 import { formatError, isJsonObject } from "./parse.ts";
+import { picksOf } from "./answered.ts";
 import { parseSecretAsk } from "./secret-ask.ts";
 import type { SecretAsk } from "./secret-ask.ts";
 import { parseConnectAsk } from "./connect-ask.ts";
@@ -32,6 +33,9 @@ export type Ask = {
   why?: string;
   options: Array<AskOption>;
   pick?: string;
+  /** Any number of the options can be chosen; `picks` are those the agent would take. */
+  multiple?: true;
+  picks?: Array<string>;
   shows?: Shown;
   secret?: SecretAsk;
   connect?: ConnectAsk;
@@ -47,6 +51,8 @@ export const QUESTION_CLOSED = "This question is not open any more.";
 const MOST = {
   asks: 10,
   options: 5,
+  // What a group of checkboxes in Slack holds.
+  severalOptions: 10,
   question: 200,
   label: 60,
   about: 160,
@@ -120,8 +126,16 @@ function readAsk(
     return question;
   }
   const listed: ReadonlyArray<unknown> = Array.isArray(given["options"]) ? given["options"] : [];
-  if (listed.length === 1 || listed.length > MOST.options) {
-    return new Error(`"${question}" needs 2 to ${MOST.options} options, or none`);
+  if (given["multiple"] !== undefined && typeof given["multiple"] !== "boolean") {
+    return new Error(`multiple of "${question}" is true or false`);
+  }
+  const isSeveral = given["multiple"] === true;
+  if (isSeveral && listed.length === 0) {
+    return new Error(`"${question}" needs options to choose several of`);
+  }
+  const most = isSeveral ? MOST.severalOptions : MOST.options;
+  if (listed.length === 1 || listed.length > most) {
+    return new Error(`"${question}" needs 2 to ${most} options, or none`);
   }
   const options: Array<AskOption> = [];
   for (const one of listed) {
@@ -148,7 +162,21 @@ function readAsk(
     }
     ask.why = why;
   }
-  if (given["pick"] !== undefined) {
+  if (isSeveral) {
+    const picks: unknown = given["picks"] ?? (given["pick"] === undefined ? [] : [given["pick"]]);
+    if (
+      !Array.isArray(picks) ||
+      !picks.every((one) => options.some(({ label }) => label === one))
+    ) {
+      return new Error(`picks must be a list of labels of the options of "${question}"`);
+    }
+    ask.multiple = true;
+    if (picks.length > 0) {
+      ask.picks = options.flatMap(({ label }) => (picks.includes(label) ? [label] : []));
+    }
+  } else if (given["picks"] !== undefined) {
+    return new Error(`"${question}" takes one answer, so it has a pick, or multiple and picks`);
+  } else if (given["pick"] !== undefined) {
     const pick = given["pick"];
     if (!options.some(({ label }) => label === pick) || typeof pick !== "string") {
       return new Error(`pick must be the label of one of the options of "${question}"`);
@@ -194,6 +222,8 @@ function readAsk(
       one.question === question &&
       one.why === ask.why &&
       one.pick === ask.pick &&
+      one.multiple === ask.multiple &&
+      JSON.stringify(one.picks) === JSON.stringify(ask.picks) &&
       one.shows?.id === ask.shows?.id &&
       JSON.stringify(one.secret) === JSON.stringify(ask.secret) &&
       JSON.stringify(one.fill) === JSON.stringify(ask.fill) &&
@@ -328,13 +358,14 @@ export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
 
 export function asksText(asks: ReadonlyArray<Ask>): string {
   return asks
-    .map(({ question, why, options, pick, secret, connect, fill }, index) =>
+    .map(({ question, why, options, pick, picks, multiple, secret, connect, fill }, index) =>
       [
         `**${asks.length > 1 ? `${index + 1}. ` : ""}${question}**`,
         ...(why === undefined ? [] : [why]),
         ...(secret === undefined ? [] : ["Open the conversation to add it there."]),
         ...(connect === undefined ? [] : ["Open the conversation to sign in there."]),
         ...(fill === undefined ? [] : ["Open the conversation to fill it in there."]),
+        ...(multiple === true ? ["Choose all that apply."] : []),
         ...options.map(({ label, about, against, effect }) => {
           const words = [
             about,
@@ -343,7 +374,7 @@ export function asksText(asks: ReadonlyArray<Ask>): string {
           ]
             .filter((one) => one !== undefined)
             .join(" ");
-          return `- ${label}${label === pick ? " (my pick)" : ""}${words === "" ? "" : `: ${words}`}`;
+          return `- ${label}${picksOf({ pick, picks }).includes(label) ? " (my pick)" : ""}${words === "" ? "" : `: ${words}`}`;
         }),
       ].join("\n"),
     )

@@ -1,4 +1,5 @@
 import { handBackOf } from "../clients/pi-roam/shared/hand-back.ts";
+import { BETWEEN_CHOSEN, saidOf } from "./answered.ts";
 import { head, onOneLine } from "./clip.ts";
 import { isJsonObject, tryParseJsonObject } from "./parse.ts";
 import type { Sql } from "./sql.ts";
@@ -73,7 +74,7 @@ export function questionsIn(argumentsJson: string): Array<Asked> {
     if (!isJsonObject(one)) {
       return [];
     }
-    const { question, pick, options, secret, connect, fill } = one;
+    const { question, options, secret, connect, fill } = one;
     if (
       typeof question !== "string" ||
       secret !== undefined ||
@@ -85,6 +86,9 @@ export function questionsIn(argumentsJson: string): Array<Asked> {
     const labels = (Array.isArray(options) ? options : []).flatMap((option) =>
       isJsonObject(option) && typeof option["label"] === "string" ? [option["label"]] : [],
     );
+    const picks = one["multiple"] === true && Array.isArray(one["picks"]) ? one["picks"] : [];
+    const pick =
+      picks.length > 0 ? saidOf(labels.filter((label) => picks.includes(label))) : one["pick"];
     return [
       { question, options: labels, ...(typeof pick === "string" && pick !== "" && { pick }) },
     ];
@@ -136,11 +140,17 @@ const withWords = (answer: string, label: string) =>
     .toLowerCase()
     .startsWith(`${onOneLine(label).toLowerCase()}, but `);
 
+/** Whether an answer is made of options alone, more than one, as a question with `multiple` is answered. */
+const isSeveral = (options: ReadonlyArray<string>, answer: string) =>
+  answer.split(BETWEEN_CHOSEN).every((part) => options.some((label) => same(part, label)));
+
 type Reply = { reply: "pick" | "other" | "words"; verdict?: Verdict };
 
 /** How a question was answered, and what that says of the option its agent recommended, where no reading is needed. */
 export function replyTo({ pick, options }: Pick<Asked, "pick" | "options">, answer: string): Reply {
-  const chosen = options.find((label) => same(answer, label) || withWords(answer, label));
+  const chosen =
+    options.find((label) => same(answer, label) || withWords(answer, label)) ??
+    (isSeveral(options, answer) ? answer : undefined);
   if (chosen === undefined) {
     return { reply: "words" };
   }

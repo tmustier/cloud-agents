@@ -81,6 +81,8 @@ function waiting(
 					question: ask.question,
 					options: ask.options.map((option) => ({ ...option })),
 					...(ask.pick === undefined ? {} : { pick: ask.pick }),
+					...(ask.multiple === undefined ? {} : { multiple: ask.multiple }),
+					...(ask.picks === undefined ? {} : { picks: [...ask.picks] }),
 				},
 				why: ask.why ?? "",
 				settle: async (outcome, api) => {

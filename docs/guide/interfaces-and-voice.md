@@ -18,7 +18,7 @@ The Web PWA intentionally exposes a narrower `/api/*` surface (`webRefusal` in `
 ## Mobile-first PWA workflows
 
 - **Focus (`web/focus.ts`):** A swipeable triage queue ordered by **Needs you** (pending approvals, open questions, run failures, missed schedules) followed by **Ready** (unread results and snoozed returns). Each card pairs the decision or answer with the picture, recording, or live HTML artifact the agent showed with it. What was shown and seen before that stays as a small, dated reminder that opens on a press.
-- **Structured questions (`ask_owner`):** Instead of burying choices in prose, agents present tap-to-answer cards with optional recommendations (`pick`), per-option preview images/HTML (`shows`), or specialized forms:
+- **Structured questions (`ask_owner`):** Instead of burying choices in prose, agents present tap-to-answer cards with optional recommendations (`pick`), one answer or several (`multiple` with `picks`), per-option preview images/HTML (`shows`), or specialized forms:
   - `secret` — prefilled form where the owner pastes only the secret value (never echoed to the agent).
   - `connect` — one-button OAuth sign-in card that works on any device.
   - `fill` — a card for what a page asks: text, one option of several (`select`) or any number (`multi_select`), and passwords/2FA codes (works with mobile password managers) as ephemeral `once:<field>` values for `type_secret`.

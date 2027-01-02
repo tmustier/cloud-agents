@@ -17,6 +17,8 @@ export const QuestionRequest = cloudPlugin.request("question", {
 		question: str(),
 		options: arr(AskOption),
 		pick: opt(str()),
+		multiple: opt(bool()),
+		picks: opt(arr(str())),
 	}),
 	answer: obj({ text: str({ min: 1, max: 4000 }) }),
 	answeredBy: { atLeast: participant },

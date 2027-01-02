@@ -8,10 +8,11 @@ import { api } from "./api.ts";
 import { Thumb, Views } from "./decision.tsx";
 import { ticks } from "./haptics.ts";
 import { HeldPress, HOLD_MS, useHeightMorph, useHeld, usePresence } from "./held.tsx";
-import { BackIcon, ChevronIcon, DoneIcon, PenIcon } from "./icons.tsx";
+import { BackIcon, BoxIcon, ChevronIcon, DoneIcon, PenIcon, TickedBoxIcon } from "./icons.tsx";
 import { useOffered } from "./offered.ts";
-import { forgetReplies, useReplies } from "./replies-kept.ts";
+import { forgetReplies, several, useReplies } from "./replies-kept.ts";
 import type { Reply } from "./replies-kept.ts";
+import { picksOf } from "../src/answered.ts";
 import { asksSignIn, ConnectCard } from "./connect-card.tsx";
 import { asksToFill, FillCard } from "./fill-card.tsx";
 import { asksSecret, SecretCard } from "./secret-card.tsx";
@@ -142,6 +143,31 @@ function Choices({
       },
     });
   };
+  const keep = (id: string, reply: Reply) => {
+    const updated = new Map(picked);
+    if (reply.text === "" && !reply.own) {
+      updated.delete(id);
+    } else {
+      updated.set(id, reply);
+    }
+    setPicked(updated);
+  };
+  const toggle = ({ id, options }: AgentAsk, label: string) => {
+    change((before) => {
+      const { [id]: reply, ...others } = before.picked;
+      const { chosen = [], more } = reply ?? {};
+      const next = several(
+        options.flatMap((one) =>
+          (one.label === label) !== chosen.includes(one.label) ? [one.label] : [],
+        ),
+        more,
+      );
+      return {
+        ...before,
+        picked: next.text === "" && !next.own ? others : { ...others, [id]: next },
+      };
+    });
+  };
   const pick = (id: string, text: string) => {
     const reply = { text, own: false };
     if (asks.length === 1) {
@@ -217,8 +243,13 @@ function Choices({
   const exit = usePresence(!isOver, EXIT_MS);
   const leaving = isOver && exit.mounted ? lastHeld : undefined;
   useHeightMorph(shell, isHeld);
-  const write = (id: string, text: string) =>
-    setPicked(new Map([...picked, [id, { text, own: true }]]));
+  const write = (id: string, text: string | undefined) =>
+    keep(
+      id,
+      asks.find((ask) => ask.id === id)?.multiple === true
+        ? several(picked.get(id)?.chosen ?? [], text)
+        : { text: text ?? "", own: text !== undefined },
+    );
   const isBlank = (id: string) => (picked.get(id)?.text.trim() ?? "") === "";
   const now = isPaged ? asks[at] : undefined;
   const look = now === undefined ? 0 : (replies.looks[now.id] ?? firstOf(now));
@@ -235,7 +266,9 @@ function Choices({
   const isAnswerable = !isOver && held === undefined;
   const chosen = weighed?.options[look];
   const choose = () => {
-    if (weighed !== undefined && chosen !== undefined) {
+    if (weighed?.multiple === true && chosen !== undefined) {
+      toggle(weighed, chosen.label);
+    } else if (weighed !== undefined && chosen !== undefined) {
       const text = withWords(chosen.label, replies.words[weighed.id] ?? "");
       goOn(weighed.id, { text, own: text !== chosen.label });
     }
@@ -253,7 +286,12 @@ function Choices({
     wasAt.current = atId;
   }, [atId]);
   const reply = (ask: AgentAsk, text: string) =>
-    now === undefined ? pick(ask.id, text) : goOn(ask.id, { text, own: false });
+    ask.multiple === true
+      ? toggle(ask, text)
+      : now === undefined
+        ? pick(ask.id, text)
+        : goOn(ask.id, { text, own: false });
+  const sendsSeveral = now?.multiple === true && !isBlank(now.id) ? now : undefined;
   useOffered(
     !isAnswerable
       ? []
@@ -266,7 +304,22 @@ function Choices({
             })),
             ...(chosen === undefined
               ? []
-              : [{ name: "send-answers", label: `Choose: ${chosen.label}`, run: choose }]),
+              : [
+                  {
+                    name: weighed.multiple === true ? "choose-option" : "send-answers",
+                    label: `Choose: ${chosen.label}`,
+                    run: choose,
+                  },
+                ]),
+            ...(sendsSeveral === undefined
+              ? []
+              : [
+                  {
+                    name: "send-answers",
+                    label: "Send the answers",
+                    run: () => goOn(sendsSeveral.id, picked.get(sendsSeveral.id)),
+                  },
+                ]),
             {
               name: "skip-questions",
               label: "Skip the question",
@@ -294,7 +347,16 @@ function Choices({
                 ]
               : []),
             ...(ready > 0
-              ? [{ name: "send-answers", label: "Send the answers", run: () => answer(picked) }]
+              ? [
+                  {
+                    name: "send-answers",
+                    label: "Send the answers",
+                    run: () =>
+                      sendsSeveral === undefined
+                        ? answer(picked)
+                        : goOn(sendsSeveral.id, picked.get(sendsSeveral.id)),
+                  },
+                ]
               : []),
             {
               name: "skip-questions",
@@ -317,10 +379,13 @@ function Choices({
     );
   }
   const picks = asks.flatMap((ask) =>
-    ask.pick === undefined || !isBlank(ask.id)
+    picksOf(ask).length === 0 || !isBlank(ask.id)
       ? []
-      : [[ask.id, { text: ask.pick, own: false }] as const],
+      : ask.multiple === true
+        ? [[ask.id, several(picksOf(ask), undefined)] as const]
+        : picksOf(ask).map((text) => [ask.id, { text, own: false }] as const),
   );
+  const isLoneChoice = asks.length === 1 && asks[0]?.multiple !== true;
   const chosenOnes = asks.flatMap((ask) => {
     const text = picked.get(ask.id)?.text;
     const shown = text === undefined ? undefined : shownFor(askedOf(ask), text);
@@ -370,6 +435,7 @@ function Choices({
               onChoose={choose}
               onPick={(text) => reply(now, text)}
               onWrite={(text) => write(now.id, text)}
+              onGoOn={() => goOn(now.id, picked.get(now.id))}
               onWords={(text) => say(now.id, text)}
               onSend={(text) => goOn(now.id, { text, own: true })}
               onSkip={() => pass(now.id)}
@@ -385,29 +451,33 @@ function Choices({
               offersWords={!hasReplyBelow}
               reply={picked.get(ask.id)}
               hasKeys={ask.id === next?.id}
-              onPick={(text) => pick(ask.id, text)}
+              onPick={(text) => reply(ask, text)}
               onWrite={(text) => write(ask.id, text)}
               onSend={() => answer(picked)}
             />
           ))}
           {!isPaged && (
             <div key={key} className="buttons">
-              {asks.length > 1 && (
+              {!isLoneChoice && (
                 <Button ref={ticks} disabled={ready === 0} onClick={() => answer(picked)}>
-                  {ready === 0
+                  {ready === 0 || asks.length === 1
                     ? "Send"
                     : ready === asks.length
                       ? "Send all"
                       : `Send ${ready} of ${asks.length}`}
                 </Button>
               )}
-              {asks.length > 1 && picks.length > 0 && (
+              {!isLoneChoice && picks.length > 0 && (
                 <Button
                   ref={ticks}
                   hierarchy="secondary"
                   onClick={() => setPicked(new Map([...picked, ...picks]))}
                 >
-                  Use the agent’s picks
+                  {asks.length > 1
+                    ? "Use the agent’s picks"
+                    : picksOf(asks[0] ?? {}).length === 1
+                      ? "Agent’s pick"
+                      : "Agent’s picks"}
                 </Button>
               )}
               <button type="button" className="skip" onClick={skip}>
@@ -437,6 +507,7 @@ function Paged({
   onChoose,
   onPick,
   onWrite,
+  onGoOn,
   onWords,
   onSend,
   onSkip,
@@ -455,7 +526,8 @@ function Paged({
   onLook: (index: number) => void;
   onChoose: () => void;
   onPick: (text: string) => void;
-  onWrite: (text: string) => void;
+  onWrite: (text: string | undefined) => void;
+  onGoOn: () => void;
   onWords: (text: string | undefined) => void;
   onSend: (text: string) => void;
   onSkip: () => void;
@@ -500,13 +572,14 @@ function Paged({
           ask={ask}
           look={look}
           reply={reply}
-          words={words}
+          words={ask.multiple === true ? reply?.more : words}
           send={send}
           onLook={onLook}
           onChoose={onChoose}
-          onWords={onWords}
+          onWords={ask.multiple === true ? onWrite : onWords}
+          onGoOn={onGoOn}
           onSkip={onSkip}
-          onMore={onMore}
+          onMore={ask.multiple === true ? undefined : onMore}
         />
       </>
     );
@@ -523,7 +596,7 @@ function Paged({
         send={send}
         onPick={onPick}
         onWrite={onWrite}
-        onSend={() => onSend(reply?.text ?? "")}
+        onSend={() => (ask.multiple === true ? onGoOn() : onSend(reply?.text ?? ""))}
       >
         {ask.shows !== undefined && (
           <Views
@@ -536,6 +609,11 @@ function Paged({
         )}
       </Question>
       <div className="buttons">
+        {ask.multiple === true && (
+          <Button ref={ticks} disabled={(reply?.text ?? "") === ""} onClick={onGoOn}>
+            {send}
+          </Button>
+        )}
         <button type="button" className="skip" onClick={onSkip}>
           Skip
         </button>
@@ -545,7 +623,7 @@ function Paged({
 }
 
 function Weighed({
-  ask: { id, question, why, options, pick },
+  ask: { id, question, why, options, multiple = false, ...ask },
   look,
   reply,
   words,
@@ -553,6 +631,7 @@ function Weighed({
   onLook,
   onChoose,
   onWords,
+  onGoOn,
   onSkip,
   onMore,
 }: {
@@ -564,28 +643,41 @@ function Weighed({
   onLook: (index: number) => void;
   onChoose: () => void;
   onWords: (text: string | undefined) => void;
+  onGoOn: () => void;
   onSkip: () => void;
   onMore: ((about: AboutAsk) => void) | undefined;
 }) {
   const [closed, setClosed] = useState<string>();
   const label = options[look]?.label ?? "";
   const isWriting = words !== undefined;
-  const picked = options.find((one) => one.label === pick);
+  const picks = picksOf(ask);
+  const picked = multiple ? undefined : options.find((one) => picks.includes(one.label));
   const isWhyOfPick = picked !== undefined && picked.about === undefined;
+  const isChosen = (one: string) =>
+    multiple ? reply?.chosen?.includes(one) === true : reply?.text === withWords(one, words ?? "");
+  const finish = multiple ? onGoOn : onChoose;
+  const hasAnswer = multiple && (reply?.text ?? "") !== "";
   return (
     <div className="question weighed" role="group" aria-label={question}>
       <h3>{question}</h3>
       {why !== undefined && !isWhyOfPick && <p>{why}</p>}
-      <Views options={options} look={look} onLook={onLook} onChoose={onChoose} />
+      {multiple && <p>Choose all that apply.</p>}
+      <Views
+        options={options}
+        look={look}
+        onLook={onLook}
+        onChoose={onChoose}
+        chooses={multiple && isChosen(label) ? "Remove" : undefined}
+      />
       <div className="says" aria-live="polite">
         {options.map((option, index) => (
           <div key={option.label} aria-hidden={index !== look}>
             <span className="named">
               <b>{option.label}</b>
-              {reply?.text === withWords(option.label, words ?? "") ? (
-                <span className="pick">your answer</span>
+              {isChosen(option.label) ? (
+                <span className="pick">{multiple ? "chosen" : "your answer"}</span>
               ) : (
-                option === picked && <span className="pick">agent pick</span>
+                picks.includes(option.label) && <span className="pick">agent pick</span>
               )}
             </span>
             <Weighing
@@ -601,13 +693,13 @@ function Weighed({
           className="own-words"
           onSubmit={(event) => {
             event.preventDefault();
-            onChoose();
+            finish();
           }}
         >
           <label>
-            <span className="quiet">{label}, but…</span>
+            <span className="quiet">{multiple ? "Also…" : `${label}, but…`}</span>
             <textarea
-              aria-label={`More about: ${label}`}
+              aria-label={multiple ? "Something else" : `More about: ${label}`}
               rows={1}
               enterKeyHint={send === "Next" ? "next" : "send"}
               ref={closed === undefined ? undefined : focusOnce}
@@ -623,24 +715,47 @@ function Weighed({
               }}
             />
           </label>
-          <Button ref={ticks} type="submit" disabled={words.trim() === ""}>
-            {send}
-          </Button>
+          {!multiple && (
+            <Button ref={ticks} type="submit" disabled={words.trim() === ""}>
+              {send}
+            </Button>
+          )}
         </form>
       )}
       <div className="buttons">
-        <button type="button" className="skip" onClick={onSkip}>
-          Skip
-        </button>
-        {(words ?? "").trim() === "" && (
-          <button ref={ticks} type="button" className="choose" onClick={onChoose}>
-            Choose this
+        {hasAnswer ? (
+          <Button ref={ticks} onClick={onGoOn}>
+            {send}
+          </Button>
+        ) : (
+          <button type="button" className="skip" onClick={onSkip}>
+            Skip
+          </button>
+        )}
+        {(multiple || (words ?? "").trim() === "") && (
+          <button
+            ref={ticks}
+            type="button"
+            className="choose"
+            aria-pressed={multiple ? isChosen(label) : undefined}
+            onClick={onChoose}
+          >
+            {multiple && (isChosen(label) ? <TickedBoxIcon /> : <BoxIcon />)}
+            {multiple && isChosen(label) ? "Chosen" : "Choose this"}
           </button>
         )}
         <button
           type="button"
           className="more-words"
-          aria-label={isWriting ? "Choose without a comment" : "Choose and add a comment"}
+          aria-label={
+            multiple
+              ? isWriting
+                ? "Remove what you added"
+                : "Add something else"
+              : isWriting
+                ? "Choose without a comment"
+                : "Choose and add a comment"
+          }
           aria-expanded={onMore === undefined ? isWriting : undefined}
           onClick={() => {
             if (onMore === undefined) {
@@ -661,7 +776,7 @@ function Weighed({
 const focusOnce = (field: HTMLElement | null) => field?.focus();
 
 function Question({
-  ask: { question, why, options, pick },
+  ask: { question, why, options, multiple = false, ...ask },
   children,
   isOnly,
   offersWords = true,
@@ -684,7 +799,10 @@ function Question({
   onSend: () => void;
 }) {
   const writes = options.length === 0 || reply?.own === true;
-  const answer = reply?.text ?? "";
+  const answer = (multiple ? reply?.more : reply?.text) ?? "";
+  const picks = picksOf(ask);
+  const isPressed = (label: string) =>
+    multiple ? reply?.chosen?.includes(label) === true : !writes && answer === label;
   const [told, setTold] = useState<ReadonlySet<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
   const wasWriting = useRef(writes);
@@ -699,7 +817,8 @@ function Question({
       <h3>{question}</h3>
       {why !== undefined && <p>{why}</p>}
       {children}
-      <div className="options">
+      {multiple && <p>Choose all that apply.</p>}
+      <div className="options" data-several={multiple ? "" : undefined}>
         {options.map(({ label, about, against, effect }, index) => {
           const isWeighed = about !== undefined || against !== undefined;
           const isTold = !isWeighed || told.has(label);
@@ -709,17 +828,21 @@ function Question({
                 ref={ticks}
                 type="button"
                 className="option"
-                aria-pressed={!writes && answer === label}
-                data-pick={label === pick ? "" : undefined}
+                aria-pressed={isPressed(label)}
+                data-pick={picks.includes(label) ? "" : undefined}
                 onClick={() => onPick(label)}
               >
-                <kbd aria-hidden="true">
-                  {hasKeys ? index + 1 : !writes && answer === label ? "✓" : ""}
-                </kbd>
+                {multiple ? (
+                  <span className="tick-box">
+                    {isPressed(label) ? <TickedBoxIcon /> : <BoxIcon />}
+                  </span>
+                ) : (
+                  <kbd aria-hidden="true">{hasKeys ? index + 1 : isPressed(label) ? "✓" : ""}</kbd>
+                )}
                 <span className="words">
                   <span className="named">
                     <b>{label}</b>
-                    {label === pick && <span className="pick">agent pick</span>}
+                    {picks.includes(label) && <span className="pick">agent pick</span>}
                   </span>
                   <Weighing about={about} against={against} />
                   {effect !== undefined && isTold && <span className="then">{effect}</span>}
@@ -747,7 +870,11 @@ function Question({
         })}
         {options.length > 0 && !writes && offersWords && (
           <button ref={ticks} type="button" className="option other" onClick={() => onWrite("")}>
-            <kbd aria-hidden="true">{hasKeys ? options.length + 1 : ""}</kbd>
+            {multiple ? (
+              <span className="tick-box" />
+            ) : (
+              <kbd aria-hidden="true">{hasKeys ? options.length + 1 : ""}</kbd>
+            )}
             <span>Something else…</span>
           </button>
         )}
@@ -757,7 +884,7 @@ function Question({
           className="own-words"
           onSubmit={(event) => {
             event.preventDefault();
-            if (answer.trim() !== "") {
+            if ((reply?.text ?? "").trim() !== "") {
               onSend();
             }
           }}
@@ -770,7 +897,7 @@ function Question({
             value={answer}
             onChange={(event) => onWrite(event.target.value)}
           />
-          {isOnly && (
+          {isOnly && !multiple && (
             <Button type="submit" disabled={answer.trim() === ""}>
               {send}
             </Button>

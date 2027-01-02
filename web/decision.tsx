@@ -300,6 +300,7 @@ export function Views({
   agent,
   onLook,
   onChoose,
+  chooses,
   children,
 }: {
   options: ReadonlyArray<Looked>;
@@ -307,6 +308,7 @@ export function Views({
   agent?: string | undefined;
   onLook: (index: number) => void;
   onChoose?: (() => void) | undefined;
+  chooses?: string | undefined;
   children?: ReactNode;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -375,6 +377,7 @@ export function Views({
           from={() => row.current?.children[look]}
           onLook={onLook}
           onChoose={onChoose}
+          chooses={chooses}
           onClose={() => setWhole(false)}
         />
       )}
@@ -468,6 +471,7 @@ export function Whole({
   from,
   onLook,
   onChoose,
+  chooses = "Choose",
   onClose,
 }: {
   options: ReadonlyArray<Looked>;
@@ -476,6 +480,7 @@ export function Whole({
   from: () => Element | null | undefined;
   onLook: (index: number) => void;
   onChoose?: (() => void) | undefined;
+  chooses?: string | undefined;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -620,7 +625,7 @@ export function Whole({
               })
             }
           >
-            Choose
+            {chooses}
           </button>
         )}
       </footer>

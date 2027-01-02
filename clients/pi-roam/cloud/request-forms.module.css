@@ -41,6 +41,10 @@
 	opacity: 0.6;
 }
 
+.option[aria-pressed="true"] {
+	background: var(--semantic-color-background-secondary);
+}
+
 .picked {
 	border-color: var(--semantic-color-border-accent, var(--semantic-color-text-link));
 }

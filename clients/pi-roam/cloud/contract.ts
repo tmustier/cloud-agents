@@ -59,6 +59,9 @@ export const AskRow = obj({
 	options: arr(AskOption),
 	/** The label of the option the agent would take. */
 	pick: opt(str()),
+	/** Any number of the options can be chosen; `picks` are those the agent would take. */
+	multiple: opt(bool()),
+	picks: opt(arr(str())),
 	/** It wants a secret, a sign-in or a page filled in, which the web page's own card does: `answer` can't. */
 	form: opt(oneOf("secret", "connect", "fill")),
 	at: num(),

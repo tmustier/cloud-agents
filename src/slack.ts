@@ -1,5 +1,6 @@
 import { head } from "./clip.ts";
 import type { AskingCall } from "./approvals";
+import { saidOf } from "./answered.ts";
 import { askLines } from "./ask-view.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
 import type { AskView } from "./ask-view.ts";
@@ -275,25 +276,50 @@ export function buildAlertBlocks(input: {
   const { agentId = "", open = [] } = input.asks ?? {};
   return [
     { type: "markdown", text: input.text },
-    ...open.flatMap(({ id, options, pick }, at): Array<SlackBlock> =>
+    ...open.flatMap(({ id, options, pick, multiple, picks = [] }, at): Array<SlackBlock> =>
       options.length === 0
         ? []
-        : [
-            {
-              type: "actions",
-              block_id: `ask_${id}`,
-              elements: options.map(({ label }, index) => ({
-                type: "button",
-                text: {
-                  type: "plain_text",
-                  text: open.length > 1 ? `${at + 1}. ${label}` : label,
-                },
-                ...(label === pick && { style: "primary" }),
-                action_id: `${ANSWER}${index}`,
-                value: `${agentId}/${id}/${label}`,
-              })),
-            },
-          ],
+        : multiple === true
+          ? [
+              {
+                type: "actions",
+                block_id: `ask_${id}`,
+                elements: [
+                  {
+                    type: "checkboxes",
+                    action_id: CHOICES,
+                    options: options.map(({ label }) => checkbox(label)),
+                    ...(picks.length > 0 && { initial_options: picks.map(checkbox) }),
+                  },
+                  {
+                    type: "button",
+                    text: {
+                      type: "plain_text",
+                      text: open.length > 1 ? `${at + 1}. Send` : "Send",
+                    },
+                    style: "primary",
+                    action_id: `${ANSWER}several`,
+                    value: `${agentId}/${id}`,
+                  },
+                ],
+              },
+            ]
+          : [
+              {
+                type: "actions",
+                block_id: `ask_${id}`,
+                elements: options.map(({ label }, index) => ({
+                  type: "button",
+                  text: {
+                    type: "plain_text",
+                    text: open.length > 1 ? `${at + 1}. ${label}` : label,
+                  },
+                  ...(label === pick && { style: "primary" }),
+                  action_id: `${ANSWER}${index}`,
+                  value: `${agentId}/${id}/${label}`,
+                })),
+              },
+            ],
     ),
     {
       type: "context",
@@ -313,6 +339,20 @@ export function buildAlertBlocks(input: {
 }
 
 const ANSWER = "ask_answer_";
+const CHOICES = "ask_choices";
+
+const checkbox = (label: string) => ({ text: { type: "plain_text", text: label }, value: label });
+
+function ticked(payload: JsonObject, id: string): string | undefined {
+  let found: unknown = payload["state"];
+  for (const key of ["values", `ask_${id}`, CHOICES, "selected_options"]) {
+    found = isJsonObject(found) ? found[key] : undefined;
+  }
+  const labels = (Array.isArray(found) ? found : []).flatMap((one: unknown) =>
+    isJsonObject(one) && typeof one["value"] === "string" ? [one["value"]] : [],
+  );
+  return labels.length === 0 ? undefined : saidOf(labels);
+}
 
 export type SlackAnswer = {
   userId: string;
@@ -342,13 +382,15 @@ export function parseSlackAnswer(rawBody: string): SlackAnswer | undefined {
     return undefined;
   }
   const [agentId, id, ...label] = action["value"].split("/");
-  if (!agentId || !id || label.length === 0) {
+  const text =
+    action["action_id"] === `${ANSWER}several` ? ticked(payload, id ?? "") : label.join("/");
+  if (!agentId || !id || !text) {
     return undefined;
   }
   return {
     userId: user["id"],
     agentId,
-    answer: { id, text: label.join("/") },
+    answer: { id, text },
     ...(typeof payload["response_url"] === "string" && { responseUrl: payload["response_url"] }),
   };
 }

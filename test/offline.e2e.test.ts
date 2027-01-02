@@ -8310,7 +8310,18 @@ await tools.bash({ command: "touch never.txt" });`),
         `document.querySelector(".chat > .scroll .rows > .next-wrap:last-child") !== null`,
       );
       await press(".chat .next .step");
-      await until(`document.querySelector(".dock .field")?.innerText.includes("${offered[0]}")`);
+      const written = (text: string) =>
+        until(
+          `document.querySelector('.dock .field [role="textbox"]').innerText.trim() === ${JSON.stringify(text)}`,
+        );
+      await written(offered[0] ?? "");
+      await press(".chat .next .step:last-child");
+      await written(offered.join("\n"));
+      await press(".chat .next .step");
+      await written(offered[1] ?? "");
+      await until(
+        `[...document.querySelectorAll(".chat .next .step")].map((one) => one.ariaPressed).join() === "false,true"`,
+      );
     });
     const before = Number((await listing(id))?.["saidThrough"]);
     const text = "Left open: the release. Do I release it myself?";
@@ -8975,6 +8986,39 @@ await tools.bash({ command: "touch never.txt" });`),
         "user",
         "What goes on the booking?\n→ Diet: other: Vegan\nCountry: other: Liechtenstein\nConditions: Knee; other: Vertigo",
       );
+      await until(`${card} === undefined`);
+    });
+  });
+
+  it("sends several options of a question together, with something of the owner's own", async () => {
+    const options = ["Cache", "Retries", "Logs"].map((label) => ({ label }));
+    const id = await start(
+      ask({ question: "Which shall I build?", options, multiple: true, picks: ["Cache", "Logs"] }),
+    );
+    const { page, press, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      const card = question("Which shall I build?");
+      const chosen = (...labels: ReadonlyArray<string>) =>
+        until(
+          `[...(${card}).querySelectorAll('.option[aria-pressed="true"] b')].map((one) => one.innerText).join() === "${labels.join()}"`,
+        );
+      const click = (label: string) =>
+        page.run(
+          `[...document.querySelectorAll(".questions button")].find((one) => one.innerText.trim().startsWith("${label}")).click()`,
+        );
+      await until(`${card} !== undefined`);
+      await chosen();
+      await click("Agent’s picks");
+      await chosen("Cache", "Logs");
+      await click("Cache");
+      await click("Retries");
+      await chosen("Retries", "Logs");
+      await press(".questions .other");
+      await until(`document.activeElement.ariaLabel === "Your answer to: Which shall I build?"`);
+      await page.type("name them");
+      await chosen("Retries", "Logs");
+      await click("Send");
+      await says(id, "user", "Which shall I build?\n→ Retries; Logs; also: name them");
       await until(`${card} === undefined`);
     });
   });

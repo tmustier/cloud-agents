@@ -91,6 +91,8 @@ const more: Array<Screen> = [
   },
   { name: "Chat with an agent's brief", path: "/a/child", shows: ".from-agent" },
   { name: "Chat with a form", path: "/a/fill", shows: ".questions" },
+  { name: "Question with several answers", path: "/a/several", shows: ".options[data-several]" },
+  { name: "Pictures to choose several of", path: "/a/several-seen", shows: ".weighed .choose svg" },
   { name: "Chat with choices in a form", path: "/a/waiver", shows: ".chosen-from" },
   { name: "Chat with a sign-in", path: "/a/connect", shows: ".questions" },
   { name: "Chat about a failure", path: "/a/failed" },

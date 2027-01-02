@@ -4717,7 +4717,7 @@ export class Agent extends DurableObject<Env> {
                   options: {
                     type: "array",
                     description:
-                      "2 to 5 answers to pick from, or none for a question that only words can answer. They can always answer in their own words.",
+                      "2 to 5 answers to pick from, or none for a question that only words can answer. They can always answer in their own words. With `multiple`, up to 10.",
                     items: {
                       type: "object",
                       required: ["label"],
@@ -4748,6 +4748,17 @@ export class Agent extends DurableObject<Env> {
                   pick: {
                     type: "string",
                     description: "The label of the option you recommend.",
+                  },
+                  multiple: {
+                    type: "boolean",
+                    description:
+                      "true where the options don't exclude each other, such as which of these fixes to build: your owner ticks any number and sends them together, so none has to say Both or All. The answer has their labels, as in “Retries; Caching”.",
+                  },
+                  picks: {
+                    type: "array",
+                    description:
+                      "With `multiple`, in place of pick: the labels of all you recommend.",
+                    items: { type: "string" },
                   },
                   ...(inSandbox &&
                     network !== "offline" && {

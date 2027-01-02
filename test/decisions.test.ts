@@ -210,6 +210,11 @@ describe("what an answer says of the recommended option", () => {
     });
     expect(replyTo(question, "what would it change?")).toEqual({ reply: "words" });
     expect(replyTo({ options: ["Yes", "No"] }, "No")).toEqual({ reply: "other" });
+    const several = { options: ["Cache", "Cache all", "Logs"], pick: "Cache; Logs" };
+    expect(replyTo(several, "Cache; Logs")).toEqual({ reply: "pick", verdict: "stood" });
+    expect(replyTo(several, "Cache all; Logs")).toEqual({ reply: "other", verdict: "changed" });
+    expect(replyTo(several, "Logs")).toEqual({ reply: "other", verdict: "changed" });
+    expect(replyTo(several, "Logs; also: name them")).toEqual({ reply: "words" });
   });
 });
 

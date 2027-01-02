@@ -166,6 +166,7 @@ import { rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { isInList, repliesAt, settledEntry } from "./settled.ts";
+import { toggleSuggestion } from "./suggestions.ts";
 import { Standing } from "./standing.tsx";
 import { startedPath, startedSummary } from "./started.ts";
 import { StartedView } from "./started-view.tsx";
@@ -220,6 +221,8 @@ const CATCHES_UP_MS = 10_000;
 
 const answerIn = (scroller: Element | null, key: string) =>
   scroller?.querySelector<HTMLElement>(`#m${CSS.escape(key)}`) ?? null;
+
+const TOUCH = window.matchMedia("(pointer: coarse)");
 
 function showsButtons(card: Element | null, scroller: Element): boolean {
   if (card === null) {
@@ -2155,9 +2158,12 @@ export function Chat({
                     ? archive
                     : undefined
                 }
-                onEdit={(text) => {
-                  composer.current?.insert(text, { space: true });
-                  composer.current?.focus();
+                box={answers}
+                onToggle={(text) => {
+                  answers.edit((now) => toggleSuggestion(now, text));
+                  if (!TOUCH.matches) {
+                    composer.current?.focus();
+                  }
                 }}
                 send={(text, key) => post({ text, key }, true, false, agent?.saidThrough)}
               />

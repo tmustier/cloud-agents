@@ -20,6 +20,7 @@ import type { HeldTarget } from "../../web/held-machine.ts";
 import { HeldPresses, useHeld } from "../../web/held.tsx";
 import { useBringBack, useWithoutAway } from "../../web/away.ts";
 import { useEndings } from "../../web/endings.ts";
+import { LiveAnswers } from "../../web/live-answers.ts";
 import { NextSteps } from "../../web/next-steps.tsx";
 import { Questions } from "../../web/questions.tsx";
 
@@ -353,7 +354,8 @@ it("does not carry a finger or a retry key to the same suggestion on a new entry
                         calls.push({ about });
                       }
                     : undefined,
-                onEdit: () => {
+                box: new LiveAnswers(),
+                onToggle: () => {
                   calls.push({ about });
                 },
                 send: async (reply, key) => {

@@ -99,6 +99,7 @@ export const OPENED: ReadonlyArray<Written> = [
   { name: "Price of a plan", path: "/cost", open: press("ChatGPT plan") },
   { name: "Agents to search", path: "/a/century/agents", shows: ".started-row" },
   { name: "Chat with a form", path: "/a/fill", shows: ".questions" },
+  { name: "Question with several answers", path: "/a/several", shows: ".options[data-several]" },
   { name: "Chat with choices in a form", path: "/a/waiver", shows: ".chosen-from" },
   {
     name: "Other answer in a form",

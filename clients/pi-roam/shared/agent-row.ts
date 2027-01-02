@@ -94,6 +94,9 @@ export type AgentAsk = {
 	readonly options: readonly AskOption[];
 	/** The label of the option the agent would take. */
 	readonly pick?: string | undefined;
+	/** Any number of the options can be chosen; `picks` are those the agent would take. */
+	readonly multiple?: boolean | undefined;
+	readonly picks?: readonly string[] | undefined;
 	readonly shows?: ShownFile | undefined;
 	/** The secret it asks for (`SecretAsk` in the Worker), which its owner fills in on a form. */
 	readonly secret?: AskedSecret | undefined;

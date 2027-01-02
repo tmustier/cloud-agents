@@ -44,6 +44,19 @@ it("answers a cloud agent's question with an option, with other words, or skips 
 	assert.deepEqual(said, ["Pizza", "Neither, soup", null]);
 });
 
+it("sends the options ticked together, in the order the agent gave them, with other words", async () => {
+	const page = await componentPage();
+	const { pick: _, ...rest } = input;
+	const { said, props } = form({ input: { ...rest, multiple: true, picks: ["Pizza"] } });
+	page.render(<QuestionForm {...props} />);
+	await page.user.click(await page.screen.findByRole("button", { name: /Sushi/ }));
+	await page.user.click(page.screen.getByRole("button", { name: /Pizza/ }));
+	assert.deepEqual(said, [], "nothing goes before Send");
+	await page.user.type(page.screen.getByRole("textbox"), "tea");
+	await page.user.click(page.screen.getByRole("button", { name: "Send" }));
+	assert.deepEqual(said, ["Pizza; Sushi; also: tea"]);
+});
+
 it("shows a question to someone who can't answer it, without a way to", async () => {
 	const page = await componentPage();
 	const { said, props } = form({ canAnswer: false });

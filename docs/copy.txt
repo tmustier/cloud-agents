@@ -135,6 +135,7 @@ Agenten ausführen
 Anmeldung der cloud-agents-CLI verwenden
 API token
 Approval for a cloud agent
+Choose all that apply.
 Cloud agents
 Configured for …
 Deine Antwort
@@ -161,6 +162,7 @@ Something else…
 Thread öffnen
 Use the cloud-agents CLI's sign-in
 Vorschlag des Agenten
+Wähle alles Zutreffende.
 Waiting for your approval
 Wartet auf deine Freigabe
 Worker address
@@ -1228,8 +1230,10 @@ Your task wasn’t sent: … What you said is in New thread.
 
 ## web/questions.tsx
 
+Add something else
 Answer in your own words
 Change your answer to: …
+Choose all that apply.
 Choose and add a comment
 Choose this
 Choose without a comment
@@ -1237,11 +1241,13 @@ In your own words
 Look at: …
 More about: …
 Previous question
+Remove what you added
 Send all
 Send the answers
 Skip all
 Skip the question
 Skip the questions
+Something else
 Something else…
 Use the agent’s picks
 What happens next: …

@@ -19,7 +19,14 @@ export function cloudRequestForms(self: FacetSelf): void {
 	});
 }
 
-/** A cloud agent's question: its options, one press each, a field for other words, and Skip. */
+/** As the Worker's `saidOf` joins what was chosen, which it reads the answer by. */
+const saidOf = (chosen: readonly string[], more: string): string =>
+	chosen.length === 0 ? more : [...chosen, ...(more === "" ? [] : [`also: ${more}`])].join("; ");
+
+/**
+ * A cloud agent's question: its options, one press each or any number ticked and then sent, a field for other words,
+ * and Skip.
+ */
 export function QuestionForm({
 	input,
 	status,
@@ -30,10 +37,14 @@ export function QuestionForm({
 }: RequestFormProps<QuestionInput, { text: string }>) {
 	const { t } = useMessages(messages);
 	const [words, setWords] = useState("");
-	const said = words.trim();
+	const [ticked, setTicked] = useState<readonly string[]>([]);
+	const chosen = input.options.flatMap(({ label }) => (ticked.includes(label) ? [label] : []));
+	const said = saidOf(chosen, words.trim());
+	const isPick = (label: string) => label === input.pick || input.picks?.includes(label) === true;
 	const open = status === "open" && canAnswer;
 	return (
 		<div className={styles.form} data-cloud-question={input.id}>
+			{input.multiple === true && <span className={styles.quiet}>{t("chooseSeveral")}</span>}
 			{input.options.length > 0 && (
 				<div className={styles.options}>
 					{input.options.map((option) => (
@@ -41,12 +52,22 @@ export function QuestionForm({
 							key={option.label}
 							type="button"
 							disabled={!open || pending}
-							className={option.label === input.pick ? `${styles.option} ${styles.picked}` : styles.option}
-							onClick={() => void answer({ text: option.label })}
+							className={isPick(option.label) ? `${styles.option} ${styles.picked}` : styles.option}
+							aria-pressed={input.multiple === true ? ticked.includes(option.label) : undefined}
+							onClick={() => {
+								if (input.multiple !== true) void answer({ text: option.label });
+								else
+									setTicked((now) =>
+										now.includes(option.label)
+											? now.filter((label) => label !== option.label)
+											: [...now, option.label],
+									);
+							}}
 						>
 							<span>
+								{input.multiple === true && (ticked.includes(option.label) ? "☑ " : "☐ ")}
 								{option.label}
-								{option.label === input.pick && <span className={styles.pick}> · {t("agentPick")}</span>}
+								{isPick(option.label) && <span className={styles.pick}> · {t("agentPick")}</span>}
 							</span>
 							{option.about !== undefined && <span className={styles.quiet}>{option.about}</span>}
 							{option.against !== undefined && <span className={styles.quiet}>− {option.against}</span>}

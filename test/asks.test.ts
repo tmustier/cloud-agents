@@ -204,6 +204,33 @@ describe("questions to an agent's owner", () => {
     }
   });
 
+  it("asks for several of its options, with all that the agent recommends", () => {
+    const options = ["Cache", "Retries", "Logs"].map((label) => ({ label }));
+    const of = (more: JsonObject) => ({ questions: [{ question: "Build?", options, ...more }] });
+    const [first] = asks(of({ multiple: true, picks: ["Logs", "Cache"] }));
+    expect(first).toMatchObject({ multiple: true, picks: ["Cache", "Logs"] });
+    expect(first).not.toHaveProperty("pick");
+    expect(asks(of({ multiple: true, pick: "Logs" }))[0]?.picks).toEqual(["Logs"]);
+    expect(asks(of({ multiple: false, pick: "Logs" }))[0]).not.toHaveProperty("multiple");
+    expect(asksText(first === undefined ? [] : [first])).toContain("- Cache (my pick)");
+    expect(asks(of({ multiple: true }), first === undefined ? [] : [first])[0]?.id).not.toBe(
+      first?.id,
+    );
+    const many = Array.from({ length: 11 }, (_, index) => ({ label: `Fix ${index}` }));
+    expect(asks(of({ multiple: true, options: many.slice(1) }))[0]?.options).toHaveLength(10);
+    const wrong: Array<[JsonObject, string]> = [
+      [{ multiple: true, options: many }, "2 to 10 options"],
+      [{ options: many }, "2 to 5 options"],
+      [{ multiple: true, options: [] }, "several of"],
+      [{ multiple: "yes" }, "true or false"],
+      [{ multiple: true, picks: ["Tea"] }, "list of labels"],
+      [{ picks: ["Logs"] }, "takes one answer"],
+    ];
+    for (const [more, says] of wrong) {
+      expect(() => asks(of(more))).toThrow(says);
+    }
+  });
+
   it("asks for a sign-in with nothing else to answer", () => {
     const connect = { connector: "gmail", for: "send" };
     const of = (more: JsonObject = {}) => ({

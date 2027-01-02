@@ -99,7 +99,7 @@ Owner identity determines sign-ins, cost and approval authority. Workspace read 
 | --- | --- |
 | Automatic name | Up to the first 60 characters of the task before the optional voice transcript. The judge’s replacement is also bounded. |
 | Line and suggestions | At most 120 characters for the line and three suggested replies up to 60 characters each. A list preview is not a reply button. |
-| Questions | Up to 10 per current set. Free text, 2–5 options (labels up to 60 chars, `about` up to 160, `effect`/`why` up to 300), or a `fill` (1–6 fields: `text`, `password`, `code`, `select`, `multi_select`), `connect` or `secret` card. |
+| Questions | Up to 10 per current set. Free text, 2–5 options, or up to 10 with `multiple`, of which several can be chosen (labels up to 60 chars, `about` up to 160, `effect`/`why` up to 300), or a `fill` (1–6 fields: `text`, `password`, `code`, `select`, `multi_select`), `connect` or `secret` card. |
 | Context | The measured model’s compaction threshold where set, otherwise its window. A million-token model compacts at 500,000 (except Antigravity, which compacts its own). |
 | Quiet, archive and backups | Three days folds quiet Done rows in Threads while a far-off wait lives under Scheduled. The two-day quiet sweep and a separate week of backup retention (three days for a child after it last worked) start at different events. |
 | Page storage and refresh | See [navigation](navigation.md) for in-memory, device and Worker state, and [turns](turn-model.md) for holds and alerts. |

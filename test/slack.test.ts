@@ -84,6 +84,40 @@ describe("slack helpers", () => {
     expect(parseSlackAnswer("payload=nothing")).toBeUndefined();
   });
 
+  it("lets several options be ticked and sent together, starting with those the agent recommends", () => {
+    const options = ["Cache", "Retries", "Logs"].map((label) => ({ label }));
+    const open = [
+      { id: "q1", question: "Build?", options, multiple: true as const, picks: ["Cache"], at: 1 },
+    ];
+    const blocks = buildAlertBlocks({ agentName: "A", text: "T", asks: { agentId: "a1", open } });
+    const elements = blocks[1]?.["elements"];
+    const [boxes, send] = Array.isArray(elements) ? elements.filter(isJsonObject) : [];
+    expect(boxes).toMatchObject({ type: "checkboxes", initial_options: [{ value: "Cache" }] });
+    const pressed = (action: unknown, ticked: ReadonlyArray<string>) =>
+      parseSlackAnswer(
+        `payload=${encodeURIComponent(
+          JSON.stringify({
+            type: "block_actions",
+            user: { id: "U1" },
+            actions: [action],
+            state: {
+              values: {
+                [String(blocks[1]?.["block_id"])]: {
+                  [String(boxes?.["action_id"])]: {
+                    type: "checkboxes",
+                    selected_options: ticked.map((value) => ({ value })),
+                  },
+                },
+              },
+            },
+          }),
+        )}`,
+      );
+    expect(pressed(send, ["Cache", "Logs"])?.answer).toEqual({ id: "q1", text: "Cache; Logs" });
+    expect(pressed(send, [])).toBeUndefined();
+    expect(pressed(boxes, ["Cache"])).toBeUndefined();
+  });
+
   it("shows a name as it is, not as a link or a mention", () => {
     const input = {
       agentName: "<!channel> & <https://evil.example|you>",

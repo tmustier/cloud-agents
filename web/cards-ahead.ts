@@ -1,3 +1,4 @@
+import { picksOf } from "../src/answered.ts";
 import { useEffect } from "react";
 import type { AgentAsk, ShownFile } from "../clients/pi-roam/shared/agent-row.ts";
 import { filesIn } from "../clients/pi-roam/shared/chat-model.ts";
@@ -52,7 +53,7 @@ const madeFiles = (made: Made | undefined): Array<TimelineFile> => [
 ];
 
 function shownBy(ask: AgentAsk): Array<ShownFile> {
-  const pick = ask.options.find(({ label }) => label === ask.pick)?.shows;
+  const pick = ask.options.find(({ label }) => picksOf(ask).includes(label))?.shows;
   return [...(pick === undefined ? [] : [pick]), ...filesIn(askedOf(ask))];
 }
 
