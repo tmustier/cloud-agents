@@ -143,6 +143,9 @@ async function anthropicTestCredential(path: string): Promise<JsonObject> {
 
 // agent-default (not a user rule): 2026-12-26 — a full run takes about nine minutes.
 const LOGIN_LEFT_MS = 20 * 60_000;
+// agent-default (not a user rule): 2027-01-02 — how long a new address has to be known without a miss, and how many requests ask at once.
+const KNOWN_MS = 15_000;
+const KNOWN_ASKS = 16;
 // agent-default (not a user rule): 2026-12-28 — such errors lasted under a minute when seen.
 const PLATFORM_RETRY_MS = [2000, 5000, 15_000, 30_000];
 const TEST_LOGIN = join(homedir(), ".config", "cloud-agents", "trial-auth.json");
@@ -367,6 +370,39 @@ describe.concurrent("ephemeral deployment e2e", () => {
       await sleep(2000);
     }
     throw new Error(`${workerUrl} did not answer within ${START_MS}ms`);
+  }
+
+  /** Whether Cloudflare answers with a page of its own, which says that a request didn't reach the Worker. */
+  async function isUnknownAddress(): Promise<boolean> {
+    const response = await fetch(workerUrl, {
+      headers: { connection: "close" },
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => undefined);
+    await response?.text().catch(() => "");
+    return response === undefined || response.status === 404;
+  }
+
+  /**
+   * After a new workers.dev address had answered five times in a row, some of Cloudflare's servers went on not knowing it
+   * for 20 s. `api` asks again then; a WebSocket or a plain `fetch` of a test fails.
+   */
+  async function waitUntilKnownEverywhere(): Promise<void> {
+    const deadline = Date.now() + START_MS;
+    let knownSince = Date.now();
+    let unknown = 0;
+    while (Date.now() - knownSince < KNOWN_MS) {
+      const answers = await Promise.all(Array.from({ length: KNOWN_ASKS }, isUnknownAddress));
+      const missed = answers.filter(Boolean).length;
+      if (missed > 0) {
+        unknown += missed;
+        knownSince = Date.now();
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`${workerUrl} was not known everywhere within ${START_MS}ms`);
+      }
+      await sleep(250);
+    }
+    phase(`known everywhere, after ${unknown} answers that it is not`);
   }
 
   async function runAgent(
@@ -639,6 +675,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
     deployed = true;
     phase(`deploying ${copy.kept ? "to the copy this checkout keeps," : ""} ${workerName}`);
+    const isNewAddress = await isUnknownAddress();
     revision = deploy(cfToken);
     phase("deployed");
     await waitUntilReady(revision, 1);
@@ -651,6 +688,9 @@ describe.concurrent("ephemeral deployment e2e", () => {
     signedIn = signing;
     // agent-default (not a user rule): 2026-12-29
     await waitUntilReady(revision, 5);
+    if (isNewAddress) {
+      await waitUntilKnownEverywhere();
+    }
     expect((await api("DELETE", READY_JOB)).status).toBe(200);
     // A sandbox nobody stops, as when a run is cut off, ends 5 minutes after the test last used it, not 20.
     // agent-default (not a user rule): 2026-12-30
