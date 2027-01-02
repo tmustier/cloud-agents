@@ -35,7 +35,7 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
       gone.add(sign.gone);
       seen.delete(sign.gone);
       if (sign.gone === self.id) {
-        ended(new Error("The other servers took this one for gone"));
+        ended(new Error("Another server took this one for gone, and has its list"));
       }
     } else if (!gone.has(sign.id) && seen.get(sign.id)?.beat !== sign.beat) {
       seen.set(sign.id, { address: sign.address, beat: sign.beat, at: performance.now(), isLeaving: sign.isLeaving === true });
@@ -51,7 +51,7 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
         }
       }
       if (base.at >= joined && !there.some((one) => one.id === self.id)) {
-        ended(new Error("The other servers took this one for gone"));
+        ended(new Error(`The other servers no longer list this one (as of sign ${base.at}; it joined at ${joined})`));
       }
       there.forEach(note);
       last = base.at;
@@ -107,10 +107,24 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
 
   const isSilent = (id: string, one: Seen) =>
     id !== self.id && (one.isLeaving || suspects.has(id) || one.address === self.address || performance.now() - one.at > SILENT_MS);
+  /** Why a server counts as silent, for the log. */
+  const whySilent = (id: string) => {
+    const one = seen.get(id);
+    return one === undefined
+      ? "unknown"
+      : one.isLeaving
+        ? "it said that it leaves"
+        : one.address === self.address
+          ? "it had this server's address"
+          : suspects.has(id)
+            ? "it didn't answer"
+            : `no sign of life for ${Math.round(performance.now() - one.at)} ms`;
+  };
   const peers = (silent: boolean) =>
     [...seen].flatMap(([id, one]) => (isSilent(id, one) === silent ? [{ id, address: one.address }] : []));
   return {
     self,
+    whySilent,
     alive: () => peers(false),
     silent: () => peers(true),
     isAlive: async (id: string) => {

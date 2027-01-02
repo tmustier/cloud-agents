@@ -58,13 +58,15 @@ function receive(socket: Duplex, first: Buffer, frame: (type: number, id: number
 type Waiting = { resolve(made: Any): void; reject(why: unknown): void; body?: ReadableStreamDefaultController<Uint8Array> };
 
 /** The calls of this server to `peer`. */
-export function wireTo(peer: Peer, key: string): (call: Call) => Promise<Any> {
+export function wireTo(peer: Peer, key: string): { call(call: Call): Promise<Any>; end(): void } {
   let open: Promise<Duplex> | undefined;
+  let hangUp = () => {};
   let next = 1;
   const waiting = new Map<number, Waiting>();
   const connect = () =>
     new Promise<Duplex>((resolve, reject) => {
       const asked = request(`${peer.address}/__host/wire`, { headers: { connection: "Upgrade", upgrade: "host-wire", "x-host-key": key } });
+      hangUp = () => void asked.destroy(new Error("The server fell silent"));
       asked.once("upgrade", (_, socket, first) => {
         (socket as Socket).setNoDelay(true);
         const ended = (why?: unknown) => {
@@ -76,6 +78,7 @@ export function wireTo(peer: Peer, key: string): (call: Call) => Promise<Any> {
           waiting.clear();
         };
         socket.once("close", ended).once("error", ended);
+        hangUp = () => void socket.destroy();
         const streamOf = (id: number) =>
           new ReadableStream<Uint8Array>({
             start: (body) => {
@@ -128,17 +131,21 @@ export function wireTo(peer: Peer, key: string): (call: Call) => Promise<Any> {
       asked.once("error", (error) => reject(isRefused(error) ? new NotThere(true) : lostOnTheWay(error)));
       asked.end();
     });
-  return async (call) => {
-    const bytes = await encoded(call);
-    const socket = await (open ??= connect().catch((error) => {
-      open = undefined;
-      throw error;
-    }));
-    const id = next++;
-    return await new Promise((resolve, reject) => {
-      waiting.set(id, { resolve, reject });
-      send(socket, CALL, id, bytes);
-    });
+  return {
+    call: async (call) => {
+      const bytes = await encoded(call);
+      const socket = await (open ??= connect().catch((error) => {
+        open = undefined;
+        throw error;
+      }));
+      const id = next++;
+      return await new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        send(socket, CALL, id, bytes);
+      });
+    },
+    /** Ends what waits for an answer of a server that gives none: a connection to a machine that vanished stays open. */
+    end: () => hangUp(),
   };
 }
 

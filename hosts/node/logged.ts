@@ -33,6 +33,7 @@ export class HeldBy extends Error {
   }
 }
 
+const SLOW_MS = Number(process.env["HOST_SLOW_MS"] ?? 0);
 const CLAIM = -1;
 const RELEASE = -2;
 
@@ -122,14 +123,21 @@ const retried = async <T>(work: () => Promise<T>): Promise<T> => {
 /** Claims the log, so that whoever had it can't write to it any more, and builds the database it holds. */
 async function restore(path: string, log: Log, name: string, claim: Uint8Array, mayTake: (holder: Peer) => boolean | Promise<boolean>): Promise<number> {
   for (;;) {
+    const from = performance.now();
     const { base, entries } = await retried(() => log.read(name));
+    const read = performance.now();
     const holder = holderOf(base, entries);
     if (holder !== undefined && !(await mayTake(holder))) {
       throw new HeldBy(name, holder);
     }
+    const asked = performance.now();
     const at = (entries.at(-1)?.at ?? base?.at ?? 0) + 1;
     if (!(await retried(() => log.append(name, at, claim)))) {
       continue;
+    }
+    if (SLOW_MS > 0 && performance.now() - from > SLOW_MS) {
+      const ms = [read - from, asked - read, performance.now() - asked].map(Math.round);
+      console.error(`slow to take ${name.slice(0, 24)}: read in ${ms[0]} ms (${base?.bytes.length ?? 0} bytes and ${entries.length} entries), asked its holder ${ms[1]}, claimed ${ms[2]}`);
     }
     const wal = `${path}-wal`;
     for (const end of ["", "-wal", "-shm"]) {

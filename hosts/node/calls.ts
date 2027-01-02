@@ -85,7 +85,13 @@ export async function callAt(peer: Peer, key: string, call: Call): Promise<Any> 
   }
 }
 
-const wires = new Map<string, (call: Call) => Promise<Any>>();
+const wires = new Map<string, { call(call: Call): Promise<Any>; end(): void }>();
+
+/** Ends the calls that wait for `peer`, which fell silent. The next call to it opens a new connection. */
+export const hangUp = (peer: Peer): void => {
+  wires.get(peer.id)?.end();
+  wires.delete(peer.id);
+};
 
 async function callTo(peer: Peer, key: string, call: Call): Promise<Any> {
   const [first] = call.args;
@@ -98,7 +104,7 @@ async function callTo(peer: Peer, key: string, call: Call): Promise<Any> {
     wire = wires.get(peer.id) ?? wireTo(peer, key);
     wires.set(peer.id, wire);
   }
-  return await wire(call);
+  return await wire.call(call);
 }
 
 async function answered(kind: string | null, headers: Headers, body: ReadableStream<Uint8Array> | null, whole: () => Promise<Buffer>) {

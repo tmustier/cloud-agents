@@ -45,18 +45,20 @@ result was reported as a design. Two causes:
 
 Three servers and 10,000 agents are agent defaults, not requested. One server is the same code with the number one.
 
-## The spike against these promises
+## Where it stands against these promises
 
-|                                 | Cloudflare | The spike                                          |
-| ------------------------------- | ---------- | -------------------------------------------------- |
-| 1 One live copy                 | yes        | only while servers replace each other whole        |
-| 2 Nothing confirmed is lost     | yes        | yes: 0 of 1,430                                    |
-| 3 Reached by name from anywhere | yes        | no: inside one program                             |
-| 4 Wake-ups fire                 | yes        | on one server                                      |
-| 5 Any number of servers         | yes        | no                                                 |
-| 6 Rest costs nothing            | yes        | no: about 2 MB each, for good                      |
-| 7 Secrets stay outside          | yes        | same code; not tried with E2B or Sailbox from Node |
-| 8 Says what it can't do         | not needed | no: the core's texts assume Cloudflare             |
+The first column of results is the one-server spike; the second is what is built now, run as three servers.
+
+|                                 | Cloudflare | One-server spike                   | Now, three servers                                                    |
+| ------------------------------- | ---------- | ---------------------------------- | --------------------------------------------------------------------- |
+| 1 One live copy                 | yes        | only while servers replace whole   | yes: an agent's own log says who has it                               |
+| 2 Nothing confirmed is lost     | yes        | yes: 0 of 1,430                    | yes: see "Trials" below                                               |
+| 3 Reached by name from anywhere | yes        | no: inside one program             | yes: the whole suite goes in through a server picked at random        |
+| 4 Wake-ups fire                 | yes        | on one server                      | yes: a dead server's list is taken over, its agents woken             |
+| 5 Any number of servers         | yes        | no                                 | yes for more, fewer and killed; replacing one by one is not a test yet |
+| 6 Rest costs nothing            | yes        | no: about 2 MB each, for good      | yes: 10,011 agents at rest, memory back to where it began             |
+| 7 Secrets stay outside          | yes        | same code; E2B, Sailbox not tried  | unchanged                                                             |
+| 8 Says what it can't do         | not needed | no: the core assumes Cloudflare    | not started                                                           |
 
 ## The design
 
@@ -70,25 +72,29 @@ Each says what it can do (promise 8).
 
 ### Servers of our own: by agent, not by server
 
-What stays from the spike: each agent has a log in the store, its SQLite is local and answers at once, every commit is a
-numbered entry, the first writer of a number wins, and nothing is told to anybody before its entry is stored. A store
-stays `append`, `read`, `rebase` and files.
+Each agent has a log in the store. Its SQLite is local and answers at once; what it writes before it next waits for
+the world is one numbered entry; the first writer of a number wins; and nobody is told anything before its entry is
+stored. A store stays `append`, `read`, `rebase` and files.
 
-What changes:
-
-1. **An agent's log says who holds it.** A server takes an agent by writing its next entry. The holder before it fails
-   at its own next write and lets go of that agent alone, where the spike ended the whole server.
-2. **Any server takes any request.** It reads who holds the agent, remembers it, and passes the request or connection
-   on. Calls between objects go the same way; `capnweb`, Cloudflare's own library for such calls outside Workers, is
-   what to try first.
-3. **Each server has a list of its own**: the agents it holds and their next wake-ups, as one more log. Servers write a
-   sign of life to the store. When one falls silent, the others share out its list. Being wrong about who is alive
-   costs a moment and never data, because of 1.
-4. **Agents at rest are closed.** Their log is all of them. The next call or wake-up opens them on whichever server it
-   reaches, so load spreads without anything that moves agents about.
-5. **No file that one server owns.** The spike's single database of alarms and names goes.
-
-Nothing is needed besides the store: no coordinator, no queue.
+1. **An agent's log says who holds it.** A server takes an agent by writing a claim as its next entry. Whoever held it
+   before fails at its own next write and lets go of that agent alone. A server only takes an agent from one that is
+   there if that one doesn't answer when asked. Nothing here goes by a clock.
+2. **Any server takes any request.** If the agent is live on it, it answers. Otherwise it asks a small log per agent
+   (`who/…`, a hint, never the authority) and passes the call on, or opens the agent itself when nobody has it. A
+   server asked for an agent it doesn't have says who does.
+3. **Calls between servers go over one connection that stays open** (`wire.ts`): 73 µs for a small call, where a
+   request over HTTP each time took 434 µs. Streams, answers with a body and WebSockets pass through.
+4. **Each server has a list of its own** in the store: the agents that are live on it, and those at rest that it is to
+   wake. While an agent is live its wake-up time is in its own storage and in memory, so setting one costs no write of
+   its own. Servers write a sign of life each second. When one falls silent, another takes over its list and wakes what
+   was live there. Being wrong about who is alive costs a moment and never data, because of 1.
+5. **Agents at rest are closed**, after 10 seconds without work (agent default, not requested). Their log is all of
+   them. The next call or wake-up opens them on whichever server it reaches, so load spreads without anything that
+   moves agents about.
+6. **No file that one server owns,** and nothing besides the store: no coordinator, no queue.
+7. **A reader of a log finds no gap,** whatever another server appends or folds into a base meanwhile. Every store has
+   to pass a test for that (`ports.test.ts`); the first S3 and Postgres code failed it, which showed as servers that
+   took each other for gone.
 
 ### The short list the core may use
 

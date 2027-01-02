@@ -352,6 +352,8 @@ export function pass(value: Any): Any {
     : value;
 }
 
+/** With `HOST_SLOW_MS`, calls that took longer are logged with where the time went. */
+const SLOW_MS = Number(process.env["HOST_SLOW_MS"] ?? 0);
 const READS = /^\s*(SELECT|PRAGMA)\b/i;
 const RING = "\0ring";
 /** Answers what it was sent, to measure what a call between servers costs by itself. */
@@ -721,12 +723,16 @@ export class ObjectHost {
 
   /** Makes a call on the object here. */
   async #call(kind: string, id: string, name: string | undefined, method: string, args: Array<Any>): Promise<Any> {
+    const from = performance.now();
     const live = await this.#open(kind, id, name);
+    const opened = performance.now();
+    let began = opened;
     const { storage } = live;
     const release = storage.hold();
     try {
       const done = live.ready.then(() =>
         gate.run(storage, async () => {
+          began = performance.now();
           if (method === RING) {
             return await this.#ring(kind, id, name, live);
           }
@@ -738,7 +744,12 @@ export class ObjectHost {
       );
       done.catch(() => {});
       const made = await Promise.race([done, live.broken]);
+      const ran = performance.now();
       await storage.confirmed();
+      if (SLOW_MS > 0 && performance.now() - from > SLOW_MS) {
+        const ms = [opened - from, began - opened, ran - began, performance.now() - ran].map(Math.round);
+        console.error(`slow ${kind}/${id.slice(0, 8)} ${method === RING ? "wake-up" : method}: opened in ${ms[0]} ms, its turn after ${ms[1]}, ran ${ms[2]}, stored in ${ms[3]}`);
+      }
       if (made instanceof ReadableStream) {
         return held(made, storage);
       }

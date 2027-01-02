@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as rest } from "node:timers/promises";
-import { callAt, keyOf, reaches } from "./calls.ts";
+import { callAt, hangUp, keyOf, reaches } from "./calls.ts";
 import { directory, fallsTo, servers } from "./cluster.ts";
 import { diskBlobs, diskObjects, wakesIn } from "./disk.ts";
 import { loggedObjects, type Peer } from "./logged.ts";
@@ -126,6 +126,7 @@ export async function place(
   /** Takes over the list of a server that fell silent, which also keeps that one from writing to it. */
   const adopt = async (peer: Peer) => {
     adopting.add(peer.id);
+    console.error(`Taking over the list of ${peer.address} (${peer.id.slice(0, 8)}): ${all.whySilent(peer.id)}`);
     try {
       const theirs = await logged.open(`wake/${peer.id}`, () => {});
       const ours = new Map(wakes.all().map((one) => [`${one.kind}/${one.id}`, one]));
@@ -150,6 +151,7 @@ export async function place(
   all.onRound(() => {
     const alive = all.alive();
     for (const peer of all.silent()) {
+      hangUp(peer);
       if (!adopting.has(peer.id) && fallsTo(`list of ${peer.id}`, alive)?.id === self.id) {
         void adopt(peer);
       }
