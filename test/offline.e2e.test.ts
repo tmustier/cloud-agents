@@ -11435,6 +11435,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps a question with its answer, and what an agent chose alone, in the record of decisions", async () => {
+    const id = await start(
+      ask({
+        question: "Release the seed list?",
+        pick: "Release it",
+        options: [{ label: "Release it" }, { label: "Not yet" }],
+      }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    const open = (await listing(id))?.["asks"];
+    const [one] = Array.isArray(open) ? open : [];
+    const messages = `/agents/${id}/messages`;
+    await worker.api("POST", messages, {
+      answers: [{ id: isJsonObject(one) ? one["id"] : "", text: "Release it" }],
+    });
+    const decided = (way: string) =>
+      found(
+        `SELECT text, pick, reply, verdict FROM decisions
+         WHERE agent_id = '${id}' AND way = '${way}' AND reply IS NOT NULL`,
+      );
+    expect(await decided("question")).toEqual([
+      ["Release the seed list?", "Release it", "pick", "stood"],
+    ]);
+    await worker.api("POST", messages, {
+      text: "Sown.\n\n**Chose for you:**\n- Sowed the beans first.",
+    });
+    await says(id, "assistant", "Sowed the beans first.");
+    await worker.api("POST", messages, { text: "why the beans?" });
+    expect(await decided("alone")).toEqual([["Sowed the beans first.", null, "wrote", null]]);
+  });
+
   it("starts a new agent from Focus on a phone, typed or spoken, and shows it in the list", async () => {
     const id = await start(
       `/ask_owner ${JSON.stringify({ questions: [{ question: "Water the garden?" }] })}`,

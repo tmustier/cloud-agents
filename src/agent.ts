@@ -514,6 +514,7 @@ async function* toTimelineEntryStream(rows: AsyncIterable<EntryRecord>) {
 }
 
 const SINCE_ASKED_KEY = "sinceAsked";
+const TRACK_RECORD = "trackRecord";
 
 type CachedSinceAsked = {
   revision: string;
@@ -2719,6 +2720,7 @@ export class Agent extends DurableObject<Env> {
       target,
       file: (path, context) => this.#fileAt(path, context),
       pageUse: (window) => exports.Sessions.getByName(agent.owner).pageUse(window),
+      trackRecord: () => this.ctx.storage.kv.get<string>(TRACK_RECORD),
       kept: {
         get: (own) => this.ctx.storage.kv.get<JsonValue>(key(own)),
         put: (own, value) => this.ctx.storage.kv.put(key(own), value),
@@ -5388,6 +5390,7 @@ export class Agent extends DurableObject<Env> {
     replyTo?: ReplyTarget,
     first: FirstMessage = {},
   ): Promise<{ operationId: string }> {
+    await this.#takeTrackRecord(record);
     await this.#takeInstructions(record.owner, parseAgentTarget(record.target).kind);
     const existing = await this.ctx.storage.get<AgentRecord>("record");
     const activeRecord = existing ?? record;
@@ -5454,6 +5457,7 @@ export class Agent extends DurableObject<Env> {
     usesSandboxSettings: boolean,
     sandboxSize?: SandboxSize,
   ): Promise<void> {
+    await this.#takeTrackRecord(record);
     await this.#takeInstructions(record.owner, "sandbox");
     const { kv } = this.ctx.storage;
     if (!kv.get("record")) {
@@ -5473,6 +5477,18 @@ export class Agent extends DurableObject<Env> {
     this.#ownerCache = record.owner;
     await this.harness.root({ agent: { cwd: this.#folder() } });
     this.#takeProject(project);
+  }
+
+  async #takeTrackRecord({ owner, parentId }: AgentRecord): Promise<void> {
+    if (parentId !== undefined || (await this.ctx.storage.get("record")) !== undefined) {
+      return;
+    }
+    const text = await exports.Sessions.getByName(owner)
+      .trackRecord()
+      .catch(() => undefined);
+    if (text !== undefined) {
+      this.ctx.storage.kv.put(TRACK_RECORD, text);
+    }
   }
 
   async #takeInstructions(owner: string, target: AgentTarget["kind"]): Promise<void> {

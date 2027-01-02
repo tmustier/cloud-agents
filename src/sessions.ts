@@ -1,6 +1,7 @@
 import { head } from "./clip.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { DecisionStore } from "./decisions";
 import { checkerOf } from "./last-exchange";
 import { readAppEvents } from "./app-events";
 import type { AppBatch, AppEvent } from "./app-events";
@@ -398,7 +399,8 @@ const SCHEMA = [
       b.visit, b.device, b.build, b.release, b.received_at
     FROM app_batches b JOIN json_each(b.events) e`,
   `CREATE TABLE IF NOT EXISTS sync (
-    agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL, turns_through INTEGER)`,
+    agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL, turns_through INTEGER,
+    decisions_through INTEGER)`,
   "CREATE TABLE IF NOT EXISTS trimmed (through_at INTEGER NOT NULL, through_rowid INTEGER NOT NULL)",
 ];
 
@@ -408,6 +410,7 @@ const EXPORT_KEYS = new Map<string, ReadonlyArray<string>>([
   ["tool_calls", ["agent_id", "entry", "call_id"]],
   ["feedback_results", ["agent_id", "entry", "seq"]],
   ["turns", ["agent_id", "first_entry"]],
+  ["decisions", ["id"]],
   ["sandbox_events", ["rowid"]],
   ["app_batches", ["id"]],
 ]);
@@ -477,6 +480,7 @@ export type ExportPage = {
 
 export class SessionStore {
   readonly #sql: Sql;
+  readonly decisions: DecisionStore;
   readonly #pending = new Map<string, { through: number; busy: boolean; updatedAt: number }>();
 
   constructor(sql: Sql) {
@@ -497,6 +501,10 @@ export class SessionStore {
     if (!synced.some(({ name }) => name === "turns_through")) {
       sql.exec("ALTER TABLE sync ADD COLUMN turns_through INTEGER");
     }
+    if (!synced.some(({ name }) => name === "decisions_through")) {
+      sql.exec("ALTER TABLE sync ADD COLUMN decisions_through INTEGER");
+    }
+    this.decisions = new DecisionStore(sql);
     if (fillTurns) {
       sql.exec(turnsOf(""));
       sql.exec("UPDATE sync SET turns_through = through");
@@ -892,6 +900,9 @@ export class SessionStore {
     const pending = this.#pending.get(agentId);
     const complete = page.complete !== false && pending?.busy !== true;
     if (!complete && pending?.through === page.through) {
+      if (added.length > 0) {
+        this.takeDecisions(agentId);
+      }
       return;
     }
     this.#sql.exec(
@@ -902,6 +913,9 @@ export class SessionStore {
       page.through,
       complete ? now : 0,
     );
+    if (added.length > 0) {
+      this.takeDecisions(agentId);
+    }
     if (pending !== undefined) {
       if (complete && pending.updatedAt < now) {
         this.#pending.delete(agentId);
@@ -909,6 +923,36 @@ export class SessionStore {
         pending.through = page.through;
       }
     }
+  }
+
+  /** Adds what an agent's copied transcript says of decisions since the last time. */
+  takeDecisions(agentId: string): void {
+    const [seen] = this.#sql
+      .exec<{ through: number | null }>(
+        "SELECT decisions_through AS through FROM sync WHERE agent_id = ?",
+        agentId,
+      )
+      .toArray();
+    if (seen === undefined) {
+      return;
+    }
+    const through = this.decisions.add(agentId, seen.through);
+    this.#sql.exec(
+      "UPDATE sync SET decisions_through = ?1 WHERE agent_id = ?2 AND decisions_through IS NOT ?1",
+      through ?? 0,
+      agentId,
+    );
+  }
+
+  /** Agents whose transcripts were copied before decisions were kept. */
+  withoutDecisions(limit: number): Array<string> {
+    return this.#sql
+      .exec<{ agentId: string }>(
+        "SELECT agent_id AS agentId FROM sync WHERE decisions_through IS NULL LIMIT ?",
+        limit,
+      )
+      .toArray()
+      .map(({ agentId }) => agentId);
   }
 
   dueForTrim(before: number, maxRows: number): DueBatch {

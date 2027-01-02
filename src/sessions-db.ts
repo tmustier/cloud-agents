@@ -1,6 +1,7 @@
 import { DurableObject, exports } from "cloudflare:workers";
 import type { AppBatch } from "./app-events";
 import { controlNameForOwner } from "./auth";
+import { RECORD_MS, trackRecord } from "./decisions";
 import { objectName } from "./object-name";
 import { formatError } from "./parse";
 import { withAgentIdRanges } from "./agent-id-prefix";
@@ -46,6 +47,20 @@ const fetchTextsFor =
   };
 
 const COPY_PASS_KEY = "copyPass";
+// agent-default (not a user rule): 2027-01-02 — transcripts copied before decisions were kept are gone through at
+// this many agents a copy; Thomas's 2,036 took 8 s in all.
+const EARLIER_AGENTS = 200;
+// agent-default (not a user rule): 2027-01-02 — a card can wait a day for its answer, and an hour covers clocks.
+const APPROVAL_MS = 25 * 60 * 60 * 1000;
+// agent-default (not a user rule): 2027-01-02 — how often Control is asked for approvals that have ended.
+const APPROVALS_EVERY_MS = 10 * 60 * 1000;
+// agent-default (not a user rule): 2027-01-02 — a model reads this many decisions in one request, up to three
+// requests a copy, and fewer than that many only once the oldest has waited an hour.
+const READ_AT_ONCE = 40;
+const READS = 3;
+const READ_AFTER_MS = 60 * 60 * 1000;
+// agent-default (not a user rule): 2027-01-02 — after a reading that failed or said nothing, the next one waits.
+const READ_AGAIN_MS = 60 * 60 * 1000;
 
 export type CopyPassStorage =
   | { readonly kind: "idle" }
@@ -61,6 +76,9 @@ type CopyPhase =
 export class Sessions extends DurableObject<Env> {
   readonly #store: SessionStore;
   #phase: CopyPhase = { kind: "idle" };
+  #isDeciding = false;
+  #approvalsAt = 0;
+  #readAgainAt = 0;
   #cursor: string | undefined;
 
   // After a deploy, a Durable Object can run the previous build for a while.
@@ -195,11 +213,71 @@ export class Sessions extends DurableObject<Env> {
         this.#writePendingCopy({ kind: "idle" });
       }
     }
+    this.ctx.waitUntil(this.#takeDecisions(owner));
     this.#trim();
     await this.#archive(owner).catch((error: unknown) => {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "sessions_archive_failed", error: formatError(error) }));
     });
+  }
+
+  trackRecord(): string | undefined {
+    return trackRecord(this.#store.decisions.tally(Date.now() - RECORD_MS));
+  }
+
+  // A model reads decisions for a minute or more, which a query that waits for the next copy must not wait for.
+  async #takeDecisions(owner: string): Promise<void> {
+    if (this.#isDeciding) {
+      return;
+    }
+    this.#isDeciding = true;
+    try {
+      for (const agentId of this.#store.withoutDecisions(EARLIER_AGENTS)) {
+        this.#store.takeDecisions(agentId);
+      }
+      const { decisions } = this.#store;
+      const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+      const now = Date.now();
+      if (now - this.#approvalsAt >= APPROVALS_EVERY_MS) {
+        this.#approvalsAt = now;
+        decisions.addApprovals(
+          await control
+            .sessionsApprovals(owner, decisions.approvalsThrough() - APPROVAL_MS)
+            .catch((error: unknown) => {
+              if (!missingMethod(error, "sessionsApprovals")) {
+                throw error;
+              }
+              return [];
+            }),
+        );
+      }
+      decisions.settle(now);
+      for (let read = 0; read < READS && now >= this.#readAgainAt; read += 1) {
+        const batch = decisions.unread(READ_AT_ONCE);
+        const oldest = decisions.oldestUnread();
+        if (oldest === undefined || (batch.length < READ_AT_ONCE && now - oldest < READ_AFTER_MS)) {
+          break;
+        }
+        const answer = await control.readDecisions(owner, batch);
+        if (answer === undefined || answer.labels.length === 0) {
+          this.#readAgainAt = now + READ_AGAIN_MS;
+          break;
+        }
+        decisions.label(answer.labels, answer.model);
+        decisions.passed(
+          batch.map(({ id }) => id),
+          answer.model,
+        );
+      }
+    } catch (error) {
+      this.#readAgainAt = Date.now() + READ_AGAIN_MS;
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "sessions_decisions_failed", error: formatError(error) }),
+      );
+    } finally {
+      this.#isDeciding = false;
+    }
   }
 
   async #archive(owner: string): Promise<void> {

@@ -23,6 +23,7 @@ function hosts(target: FeatureHost["target"] = "sandbox") {
     target,
     file: async (path) => ({ error: `Could not read ${path}` }),
     pageUse: async () => "Nothing recorded",
+    trackRecord: () => "Releasing or deploying: asked once",
     kept: {
       get: (key) => stored.get(`${name}:${key}`),
       put: (key, value) => void stored.set(`${name}:${key}`, value),
@@ -38,7 +39,12 @@ const toolsOf = (extensions: ReturnType<typeof featureExtensions>) =>
 describe("what a deployment's agents can do", () => {
   it("comes from its list, each feature an extension of its own name", () => {
     const extensions = featureExtensions(FEATURES, hosts().hostFor);
-    expect(extensions.map(({ name }) => name)).toEqual(["feedback", "audio", "page-use"]);
+    expect(extensions.map(({ name }) => name)).toEqual([
+      "feedback",
+      "audio",
+      "page-use",
+      "track-record",
+    ]);
     expect(toolsOf(extensions)).toEqual(["feedback", "read_audio", "page_use"]);
   });
 
@@ -51,8 +57,15 @@ describe("what a deployment's agents can do", () => {
       featureExtensions([...WITH_NOTES, sandboxOnly], hosts(target).hostFor).map(
         ({ name }) => name,
       );
-    expect(names("sandbox")).toEqual(["feedback", "audio", "page-use", "notes", "sandbox-only"]);
-    expect(names("runner")).toEqual(["feedback", "audio", "page-use", "notes"]);
+    expect(names("sandbox")).toEqual([
+      "feedback",
+      "audio",
+      "page-use",
+      "track-record",
+      "notes",
+      "sandbox-only",
+    ]);
+    expect(names("runner")).toEqual(["feedback", "audio", "page-use", "track-record", "notes"]);
   });
 
   it("refuses two features of one name, and a name that could not key its values", () => {

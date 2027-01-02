@@ -4,8 +4,8 @@ cloud-agents is a core and a list of features. The core is an agent and its turn
 agents, messages, questions and approvals, and the API with its events. A feature is one thing agents can do on top:
 report what got in their way, listen to a recording. A deployment has the features in its list, and can add its own.
 
-This is the first cut of that split. Three features are behind it (`feedback`, `audio`, `page-use`); the rest of what agents
-can do is still in `src/agent.ts` and moves one by one.
+This is the first cut of that split. Four features are behind it (`feedback`, `audio`, `page-use`, `track-record`); the
+rest of what agents can do is still in `src/agent.ts` and moves one by one.
 
 ## A feature
 
@@ -27,6 +27,7 @@ without it. It is given the agent's host (`src/features/feature.ts`):
 | `target` | `sandbox` or `runner`: where its commands run |
 | `file(path, context)` | a file on its machine |
 | `pageUse(window)` | how the owner used the web page, from what it recorded ([habits.md](habits.md)) |
+| `trackRecord()` | how the owner decided before this agent started, counted by kind ([decisions.md](decisions.md)) |
 | `kept` | `get`, `put` and `delete` of the feature's own JSON values, kept with the agent; no other feature reads them |
 
 A feature gets no credentials. What it needs from outside, it has the agent fetch from its machine, where the owner's

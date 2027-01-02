@@ -3,7 +3,11 @@ import { NOTIFICATIONS_ON, SIGNED_OUT_PUSH } from "./notification-words.ts";
 import { formatSandboxReport } from "./sandbox-report";
 import type { ReportWindow } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
-import { onOneLine } from "./clip";
+import { askModels } from "./ask-sorter";
+import { REASON } from "./call-reason";
+import { head, onOneLine } from "./clip";
+import { labelsIn, READ_LIMITS, READERS, readerContext } from "./decision-reader";
+import type { ApprovalRow, DecisionLabel, DecisionToRead } from "./decisions";
 import { needsFullImage, trialArm } from "./sandbox-trial";
 import { trialMeters } from "./trial-meters";
 import type { TrialMeterRequest } from "./trial-meters";
@@ -90,7 +94,13 @@ import { GmailSenders } from "./gmail-senders";
 import type { CatalogTool, Connector } from "./connectors";
 import { forgetDraftFiles } from "./draft-files";
 import type { EgressLogEntry } from "./egress-policy";
-import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
+import {
+  formatError,
+  isJsonObject,
+  parseStoredCredential,
+  parseJsonObject,
+  tryParseJsonObject,
+} from "./parse";
 import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
@@ -4564,6 +4574,78 @@ export class Control extends DurableObject<Env> {
       full: ids === undefined,
       agents: this.#listRows(owner, ids).map((row) => sessionAgent(this.#agentRecord(row))),
     };
+  }
+
+  /** The approval cards created since `since` that have ended, for the record of decisions in Sessions. */
+  sessionsApprovals(owner: string, since: number): Array<ApprovalRow> {
+    const now = Date.now();
+    return this.ctx.storage.sql
+      .exec<{
+        agent_id: string;
+        key: string;
+        tool: string;
+        arguments: string;
+        created_at: number;
+        owner: string | null;
+        decision: string | null;
+        delivered_at: number | null;
+        withdrawn_at: number | null;
+        until: number;
+      }>(
+        `SELECT agent_id, key, tool, arguments, created_at, owner, decision, delivered_at, withdrawn_at, until
+         FROM approvals WHERE created_at >= ? ORDER BY created_at, rowid`,
+        since,
+      )
+      .toArray()
+      .flatMap((row): Array<ApprovalRow> => {
+        if ((row.owner ?? this.#owner()) !== owner) {
+          return [];
+        }
+        const decision = row.decision === null ? undefined : parseDecision(row.decision);
+        const outcome = approvalOutcomeOf(
+          approvalPhaseOf(
+            {
+              until: row.until,
+              ...(decision !== undefined && { decision }),
+              ...(row.delivered_at !== null && { deliveredAt: row.delivered_at }),
+              ...(row.withdrawn_at !== null && { withdrawnAt: row.withdrawn_at }),
+            },
+            now,
+          ),
+        );
+        if (outcome === undefined) {
+          return [];
+        }
+        const said = tryParseJsonObject(row.arguments)?.[REASON];
+        return [
+          {
+            agentId: row.agent_id,
+            key: row.key,
+            tool: row.tool,
+            text: typeof said === "string" && said !== "" ? said : head(row.arguments, 300),
+            at: row.created_at,
+            outcome: outcome.outcome,
+            decidedAt: outcome.at,
+            ...(decision?.reason !== undefined && { reason: decision.reason }),
+          },
+        ];
+      });
+  }
+
+  /** Has a model say what each decision was about and, where words must be read, what became of it. */
+  async readDecisions(
+    owner: string,
+    items: Array<DecisionToRead>,
+  ): Promise<{ labels: Array<DecisionLabel>; model: string } | undefined> {
+    const answer = await askModels(
+      readerContext(items),
+      READERS,
+      async (provider) => this.credential(owner, provider),
+      READ_LIMITS,
+    );
+    return answer === undefined
+      ? undefined
+      : { labels: labelsIn(answer.text, items), model: answer.model };
   }
 
   querySessions(query: string) {

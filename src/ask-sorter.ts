@@ -12,13 +12,17 @@ const MAX_TOKENS = 4000;
 // agent-default (not a user rule): 2026-12-29 — the slowest answer in the trial took 6 seconds.
 const ASK_MS = 8000;
 
-export async function askSorter(
+type Limits = { maxTokens: number; ms: number };
+
+/** The first of `names` the owner is signed in to that answers, with what it said. */
+export async function askModels(
   context: Context,
-  picked: string,
+  names: ReadonlyArray<string>,
   credential: (provider: string) => Promise<Credential | undefined>,
-): Promise<string | undefined> {
+  { maxTokens, ms }: Limits,
+): Promise<{ text: string; model: string } | undefined> {
   const providers = modelProviders();
-  for (const name of new Set([...SORTERS, picked])) {
+  for (const name of new Set(names)) {
     const [id = ""] = name.split("/");
     const modelId = name.slice(id.length + 1);
     const provider = providers.find((one) => one.id === id);
@@ -41,12 +45,12 @@ export async function askSorter(
     try {
       const message = await models.completeSimple(model, context, {
         reasoning: "low",
-        maxTokens: MAX_TOKENS,
+        maxTokens,
         cacheRetention: "none",
-        signal: AbortSignal.timeout(ASK_MS),
+        signal: AbortSignal.timeout(ms),
       });
       if (message.stopReason === "stop") {
-        return textOf(message);
+        return { text: textOf(message), model: name };
       }
       failed(message.errorMessage ?? message.stopReason);
     } catch (error) {
@@ -54,4 +58,16 @@ export async function askSorter(
     }
   }
   return undefined;
+}
+
+export async function askSorter(
+  context: Context,
+  picked: string,
+  credential: (provider: string) => Promise<Credential | undefined>,
+): Promise<string | undefined> {
+  const answer = await askModels(context, [...SORTERS, picked], credential, {
+    maxTokens: MAX_TOKENS,
+    ms: ASK_MS,
+  });
+  return answer?.text;
 }
