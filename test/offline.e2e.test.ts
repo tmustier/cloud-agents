@@ -215,6 +215,10 @@ const rowNamed = (text: string) =>
 const sentRow = (name: string) =>
   `[...document.querySelectorAll('.group[data-section="sent"] .row')].find((one) => one.querySelector(".name")?.textContent === ${JSON.stringify(name)})`;
 
+/** The middle of a mark from the list's own edge, which stays the same while the list slides in. */
+const middleInList = (mark: string) =>
+  `(({ left, width }) => left + width / 2 - document.querySelector(".list").getBoundingClientRect().left)(${mark}.getBoundingClientRect())`;
+
 /**
  * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
  * depending on when the Worker hears that it was read.
@@ -11171,17 +11175,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");
       const middle = (
-        await page.run(`(() => {
-          const mark = (${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect();
-          return mark.left + mark.width / 2;
-        })()`)
+        await page.run(middleInList(`(${sentRow("Mend the kite")}).querySelector(".sign")`))
       ).value;
       await press('.group[data-section="sent"] h2 button');
       await until(`(() => {
         const head = document.querySelector('.group[data-section="sent"] .head');
         const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
         const change = head.querySelector(".sweep").getBoundingClientRect();
-        return mark !== undefined && Math.abs(mark.left + mark.width / 2 - ${middle}) < 1 &&
+        return mark !== undefined && Math.abs(${middleInList('head.querySelector(".marks .sign:last-child")')} - ${middle}) < 1 &&
           Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left &&
           [...head.querySelectorAll(".marks svg")].every((svg) => getComputedStyle(svg).opacity === "1");
       })()`);
