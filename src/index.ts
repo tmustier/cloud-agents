@@ -73,6 +73,7 @@ import { ConnectorProxyPool } from "./connectors";
 import { readAskingCall, viewOf } from "./approvals";
 import { QUESTION_CLOSED, readAnswers } from "./asks";
 import { addedSince } from "./archive";
+import { readThroughDeploy } from "./deploy-reset";
 import { fileAnswer, noSuchPart, partOf, pictureAnswer } from "./downloads";
 import { cachedMedia, entryImageCacheKey, fileCacheKey, MAX_EDGE_CACHE_BYTES } from "./edge-cache";
 import { stillKey, stillOf } from "./stills";
@@ -304,7 +305,15 @@ type ReachedAgent = {
   control: ReturnType<typeof controlForOwner>;
 };
 
-async function forRoute(
+function forRoute(
+  owner: string,
+  id: string,
+  defaultOwner: string,
+): Promise<RouteAgent | undefined> {
+  return readThroughDeploy(() => askForRoute(controlForOwner(owner, defaultOwner), owner, id));
+}
+
+async function askForRoute(
   control: ReachedAgent["control"],
   owner: string,
   id: string,
@@ -325,19 +334,18 @@ async function reachAgent(
   id: string,
   defaultOwner: string,
 ): Promise<ReachedAgent | undefined> {
-  const own = controlForOwner(person, defaultOwner);
-  const record = await forRoute(own, person, id);
+  const record = await forRoute(person, id, defaultOwner);
   if (record !== undefined) {
-    return { record, access: "owner", control: own };
+    return { record, access: "owner", control: controlForOwner(person, defaultOwner) };
   }
+  const sharers = await readThroughDeploy(async () => getDirectory().sharers(person));
   const shared = await Promise.all(
-    (await getDirectory().sharers(person)).map(async (sharer) => {
-      const control = controlForOwner(sharer, defaultOwner);
-      const theirs = await forRoute(control, sharer, id);
+    sharers.map(async (sharer) => {
+      const theirs = await forRoute(sharer, id, defaultOwner);
       const access = theirs === undefined ? undefined : accessTo(theirs, person);
       return theirs === undefined || access === undefined
         ? undefined
-        : { record: theirs, access, control };
+        : { record: theirs, access, control: controlForOwner(sharer, defaultOwner) };
     }),
   );
   return shared.find((reached) => reached !== undefined);
@@ -460,7 +468,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
   const principal =
     (await authenticate(request, env)) ??
     (await signedIn(request, env)) ??
-    (await signedInBySessionCookie(request, env, getDirectory()));
+    (await readThroughDeploy(() => signedInBySessionCookie(request, env, getDirectory())));
   if (principal === undefined) {
     if (web.kind === "page" && !isAccessConfigured(env) && wantsHtml(request)) {
       return pairingPage("sign-in", 401, undefined, env.OWNER);
@@ -776,7 +784,12 @@ async function signedIn(request: Request, env: Env): Promise<AuthPrincipal | und
   const principal =
     settings === undefined || email === undefined
       ? undefined
-      : pagePrincipal(email, await getDirectory().userByEmail(email), settings, env.OWNER);
+      : pagePrincipal(
+          email,
+          await readThroughDeploy(async () => getDirectory().userByEmail(email)),
+          settings,
+          env.OWNER,
+        );
   return principal === undefined ? undefined : { ...principal, authMode: "access" };
 }
 
@@ -3054,7 +3067,7 @@ async function authenticate(request: Request, env: Env): Promise<AuthPrincipal |
   ) {
     return { owner: env.OWNER, role: "admin", authMode: "token" };
   }
-  const resolved = await getDirectory().resolveToken(token);
+  const resolved = await readThroughDeploy(async () => getDirectory().resolveToken(token));
   return resolved === undefined ? undefined : { ...resolved, authMode: "token" };
 }
 

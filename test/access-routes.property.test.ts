@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { Mock } from "vite-plus/test";
 import { parseSync, Visitor } from "rolldown/utils";
 import type { ESTree } from "rolldown/utils";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -247,6 +248,39 @@ function sharedAgent() {
   );
   return { other, directory, sql: state.storage.sql, deliver };
 }
+
+/** Each object fails its first call as Cloudflare does when a deploy reaches it, and so does every later call on that stub. */
+function resetOnce<T extends object>(getByName: Mock<(name: string) => T>) {
+  const before = getByName.getMockImplementation();
+  if (before === undefined) {
+    throw new Error("The object has no stand-in");
+  }
+  const reset = new Set<string>();
+  getByName.mockImplementation((name) =>
+    reset.has(name)
+      ? before(name)
+      : new Proxy(before(name), {
+          get: () => async () => {
+            reset.add(name);
+            throw new Error("Durable Object reset because its code was updated.");
+          },
+        }),
+  );
+}
+
+it("answers a request whose sign-in and agent were being looked up when a deploy reset those objects", async () => {
+  const { other, directory } = sharedAgent();
+  other.shareAgentTree("bob", "one", "view");
+  directory.upsertUser({ owner: "eve" });
+  const made = directory.createToken("eve", "device");
+  if (!made) {
+    throw new Error("Missing token for eve");
+  }
+  resetOnce(objects.Directory.getByName);
+  resetOnce(objects.Control.getByName);
+  const answer = await ask("GET", "/agents/one/snapshot", undefined, made.token);
+  expect(answer.status, await answer.text()).toBe(200);
+});
 
 const ask = (method: string, path: string, body?: unknown, token = env.API_TOKEN) =>
   worker.fetch(
