@@ -3,6 +3,7 @@ import { Connection, listTerminals, localDaemon } from "@earendil-works/pi-env";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { parseTerminalMessage, SandboxTerminal } from "../src/terminal";
 import { expireShell, openShell } from "../src/kept-shell";
+import { formatError } from "../src/parse";
 import type { ShellDeadline, TerminalSize } from "../src/terminal";
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -307,6 +308,18 @@ it.runIf(process.platform === "linux")(
       terminal.recover(until);
       return { daemon, socket, terminal, deadline: () => until };
     };
+    // agent-default (not a user rule): 2027-01-02 — Vitest's own second was one stall of a shared machine away
+    // (issue 53); half the test's minute is left for each wait, and a shell that hangs says what it showed.
+    const shown = async (viewer: ReturnType<typeof view>, done: () => boolean) => {
+      try {
+        await vi.waitUntil(done, { timeout: 25_000 });
+      } catch {
+        const held = await listTerminals(observer, scope).catch(formatError);
+        throw new Error(
+          `The shell did not get there: ${JSON.stringify({ phase: viewer.terminal.phase, closed: viewer.socket.closed, held, sent: viewer.socket.sent.join("").slice(-2000) })}`,
+        );
+      }
+    };
     const first = view(undefined);
     let second: ReturnType<typeof view> | undefined;
     try {
@@ -316,7 +329,7 @@ it.runIf(process.platform === "linux")(
       const [held] = await listTerminals(observer, scope);
       expect(held?.pid).toBeGreaterThan(0);
       const marker = `first-kept42:${held?.pid}`;
-      await vi.waitUntil(() => first.socket.sent.join("").includes(marker));
+      await shown(first, () => first.socket.sent.join("").includes(marker));
       one.leave();
       const deadline = first.deadline();
       expect(deadline).toBeTypeOf("number");
@@ -329,7 +342,7 @@ it.runIf(process.platform === "linux")(
       expect(replay).toContain(marker);
       expect(replay).toContain("30 100");
       two.receive(encode("stty size; echo again-$X:$$; exit 3\r").buffer);
-      await vi.waitUntil(() => socket.closed !== undefined);
+      await shown(second, () => socket.closed !== undefined);
       expect(socket.sent.join("")).toContain("25 83");
       expect(socket.sent.join("")).toContain(`again-kept42:${held?.pid}`);
       expect(socket.sent.at(-1)).toBe('{"type":"exit","code":3}');
