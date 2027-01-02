@@ -16,14 +16,24 @@ const CAUSES: Record<MissCause, string> = {
 // agent-default (not a user rule): 2027-01-01 — how many agents the task names.
 const MOST = 5;
 
-const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+let counts: Intl.NumberFormat | undefined;
+const count = (tokens: number) =>
+  (counts ??= new Intl.NumberFormat("en", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  })).format(tokens);
 
 const most = (rows: ReadonlyArray<MissRow>, keyOf: (row: MissRow) => string) =>
   [...Map.groupBy(rows, keyOf)]
     .map(([key, own]) => ({ key, ...sumOfMisses(own) }))
     .toSorted((a, b) => b.tokens - a.tokens);
 
-const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
+let percents: Intl.NumberFormat | undefined;
+const percent = (share: number) =>
+  (percents ??= new Intl.NumberFormat("en", {
+    style: "percent",
+    maximumFractionDigits: 1,
+  })).format(share);
 
 export function hitText(
   provider: string,
@@ -31,7 +41,7 @@ export function hitText(
   { tokens, cached }: Sent,
   below: number,
 ): string {
-  return `Cache hits at ${provider} are at ${percent.format(cached / tokens)} on ${day} so far, below the ${below}% you set: of ${count.format(tokens)} tokens sent, ${count.format(tokens - cached)} did not come from its cache.`;
+  return `Cache hits at ${provider} are at ${percent(cached / tokens)} on ${day} so far, below the ${below}% you set: of ${count(tokens)} tokens sent, ${count(tokens - cached)} did not come from its cache.`;
 }
 
 const list = (lines: ReadonlyArray<string>): string => lines.map((line) => `- ${line}`).join("\n");
@@ -42,13 +52,12 @@ function missesText(rows: ReadonlyArray<MissRow>, names: ReadonlyMap<string, str
   }
   const { tokens } = sumOfMisses(rows);
   const causes = most(rows, ({ cause }) => CAUSES[cause]).map(
-    (one) =>
-      `${one.key}: ${count.format(one.tokens)}, ${one.times} ${one.times === 1 ? "time" : "times"}`,
+    (one) => `${one.key}: ${count(one.tokens)}, ${one.times} ${one.times === 1 ? "time" : "times"}`,
   );
   const agents = most(rows, ({ agentId }) => agentId)
     .slice(0, MOST)
-    .map((one) => `${names.get(one.key) ?? one.key}: ${count.format(one.tokens)}`);
-  return `${count.format(tokens)} tokens of that were misses, which the request before had sent already. The rest was new, such as the first request of a chat, new messages and tool output. Misses by cause, in tokens:
+    .map((one) => `${names.get(one.key) ?? one.key}: ${count(one.tokens)}`);
+  return `${count(tokens)} tokens of that were misses, which the request before had sent already. The rest was new, such as the first request of a chat, new messages and tool output. Misses by cause, in tokens:
 ${list(causes)}
 
 The agents with most of them:

@@ -453,8 +453,18 @@ function sourceOf(draft: JsonObject): string {
 const refusal = (code: number, message: string) =>
   Response.json({ error: { code, message } }, { status: code });
 
-/** Large enough to come in many pieces, with every byte there is. */
-export const PLAN = Uint8Array.from({ length: 1_000_003 }, (_, at) => (at * 7 + (at >> 8)) % 256);
+let made: Uint8Array | undefined;
+
+/** Large enough to come in many pieces, with every byte there is. Made when first asked for: it took 70 ms of each start. */
+export function plan(): Uint8Array {
+  if (made === undefined) {
+    made = new Uint8Array(1_000_003);
+    for (let at = 0; at < made.length; at++) {
+      made[at] = at * 7 + (at >> 8);
+    }
+  }
+  return made;
+}
 const urlSafe = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 const attached = (partId: string, filename: string, mimeType: string, body: JsonObject) => ({
   partId,
@@ -470,7 +480,7 @@ function answerFiles(pathname: string): Response {
     return refusal(404, "Requested entity was not found.");
   }
   if (file !== undefined) {
-    const bytes = file === "plan" ? PLAN : new TextEncoder().encode("outside");
+    const bytes = file === "plan" ? plan() : new TextEncoder().encode("outside");
     return new Response(JSON.stringify({ data: urlSafe(bytes) }, undefined, 2));
   }
   return Response.json({
@@ -481,7 +491,7 @@ function answerFiles(pathname: string): Response {
       body: { size: 0 },
       parts: [
         attached("0", "", "text/plain", { size: 14, data: btoa("Bring biscuits") }),
-        attached("1", "plan.pdf", "application/pdf", { size: PLAN.length, attachmentId: "plan" }),
+        attached("1", "plan.pdf", "application/pdf", { size: plan().length, attachmentId: "plan" }),
         attached("2", "../../out.txt", "text/plain", { size: 7, attachmentId: "out" }),
         attached("3", "menu.txt", "text/plain", { size: 4, data: btoa("menu") }),
       ],

@@ -65,11 +65,16 @@ const WEEKDAYS = "1,2,3,4,5";
 const SUNDAY = Date.UTC(2026, 0, 4);
 const DAY_MS = 24 * 60 * 60_000;
 
-const local = new Intl.DateTimeFormat();
-const weekdays = {
-	en: new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" }),
-	de: new Intl.DateTimeFormat("de", { weekday: "short", timeZone: "UTC" }),
-};
+const weekdays = new Map<string, Intl.DateTimeFormat>();
+
+function weekdayIn(language: string): Intl.DateTimeFormat {
+	let name = weekdays.get(language);
+	if (name === undefined) {
+		name = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
+		weekdays.set(language, name);
+	}
+	return name;
+}
 
 /** When it is due, short enough for a chip; the place only where its clock isn't the reader's. */
 export function scheduleLabel(
@@ -87,7 +92,7 @@ export function scheduleLabel(
 		return `${words.every} ${count} ${words.units[unit as 0 | 1 | 2]}`;
 	}
 	const { at, days, timeZone } = time;
-	const name = weekdays[language];
+	const name = weekdayIn(language);
 	const when =
 		days === undefined || days.length === 7
 			? words.daily
@@ -95,7 +100,7 @@ export function scheduleLabel(
 				? words.weekdays
 				: days.map((day) => name.format(SUNDAY + day * DAY_MS)).join(", ");
 	const place =
-		timeZone === (reader ?? local.resolvedOptions().timeZone)
+		timeZone === (reader ?? new Intl.DateTimeFormat().resolvedOptions().timeZone)
 			? ""
 			: ` (${timeZone.split("/").at(-1)?.replaceAll("_", " ")})`;
 	return `${when} ${words.at} ${at}${place}`;
