@@ -7877,6 +7877,52 @@ await tools.bash({ command: "touch never.txt" });`),
     });
   });
 
+  it("holds the list still when it changes while its rows still move", async () => {
+    const id = await start("Rows on the move");
+    await says(id, "assistant", "You said: Rows on the move");
+    for (const size of [
+      { width: 390, height: 844 },
+      { width: 1280, height: 800 },
+    ]) {
+      const { page, during, until, shows } =
+        size.width === 390 ? await openThreads(size) : await openPage("/new", size);
+      await during(async () => {
+        await until(`document.querySelector('.list a[data-agent="${id}"]') !== null`);
+        await page.run(`(async () => {
+          const real = window.fetch;
+          const list = await (await real("/api/list")).json();
+          const row = list.agents.find(one => one.id === "${id}");
+          window.called = "Chat";
+          window.fetch = async (input, init) => {
+            if (String(input).split("?")[0] !== "/api/list") return real(input, init);
+            const agents = Array.from({length: 36}, (_, i) => ({...row, id: "row-"+i, name: called+" "+i, pinned: true}));
+            return Response.json({ agents, approvals: [] });
+          };
+          const animate = Element.prototype.animate;
+          window.held = [];
+          Element.prototype.animate = function (...how) {
+            const animation = animate.apply(this, how);
+            if (this.matches(".list [data-flip-id]")) {
+              animation.pause();
+              held.push(animation);
+            }
+            return animation;
+          };
+          window.dispatchEvent(new Event("online"));
+        })()`);
+        await shows("Chat 35");
+        await page.run(`(() => {
+          window.listScroll = document.querySelector(".list .scroll");
+          listScroll.scrollTop = 480;
+        })()`);
+        expect((await page.run(`held.some(one => one.playState === "paused")`)).value).toBe(true);
+        await page.run(`window.called = "Renamed"; window.dispatchEvent(new Event("online"))`);
+        await shows("Renamed 35");
+        expect((await page.run("listScroll.scrollTop")).value).toBe(480);
+      });
+    }
+  });
+
   it("ties each shared approval to the writer's placed message and the matching decision to the finished tool", async () => {
     const id = await start("Prepare an email");
     await says(id, "assistant", "Prepare an email");

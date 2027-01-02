@@ -116,6 +116,7 @@ export class InteractionGate<T> {
 export type MeasuredItem = {
   readonly id: string;
   readonly relTop: number;
+  readonly shift: number;
   readonly viewportTop: number;
   readonly section: SectionName | undefined;
 };
@@ -487,9 +488,21 @@ const VIEW_BUFFER_PX = 650;
 
 const isHead = (element: HTMLElement): boolean => element.classList.contains("head");
 
+function shiftOf(element: HTMLElement): number {
+  const { transform, translate } = getComputedStyle(element);
+  const moved = transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m42;
+  return moved + Number.parseFloat(translate.split(" ")[1] ?? "0");
+}
+
 // A heading that sticks to the top of the list is measured where it would be without that.
-const topOf = (element: HTMLElement, rect = element.getBoundingClientRect()): number =>
-  isHead(element) ? (element.parentElement?.getBoundingClientRect().top ?? rect.top) : rect.top;
+const topOf = (
+  element: HTMLElement,
+  shift = shiftOf(element),
+  rect = element.getBoundingClientRect(),
+): number =>
+  isHead(element)
+    ? (element.parentElement?.getBoundingClientRect().top ?? rect.top - shift)
+    : rect.top - shift;
 
 const isStuck = (element: HTMLElement): boolean =>
   isHead(element) && element.getBoundingClientRect().top - topOf(element) > 1;
@@ -668,10 +681,11 @@ export class FlipScope extends Component<FlipScopeProps> {
         continue;
       }
       const rect = element.getBoundingClientRect();
-      const top = topOf(element, rect);
+      const shift = shiftOf(element);
+      const top = topOf(element, shift, rect);
       const relTop = top - scrollerRect.top + scrollTop - scroller.clientTop;
       const section = asSection(element.dataset["flipSection"]);
-      items.set(id, { id, relTop, viewportTop: top, section });
+      items.set(id, { id, relTop, shift, viewportTop: top, section });
 
       if (this.props.reducedMotion || ghosts.length >= MAX_GHOSTS) {
         continue;
@@ -703,7 +717,7 @@ export class FlipScope extends Component<FlipScopeProps> {
         if (clone !== undefined) {
           ghosts.push({
             clone,
-            relTop,
+            relTop: relTop + shift,
             relLeft: rect.left - scrollerRect.left + scrollLeft - scroller.clientLeft,
             width: rect.width,
             height: rect.height,
@@ -840,9 +854,11 @@ export class FlipScope extends Component<FlipScopeProps> {
     const scrollTop = scroller.scrollTop;
     const nextItems = new Map<string, MeasuredItem>();
     for (const [id, element] of elements) {
-      const top = topOf(element);
+      const shift = shiftOf(element);
+      const top = topOf(element, shift);
       nextItems.set(id, {
         id,
+        shift,
         relTop: top - scrollerRect.top + scrollTop - scroller.clientTop,
         viewportTop: top,
         section: asSection(element.dataset["flipSection"]),
@@ -965,8 +981,8 @@ export class FlipScope extends Component<FlipScopeProps> {
         nextMeta !== undefined &&
         prevMeta.section !== nextMeta.section;
       const motion = computeRowMotion(
-        prev === undefined ? undefined : prev.relTop + actualScrollDelta,
-        next.relTop,
+        prev === undefined ? undefined : prev.relTop + prev.shift + actualScrollDelta,
+        next.relTop + next.shift,
         sectionChanged,
         prevMeta?.section,
         nextMeta?.section,

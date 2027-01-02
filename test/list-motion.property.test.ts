@@ -162,7 +162,13 @@ it("a scroll adjustment cancels the shift of the first surviving visible row, re
         let anchor: string | undefined;
         for (const [i, { height, change, shift }] of rows.entries()) {
           const id = `agent:${i}`;
-          before.set(id, { id, relTop: oldTop, viewportTop: oldTop - first, section: "ready" });
+          before.set(id, {
+            id,
+            relTop: oldTop,
+            shift: 0,
+            viewportTop: oldTop - first,
+            section: "ready",
+          });
           if (change !== "gone") {
             if (i >= above && change === "same") {
               anchor ??= id;
@@ -170,6 +176,7 @@ it("a scroll adjustment cancels the shift of the first surviving visible row, re
             after.set(id, {
               id,
               relTop: newTop,
+              shift: 0,
               viewportTop: newTop - first,
               section: change === "moved" ? "working" : "ready",
             });

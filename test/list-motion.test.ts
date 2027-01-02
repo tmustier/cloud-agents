@@ -220,7 +220,7 @@ const measured = (
   relTop: number,
   viewportTop: number,
   section: MeasuredItem["section"],
-): [string, MeasuredItem] => [id, { id, relTop, viewportTop, section }];
+): [string, MeasuredItem] => [id, { id, relTop, shift: 0, viewportTop, section }];
 
 describe("computeScrollCompensation", () => {
   it("stays at the top when the list is not scrolled down", () => {
