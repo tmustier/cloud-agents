@@ -8057,7 +8057,7 @@ dialog.later h2 {
 }
 
 .pulled .look {
-  translate: 0 calc(var(--look-y, 0) * 5px);
+  translate: calc(var(--look-x, 0) * 5px) calc(var(--look-y, 0) * 5px);
   transform-origin: 49.3% 48.3%;
   transition: translate 110ms ease-out;
 }
@@ -8076,7 +8076,8 @@ dialog.later h2 {
   opacity: 0;
 }
 
-:is(.heaves, .pulled > div > div) > span {
+:is(.heaves, .pulled > div > div) > span,
+.puff > span {
   position: absolute;
   inset: 0;
 }

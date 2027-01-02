@@ -7,16 +7,16 @@ const SLINGS_PX = 90;
 const SCROLLS_PX_PER_S = 400;
 const STILL_MS = 60;
 
-// agent-default (not a user rule): 2027-01-02 — the spring of the list, whose weight is 1, and where it hits the bar, and that of the cloud; per second and in px.
-const LIST = { swings: 17, damping: 0.07, rubs: 700, bounces: 0.65, hitsBar: -15 };
-const CLOUD = { weight: 0.4, swings: 110, damping: 0.12, firm: 50, gives: 0.3 };
+// agent-default (not a user rule): 2027-01-02 — the spring of the list, whose weight is 1, and where it hits the bar, where the cloud stops it instead and how slow it is from then on, and the spring of the cloud, whole and burst; per second and in px.
+const LIST = { swings: 17, damping: 0.07, rubs: 700, bounces: 0.5, hitsBar: -15 };
+const CUSHIONED = { at: -28, damping: 0.75 };
+const CLOUD = { weight: 0.4, swings: 50, damping: 0.12, firm: 5, gives: 0.3, burst: 0.8 };
 const LEAN = { swings: 15, damping: 0.14 };
 const GRAVITY = 1800;
+// agent-default (not a user rule): 2027-01-02 — a blow that no pull makes harder; 130 px come to about 2000.
+const HARDEST_PX_PER_S = 2400;
 const STEP_S = 0.0005;
 const LONGEST_S = 2;
-
-// agent-default (not a user rule): 2027-01-02 — how far a drawn way may be from the reckoned one, in px, as a part of the cloud's height and in degrees.
-const SLACK = { list: 0.5, foot: 0.5, tall: 0.01, turned: 0.5 };
 
 /** All in px from where the list is at rest, and down. */
 export type Shot = {
@@ -44,6 +44,8 @@ export type Flight = {
   readonly moments: ReadonlyArray<Moment>;
   /** When the cloud hits the top of the page, or a list without one the bar. */
   readonly hitsAt: number;
+  /** How hard, from 0 to 1. */
+  readonly force: number;
 };
 
 export function isSling(pulled: number, pxPerMsUp: number, msSinceMoved: number): boolean {
@@ -60,6 +62,7 @@ export function shoot({ pulled, cloud }: Shot): Flight {
   const lean = { at: cloud?.turned ?? 0, speed: 0 };
   const moments: Array<Moment> = [];
   let hitsAt: number | undefined;
+  let fastest = 0;
   let calmSince = 0;
 
   const note = (seconds: number) =>
@@ -76,15 +79,18 @@ export function shoot({ pulled, cloud }: Shot): Flight {
     if (step % 16 === 0) {
       note(now);
     }
-    list.speed +=
-      (-(LIST.swings ** 2) * list.at - 2 * LIST.damping * LIST.swings * list.speed) * STEP_S;
+    const hasBurst = cloud !== undefined && hitsAt !== undefined;
+    const slows = hasBurst ? CUSHIONED.damping : LIST.damping;
+    list.speed += (-(LIST.swings ** 2) * list.at - 2 * slows * LIST.swings * list.speed) * STEP_S;
     const rub = LIST.rubs * STEP_S;
     list.speed = Math.abs(list.speed) < rub ? 0 : list.speed - Math.sign(list.speed) * rub;
+    fastest = Math.max(fastest, -list.speed);
     list.at += list.speed * STEP_S;
-    if (list.at < LIST.hitsBar && list.speed < 0) {
-      list.at = LIST.hitsBar;
-      list.speed *= -LIST.bounces;
-      hitsAt ??= cloud === undefined ? now : undefined;
+    const stop = cloud === undefined ? LIST.hitsBar : CUSHIONED.at;
+    if (list.at < stop && list.speed < 0) {
+      list.at = stop;
+      list.speed *= cloud === undefined ? -LIST.bounces : 0;
+      hitsAt ??= now;
     }
 
     if (cloud !== undefined) {
@@ -92,7 +98,7 @@ export function shoot({ pulled, cloud }: Shot): Flight {
       const firm = 1 + CLOUD.firm * (short / (CLOUD.gives * height)) ** 2;
       const pushes =
         (CLOUD.swings ** 2 * short * firm) / 2 -
-        CLOUD.damping * CLOUD.swings * (foot.speed - head.speed);
+        (hasBurst ? CLOUD.burst : CLOUD.damping) * CLOUD.swings * (foot.speed - head.speed);
       foot.speed += (GRAVITY + pushes) * STEP_S;
       head.speed += (GRAVITY - pushes) * STEP_S;
       foot.at += foot.speed * STEP_S;
@@ -125,33 +131,9 @@ export function shoot({ pulled, cloud }: Shot): Flight {
       break;
     }
   }
-  return { moments, hitsAt: Math.round((hitsAt ?? 0) * 1000) };
-}
-
-/** Leaves out the moments that a straight line between the others passes closely enough. */
-export function thinned(
-  moments: ReadonlyArray<Moment>,
-  part: keyof typeof SLACK,
-): ReadonlyArray<Moment> {
-  const first = moments.at(0);
-  const last = moments.at(-1);
-  if (first === undefined || last === undefined) {
-    return moments;
-  }
-  let furthest = SLACK[part];
-  let split = 0;
-  for (const [which, moment] of moments.entries()) {
-    const way = (moment.ms - first.ms) / (last.ms - first.ms);
-    const off = Math.abs(first[part] + (last[part] - first[part]) * way - moment[part]);
-    if (off > furthest) {
-      furthest = off;
-      split = which;
-    }
-  }
-  return split === 0
-    ? [first, last]
-    : [
-        ...thinned(moments.slice(0, split + 1), part),
-        ...thinned(moments.slice(split), part).slice(1),
-      ];
+  return {
+    moments,
+    hitsAt: Math.round((hitsAt ?? 0) * 1000),
+    force: Math.min(1, fastest / HARDEST_PX_PER_S),
+  };
 }

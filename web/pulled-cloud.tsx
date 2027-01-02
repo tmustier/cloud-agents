@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Cloud, StrainingCloud } from "./cloud.tsx";
+import { FOOT_Y, HEART } from "../src/cloud-shape.ts";
+import { PuffyCloud, StrainingCloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { useReducedMotion } from "./hooks.ts";
 import { chase, flyHome, startle } from "./startle.ts";
 import { haul, leftAfter, springUp, wrest } from "./haul.ts";
 import type { Haul } from "./haul.ts";
-import { bounce, comeRound, hop, ride, shut, widen } from "./fling.ts";
+import { bounce, ride, shut, squash, sulk, widen } from "./fling.ts";
+import { poof } from "./poof.ts";
 import { isSling, shoot } from "./sling.ts";
 import type { Flight, Shot } from "./sling.ts";
 import { heave } from "./tug.ts";
@@ -18,6 +20,7 @@ const LETS_GO_PX = 48;
 const TAUT_PX = 170;
 const LEANS = 10;
 const CLOUD = { width: 84, height: 71 };
+const CLOUD_UNITS = 60;
 const HOLDING = 0.92;
 const IN_PX = { least: 30, most: 46 };
 // agent-default (not a user rule): 2027-01-01 — how long the heading takes back to its place once the cloud lets go.
@@ -121,7 +124,7 @@ export function PulledCloud({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const isStill = useReducedMotion();
-  const [face, setFace] = useState<"open" | "glad" | "squish" | "dizzy">();
+  const [face, setFace] = useState<"open" | "glad" | "winces" | "annoyed">();
   useEffect(() => {
     const list = scroller.current;
     const place = ref.current;
@@ -166,6 +169,10 @@ export function PulledCloud({
       grip = gripOf(heading, pulled, origin);
       home = homeOf(list, origin) ?? { ...grip, y: 0, size: 0 };
     };
+    const gaze = (x: number, y: number) => {
+      place.style.setProperty("--look-x", `${x}`);
+      place.style.setProperty("--look-y", `${y}`);
+    };
     const stopMoving = () => {
       moving = undefined;
       for (const one of place.getAnimations({ subtree: true })) {
@@ -186,7 +193,7 @@ export function PulledCloud({
       doing = "rests";
       stopMoving();
       setFace(undefined);
-      place.style.setProperty("--look-y", "0");
+      gaze(0, 0);
       show(undefined);
     };
     const wait = () => {
@@ -199,7 +206,7 @@ export function PulledCloud({
       doing = "startled";
       measure();
       cloud.style.transform = transformAt(home);
-      place.style.setProperty("--look-y", "1");
+      gaze(0, 1);
       setFace("open");
       show("bar");
       then(
@@ -306,7 +313,7 @@ export function PulledCloud({
       }
       doing = "home";
       setFace("glad");
-      place.style.setProperty("--look-y", "0");
+      gaze(0, 0);
       show("bar");
       then(flyHome(cloud, body, pose, from, transformAt(home)), comeToRest);
     };
@@ -323,16 +330,43 @@ export function PulledCloud({
       pulled = 0;
       return flight;
     };
-    const comeDown = (flight: Flight) => {
-      const last = flight.moments.at(-1);
-      stopMoving();
-      setFace("dizzy");
-      const way = {
-        from: transformAt({ ...grip, y: grip.y + (last?.foot ?? 0) }, last?.tall),
-        heading: transformAt(grip),
-        to: transformAt(home),
+    /** Has a cloud that stands at `at` burst when it is hit, pick up its pieces, and sulk on its way home. */
+    const burstAt = (at: Place, { hitsAt, force }: Flight) => {
+      doing = "flung";
+      setFace("open");
+      gaze(0, -1);
+      show("bar");
+      cloud.style.transform = transformAt(at);
+      const eyes = body.querySelector(".look");
+      if (eyes !== null) {
+        widen(eyes, Math.max(1, hitsAt)).addEventListener("finish", () => {
+          setFace("winces");
+          gaze(0, 0);
+          shut(eyes).addEventListener("finish", () => {
+            setFace("open");
+            gaze(1, 0);
+          });
+        });
+      }
+      const { left, top, width } = place.getBoundingClientRect();
+      const middle = (CLOUD.height * (FOOT_Y - HEART.cy)) / CLOUD_UNITS;
+      const room = {
+        left: (at.x + left) / at.size,
+        right: (width - at.x) / at.size,
+        up: (at.y + top) / at.size - middle,
+        down: middle,
       };
-      then(comeRound(cloud, body, way), comeToRest);
+      const gathers = poof([...body.querySelectorAll(".puff")], force, room, hitsAt);
+      if (gathers === undefined) {
+        rest();
+        return;
+      }
+      then(gathers, () => {
+        stopMoving();
+        setFace("annoyed");
+        gaze(0, 1);
+        then(sulk(cloud, body, { from: transformAt(at), to: transformAt(home) }), comeToRest);
+      });
     };
     const fling = () => {
       const above = -transformOf(tugging.querySelector(".hauls")).f;
@@ -350,21 +384,8 @@ export function PulledCloud({
       if (flight === undefined) {
         return;
       }
-      const flown = flight;
-      doing = "flung";
-      setFace("open");
-      place.style.setProperty("--look-y", "-1");
-      show("bar");
-      const eyes = body.querySelector(".look");
-      if (eyes !== null) {
-        widen(eyes, flown.hitsAt).addEventListener("finish", () => {
-          setFace("squish");
-          place.style.setProperty("--look-y", "0");
-          shut(eyes).addEventListener("finish", () => setFace("dizzy"));
-        });
-      }
-      cloud.style.transform = transformAt(grip);
-      then(ride(cloud, body, flown), () => comeDown(flown));
+      burstAt(grip, flight);
+      ride(cloud, body, flight);
     };
     const sling = () => {
       switch (doing) {
@@ -377,12 +398,10 @@ export function PulledCloud({
           return;
         case "startled":
         case "waits": {
-          const { hitsAt } = letFly();
+          const flight = letFly();
           stopMoving();
-          doing = "flung";
-          setFace("open");
-          place.style.setProperty("--look-y", "0");
-          then(hop(body, body.querySelector(".look"), hitsAt), comeToRest);
+          burstAt(home, flight);
+          squash(body, flight.hitsAt);
           return;
         }
         case "rests":
@@ -490,7 +509,7 @@ export function PulledCloud({
     <div ref={ref} className="pulled" aria-hidden="true">
       <div>
         <div>
-          <Cloud mood={face ?? atRest} watches />
+          <PuffyCloud mood={face ?? atRest} />
         </div>
         <svg className="alarm" viewBox="0 0 12 34">
           <path d="M6 5v13M6 29v0.01" />

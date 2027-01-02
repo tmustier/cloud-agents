@@ -1,20 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
-import { EDGE, OUTLINE, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
+import { EDGE, HEART, OUTLINE, PUFFS, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { useJustCounted, useReducedMotion } from "./hooks.ts";
 import { seenWhileInSight } from "./in-sight.ts";
 
-export type Mood = "open" | "glad" | "asleep" | "squish" | "dizzy";
+export type Mood = "open" | "glad" | "asleep" | "squish" | "winces" | "annoyed";
 
-const LIDS: Record<Exclude<Mood, "open">, string> = {
+const LIDS: Record<Exclude<Mood, "open" | "annoyed">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
+  winces: "M36 43.2l7.5 4.8l-7.5 4.8M64 43.2l-7.5 4.8l7.5 4.8",
   squish: "M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5",
-  dizzy: [37.5, 58.5]
-    .map((x) => `M${x} 48a2.4 2.4 0 0 1 4.8 0a4.8 4.8 0 0 1-9.6 0a7.2 7.2 0 0 1 14.4 0`)
-    .join(""),
 };
 
 const FLUFF = fluffOf(EDGE);
@@ -195,7 +193,7 @@ export function StrainingCloud() {
       </Layer>
       <Layer of="shut-eyes">
         <path
-          d="M36 43.2l7.5 4.8l-7.5 4.8M64 43.2l-7.5 4.8l7.5 4.8"
+          d={LIDS.winces}
           fill="none"
           stroke="var(--cloud-eyes)"
           strokeWidth="4.4"
@@ -207,36 +205,90 @@ export function StrainingCloud() {
   );
 }
 
-export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
-  const face =
-    mood === "open" ? (
-      <g className={watches ? undefined : "blink"}>
-        <OpenEyes />
-      </g>
-    ) : (
+function AnnoyedEyes() {
+  return (
+    <>
       <path
-        d={LIDS[mood]}
+        d="M34.9 45.3L45.5 46.8A5.8 6.8 0 1 1 34.9 45.3ZM65.1 45.3L54.5 46.8A5.8 6.8 0 1 0 65.1 45.3Z"
+        fill="var(--cloud-eyes)"
+      />
+      <g fill="var(--cloud)">
+        <circle cx="41.8" cy="49.6" r="1.8" />
+        <circle cx="61.8" cy="49.6" r="1.8" />
+      </g>
+      <path
+        d="M33.4 45.3L46.6 47M66.6 45.3L53.4 47M46.5 60.4q3.5-2.6 7 0"
         fill="none"
         stroke="var(--cloud-eyes)"
-        strokeWidth={mood === "dizzy" ? 3 : 4.8}
+        strokeWidth="3"
         strokeLinecap="round"
-        strokeLinejoin="round"
       />
-    );
+    </>
+  );
+}
+
+function Face({ mood, blinks }: { mood: Mood; blinks?: boolean }) {
+  if (mood === "annoyed") {
+    return <AnnoyedEyes />;
+  }
+  return mood === "open" ? (
+    <g className={blinks ? "blink" : undefined}>
+      <OpenEyes />
+    </g>
+  ) : (
+    <path
+      d={LIDS[mood]}
+      fill="none"
+      stroke="var(--cloud-eyes)"
+      strokeWidth="4.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  );
+}
+
+/** A cloud whose puffs can leave it, and whose eyes follow `--look-x` and `--look-y`. */
+export function PuffyCloud({ mood }: { mood: Mood }) {
+  return (
+    <>
+      {PUFFS.map(({ cx, cy, r }) => (
+        <span key={cx} className="puff">
+          <span style={{ transformOrigin: `${(cx - 15) / 0.71}% ${(cy - 19) / 0.6}%` }}>
+            <svg viewBox="15 19 71 60">
+              <circle cx={cx} cy={cy} r={r} fill="var(--cloud)" />
+            </svg>
+          </span>
+        </span>
+      ))}
+      <Layer>
+        <circle cx={HEART.cx} cy={HEART.cy} r={HEART.r} fill="var(--cloud)" />
+      </Layer>
+      <Layer of={mood === "open" ? "look blink" : "look"}>
+        <Face mood={mood} />
+      </Layer>
+    </>
+  );
+}
+
+export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
   if (watches) {
     return (
       <>
         <Layer>
           <Fluff />
         </Layer>
-        <Layer of={mood === "open" ? "look blink" : "look"}>{face}</Layer>
+        <Layer of={mood === "open" ? "look blink" : "look"}>
+          <Face mood={mood} />
+        </Layer>
       </>
     );
   }
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
       <Fluff />
-      <g className="look">{face}</g>
+      <g className="look">
+        <Face mood={mood} blinks />
+      </g>
     </svg>
   );
 }

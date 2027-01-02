@@ -11598,9 +11598,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await finger("touchend");
 
-      // Thomas, 2 January 2027: "slingshot effdct if i pull enough and release ? and appropriate reactioj from the cloud".
+      // Thomas, 2 January 2027: "slingshot effdct if i pull enough and release ? and appropriate reactioj from the cloud"; "pushed into the small space as a cloud and poof a bit, and then collect itself. it should be a bit annoyed".
       const shiftOfList = `new DOMMatrix(getComputedStyle(document.querySelector(".list > .scroll")).transform).f`;
-      const isDizzy = `document.querySelector(".pulled .look path")?.getAttribute("d")?.includes("a2.4") === true`;
+      const isAnnoyed = `document.querySelector(".pulled .look [stroke-width='3']") !== null`;
       const isInPlace = () =>
         until(
           `${shiftOfList} === 0 && document.querySelector(".list > .scroll").style.marginBlockEnd === ""`,
@@ -11612,10 +11612,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await isOut(isTugging ? ".tugging" : ".pulled > div");
         await finger("touchend");
         await until(`document.querySelector(".list > .scroll").getAnimations().length === 1`);
-        if (isTugging) {
-          await until(isDizzy);
-          await isOut(".pulled > div");
-        }
+        await until(isAnnoyed);
+        await isOut(".pulled > div");
         await isInPlace();
       }
       await press(".list .cloud-button");
