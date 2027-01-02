@@ -8542,6 +8542,10 @@ button.setup-line:is(:active, [data-popup-open]) {
   inline-size: auto;
 }
 
+.picker:has([data-written]) .picker-modes {
+  padding-block-end: 12px;
+}
+
 .picker-scroll:has(+ .picker-modes) {
   padding-block-end: 8px;
 }

@@ -1,8 +1,9 @@
 import { Drawer, Popover, SearchableDropdown } from "@earendil-works/elanor-react";
 import { createContext, useContext, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useNarrow } from "./hooks.ts";
-import { holdKeyboard } from "./keyboard.ts";
+import { boxWrittenIn, holdKeyboard } from "./keyboard.ts";
 
 export type PickRow = {
   key: string;
@@ -51,12 +52,23 @@ export function Picker({
   const [isOpen, setOpen] = useState(false);
   const popup = useRef<HTMLDivElement>(null);
   const writtenIn = useRef<HTMLElement>(undefined);
+  const focusedAtPress = useRef<HTMLElement>(undefined);
   const searchIfWriting = () =>
     keepsKeyboard && writtenIn.current !== undefined
       ? (popup.current?.querySelector("input") ?? undefined)
       : undefined;
   const change = (next: boolean) => {
-    if (writtenIn.current !== undefined && (!next || keepsKeyboard)) {
+    if (next) {
+      // iOS gives a press that lands beside the button to it as a click alone, once the box has lost the focus.
+      writtenIn.current = focusedAtPress.current ?? boxWrittenIn();
+      focusedAtPress.current = undefined;
+      if (narrow && keepsKeyboard && writtenIn.current !== undefined) {
+        // An iPhone keeps its keyboard up only for a field that takes the focus during the press.
+        flushSync(() => setOpen(true));
+        searchIfWriting()?.focus({ preventScroll: true });
+        return;
+      }
+    } else if (writtenIn.current !== undefined) {
       holdKeyboard();
     }
     setOpen(next);
@@ -69,7 +81,7 @@ export function Picker({
     className,
     // A press moves the focus to the button before the popup opens.
     onPointerDown: () => {
-      writtenIn.current =
+      focusedAtPress.current =
         document.querySelector<HTMLElement>("[contenteditable]:focus") ?? undefined;
     },
     children: opener,
