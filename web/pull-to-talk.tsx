@@ -236,11 +236,15 @@ export function usePullToTalk({
       const person = ownerSignal;
       let interrupted = false;
       const interrupt = () => {
-        interrupted = one.arming?.abort === abort && one.phase === "listening";
-        abort.abort();
-        if (one.arming?.abort === abort) {
-          drop();
+        if (one.arming?.abort !== abort) {
+          if (person.aborted) {
+            abort.abort();
+          }
+          return;
         }
+        interrupted = one.phase === "listening";
+        abort.abort();
+        drop();
       };
       const release = own("recording", interrupt);
       if (!release) {

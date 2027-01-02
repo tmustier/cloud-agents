@@ -605,11 +605,13 @@ describe("Item 3 fixes (VoiceReplies, spoken, dictation, read-aloud)", () => {
     class FakeMediaRecorder {
       state: "inactive" | "recording" = "inactive";
       mimeType = "audio/webm";
+      onstart: (() => void) | null = null;
       ondataavailable: ((e: { data: Blob }) => void) | null = null;
       onerror: (() => void) | null = null;
       onstop: (() => void) | null = null;
       start() {
         this.state = "recording";
+        queueMicrotask(() => this.onstart?.());
       }
       stop() {
         if (this.state === "inactive") {
@@ -644,6 +646,83 @@ describe("Item 3 fixes (VoiceReplies, spoken, dictation, read-aloud)", () => {
     const samples = await finished;
     expect(recorderStopped).toBe(true);
     expect([...samples]).toEqual([0.10000000149011612, 0.20000000298023224]);
+  });
+
+  it("spoken hear() defers MediaRecorder.stop() until onstart and falls back if onstart never fires", async () => {
+    vi.useFakeTimers();
+    const recorders: Array<{
+      state: "inactive" | "recording";
+      stopped: boolean;
+      onstart: (() => void) | null;
+      onstop: (() => void) | null;
+      ondataavailable: ((e: { data: Blob }) => void) | null;
+      stop: () => void;
+    }> = [];
+    class ControlledMediaRecorder {
+      state: "inactive" | "recording" = "inactive";
+      stopped = false;
+      mimeType = "audio/webm";
+      onstart: (() => void) | null = null;
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onstop: (() => void) | null = null;
+      constructor() {
+        recorders.push(this);
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        if (this.state === "inactive") {
+          return;
+        }
+        this.state = "inactive";
+        this.stopped = true;
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([1])], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: vi.fn(async () => {
+          const track = { readyState: "live", stop: vi.fn(), addEventListener: vi.fn() };
+          return { getTracks: () => [track], getAudioTracks: () => [track] };
+        }),
+      },
+    });
+    vi.stubGlobal("MediaRecorder", ControlledMediaRecorder);
+    vi.stubGlobal(
+      "OfflineAudioContext",
+      class {
+        async decodeAudioData() {
+          return { numberOfChannels: 1, getChannelData: () => new Float32Array([0.5]) };
+        }
+      },
+    );
+
+    const first = hear(new AbortController().signal, vi.fn(), vi.fn());
+    await first.ready;
+    const doneFirst = first.finish();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(recorders[0]?.stopped).toBe(false);
+    recorders[0]?.onstart?.();
+    expect(recorders[0]?.stopped).toBe(true);
+    expect([...(await doneFirst)]).toEqual([0.5]);
+
+    const controller = new AbortController();
+    const second = hear(controller.signal, vi.fn(), vi.fn());
+    await second.ready;
+    controller.abort();
+    expect(recorders[1]?.stopped).toBe(true);
+
+    const third = hear(new AbortController().signal, vi.fn(), vi.fn());
+    await third.ready;
+    const doneThird = third.finish();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(recorders[2]?.stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(recorders[2]?.stopped).toBe(true);
+    expect([...(await doneThird)]).toEqual([0.5]);
   });
 
   it("liveDictation serializes finish() and ignores late samples arriving during finish", async () => {

@@ -34,6 +34,9 @@ export function wav(samples: Float32Array): File {
 }
 
 export async function voiceSamples(audio: Blob): Promise<Float32Array> {
+  if (audio.size === 0) {
+    throw new Error("No audio recorded. Try again.");
+  }
   const context = new OfflineAudioContext(1, 1, RATE);
   const decoded = await context.decodeAudioData(await audio.arrayBuffer());
   const mono = decoded.getChannelData(0);
@@ -55,6 +58,8 @@ export async function voiceSamples(audio: Blob): Promise<Float32Array> {
 const TAKE = 120 * RATE;
 // agent-default (not a user rule): 2026-12-26
 const PAUSE = RATE / 10;
+// agent-default (not a user rule): 2027-01-02 — bound waiting for MediaRecorder.onstart on a silent stream.
+const START_WAIT_MS = 2000;
 
 export function* dictation(samples: Float32Array) {
   let start = 0;
@@ -103,20 +108,49 @@ export async function record(
       throw new Error("Microphone disconnected. Try again.");
     }
     const recorder = new MediaRecorder(stream);
-    const stop = () => {
+    let started = false;
+    let stopWhenStarted = false;
+    let startWait: ReturnType<typeof setTimeout> | undefined;
+    const stopNow = () => {
+      clearTimeout(startWait);
+      startWait = undefined;
       if (recorder.state !== "inactive") {
         recorder.stop();
       }
     };
-    track.addEventListener("ended", stop, { signal: ending.signal });
+    const stop = () => {
+      if (started || signal.aborted) {
+        stopNow();
+        return;
+      }
+      if (!stopWhenStarted) {
+        stopWhenStarted = true;
+        startWait = setTimeout(stopNow, START_WAIT_MS);
+      }
+    };
+    track.addEventListener("ended", stopNow, { signal: ending.signal });
     // Stopping the tracks first can leave Safari with an empty final chunk.
-    signal.addEventListener("abort", stop, { signal: ending.signal });
+    signal.addEventListener("abort", stopNow, { signal: ending.signal });
     signal.addEventListener("abort", release, { signal: ending.signal });
     return await new Promise<Blob>((resolve, reject) => {
       const pieces: Array<Blob> = [];
+      // Chromium fires `start` only once the first encoded audio frame is ready;
+      // stopping before then produces a header-only WebM that decodeAudioData rejects.
+      recorder.onstart = () => {
+        started = true;
+        if (stopWhenStarted) {
+          stopNow();
+        }
+      };
       recorder.ondataavailable = ({ data }) => pieces.push(data);
-      recorder.onerror = () => reject(new Error("Recording failed. Try again."));
-      recorder.onstop = () => resolve(new Blob(pieces, { type: recorder.mimeType }));
+      recorder.onerror = () => {
+        clearTimeout(startWait);
+        reject(new Error("Recording failed. Try again."));
+      };
+      recorder.onstop = () => {
+        clearTimeout(startWait);
+        resolve(new Blob(pieces, { type: recorder.mimeType }));
+      };
       recorder.start();
       listen?.(stream);
       ready(stop);
