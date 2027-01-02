@@ -19,6 +19,7 @@ import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { parentOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { compileWords, hasCompiledWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
+import { CommandIcon } from "./command-icon.tsx";
 import { go, MODELS_PATH, newIn, useClosedByBack, useNarrow } from "./hooks.ts";
 import { SearchIcon } from "./icons.tsx";
 import { note } from "./note.ts";
@@ -43,7 +44,9 @@ const RECENT = 5;
 
 // agent-default (not a user rule): 2027-01-02 — a prototype: with the field at the foot of a phone's screen, the best match is listed nearest it. An action in Search lists from the top instead, and the device keeps that.
 const FROM_TOP = "search-from-top";
-const ORDER = "results-order";
+const ORDER = "order";
+
+const TOUCH_ONLY = window.matchMedia("(hover: none)");
 
 let paletteIsOpen = false;
 let setPaletteOpen: ((open: boolean) => void) | undefined;
@@ -113,24 +116,28 @@ function step(by: 1 | -1): void {
   row?.scrollIntoView({ block: "nearest" });
 }
 
-const ALWAYS: ReadonlyArray<Command> = [
+type Searched = Command & { readonly alsoFound?: string };
+
+const ALWAYS: ReadonlyArray<Searched> = [
   { name: "new", label: "New agent", run: () => go("/new") },
   { name: "next", label: "Next agent in the list", run: () => step(1) },
   { name: "previous", label: "Previous agent in the list", run: () => step(-1) },
-  { name: "keys", label: "Show keyboard shortcuts", run: () => showKeys(true) },
-  { name: "focus", label: "Focus: what needs you, one at a time", run: () => go("/focus") },
+  { name: "keys", label: "Keyboard shortcuts", run: () => showKeys(true) },
+  { name: "focus", label: "Focus", alsoFound: "needs you", run: () => go("/focus") },
   {
     name: "scheduled",
-    label: "Scheduled: upcoming and recurring jobs",
+    label: "Scheduled",
+    alsoFound: "upcoming recurring jobs",
     run: () => go("/scheduled"),
   },
-  { name: "archived", label: "Archive: threads you’ve archived", run: () => go("/archive") },
+  { name: "archived", label: "Archive", run: () => go("/archive") },
   {
     name: "models",
-    label: "Models: providers, limits and usage",
+    label: "Models",
+    alsoFound: "providers limits usage",
     run: () => go(MODELS_PATH),
   },
-  { name: "cost", label: "Cost: what you’re charged", run: () => go("/cost") },
+  { name: "cost", label: "Cost", alsoFound: "charged charges bill", run: () => go("/cost") },
   {
     name: "settings",
     label: "Settings",
@@ -140,9 +147,9 @@ const ALWAYS: ReadonlyArray<Command> = [
 
 type IndexedCommand = { readonly command: Command; readonly search: string };
 
-const indexCommand = (command: Command): IndexedCommand => ({
+const indexCommand = (command: Searched): IndexedCommand => ({
   command,
-  search: plain(`${command.label} ${command.name}`),
+  search: plain(`${command.label} ${command.name} ${command.alsoFound ?? ""}`),
 });
 
 const ALWAYS_INDEXED: ReadonlyArray<IndexedCommand> = ALWAYS.map(indexCommand);
@@ -325,6 +332,14 @@ export function SearchTrigger() {
   );
 }
 
+export function FindButton() {
+  return (
+    <button type="button" className="find" aria-label="Search" onClick={openSearch}>
+      <SearchIcon />
+    </button>
+  );
+}
+
 // A phone opens its keyboard only for a field focused during the press's event handler.
 export function openSearch(): void {
   if (!paletteIsOpen) {
@@ -437,7 +452,8 @@ function OpenPalette({
           ];
     const result: Array<Command> = [];
     for (const entry of pool) {
-      if (narrow && REPEATED.has(entry.command.name)) {
+      const { name } = entry.command;
+      if ((narrow && REPEATED.has(name)) || (name === "keys" && TOUCH_ONLY.matches)) {
         continue;
       }
       if (query === "" || hasCompiledWords(entry.search, compiled)) {
@@ -938,6 +954,7 @@ const ActionResult = memo(function ActionResult({
       aria-selected={highlighted}
       data-highlighted={highlighted ? "" : undefined}
       className="palette-option"
+      data-command=""
       onPointerMove={(event) => {
         if (event.pointerType === "mouse") {
           onHighlight(index);
@@ -951,6 +968,7 @@ const ActionResult = memo(function ActionResult({
         action.run();
       }}
     >
+      <CommandIcon name={action.name} />
       <span className="result">
         <SearchDialog.ResultTitle>{action.label}</SearchDialog.ResultTitle>
         {keys !== undefined && <KeysView keys={keys} />}

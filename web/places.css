@@ -176,6 +176,10 @@ main[data-place="focus"] .place-switch .count {
   transition: var(--press);
 }
 
+.place .find {
+  inset-inline-end: 16px;
+}
+
 .find:active {
   scale: 0.94;
 }
@@ -276,6 +280,7 @@ main[data-place="focus"] .place-switch .count {
 
 .archive {
   gap: 24px;
+  padding-block-end: calc(88px + env(safe-area-inset-bottom));
 }
 
 .archive h2 {
@@ -288,7 +293,7 @@ main[data-place="focus"] .place-switch .count {
   list-style: none;
 }
 
-.search-archive {
+.search-in {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -298,13 +303,13 @@ main[data-place="focus"] .place-switch .count {
   color: var(--quiet);
 }
 
-.search-archive svg {
+.search-in svg {
   flex: none;
   inline-size: 20px;
   block-size: 20px;
 }
 
-.search-archive input {
+.search-in input {
   flex: 1;
   min-inline-size: 0;
   min-block-size: 44px;
@@ -316,7 +321,7 @@ main[data-place="focus"] .place-switch .count {
   font-size: var(--text-body);
 }
 
-.search-archive:has(:focus-visible) {
+.search-in:has(:focus-visible) {
   outline: 2px solid var(--semantic-color-focus-ring);
 }
 

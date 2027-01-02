@@ -67,7 +67,7 @@ import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, isNarrow, newIn, useAt, useNarrow, useReducedMotion } from "./hooks.ts";
 import { PulledCloud, TuggingCloud } from "./pulled-cloud.tsx";
-import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
+import { ChevronIcon, DoneIcon, NewIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
@@ -76,7 +76,7 @@ import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
 import { AppLinks, CloudButton, MenuMoodContext, PlaceLinks, PlaceSwitch } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
-import { openSearch, SearchTrigger } from "./palette.tsx";
+import { FindButton, SearchTrigger } from "./palette.tsx";
 import { lookWords } from "./scheduled.ts";
 import { glidesUnderFinger } from "./row-glide.ts";
 import { RowLine } from "./row-line.tsx";
@@ -474,11 +474,7 @@ function List({
       {!swipes.narrow && <AppLinks />}
       {!swipes.narrow && isAllClear && <SunnyCloud />}
       {swipes.narrow && <PlaceSwitch place="threads" needs={counts.focus} />}
-      {swipes.narrow && (
-        <button type="button" className="find" aria-label="Search" onClick={openSearch}>
-          <SearchIcon />
-        </button>
-      )}
+      {swipes.narrow && <FindButton />}
       {swipes.narrow && swipes.context.swiped === undefined && (
         <HoldNew
           label={startLabel}

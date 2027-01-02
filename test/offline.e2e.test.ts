@@ -14199,7 +14199,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("keeps archive prefix matches offline and finds deep words on current and older Workers", async () => {
+  it("finds archived threads in Search from the archive, by deep words, offline and on older Workers", async () => {
     const other = await start(`Elsewhere. ${longWord(500)}`, { name: "Town" });
     await says(other, "assistant", "You said: Elsewhere.");
     const id = await start(`Opening. Primrose ${"Opening. ".repeat(80)}pimpernel`, {
@@ -14207,14 +14207,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     await says(id, "assistant", "You said: Opening.");
     await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
-    const { page, until, during } = await openPage("/archive");
+    const { page, press, until, during } = await openPage("/archive", { width: 402, height: 780 });
     await during(async () => {
-      const link = `document.querySelector('.archived-link[href="/a/${id}"]')`;
-      await until(`${link} !== null`);
+      await until(`document.querySelector('.archived-link[href="/a/${id}"]') !== null`);
+      expect((await page.run(`document.querySelector(".place input") === null`)).value).toBe(true);
+      await press(".place button.find");
+      await until(`document.activeElement.matches(".palette input")`);
       await page.run(`(() => {
         const read = window.fetch;
         window.fetch = async (path, init) => {
-          const search = String(path).startsWith("/api/search?") && String(path).includes("tasks=only");
+          const search = String(path).startsWith("/api/search?");
           if (window.offline && search) {window.tried = true; throw new TypeError("Failed to fetch");}
           const answer = await read(path, init);
           if (search) {
@@ -14224,23 +14226,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
           if (String(path).startsWith("/api/agents?all=1")) window.fallback = true;
           return answer;
         };
-        document.querySelector('.search-archive input').focus();
       })()`);
+      const link = `document.querySelector('.palette a[href^="/a/${id}"]')`;
+      const again = (how: string) =>
+        page.run(`window.${how} = true; document.querySelector(".palette input").select()`);
       await page.type("garden pimpernel");
       await until(`window.found?.ids?.includes("${id}") && ${link} !== null`);
-      await page.run(
-        `window.previous = true; document.querySelector('.search-archive input').select()`,
-      );
+      expect((await page.run(`${link}.textContent.includes("Archived")`)).value).toBe(true);
+      await again("previous");
       await page.type("pimpernel");
       await until(`window.fallback && ${link} !== null`);
-      await page.run(
-        `window.offline = true; document.querySelector('.search-archive input').select()`,
-      );
+      await again("offline");
       await page.type("primrose");
       await until(`window.tried && ${link} !== null`);
       expect(
-        (await page.run(`document.querySelector('.rows.archive > p')?.textContent ?? ""`)).value,
-      ).toBe("");
+        (await page.run(`document.querySelector(".palette").textContent`)).value,
+      ).not.toContain("Failed");
+    });
+  });
+
+  it("names actions in Search by an icon, and offers the keyboard's shortcuts only where there is one", async () => {
+    const phone = await openThreads();
+    await phone.during(async () => {
+      await phone.press('.list button[aria-label="Search"]');
+      await phone.until(`document.querySelector(".palette button[role=option]") !== null`);
+      const actions = await phone.page.run(
+        `[...document.querySelectorAll(".palette button[role=option]")].map((one) => [one.textContent, one.querySelector("svg") !== null])`,
+      );
+      expect(actions.value).toContainEqual(["Archive", true]);
+      expect(actions.value).not.toContainEqual(["Keyboard shortcuts", true]);
+      expect(
+        (await phone.page.run(`document.querySelector(".palette a svg") === null`)).value,
+      ).toBe(true);
+      await phone.press('.palette button[aria-label="Close search"]');
+      await phone.page.run(
+        `document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true, cancelable: true }))`,
+      );
+      await phone.until(`document.querySelector(".keys kbd")?.checkVisibility() === true`);
     });
   });
 

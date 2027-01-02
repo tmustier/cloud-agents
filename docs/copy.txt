@@ -445,9 +445,7 @@ What to change: …
 
 ## web/archive-view.tsx
 
-Nothing archived matches “…”.
 Nothing is archived yet.
-Search the archive
 
 ## web/archive.ts
 
@@ -1103,13 +1101,10 @@ You're signed out.
 
 .list a[data-agent]
 .palette input
-Archive: threads you’ve archived
 Close search
-Cost: what you’re charged
-Focus: what needs you, one at a time
+Keyboard shortcuts
 List results from the bottom
 List results from the top
-Models: providers, limits and usage
 New agent
 New agent in …
 Next agent in the list
@@ -1117,9 +1112,7 @@ Nothing found.
 Nothing has “…”. These have “…”.
 Previous agent in the list
 Said in
-Scheduled: upcoming and recurring jobs
 Search agents, actions and what was said
-Show keyboard shortcuts
 Started by …
 Started by agents
 

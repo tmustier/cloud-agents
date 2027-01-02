@@ -777,7 +777,7 @@ p.under {
 }
 
 @media (hover: none) {
-  .only-keys {
+  .only-keys:not(.keys *) {
     display: none;
   }
 }
@@ -9891,6 +9891,27 @@ button.number {
   color: var(--semantic-color-text-primary);
   text-decoration: none;
   cursor: pointer;
+}
+
+.palette-option[data-command] {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+}
+
+.palette-option[data-command] .result > :first-child {
+  font-weight: inherit;
+}
+
+.command-icon,
+.command-icon > svg {
+  display: block;
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.command-icon {
+  color: var(--quiet);
 }
 
 .palette-option[data-highlighted] {

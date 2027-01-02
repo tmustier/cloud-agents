@@ -97,7 +97,7 @@ An agent’s checks on work it is in the middle of stay under Working in Threads
 
 ### Archive
 
-Archived families are grouped by when they were put away (`Today`, `Yesterday`, `Last 7 days`, then months), showing the first 60 with “Show N more” for the rest. Search filters across the whole archived family (names, tasks, activity, project and repository). The restore button at the end of a row brings the family back (cancelling a held archive if it is still within its undo window).
+Archived families are grouped by when they were put away (`Today`, `Yesterday`, `Last 7 days`, then months), showing the first 60 with “Show N more” for the rest. Search finds them among all threads, labelled “Archived”; on a phone its button floats at bottom right. The restore button at the end of a row brings the family back (cancelling a held archive if it is still within its undo window).
 
 ```mermaid
 stateDiagram-v2

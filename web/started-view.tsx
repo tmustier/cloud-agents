@@ -87,7 +87,7 @@ export const StartedView = memo(function StartedView({
     <section className="started-page" aria-label="Agents">
       <PanelHead title="Agents" />
       <div className="started-find">
-        <label className="search-archive">
+        <label className="search-in">
           <SearchIcon />
           <input
             type="search"

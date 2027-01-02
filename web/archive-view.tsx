@@ -1,19 +1,17 @@
 import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
-import { memo, useDeferredValue, useMemo, useState } from "react";
-import { useMatching } from "./matching.ts";
+import { memo, useMemo, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
-import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { useBringBack } from "./away.ts";
 import { dayOf } from "./days.ts";
 import { ticks } from "./haptics.ts";
-import { useAction } from "./hooks.ts";
-import { SearchIcon } from "./icons.tsx";
+import { useAction, useNarrow } from "./hooks.ts";
 import { PlaceBar } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
+import { FindButton } from "./palette.tsx";
 import { RowLine, StartedCount } from "./row-line.tsx";
 import { archivedAtOf, archivedIn } from "./sections.ts";
 
@@ -31,20 +29,11 @@ function ArchiveViewScreen({
   isShown: boolean;
   onMenu: () => void;
 }) {
-  const [text, setText] = useState("");
   const [showsAll, setShowsAll] = useState(false);
   const nodes = useMemo(() => archivedIn(agents), [agents]);
-  const query = useDeferredValue(text.trim());
   const { restore } = useBringBack(agents);
-  const { matches, pending, problem } = useMatching(agents, query);
-  const found = useMemo(() => {
-    if (query === "") {
-      return nodes;
-    }
-    const ids = new Set(matches.map(({ id }) => id));
-    return nodes.filter((node) => familyOf(node).some(({ id }) => ids.has(id)));
-  }, [matches, nodes, query]);
-  const shown = showsAll ? found : found.slice(0, FIRST);
+  const shown = showsAll ? nodes : nodes.slice(0, FIRST);
+  const narrow = useNarrow();
   const today = new Date(useMinute());
   const days = Map.groupBy(shown, (node) => dayOf(archivedAtOf(node), today));
   return (
@@ -52,26 +41,7 @@ function ArchiveViewScreen({
       <PlaceBar title="Archive" needs={needs} isShown={isShown} onMenu={onMenu} />
       <div className="scroll">
         <div className="rows archive">
-          <label className="search-archive">
-            <SearchIcon />
-            <input
-              type="search"
-              placeholder="Search the archive"
-              aria-label="Search the archive"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </label>
-          {problem !== undefined && <p className="quiet">{problem}</p>}
-          {found.length === 0 && problem === undefined && (
-            <p className="quiet">
-              {pending
-                ? "Searching…"
-                : query === ""
-                  ? "Nothing is archived yet."
-                  : `Nothing archived matches “${query}”.`}
-            </p>
-          )}
+          {nodes.length === 0 && <p className="quiet">Nothing is archived yet.</p>}
           {[...days].map(([day, inIt]) => (
             <section key={day}>
               <h2>{day}</h2>
@@ -82,13 +52,14 @@ function ArchiveViewScreen({
               </ul>
             </section>
           ))}
-          {shown.length < found.length && (
+          {shown.length < nodes.length && (
             <button type="button" className="more-archived" onClick={() => setShowsAll(true)}>
-              Show {found.length - shown.length} more
+              Show {nodes.length - shown.length} more
             </button>
           )}
         </div>
       </div>
+      {narrow && <FindButton />}
     </section>
   );
 }

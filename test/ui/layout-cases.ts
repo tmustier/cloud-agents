@@ -292,20 +292,15 @@ export async function examples(): Promise<Array<Example>> {
     if (lists.has(screen.path)) {
       all.push({ ...narrow, answers: "empty" }, { ...large, answers: "one" });
     }
-    if (
-      ["/new", "/archive", "/a/works/agents", "/a/asks", "/a/choice", "/a/works"].includes(
-        screen.path,
-      )
-    ) {
+    if (["/new", "/a/works/agents", "/a/asks", "/a/choice", "/a/works"].includes(screen.path)) {
       all.push({
         ...large,
         answers: "varied",
         width: 375,
         height: 740,
-        keyboard:
-          screen.path.endsWith("agents") || screen.path === "/archive"
-            ? 'input[type="search"]'
-            : '.field [contenteditable="true"]',
+        keyboard: screen.path.endsWith("agents")
+          ? 'input[type="search"]'
+          : '.field [contenteditable="true"]',
       });
     }
     if (screen.path === "/") {
