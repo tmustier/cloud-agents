@@ -12,3 +12,6 @@ const workerOf = (url: string): string | undefined => /\/services\/view\/([^/]+)
 export const isWorkerWatch = (url: string): boolean => workerOf(url) !== undefined;
 
 export const isRunnerWatch = (url: string): boolean => url.startsWith("runner:");
+
+/** Whether it waits for the checks of a commit, which end by themselves. */
+export const isCommitWatch = (url: string): boolean => /^https:\/\/github\.com\/[^/]+\/[^/]+\/commit\//.test(url);

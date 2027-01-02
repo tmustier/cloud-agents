@@ -8377,6 +8377,20 @@ export class Agent extends DurableObject<Env> {
         goesOn,
       },
     );
+    if (goesOn === true) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "judged_midway",
+          agentId: record.id,
+          entry: answer?.entry,
+          model: answer?.message.model,
+          length: answer?.text.length,
+          isMidway: isMidway === true,
+          needsAnswer: judged.needsAnswer,
+        }),
+      );
+    }
     if (
       answer !== undefined &&
       isMidway === true &&

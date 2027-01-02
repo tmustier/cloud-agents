@@ -36,10 +36,9 @@ import type { DurableObjectCapability, WSMessage } from "agents/lifecycle";
 import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
 import { listOrder } from "../clients/pi-roam/shared/list-update.ts";
 import { matching } from "../clients/pi-roam/shared/agent-groups.ts";
-import { awaitedBy } from "../clients/pi-roam/shared/awaited.ts";
 import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
 import { isOwnWork } from "../clients/pi-roam/shared/schedule-label.ts";
-import { isRunnerWatch } from "../clients/pi-roam/shared/watch-label.ts";
+import { isCommitWatch } from "../clients/pi-roam/shared/watch-label.ts";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
@@ -5263,7 +5262,7 @@ export class Control extends DurableObject<Env> {
 
   /**
    * Whether `id` is in the middle of work that will wake it by itself: its command, a look at it soon, GitHub, or an
-   * agent below it. A runner isn't such a wait, as it may be its owner who has to bring that back.
+   * agent below it. Not a runner or a pull request or issue: those can wait for a person, and for days.
    */
   goesOn(owner: string, id: string): boolean {
     const { family, members } = this.archivePlan(owner, id);
@@ -5272,8 +5271,7 @@ export class Control extends DurableObject<Env> {
       members.some((member) => member.id !== id && member.busy) ||
       family.some(
         ({ watches, schedules = [] }) =>
-          awaitedBy({ watches }).watches.some((url) => !isRunnerWatch(url)) ||
-          schedules.some((row) => isOwnWork(now, row)),
+          watches.some(isCommitWatch) || schedules.some((row) => isOwnWork(now, row)),
       )
     );
   }
