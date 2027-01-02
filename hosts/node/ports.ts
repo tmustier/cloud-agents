@@ -17,13 +17,19 @@ export interface Database {
   close(): void;
 }
 
-/** When objects are to be woken. It outlives the process. */
+/**
+ * A server's list of the objects it has: those that are live on it, and those at rest that it is to wake. It
+ * outlives the process, so that another server can take over from one that ended.
+ */
 export interface Wakes {
-  /** `undefined` for never. */
+  /** The object is live here. When it is to be woken is with the object while it is. */
+  hold(kind: string, id: string, name: string | undefined): void;
+  /** The object is no longer live here, and is to be woken at `at`: `undefined` for never, which takes it off the list. */
   set(kind: string, id: string, name: string | undefined, at: number | undefined): void;
-  /** Those due by `now`, and when the next one is. */
+  /** Those at rest that are due by `now`, and when the next one is. */
   due(now: number): { due: Array<Wake>; next?: number };
-  all(): Array<Wake>;
+  /** All of them; those that are live have no time. */
+  all(): Array<Omit<Wake, "at"> & { at?: number }>;
   confirmed(): Promise<void> | undefined;
 }
 export type Wake = { kind: string; id: string; name?: string; at: number };

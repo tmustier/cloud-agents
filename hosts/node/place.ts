@@ -8,6 +8,9 @@ import { loggedObjects, type Peer } from "./logged.ts";
 import type { Objects, Others } from "./objects.ts";
 import type { BlobStore, Log } from "./ports.ts";
 
+/** How often the store was asked, by what for, and how long that took together. */
+export const stored: Record<string, { count: number; ms: number }> = {};
+
 export type Place = {
   objects: Objects;
   blobs: (name: string) => BlobStore;
@@ -31,8 +34,12 @@ export async function place(
   const state = env["STATE"] ?? "";
   if (state === "") {
     const disk = diskObjects(join(folder, "objects"));
+    const index = await disk.open("index");
+    const wakes = wakesIn(index);
+    // What was live when the server before this one ended is looked at now.
+    index.all("UPDATE held SET at = ? WHERE at IS NULL", [Date.now()]);
     return {
-      objects: { open: disk.open, wakes: wakesIn(await disk.open("index")) },
+      objects: { open: disk.open, wakes },
       blobs: (name) => diskBlobs(join(folder, "blobs", name)),
       leave: async () => {},
     };
@@ -40,10 +47,21 @@ export async function place(
   const shared = await remoteState(state, env);
   const prefix = env["STATE_PREFIX"] ?? "cloud-agents/";
   const blobs = within(shared.blobs, prefix);
+  const timed = async <T>(what: string, name: string, work: Promise<T>): Promise<T> => {
+    const from = performance.now();
+    try {
+      return await work;
+    } finally {
+      const kind = `${what} ${name.slice(0, name.indexOf("/") < 0 ? undefined : name.indexOf("/"))}`;
+      const one = (stored[kind] ??= { count: 0, ms: 0 });
+      one.count++;
+      one.ms += performance.now() - from;
+    }
+  };
   const near: Log = {
-    append: (name, ...of) => shared.log.append(prefix + name, ...of),
-    read: (name, after) => shared.log.read(prefix + name, after),
-    rebase: (name, ...of) => shared.log.rebase(prefix + name, ...of),
+    append: (name, ...of) => timed("append", name, shared.log.append(prefix + name, ...of)),
+    read: (name, after) => timed("read", name, shared.log.read(prefix + name, after)),
+    rebase: (name, ...of) => timed("rebase", name, shared.log.rebase(prefix + name, ...of)),
   };
   const late = Number(env["STATE_DELAY_MS"] ?? 0);
   const log: Log =
@@ -99,9 +117,14 @@ export async function place(
     adopting.add(peer.id);
     try {
       const theirs = await logged.open(`wake/${peer.id}`, () => {});
-      const ours = new Map(wakes.all().map((one) => [`${one.kind}/${one.id}`, one.at]));
-      for (const { kind, id, name, at } of wakesIn(theirs).all()) {
-        wakes.set(kind, id, name, Math.min(at, ours.get(`${kind}/${id}`) ?? Infinity));
+      const ours = new Map(wakes.all().map((one) => [`${one.kind}/${one.id}`, one]));
+      // What was live there is looked at now: when it is to be woken went with that server.
+      const now = Date.now();
+      for (const { kind, id, name, at = now } of wakesIn(theirs).all()) {
+        const here = ours.get(`${kind}/${id}`);
+        if (here === undefined || here.at !== undefined) {
+          wakes.set(kind, id, name, Math.min(at, here?.at ?? Infinity));
+        }
       }
       await wakes.confirmed();
       await all.gone(peer.id);

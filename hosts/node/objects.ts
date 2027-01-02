@@ -68,7 +68,7 @@ class Cursor {
 
 /** What `storage` is to an object. What it writes without a pause in between is stored together or not at all. */
 class Storage {
-  readonly #wake: (at: number | undefined) => Promise<void> | undefined;
+  readonly #wake: (at: number | undefined) => void;
   #db: Database | undefined;
   #isOpen = false;
   #savepoints = 0;
@@ -85,8 +85,8 @@ class Storage {
   readonly sql: Any;
   readonly kv: Any;
 
-  /** `wake` puts the object on this server's list of those to wake, and answers when that is stored. */
-  constructor(opened: Database, wake: (at: number | undefined) => Promise<void> | undefined) {
+  /** `wake` tells the server when the object is to be woken, which is stored here. */
+  constructor(opened: Database, wake: (at: number | undefined) => void) {
     this.#wake = wake;
     this.#db = opened;
     this.#db.script(`CREATE TABLE IF NOT EXISTS _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
@@ -152,13 +152,24 @@ class Storage {
     }
   }
 
-  #run(sql: string, bindings: Array<unknown>): Cursor {
-    const db = this.#live();
-    this.#isQuiet = false;
+  /**
+   * What is written without a pause in between is stored together, and so is what follows before the program next
+   * waits for the world: nobody is told of any of it before `confirmed`, which stores it first. What only reads needs
+   * nothing around it.
+   */
+  #begin(db: Database): void {
     if (!this.#isOpen) {
       this.#isOpen = true;
       db.script("BEGIN");
-      queueMicrotask(() => this.flush());
+      setImmediate(() => this.flush());
+    }
+  }
+
+  #run(sql: string, bindings: Array<unknown>): Cursor {
+    const db = this.#live();
+    this.#isQuiet = false;
+    if (!READS.test(sql)) {
+      this.#begin(db);
     }
     if (bindings.length === 0 && /;\s*\S/.test(sql)) {
       db.script(sql);
@@ -199,9 +210,9 @@ class Storage {
   }
 
   transactionSync<T>(work: () => T): T {
-    this.#run("SELECT 1", []);
-    const name = `s${this.#savepoints++}`;
     const db = this.#live();
+    this.#begin(db);
+    const name = `s${this.#savepoints++}`;
     db.script(`SAVEPOINT ${name}`);
     try {
       const made = work();
@@ -260,11 +271,8 @@ class Storage {
   }
 
   setAlarmAt(at: number | undefined): void {
-    // The list that finds it in time is stored first, or an object that nobody calls would sleep through it.
-    const listed = this.#wake(at);
-    if (listed !== undefined) {
-      this.#live().after?.(listed);
-    }
+    this.#live();
+    this.#wake(at);
     this.#run(at === undefined ? "DELETE FROM _host WHERE key = 'alarm'" : "INSERT OR REPLACE INTO _host VALUES ('alarm', ?)", at === undefined ? [] : [at]);
   }
 
@@ -303,6 +311,9 @@ class ObjectId {
 }
 
 type Live = {
+  kind: string;
+  id: string;
+  name: string | undefined;
   instance: Any;
   storage: Storage;
   db: Database & { claimed?: number; release?(): Promise<void> };
@@ -341,7 +352,10 @@ export function pass(value: Any): Any {
     : value;
 }
 
+const READS = /^\s*(SELECT|PRAGMA)\b/i;
 const RING = "\0ring";
+/** Answers what it was sent, to measure what a call between servers costs by itself. */
+export const ECHO = "\0echo";
 // As on Cloudflare: ten seconds after the last thing that happened to it, or seventy while a timer of its own is set.
 const REST_MS = Number(process.env["HOST_REST_MS"] ?? 10_000);
 const REST_WITH_TIMERS_MS = 7 * REST_MS;
@@ -408,6 +422,10 @@ export class ObjectHost {
   readonly #live = new Map<string, Live>();
   readonly #opening = new Map<string, Promise<Live>>();
   readonly #waking = new Set<string>();
+  /** When the objects that are live here are to be woken. Their own storage has it; the list only says that they are here. */
+  readonly #alarms = new Map<string, { kind: string; id: string; name: string | undefined; at: number }>();
+  #alarmTimer: NodeJS.Timeout | undefined;
+  #alarmAt = Infinity;
   #env: unknown;
   #exports: unknown;
   #timer: NodeJS.Timeout | undefined;
@@ -466,6 +484,40 @@ export class ObjectHost {
     }
   }
 
+  #setAlarm(kind: string, id: string, name: string | undefined, at: number | undefined): void {
+    const key = `${kind}/${id}`;
+    if (at === undefined) {
+      this.#alarms.delete(key);
+    } else {
+      this.#alarms.set(key, { kind, id, name, at });
+      if (at < this.#alarmAt) {
+        this.#arm(at);
+      }
+    }
+  }
+
+  #arm(at: number): void {
+    plain.clearTimeout(this.#alarmTimer);
+    this.#alarmAt = at;
+    this.#alarmTimer = plain.setTimeout(() => this.#wakeLive(), Math.min(2 ** 31 - 1, Math.max(0, at - Date.now())));
+  }
+
+  #wakeLive(): void {
+    const now = Date.now();
+    let next = Infinity;
+    for (const [key, { kind, id, name, at }] of this.#alarms) {
+      if (at > now) {
+        next = Math.min(next, at);
+      } else if (!this.#waking.has(key)) {
+        void this.#wakeOne(kind, id, name);
+      }
+    }
+    this.#alarmAt = Infinity;
+    if (next !== Infinity) {
+      this.#arm(next);
+    }
+  }
+
   /** Has the object ring wherever it lives. Its entry here stays until that worked, so that a server that ends meanwhile leaves it to the next. */
   async #wakeOne(kind: string, id: string, name: string | undefined): Promise<void> {
     const key = `${kind}/${id}`;
@@ -483,6 +535,7 @@ export class ObjectHost {
     } finally {
       this.#waking.delete(key);
       this.wake();
+      this.#wakeLive();
     }
   }
 
@@ -516,9 +569,6 @@ export class ObjectHost {
     }
     // An object's alarm rings again only once it is done with the last one.
     await live.ringing;
-    if (storage.ended === undefined) {
-      this.#objects.wakes.set(kind, id, name, storage.alarmAt);
-    }
     return this.#objects.others?.self.id;
   }
 
@@ -538,6 +588,10 @@ export class ObjectHost {
           .then(() => {
             if (isIdle() && storage.active === since && storage.ended === undefined) {
               this.#live.delete(key);
+              // From here on the list wakes it. Until that is stored it still says that it is live here.
+              this.#alarms.delete(key);
+              this.#objects.wakes.set(live.kind, live.id, live.name, storage.alarmAt);
+              this.wake();
               const { claimed } = live.db;
               void Promise.resolve(live.db.release?.()).then(() => {
                 storage.end(new Error("The object was at rest"));
@@ -582,18 +636,24 @@ export class ObjectHost {
       throw new Error(`No objects of ${kind} here`);
     }
     const { wakes } = this.#objects;
-    const storage = new Storage(opened, (at) => {
-      wakes.set(kind, id, name, at);
-      this.wake();
-      return wakes.confirmed();
-    });
+    // The list says that it is here before anything of it is stored, or an alarm it sets could die with this server.
+    wakes.hold(kind, id, name);
+    const listed = wakes.confirmed();
+    if (listed !== undefined) {
+      opened.after?.(listed);
+    }
+    const storage = new Storage(opened, (at) => this.#setAlarm(kind, id, name, at));
     const { promise: broken, reject } = Promise.withResolvers<never>();
     broken.catch(() => {});
-    const live: Live = { instance: undefined, storage, db: opened, ready: Promise.resolve(), broken, sockets: new Map(), failedRings: 0 };
+    const live: Live = { kind, id, name, instance: undefined, storage, db: opened, ready: Promise.resolve(), broken, sockets: new Map(), failedRings: 0 };
     const abort = (why?: unknown) => {
       const error = why instanceof Error ? why : new Error(String(why ?? "The object was reset"));
       if (this.#live.get(key) === live) {
         this.#live.delete(key);
+        // Whoever took it lists it now; otherwise this server still wakes it, from the list.
+        wakes.set(kind, id, name, error instanceof Lost ? undefined : this.#alarms.get(key)?.at);
+        this.#alarms.delete(key);
+        this.wake();
       }
       storage.end(error);
       for (const socket of live.sockets.keys()) {
@@ -651,12 +711,7 @@ export class ObjectHost {
     this.#live.set(key, live);
     try {
       live.instance = gate.run(storage, () => new Kind(ctx, this.#env));
-      // Whoever had it before listed it on a server of its own, which may be gone.
-      const at = gate.run(storage, () => storage.alarmAt);
-      if (at !== undefined) {
-        wakes.set(kind, id, name, at);
-        this.wake();
-      }
+      this.#setAlarm(kind, id, name, storage.alarmAt);
     } catch (error) {
       abort(error);
       throw error;
@@ -683,7 +738,7 @@ export class ObjectHost {
       );
       done.catch(() => {});
       const made = await Promise.race([done, live.broken]);
-      await Promise.all([storage.confirmed(), this.#objects.wakes.confirmed()]);
+      await storage.confirmed();
       if (made instanceof ReadableStream) {
         return held(made, storage);
       }
@@ -725,6 +780,9 @@ export class ObjectHost {
 
   /** A call from another server. An object that isn't live here is opened, unless its log says that a server that is there has it. */
   async serve({ kind, id, name, method, args }: Call): Promise<Any> {
+    if (method === ECHO) {
+      return args;
+    }
     try {
       return await this.#call(kind, id, name, method, args);
     } catch (error) {

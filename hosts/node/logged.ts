@@ -250,7 +250,7 @@ function shipped(path: string, name: string, log: Log, writer: Buffer, self: Pee
       closeSync(file);
       waiting.push({ offset: taken, bytes });
       taken = size;
-      if (taken > Math.max(REBASE_BYTES, db.size)) {
+      if (taken > REBASE_BYTES && taken > db.size) {
         db.script("PRAGMA wal_checkpoint(TRUNCATE)");
         taken = 0;
         waiting.push({ base: readFileSync(path) });

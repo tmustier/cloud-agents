@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { BlobMeta, BlobStore, Database, Value, Wake, Wakes } from "./ports.ts";
+import type { BlobMeta, BlobStore, Database, Value, Wakes } from "./ports.ts";
 
 /** One SQLite file for each object, in a folder. */
 export const diskObjects = (folder: string) => ({
@@ -15,71 +15,87 @@ export const diskObjects = (folder: string) => ({
   },
 });
 
-/** A server's list of the objects it is to wake. The time in an object's own storage decides; this finds it in time. */
+/** A server's list of the objects it has, in a database. */
 export function wakesIn(db: Database): Wakes {
-  db.script(`CREATE TABLE IF NOT EXISTS alarms (kind TEXT, id TEXT, name TEXT, at INTEGER, PRIMARY KEY (kind, id)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS alarms_at ON alarms (at);`);
+  db.script(`CREATE TABLE IF NOT EXISTS held (kind TEXT, id TEXT, name TEXT, at INTEGER, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS held_at ON held (at) WHERE at IS NOT NULL;`);
   const rows = (sql: string, ...bindings: Array<Value>) => db.all(sql, bindings).rows;
-  const wake = ([kind, id, name, at]: Array<Value>): Wake => ({
+  const one = ([kind, id, name, at]: Array<Value>) => ({
     kind: String(kind),
     id: String(id),
     ...(name !== null && { name: String(name) }),
-    at: Number(at),
+    ...(at !== null && { at: Number(at) }),
   });
   return {
+    hold: (kind, id, name) => void rows("INSERT OR REPLACE INTO held VALUES (?, ?, ?, NULL)", kind, id, name ?? null),
     set: (kind, id, name, at) =>
       void (at === undefined
-        ? rows("DELETE FROM alarms WHERE kind = ? AND id = ?", kind, id)
-        : rows("INSERT OR REPLACE INTO alarms VALUES (?, ?, ?, ?)", kind, id, name ?? null, at)),
+        ? rows("DELETE FROM held WHERE kind = ? AND id = ?", kind, id)
+        : rows("INSERT OR REPLACE INTO held VALUES (?, ?, ?, ?)", kind, id, name ?? null, at)),
     due: (now) => ({
-      due: rows("SELECT kind, id, name, at FROM alarms WHERE at <= ? ORDER BY at", now).map(wake),
-      next: (rows("SELECT MIN(at) FROM alarms WHERE at > ?", now)[0]?.[0] ?? undefined) as number | undefined,
+      due: rows("SELECT kind, id, name, at FROM held WHERE at IS NOT NULL AND at <= ? ORDER BY at", now).map((row) => ({ ...one(row), at: Number(row[3]) })),
+      next: (rows("SELECT MIN(at) FROM held WHERE at > ?", now)[0]?.[0] ?? undefined) as number | undefined,
     }),
-    all: () => rows("SELECT kind, id, name, at FROM alarms").map(wake),
+    all: () => rows("SELECT kind, id, name, at FROM held").map(one),
     confirmed: () => db.confirmed(),
   };
 }
 
+/** How many statements ran, and how many of them ended a transaction. */
+export const ran = { statements: 0, commits: 0 };
+
 export function fileDatabase(path: string, settings = ""): Database {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;" + settings);
-  const prepared = new Map<string, StatementSync>();
-  const total = db.prepare("SELECT total_changes() AS n");
-  const changes = () => total.get()?.["n"] as number;
-  const statement = (sql: string): StatementSync => {
+  type Kept = { statement: StatementSync; columns: Array<string>; isRead: boolean };
+  const prepared = new Map<string, Kept>();
+  const drop = () => {
+    for (const { statement } of prepared.values()) {
+      (statement as StatementSync & { close(): void }).close();
+    }
+    prepared.clear();
+  };
+  const kept = (sql: string): Kept => {
     const known = prepared.get(sql);
     if (known !== undefined) {
       return known;
     }
-    const made = db.prepare(sql);
-    made.setReturnArrays(true);
+    const statement = db.prepare(sql);
+    statement.setReturnArrays(true);
+    const made = { statement, columns: statement.columns().map(({ name }) => name), isRead: /^\s*(SELECT|PRAGMA)\b/i.test(sql) };
     if (prepared.size > 500) {
-      for (const statement of prepared.values()) {
-        (statement as StatementSync & { close(): void }).close();
-      }
-      prepared.clear();
+      drop();
     }
     prepared.set(sql, made);
     return made;
   };
+  const totalChanges = () => kept("SELECT total_changes()").statement.all()[0] as unknown as [number];
+  const first = (sql: string) => (kept(sql).statement.all()[0] as unknown as [number])[0];
+  let pageSize: number | undefined;
   return {
     all: (sql, bindings) => {
-      const before = changes();
-      const made = statement(sql);
-      const rows = made.all(...(bindings as Array<string>)) as unknown as Array<Array<Value>>;
-      return { columns: made.columns().map(({ name }) => name), rows, changes: changes() - before };
+      ran.statements++;
+      const { statement, columns, isRead } = kept(sql);
+      if (columns.length === 0) {
+        // Nothing comes back, so SQLite says by itself how many rows it changed.
+        return { columns, rows: [], changes: Number(statement.run(...(bindings as Array<string>)).changes) };
+      }
+      const before = isRead ? 0 : totalChanges()[0];
+      const rows = statement.all(...(bindings as Array<string>)) as unknown as Array<Array<Value>>;
+      return { columns, rows, changes: isRead ? 0 : totalChanges()[0] - before };
     },
-    script: (sql) => db.exec(sql),
+    script: (sql) => {
+      ran.statements++;
+      ran.commits += Number(sql === "COMMIT");
+      sql.includes(";") ? db.exec(sql) : kept(sql).statement.run();
+    },
     confirmed: () => undefined,
     get size() {
-      const of = (what: string) => Object.values(db.prepare(`PRAGMA ${what}`).get() ?? {})[0] as number;
-      return of("page_count") * of("page_size");
+      pageSize ??= first("PRAGMA page_size");
+      return first("PRAGMA page_count") * pageSize;
     },
     quiet: () => {
-      for (const statement of prepared.values()) {
-        (statement as StatementSync & { close(): void }).close();
-      }
-      prepared.clear();
+      drop();
       db.exec("PRAGMA shrink_memory");
     },
     close: () => db.close(),

@@ -45,14 +45,14 @@ const fromWire = (value: Any): Any =>
   value?.["\0"] === "Request"
     ? new Request(value.url, { method: value.method, headers: value.headers, body: value.body, redirect: "manual" })
     : value;
-const errorToWire = (error: Any) =>
+export const errorToWire = (error: Any) =>
   error instanceof Error
     ? { ...error, name: error.name, message: error.message, stack: error.stack }
     : { message: String(error), name: "Error" };
-const errorFromWire = (of: Any) => Object.assign(new Error(of.message), of);
-const isRefused = (error: Any) =>
+export const errorFromWire = (of: Any) => Object.assign(new Error(of.message), of);
+export const isRefused = (error: Any) =>
   ["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"].includes(error?.cause?.code ?? error?.code);
-const lostOnTheWay = (why: unknown) =>
+export const lostOnTheWay = (why: unknown) =>
   Object.assign(new Error("The object's server ended during the call", { cause: why }), { retryable: true });
 
 export const encoded = async (call: Call) => serialize({ ...call, args: await Promise.all(call.args.map(toWire)) });
@@ -71,17 +71,34 @@ export const reaches = (peer: Peer, key: string): Promise<boolean> =>
     () => false,
   );
 
+/** How many calls went to other servers, and how long they took together. */
+export const sent = { calls: 0, ms: 0 };
+
 /** Makes `call` on `peer`. */
 export async function callAt(peer: Peer, key: string, call: Call): Promise<Any> {
-  const [first] = call.args;
-  const body = await encoded(call);
-  if (call.method === "fetch" && first instanceof Request && first.headers.get("upgrade")?.toLowerCase() === "websocket") {
-    return await socketAt(peer, key, body, first.headers.get("sec-websocket-protocol"));
+  const from = performance.now();
+  try {
+    return await callTo(peer, key, call);
+  } finally {
+    sent.calls++;
+    sent.ms += performance.now() - from;
   }
-  const answer = await plainFetch(`${peer.address}/__host/call`, { method: "POST", headers: { [KEY]: key }, body }).catch((error) => {
-    throw isRefused(error) ? new NotThere(true) : lostOnTheWay(error);
-  });
-  return await answered(answer.headers.get(RESULT), answer.headers, answer.body, async () => Buffer.from(await answer.arrayBuffer()));
+}
+
+const wires = new Map<string, (call: Call) => Promise<Any>>();
+
+async function callTo(peer: Peer, key: string, call: Call): Promise<Any> {
+  const [first] = call.args;
+  if (call.method === "fetch" && first instanceof Request && first.headers.get("upgrade")?.toLowerCase() === "websocket") {
+    return await socketAt(peer, key, await encoded(call), first.headers.get("sec-websocket-protocol"));
+  }
+  let wire = wires.get(peer.id);
+  if (wire === undefined) {
+    const { wireTo } = await import("./wire.ts");
+    wire = wires.get(peer.id) ?? wireTo(peer, key);
+    wires.set(peer.id, wire);
+  }
+  return await wire(call);
 }
 
 async function answered(kind: string | null, headers: Headers, body: ReadableStream<Uint8Array> | null, whole: () => Promise<Buffer>) {

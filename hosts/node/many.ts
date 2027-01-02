@@ -26,6 +26,9 @@ for (let one = 0; one < Number(count); one++) {
 }
 createServer((from) => {
   const to = connect(ports[Math.floor(Math.random() * ports.length)] ?? 0, "127.0.0.1");
+  // Otherwise a small write waits up to 40 ms for the one before it to be acknowledged.
+  from.setNoDelay(true);
+  to.setNoDelay(true);
   from.pipe(to).pipe(from);
   from.once("error", () => to.destroy());
   to.once("error", () => from.destroy());

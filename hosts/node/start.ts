@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { type Duplex, Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
-import { answerOf, bridge, decoded, isKey, MAX_MESSAGE } from "./calls.ts";
-import { place } from "./place.ts";
+import { answerOf, bridge, decoded, isKey, MAX_MESSAGE, sent } from "./calls.ts";
+import { ran } from "./disk.ts";
+import { place, stored } from "./place.ts";
+import { serveWire } from "./wire.ts";
 import { assets, bucket, provide } from "./names.ts";
 import { ObjectHost, stateless } from "./objects.ts";
 import { LocalSocket } from "./sockets.ts";
@@ -138,6 +140,11 @@ handle = async (incoming, outgoing) => {
 
 const upgrades = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
 upgrade = async (incoming, socket, first) => {
+  if (incoming.url === "/__host/wire" && isFromPeer(incoming)) {
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: host-wire\r\n\r\n");
+    serveWire(socket, first, (call) => host.serve(call));
+    return;
+  }
   try {
     const isPeer = incoming.url === "/__host/socket" && isFromPeer(incoming);
     let joined: Response | undefined;
@@ -172,7 +179,8 @@ if (process.env["HOST_STATS"]) {
   setInterval(() => {
     const { rss, heapUsed, heapTotal, external, arrayBuffers } = process.memoryUsage();
     const spaces = getHeapSpaceStatistics().filter((one) => one.space_size > 2 ** 20).map((one) => `${one.space_name.replace("_space", "")} ${mb(one.space_used_size)}/${mb(one.space_size)}`);
-    console.error(`stats live=${host.live} rss=${mb(rss)} heap=${mb(heapUsed)}/${mb(heapTotal)} external=${mb(external)} buffers=${mb(arrayBuffers)} ${spaces.join(", ")}${process.env["HOST_HELD"] ? ` ${host.held.join("; ")}` : ""}`);
+    console.error(`stats live=${host.live} sent=${sent.calls} in ${Math.round(sent.ms)} ms statements=${ran.statements} commits=${ran.commits} rss=${mb(rss)} heap=${mb(heapUsed)}/${mb(heapTotal)} external=${mb(external)} buffers=${mb(arrayBuffers)} ${spaces.join(", ")}${process.env["HOST_HELD"] ? ` ${host.held.join("; ")}` : ""}`);
+    process.env["HOST_STORED"] && console.error(`stored ${Object.entries(stored).map(([kind, { count, ms }]) => `${kind}: ${count} in ${Math.round(ms)} ms`).join(", ")}`);
   }, Number(process.env["HOST_STATS"])).unref();
 }
 const collect: (() => void) | undefined = (globalThis as Any).gc;
