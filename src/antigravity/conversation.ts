@@ -370,7 +370,6 @@ export async function answerContent(
   return blocks;
 }
 
-/** The tools the CLI is given beside its own. */
 /** The tools that `tool_search` loaded in `messages`, which the CLI calls with `call_tool`. */
 export function loadedBySearch(messages: ReadonlyArray<Message>): Set<string> {
   const loaded = new Set<string>();

@@ -335,6 +335,7 @@ describe("the Antigravity bridge", () => {
       from: 2,
     });
     expect(without(await second.untilEnd(2))).toEqual([
+      { type: "session", session: "resumed", agy: "the bridge started" },
       { type: "text", text: "You said: hello again" },
       { type: "end", stop: "end" },
     ]);
@@ -360,6 +361,7 @@ describe("the Antigravity bridge", () => {
       type: "session",
       session: "new",
       why: "agy could not take it up again: Session not found: session-1",
+      agy: "the bridge started",
     });
     expect(said?.["text"]).toBe(
       "You said: This conversation began before this session. What was said so far:\n\n" +
@@ -379,6 +381,7 @@ describe("the Antigravity bridge", () => {
     const second = await bridge(dir, { STAND_IN_NO_RESUME: "1" });
     await second.turn("two", "more");
     expect(without(await second.untilEnd(2))).toEqual([
+      { type: "session", session: "resumed", agy: "the bridge started" },
       { type: "text", text: "You said: more" },
       { type: "end", stop: "end" },
     ]);
@@ -753,13 +756,13 @@ describe("the Antigravity bridge", () => {
     await warm.turn("one", [{ request: { input: 100, output: 1 } }], { instructions: "A" });
     const seeded = await warm.untilEnd();
     expect((await warm.call("POST", "/compact")).status).toBe(200);
-    await warm.turn("two", "hi", { instructions: "B" });
+    await warm.turn("two", "hi", { instructions: "A\n\n<connectors>\nLinear\n</connectors>" });
     expect(without(await warm.untilEnd(seeded.length))).toContainEqual({
       type: "session",
       session: "applied",
       why: "agy compacted the conversation",
       changed: ["instructions"],
-      where: "the start",
+      where: "<connectors>",
     });
     expect((await call("GET", "/health")).json).toMatchObject({ protocol: 2, isWarm: false });
   });

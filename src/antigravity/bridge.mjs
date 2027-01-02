@@ -410,6 +410,8 @@ let agy = null;
 let agyStarting = null;
 /** Why the next `agy` starts: the first of this bridge, or what ended the one before. */
 let startsBecause = process.env["BRIDGE_STARTED_BECAUSE"] ?? "the bridge started";
+/** Why the running `agy` started, until a session is opened in it. */
+let startedBecause = null;
 let liveSession = null;
 /** What the live session was opened with, and what its model has been told of changes since, in the prompt. */
 let opened = null;
@@ -454,6 +456,7 @@ function startAgy() {
       throw error;
     }
     agy = started;
+    startedBecause = startsBecause;
     log(`agy ${started.version} answered initialize`);
     return started;
   })().finally(() => {
@@ -529,7 +532,11 @@ async function reopenSession(params) {
 /** The heading or tag of the part of `text` that its line `index` is in. */
 function partOf(text, index) {
   const lines = text.split("\n");
-  for (let at = Math.min(index, lines.length - 1); at >= 0; at--) {
+  let first = Math.min(index, lines.length - 1);
+  while (first + 1 < lines.length && lines[first].trim() === "") {
+    first++;
+  }
+  for (let at = first; at >= 0; at--) {
     const heading = /^(<[\w-]+>|#{1,4} .+)$/.exec(lines[at].trim());
     if (heading) {
       return heading[1].slice(0, 80);
@@ -647,11 +654,11 @@ async function ensureSession(instructions, tools = state.tools, hasHistory = fal
     }
     liveSession = null;
   }
-  let started;
   if (!agy) {
-    started = startsBecause;
     await startAgy();
   }
+  const started = startedBecause ?? undefined;
+  startedBecause = null;
   const params = sessionParams(instructions, tools);
   const why =
     state.session === null ? (state.newBecause ?? NO_SESSION) : await reopenSession(params);
