@@ -6912,6 +6912,101 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("crosses between Focus and Threads with one cloud that is never cut off or gone, also when pressed again on the way", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 812 });
+    await during(async () => {
+      await until(`document.querySelector(".focus .hero") !== null`);
+      const { value } = await page.run(`(async () => {
+        const main = document.querySelector("main");
+        const frame = () => new Promise(requestAnimationFrame);
+        const press = (to) =>
+          [...document.querySelectorAll(".place-switch")]
+            .findLast((one) => one.closest("[data-under]") === null)
+            .querySelector('[data-to="' + to + '"]')
+            .click();
+        const clouds = () =>
+          [...document.querySelectorAll("[data-cloud-home], .menu-cloud")].filter(
+            (one) =>
+              one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+              (main.dataset.crossing !== undefined || !one.matches("main:has(> .place) > .list *")),
+          );
+        const wrong = [];
+        let widths = [];
+        const look = () => {
+          const seen = clouds();
+          const marks = new Set([...document.querySelectorAll(".place-switch > i")].map((one) => Math.round(one.getBoundingClientRect().left)));
+          if (seen.length !== 1) {
+            wrong.push(seen.length + " clouds");
+          }
+          if (marks.size !== 1) {
+            wrong.push("marks apart: " + [...marks].join());
+          }
+          for (const one of seen) {
+            const { left, top, width } = one.getBoundingClientRect();
+            widths.push(width);
+            if (left < 0 || top < 0) {
+              wrong.push("cloud past the edge: " + [left, top].map(Math.round).join());
+            }
+            if (main.dataset.crossing !== undefined && one.closest("[data-menu-button]") !== null) {
+              wrong.push("the cloud that flies is in the button, which cuts it off");
+            }
+          }
+          const upper = document.querySelector("main > .place");
+          const hides = (one) => getComputedStyle(one).backgroundColor !== "rgba(0, 0, 0, 0)";
+          if (
+            main.dataset.crossing !== undefined &&
+            (!document.querySelector(".list").checkVisibility({ visibilityProperty: true }) || hides(upper) || hides(upper.firstElementChild))
+          ) {
+            wrong.push("nothing under the sky that fades");
+          }
+        };
+        const crosses = async (...presses) => {
+          widths = [];
+          let crossed = false;
+          for (const to of presses) {
+            press(to);
+            await Promise.resolve();
+            crossed ||= main.dataset.crossing === to;
+            look();
+            for (const from = performance.now(); performance.now() - from < 80; ) {
+              await frame();
+              look();
+            }
+          }
+          while (main.dataset.crossing !== undefined) {
+            await frame();
+            look();
+          }
+          look();
+          const jump = Math.max(...widths) - Math.min(...widths);
+          return { crossed, at: location.pathname, grew: jump > 20, places: document.querySelectorAll("main > .place").length };
+        };
+        const result = {
+          leaves: await crosses("threads"),
+          comes: await crosses("focus"),
+          turnsBack: await crosses("threads", "focus"),
+          fast: await crosses("threads", "focus", "threads", "focus", "threads"),
+        };
+        press("focus");
+        await Promise.resolve();
+        document.querySelector(".focus [data-menu-button]").click();
+        await frame();
+        const menu = { open: main.dataset.menu, crossing: main.dataset.crossing ?? "none" };
+        return { ...result, menu, wrong: [...new Set(wrong)] };
+      })()`);
+      const focus = { crossed: true, at: "/focus", grew: true, places: 1 };
+      const threads = { crossed: true, at: "/", grew: true, places: 0 };
+      expect(value).toEqual({
+        leaves: threads,
+        comes: focus,
+        turnsBack: { ...focus, grew: expect.any(Boolean) },
+        fast: { ...threads, grew: expect.any(Boolean) },
+        menu: { open: "open", crossing: "none" },
+        wrong: [],
+      });
+    });
+  });
+
   it("opens the phone menu on Focus and Home even when an iOS switch tap fires click with detail 0", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {

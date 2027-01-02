@@ -157,7 +157,7 @@ const framesOf = (stack: string): string =>
     .join("\n");
 
 const layoutState =
-  /^data-(?:(?:inside|over|from-list|menu-cut|menu-peek|dragging-new)=|nav=(?:forward|back)|place=(?:focus|threads|scheduled|archive)|peek=(?:list|place)?|menu=open|cloud-out=(?:under|over)|color-scheme=(?:light|dark))$/;
+  /^data-(?:(?:inside|over|from-list|menu-cut|menu-peek|dragging-new)=|nav=(?:forward|back)|place=(?:focus|threads|scheduled|archive)|peek=(?:list|place)?|menu=open|cloud-out=(?:under|over)|crossing=(?:focus|threads)|color-scheme=(?:light|dark))$/;
 
 const place = (element: Element | null): Array<number> | null => {
   if (element === null) {

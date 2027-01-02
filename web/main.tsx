@@ -59,6 +59,8 @@ import { useCardsAhead } from "./cards-ahead.ts";
 import { MediaShown } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
+import { useCrossing } from "./crossing.ts";
+import type { Crossing } from "./crossing.ts";
 import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
@@ -270,6 +272,7 @@ function MenuShell({
   under,
   needs,
   counts,
+  crossing,
   toggleRef,
   children,
 }: {
@@ -281,6 +284,7 @@ function MenuShell({
   under: Place;
   needs: number;
   counts: MenuCounts;
+  crossing: Crossing | undefined;
   toggleRef: RefObject<() => void>;
   children: ReactNode;
 }) {
@@ -325,6 +329,7 @@ function MenuShell({
         data-inside={isInside ? "" : undefined}
         data-over={isOver ? "" : undefined}
         data-place={under}
+        data-crossing={crossing}
         data-menu={menu.isOpen ? "open" : undefined}
         data-menu-cut={menu.isAtOnce ? "" : undefined}
         // A jump to a heading also scrolls what hides its overflow, and nobody could scroll that back.
@@ -516,8 +521,12 @@ function Page() {
   const shown = opensOnFocus ? "focus" : route.place;
   useCardsAhead(items, shown, focusAt);
   const under = shown ?? (narrow ? lastPlace() : "threads");
+  const main = useRef<HTMLElement>(null);
+  const crossing = useCrossing(main);
+  const isLeaving = crossing === "threads" && under === "threads";
+  const upper = isLeaving ? "focus" : under;
   const opened = useOpened(agents, route.id, now, !narrow || under === "threads");
-  if (under !== "focus" && focusAt !== undefined) {
+  if (upper !== "focus" && focusAt !== undefined) {
     setFocusAt(undefined);
   }
   const [isFocusOpen, setFocusOpen] = useState(false);
@@ -537,7 +546,6 @@ function Page() {
   }, [hasAgents]);
   useSaidKept(hasAgents);
   const newKey = `${route.fresh} ${route.project ?? ""}`;
-  const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
     route.id !== undefined &&
@@ -565,13 +573,13 @@ function Page() {
     [sections],
   );
   const projects = useMemo(
-    () => (under === "focus" ? projectsIn(sections) : []),
-    [sections, under],
+    () => (upper === "focus" ? projectsIn(sections) : []),
+    [sections, upper],
   );
   const mood: Mood =
     items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
   const placeShown = () => {
-    switch (under) {
+    switch (upper) {
       case "threads":
         return null;
       case "focus":
@@ -584,7 +592,7 @@ function Page() {
             models={models}
             approvals={approvals}
             problem={problem}
-            isShown={!isOver}
+            isShown={!isOver && !isLeaving}
             isReady={agents !== undefined}
             onOpen={markFocusOpen}
             onLook={setFocusAt}
@@ -620,6 +628,7 @@ function Page() {
         under={under}
         needs={items.length}
         counts={counts}
+        crossing={crossing}
         toggleRef={toggleMenuRef}
       >
         <Palette agents={agents ?? EMPTY_AGENTS} selected={route.id} />
@@ -640,13 +649,17 @@ function Page() {
             refresh={refresh}
           />
         )}
-        {under !== "threads" && (
-          <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
-            <MediaShown value={!isOver}>
+        {upper !== "threads" && (
+          <div
+            className="place"
+            data-under={isOver || isLeaving ? "" : undefined}
+            inert={isOver || isLeaving}
+          >
+            <MediaShown value={!isOver && !isLeaving}>
               {/* React keeps the previous screen of a Suspense boundary, hidden with its open dialog, while the next one loads. */}
               <Suspense
-                key={under}
-                fallback={<LoadingView title={title} isSky={under === "focus"} />}
+                key={upper}
+                fallback={<LoadingView title={title} isSky={upper === "focus"} />}
               >
                 {placeShown()}
               </Suspense>

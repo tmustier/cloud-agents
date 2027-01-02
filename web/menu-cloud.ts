@@ -1,14 +1,13 @@
 import { BLINK, BLINK_MS } from "./cloud-acts.ts";
+import { settleIn } from "./flight.ts";
 import { prefersReducedMotion } from "./held.tsx";
 import { endSlide } from "./hooks.ts";
 import { hasJustBegun } from "./just-begun.ts";
 
 const MENU_OUT = "--menu-out";
-// agent-default (not a user rule): 2026-12-31 — Thomas picked "Puffs up" of four ways for the cloud to go to the menu. How far it swells past its size and settles there, how it tucks itself in again, and how soon before it is there the swell begins, are those of the mock-up he picked it in.
+// agent-default (not a user rule): 2026-12-31 — Thomas picked "Puffs up" of four ways for the cloud to go to the menu. How far it swells past its size and settles there, and how soon before it is there the swell begins, are those of the mock-up he picked it in.
 const PUFF = ["1 1", "1.17 1.12", "0.96 1.03", "1.03 0.99", "1 1"];
 const PUFF_MS = 460;
-const TUCK = ["1 1", "0.86 1.1", "1.06 0.96", "1 1"];
-const TUCK_MS = 260;
 const EARLY_MS = 60;
 // agent-default (not a user rule): 2026-12-31 — how far its eyes go after the screen that leaves, in the units of its drawing, and how long after it is there it blinks.
 const GLANCE = 3;
@@ -555,11 +554,11 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
     stopCardObserver(main);
     clearHidden(main);
     const cloud = cloudOf(main);
-    const home = screenOf(main)?.querySelector("[data-cloud-home]");
+    const home = screenOf(main)?.querySelector<HTMLElement>("[data-cloud-home]");
     if (cloud?.dataset["puffed"] !== undefined) {
       delete cloud.dataset["puffed"];
-      if (!prefersReducedMotion()) {
-        home?.animate(framesOf(TUCK, FOOT), { duration: TUCK_MS, easing: "ease-out" });
+      if (home) {
+        settleIn(home);
       }
     }
   }

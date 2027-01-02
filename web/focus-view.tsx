@@ -41,6 +41,7 @@ import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Small, Views } from "./decision.tsx";
 import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
+import { crossTo } from "./crossing.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
 import { cardOf, hasBrief, pruneKeys, sinceOf } from "./focus.ts";
 import type { Item, Looked } from "./focus.ts";
@@ -52,7 +53,6 @@ import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
 import {
   go,
-  showInstead,
   useAction,
   useAnswer,
   useJustCounted,
@@ -374,7 +374,7 @@ function FocusViewScreen({
             <p className="quiet">
               {working.length > 0 ? `${working.length} working` : "No agent is working"}
             </p>
-            <Button hierarchy="secondary" className="only-narrow" onClick={() => go("/")}>
+            <Button hierarchy="secondary" className="only-narrow" onClick={seeThreads}>
               See threads
             </Button>
           </div>
@@ -402,9 +402,11 @@ export const FocusView = deferCovered("focus", FocusViewScreen, (a, b) => !a.isS
 
 const startNew = () => go("/new");
 
+const seeThreads = () => crossTo("threads", go);
+
 const showThreads = () => {
   if (location.pathname === PLACE_PATHS.focus) {
-    showInstead(PLACE_PATHS.threads);
+    crossTo("threads");
   }
 };
 

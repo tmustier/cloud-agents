@@ -12,6 +12,8 @@ import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "re
 import { flushSync } from "react-dom";
 import { Cloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
+import { crossTo, endCrossing } from "./crossing.ts";
+import type { Crossing } from "./crossing.ts";
 import { useFlight } from "./flight.ts";
 import { tickDrag, ticksWhileHeld } from "./haptics.ts";
 import type { HeldTicks } from "./haptics.ts";
@@ -117,33 +119,37 @@ function PlaceLink({
   );
 }
 
-const SWITCH = LINKS.filter(({ place }) => place === "focus" || place === "threads");
+const SWITCH = [
+  { place: "focus", name: "Focus", Icon: FocusIcon },
+  { place: "threads", name: "Threads", Icon: ThreadsIcon },
+] as const;
 
-export function PlaceSwitch({ place, needs }: { place: Place; needs: number }) {
+export function PlaceSwitch({ place, needs }: { place: Crossing; needs: number }) {
   return (
     <nav className="place-switch" aria-label="Focus and Threads">
-      {SWITCH.map(({ place: to, name, Icon }) => {
-        const waits = to === "focus" && to !== place ? needs : 0;
-        return (
-          <a
-            key={to}
-            href={PLACE_PATHS[to]}
-            aria-label={waits > 0 ? `${name}, ${waits} for you` : name}
-            aria-current={to === place ? "page" : undefined}
-            onClick={(event) => {
-              if (!event.metaKey && !event.ctrlKey) {
-                event.preventDefault();
-                if (to !== place) {
-                  showInstead(PLACE_PATHS[to]);
-                }
+      <i />
+      {SWITCH.map(({ place: to, name, Icon }) => (
+        <a
+          key={to}
+          href={PLACE_PATHS[to]}
+          data-to={to}
+          aria-label={
+            to === "focus" && place !== "focus" && needs > 0 ? `${name}, ${needs} for you` : name
+          }
+          aria-current={to === place ? "page" : undefined}
+          onClick={(event) => {
+            if (!event.metaKey && !event.ctrlKey) {
+              event.preventDefault();
+              if (to !== place) {
+                crossTo(to);
               }
-            }}
-          >
-            <Icon />
-            {waits > 0 && <span className="count">{waits}</span>}
-          </a>
-        );
-      })}
+            }
+          }}
+        >
+          <Icon />
+          {to === "focus" && needs > 0 && <span className="count">{needs}</span>}
+        </a>
+      ))}
     </nav>
   );
 }
@@ -592,7 +598,10 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     () =>
       isOn
         ? {
-            openForPick: () => flushSync(() => setWants({ isOpen: true, isAtOnce: false })),
+            openForPick: () => {
+              endCrossing();
+              flushSync(() => setWants({ isOpen: true, isAtOnce: false }));
+            },
             moveTo: (y) => mark(menuItemAt(main.current, y)),
             finishAt: (y) => {
               const item = menuItemAt(main.current, y);
@@ -736,7 +745,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       start: (target) => {
         const wasOpen = latest.current;
         const screen = element.querySelector<HTMLElement>(
-          ":scope > .place, :scope:not([data-inside]) > .list",
+          ":scope > .place:not([data-under]), :scope:not([data-inside]) > .list",
         );
         const isIn =
           wasOpen || (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
@@ -760,6 +769,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       move: (swipe, by, point) => {
         swipe.lastPoint = point;
         if (element.dataset["menuPeek"] === undefined) {
+          endCrossing();
           menu = element.querySelector<HTMLElement>(":scope > .place-menu");
           width = menu?.offsetWidth ?? 1;
           count = menu?.querySelector<HTMLElement>(".count[data-asks]") ?? null;
@@ -832,10 +842,10 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       endPeek();
     };
   }, [main, isOn, picker]);
-  const toggle = useCallback(
-    () => setWants(({ isOpen }) => ({ isOpen: !isOpen, isAtOnce: false })),
-    [],
-  );
+  const toggle = useCallback(() => {
+    endCrossing();
+    setWants(({ isOpen }) => ({ isOpen: !isOpen, isAtOnce: false }));
+  }, []);
   useEffect(() => {
     if (!isOpen) {
       return undefined;

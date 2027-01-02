@@ -33,7 +33,7 @@ Below the places, Search opens [Search](../global/palette-and-shortcuts.md) over
 
 ### The switch at the foot
 
-On a phone, Focus and Threads each have a switch at bottom left: the icons of the two, the one on screen marked. Pressing the other shows it in place of this one, as the menu does. In Threads, Focus has the number of its cards as a badge on its icon, so the switch is the same size in both places. It is there because most trips through the menu were between these two: 193 of 236 picks in four days of Thomas's use, each through the top-left corner and the top two lines of the menu. Scheduled and Archive have no switch; the menu leads back from them. On a phone on its side the switch stands upright at bottom left of Focus, with the pager above it. Narrower than 360 px the pager has its count without the arrows, and a swipe on the card turns it.
+On a phone, Focus and Threads each have a switch at bottom left: the icons of the two, the one on screen marked. Pressing the other shows it in place of this one, as the menu does. The two cross over in under half a second: the mark slides to the other icon, the cloud flies between its spot in Focus and the bar, and the sky fades over the list, which shows through at once. Nothing is blank in between, and pressing again on the way turns each part back from where it is. “See threads” under “All clear” does the same. Opening the menu or a thread meanwhile ends the crossing at once; with reduced motion there is none. In Threads, Focus has the number of its cards as a badge on its icon, so the switch is the same size in both places. It is there because most trips through the menu were between these two: 193 of 236 picks in four days of Thomas's use, each through the top-left corner and the top two lines of the menu. Scheduled and Archive have no switch; the menu leads back from them. On a phone on its side the switch stands upright at bottom left of Focus, with the pager above it. Narrower than 360 px the pager has its count without the arrows, and a swipe on the card turns it.
 
 From 860 px there is no menu. Focus, Scheduled and Archive are links above the list, and Models, Cost and Settings sit below it.
 
@@ -115,7 +115,7 @@ stateDiagram-v2
     Chat --> Focus: swipe right
 ```
 
-Source: `web/places.ts`, `web/menu.tsx`, `web/menu-cloud.ts`, `web/focus.ts`, `web/focus-view.tsx`, `web/card-reply.tsx`, `web/since-asked.ts`, `src/since-asked.ts`, `web/scheduled.ts`, `web/scheduled-view.tsx`, `web/sky.tsx`, `web/sky-motion.ts`, `web/sky-colors.ts`, `web/archive-view.tsx`, `web/main.tsx`, `web/places.css`.
+Source: `web/places.ts`, `web/menu.tsx`, `web/menu-cloud.ts`, `web/crossing.ts`, `web/flight.ts`, `web/focus.ts`, `web/focus-view.tsx`, `web/card-reply.tsx`, `web/since-asked.ts`, `src/since-asked.ts`, `web/scheduled.ts`, `web/scheduled-view.tsx`, `web/sky.tsx`, `web/sky-motion.ts`, `web/sky-colors.ts`, `web/archive-view.tsx`, `web/main.tsx`, `web/places.css`.
 
 ## Edge cases
 
