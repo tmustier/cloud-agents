@@ -220,7 +220,12 @@ const homeScreenIcons: Plugin = {
   },
 };
 
-/** Files the service worker needs for a complete page, without the readers. The browser picks fallback fonts by glyph and device. */
+/**
+ * Files the service worker needs for a complete page, without the readers, the terminal and the colours of code. The
+ * browser picks fallback fonts by glyph and device. The page waits for the Markdown renderer before it draws: an iPhone
+ * asks the network again on every reload for a file that isn't kept.
+ */
+const notKept = /\.(?:map|woff2)$|\/(?!fast_render-)[^/]+\.wasm$/;
 const namedFiles: Plugin = {
   name: "named-files",
   apply: "build",
@@ -228,9 +233,7 @@ const namedFiles: Plugin = {
     order: "post",
     handler: (html, { bundle = {} }) => {
       const files = Object.keys(bundle).flatMap((file) =>
-        /^assets\/[^/]+$/.test(file) && !file.endsWith(".map") && !/\.(?:woff2|wasm)$/.test(file)
-          ? [`/${file}`]
-          : [],
+        /^assets\/[^/]+$/.test(file) && !notKept.test(file) ? [`/${file}`] : [],
       );
       // Vite hoists these above the opening cloud and emits dependency styles first. Keep the import
       // order from main.tsx, and the script last: WebKit can run it before a later stylesheet arrives.

@@ -78,9 +78,14 @@ async function page(change?: "hooks.ts" | "page.css") {
   expect(files.length).toBeGreaterThan(0);
   expect(files.toSorted()).toEqual(
     [...sizes.keys()]
-      .filter((path) => /^\/assets\/[^/]+$/.test(path) && !/\.(?:woff2|wasm)$/.test(path))
+      .filter(
+        (path) =>
+          /^\/assets\/[^/]+$/.test(path) &&
+          (!/\.(?:woff2|wasm)$/.test(path) || path.startsWith("/assets/fast_render-")),
+      )
       .sort(),
   );
+  expect(files).toContainEqual(expect.stringMatching(/^\/assets\/fast_render-[\w-]+\.wasm$/));
   const shell = new Map<string, number>();
   for (const file of files) {
     expect(webRequest(new URL(file, "https://agents.example"))).toEqual({ kind: "file" });
