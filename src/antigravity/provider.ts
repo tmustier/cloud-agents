@@ -170,9 +170,9 @@ const causeOf = ({ session, changed }: SessionEvent): RequestUsage["cause"] | un
   return "restarted";
 };
 
-class Stretch {
+export class Stretch {
   readonly #model: Model<string>;
-  readonly #host: AntigravityHost;
+  readonly #host: Pick<AntigravityHost, "noted">;
   readonly #epoch: string;
   #usage: Usage | undefined;
   readonly #requests: Array<RequestUsage> = [];
@@ -180,7 +180,7 @@ class Stretch {
   context: number | undefined;
   size: number | undefined;
 
-  constructor(model: Model<string>, host: AntigravityHost, epoch: string) {
+  constructor(model: Model<string>, host: Pick<AntigravityHost, "noted">, epoch: string) {
     this.#model = model;
     this.#host = host;
     this.#epoch = epoch;
@@ -213,11 +213,14 @@ class Stretch {
   used(given: { [field: string]: number }, isRequest: boolean, seq: number): void {
     const usage = usageOf(given);
     this.#usage = addPiUsage(this.#usage, usage);
-    if (!isRequest) {
-      return;
-    }
     const priced = { ...usage, cost: { ...usage.cost } };
     calculateCost(this.#model, priced);
+    const size = this.size ?? this.#model.contextWindow;
+    const read = priced.input + priced.cacheRead + priced.cacheWrite;
+    if (!isRequest) {
+      this.#checkSize(priced, read, size, seq, "one count of usage");
+      return;
+    }
     const { input, output, cacheRead, cacheWrite, reasoning, cost } = priced;
     const cause = this.#session?.cause;
     const request: RequestUsage = {
@@ -231,14 +234,17 @@ class Stretch {
     };
     this.#requests.push(request);
     this.#note(request);
-    const size = this.size ?? this.#model.contextWindow;
-    const read = input + cacheRead + cacheWrite;
+    this.#checkSize(request, read, size, seq, "one request");
+  }
+
+  /** What one request, or one count of a bridge that doesn't tell requests apart, read can't pass its context window. */
+  #checkSize(usage: RequestUsage, read: number, size: number, seq: number, what: string): void {
     if (read > size) {
       this.#host.noted?.({
         place: this.#at(seq),
         kind: "impossible",
-        why: `one request read ${read} tokens, more than the ${size} of the context window`,
-        usage: request,
+        why: `${what} read ${read} tokens, more than the ${size} of the context window`,
+        usage,
         size,
         model: this.#model.id,
       });

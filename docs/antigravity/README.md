@@ -280,14 +280,14 @@ sign-in, until a session's `options` replace them for all of the owner's agents.
 agy's with several tool calls gives a message for each call it runs in turn, of which only the first made a request,
 so the others have none (zero usage), and a stretch whose steps are hidden can hold several. `miss-counter.ts` compares
 request with request, and takes a request after the session was opened anew as the miss cause `restarted` (or
-`instructions`, `tools`). A request that read more than the context window is noted as impossible. The reported `size`
+`instructions`, `tools`). A request that read more than the context window is noted as impossible, and so is any count of usage that did, from a bridge too old to tell requests apart. The reported `size`
 updates the model's `contextWindow` in `antigravityPlan`.
 
 The agent keeps, as `sandbox_events`, each `session` event with the request after it (`agy_session`: what that
 request read anew and cost), each turn's `checked` (`agy_usage`) and impossible counts (`agy_impossible`); those that
 disagree are also logged as errors of the Worker.
 
-Messages of agy's turns from 28 December 2026 to the release of 2 January 2027 are left as they were recorded: those
+Messages of agy's turns from 28 December 2026 to the release of 2 January 2027, and of a bridge started before it until it was replaced (one agent's, whose turn stayed open and was steered until 06:20 UTC), are left as they were recorded: those
 of steered turns are too high (8%, some over the 1,048,576-token window), and those that are zero are mostly the
 further calls of one answer, which were right. Their true counts are in agy's databases, which only the agents'
 machines and their memory in R2 hold, and the transcripts are a record of what was said, so they are not rewritten.

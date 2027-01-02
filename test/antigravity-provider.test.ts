@@ -25,7 +25,7 @@ import { Bridge } from "../src/antigravity/bridge-client.ts";
 import type { BridgeOption } from "../src/antigravity/bridge-client.ts";
 import { historyText } from "../src/antigravity/conversation.ts";
 import { planModels } from "../src/antigravity/models.ts";
-import { antigravityProvider, providerWithoutSteps } from "../src/antigravity/provider.ts";
+import { antigravityProvider, providerWithoutSteps, Stretch } from "../src/antigravity/provider.ts";
 import type {
   AntigravityHost,
   AntigravityNote,
@@ -510,6 +510,35 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect(booked).toMatchObject({ input: 32_000, output: 250, cacheRead: 30_100 });
     expect(notes.filter(({ kind }) => kind === "checked")).toMatchObject([
       { kind: "checked", check: { requests: 2, agrees: true }, model: "deep" },
+    ]);
+  });
+
+  it("notes a count of an older bridge that can't be one step's, as it doesn't tell requests apart", () => {
+    const notes: Array<AntigravityNote> = [];
+    const [model] = planModels({
+      models: [{ id: "deep", name: "Deep" }],
+      contextWindow: 1_048_576,
+    });
+    if (model === undefined) {
+      throw new Error("no model");
+    }
+    const stretch = new Stretch(
+      model,
+      {
+        noted: (note) => {
+          notes.push(note);
+        },
+      },
+      "e1",
+    );
+    stretch.used({ inputTokens: 5000, cachedReadTokens: 400_000 }, false, 3);
+    stretch.used({ inputTokens: 29_113, cachedReadTokens: 2_913_729 }, false, 4);
+    expect(notes).toEqual([
+      expect.objectContaining({
+        kind: "impossible",
+        place: { epoch: "e1", seq: 4 },
+        why: "one count of usage read 2942842 tokens, more than the 1048576 of the context window",
+      }),
     ]);
   });
 
