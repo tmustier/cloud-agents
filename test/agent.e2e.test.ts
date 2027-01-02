@@ -1270,19 +1270,21 @@ describe.concurrent("ephemeral deployment e2e", () => {
       ].join("\n"),
     });
     expect(sent).toBe(200);
+    // The model may make the bash call and the second type_secret together, and the refusal comes first.
     await vi.waitFor(
-      async () =>
+      async () => {
         expect(await transcript(agentId)).toContainEqual(
           expect.objectContaining({
             role: "tool error",
             text: expect.stringContaining("once:password was typed already"),
           }),
-        ),
+        );
+        expect(await resultsOf(agentId)).toContain(`length=${value.length}`);
+      },
       { timeout: 240_000, interval: POLL_MS },
     );
     const results = await resultsOf(agentId);
     expect(results).toContain("Typed into the field with the cursor on localhost");
-    expect(results).toContain(`length=${value.length}`);
     expect(results).toContain("[once:password]");
     expect(results).not.toContain(value);
   });
