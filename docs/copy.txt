@@ -1496,11 +1496,9 @@ Used by cloud-agents itself. Agents can’t read them.
 
 ## web/settings-links.tsx
 
-Anyone with one of these links can read the copy of the thread behind it.
-Delete link
-Open thread
-Share a thread from its menu, and its public link is listed here.
+Anyone with the link can read these threads.
 Shared links
+Threads with a public link are listed here. To create one, open a thread’s menu and choose Share.
 
 ## web/settings-models.tsx
 
@@ -1628,27 +1626,31 @@ Signed in as …
 
 ## web/share-chat.tsx
 
-…, up to …
-Anyone with the link can read …. …
-Anyone with the link can read a copy of this thread as it is now: messages, pictures and files. Steps, such as commands, are left out.
-Copy link
+Add new messages
+Adding new messages…
+Anyone with the public link can read this thread and its files, up to ….
+Anyone with the public link can read this thread and its files. New messages and commands aren’t included.
 Copy private link
-Create link
-Delete link
-For you only
-Needs sign-in
-Public link
-Share link
-Share thread
+Copy public link
+Creating link…
+It will stop working for everyone who has it.
+Open thread
+Share public link
 The link couldn’t be copied.
-The link stops working for everyone. A new one will have another address.
-There are newer messages.
+The link couldn’t be created.
+Turn off
+Turn off public link
+Turn off public link?
+Turning off…
+View shared page
+Works for your workspace
+Works only for you
 
 ## web/sharing.tsx
 
 Let the workspace prompt
 Threads started from it are shared the same way.
-Who can open this thread
+Workspace access
 
 ## web/signed-in.tsx
 

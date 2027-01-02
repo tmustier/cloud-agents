@@ -17,6 +17,7 @@ import { useArchive, usePutOff } from "./away.ts";
 import type { LaterUntil } from "./away.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { lossOf } from "./archive.ts";
+import { Dialog } from "./dialog.tsx";
 import { ticks } from "./haptics.ts";
 import { useClosedByBack, useNarrow } from "./hooks.ts";
 import { ChevronIcon, PinnedIcon } from "./icons.tsx";
@@ -127,34 +128,18 @@ function Sheet({
           }
         }}
       >
-        <BottomSheet title={title} about={name} className="later">
+        <BottomSheet title={title} about={name} className="panel later">
           {children}
         </BottomSheet>
       </Drawer.Root>
     );
   }
   return isOpen ? (
-    <dialog
-      ref={(element) => {
-        if (element?.open === false) {
-          element.showModal();
-        }
-      }}
-      className="later"
-      aria-label={title}
-      onClose={close}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          close();
-        }
-      }}
-    >
-      <div className="choices-until">
-        <h2>{title}</h2>
-        {name}
-        {children}
-      </div>
-    </dialog>
+    <Dialog label={title} className="panel later" onClose={close}>
+      <h2>{title}</h2>
+      {name}
+      {children}
+    </Dialog>
   ) : null;
 }
 

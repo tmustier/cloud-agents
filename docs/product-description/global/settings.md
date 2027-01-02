@@ -126,7 +126,7 @@ Source: `web/sandbox-picker.tsx`, `web/sandbox-choice.ts`, `src/sandbox-provider
 
 ### Shared links
 
-`/settings/links` lists the threads that anyone with their [public link](../chat/sharing.md#public-link) can read, newest first, with how much each shows. Opening one offers its address, “Share link” or “Copy link”, “Open thread” and “Delete link”, which asks again.
+`/settings/links` lists the threads that anyone with their [public link](../chat/sharing.md#public-link) can read, newest first, with how much each shows. Pressing one opens “Share” for it, as in its thread, with “Open thread”.
 
 ### Chrome profiles
 

@@ -122,6 +122,21 @@ async function faultsIn(page: Page, expression: string): Promise<Array<string>> 
   return look();
 }
 
+// agent-default (not a user rule): 2027-01-02 — how long what lies over the page may take to slide away.
+const LEAVES_MS = 2000;
+
+/** What is open over the page goes when a finger taps beside it: with no other way out in sight, the app seems frozen. */
+async function trappedIn(page: Page): Promise<Array<string>> {
+  const { value: at } = await page.run("window.layout.besideWhatIsOpen()");
+  if (!isJsonObject(at)) {
+    return [];
+  }
+  await page.touch("touchStart", Number(at["x"]), Number(at["y"]));
+  await page.touch("touchEnd");
+  const { value: isGone } = await page.run(`window.layout.leaves(${LEAVES_MS})`);
+  return isGone === true ? [] : [`A tap beside ${String(at["name"])} doesn't close it`];
+}
+
 const errorsIn = (page: Page) => page.said().filter((line) => line.includes("s: error:"));
 
 function save(title: string, image: Buffer, isBroken: boolean): string {
@@ -148,15 +163,21 @@ async function report(title: string, page: Page, found: Iterable<string>): Promi
 async function check(one: Example): Promise<boolean> {
   const { screen, width, height } = one;
   const page = await openInChrome(`${origin}${screen.path}`, { width, height }, start(one), false);
+  const isTouched = width < 860 || one.scale === 1.25;
   try {
     const found = new Set<string>();
     try {
-      if (width < 860 || one.scale === 1.25) {
+      if (isTouched) {
         await page.enableTouch();
       }
       await arrive(page, one);
       for (const fault of await faultsIn(page, "window.layout.check()")) {
         found.add(fault);
+      }
+      if (isTouched && found.size === 0 && shots === undefined) {
+        for (const fault of await trappedIn(page)) {
+          found.add(fault);
+        }
       }
     } catch (error) {
       found.add(String(error));

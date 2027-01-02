@@ -1,6 +1,7 @@
 import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
+import { Dialog } from "./dialog.tsx";
 import { PROFILES_DISABLED } from "../src/profile-archive.ts";
 import { answers } from "./answers.ts";
 import { api } from "./api.ts";
@@ -86,16 +87,7 @@ export function ProfileDialog({
     (selected !== NEW || PROFILE_NAME.test(trimmed));
 
   return (
-    <dialog
-      ref={(element) => {
-        if (element?.open === false) {
-          element.showModal();
-        }
-      }}
-      className="share"
-      aria-label="Chrome profile"
-      onClose={onClose}
-    >
+    <Dialog label="Chrome profile" className="share" onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -168,6 +160,6 @@ export function ProfileDialog({
           </button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

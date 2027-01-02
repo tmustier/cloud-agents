@@ -2,6 +2,7 @@ import "./workspace.css";
 import { Button } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { Sharing } from "../src/sharing.ts";
+import { Panel } from "./dialog.tsx";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
@@ -93,48 +94,40 @@ export function ShareDialog({
   const action = useAction();
   const [chosen, setChosen] = useState(sharing);
   return (
-    <dialog
-      ref={(element) => {
-        if (element?.open === false) {
-          element.showModal();
-        }
-      }}
-      className="share"
-      aria-label="Who can open this thread"
-      onClose={onClose}
-    >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (chosen !== sharing) {
-            void action.run(() => onShare(chosen)).then((saved) => saved && onClose());
-          }
-        }}
-      >
-        <h2>Who can open this thread</h2>
-        <SharingChoice
-          name="Who can open this thread"
-          value={chosen}
-          onChange={setChosen}
-          disabled={action.pending}
-        />
-        <p className="quiet">Threads started from it are shared the same way.</p>
-        {chosen === "prompt" && sharing !== "prompt" && (
-          <p className="warning" role="alert">
-            {PROMPT_WARNING}
-          </p>
-        )}
-        <Notice problem={action.problem} />
-        <div className="share-acts">
-          <Button type="submit" disabled={action.pending || chosen === sharing}>
-            {chosen === "prompt" && sharing !== "prompt" ? "Let the workspace prompt" : "Save"}
-          </Button>
-          <button type="button" className="plain" onClick={onClose}>
-            Cancel
-          </button>
-        </div>
-      </form>
-    </dialog>
+    <Panel title="Workspace access" className="share" onClose={onClose}>
+      {(close) => (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (chosen !== sharing) {
+              void action.run(() => onShare(chosen)).then((saved) => saved && close());
+            }
+          }}
+        >
+          <SharingChoice
+            name="Workspace access"
+            value={chosen}
+            onChange={setChosen}
+            disabled={action.pending}
+          />
+          <p className="quiet">Threads started from it are shared the same way.</p>
+          {chosen === "prompt" && sharing !== "prompt" && (
+            <p className="warning" role="alert">
+              {PROMPT_WARNING}
+            </p>
+          )}
+          <Notice problem={action.problem} />
+          <div className="share-main">
+            <Button type="submit" disabled={action.pending || chosen === sharing}>
+              {chosen === "prompt" && sharing !== "prompt" ? "Let the workspace prompt" : "Save"}
+            </Button>
+            <Button type="button" hierarchy="secondary" onClick={close}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </Panel>
   );
 }
 

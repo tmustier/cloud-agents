@@ -8143,24 +8143,24 @@ dialog form {
   gap: 8px;
 }
 
-.later .setup {
+.panel .setup {
   margin-block-start: 16px;
 }
 
-.later .setup ~ .setup {
+.panel .setup ~ .setup {
   margin-block-start: 12px;
 }
 
-.later .quiet.gist {
+.panel .quiet.gist {
   margin: 0;
 }
 
-.later .setup-line > .gist {
+.panel .setup-line > .gist {
   padding-block: 12px;
   white-space: normal;
 }
 
-.later .setup-line > time {
+.panel .setup-line > time {
   flex: none;
   margin-inline-start: auto;
   padding-inline-end: 4px;
@@ -8183,18 +8183,18 @@ dialog form {
   color-scheme: light dark;
 }
 
-dialog.later {
+dialog.panel {
   padding: 20px;
   border-radius: var(--round-card);
 }
 
-dialog.later h2 {
+dialog.panel h2 {
   font-size: var(--text-head);
   font-weight: var(--strong);
 }
 
 @media (hover: hover) {
-  dialog.later button.setup-line:hover {
+  dialog.panel button.setup-line:hover {
     background: var(--fill);
   }
 }
@@ -11039,7 +11039,7 @@ button.number {
 .changes button[data-hierarchy]:not([data-icon-button]),
 .file-page button[data-hierarchy]:not([data-icon-button]),
 .notify button[data-hierarchy]:not([data-icon-button]),
-dialog button[data-hierarchy]:not([data-icon-button]) {
+:is(dialog, .panel) button[data-hierarchy]:not([data-icon-button]) {
   border-radius: var(--round-full);
   padding-inline: 16px;
 }
@@ -11048,7 +11048,7 @@ dialog button[data-hierarchy]:not([data-icon-button]) {
 .list button[data-hierarchy="secondary"]:not([data-icon-button]),
 .changes button[data-hierarchy="secondary"]:not([data-icon-button]),
 .notify button[data-hierarchy="secondary"]:not([data-icon-button]),
-dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
+:is(dialog, .panel) button[data-hierarchy="secondary"]:not([data-icon-button]) {
   --button-fill: var(--fill);
   --button-fill-hover: var(--semantic-color-background-fill-secondary-hover);
   --button-fill-active: var(--semantic-color-background-fill-secondary-active);

@@ -7,6 +7,7 @@ import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
 import { answer, lists } from "./layout-data.ts";
 import { cutOffBox, scrolledAway } from "./cut-off-box.ts";
+import { besideWhatIsOpen, leaves } from "./layout-beside.ts";
 import { checkCorners } from "./layout-corners.ts";
 import { checkInsets } from "./layout-insets.ts";
 import type { Device } from "./devices.ts";
@@ -309,5 +310,7 @@ Object.assign(window, {
     checkWritten: async () => [...(await checkWritten()), ...checkCorners()],
     isWriting,
     countWritable: () => writable().length,
+    besideWhatIsOpen,
+    leaves,
   },
 });

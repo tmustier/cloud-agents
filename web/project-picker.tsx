@@ -7,6 +7,7 @@ import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { FolderOffIcon } from "@earendil-works/elanor-icons-react/folder-off";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { useState } from "react";
+import { Dialog } from "./dialog.tsx";
 import { flushSync } from "react-dom";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
@@ -197,16 +198,7 @@ function NewProject({
   const [name, setName] = useState(named);
   const action = useAction();
   return (
-    <dialog
-      ref={(element) => {
-        if (element?.open === false) {
-          element.showModal();
-        }
-      }}
-      className="share"
-      aria-label="New project"
-      onClose={onClose}
-    >
+    <Dialog label="New project" className="share" onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -237,6 +229,6 @@ function NewProject({
           </button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

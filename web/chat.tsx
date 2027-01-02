@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import type { AgentAsk, AgentRow, AgentTopic } from "../clients/pi-roam/shared/agent-row.ts";
+import { Dialog } from "./dialog.tsx";
 import { landedOf, landingsOf } from "../clients/pi-roam/shared/agent-landing.ts";
 import { currentHead, familyIn, familyOf, parentOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/shared/awaited.ts";
@@ -198,7 +199,7 @@ import { StepDetails, StepDetailsContext } from "./step-details.ts";
 import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ProfileDialog } from "./profile-dialog.tsx";
-import { ShareChat } from "./share-chat.tsx";
+import { lookUpLink, ShareThread } from "./share-chat.tsx";
 import { ReadOnly, ShareDialog } from "./sharing.tsx";
 import { withArrived } from "./uploads.ts";
 import { hasOthers, nameIn, SHARING_CHOICES, useWorkspace } from "./workspace.ts";
@@ -1707,7 +1708,12 @@ export function Chat({
                   .join(", ")}
                 aria-haspopup="dialog"
                 aria-expanded={showMore}
-                onClick={() => setShowMore(true)}
+                onClick={() => {
+                  setShowMore(true);
+                  if (isMine) {
+                    lookUpLink(id);
+                  }
+                }}
               >
                 {action.pending ? (
                   <LookingCloud />
@@ -2347,8 +2353,9 @@ export function Chat({
         )}
       </section>
       {sharing === "link" && agent !== undefined && (
-        <ShareChat
+        <ShareThread
           agent={id}
+          name={agent.name}
           saidAt={Math.max(agent.saidAt ?? 0, agent.askedAt ?? 0)}
           access={hasOthers(workspace) || agent.sharing !== undefined ? accessWords : undefined}
           onAccess={() => setSharing("access")}
@@ -2543,16 +2550,7 @@ function Rename({
   const [next, setNext] = useState(name);
   const ready = !action.pending && next.trim() !== "" && next.trim() !== name;
   return (
-    <dialog
-      className="share"
-      ref={(element) => {
-        if (element?.open === false) {
-          element.showModal();
-        }
-      }}
-      aria-label="Rename"
-      onClose={onClose}
-    >
+    <Dialog label="Rename" className="share" onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -2579,7 +2577,7 @@ function Rename({
           </button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
 

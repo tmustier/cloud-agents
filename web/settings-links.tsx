@@ -1,16 +1,17 @@
-import { api } from "./api.ts";
+import { useState } from "react";
 import type { PublicLink } from "./api.ts";
-import { AgentLink } from "./agent-link.tsx";
+import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import type { Answered } from "./question.ts";
-import { Act, Group, Item } from "./settings-part.tsx";
-import { changeLink, LINK_ENDS, LinkAddress, linkHolds, SendLink } from "./share-chat.tsx";
+import { Group } from "./settings-part.tsx";
+import { linkHolds, ShareThread } from "./share-chat.tsx";
 
 export function SharedLinks({
   links: { value: links, problem },
 }: {
   links: Answered<Array<PublicLink>>;
 }) {
+  const [opened, setOpened] = useState<PublicLink>();
   return (
     <>
       <Notice problem={problem} />
@@ -19,34 +20,35 @@ export function SharedLinks({
           label="Shared links"
           note={
             links.length === 0
-              ? "Share a thread from its menu, and its public link is listed here."
-              : "Anyone with one of these links can read the copy of the thread behind it."
+              ? "Threads with a public link are listed here. To create one, open a thread’s menu and choose Share."
+              : "Anyone with the link can read these threads."
           }
         >
           {links.map((link) => (
-            <Item key={link.agent} name={link.title} detail={linkHolds(link)}>
-              {() => (
-                <>
-                  <LinkAddress link={link} />
-                  <div className="share-acts">
-                    <SendLink link={link} />
-                    <AgentLink agent={link.agent} className="plain">
-                      Open thread
-                    </AgentLink>
-                    <Act
-                      label="Delete link"
-                      isRisky
-                      warning={LINK_ENDS}
-                      run={async () =>
-                        changeLink(link.agent, (await api.deleteLink(link.agent)).link)
-                      }
-                    />
-                  </div>
-                </>
-              )}
-            </Item>
+            <div key={link.agent} className="item">
+              <button
+                type="button"
+                className="item-head"
+                aria-haspopup="dialog"
+                onClick={() => setOpened(link)}
+              >
+                <span className="what">
+                  <span>{link.title}</span>
+                  <span className="quiet">{linkHolds(link)}</span>
+                </span>
+                <ChevronIcon />
+              </button>
+            </div>
           ))}
         </Group>
+      )}
+      {opened !== undefined && (
+        <ShareThread
+          agent={opened.agent}
+          name={opened.title}
+          isFromSettings
+          onClose={() => setOpened(undefined)}
+        />
       )}
     </>
   );

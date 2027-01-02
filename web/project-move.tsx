@@ -3,6 +3,7 @@ import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { Sharing } from "../src/sharing.ts";
+import { Dialog } from "./dialog.tsx";
 import { useListWrites } from "./list-writes.ts";
 import { answers, keepProject } from "./answers.ts";
 import { api } from "./api.ts";
@@ -81,16 +82,7 @@ export function ProjectDialog({
   const action = useAction();
   const target = projects?.find((project) => project.id === chosen);
   return (
-    <dialog
-      ref={(element) => {
-        if (element?.open === false) {
-          element.showModal();
-        }
-      }}
-      className="share"
-      aria-label={title}
-      onClose={onClose}
-    >
+    <Dialog label={title} className="share" onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -156,6 +148,6 @@ export function ProjectDialog({
           </button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

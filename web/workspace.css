@@ -38,19 +38,19 @@
   font-size: var(--text-dense);
 }
 
-dialog.share form {
+.share form {
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
 }
 
-dialog.share h2 {
+dialog.share:not(.panel) h2 {
   font-size: var(--text-head);
   font-weight: var(--strong);
   line-height: 24px;
 }
 
-dialog.share .quiet {
+.share .quiet {
   font-size: var(--text-dense);
 }
 
@@ -66,49 +66,42 @@ dialog.share .quiet {
   font-weight: var(--strong);
 }
 
-dialog.share-chat[open] {
-  outline: none;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-dialog.share-chat h2 {
-  margin-block-end: 4px;
-}
-
-.public-link-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 16px 16px;
-}
-
-.link-address {
-  display: block;
-  max-inline-size: 100%;
-  overflow: hidden;
-  color: var(--accent-text);
-  line-height: 44px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .share-acts button {
   min-block-size: 44px;
 }
 
-.share-acts a.plain {
-  display: flex;
-  align-items: center;
-  min-block-size: 44px;
+.panel.share form {
+  align-items: stretch;
+  margin-block-start: 12px;
+}
+
+.share-thread p {
+  margin-block: 12px 0;
+}
+
+.share-thread p.gist {
+  margin-block: 2px 0;
+}
+
+.share-thread a.setup-line {
+  color: inherit;
   text-decoration: none;
 }
 
-.public-link-body .share-acts .plain {
-  margin-inline-start: auto;
-  color: var(--quiet);
-  font-size: var(--text-dense);
+.share-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-start: 16px;
+}
+
+.panel.share .share-main {
+  margin-block-start: 8px;
+}
+
+.share-main > button {
+  inline-size: 100%;
+  min-block-size: 48px;
 }
 
 .warning {

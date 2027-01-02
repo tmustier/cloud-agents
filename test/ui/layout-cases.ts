@@ -76,10 +76,16 @@ const phone: Array<Screen> = [
     shows: ".ways",
   },
   {
-    name: "Share on a phone",
+    name: "Share on a phone, with a public link",
     path: "/a/works",
-    open: press("More", "Share", "Delete link"),
-    shows: "dialog[open] .link-address",
+    open: press("More", "Share"),
+    shows: ".share-thread a",
+  },
+  {
+    name: "Share on a phone, turning the link off",
+    path: "/a/works",
+    open: press("More", "Share", "Turn off public link"),
+    shows: ".share-thread .share-main",
   },
 ];
 const more: Array<Screen> = [
@@ -87,7 +93,7 @@ const more: Array<Screen> = [
     name: "Shared link in Settings",
     path: "/settings/links",
     open: click("[data-part=links] .item-head"),
-    shows: "[data-part=links] .link-address",
+    shows: ".share-thread a",
   },
   { name: "Chat with an agent's brief", path: "/a/child", shows: ".from-agent" },
   { name: "Chat with a form", path: "/a/fill", shows: ".questions" },
@@ -143,19 +149,19 @@ const over: Array<Screen> = [
     name: "Share",
     path: "/a/merged",
     open: press("More", "Share…"),
-    shows: "dialog[open] .public-link",
+    shows: ".share-thread .share-main",
   },
   {
     name: "Share, with a public link",
     path: "/a/works",
     open: press("More", "Share…"),
-    shows: "dialog[open] .link-address",
+    shows: ".share-thread a",
   },
   {
     name: "Share, about to delete the link",
     path: "/a/works",
-    open: press("More", "Share…", "Delete link"),
-    shows: "dialog[open] .link-address",
+    open: press("More", "Share…", "Turn off public link"),
+    shows: ".share-thread .share-main",
   },
   {
     name: "Share with the workspace",

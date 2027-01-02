@@ -3,6 +3,7 @@ import { Button, Input } from "@earendil-works/elanor-react";
 import { AddIcon } from "@earendil-works/elanor-icons-react/add";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { useState } from "react";
+import { Dialog } from "./dialog.tsx";
 import { flushSync } from "react-dom";
 import { api } from "./api.ts";
 import type { ProfileRow } from "./api.ts";
@@ -141,16 +142,7 @@ function NewProfileDialog({
   const trimmed = name.trim();
   const isValid = PROFILE_NAME.test(trimmed);
   return (
-    <dialog
-      ref={(element) => {
-        if (element?.open === false) {
-          element.showModal();
-        }
-      }}
-      className="share"
-      aria-label="New Chrome profile"
-      onClose={onClose}
-    >
+    <Dialog label="New Chrome profile" className="share" onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -182,6 +174,6 @@ function NewProfileDialog({
           </button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
