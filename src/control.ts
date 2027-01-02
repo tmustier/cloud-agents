@@ -1259,8 +1259,12 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  async ownProviders(owner: string): Promise<OwnProviders> {
-    const signedIn = new Set(this.credentialInfo(owner).map(({ provider }) => provider));
+  async ownProviders(owner: string, only?: string): Promise<OwnProviders> {
+    const signedIn = new Set(
+      this.credentialInfo(owner)
+        .map(({ provider }) => provider)
+        .filter((id) => only === undefined || id === only),
+    );
     const own: OwnProviders = {
       custom: this.#customProviders(),
       catalogues: {},

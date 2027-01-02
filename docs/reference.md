@@ -62,6 +62,23 @@ Sign in to model providers or add API keys under **Settings → Models**, or via
 
 A Google AI plan works through Antigravity: sign in under Models, then pick an `antigravity/…` model. Such an agent runs Google's own `agy` CLI in the sandbox with our tools; [`docs/antigravity/README.md`](antigravity/README.md) explains how. Its sign-in file is in the sandbox while it runs, so software inside the sandbox can read it. Agents on a runner cannot use Antigravity.
 
+### Direct model calls from a sandbox
+
+`model-call` sends a single user message to a connected model. No agent starts: no conversation, platform or owner instructions, project files, tools, connectors or skills go with it. The provider's own formatting still applies. For instance, Claude subscriptions require the Claude Code identity line. Antigravity's [subscription terms](https://antigravity.google/terms/) require its agent runtime and exclude raw inference. Gemini is available with a direct API provider instead.
+
+```sh
+model-call --list | jq -r '.models[] | select(.images) | .id'
+model-call openai-codex/gpt-6.3-astra 'Return only the word OK.'
+model-call openai-codex/gpt-6.3-astra --thinking low --max-tokens 4000 \
+  --image left.jpg --image right.jpg < prompt.txt > result.json
+```
+
+Each process makes one call. For parallel work, run as many processes as you choose, or use the same internal HTTPS interface from a script. `GET https://environment.cloud-agents.internal/model` lists models and capabilities. `POST` JSON there with `model`, `prompt` and optionally `thinking`, `maxTokens` and `images` (an array of `{ "mimeType": "image/jpeg", "data": "…base64…" }`, also PNG, GIF or WebP). `maxTokens` is the provider's requested output budget; minimums and whether thinking counts toward it vary by model.
+
+The JSON result has `model`, `text`, `stopReason` (`length` means truncated) and `usage` (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, and `cost.total` in USD). Cost is at API prices unless the provider reports a billed cost; unpriced models can show zero. Usage is recorded against the calling agent. When available, `limits.windows` gives the fraction `used` and `resetsAt` in Unix milliseconds. HTTP errors include provider status, details and `retryAfter` where available; the command exits nonzero and writes errors to stderr. The caller handles retries and concurrency.
+
+Any program in a networked sandbox can use this quota or spend API credit. The same provider accounts are shared with other agents. The sandbox domain list still applies. `Egress` selects the model from the owner's catalogue and authenticates the upstream request; neither the sandbox nor the agent gets the sign-in. The endpoint isn't available to web pages, offline machines or paired runners.
+
 ### Your details
 
 Your addresses, phone number and email address, for forms that agents fill in: under **Settings → Your details**, or with `cloud-agents details`. Agents read them with `owner_details`, so they are not secret. The first address is the default, and a card is billed to it unless you pick another. A phone number is stored with its country code, and an agent gets it in each form a website may want (`src/phone.ts`).

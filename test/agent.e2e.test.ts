@@ -2447,6 +2447,17 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
+  it("runs a direct model call from bash without another agent's context", async () => {
+    const { agentId, status } = await runAgent(
+      `Run exactly this bash command and then reply DONE: model-call ${QUICK.model} 'Reply with just OK.' --max-tokens 128`,
+    );
+    expect(status).toBe("done");
+    const result = await resultsOf(agentId);
+    expect(result).toContain(`"model": "${QUICK.model}"`);
+    expect(result).toContain('"stopReason": "stop"');
+    expect(result).toMatch(/"input": [1-9]\d{0,2},/);
+  });
+
   it("enforces sandbox domain allowlist and logs allowed/blocked egress", async () => {
     const start = await api("POST", "/agents", {
       name: "e2e-egress-allowlist",

@@ -607,6 +607,34 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         ? new Response("No knowledge base image", { status: 404 })
         : new Response(object.body, { status: 206, headers: { "cache-control": "no-store" } });
     }
+    if (url.pathname === "/model") {
+      const { target, owner, agentId: caller, allowedDomains } = this.ctx.props;
+      if (target !== "sandbox" || !caller || url.port || url.search) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const { directModel } = await import("./direct-model");
+      return directModel(request, {
+        providers: (only) => this.#control().ownProviders(owner, only),
+        credential: (id) => this.#control().credential(owner, id),
+        allowed: (host) => sandboxDomainAllowed(host, allowedDomains, this.env),
+        record: (model, usage, limits) => {
+          if (limits) {
+            this.ctx.waitUntil(this.#control().keepPlanLimits(owner, { [model.provider]: limits }));
+          }
+          if (usage.totalTokens || usage.cost.total) {
+            this.ctx.waitUntil(
+              exports.Agent.getByName(caller)
+                .recordDirectUsage(model, usage)
+                .catch((error: unknown) => {
+                  if (!missingMethod(error, "recordDirectUsage")) {
+                    throw error;
+                  }
+                }),
+            );
+          }
+        },
+      });
+    }
     if (url.pathname === "/choice") {
       const { target, owner, agentId: caller } = this.ctx.props;
       if (target !== "sandbox" || !caller || url.port || url.search) {

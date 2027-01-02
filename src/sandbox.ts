@@ -1,3 +1,4 @@
+import modelCall from "./model-call.py?raw";
 import { uploadArchive } from "./workspace-upload";
 import workspaceFiles from "./workspace-files.py?raw";
 import {
@@ -162,6 +163,10 @@ export const SPARE_OWN_SHELL = `pkill() { command pkill -A "$@"; }
 pgrep() { command pgrep -A "$@"; }`;
 
 const LOAD_ENVIRONMENT = `
+cat >/usr/local/bin/model-call <<'MODEL_CALL'
+${modelCall}
+MODEL_CALL
+chmod +x /usr/local/bin/model-call
 umask 077
 if cat > ${ENVIRONMENT} <<'EOF' && ${FETCH_SECRETS} -o ${SECRETS}.new && mv ${SECRETS}.new ${SECRETS}
 [ ! -f ${PROJECT_ENV} ] || . ${PROJECT_ENV}
