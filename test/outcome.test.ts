@@ -233,8 +233,8 @@ describe("the model that judges", () => {
     });
   });
 
-  it("is one its provider has", () => {
-    const providers = new Map(modelProviders().map((one) => [one.id, one.getModels()]));
+  it("is one its provider has", async () => {
+    const providers = new Map((await modelProviders()).map((one) => [one.id, one.getModels()]));
     for (const { provider, id } of SMALL_MODELS) {
       expect(providers.get(provider)?.map((model) => model.id)).toContain(id);
     }

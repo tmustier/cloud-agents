@@ -66,7 +66,7 @@ const MENTIONS_MS = 60_000;
 export type SessionSource = {
   readonly durable: Harness;
   readonly idleMs: number;
-  readonly hasProvider: (provider: string) => boolean;
+  readonly hasProvider: (provider: string) => Promise<boolean>;
   readonly model: (provider: string, id: string) => Model<Api> | undefined;
   readonly env: () => ExecutionEnv;
   readonly withImageData: (entry: EntryRecord) => Promise<EntryRecord>;
@@ -273,7 +273,7 @@ function contributeHarness(
     ) {
       throw new Error(`Pi gave no definition of ${choice.model}`);
     }
-    if (!source.hasProvider(definition["provider"])) {
+    if (!(await source.hasProvider(definition["provider"]))) {
       throw new Error(
         `Cloud sessions can't use ${choice.model}: they have no such model provider.`,
       );

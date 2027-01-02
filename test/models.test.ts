@@ -11,6 +11,7 @@ import {
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   modelOptions,
+  modelProvider,
   modelProviders,
   parseModes,
   parseThinking,
@@ -21,17 +22,20 @@ import {
 } from "../src/models";
 import { chatGptSignIn } from "./chatgpt";
 
+const offeredBy = async (ids: ReadonlyArray<string>, plan?: Parameters<typeof modelOptions>[1]) =>
+  modelOptions(new Set(ids), plan, await modelProviders(ids));
+
 describe("models", () => {
-  it("offers those of signed-in providers, the default among them", () => {
-    expect(modelOptions(new Set(["github"]))).toEqual([]);
-    const models = modelOptions(new Set(["anthropic"]));
+  it("offers those of signed-in providers, the default among them", async () => {
+    expect(await offeredBy(["github"])).toEqual([]);
+    const models = await offeredBy(["anthropic"]);
     const usual = models.find((model) => model.id === DEFAULT_MODEL);
     expect(usual?.thinking).toContain(DEFAULT_THINKING);
     expect(models.every((model) => model.id.startsWith("anthropic/"))).toBe(true);
   });
 
-  it("offers a ChatGPT subscription's models once signed in, by its sign-in alone", () => {
-    const models = modelOptions(new Set(["openai-codex"]));
+  it("offers a ChatGPT subscription's models once signed in, by its sign-in alone", async () => {
+    const models = await offeredBy(["openai-codex"]);
     expect(models.length).toBeGreaterThan(0);
     expect(models.every((model) => model.id.startsWith("openai-codex/"))).toBe(true);
     expect(signIns().find(({ provider }) => provider === "openai-codex")).toEqual({
@@ -53,8 +57,13 @@ describe("models", () => {
     });
   });
 
-  it("offers every provider of Pi's that has chat models", () => {
-    const offered = new Set(modelProviders().map(({ id }) => id));
+  it("offers every provider of Pi's that has chat models", async () => {
+    const offered = new Set((await modelProviders()).map(({ id }) => id));
+    expect(
+      signIns()
+        .map(({ provider }) => provider)
+        .filter((id) => id !== "antigravity"),
+    ).toEqual([...offered]);
     expect(
       builtinProviders()
         .map(({ id }) => id)
@@ -86,7 +95,7 @@ describe("models", () => {
         }
       },
     );
-    const provider = modelProviders().find(({ id }) => id === "openai-codex");
+    const provider = await modelProvider("openai-codex");
     const model = provider?.getModels()[0];
     if (provider === undefined || model === undefined) {
       throw new Error("no ChatGPT models");
@@ -113,14 +122,14 @@ describe("models", () => {
     ]);
   });
 
-  it("compacts at 500k tokens on models with bigger windows, and leaves the others to Pi", () => {
+  it("compacts at 500k tokens on models with bigger windows, and leaves the others to Pi", async () => {
     const { modelOverrides } = compactionSettings(
-      modelProviders().flatMap((provider) => provider.getModels()),
+      (await modelProviders()).flatMap((provider) => provider.getModels()),
     );
     expect(modelOverrides?.[DEFAULT_MODEL]).toEqual({ reserveTokens: 500_000 });
     expect(modelOverrides).not.toHaveProperty(["openai-codex/gpt-6.3-astra"]);
     expect(modelOverrides).not.toHaveProperty(["openai-codex/gpt-6.2-sol"]);
-    const options = modelOptions(new Set(["anthropic", "openai-codex"]), {
+    const options = await offeredBy(["anthropic", "openai-codex"], {
       models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", contextWindow: 1_048_576 }],
     });
     const limitOf = (id: string) => options.find((model) => model.id === id)?.compactsAt;
@@ -175,10 +184,8 @@ describe("models", () => {
     await pi.close(BACKGROUND_CONTEXT);
   });
 
-  it("offers acceleration and persistent effort only on the models that take them", () => {
-    const models = modelOptions(
-      new Set(["openai-codex", "anthropic", "openrouter", "opencode-go"]),
-    );
+  it("offers acceleration and persistent effort only on the models that take them", async () => {
+    const models = await offeredBy(["openai-codex", "anthropic", "openrouter", "opencode-go"]);
     const ids = (matching: typeof models) => matching.map(({ id }) => id).toSorted();
     const astra = "openai-codex/gpt-6.3-astra";
     expect(ids(models.filter(({ thinking }) => thinking.includes("persistent")))).toEqual([astra]);
@@ -188,27 +195,27 @@ describe("models", () => {
       "openai-codex/gpt-6.2-astra",
       "openai-codex/gpt-6.2-sol",
     ]);
-    expect(parseModes(astra, "persistent", "fast")).toEqual({
+    expect(await parseModes(astra, "persistent", "fast")).toEqual({
       thinking: "persistent",
       speed: "fast",
     });
-    for (const bad of [
+    for (const bad of await Promise.all([
       parseModes(astra, undefined, "ultrafast"),
       parseModes(astra, "medium", true),
       parseModes(DEFAULT_MODEL, undefined, "fast"),
       parseModes("openai-codex/gpt-6.2-astra", "persistent", "fast"),
-    ]) {
+    ])) {
       expect(bad).toHaveProperty("error");
     }
     const settings = (given: Parameters<typeof readSettings>[0]) =>
       readSettings(given, DEFAULT_MODEL, models);
-    expect(settings({ model: astra, thinking: "persistent" })).toEqual({
+    expect(await settings({ model: astra, thinking: "persistent" })).toEqual({
       model: astra,
       thinking: "persistent",
     });
-    expect(settings({ thinking: "high" })).toEqual({ thinking: "high" });
-    expect(settings({ thinking: "persistent" })).toHaveProperty("error");
-    expect(settings({ model: "nobody/none" })).toHaveProperty("error");
+    expect(await settings({ thinking: "high" })).toEqual({ thinking: "high" });
+    expect(await settings({ thinking: "persistent" })).toHaveProperty("error");
+    expect(await settings({ model: "nobody/none" })).toHaveProperty("error");
   });
 
   it("renews the 24-hour Persistent working window every twelve hours", () => {
@@ -218,7 +225,7 @@ describe("models", () => {
   });
 
   it("appends the Opus 4.6 Fast beta without losing the other betas or speeding up unrelated requests", async () => {
-    const provider = modelProviders().find(({ id }) => id === "anthropic");
+    const provider = await modelProvider("anthropic");
     const model = provider?.getModels().find(({ id }) => id === "claude-opus-4-6");
     if (!provider || !model) {
       throw new Error("missing Opus 4.6");
@@ -258,7 +265,7 @@ describe("models", () => {
   });
 
   it("keeps Fast speed on compaction requests without applying Persistent effort", async () => {
-    const provider = modelProviders().find(({ id }) => id === "openai-codex");
+    const provider = await modelProvider("openai-codex");
     const model = provider?.getModels().find(({ id }) => id === "gpt-6.3-astra");
     if (!provider || !model) {
       throw new Error("missing GPT-6.3 Astra");

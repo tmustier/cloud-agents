@@ -14,6 +14,7 @@
     "dev:offline": "node offline/start.ts",
     "dev:pi": "node offline/pi.ts",
     "copy": "node scripts/copy.ts",
+    "providers": "node scripts/model-providers.ts",
     "fmt": "vp fmt",
     "ci": "node scripts/ci.ts",
     "check": "node scripts/check-run.ts 'cf workers types >/dev/null && vp check && node scripts/check-public.ts && node scripts/copy.ts --check'",

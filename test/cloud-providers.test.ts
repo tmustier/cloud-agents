@@ -1,10 +1,10 @@
 import type { AuthPrompt, Credential, Provider } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";
 import { namedToMeta } from "../src/meta-fetch.ts";
-import { modelProviders } from "../src/models.ts";
+import { modelProvider } from "../src/models.ts";
 
-const providerOf = (id: string): Provider => {
-  const found = modelProviders().find((one) => one.id === id);
+const providerOf = async (id: string): Promise<Provider> => {
+  const found = await modelProvider(id);
   if (found === undefined) {
     throw new Error(`no ${id}`);
   }
@@ -13,7 +13,7 @@ const providerOf = (id: string): Provider => {
 
 /** What a person who answers in this order ends up with, and what requests are then made with. */
 async function addKey(id: string, ...answers: ReadonlyArray<string>) {
-  const { apiKey } = providerOf(id).auth;
+  const { apiKey } = (await providerOf(id)).auth;
   const left = [...answers];
   const asked: Array<AuthPrompt["type"]> = [];
   const { signal } = new AbortController();
@@ -73,8 +73,8 @@ describe("the clouds' models, by key alone", () => {
     );
   });
 
-  it("offers Bedrock's models that take requests from the region", () => {
-    const provider = providerOf("amazon-bedrock");
+  it("offers Bedrock's models that take requests from the region", async () => {
+    const provider = await providerOf("amazon-bedrock");
     const placesIn = (region: string) => {
       const credential: Credential = { type: "api_key", key: "b", env: { AWS_REGION: region } };
       const models = provider.filterModels?.(provider.getModels(), credential) ?? [];

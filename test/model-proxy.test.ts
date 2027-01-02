@@ -3,7 +3,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { answerModel } from "../offline/model.ts";
 import { LENT_MS, LENT_REQUESTS } from "../src/model-proxy.ts";
-import { modelProviders } from "../src/models.ts";
+import { modelProvider } from "../src/models.ts";
 import { parseCredential, parseJsonObject } from "../src/parse.ts";
 import { Control, fake, nodeState, objects, worker } from "./node-worker.ts";
 
@@ -136,7 +136,7 @@ describe("a sign-in lent to a test copy", () => {
     await lend();
     const { url: _, ...sent } = put[0] ?? {};
     const credential = parseCredential(sent);
-    const provider = modelProviders().find(({ id }) => id === "anthropic");
+    const provider = await modelProvider("anthropic");
     const credentials = new InMemoryCredentialStore();
     await credentials.modify("anthropic", async () => credential);
     const models = createModels({ credentials });

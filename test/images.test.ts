@@ -47,7 +47,7 @@ import {
 } from "../src/images.ts";
 import type { ImageStore } from "../src/images.ts";
 import { audioBlock } from "../src/audio";
-import { modelProviders, providerWithModes } from "../src/models.ts";
+import { modelProvider, providerWithModes } from "../src/models.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 
 /** Everything `items` gives, in order. */
@@ -224,8 +224,8 @@ describe("expandBody", () => {
 const idOf = (n: number) => n.toString(16).padStart(16, "0");
 
 describe("providerWithImages", () => {
-  it("leaves text-only turns with the original messages, fetch and payload hooks, even on Astra", () => {
-    const codex = modelProviders().find((p) => p.id === "openai-codex");
+  it("leaves text-only turns with the original messages, fetch and payload hooks, even on Astra", async () => {
+    const codex = await modelProvider("openai-codex");
     const model = codex?.getModels().find((m) => m.id === "gpt-6.3-astra");
     if (!codex || !model) {
       throw new Error("missing model");
@@ -248,8 +248,8 @@ describe("providerWithImages", () => {
     expect(streamSimple.mock.calls[0]?.[2]).toBe(options);
   });
 
-  it("tells the store which images each request carries, and that one after a compaction carries none", () => {
-    const codex = modelProviders().find((p) => p.id === "openai-codex");
+  it("tells the store which images each request carries, and that one after a compaction carries none", async () => {
+    const codex = await modelProvider("openai-codex");
     const model = codex?.getModels().find((m) => m.id === "gpt-6.3-astra");
     if (!codex || !model) {
       throw new Error("missing model");
@@ -353,7 +353,7 @@ describe("a ChatGPT subscription's requests, which its client compresses", () =>
         }
       },
     );
-    const codex = modelProviders().find((p) => p.id === "openai-codex");
+    const codex = await modelProvider("openai-codex");
     const astra = codex?.getModels().find((m) => m.id === "gpt-6.3-astra");
     const other = codex?.getModels().find((m) => m.id === "gpt-6.2-astra");
     if (!codex || !astra || !other) {
@@ -460,7 +460,7 @@ describe("a ChatGPT subscription's requests, which its client compresses", () =>
     const store = new MapStore();
     const id = "0123456789abcdef";
     store.save(id, image(1));
-    const codex = modelProviders().find((provider) => provider.id === "openai-codex");
+    const codex = await modelProvider("openai-codex");
     const model = codex?.getModels().find((each) => each.input.includes("image"));
     if (codex === undefined || model === undefined) {
       throw new Error("no ChatGPT model takes images");

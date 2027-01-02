@@ -32,6 +32,8 @@ export type OwnProviders = {
   custom: Array<CustomProvider>;
   catalogues: { [provider: string]: ModelsStoreEntry };
   allowed: { [provider: string]: Array<string> };
+  /** The providers its owner is signed in to, which are the ones an agent loads. One kept before 2 January 2027 has none. */
+  signedIn?: Array<string>;
 };
 
 export const NO_PROVIDERS: OwnProviders = { custom: [], catalogues: {}, allowed: {} };

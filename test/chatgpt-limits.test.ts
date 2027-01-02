@@ -2,7 +2,7 @@ import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { createModels } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { providerWithHeaders } from "../src/plan-limits.ts";
-import { modelProviders } from "../src/models.ts";
+import { modelProvider } from "../src/models.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 
 afterEach(() => {
@@ -16,7 +16,7 @@ async function ask(status: number, body: unknown) {
       ? new Response(body, { status, headers: { "content-type": "text/event-stream" } })
       : Response.json(body, { status }),
   );
-  const provider = modelProviders().find(({ id }) => id === "openai-codex");
+  const provider = await modelProvider("openai-codex");
   if (provider === undefined) {
     throw new Error("There is no ChatGPT provider");
   }

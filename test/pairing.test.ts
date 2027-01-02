@@ -2,7 +2,12 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { encodeQrMatrix, renderQrTerminal, rsRemainder } from "../cli/qr.ts";
 import { runPair, runSessions } from "../cli/pair.ts";
-import { defaultModelOf, modelOptions, NO_MODELS_CONFIGURED } from "../src/models.ts";
+import {
+  defaultModelOf,
+  modelOptions,
+  modelProviders,
+  NO_MODELS_CONFIGURED,
+} from "../src/models.ts";
 import {
   normalizeBackupCode,
   PAIR_MAX_ATTEMPTS,
@@ -927,16 +932,17 @@ describe("browser & phone pairing cookie auth", () => {
   });
 });
 
+const offeredBy = async (id: string) =>
+  modelOptions(new Set([id]), undefined, await modelProviders([id]));
+
 describe("dynamic default model fallback and 0-model handling", () => {
-  it("falls back to the first configured provider default model and returns undefined when 0 models exist", () => {
+  it("falls back to the first configured provider default model and returns undefined when 0 models exist", async () => {
     expect(defaultModelOf([])).toBeUndefined();
-    expect(defaultModelOf(modelOptions(new Set(["anthropic"])))?.model).toBe(
-      "anthropic/claude-opus-5-5",
-    );
-    expect(defaultModelOf(modelOptions(new Set(["openai-codex"])))?.model).toBe(
+    expect(defaultModelOf(await offeredBy("anthropic"))?.model).toBe("anthropic/claude-opus-5-5");
+    expect(defaultModelOf(await offeredBy("openai-codex"))?.model).toBe(
       "openai-codex/gpt-6.3-astra",
     );
-    expect(defaultModelOf(modelOptions(new Set(["xai"])))?.model).toBe("xai/grok-4.7");
+    expect(defaultModelOf(await offeredBy("xai"))?.model).toBe("xai/grok-4.7");
   });
 
   it("uses dynamic default model on POST /agents and returns actionable 400 when 0 providers are configured", async () => {

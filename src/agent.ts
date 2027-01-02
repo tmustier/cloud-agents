@@ -297,6 +297,7 @@ import {
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   LEVELS,
+  isModelProvider,
   modelProviders,
   modelsOf,
   parseModes,
@@ -934,6 +935,7 @@ export class Agent extends DurableObject<Env> {
   readonly #wakeListeners = new Set<(wake: Wake) => void>();
   #wasActive = false;
   readonly #models = createModels({ credentials: this.#credentials() });
+  readonly #providers = new Map<string, Provider>();
   #compaction: CompactionSettings = {};
   #wrapProvider: (provider: Provider) => Provider = (provider) => provider;
   readonly #piConnections = new PiConnections();
@@ -2095,12 +2097,34 @@ export class Agent extends DurableObject<Env> {
     return own;
   }
 
-  async #learnProviders(known?: OwnProviders): Promise<void> {
-    const providers = await withOwn(modelProviders(), known ?? (await this.#ownProviders()));
-    for (const provider of providers) {
+  /**
+   * Gives the agent the providers it can be asked to use: those its owner is signed in to, and that of its own model
+   * and of `another`, signed in to or not.
+   */
+  async #learnProviders(known?: OwnProviders, another?: string): Promise<void> {
+    const own = known ?? (await this.#ownProviders());
+    const model = this.ctx.storage.kv.get<AgentRecord>("record")?.model;
+    const ids = new Set(own.signedIn);
+    if (model !== undefined) {
+      ids.add(parseModel(model).provider);
+    }
+    if (another !== undefined) {
+      ids.add(another);
+    }
+    for (const provider of await withOwn(await modelProviders(ids), own)) {
+      this.#providers.set(provider.id, provider);
       this.#models.setProvider(this.#wrapProvider(provider));
     }
-    this.#compaction = compactionSettings(providers.flatMap((provider) => provider.getModels()));
+    this.#compaction = compactionSettings(
+      [...this.#providers.values()].flatMap((provider) => provider.getModels()),
+    );
+  }
+
+  async #hasProvider(id: string): Promise<boolean> {
+    if (this.#models.getProvider(id) === undefined && isModelProvider(id)) {
+      await this.#learnProviders(undefined, id);
+    }
+    return this.#models.getProvider(id) !== undefined;
   }
 
   #antigravityProvider(images: SqlImageStore) {
@@ -4170,7 +4194,7 @@ export class Agent extends DurableObject<Env> {
           if (childAllowedDomains !== undefined) {
             spawnInput.allowedDomains = childAllowedDomains;
           }
-          const modes = parseModes(model, args["thinking"], args["speed"]);
+          const modes = await parseModes(model, args["thinking"], args["speed"]);
           if ("error" in modes) {
             return toolSays(`${modes.error}. Nothing was started.`, true);
           }
@@ -4295,7 +4319,7 @@ export class Agent extends DurableObject<Env> {
           if (target === undefined) {
             return toolSays(`No agent ${id}. Use agents_list.`, true);
           }
-          const change = readSettings(args, target.model, await modelsOf(control, owner));
+          const change = await readSettings(args, target.model, await modelsOf(control, owner));
           if ("error" in change) {
             return toolSays(`${change.error}. Nothing was changed.`, true);
           }
@@ -5847,7 +5871,7 @@ export class Agent extends DurableObject<Env> {
     if (change.model !== undefined) {
       const { provider, modelId } = parseModel(change.model);
       if (this.#models.getModel(provider, modelId) === undefined) {
-        await this.#learnProviders();
+        await this.#learnProviders(undefined, provider);
       }
     }
     await pi.commit(async (tx) => {
@@ -6282,7 +6306,7 @@ export class Agent extends DurableObject<Env> {
     const source: SessionSource = {
       durable,
       idleMs,
-      hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
+      hasProvider: (provider) => this.#hasProvider(provider),
       model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),
       withImageData: (entry) => withImageData(entry, this.#images()),

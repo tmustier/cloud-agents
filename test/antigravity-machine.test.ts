@@ -256,12 +256,12 @@ describe("an Antigravity plan's models", () => {
     ]);
     expect(plan).toEqual({ models: [{ id: "m1", name: "Model 1" }], efforts: ["low", "high"] });
     expect(offeredIn([])).toBeUndefined();
-    const options = modelOptions(new Set(["antigravity"]), plan);
+    const options = modelOptions(new Set(["antigravity"]), plan, []);
     expect(options).toEqual([
       expect.objectContaining({ id: "antigravity/default", thinking: ["low", "high"] }),
       expect.objectContaining({ id: "antigravity/m1", provider: "Google Antigravity" }),
     ]);
-    expect(modelOptions(new Set(["antigravity"]))).toEqual([]);
+    expect(modelOptions(new Set(["antigravity"]), undefined, [])).toEqual([]);
     expect(planModels({ models: [] }, "new").map(({ id }) => id)).toEqual(["default", "new"]);
 
     // Per-model context window and efforts are preserved across updates.
@@ -280,7 +280,7 @@ describe("an Antigravity plan's models", () => {
       ],
       sized,
     );
-    const listed = modelOptions(new Set(["antigravity"]), updated);
+    const listed = modelOptions(new Set(["antigravity"]), updated, []);
     expect(listed.find((one) => one.id === "antigravity/m1")).toMatchObject({
       contextWindow: 1_048_576,
     });
