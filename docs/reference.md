@@ -52,9 +52,9 @@ With other models, the browser sends short phrases to Whisper on Cloudflare Work
 
 In a chat, tap the phone button to start **live voice** directly with the agent (powered by `pi-speech` in the `Speech` container: Silero VAD + Parakeet STT + Supertonic 3 TTS, running on CPU with barge-in and streaming sentence-by-sentence speech for any model). Saying "stop" cancels speech and stops the agent. Pick your voice, language, speed and pause under Settings → Voice. Note that Supertonic 3 uses the BigScience Open RAIL-M licence; see [`container-speech/THIRD-PARTY-NOTICES.md`](../container-speech/THIRD-PARTY-NOTICES.md).
 
-With **Choose for me** as its project, **New agent** takes several things at once, written or spoken, and sends each in your own words to the thread it is about, or to a new one when unsure. The list then starts with **Just sent**, where **Change** moves one to another thread, starts a new one with it, or takes it back. A question about your threads is answered there. Pulling the **+** aside and talking works the same way while the list shows all projects.
+With **Choose for me** as its project, **New thread** takes several things at once, written or spoken, and sends each in your own words to the thread it is about, or to a new one when unsure. The list then starts with **Just sent**, where **Change** moves one to another thread, starts a new one with it, or takes it back. A question about your threads is answered there. Pulling the **+** aside and talking works the same way while the list shows all projects.
 
-Press and hold the phone button in a chat (or tap it on **New agent**) to start a two-way call with **Codex Live** using your OpenAI Codex sign-in instead. Calls use WebRTC and need microphone permission and access to Codex Live on your plan.
+Press and hold the phone button in a chat (or tap it on **New thread**) to start a two-way call with **Codex Live** using your OpenAI Codex sign-in instead. Calls use WebRTC and need microphone permission and access to Codex Live on your plan.
 
 ### Credentials
 
@@ -152,13 +152,13 @@ The users of a deployment share one workspace; each has their own `Control`. An 
 
 `scripts/install-mac-runner.sh mac` keeps the runner going on a Mac, from login on. It gives the runner a copy of its own of its code and helper, in `~/Library/Application Support/cloud-agents/runner/mac`, so that pulling code or installing packages in the checkout can't break it. Run the script again to update that copy: a new one is tried first, and the runner moves to it once no agent uses the machine. Only Node stays where it was installed; run the script again after removing that version.
 
-A runner counts as online once its helper, `pi-env`, has answered the Worker, which asks again every 5 minutes and after a failure. `cloud-agents runners` and New agent say why one that is connected can't run commands. A machine that sleeps goes offline within a minute, or within 15 seconds of a command. `runner_watch` wakes an agent once the helper has answered and the runner has stayed until its next ping, up to 25 seconds later.
+A runner counts as online once its helper, `pi-env`, has answered the Worker, which asks again every 5 minutes and after a failure. `cloud-agents runners` and New thread say why one that is connected can't run commands. A machine that sleeps goes offline within a minute, or within 15 seconds of a command. `runner_watch` wakes an agent once the helper has answered and the runner has stayed until its next ping, up to 25 seconds later.
 
 For large pictures, `read` prepares a preview on the machine holding the file (using Python 3 and Pillow).
 
 ### Sandbox providers & saved Chrome sign-ins
 
-**Settings → Sandbox** chooses the default provider for new agents. Override it in New agent or with `cloud-agents start --sandbox-provider sailbox "..."`. Cloudflare is the initial default. Add the E2B or Sailbox API key under **Settings → Platform keys** (not as a sandbox request secret). E2B’s first launch at each size builds a private template. Both remote providers support proxied HTTP(S), GitHub, secrets, the knowledge base, memory pause and built-in skill files. Some document tools need installing. Choose Cloudflare for Chrome or previews. See [Sandbox providers](sandbox-providers.md).
+**Settings → Sandbox** chooses the default provider for new agents. Override it in New thread or with `cloud-agents start --sandbox-provider sailbox "..."`. Cloudflare is the initial default. Add the E2B or Sailbox API key under **Settings → Platform keys** (not as a sandbox request secret). E2B’s first launch at each size builds a private template. Both remote providers support proxied HTTP(S), GitHub, secrets, the knowledge base, memory pause and built-in skill files. Some document tools need installing. Choose Cloudflare for Chrome or previews. See [Sandbox providers](sandbox-providers.md).
 
 Manage saved Chrome profiles under **Settings → Chrome profiles** or `cloud-agents profiles create Travel`. **Anything running in a sandbox with an attached profile can use those signed-in accounts.** Profiles are encrypted with `PROFILE_KEY`; without it they are disabled.
 

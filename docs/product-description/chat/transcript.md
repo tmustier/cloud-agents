@@ -96,7 +96,7 @@ Source: `clients/pi-roam/shared/chat-model.ts` (`callRow`, `expandedCall`, `ABOR
 
 Consecutive calls and thoughts between two things said fold to one line, which says what they came to, such as “Opened PR #41 · ran 5 commands”. It opens to a line for each step. A single finished step appears alone. Inside an opened “Worked for…” all steps show as lines at once. During work the newest three lines show below the one that sums up the rest (agent default). There a running tool takes precedence over one waiting, then over a pending one. A parked call says “waiting”. A running call can show the last six lines of output, an elapsed clock after five seconds and a silence message after a minute. An opened call shows the captured output, not an interactive terminal.
 
-When nothing is being executed the page can say “Working…” or “Compacting the conversation…” (with a dedicated compacting cloud pose) instead of naming the last completed step. If compaction fails, the chat shows `"Couldn’t compact the conversation: <reason>"` until the next compaction or run clears it.
+When nothing is being executed the page can say “Working…” or “Compacting the thread…” (with a dedicated compacting cloud pose) instead of naming the last completed step. If compaction fails, the chat shows `"Couldn’t compact the conversation: <reason>"` until the next compaction or run clears it.
 
 ### Folding
 

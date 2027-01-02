@@ -49,7 +49,7 @@ export function keepInterrupted(
         ? "ogg"
         : "webm";
     leaveRecording(new File([audio], `voice.${extension}`, { type: audio.type }), box);
-    report("Recording interrupted. You can save what you said in New agent.");
+    report("Recording interrupted. You can save what you said in New thread.");
   }
 }
 

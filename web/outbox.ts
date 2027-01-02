@@ -673,7 +673,7 @@ async function sendAgain(kept: Kept, shown?: Shown): Promise<void> {
     offerRetry(draft, written, key, false);
     if (!wasTakenBack(error)) {
       const { text, signedOut } = problemOf(error);
-      const where = kept.kind === "message" ? "its chat" : "New agent";
+      const where = kept.kind === "message" ? "its thread" : "New thread";
       refused({
         text: `A message wasn’t sent: ${asSentence(text)} It is back in ${where}.`,
         signedOut,

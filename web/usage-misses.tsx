@@ -10,7 +10,7 @@ import { Figures } from "./usage-table.tsx";
 
 const CAUSES: Record<MissCause, string> = {
   expired: "Cache expired in a pause",
-  compaction: "Chat compacted",
+  compaction: "Thread compacted",
   pictures: "Old pictures left out",
   instructions: "Instructions changed",
   tools: "Tools changed",

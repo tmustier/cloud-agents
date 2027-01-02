@@ -28,7 +28,7 @@ function NewButton() {
   const alreadyHere = useAt("/new");
   return createElement("button", {
     type: "button",
-    "aria-label": "New agent",
+    "aria-label": "New thread",
     "aria-current": alreadyHere ? "page" : undefined,
   });
 }
@@ -63,7 +63,7 @@ it("updates aria-current and route-dependent controls when navigating inside a m
     root.render(createElement(MemoSidebar));
   });
   expect(currentHrefs(host)).toEqual(["/focus"]);
-  expect(host.querySelector('button[aria-label="New agent"]')?.getAttribute("aria-current")).toBe(
+  expect(host.querySelector('button[aria-label="New thread"]')?.getAttribute("aria-current")).toBe(
     null,
   );
   expect(host.textContent).toContain("Ask why");
@@ -88,7 +88,7 @@ it("updates aria-current and route-dependent controls when navigating inside a m
     go("/new");
   });
   expect(currentHrefs(host)).toEqual([]);
-  expect(host.querySelector('button[aria-label="New agent"]')?.getAttribute("aria-current")).toBe(
+  expect(host.querySelector('button[aria-label="New thread"]')?.getAttribute("aria-current")).toBe(
     "page",
   );
   expect(host.textContent).not.toContain("Ask why");

@@ -134,11 +134,11 @@ function NewAgents({ workspace, isAdmin }: { workspace: Workspace; isAdmin: bool
   const [picked, pick] = useState<Sharing>();
   const usual = SHARING_CHOICES.find((choice) => choice.sharing === workspace.sharing);
   return (
-    <Group title="Who can open new agents" note="Change it for one agent in its menu.">
+    <Group title="Who can open new threads" note="Change it for one thread in its menu.">
       {isAdmin ? (
         <div className="item-body">
           <SharingChoice
-            name="Who can open new agents"
+            name="Who can open new threads"
             value={picked ?? workspace.sharing}
             disabled={sharing.pending}
             aboutPrivate={ONLY_OWNER}

@@ -32,7 +32,7 @@ const SIZES: Record<SizeChoice, string> = {
 
 const ABOUT: Record<Sharing, string> = {
   private: "Only you.",
-  view: "Everyone can read its agents, their files and changes.",
+  view: "Everyone can read its threads, their files and changes.",
   prompt: "Everyone can also message and stop them.",
 };
 
@@ -58,7 +58,7 @@ export function Projects({
           label="Projects"
           note={
             projects.length === 0
-              ? "Starting an agent in a repository makes a project for it."
+              ? "Starting a thread in a repository makes a project for it."
               : undefined
           }
         >
@@ -119,18 +119,18 @@ function Affected({ project, removing = false }: { project: ProjectRow; removing
       {problem !== undefined ? (
         <Notice problem={problem} retry={() => void refresh()} />
       ) : value === undefined ? (
-        "Loading agents…"
+        "Loading threads…"
       ) : value.length === 0 ? (
         removing ? (
-          "It has no agents."
+          "It has no threads."
         ) : (
-          "This applies to new agents only."
+          "This applies to new threads only."
         )
       ) : (
         <>
           {removing
-            ? `${value.length === 1 ? "1 agent" : `All ${value.length} agents`} will move to No project. Everyone keeps the access they have now.`
-            : `This changes access to ${value.length === 1 ? "1 agent" : `all ${value.length} agents`} in the project.`}
+            ? `${value.length === 1 ? "1 thread" : `All ${value.length} threads`} will move to No project. Everyone keeps the access they have now.`
+            : `This changes access to ${value.length === 1 ? "1 thread" : `all ${value.length} threads`} in the project.`}
           <details className="affected-agents">
             <summary>Show them</summary>
             <ul>
@@ -223,7 +223,7 @@ function ProjectForm({
       {shares && (
         <>
           <Choices
-            name={`Who can see the agents in ${project?.name ?? "the new project"}`}
+            name={`Who can see the threads in ${project?.name ?? "the new project"}`}
             value={sharing}
             onChange={setSharing}
             options={[

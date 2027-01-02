@@ -4,13 +4,13 @@
 
 Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Sandbox, Chrome profiles, Members and Shared links; Appearance, Notifications, Voice and Platform keys. “Record app activity” and “Signed in as” with the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself (including E2B and Sailbox API keys) are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
-The eleven parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
+The eleven parts are on one scrolling page. Below 860 px the index runs across the top, with “All threads” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
 Source: `web/agent-list.tsx`, `web/settings.tsx`, `web/settings-parts.ts`, `web/page.css`.
 
 ## The simple case
 
-An admin opens Members → “Who can open new agents” and selects “Workspace can prompt”. The draft choice and warning are visible. The default has not changed yet. The warning names the **owner** of each future agent, not necessarily the admin: workspace members can ask that agent to read the owner’s other agents and run commands with the owner’s sign-ins, connections and secrets at the owner’s cost. “Cancel” restores the saved choice. “Save” changes the starting point for future agents, not existing ones.
+An admin opens Members → “Who can open new threads” and selects “Workspace can prompt”. The draft choice and warning are visible. The default has not changed yet. The warning names the **owner** of each future agent, not necessarily the admin: workspace members can ask that agent to read the owner’s other agents and run commands with the owner’s sign-ins, connections and secrets at the owner’s cost. “Cancel” restores the saved choice. “Save” changes the starting point for future agents, not existing ones.
 
 Source: `web/settings-workspace.tsx`, `web/workspace.ts`.
 
@@ -118,15 +118,15 @@ Source: `web/settings-projects.tsx`.
 
 `/settings/sandbox` chooses the default sandbox provider for new agents: **Cloudflare**, **E2B** or **Sailbox**. Selecting a provider saves immediately and shows “· Saving…”. E2B and Sailbox require their respective API keys in Platform keys (a “Manage platform keys” button scrolls straight there); without a key, that option is disabled with a note.
 
-E2B and Sailbox proxy HTTP and HTTPS without direct internet access, and support GitHub, domain lists, request and environment secrets, built-in skills (`/opt/skills`), the knowledge base, files, shell, Pi, terminal, memory pause and R2 backups. Cloudflare is required for desktop, Chrome profiles, previews, routing through paired runners or Antigravity. New agents fall back to Cloudflare if the default provider’s key is missing or the setup requires Cloudflare, whereas an explicit provider choice on New agent fails instead. Existing offline E2B agents stay offline.
+E2B and Sailbox proxy HTTP and HTTPS without direct internet access, and support GitHub, domain lists, request and environment secrets, built-in skills (`/opt/skills`), the knowledge base, files, shell, Pi, terminal, memory pause and R2 backups. Cloudflare is required for desktop, Chrome profiles, previews, routing through paired runners or Antigravity. New agents fall back to Cloudflare if the default provider’s key is missing or the setup requires Cloudflare, whereas an explicit provider choice on New thread fails instead. Existing offline E2B agents stay offline.
 
-Separately, an owner can start a temporary randomized **sandbox trial** (`sandbox_trial` tool) that splits eligible new agents equally across Cloudflare, E2B and Sailbox while both remote keys are present. While a trial is active, New agent shows “Automatic” as its default; if a key is missing, the trial pauses and New agent falls back to Cloudflare.
+Separately, an owner can start a temporary randomized **sandbox trial** (`sandbox_trial` tool) that splits eligible new agents equally across Cloudflare, E2B and Sailbox while both remote keys are present. While a trial is active, New thread shows “Automatic” as its default; if a key is missing, the trial pauses and New thread falls back to Cloudflare.
 
 Source: `web/sandbox-picker.tsx`, `web/sandbox-choice.ts`, `src/sandbox-provider.ts`, `src/sandbox-trial.ts`.
 
 ### Shared links
 
-`/settings/links` lists the chats that anyone with their [public link](../chat/sharing.md#public-link) can read, newest first, with how much each shows. Opening one offers its address, “Share link” or “Copy link”, “Open chat” and “Delete link”, which asks again.
+`/settings/links` lists the chats that anyone with their [public link](../chat/sharing.md#public-link) can read, newest first, with how much each shows. Opening one offers its address, “Share link” or “Copy link”, “Open thread” and “Delete link”, which asks again.
 
 ### Chrome profiles
 
@@ -140,7 +140,7 @@ Source: `web/settings-profiles.tsx`, `web/profile-dialog.tsx`, `src/profile-arch
 
 Admins can expand a row to edit the name, sign-in email and role, or choose “Add member”. The ID is set at creation. Invalid member edits (such as a malformed email) are rejected before saving or re-enabling an account. The deployment owner’s row has no role selector or “Disable”. Another admin choosing “Member” for themselves sees “You’ll lose admin access. Another admin can restore it.” This also works when the deployment owner is the only other admin. The change takes effect on Save. Adding an email does not grant entry through Cloudflare Access by itself.
 
-“Disable” asks again. Editing a disabled member leaves them disabled; “Enable” lets them in. Under “Who can open new agents”, members see the default and admins can change it as described above. Project and explicit choices take precedence.
+“Disable” asks again. Editing a disabled member leaves them disabled; “Enable” lets them in. Under “Who can open new threads”, members see the default and admins can change it as described above. Project and explicit choices take precedence.
 
 Source: `web/settings-workspace.tsx`, `src/members.ts`, `src/index.ts`.
 
@@ -202,7 +202,7 @@ Admin and member differ in Members: non-admins can read the directory and the de
 
 ## Interactions with other systems
 
-**Access and sharing.** Each member has their own copy of everything but the member list and the workspace default. There are no workspace-wide keys or secrets. Changing “Who can open new agents” changes how every member’s future agents are shared and none that exist. An admin cannot see or change another member’s sign-ins, keys, connections or secrets.
+**Access and sharing.** Each member has their own copy of everything but the member list and the workspace default. There are no workspace-wide keys or secrets. Changing “Who can open new threads” changes how every member’s future agents are shared and none that exist. An admin cannot see or change another member’s sign-ins, keys, connections or secrets.
 
 **What is kept, and where.** Credentials, connections, contact details, sandbox preference and projects are saved for the member on the Worker. The directory and workspace default are shared. Appearance and Voice are local. Normal form drafts are not stored. An app’s ID and secret in Connections stay in the open page’s memory while its reader looks elsewhere in it, until they are saved or the page is reloaded.
 

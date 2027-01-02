@@ -6,7 +6,7 @@ The bar on a phone floats over the conversation. Back is at the left, then the v
 
 ## The simple case
 
-Open a chat, then press the three dots. On a phone the sheet (`web/chat-sheet.tsx`) opens over the chat, in the look of the card on [New agent](../start/new-agent.md). Press the name to rename the agent. At the top is a **Pin** row (“Pin · Keep at the top”, or “Pinned · At the top of Threads · Unpin”) for active top-level agents. Below that, the first card has its project, “Share”, the model, and every thinking level and speed one press away. The second says how full the context is, with “Compact” beside it at rest; the cost, which opens “Tokens and cost”; and what is left of the subscription. A third has “Topics”, the agents it started and a Stop for the family, when there are any. Later and unread are also swipes on the agent’s row in the list; the Chrome profile is on the Desktop. On a wide screen a Pin/Unpin button sits directly in the chat header, and More is a menu anchored to the button. Pressing `P` on the keyboard also toggles pin/unpin.
+Open a chat, then press the three dots. On a phone the sheet (`web/chat-sheet.tsx`) opens over the chat, in the look of the card on [New thread](../start/new-agent.md). Press the name to rename the agent. At the top is a **Pin** row (“Pin · Keep at the top”, or “Pinned · At the top of Threads · Unpin”) for active top-level agents. Below that, the first card has its project, “Share”, the model, and every thinking level and speed one press away. The second says how full the context is, with “Compact” beside it at rest; the cost, which opens “Tokens and cost”; and what is left of the subscription. A third has “Topics”, the agents it started and a Stop for the family, when there are any. Later and unread are also swipes on the agent’s row in the list; the Chrome profile is on the Desktop. On a wide screen a Pin/Unpin button sits directly in the chat header, and More is a menu anchored to the button. Pressing `P` on the keyboard also toggles pin/unpin.
 
 ## The interaction, event by event
 
@@ -27,7 +27,7 @@ Opening and dismissing More does not change the agent. The wide menu’s current
 | “Rename”, “Share…”, “Add to project” or “Move to another project” | Open a separate form. Moving can affect parents and siblings too. See [projects](projects.md) and [sharing](sharing.md). |
 | “Mark as unread” | At rest with an answer, resets reading and leaves the chat. If the owner has moved elsewhere, a late response does not move them back. |
 | “Later…” | Postpone the whole head. “Show again” reverses it. Not a control on an individual child. |
-| “Compact the conversation” | At rest, requests a shorter context. The old conversation remains readable. A short conversation can be refused immediately. A [later failure](model-context-cost.md) shows its reason in chat, including after reopening. |
+| “Compact the thread” | At rest, requests a shorter context. The old conversation remains readable. A short conversation can be refused immediately. A [later failure](model-context-cost.md) shows its reason in chat, including after reopening. |
 | Stop | On a phone only while an agent below works. “Stop this agent”, “Stop it and its agent” or a count such as “Stop it and its 5 agents”. One press stops the family, including its active children and future work. No countdown. |
 | Archive or Restore | Put away, or bring back, this conversation and descendants. See [Archive](archiving.md) for the sheet and Undo. |
 

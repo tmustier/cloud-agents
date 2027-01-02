@@ -294,7 +294,7 @@ const startOf = (key: string, task: string): Extract<Posted, { kind: "start" }> 
   body: { ...choice, task, files: [], requestId: key, sendsDraft: true },
 });
 
-/** Sends `task` from New agent, which the Worker turns away. */
+/** Sends `task` from New thread, which the Worker turns away. */
 async function refuseStart(page: Awaited<ReturnType<typeof openPage>>, key: string, task: string) {
   const { startAgent } = await import("../web/start-agent.ts");
   const { beginStart } = await import("../web/starting.ts");
@@ -313,7 +313,7 @@ const waitingIn = async () => {
   return visibleStarts().map(({ row, waits }) => [row.task, row.status, waits?.why]);
 };
 
-it("keeps each refused new agent in the list, also after the app was closed, and New agent free", async () => {
+it("keeps each refused new agent in the list, also after the app was closed, and New thread free", async () => {
   const first = await openPage();
   const reported = vi.fn<(problem: { text: string }) => void>();
   first.box.hearRefusals(reported);
@@ -353,7 +353,7 @@ it("sends a refused new agent again as the same one, and forgets it once it star
   expect(copies.sends.size).toBe(0);
 });
 
-it("takes a refused new agent back into New agent to edit it, or forgets it", async () => {
+it("takes a refused new agent back into New thread to edit it, or forgets it", async () => {
   const page = await openPage();
   await refuseStart(page, "one", "Mend the roof");
   await refuseStart(page, "two", "Sweep the path");

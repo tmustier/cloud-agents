@@ -100,7 +100,7 @@ export function ShareDialog({
         }
       }}
       className="share"
-      aria-label="Who can open this agent"
+      aria-label="Who can open this thread"
       onClose={onClose}
     >
       <form
@@ -111,14 +111,14 @@ export function ShareDialog({
           }
         }}
       >
-        <h2>Who can open this agent</h2>
+        <h2>Who can open this thread</h2>
         <SharingChoice
-          name="Who can open this agent"
+          name="Who can open this thread"
           value={chosen}
           onChange={setChosen}
           disabled={action.pending}
         />
-        <p className="quiet">The agents it started are shared the same way.</p>
+        <p className="quiet">Threads started from it are shared the same way.</p>
         {chosen === "prompt" && sharing !== "prompt" && (
           <p className="warning" role="alert">
             {PROMPT_WARNING}

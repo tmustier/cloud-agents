@@ -332,13 +332,13 @@ export function sharedPage(
     `<meta property="og:image" content="${escapeHtml(origin)}${icon}"><meta name="twitter:card" content="summary">`,
   ].join("");
   const at = new Date(chat.at);
-  const body = `<body><header>${cloud()}<h1>${title}</h1><p class="quiet">Shared chat · <time datetime="${at.toISOString()}">${DAY.format(at)}</time></p></header><main>${chat.parts.map((part) => drawing.part(part)).join("")}</main><script>${SCRIPT}</script></body>`;
+  const body = `<body><header>${cloud()}<h1>${title}</h1><p class="quiet">Shared thread · <time datetime="${at.toISOString()}">${DAY.format(at)}</time></p></header><main>${chat.parts.map((part) => drawing.part(part)).join("")}</main><script>${SCRIPT}</script></body>`;
   return new Response(document(head, body), { headers: HEADERS });
 }
 
 export function notSharedPage(): Response {
-  const body = `<body class="gone">${cloud(true)}<h1>This chat isn’t shared</h1><p>The link may be incomplete, or the person who shared it has turned it off.</p></body>`;
-  return new Response(document("<title>This chat isn’t shared</title>", body), {
+  const body = `<body class="gone">${cloud(true)}<h1>This thread isn’t shared</h1><p>The link may be incomplete, or the person who shared it has turned it off.</p></body>`;
+  return new Response(document("<title>This thread isn’t shared</title>", body), {
     status: 404,
     headers: HEADERS,
   });

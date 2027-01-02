@@ -201,7 +201,7 @@ What Pi shows and the page does not: “Stopped” with a stop icon under a stop
 
 **Read state.** Once a page the owner looks at shows a cloud session the Worker counts as unread, the plugin tells the Worker it was seen up to what the agent said last, so the page and the phone stop calling them to it. Reading on the page or phone does not clear Pi's own unread mark.
 
-**Approvals.** Under the message box of the session whose agent asks, “Waiting for your approval” has one card per call. “Send this email?” shows the recipients, subject, message and attachments supplied by the service. The text of HTML mail includes the destinations of links. “Open the draft” opens the service when it provided a link. If Pi has only a draft id, or lacks the recipients or message, it offers “Open the chat” and **no Approve button**. Other calls show the tool’s name and arguments, with a lone argument as code and a `bash` command highlighted. Why the agent makes a call stands among those, as “reason”.
+**Approvals.** Under the message box of the session whose agent asks, “Waiting for your approval” has one card per call. “Send this email?” shows the recipients, subject, message and attachments supplied by the service. The text of HTML mail includes the destinations of links. “Open the draft” opens the service when it provided a link. If Pi has only a draft id, or lacks the recipients or message, it offers “Open the thread” and **no Approve button**. Other calls show the tool’s name and arguments, with a lone argument as code and a `bash` command highlighted. Why the agent makes a call stands among those, as “reason”.
 
 “Approve” and “Decline” decide that call. Typing in “Or say what to change” replaces the buttons with “Send back with this change”, a refusal with the reason, not an edit. Clearing it restores the available buttons. “Until” gives the local deadline; after it, “Expired” replaces the controls. Only the card being decided waits or shows its error. Success refreshes the lists. The session row still shows Pi’s “Working” mark. The step shows a running timer and the message box offers Stop. Pi’s own “Inbox” does not count these approvals. Open an agent’s session to see its cards.
 
@@ -249,7 +249,7 @@ Source: `clients/pi-roam/cloud/cloud-machine.ts`, `clients/pi-roam/cloud/sandbox
 | Local sessions and cloud sessions in one list; Pi’s projects and sharing of a session | Portals; landings (“PR 12 open”) |
 | Pi’s agents driving cloud agents (`agents`, `start`, `send`, `wait`, `abort`, `stop`) | “Mark as unread”, seen across devices; notifications |
 | Another plugin drawing agents anywhere in Pi (`tmustier-cloud/contract`) | Reading an archived agent without restoring it; agents on runners; other members’ shared agents |
-| Rename and pin that stay private to Pi (the agent is untouched) | Rename and pin of the agent; “Compact the conversation”; “Stop it and its agents”; Models/Cost; search across messages |
+| Rename and pin that stay private to Pi (the agent is untouched) | Rename and pin of the agent; “Compact the thread”; “Stop it and its agents”; Models/Cost; search across messages |
 
 ### The agent’s states, as Pi shows them
 

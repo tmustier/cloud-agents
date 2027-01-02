@@ -15,16 +15,16 @@ At 390 px, tap a row in Threads (or work through cards one by one in Focus) to o
 | Width | What fits |
 | --- | --- |
 | Below 860 px, or below 500 px high | One main screen. At a place (`/`, `/focus`, `/scheduled`, `/archive`), the menu is in the header. At the foot of Threads and Focus, a switch between the two floats at bottom left and `+` at bottom right, with Search beside it in Threads. In the archive Search takes the place of `+`. Back in a chat has a dot for other agents with news. |
-| 860–1199 px | A 300 px list and a right-hand screen. Files, Desktop, Agents, a file viewer or a portal takes the place of the chat, not the list. At `/` the right side is New agent. |
+| 860–1199 px | A 300 px list and a right-hand screen. Files, Desktop, Agents, a file viewer or a portal takes the place of the chat, not the list. At `/` the right side is New thread. |
 | From 1200 px | The right-hand area can split into two equal panes, chat and work. The list keeps its width. |
 
-The list `+` opens New agent. On a phone, hold or slide up from the bottom-right `+` for [projects, or pull it left to talk](../start/new-agent.md): pulling past 76 px and holding for 500 ms arms voice recording (for the current project or "Choose for me"), while sliding back below 52 px cancels it (`web/pull-to-talk.tsx`). A row swipe hides `+`, and the last row scrolls clear of it. On a wide screen the header `+` can be dragged onto a project filter. On wide screens Search is a trigger above the filters.
+The list `+` opens New thread. On a phone, hold or slide up from the bottom-right `+` for [projects, or pull it left to talk](../start/new-agent.md): pulling past 76 px and holding for 500 ms arms voice recording (for the current project or "Choose for me"), while sliding back below 52 px cancels it (`web/pull-to-talk.tsx`). A row swipe hides `+`, and the last row scrolls clear of it. On a wide screen the header `+` can be dragged onto a project filter. On wide screens Search is a trigger above the filters.
 
 On a phone the chat More sheet (`web/chat-sheet.tsx`) shows rename, Pin/Unpin, project, sharing, model/thinking/speed, context/cost and compaction, topics, started children, and Stop, with Changed files and Desktop reachable from the bar and from opened steps that edited files or worked on the screen. On a wide page Desktop can be in the header, changed files in More, Pin/Unpin in the header, and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.
 
 ### Ending at once
 
-Swipe right from a chat, New agent or Settings to return to the underlying place (Focus, Threads, Scheduled or Archive), even from the edge, an unfocused message box or a wide code block already at its left end. If a horizontally scrollable block has scrolled right, that gesture scrolls it back first. In a file viewer, swipes starting more than 40 px from the left edge must set off within 150 ms so long-press text selection is not hijacked (`web/swipe-back.ts`). The focused editor, inputs, an active text selection, dialogs, map and remote desktop keep their own gestures. A second finger touching down elsewhere cancels an in-progress row swipe or swipe-back cleanly (`web/swipe.ts`). A sheet can close without going back. The list’s own row swipe leaves 24 px for the browser at either edge, and in a place itself a right swipe opens the menu.
+Swipe right from a chat, New thread or Settings to return to the underlying place (Focus, Threads, Scheduled or Archive), even from the edge, an unfocused message box or a wide code block already at its left end. If a horizontally scrollable block has scrolled right, that gesture scrolls it back first. In a file viewer, swipes starting more than 40 px from the left edge must set off within 150 ms so long-press text selection is not hijacked (`web/swipe-back.ts`). The focused editor, inputs, an active text selection, dialogs, map and remote desktop keep their own gestures. A second finger touching down elsewhere cancels an in-progress row swipe or swipe-back cleanly (`web/swipe.ts`). A sheet can close without going back. The list’s own row swipe leaves 24 px for the browser at either edge, and in a place itself a right swipe opens the menu.
 
 In Focus (`/focus`), swipe left or right (past 90 px with 200 ms velocity carry) to move between cards; cards at the ends resist with 25% follow.
 
@@ -46,7 +46,7 @@ At both widths the chat can update independently of the list. The phone’s Back
 
 ### When it ends
 
-The phone and wide chat use the same underlying actions. After archiving a conversation or marking it unread, a phone returns to the list. On wide screens the page selects the next rendered row (or the preceding row without duplicating history entries), the first if selection is absent, or `/` if there is none. At `/`, widening mounts New agent, not a blank pane.
+The phone and wide chat use the same underlying actions. After archiving a conversation or marking it unread, a phone returns to the list. On wide screens the page selects the next rendered row (or the preceding row without duplicating history entries), the first if selection is absent, or `/` if there is none. At `/`, widening mounts New thread, not a blank pane.
 
 The installed page launches at `/` in standalone mode. The manifest supplies a 512 px icon and light launch colours. After the first visit, the page shell and recent state can open from device storage without waiting for the network, though live work still requires the Worker.
 

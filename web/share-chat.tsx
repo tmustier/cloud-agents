@@ -134,8 +134,8 @@ function PublicLinkPart({ agent, saidAt }: { agent: string; saidAt: number }) {
         ) : (
           <>
             <p className="quiet">
-              Anyone with the link can read a copy of this chat as it is now: messages, pictures and
-              files. Steps, such as commands, are left out.
+              Anyone with the link can read a copy of this thread as it is now: messages, pictures
+              and files. Steps, such as commands, are left out.
             </p>
             <div className="share-acts">
               <Button
@@ -201,10 +201,10 @@ export function ShareChat({
       }}
       tabIndex={-1}
       className="share share-chat"
-      aria-label="Share chat"
+      aria-label="Share thread"
       onClose={onClose}
     >
-      <h2>Share chat</h2>
+      <h2>Share thread</h2>
       <PublicLinkPart agent={agent} saidAt={saidAt} />
       <div className="setup">
         <Line

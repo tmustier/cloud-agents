@@ -350,7 +350,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
         () => {
           if (!replied && connected()) {
             update("Delivery unconfirmed");
-            speak("Delivery to the agent could not be confirmed. Check the chat.", id);
+            speak("Delivery to the agent could not be confirmed. Check the thread.", id);
           }
         },
       );

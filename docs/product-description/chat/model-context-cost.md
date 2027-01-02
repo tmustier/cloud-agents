@@ -32,7 +32,7 @@ stateDiagram-v2
 
 “Model” opens “Search models”, recent choices when available, and provider groups with newer models first. There is a path into a provider’s older models. Known subscriptions show what is left, evaluated against the shared minute clock (`web/plan-limits.tsx`, `web/minute.ts`) so old subscription windows expire even while the picker stays open: after a reset or returning to the tab, it shows the week or month, or the 5-hour limit while that is used up, and drops the balance if none is known.
 
-“Thinking level” (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, plus `persistent` for GPT-6.3 Astra alone) and “Speed” (`standard`, `fast`, `ultrafast`) appear when the model offers a choice. Both are dropdowns, in the phone sheet too, where each row states what is picked. A model names its provider there only when another offers one of the same name. New agent on a phone has every level as a button. “Persistent” (for GPT-6.3 Astra) keeps going until the goal is reached and verified and can use more quota; faster speeds cost more of the subscription where supported.
+“Thinking level” (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, plus `persistent` for GPT-6.3 Astra alone) and “Speed” (`standard`, `fast`, `ultrafast`) appear when the model offers a choice. Both are dropdowns, in the phone sheet too, where each row states what is picked. A model names its provider there only when another offers one of the same name. New thread on a phone has every level as a button. “Persistent” (for GPT-6.3 Astra) keeps going until the goal is reached and verified and can use more quota; faster speeds cost more of the subscription where supported.
 
 ### Ending at once
 
@@ -52,7 +52,7 @@ The bar ring is for the owner and can be absent if there are no live plan window
 
 Once the live chat stream echoes the saved choice, the controls follow the live setting again. No extra message announces a change and ordinary answers don’t carry a visible model byline. A successful model switch also feeds recent choices on this device.
 
-“Compact the conversation” can show “Compacting the conversation…” even at rest, beside a small cloud that squeezes itself between its paws. An immediate refusal says “This conversation is still too short to compact.” If the model fails after the request was accepted, the chat instead shows “Couldn’t compact the conversation:” and the reason below the last answer. Reopening the chat shows the failure again. This is not a failed agent run. To retry, choose “Compact the conversation” again. The failure is hidden during compaction and clears when a summary succeeds. A completed summary sits after the material it summarises. At the end of a settled chat, trailing summaries do not suppress suggestions for the preceding answer. A reset or intervening turn is different.
+“Compact the thread” can show “Compacting the thread…” even at rest, beside a small cloud that squeezes itself between its paws. An immediate refusal says “This conversation is still too short to compact.” If the model fails after the request was accepted, the chat instead shows “Couldn’t compact the conversation:” and the reason below the last answer. Reopening the chat shows the failure again. This is not a failed agent run. To retry, choose “Compact the thread” again. The failure is hidden during compaction and clears when a summary succeeds. A completed summary sits after the material it summarises. At the end of a settled chat, trailing summaries do not suppress suggestions for the preceding answer. A reset or intervening turn is different.
 
 Source: `web/chat.tsx`, `web/chat-choice.ts`, `web/settled.ts`, `web/last-choice.ts`, `src/agent.ts`, `src/timeline-view.ts`.
 
@@ -67,7 +67,7 @@ Source: `web/agent-usage.tsx`, `web/usage-model.ts`, `src/usage.ts`.
 | Variant | Set before | Changed during |
 | --- | --- | --- |
 | Device | Narrow: More opens the sheet. Wide: controls in the footer. | Resize changes the layout, not the agent’s model. |
-| The agent's state | Working, at rest, failed, stopped: all the same; the pickers work. Needs you with an approval: the same. Archived: the same; changing the model does not restore the agent. "Compact the conversation" is offered in every state but busy, including archived. | A run starting while the list is open changes nothing in it. A run ending updates the figures. |
+| The agent's state | Working, at rest, failed, stopped: all the same; the pickers work. Needs you with an approval: the same. Archived: the same; changing the model does not restore the agent. "Compact the thread" is offered in every state but busy, including archived. | A run starting while the list is open changes nothing in it. A run ending updates the figures. |
 | Whose agent | Only the owner can configure. Members can read the breakdown. | The shared agent uses the owner’s plan. |
 | Kind of agent | A child starts on its parent's model unless the parent named another. A runner agent has the same pickers. Project and repository change nothing here. | No effect. |
 | Keys held | The model list is a combobox: typing filters, arrows move, Enter picks, Escape closes. No shortcut opens either picker or the dialog. | No effect. |

@@ -2,7 +2,7 @@
 
 ## Summary
 
-“New agent” is a task box with its settings, not yet a conversation: a card of them on a wide screen, chips above the box on a phone. `+` in the list starts here; `+` inside the message box attaches files. Place, model, sandbox or runner, working folder and Chrome profile are choices for the eventual start, not separate drafts.
+“New thread” is a task box with its settings, not yet a conversation: a card of them on a wide screen, chips above the box on a phone. `+` in the list starts here; `+` inside the message box attaches files. Place, model, sandbox or runner, working folder and Chrome profile are choices for the eventual start, not separate drafts.
 
 ## The simple case
 
@@ -12,7 +12,7 @@ Type a task. Open Project, press “New project”, enter “Garden” and press
 
 ### Starting
 
-On a phone the list opens first; from 860 px the right side of `/` is already “New agent”. `+` opens `/new`. A picked project filter, a dragged `+` dropped on a project pill, or a project shortcut opens `/new?project=<id>` (or `/new?project=none` for an explicit “No project”, overriding the remembered place). The same “Describe a task” draft is shared across all of these addresses.
+On a phone the list opens first; from 860 px the right side of `/` is already “New thread”. `+` opens `/new`. A picked project filter, a dragged `+` dropped on a project pill, or a project shortcut opens `/new?project=<id>` (or `/new?project=none` for an explicit “No project”, overriding the remembered place). The same “Describe a task” draft is shared across all of these addresses.
 
 On a wide screen the cloud of the app’s icon peeks over the top of the settings card; on a phone it sits whole in the room above the chips, and is hidden when less than 160 px of it remain. Its eyes follow the text cursor and mouse, and it hops with glad eyes while an agent starts. It gives way to a notice above the card, stays still with reduced motion, and is hidden from screen readers.
 
@@ -29,11 +29,11 @@ The settings offer:
 
 ### Phone `+` and wide-screen drag
 
-On a phone, tapping the bottom-right `+` opens New agent. Holding it for 260 ms or sliding 28 px by touch (8 px with a mouse) opens project choices upwards from the thumb: recent projects from the list, other projects known to this device, and “No project”. A supporting phone ticks when the menu opens and as the finger crosses each project. Lift level with a name to open New agent there; lift on `+` to leave the menu open for a tap. Arrow keys move among them; Escape, pressing outside or pressing the close button dismisses it. With no known projects, tapping still opens New agent. Swiping a list row hides `+`.
+On a phone, tapping the bottom-right `+` opens New thread. Holding it for 260 ms or sliding 28 px by touch (8 px with a mouse) opens project choices upwards from the thumb: recent projects from the list, other projects known to this device, and “No project”. A supporting phone ticks when the menu opens and as the finger crosses each project. Lift level with a name to open New thread there; lift on `+` to leave the menu open for a tap. Arrow keys move among them; Escape, pressing outside or pressing the close button dismisses it. With no known projects, tapping still opens New thread. Swiping a list row hides `+`.
 
-Pulling `+` to the left on a phone (past 76 px) starts by voice without leaving the list or Focus. The `+` stretches into a bar and a sleeping cloud rises behind it. Held there for 500 ms once the microphone is recording, the cloud wakes with a tick and live words appear under the target’s name (the active project filter in Threads, or “Choose for me” when none is picked). Sliding back below 52 px pauses it; releasing while listening flies the cloud to the new row’s working mark and sends the whole recording. Letting go before it wakes, or after sliding back, starts nothing. Silence starts nothing and says so. If the start is refused, the words stay in the list as “Not sent”; if the phone interrupts the touch or transcription fails, the audio recording is placed in New agent. Voice pulls use the last-picked model.
+Pulling `+` to the left on a phone (past 76 px) starts by voice without leaving the list or Focus. The `+` stretches into a bar and a sleeping cloud rises behind it. Held there for 500 ms once the microphone is recording, the cloud wakes with a tick and live words appear under the target’s name (the active project filter in Threads, or “Choose for me” when none is picked). Sliding back below 52 px pauses it; releasing while listening flies the cloud to the new row’s working mark and sends the whole recording. Letting go before it wakes, or after sliding back, starts nothing. Silence starts nothing and says so. If the start is refused, the words stay in the list as “Not sent”; if the phone interrupts the touch or transcription fails, the audio recording is placed in New thread. Voice pulls use the last-picked model.
 
-On a wide screen, `+` sits in the list bar. Dragging 8 px with a mouse or 28 px by touch lets you drop it onto a project filter pill to open New agent in that project, edge-scrolling the list once the pointer has left the edges. Escape cancels an active drag and ignores the click that follows.
+On a wide screen, `+` sits in the list bar. Dragging 8 px with a mouse or 28 px by touch lets you drop it onto a project filter pill to open New thread in that project, edge-scrolling the list once the pointer has left the edges. Escape cancels an active drag and ignores the click that follows.
 
 ### Ending at once
 
@@ -45,9 +45,9 @@ Send commits the task, uploaded file IDs, model, thinking, speed, place, and any
 
 ### While the agent works
 
-On a phone, the list scrolls to the new temporary row if it is out of sight, showing “Sending…” (or “Waiting” with the reason, such as “Waiting for a connection”, when held offline in the outbox). Pressing a starting row opens a loading view showing the task; if it is waiting on a connection, an “Edit” link takes it back into New agent. Once confirmed, the row seamlessly adopts the real agent ID and any open starting view redirects to `/a/<id>`. A second `+` opens a fresh box for another task immediately. A start that is refused stays in the list under Needs you as “Not sent” with the reason, and in Focus as a card, also after the app was closed; a toast says so and opens it. Its screen and its card offer “Try again”, which sends the same request again, “Edit”, which takes it back into New agent before whatever is written there, and “Delete”, with Undo. New agent stays free meanwhile, and several can wait like this. On a wide screen a task that has to wait goes to the list in the same way, and New agent is free for the next one. Once it has started, its chat opens if New agent was left untouched meanwhile; if something was pressed or written there, New agent stays.
+On a phone, the list scrolls to the new temporary row if it is out of sight, showing “Sending…” (or “Waiting” with the reason, such as “Waiting for a connection”, when held offline in the outbox). Pressing a starting row opens a loading view showing the task; if it is waiting on a connection, an “Edit” link takes it back into New thread. Once confirmed, the row seamlessly adopts the real agent ID and any open starting view redirects to `/a/<id>`. A second `+` opens a fresh box for another task immediately. A start that is refused stays in the list under Needs you as “Not sent” with the reason, and in Focus as a card, also after the app was closed; a toast says so and opens it. Its screen and its card offer “Try again”, which sends the same request again, “Edit”, which takes it back into New thread before whatever is written there, and “Delete”, with Undo. New thread stays free meanwhile, and several can wait like this. On a wide screen a task that has to wait goes to the list in the same way, and New thread is free for the next one. Once it has started, its chat opens if New thread was left untouched meanwhile; if something was pressed or written there, New thread stays.
 
-The agent can already be running before its chat opens. On a wide screen, the chat replaces the New agent URL only if the user is still on that exact New agent address. Voice calls have their own path: the first spoken task starts the agent without consuming the written draft, and later speech follows it into chat.
+The agent can already be running before its chat opens. On a wide screen, the chat replaces the New thread URL only if the user is still on that exact New thread address. Voice calls have their own path: the first spoken task starts the agent without consuming the written draft, and later speech follows it into chat.
 
 ### When it ends
 
@@ -85,7 +85,7 @@ Source: `web/new-agent.tsx`, `web/starting.ts`, `web/start-agent.ts`, `web/proje
 | | Before it becomes a run | While the agent works |
 | --- | --- | --- |
 | Stop | No Stop for an unsubmitted task | Once listed, stop from the agent’s chat. |
-| Another message | Edit the draft | A second New agent form can take another task; the old request cannot redirect it. |
+| Another message | Edit the draft | A second New thread form can take another task; the old request cannot redirect it. |
 | Go elsewhere | A single draft follows the owner | A late answer does not hijack another open chat. |
 | Agent finishes, asks or fails | Other agents remain live | The new agent can finish before opening. |
 | Another approval or question | No approval needed to type | An approval may surface in the list or Focus. |
@@ -96,7 +96,7 @@ Source: `web/new-agent.tsx`, `web/starting.ts`, `web/start-agent.ts`, `web/proje
 | Sign-in ends | Reopen after signing in | Check the list before changing a failed request. |
 | Another device or member | A newer remote draft can arrive | Different tabs do not share a pending lock. |
 | Target changes | A deleted project can be refused | Later project edits do not reconfigure a submitted agent. |
-| Window or touch changes | A cancelled drag does not navigate | Widening the list can show New agent again. |
+| Window or touch changes | A cancelled drag does not navigate | Widening the list can show New thread again. |
 
 ## Interactions with other systems
 
@@ -116,7 +116,7 @@ Source: `web/new-agent.tsx`, `web/starting.ts`, `web/start-agent.ts`, `web/proje
 
 **Slack, the command line and Pi.** Other starting interfaces expose options the card omits (such as branch or domain allowlists); their agents still appear in this list.
 
-**Phone and desktop.** A phone has the settings as chips above the message box, a wide screen as a card. The phone keyboard may open before the composer mounts. Wide screens keep the list available beside New agent.
+**Phone and desktop.** A phone has the settings as chips above the message box, a wide screen as a card. The phone keyboard may open before the composer mounts. Wide screens keep the list available beside New thread.
 
 **Keyboard and assistive technology.** The start heading announces changes politely. `Alt+Shift+Enter` in an owned chat with no project opens the explicit no-project form.
 

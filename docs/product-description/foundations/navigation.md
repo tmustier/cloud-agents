@@ -4,11 +4,11 @@
 
 | Address | Visible destination |
 | --- | --- |
-| `/` | Threads. Phone: list. Wide: list and New agent. |
+| `/` | Threads. Phone: list. Wide: list and New thread. |
 | `/focus` | Focus: one-at-a-time triage of approvals, questions, failures, missed schedules and unread results. |
 | `/scheduled` | Scheduled jobs, one-offs, deferred threads and Worker watches. Legacy `/standing` opens Scheduled. |
 | `/archive` | Archived families, newest archived first. |
-| `/new`, `/new?project=<id or none>` | New agent with the requested project or no project. An unavailable explicit choice is not silently replaced by another. |
+| `/new`, `/new?project=<id or none>` | New thread with the requested project or no project. An unavailable explicit choice is not silently replaced by another. |
 | `/a/<id>` | The conversation. Adding `#m<entry>` or `#m<entry>-<part>` can load earlier history to find a message. |
 | `/a/<id>/changes`, `/a/<id>/desktop`, `/a/<id>/agents`, `/a/<id>/file/<fileId>`, `/a/<id>/portal/<port>` | A work panel (changed files, Desktop, child agents, a single workspace file, or a sandbox portal). The panel can explain that an old link is unavailable. |
 | `/cost` | Cost and usage. Legacy `/usage` opens Cost. |
@@ -23,11 +23,11 @@ Narrow means below 860 px, or below 500 px high: a phone on its side keeps the l
 
 ## Back and places
 
-The four places — Focus, Threads, Scheduled and Archive — form the base layer (`web/places.ts`). Opening a chat, New agent or Settings layers over whichever place was visited last, so pressing Back or swiping right returns to that place. On a phone, swiping right in a place itself opens the menu instead of going back.
+The four places — Focus, Threads, Scheduled and Archive — form the base layer (`web/places.ts`). Opening a chat, New thread or Settings layers over whichever place was visited last, so pressing Back or swiping right returns to that place. On a phone, swiping right in a place itself opens the menu instead of going back.
 
 A panel’s Back targets its own chat, even when another panel was the preceding screen. Browser Back follows history. A link to the chat that is open already adds no entry, so one swipe still leaves it. A link opened in a fresh tab need not have a previous in-app entry. A selection in the roomy workspace can replace an existing panel without adding each tab to history. Archiving the open chat on a wide screen moves to the adjacent row without duplicating history entries. A drawer, picker or editor can take the gesture or key before the page does. A remote desktop and an embedded app can own their input.
 
-New agent illustrates why navigation and submission are independent: a start can succeed after the owner swiped away. A return during a swipe waits to see whether it completed. A cancelled swipe can still enter the new chat. If the owner left, the list catches up without taking over a new screen. A failed background start returns its words to New agent and reports the failure.
+New thread illustrates why navigation and submission are independent: a start can succeed after the owner swiped away. A return during a swipe waits to see whether it completed. A cancelled swipe can still enter the new chat. If the owner left, the list catches up without taking over a new screen. A failed background start returns its words to New thread and reports the failure.
 
 ## What is kept, and where
 

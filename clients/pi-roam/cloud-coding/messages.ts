@@ -47,7 +47,7 @@ export const messages = lookPlugin.messages({
 			({ yours: "Waiting for you", open: "Open", later: "Put off", done: "Done" })[state],
 		sentBefore: "Before",
 		sentAfter: "After",
-		startedAgent: "A new agent",
+		startedAgent: "A new thread",
 		openStarted: "Open its session",
 		agentState: (state: "needsYou" | "failed" | "working" | "held" | "waiting" | "standing" | "stopped" | "done") =>
 			({
@@ -97,7 +97,7 @@ export const messages = lookPlugin.messages({
 		you: "You",
 		reacted: (emojis: string) => `The agent reacted with ${emojis}`,
 		thinking: "Thinking…",
-		summary: "Earlier conversation, summarized",
+		summary: "Earlier messages, summarized",
 		reset: "New context",
 		image: "Picture",
 		showAll: "Show all",
@@ -182,7 +182,7 @@ export const messages = lookPlugin.messages({
 			({ yours: "Wartet auf dich", open: "Offen", later: "Aufgeschoben", done: "Erledigt" })[state],
 		sentBefore: "Vorher",
 		sentAfter: "Nachher",
-		startedAgent: "Ein neuer Agent",
+		startedAgent: "Ein neuer Thread",
 		openStarted: "Sitzung öffnen",
 		agentState: (state: "needsYou" | "failed" | "working" | "held" | "waiting" | "standing" | "stopped" | "done") =>
 			({
@@ -232,7 +232,7 @@ export const messages = lookPlugin.messages({
 		you: "Du",
 		reacted: (emojis: string) => `Der Agent hat mit ${emojis} reagiert`,
 		thinking: "Denkt nach…",
-		summary: "Früheres Gespräch, zusammengefasst",
+		summary: "Frühere Nachrichten, zusammengefasst",
 		reset: "Neuer Kontext",
 		image: "Bild",
 		showAll: "Alles zeigen",

@@ -60,9 +60,17 @@ const GUIDE = `Read each new line as a person would on a phone. It should be pla
 Software, devices and services don't hear, tell, want, wait, give up or go silent: "This device is told when…" is
 "You'll get a notification here when…", "The server went silent" is "The server stopped responding" (Words on screen in AGENTS.md).`;
 
+// agent-rule (not a user rule): 2027-01-02 — Thomas picked "Thread" as the one name for what the page called an agent, a chat, a conversation and a thread.
+const OTHER_NAMES_FOR_A_THREAD =
+  /\b(chats?|conversations?)\b|\b(all agents\b|(new|rename|open|share|archive|pin) agent\b)/i;
+const NAMES_OF_OTHERS = /\bChat Completions\b/g;
+
 const tidy = (line: string) => line.replaceAll(/\s+/g, " ").trim();
 
 function readsAsProse(line: string): boolean {
+  if (/^(Chats?|Conversations?)$/.test(line)) {
+    return true;
+  }
   if (!/\p{L}{2,}\s+\p{L}/u.test(line)) {
     return false;
   }
@@ -75,7 +83,7 @@ function readsAsProse(line: string): boolean {
   if (/^[.#]?[a-z-]+(\s+[a-z-]+)*$/.test(line) && !/[A-Z’'.…?!:]/.test(line)) {
     return false;
   }
-  return !/^[Mm][\d.-]|^[a-z-]+\(|var\(--|^\S+\s*\{/.test(line);
+  return !/^[Mm][\d.-]|^\.[a-z]|^[a-z-]+\(|var\(--|^\S+\s*\{/.test(line);
 }
 
 /** The text of an element whose children are only text and expressions, such as `<b>Save {name}</b>`. */
@@ -93,7 +101,7 @@ function inlineText(element: ESTree.JSXElement): string | undefined {
   return parts.join("");
 }
 
-function elementText(element: ESTree.JSXElement): string | undefined {
+function elementText(element: ESTree.JSXElement | ESTree.JSXFragment): string | undefined {
   if (!element.children.some((child) => child.type === "JSXText" && /\p{L}/u.test(child.value))) {
     return undefined;
   }
@@ -127,6 +135,20 @@ export function copyIn(path: string): Array<string> {
       found.add(tidied);
     }
   };
+  const take = (node: ESTree.JSXElement | ESTree.JSXFragment) => {
+    const line = elementText(node);
+    if (line === undefined) {
+      return;
+    }
+    for (const child of node.children) {
+      if (child.type === "JSXElement" && inlineText(child) !== undefined) {
+        inline.push(child);
+      }
+    }
+    if (!within(inline, node)) {
+      keep(node, line);
+    }
+  };
   new Visitor({
     ImportDeclaration: (node) => skipped.push(node),
     ExportAllDeclaration: (node) => skipped.push(node),
@@ -135,20 +157,8 @@ export function copyIn(path: string): Array<string> {
         skipped.push(node);
       }
     },
-    JSXElement: (node) => {
-      const line = elementText(node);
-      if (line === undefined) {
-        return;
-      }
-      for (const child of node.children) {
-        if (child.type === "JSXElement" && inlineText(child) !== undefined) {
-          inline.push(child);
-        }
-      }
-      if (!within(inline, node)) {
-        keep(node, line);
-      }
-    },
+    JSXElement: take,
+    JSXFragment: take,
     Literal: (node) => {
       if (typeof node.value === "string") {
         keep(node, node.value);
@@ -208,8 +218,26 @@ export function copyChanges(before: string, after: string): string {
     .join("\n");
 }
 
+/** The lines that call a thread something else, each with its file. */
+export function otherNamesForAThread(copy: string): Array<string> {
+  return [...linesByFile(copy)].flatMap(([file, lines]) =>
+    [...lines].flatMap((line) =>
+      OTHER_NAMES_FOR_A_THREAD.test(line.replaceAll(NAMES_OF_OTHERS, ""))
+        ? [`${file}: ${line}`]
+        : [],
+    ),
+  );
+}
+
 if (import.meta.main) {
   const now = copyNow();
+  const misnamed = otherNamesForAThread(now);
+  if (misnamed.length > 0) {
+    process.stderr.write(
+      `These lines name a thread in another way. What people open, share and write in is a thread; the agent is who works in it (Words on screen in AGENTS.md):\n${misnamed.join("\n")}\n`,
+    );
+    process.exit(1);
+  }
   const kept = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
   const changed = copyChanges(kept, now);
   if (!process.argv.includes("--check")) {

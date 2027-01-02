@@ -24,7 +24,7 @@ const PART_NAMES = new Map([
   ["how-your-owner-decides", "How you decide"],
   ["list of tools", "List of tools"],
   ["persistent_mode", "Persistent mode"],
-  ["senders", "Who writes in this chat"],
+  ["senders", "Who writes in this thread"],
   ["voice", "Voice"],
   ["note to the CLI", "Note to the Antigravity CLI"],
   ["project", "Repository and setup"],

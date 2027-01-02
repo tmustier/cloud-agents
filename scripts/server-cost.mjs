@@ -237,7 +237,7 @@ const api = async (method, path, body) => {
 };
 await fetch(server.url);
 const heap = await inspector(server.inspectorPort, server.url);
-report("No agents yet", await heap.snapshot());
+report("No threads yet", await heap.snapshot());
 const agents = Number(values.agents);
 if (agents > 0) {
   await api("PUT", "/credentials/anthropic", { type: "api_key", key: "offline" });

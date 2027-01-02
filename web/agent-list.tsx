@@ -351,11 +351,11 @@ function List({
   }, [agents, selected, reducedMotion, isInSight, swipes.scroller]);
   useChatsAhead(isInSight ? agents : undefined, selected, swipes.scroller);
   const start = project === undefined ? "/new" : newIn(project.id);
-  const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
+  const startLabel = project?.id === undefined ? "New thread" : `New thread in ${project.name}`;
   const alreadyHere = useAt(start);
   const pressNew = () => {
     const box = document.querySelector<HTMLElement>(
-      '.chat[aria-label="New agent"] [role="textbox"]',
+      '.chat[aria-label="New thread"] [role="textbox"]',
     );
     if (alreadyHere && box !== null) {
       box.focus();
@@ -380,9 +380,9 @@ function List({
     <Projects projects={projects} picked={project} hasAll={swipes.narrow} onPick={setPicked} />
   );
   return (
-    <section className="list" aria-label="Agents">
+    <section className="list" aria-label="Threads">
       <header className="bar">
-        <h1 className="sr-only">Agents</h1>
+        <h1 className="sr-only">Threads</h1>
         <CloudButton needs={counts.focus} isShown={isInSight} hops={isAllClear} onPress={onMenu} />
         <SearchTrigger />
         {swipes.narrow && hasFilters && filters}
@@ -412,7 +412,7 @@ function List({
         )}
         <NotificationsOffer />
         {agents === undefined && problem === undefined && (
-          <div className="list-cover" role="status" aria-label="Loading your agents…">
+          <div className="list-cover" role="status" aria-label="Loading your threads…">
             {COVER_ROWS.map((width) => (
               <div key={width}>
                 <span className="ghost" style={{ inlineSize: `${width}%` }} />
@@ -428,7 +428,7 @@ function List({
           (models?.models.length === 0 ? (
             <ConnectModelCard compact={!swipes.narrow} />
           ) : (
-            <p className="quiet pad">No agents yet. Start one with +.</p>
+            <p className="quiet pad">No threads yet. Start one with +.</p>
           ))}
         <FlipScope
           isInSight={isInSight}

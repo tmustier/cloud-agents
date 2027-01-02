@@ -39,7 +39,7 @@ export async function backToSchedule(url: string, seed: number): Promise<string>
       `navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {data:{open:'/a/merged'}}))`,
     );
     for (const goBack of [
-      `document.querySelector('.agent .bar button[aria-label^="All agents"]').click()`,
+      `document.querySelector('.agent .bar button[aria-label^="All threads"]').click()`,
       "history.back()",
     ]) {
       await until(chat);
@@ -142,7 +142,7 @@ export async function swipeWhileLoading(url: string): Promise<string> {
 
 /** A link in a chat adds an entry for the view it opens. Its tabs lead back to the chat, which then has two in a row. */
 export async function leaveAfterViews(url: string): Promise<string> {
-  const back = `document.querySelector('.agent .bar button[aria-label^="All agents"]')`;
+  const back = `document.querySelector('.agent .bar button[aria-label^="All threads"]')`;
   const isChat = `location.pathname === '/a/parish' && document.querySelector('.agent .chat #view-shown-desktop')`;
   for (const under of ["/scheduled", "/a/parish"]) {
     const place = under === "/scheduled" ? under : "/";
@@ -160,7 +160,7 @@ export async function leaveAfterViews(url: string): Promise<string> {
         await page.run(`document.querySelector('[aria-label="Open the desktop"]').click()`);
         await until(`location.pathname === '/a/parish/desktop' && ${back}`);
         await page.run(
-          `[...document.querySelectorAll('.agent .bar button')].find(one => one.textContent.trim() === 'Chat').click()`,
+          `[...document.querySelectorAll('.agent .bar button')].find(one => one.textContent.trim() === 'Thread').click()`,
         );
         await until(isChat);
         if (how === "button") {

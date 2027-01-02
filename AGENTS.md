@@ -24,6 +24,10 @@ Menus, buttons, headings and notes use proper, idiomatic English. Thomas has ask
 
 Software, devices and services don't hear, tell, want, wait, give up or go silent in copy. Say what happens, in the words other apps use: “This device is told when…” is “You’ll get a notification here when…”, “Nothing was heard” is “No speech detected”, “The server went silent” is “The server stopped responding”, “Google gave no code” is “Google didn’t return a code”, “It waits in Threads” is “It’s saved in Threads”. People and agents can still ask, answer and wait.
 
+<!-- agent-rule (not a user rule): 2027-01-02 — Thomas picked “Thread” as the one name for what the page called an agent, a chat, a conversation and a thread -->
+
+What people open, write in, share, rename and archive is a **thread** on every screen. An **agent** is who does the work in it: it asks, runs commands and can be stopped. `npm run check` fails for a label that says chat, conversation or “New agent” for it (`scripts/copy.ts`).
+
 `docs/copy.txt` holds every string of the page, its notifications, Slack and Pi that a person may read, by file. `npm run check` fails while it is out of date and lists the lines that changed; read them as a person would, then `npm run copy` writes it. A file with new copy outside those it reads goes in `SOURCES` of `scripts/copy.ts`.
 
 ## Comments

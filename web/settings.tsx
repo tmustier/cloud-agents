@@ -85,7 +85,7 @@ const COVER_ROWS: Record<SettingsPart, number> = {
   links: 1,
   appearance: 1,
   notifications: 1,
-  voice: 3,
+  voice: 4,
   platform: 3,
 };
 const ON_DEVICE: ReadonlySet<SettingsPart> = new Set(["appearance", "voice"]);
@@ -280,7 +280,7 @@ export function Settings({
       case "notifications":
         return <Notifications />;
       case "voice":
-        return <VoiceSettings />;
+        return <VoiceSettings details={inPart(details)} />;
       case "platform":
         return <PlatformKeys credentials={inPart(credentials)} signIns={inPart(signIns)} />;
     }
@@ -298,7 +298,7 @@ export function Settings({
     links: [links],
     appearance: [],
     notifications: [],
-    voice: [],
+    voice: [details],
     platform: [credentials, signIns],
   };
   const canDraw = (one: SettingsPart) =>
@@ -407,7 +407,7 @@ function Indexed({
         <button
           type="button"
           className="icon only-narrow"
-          aria-label="All agents"
+          aria-label="All threads"
           onClick={() => back(placePath())}
         >
           <BackIcon />

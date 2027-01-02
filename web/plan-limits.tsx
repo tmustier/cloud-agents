@@ -346,7 +346,7 @@ export function PlanRing({
             <dl className="detail">
               <Windows limits={limits} now={now} />
               <div>
-                <dt>This chat</dt>
+                <dt>This thread</dt>
                 <dd>{context}</dd>
               </div>
             </dl>

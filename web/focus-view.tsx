@@ -385,7 +385,7 @@ function FocusViewScreen({
       {isShown && <PictureViewer />}
       {isNarrow && (
         <HoldNew
-          label="New agent"
+          label="New thread"
           recent={projects}
           project={undefined}
           models={models}

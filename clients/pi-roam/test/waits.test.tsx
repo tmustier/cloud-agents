@@ -155,7 +155,7 @@ it("offers the chat and refusal, never approval, for an id alone or a partial dr
 		arguments: JSON.stringify(args),
 	}));
 	page.render(<Approvals use={use} approvals={rows} url="https://worker.example" />);
-	const chats = await page.screen.findAllByRole("link", { name: "Open the chat" });
+	const chats = await page.screen.findAllByRole("link", { name: "Open the thread" });
 	assert.equal(chats.length, 4);
 	assert.ok(chats.every((link) => link.getAttribute("href") === "https://worker.example/a/a"));
 	assert.equal(page.screen.queryByRole("button", { name: /Approve/ }), null);

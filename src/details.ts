@@ -1,10 +1,17 @@
 import { addressForForm, billedTo, parseAddress } from "./addresses";
 import type { SavedAddress } from "./addresses";
+import { MAX_OWN_NAMES, ownNames } from "./dictation-names";
 import { isJsonObject } from "./parse";
 import { phoneForms } from "./phone";
 import type { PhoneForms } from "./phone";
 
-export type Details = { addresses: Array<SavedAddress>; phone?: string; email?: string };
+export type Details = {
+  addresses: Array<SavedAddress>;
+  phone?: string;
+  email?: string;
+  /** What dictation spells as written here, separated by commas. */
+  names?: string;
+};
 
 export type ShownDetails = Omit<Details, "phone"> & { phone?: PhoneForms };
 
@@ -41,10 +48,10 @@ export function appliedDetails(before: Details, change: unknown, read?: string):
   if (!isJsonObject(change)) {
     throw new Error("expected a JSON object");
   }
-  const { addresses, phone, email, ...others } = change;
+  const { addresses, phone, email, names, ...others } = change;
   const [other] = Object.keys(others);
   if (other !== undefined) {
-    throw new Error(`${other} is not one of the details: addresses, phone and email`);
+    throw new Error(`${other} is not one of the details: addresses, phone, email and names`);
   }
   const after = { ...before };
   if (addresses !== undefined) {
@@ -72,6 +79,22 @@ export function appliedDetails(before: Details, change: unknown, read?: string):
       throw new Error("the email address is mistyped");
     }
     after.email = address;
+  }
+  if (names !== undefined) {
+    if (typeof names !== "string") {
+      throw new Error("names is text");
+    }
+    const own = ownNames(names).join(", ");
+    if (own.length > MAX_OWN_NAMES) {
+      throw new Error(
+        `dictation takes up to ${MAX_OWN_NAMES} characters of names; these have ${own.length}`,
+      );
+    }
+    if (own === "") {
+      delete after.names;
+    } else {
+      after.names = own;
+    }
   }
   return after;
 }

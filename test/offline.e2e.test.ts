@@ -8290,19 +8290,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.until(`document.querySelector("[role=dialog] img") !== null`);
       await phone.press('[role=dialog] button[aria-label="Close"]');
       await phone.until(`document.querySelector("[role=dialog]") === null`);
-      await see("Chat");
+      await see("Thread");
       await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
 
       const release = await phone.page.holdScripts();
       await phone.press(".chat .tabs button:nth-child(3)");
       await phone.shows("Loading desktop…");
       expect((await phone.page.run(`${views}.map((one) => one.ariaLabel)`)).value).toEqual([
-        "Chat",
+        "Thread",
         "Files",
         "Desktop",
         "Terminal",
       ]);
-      await see("Chat");
+      await see("Thread");
       await release();
       await see("Desktop");
       await phone.until(`document.querySelector(".desktop canvas")?.checkVisibility() === true`);
@@ -8311,10 +8311,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.shows("This Worker runs without containers");
       await phone.press(".terminal-note button");
       await phone.shows("This Worker runs without containers");
-      await see("Chat");
+      await see("Thread");
       await phone.page.run(`document.querySelector(".chat .tabs").scrollLeft = 1000`);
       await see("Files");
-      await see("Chat");
+      await see("Thread");
       await phone.until(`(() => {
         const row = document.querySelector(".chat .tabs");
         const [tab] = row.children;
@@ -8982,7 +8982,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await mobile.page.run(holdWrite(`/agents/${other}/messages`));
       await mobile.press(".chat .option");
       await mobile.until(`document.querySelector(".chat .held") !== null`);
-      await mobile.press('.chat button[aria-label^="All agents"]');
+      await mobile.press('.chat button[aria-label^="All threads"]');
       await mobile.until(`location.pathname === "/"`);
       await mobile.until(
         `document.querySelector('[data-section="working"] a[data-agent="${other}"]') !== null && document.querySelector('[data-section="needsYou"] a[data-agent="${other}"]') === null`,
@@ -9965,7 +9965,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     String((await rows("/agents")).find((row) => row["task"] === task)?.["id"]);
 
   it.each(["/new", "/new?project=none"])(
-    "opens what was sent from %s once a slow answer comes, unless New agent is in use again",
+    "opens what was sent from %s once a slow answer comes, unless New thread is in use again",
     async (path) => {
       const { page, press, openRow, send, shows, until, during } = await openPage(path);
       await during(async () => {
@@ -9985,7 +9985,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           await send(text);
           await until("window.answer !== undefined");
           // The box is free again once the page says that the answer is slow.
-          await until(`document.querySelector(".chat h1").innerText === "New agent"`);
+          await until(`document.querySelector(".chat h1").innerText === "New thread"`);
         };
         const first = `Slow and watched from ${path}`;
         await sendSlowly(first);
@@ -9994,7 +9994,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows(`You said: ${first}`);
 
         const stays = async (task: string, act: () => Promise<void>, written: string) => {
-          await press('button[aria-label="New agent"]');
+          await press('button[aria-label="New thread"]');
           await until(`location.pathname === "/new" && ${BOX}?.textContent === ""`);
           await sendSlowly(task);
           await act();
@@ -10935,7 +10935,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await shows("You said: Water the plants");
       await press(".chat .bar .only-narrow");
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await until(
         `["projects", "repositories"].every((name) => localStorage.getItem("kept/answer/" + name) !== null)`,
       );
@@ -10954,7 +10954,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("Waiting for a connection");
         await send("And this is the next one");
         await press(".chat .bar .only-narrow");
-        await press('button[aria-label="New agent"]');
+        await press('button[aria-label="New thread"]');
         await until(`location.pathname === "/new" && ${BOX} !== null`);
         await attach("icon.gif");
         await send("Look at this icon");
@@ -11044,7 +11044,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           String(input) === "/api/repositories" ? Promise.resolve(Response.json([])) : ask(input, init);
       })()`);
       await press(".chat .bar .only-narrow");
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
       await until(
         `["projects", "repositories"].every((name) => localStorage.getItem("kept/answer/" + name) !== null)`,
@@ -11077,7 +11077,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.type("Half a thought");
 
         await press(".chat .bar .only-narrow");
-        await press('button[aria-label="New agent"]');
+        await press('button[aria-label="New thread"]');
         await send("Buy eggs");
         await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
 
@@ -11387,13 +11387,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run('document.querySelectorAll(".chat .answer").length')).value).toBe(2);
       await page.run('window.dispatchEvent(new Event("offline"))');
       expect((await page.run("streams[1].signal.aborted")).value).toBe(true);
-      await shows("Showing the saved chat");
+      await shows("Showing the saved thread");
       await page.run(visibility(true));
       await page.run('window.dispatchEvent(new Event("online"))');
       expect((await page.run("streams.length")).value).toBe(2);
       await page.run(visibility(false));
       await until(
-        `streams.length === 3 && !document.body.innerText.includes("Showing the saved chat")`,
+        `streams.length === 3 && !document.body.innerText.includes("Showing the saved thread")`,
       );
       await page.run('window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted:true}))');
       expect((await page.run("streams[2].signal.aborted")).value).toBe(true);
@@ -11474,7 +11474,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("starts[1].requestId !== starts[2].requestId")).value).toBe(true);
       await press("a[data-agent]");
       await until("location.pathname.startsWith('/a/')");
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
       await page.run("release()");
       await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
@@ -11546,14 +11546,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
         // The list says what was said last too, so that alone doesn't tell that the chat is there.
         await until(`document.querySelector(".start") === null`);
       };
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await newAgentHas("", "Choose for me");
 
       await pick("ada/engine");
       await write("Half written");
       await until(withDoneOpen(`document.querySelector('${firstChat}') !== null`));
       await openFirst();
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await newAgentHas("Half written", "engine");
 
       await page.run(`(() => {
@@ -11564,15 +11564,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
             : ask(input, init);
       })()`);
       await openFirst();
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
       await openFirst();
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await pick("Garden");
       await openFirst();
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await newAgentHas("Half written", "Garden");
       await send(" in the garden");
       await shows("You said: Half written in the garden");
@@ -11582,18 +11582,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         );
       }, WAIT);
 
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await pick("No project");
       const garden = `[...document.querySelectorAll(".filters button")].find((one) => one.innerText.startsWith("Garden"))`;
       await page.run(`${garden}.click()`);
-      await press('button[aria-label="New agent in Garden"]');
+      await press('button[aria-label="New thread in Garden"]');
       await newAgentHas("", "Garden");
       await page.run(`${garden}.click()`);
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await newAgentHas("", "No project");
       await openFirst();
       await page.run(`(() => {
-        const plus = document.querySelector('.bar button[aria-label="New agent"]');
+        const plus = document.querySelector('.bar button[aria-label="New thread"]');
         ${garden}.scrollIntoView({ block: "center", behavior: "instant" });
         const from = plus.getBoundingClientRect();
         const to = ${garden}.getBoundingClientRect();
@@ -11603,7 +11603,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         window.dispatchEvent(new PointerEvent("pointerup", at(to.x + 40, to.y + 20)));
       })()`);
       await newAgentHas("", "Garden");
-      await page.run(`document.querySelector('button[aria-label="New agent"]').click()`);
+      await page.run(`document.querySelector('button[aria-label="New thread"]').click()`);
       await newAgentHas("", "No project");
     });
   });
@@ -12140,7 +12140,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await press(".focus .hold-new .new");
       await until(`location.pathname === "/new"`);
-      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await press('.chat[aria-label="New thread"] button[aria-label="Back"]');
       await until(`location.pathname === "/focus"`);
       await press(".focus .hold-new .new");
       await send("Sweep the path slowly");
@@ -12271,7 +12271,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.pressAt(plus, 28);
       await until(`location.pathname === "/new"`);
       await isStillOpen();
-      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await press('.chat[aria-label="New thread"] button[aria-label="Back"]');
       await until(`location.pathname === "/focus"`);
       await isStillOpen();
       await page.run(
@@ -12433,7 +12433,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`window.starts.shift()(${JSON.stringify(how)})`);
     };
     const open = async () => {
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
     };
     await during(async () => {
@@ -12586,8 +12586,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("You said: Try me");
       await until(`document.querySelector(".again") === null`);
       expect(await listing(id)).toMatchObject({ model: "anthropic/claude-opus-5-6" });
-      await press('button[aria-label^="All agents"]');
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label^="All threads"]');
+      await press('button[aria-label="New thread"]');
       await until(
         `document.querySelector('.start [aria-label="Model"] .gist')?.textContent === "Claude Opus 5.6"`,
       );
@@ -12690,7 +12690,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await write("Later ");
       await drop("four.png");
       await chips(1);
-      await press('[aria-label^="All agents"]');
+      await press('[aria-label^="All threads"]');
       await until(`location.pathname === "/" && ${BOX} === null`);
       await settle("go");
       await openRow(id);
@@ -13200,7 +13200,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("ends Focus voice recording when New agent covers its card", async () => {
+  it("ends Focus voice recording when New thread covers its card", async () => {
     const { page, during, reply, press, until } = await openVoiceCard();
     await during(async () => {
       await reply();
@@ -13212,9 +13212,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `getComputedStyle(document.querySelector(".focus .hold-new")).visibility === "visible"`,
       );
       await press(".focus .hold-new .new");
-      await until(`document.querySelector('.chat[aria-label="New agent"] .box') !== null`);
+      await until(`document.querySelector('.chat[aria-label="New thread"] .box') !== null`);
       expect((await page.run("window.microphone.readyState")).value).toBe("ended");
-      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await press('.chat[aria-label="New thread"] button[aria-label="Back"]');
       await until(
         `location.pathname === "/focus" && document.querySelector(".focus-card[inert]") === null`,
       );
@@ -13418,6 +13418,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `history.pushState({}, "", "/"); window.dispatchEvent(new PopStateEvent("popstate"))`,
       );
       await until('pending.aborted && contexts[3].state === "closed"');
+    });
+  });
+
+  it("keeps the names that dictation spells your way", async () => {
+    const { page, until, shows, during } = await openPage("/settings/voice");
+    await during(async () => {
+      await shows("Names and terms");
+      await page.run(
+        `[...document.querySelectorAll('[data-part="voice"] .item button')].find((one) => one.innerText.includes("Names and terms")).click()`,
+      );
+      await until(`document.querySelector('[data-part="voice"] textarea') !== null`);
+      await page.run(`document.querySelector('[data-part="voice"] textarea').focus()`);
+      await page.type("agy, Masha, agy");
+      await page.run(
+        `document.querySelector('[data-part="voice"] form button[type="submit"]').click()`,
+      );
+      await until(
+        `[...document.querySelectorAll('[data-part="voice"] .item')].some((one) => one.innerText.includes("Names and terms") && one.innerText.includes("2"))`,
+      );
+      expect(
+        (await page.run(`fetch("/api/details").then((one) => one.json()).then((one) => one.names)`))
+          .value,
+      ).toBe("agy, Masha");
+      await page.run(
+        `fetch("/api/details", { method: "PUT", headers: { "content-type": "application/json" }, body: '{"names":""}' })`,
+      );
     });
   });
 
@@ -13664,7 +13690,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("window.microphone.readyState")).value).toBe("live");
       await press(".chat .bar .only-narrow");
       await until('window.microphone.readyState === "ended"');
-      await press('button[aria-label="New agent"]');
+      await press('button[aria-label="New thread"]');
       await until(`${BOX}?.textContent === "Half written"`);
       await until(`document.querySelector('${CALL_BUTTON}') !== null`);
     });
@@ -13910,7 +13936,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           return true;
         })()`);
         await until(`location.pathname === "/a/${after}"`);
-        await press('.chat .bar [aria-label^="All agents"]');
+        await press('.chat .bar [aria-label^="All threads"]');
         await until(`location.pathname === "/"`);
         await press(".toast button");
         await until(`document.querySelector('${row}') !== null`);
@@ -13999,7 +14025,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelectorAll(".started-row").length === 1`);
       await press(".started-row");
       await until(`location.pathname === "/a/${String(seventh)}"`);
-      await press('.chat .bar [aria-label^="All agents"]');
+      await press('.chat .bar [aria-label^="All threads"]');
       await until(`location.pathname === "/a/${parent}/agents"`);
       await until(`document.querySelector(".started-find input")?.value === "reader 7"`);
       const { key, taskId } = await asked(String(seventh));
@@ -15061,7 +15087,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         writeFileSync(join(PICTURES, "compaction.png"), await page.picture());
       }
       await until(
-        `document.querySelector(".chat .failed")?.innerText.includes("Couldn’t compact the conversation: This request is not allowed.")`,
+        `document.querySelector(".chat .failed")?.innerText.includes("Couldn’t compact the thread: This request is not allowed.")`,
       );
       expect(await listing(id)).toMatchObject({ status: "idle" });
       await worker.api(
@@ -15089,7 +15115,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       async () =>
         expect(await listing(id)).toMatchObject({
           status: "running",
-          activity: "Compacting the conversation",
+          activity: "Compacting the thread",
         }),
       WAIT,
     );
@@ -15097,7 +15123,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       const row = await listing(id);
       expect(row).toMatchObject({ status: "idle" });
-      expect(row?.["activity"]).not.toBe("Compacting the conversation");
+      expect(row?.["activity"]).not.toBe("Compacting the thread");
     }, WAIT);
   });
 
@@ -15119,7 +15145,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`(() => {
         window.told = [];
         new MutationObserver(() => {
-          const line = [...document.querySelectorAll(".chat .aside")].find((one) => one.innerText.includes("Compacting the conversation"));
+          const line = [...document.querySelectorAll(".chat .aside")].find((one) => one.innerText.includes("Compacting the thread"));
           if (line?.querySelector('[data-pose="compacting"]')) window.told.push("making");
         }).observe(document.body, { childList: true, subtree: true, characterData: true });
       })()`);
@@ -15132,7 +15158,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`window.told.length > 0`);
       await until(`document.querySelector(".chat .rows").innerText.includes("Compacted")`);
       await until(
-        `!document.querySelector(".chat .rows").innerText.includes("Compacting the conversation")`,
+        `!document.querySelector(".chat .rows").innerText.includes("Compacting the thread")`,
       );
     });
   });
@@ -15257,7 +15283,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("manages Chrome profiles in Settings, picks one on New agent, and passes profile through agent_start", async () => {
+  it("manages Chrome profiles in Settings, picks one on New thread, and passes profile through agent_start", async () => {
     const profile = `claude-${Date.now().toString(36)}`;
     try {
       const settings = await openPage("/settings/profiles", { width: 375, height: 812 });
@@ -15310,7 +15336,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   });
 
-  it("picks a paired runner and working folder on New agent and starts it on that runner", async () => {
+  it("picks a paired runner and working folder on New thread and starts it on that runner", async () => {
     const runnerId = `mac-${Date.now().toString(36)}`;
     const runnerName = "Work Mac";
     const defaultCwd = "/Users/ada/work";
@@ -15434,7 +15460,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `!JSON.parse(sessionStorage.getItem("draft/${id}"))?.pending && ${BOX} !== null`,
       );
       expect((await chat.page.run(`${BOX}.textContent`)).value).toBe("");
-      await chat.shows("Started this chat");
+      await chat.shows("Started this thread");
       await chat.shows("Show earlier messages");
       await chat.shows(opening);
       await chat.shows(followUp);

@@ -35,10 +35,10 @@ const GROUPS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [strin
   {
     title: "Navigate",
     keys: [
-      ["next", "Next agent in the list"],
-      ["previous", "Previous agent"],
+      ["next", "Next thread in the list"],
+      ["previous", "Previous thread"],
       ["focus", "Open Focus"],
-      ["new", "New agent"],
+      ["new", "New thread"],
       ["changes", "Show or hide files"],
       ["keys", "Show or hide shortcuts"],
     ],

@@ -280,7 +280,7 @@ export function HoldNew({
     <div className="hold-new only-narrow" data-open={isOpen ? "" : undefined}>
       <div className="veil" aria-hidden="true" onClick={close} />
       {places !== undefined && (
-        <ul ref={menu} role="menu" aria-label="New agent in">
+        <ul ref={menu} role="menu" aria-label="New thread in">
           {places.map((place, index) => (
             <li key={place.id ?? "none"} role="none">
               <button

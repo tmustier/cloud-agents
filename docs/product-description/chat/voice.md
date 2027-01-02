@@ -13,7 +13,7 @@ Only one feature owns the microphone at a time (`web/microphone-owner.ts`). Star
 | **Dictate message** | Microphone button (models other than Astra) | Editable text inserted at the caret | Yes |
 | **Record voice message** | Microphone button (when model is GPT-6.3 Astra) | Uploaded WAV file chip (up to 25 MB / 8 min 40 sec) | Yes |
 | **Live voice (`pi-speech`)** | Tap phone button in a chat | Transcribed turns posted as follow-ups (or steers while an approval waits) | No |
-| **Codex Live** | Hold phone button 450 ms or Shift-click in a chat; tap phone button on New agent | Delegated tasks posted as steers; answers read back to the call | No |
+| **Codex Live** | Hold phone button 450 ms or Shift-click in a chat; tap phone button on New thread | Delegated tasks posted as steers; answers read back to the call | No |
 | **Pull-to-talk** | Pull `+` left past 76 px and hold 500 ms | Transcribed task starts a new agent (or routes via `say` when "Any" project) | No |
 | **Read answer aloud** | Speaker button under an answer | Speaks the answer locally | — |
 

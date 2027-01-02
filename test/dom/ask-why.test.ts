@@ -76,7 +76,7 @@ it("offers to ask why where something went wrong, and nowhere else", async () =>
   expect(await buttonsOf({ text, signedOut: false })).toEqual([]);
 });
 
-it("writes the question in New agent, after what is there, with what the browser said", async () => {
+it("writes the question in New thread, after what is there, with what the browser said", async () => {
   reserveSession("ada");
   history.replaceState(null, "", "/a/works");
   storeDraft("new", ["Half a thought"]);

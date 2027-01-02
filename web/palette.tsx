@@ -119,9 +119,9 @@ function step(by: 1 | -1): void {
 type Searched = Command & { readonly alsoFound?: string };
 
 const ALWAYS: ReadonlyArray<Searched> = [
-  { name: "new", label: "New agent", run: () => go("/new") },
-  { name: "next", label: "Next agent in the list", run: () => step(1) },
-  { name: "previous", label: "Previous agent in the list", run: () => step(-1) },
+  { name: "new", label: "New thread", run: () => go("/new") },
+  { name: "next", label: "Next thread in the list", run: () => step(1) },
+  { name: "previous", label: "Previous thread in the list", run: () => step(-1) },
   { name: "keys", label: "Keyboard shortcuts", run: () => showKeys(true) },
   { name: "focus", label: "Focus", alsoFound: "needs you", run: () => go("/focus") },
   {
@@ -184,7 +184,7 @@ function newInEach(agents: ReadonlyArray<AgentRow>): Array<IndexedCommand> {
     .map(([id, { name }]) =>
       indexCommand({
         name: `new-in ${id}`,
-        label: `New agent in ${name}`,
+        label: `New thread in ${name}`,
         run: () => go(newIn(id)),
       }),
     );

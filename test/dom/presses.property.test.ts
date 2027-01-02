@@ -234,7 +234,7 @@ it("each tap on the + starts one new agent and leaves no projects open, however 
       onPress.mockClear();
       const unmount = mount(() =>
         createElement(HoldNew, {
-          label: "New agent",
+          label: "New thread",
           recent: [{ id: "garden", name: "Garden" }],
           project: undefined,
           models: undefined,
@@ -317,7 +317,7 @@ it("a hold still does what a hold does, also when its lift is heard of late", as
           createElement(CallButton, { key: "call", onTap, onHold }),
           createElement(HoldNew, {
             key: "new",
-            label: "New agent",
+            label: "New thread",
             recent: [{ id: "garden", name: "Garden" }],
             project: undefined,
             models: undefined,
@@ -342,7 +342,7 @@ it("a hold still does what a hold does, also when its lift is heard of late", as
 it("a project can be pressed after a hold on the + whose lift got lost", () => {
   const unmount = mount(() =>
     createElement(HoldNew, {
-      label: "New agent",
+      label: "New thread",
       recent: [{ id: "garden", name: "Garden" }],
       project: undefined,
       models: undefined,

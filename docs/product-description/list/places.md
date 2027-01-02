@@ -2,7 +2,7 @@
 
 ## Summary
 
-The page has four places. **Focus** shows one thing at a time that the owner has to look at. **Threads** is [the list](list.md). **Scheduled** has what starts by itself. **Archive** has what was put away. Chats, Models, Cost, Settings and New agent open over the last place and go back to it.
+The page has four places. **Focus** shows one thing at a time that the owner has to look at. **Threads** is [the list](list.md). **Scheduled** has what starts by itself. **Archive** has what was put away. Chats, Models, Cost, Settings and New thread open over the last place and go back to it.
 
 ## The simple case
 
@@ -73,7 +73,7 @@ None of this settles or opens anything, and with reduced motion the clouds keep 
 
 **Clouds at rest.** All that clouds do by themselves happens in the same four seconds or so, anywhere in the app: those at work juggle, each blinks at a moment of its own, one that asks waves, those that wait breathe, and the sleeping one at the foot of the list breathes out a z. Then all keep still for seven seconds, but for one blink half way, so that a phone’s screen can rest (`docs/battery/README.md`). A cloud at work that comes into sight juggles at once if the last time is over a second and a half ago. Screens covered by another view stay still.
 
-**Starting from Focus.** On a phone, the `+` button sits under the card in the same spot as in Threads, with the pager between it and the switch: tap to open New agent, hold or slide up to pick a project, or pull left to talk (using “Choose for me”, then switching to Threads once sent). Back returns to Focus. The `+`, the pager and the switch make room while writing in a card’s reply box. On a wide screen, `+` is in the list bar beside Search.
+**Starting from Focus.** On a phone, the `+` button sits under the card in the same spot as in Threads, with the pager between it and the switch: tap to open New thread, hold or slide up to pick a project, or pull left to talk (using “Choose for me”, then switching to Threads once sent). Back returns to Focus. The `+`, the pager and the switch make room while writing in a card’s reply box. On a wide screen, `+` is in the list bar beside Search.
 
 ### Scheduled
 

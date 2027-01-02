@@ -36,7 +36,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
   { name: "Focus", path: "/focus" },
   { name: "Scheduled", path: "/scheduled" },
   { name: "Archive", path: "/archive", from: "/scheduled" },
-  { name: "New agent", path: "/new" },
+  { name: "New thread", path: "/new" },
   { name: "Models", path: "/settings/models" },
   { name: "Cost", path: "/cost" },
   { name: "Settings", path: "/settings" },

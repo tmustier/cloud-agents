@@ -99,7 +99,7 @@ async function read(e: typeof visit extends fc.Arbitrary<infer T> ? T : never) {
     tab("Files");
     await until("Files", () => scroll().clientHeight === 0 && !!find(".changes .file"));
     await more();
-    tab("Chat");
+    tab("Thread");
     await ready();
     check("back from Files");
     await more();
@@ -123,7 +123,7 @@ async function read(e: typeof visit extends fc.Arbitrary<infer T> ? T : never) {
     box.blur();
   };
   const reopen = async () => {
-    need('.chat button[aria-label^="All agents"]').click();
+    need('.chat button[aria-label^="All threads"]').click();
     const link = '.list a[data-agent="long"]';
     await until("agent list", () => !find(".chat") && !!find(link));
     need(link).click();

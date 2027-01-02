@@ -13,9 +13,9 @@ An agent is a durable conversation that can keep working when nobody has it open
 | Why is this in Focus, Needs you, Ready, or neither? | [Agent states](foundations/agent-states.md) → [Focus, Scheduled & Archive](list/places.md) → [List](list/list.md) → [Children](list/child-agents.md). Counts are of families. Reading can dismiss an inference, not an explicit question or approval. |
 | Did it receive my message? | [Writing](chat/composing.md) → [Sending, steering, outbox & Try now](chat/sending.md) → [A turn from start to finish](foundations/turn-model.md). Acceptance is not consumption. |
 | Which Yes is this? | [From a row to the question](list/answers-from-the-list.md) → [Questions, Plan & Topics](chat/next-steps.md) or [Approvals](chat/approvals.md). Approvals authorise particular tool calls; `fill`, `connect`, and `secret` cards handle one-time form inputs and sign-ins without exposing values to the agent. |
-| How do voice, dictation, and calls work? | [Voice, dictation & calls](chat/voice.md) → [New agent & pull-to-talk](start/new-agent.md) → [Composing](chat/composing.md). |
+| How do voice, dictation, and calls work? | [Voice, dictation & calls](chat/voice.md) → [New thread & pull-to-talk](start/new-agent.md) → [Composing](chat/composing.md). |
 | What happens if I stop or archive it? | [Run and family Stop](chat/sending.md) → [Archive and Restore](chat/archiving.md) → [Watches and schedules](chat/watches-schedules-portals.md). Undo prevents a dispatch; Restore cannot recreate work already ended. |
-| Which machine does it run on? | [Objects, sandboxes & runners](foundations/objects.md) → [New agent](start/new-agent.md) → [Desktop and portals](chat/portal-and-desktop.md) → [Settings](global/settings.md). |
+| Which machine does it run on? | [Objects, sandboxes & runners](foundations/objects.md) → [New thread](start/new-agent.md) → [Desktop and portals](chat/portal-and-desktop.md) → [Settings](global/settings.md). |
 | Who sees the result? | [Sharing](chat/sharing.md) → [Notifications](global/notifications.md) → [Slack](interfaces/slack.md). The person writing is not necessarily the owner. |
 
 ## Coverage
@@ -24,7 +24,7 @@ An agent is a durable conversation that can keep working when nobody has it open
 | --- | --- |
 | Concepts | [Objects and lifetimes](foundations/objects.md) · [States](foundations/agent-states.md) · [Turns](foundations/turn-model.md) · [Addresses, history and storage](foundations/navigation.md) |
 | Finding work | [Focus, Scheduled, Archive and the menu](list/places.md) · [List and groups](list/list.md) · [Row swipes and pointer actions](list/row-swipes.md) · [Children](list/child-agents.md) · [Questions from the list](list/answers-from-the-list.md) |
-| Starting work | [New agent](start/new-agent.md) · [Projects and moving a family](chat/projects.md) |
+| Starting work | [New thread](start/new-agent.md) · [Projects and moving a family](chat/projects.md) |
 | Chat & voice | [Composing](chat/composing.md) · [Voice, dictation and calls](chat/voice.md) · [Sending](chat/sending.md) · [Transcript](chat/transcript.md) · [Files, comparisons, maps and live pages](chat/made-things.md) |
 | Acting on the result | [Approvals](chat/approvals.md) · [Questions, Plan and Topics](chat/next-steps.md) · [Changed files and line comments](chat/changes.md) |
 | Managing work | [Header and menu](chat/header-and-menu.md) · [Archive](chat/archiving.md) · [Sharing](chat/sharing.md) · [Model, context and cost](chat/model-context-cost.md) |

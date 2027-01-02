@@ -87,7 +87,7 @@ export function useArchive() {
       press(heldKey(target), {
         target,
         said: first.busy ? "Stopped and archived" : "Archived",
-        about: agents.length === 1 ? first.name : `${agents.length} agents`,
+        about: agents.length === 1 ? first.name : `${agents.length} threads`,
         ms: HOLD_MS,
         send: () => writes.archive(agents),
       });

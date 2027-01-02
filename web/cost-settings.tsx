@@ -155,15 +155,16 @@ export function WarmthSetting({ isOn }: { isOn: boolean }) {
       <div className="item">
         <div className="item-body">
           <SwitchLine
-            label="Keep idle chats cached"
+            label="Keep idle threads cached"
             isOn={action.pending ? !isOn : isOn}
             isPending={action.pending}
             disabled={action.pending}
             onChange={(next) => void action.run(() => saveSettings({ warm: { isOn: next } }))}
           />
           <p className="quiet">
-            Claude’s cache expires after an hour, and continuing a chat then costs up to 80 times as
-            much. Warming re-reads idle chats every 55 minutes while that’s likely to save money.
+            Claude’s cache expires after an hour, and continuing a thread then costs up to 80 times
+            as much. Warming re-reads idle threads every 55 minutes while that’s likely to save
+            money.
           </p>
           <Notice problem={action.problem} />
         </div>

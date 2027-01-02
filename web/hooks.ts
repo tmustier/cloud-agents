@@ -1153,13 +1153,13 @@ export function useTimeline(id: string) {
               return;
             }
             if (first && event.type !== "snapshot") {
-              throw new Error("Missing the opening chat snapshot");
+              throw new Error("Missing the opening thread snapshot");
             }
             first = false;
             streamStarted = true;
             current = applyTimelineEvent(current, event);
             if (!current) {
-              throw new Error("The chat resumed from a different entry");
+              throw new Error("The thread resumed from a different entry");
             }
             if (event.type === "snapshot") {
               draw();

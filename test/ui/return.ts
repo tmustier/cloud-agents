@@ -176,7 +176,7 @@ export async function returnToAnswer(url: string): Promise<string> {
     await page.run("new Promise((done) => setTimeout(done, 300))");
     await until(page, isAtEnd);
     const reopen = async (afterMinutes: number) => {
-      await page.run(`document.querySelector('.chat button[aria-label^="All agents"]').click()`);
+      await page.run(`document.querySelector('.chat button[aria-label^="All threads"]').click()`);
       const link = `document.querySelector('.list a[data-agent="long"]')`;
       await until(page, `document.querySelector(".chat") === null && ${link} !== null`);
       await page.run(

@@ -33,7 +33,7 @@ export function HowYouDecide({ decides: read }: { decides: Answered<HowOwnerDeci
           label="How you decide"
           note={
             value.text === ""
-              ? "New agents read this beside your instructions. To start, ask an agent to draft it from your conversations."
+              ? "New agents read this beside your instructions. To start, ask an agent to draft it from your threads."
               : "New agents read this beside your instructions."
           }
         >

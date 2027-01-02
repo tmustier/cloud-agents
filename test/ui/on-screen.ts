@@ -27,7 +27,7 @@ export function wrongScreen(document: Document, window: Window): string | null {
     );
   }
   if (page.id === undefined) {
-    const label = { new: "New agent", models: "Models", settings: "Settings", cost: "Cost" };
+    const label = { new: "New thread", models: "Models", settings: "Settings", cost: "Cost" };
     if (
       page.screen === "new" ||
       page.screen === "models" ||
@@ -96,7 +96,7 @@ export function noWayOut(document: Document, window: Window): string | null {
   const exits = window.matchMedia(TWO_PANES).matches
     ? ".list .bar button, .list .bar a"
     : main.hasAttribute("data-over")
-      ? '.bar button:is([aria-label^="All agents"], [aria-label="Back"])'
+      ? '.bar button:is([aria-label^="All threads"], [aria-label="Back"])'
       : "[data-menu-button]";
   for (const one of main.querySelectorAll(exits)) {
     const { x, y, width, height } = one.getBoundingClientRect();

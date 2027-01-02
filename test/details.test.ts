@@ -53,7 +53,9 @@ describe("an owner's details", () => {
       email: "ada@example.com",
       addresses: [HOME, OFFICE],
     });
-    expect(await changedDetails(details, { phone: "", email: "" })).toEqual({
+    details = await changedDetails(details, { names: " agy,Masha\nagy " });
+    expect(details.names).toBe("agy, Masha");
+    expect(await changedDetails(details, { phone: "", email: "", names: " " })).toEqual({
       addresses: [HOME, OFFICE],
     });
   });
@@ -62,6 +64,7 @@ describe("an owner's details", () => {
     for (const [change, problem] of [
       [{ email: "ada" }, "mistyped"],
       [{ phone: 44 }, "phone number"],
+      [{ names: "x".repeat(401) }, "up to 400 characters"],
       [{ name: "Ada" }, "name is not one of the details"],
       [{ addresses: [HOME, HOME] }, "same id"],
       [{ addresses: [{ ...HOME, address: { street: " " } }] }, "Home is empty"],

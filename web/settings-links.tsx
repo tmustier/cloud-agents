@@ -19,8 +19,8 @@ export function SharedLinks({
           label="Shared links"
           note={
             links.length === 0
-              ? "Share a chat from its menu, and its public link is listed here."
-              : "Anyone with one of these links can read the copy of the chat behind it."
+              ? "Share a thread from its menu, and its public link is listed here."
+              : "Anyone with one of these links can read the copy of the thread behind it."
           }
         >
           {links.map((link) => (
@@ -31,7 +31,7 @@ export function SharedLinks({
                   <div className="share-acts">
                     <SendLink link={link} />
                     <AgentLink agent={link.agent} className="plain">
-                      Open chat
+                      Open thread
                     </AgentLink>
                     <Act
                       label="Delete link"

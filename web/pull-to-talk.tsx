@@ -86,7 +86,7 @@ function unsent(
   returnToDraft("new", [said]);
   if (!wasTakenBack(error)) {
     report({
-      text: `Your task wasn’t sent: ${asSentence(text)} What you said is in New agent.`,
+      text: `Your task wasn’t sent: ${asSentence(text)} What you said is in New thread.`,
       signedOut,
       opens: "/new",
     });
@@ -407,7 +407,7 @@ async function understand(hearing: Hearing, signal: AbortSignal): Promise<string
     leaveRecording(wav(samples));
     const { text, signedOut } = problemOf(error);
     const problem = new Error(
-      `Couldn’t transcribe what you said: ${text} The recording is in New agent.`,
+      `Couldn’t transcribe what you said: ${text} The recording is in New thread.`,
       { cause: error },
     );
     if (signedOut) {

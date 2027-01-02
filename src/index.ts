@@ -533,7 +533,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
           env.PORTAL_DOMAIN
             ? "There’s no portal open here for this account."
             : "Portals aren’t set up here.",
-          { label: "All agents", href: "/" },
+          { label: "All threads", href: "/" },
         )
       : new Response(null, {
           status: 303,
@@ -888,10 +888,18 @@ async function answerApi(
       if (ai === undefined) {
         return json({ error: "Dictation needs Workers AI, unavailable on this copy." }, 503);
       }
+      const names = control.dictationNames().catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({ event: "dictation_without_names", error: formatError(error) }),
+        );
+      });
       return await dictate(request, async (audio) => {
+        const prompt = await names;
         const result = await ai.run("@cf/openai/whisper-large-v3-turbo", {
           audio,
           vad_filter: true,
+          ...(prompt !== undefined && { initial_prompt: prompt }),
         });
         return result.text;
       });
@@ -2490,7 +2498,7 @@ async function answerApi(
             new Map(members.map((member) => [member.owner, member.displayName])),
           );
           return link === undefined
-            ? json({ error: "There’s nothing to share in this chat yet." }, 409)
+            ? json({ error: "There’s nothing to share in this thread yet." }, 409)
             : json({ link: describeLink(link) });
         }
         if (request.method === "DELETE") {

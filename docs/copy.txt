@@ -19,7 +19,7 @@ don't hear, tell, want, wait, give up or go silent.
 … where things stand
 1 approval waiting
 1 Freigabe offen
-A new agent
+A new thread
 Alerted you
 Alles darin wird mitgelöscht, auch was du nicht siehst. Das lässt sich nicht rückgängig machen.
 Alles zeigen
@@ -39,14 +39,14 @@ Diese Frage wird auf der Seite der Cloud-Agenten beantwortet.
 Diese Sitzung hat keinen Cloud-Desktop.
 Dieser Browser kann ihn nicht zeigen. Nimm ein aktuelles Chrome, Edge oder Safari.
 Dort öffnen
-Earlier conversation, summarized
-Ein neuer Agent
+Earlier messages, summarized
+Ein neuer Thread
 ein Werkzeug
 eine Änderung
 eine Datei
 einen Agenten
 einen Befehl
-Früheres Gespräch, zusammengefasst
+Frühere Nachrichten, zusammengefasst
 Führt aus:
 Hält Wache
 Has a schedule
@@ -130,7 +130,6 @@ Agenten ausführen
 Anmeldung der cloud-agents-CLI verwenden
 API token
 Approval for a cloud agent
-Chat öffnen
 Cloud agents
 Configured for …
 Deine Antwort
@@ -144,8 +143,8 @@ Mit dieser Änderung zurückgeben
 Noch mit keinem cloud-agents-Worker verbunden.
 Not connected to a cloud-agents Worker yet.
 Oder sag, was sich ändern soll
-Open the chat
 Open the draft
+Open the thread
 Or say what to change
 Pi can’t show this draft.
 Pi kann diesen Entwurf nicht anzeigen.
@@ -154,6 +153,7 @@ Run agents
 Send back with this change
 Send this email?
 Something else…
+Thread öffnen
 Use the cloud-agents CLI's sign-in
 Vorschlag des Agenten
 Waiting for your approval
@@ -309,7 +309,7 @@ This session is no longer active.
 
 Not found
 This file is no longer available.
-This page can only be opened in its chat.
+This page can only be opened in its thread.
 
 ## src/shared-page.ts
 
@@ -318,8 +318,8 @@ This page can only be opened in its chat.
 <a href="…" target="_blank"><img src="…?as=thumb" alt="…"… loading="lazy"></a>
 <a href="…" target="_blank"><img src="…?as=thumb" alt="Picture" loading="lazy"></a>
 <audio src="…" aria-label="…" controls preload="metadata"></audio>
-<body class="gone">…<h1>This chat isn’t shared</h1><p>The link may be incomplete, or the person who shared it has turned it off.</p></body>
-<body><header>…<h1>…</h1><p class="quiet">Shared chat · <time datetime="…">…</time></p></header><main>…</main><script>…</script></body>
+<body class="gone">…<h1>This thread isn’t shared</h1><p>The link may be incomplete, or the person who shared it has turned it off.</p></body>
+<body><header>…<h1>…</h1><p class="quiet">Shared thread · <time datetime="…">…</time></p></header><main>…</main><script>…</script></body>
 <div class="answer">…</div>
 <div class="answered"><span class="quiet">…</span><b>…</b></div>
 <div class="pictures">…</div>
@@ -337,7 +337,7 @@ This page can only be opened in its chat.
 <path d="M35 49q5 5 10 0M55 49q5 5 10 0" fill="none" stroke="#2b2f55" stroke-width="4" stroke-linecap="round"/>
 <section class="map"><h2>…</h2>…<ol>…</ol></section>
 <svg class="sky" viewBox="15 19 71 60" aria-hidden="true"><path class="fluff" d="…" stroke-width="…"/>…</svg>
-<title>This chat isn’t shared</title>
+<title>This thread isn’t shared</title>
 <video src="…#t=0.001" aria-label="…" controls playsinline preload="metadata"></video>
 
 ## src/sign-in-page.ts
@@ -374,15 +374,14 @@ expected a Slack user ID
 
 …, tries again at …
 …. Drag it onto a project to start one there.
-.chat[aria-label="New agent"] [role="textbox"]
 Archive all
 Back from Later
-Loading your agents…
+Loading your threads…
 model unavailable, retrying automatically
-New agent
-New agent in …
 New from …
-No agents yet. Start one with +.
+New thread
+New thread in …
+No threads yet. Start one with +.
 Not sent
 waiting, continues automatically
 
@@ -419,6 +418,7 @@ Your owner hasn't stored a GitHub login yet.
 Approval expired
 Approval withdrawn
 Approved by …
+Asked by
 Declined by …
 Edited and approved by …
 Set aside when … sent a message
@@ -500,12 +500,14 @@ Copy a link to this message
 Copy answer
 Cut off before it was finished
 Left open
+Message from … …
 New context
 Not checked
 Quote answer
 Reply to… …
 Show earlier steps
 The agent reacted with …
+Trying again at
 Trying again in …
 Trying again…
 Worked for …
@@ -519,11 +521,12 @@ Project, sharing and model
 
 ## web/chat.tsx
 
+… wait for … decision · …
 …’s agent, shared with the workspace to… …
 Add to project
 After approval…
-All agents
-All agents, … with news
+All threads
+All threads, … with news
 An agent on a runner has no cloud desktop.
 An agent on a runner has no sandbox. Open a terminal on that machine.
 Back to …:
@@ -531,9 +534,9 @@ Chrome profile
 Close desktop
 Close files
 Close terminal
-Compact the conversation
-Compacting the conversation…
-Couldn’t compact the conversation: …
+Compact the thread
+Compacting the thread…
+Couldn’t compact the thread: …
 Finding the linked message
 Hide the files
 Mark as unread
@@ -541,8 +544,8 @@ Message …’s agent · Uses their sign-ins and budget
 Message this agent
 Move back to Threads
 Move to another project
-New agent in …
-New agent in no project
+New thread in …
+New thread in no project
 No project
 Only the owner can open a terminal here.
 Only the owner can open this desktop.
@@ -550,9 +553,9 @@ Open a terminal
 prompt. It works with their sign-ins and at their cost.
 Queued until the owner decides
 Queued until you approve or decline
-Rename agent
-Restore this agent to open a terminal.
-Restore this agent to use its desktop.
+Rename thread
+Restore this thread to open a terminal.
+Restore this thread to use its desktop.
 Saving model settings…
 Scroll to the end
 Send to restore
@@ -562,9 +565,9 @@ Show earlier steps
 Show its agents
 Show the desktop
 Show the files
-Showing the saved chat
+Showing the saved thread
 Started by …
-Started this chat
+Started this thread
 That message isn’t available.
 the owner’s
 The run ended:… …
@@ -575,7 +578,7 @@ Waiting for … to decide
 Waiting for the next message
 Waits, schedules and agents
 Write a message
-Your message to … wasn’t sent: … It’s back in that chat’s message box.
+Your message to … wasn’t sent: … It’s back in that thread’s message box.
 
 ## web/clipped.tsx
 
@@ -691,14 +694,14 @@ And at least, in US dollars a day
 Below this share of hits, in %
 Cache hit alerts
 Cache warming
-Claude’s cache expires after an hour, and continuing a chat then costs up to 80 times as much. Warming re-reads idle chats every 55 minutes while that’s likely to save money.
+Claude’s cache expires after an hour, and continuing a thread then costs up to 80 times as much. Warming re-reads idle threads every 55 minutes while that’s likely to save money.
 Do nothing
 Each provider’s daily hit rate is checked as your agents work. A low rate is looked into once, and again only if it recovers and drops.
 Find the best times to stop my agents’ idle sandboxes, by testing several on what already happened. Now it is ….
 Have an agent fix it
 Have an agent only report
 Idle sandboxes
-Keep idle chats cached
+Keep idle threads cached
 Minutes after an agent’s last command
 Minutes after you used it or messaged its agent
 Minutes while a program is still running
@@ -715,7 +718,7 @@ When costs jump
 
 ## web/cost.tsx
 
-All agents
+All threads
 
 ## web/decision.tsx
 
@@ -816,7 +819,7 @@ All clear
 Got it
 Hide … until later
 Latest in the thread
-New agent
+New thread
 Next card
 No agent is working
 Pause it
@@ -837,7 +840,7 @@ useHeld needs HeldPresses around it
 ## web/hold-new.tsx
 
 Choose for me
-New agent in
+New thread in
 No project
 
 ## web/home-screen.tsx
@@ -852,12 +855,12 @@ Press Share by the address or in the browser’s menu. Scroll down and press Add
 
 Another action is still in progress.
 Last updated …
-Missing the opening chat snapshot
+Missing the opening thread snapshot
 Showing the saved list
 Slow connection.
-The chat resumed from a different entry
 The connection was out of date
 The server stopped responding
+The thread resumed from a different entry
 You’re offline.
 
 ## web/just-sent-view.tsx
@@ -881,12 +884,12 @@ Warm stream replaced
 Hide until later
 Keyboard shortcuts
 Mark as unread
-New agent
-Next agent in the list
+New thread
+Next thread in the list
 Open Focus
 Pick the first answer, 2 the second, and so on
 Pin or unpin
-Previous agent
+Previous thread
 Send all answers, when there are several questions
 Shortcuts work when you aren’t typing.
 Show or hide files
@@ -946,8 +949,8 @@ This page tried to navigate elsewhere and was stopped.
 
 ## web/main.tsx
 
-All agents
-New agent
+All threads
+New thread
 Signed out
 Starting agent…
 
@@ -1016,7 +1019,7 @@ Your picks
 
 ## web/models-page.tsx
 
-All agents
+All threads
 Loading your models…
 
 ## web/new-agent.tsx
@@ -1026,12 +1029,12 @@ Connect a model provider under Models first.
 Describe a task
 is connected but can't run commands: …
 is offline right now.
-New agent
+New thread
 Project, sandbox and model
 Starting agent…
 The … are still loading. Try again in a moment.
 The models are still loading. Try again in a moment.
-Your task wasn’t sent: … It’s back in New agent.
+Your task wasn’t sent: … It’s back in New thread.
 
 ## web/next-steps.tsx
 
@@ -1085,7 +1088,7 @@ The storage is in use
 … is no longer on this device. Add it again.
 … Trying again…
 A message wasn’t sent: … It is back in ….
-New agent
+New thread
 Sent from another tab
 Taken back
 The server didn’t return the sender.
@@ -1101,18 +1104,16 @@ You're signed out.
 
 ## web/palette.tsx
 
-.list a[data-agent]
-.palette input
 Close search
 Keyboard shortcuts
 List results from the bottom
 List results from the top
-New agent
-New agent in …
-Next agent in the list
+New thread
+New thread in …
+Next thread in the list
 Nothing found.
 Nothing has “…”. These have “…”.
-Previous agent in the list
+Previous thread in the list
 Said in
 Search agents, actions and what was said
 Started by …
@@ -1138,8 +1139,8 @@ Press again to share
 
 As of
 Couldn’t read usage
-This chat
 This month
+This thread
 This week
 Tokens and cost
 Usage from … ago
@@ -1192,12 +1193,14 @@ New project
 No project
 Project name
 The new project’s name
+The thread moves with its parents and children. Each keeps its repository.… …
 The workspace will be able to prompt it there.
 The workspace will be able to read it there.
+This replaces their sharing settings. …
 
 ## web/project-picker.tsx
 
-A project groups agents, with or without a repository. You can share it, rename it and add a repository in Settings.
+A project groups threads, with or without a repository. You can share it, rename it and add a repository in Settings.
 Choose for me
 New project
 New project…
@@ -1211,19 +1214,14 @@ The pull has no ….
 
 ## web/pull-to-talk.tsx
 
-.list a[data-agent="…"] .sign
 Connect a model provider under Models first.
-Couldn’t transcribe what you said: … The recording is in New agent.
+Couldn’t transcribe what you said: … The recording is in New thread.
 No speech detected, so no agent was started.
 No speech detected.
 The microphone is ready. Pull the + again to talk.
 The models are still loading. Try again in a moment.
 The pull has nowhere to show.
-Your task wasn’t sent: … What you said is in New agent.
-
-## web/pulled-cloud.tsx
-
-.head h2 button
+Your task wasn’t sent: … What you said is in New thread.
 
 ## web/questions.tsx
 
@@ -1303,9 +1301,9 @@ Choose Cloudflare for an interactive desktop, saved Chrome profiles, previews, r
 Default folder
 Default for new agents
 E2B and Sailbox proxy HTTP and HTTPS without direct internet access. Both support GitHub, domain lists, request and environment secrets, your knowledge base, files, shell, Pi, terminal, memory pause and R2 backups.
+Existing offline E2B agents stay offline. New agents use Cloudflare if the selected provider’s key is missing or the setup requires it.… Manage platform keys
 Full sandbox with network access
 Leave blank to use ….
-Manage platform keys
 Not working
 Path on the runner machine. Leave blank to use its default folder.
 Runners work directly on your paired machine with its local files, without a GitHub clone or Chrome profile.
@@ -1372,11 +1370,14 @@ Typed into web forms. Agents can’t read it.
 
 ## web/secret-form.tsx
 
+, with the user name …
 As in Basic authentication
 For agents in
+For agents in ….
 For agents in all repositories.
 Paste it here
 Replaces the one from ….
+Sent only to … …. Agents can’t read it.
 Use letters, digits and _, not starting with a digit.
 User name
 
@@ -1432,7 +1433,7 @@ Try again
 An agent reads what you wrote and decided that week. Each edit needs your approval.
 How you decide
 New agents read this beside your instructions.
-New agents read this beside your instructions. To start, ask an agent to draft it from your conversations.
+New agents read this beside your instructions. To start, ask an agent to draft it from your threads.
 Nothing yet
 Observations, with your own words quoted
 Suggest edits every week
@@ -1486,10 +1487,10 @@ Used by cloud-agents itself. Agents can’t read them.
 
 ## web/settings-links.tsx
 
-Anyone with one of these links can read the copy of the chat behind it.
+Anyone with one of these links can read the copy of the thread behind it.
 Delete link
-Open chat
-Share a chat from its menu, and its public link is listed here.
+Open thread
+Share a thread from its menu, and its public link is listed here.
 Shared links
 
 ## web/settings-models.tsx
@@ -1552,18 +1553,18 @@ Sign in once on an agent’s desktop, then reuse those sign-ins with other agent
 … will move to No project. Everyone keeps the access they have now.
 Applies the next time its agents start. Larger sandboxes cost more on Cloudflare, even when idle.
 Everyone can also message and stop them.
-Everyone can read its agents, their files and changes.
-It has no agents.
-Loading agents…
+Everyone can read its threads, their files and changes.
+It has no threads.
+Loading threads…
 New project
 Only you.
 Remove project
 Sandbox size
 Show them
-Starting an agent in a repository makes a project for it.
-This applies to new agents only.
+Starting a thread in a repository makes a project for it.
+This applies to new threads only.
 This changes access to … in the project.
-Who can see the agents in …
+Who can see the threads in …
 Workspace default
 
 ## web/settings-recording.tsx
@@ -1588,14 +1589,17 @@ with Basic authentication as …
 
 ## web/settings-voice.tsx
 
+Names and terms
+Names from your projects and recent threads are included automatically.
 Pause before sending
 Play a sample
+Words dictation should spell your way, separated by commas
 
 ## web/settings-workspace.tsx
 
 Add member
 Also add it to this page’s Access policy in Cloudflare.
-Change it for one agent in its menu.
+Change it for one thread in its menu.
 Everyone in the workspace can ask new agents to read their owner’s other agents and run commands with the owner’s sign-ins, connections and secrets, at the owner’s cost.
 ID, which can’t change later
 No email on file
@@ -1604,12 +1608,12 @@ Sign-in email
 That isn’t an email address.
 There is a member with that ID.
 Up to 32 lower-case letters, digits, dots and hyphens.
-Who can open new agents
+Who can open new threads
 You’ll lose admin access. Another admin can restore it.
 
 ## web/settings.tsx
 
-All agents
+All threads
 Loading your settings…
 Signed in as …
 
@@ -1617,7 +1621,7 @@ Signed in as …
 
 …, up to …
 Anyone with the link can read …. …
-Anyone with the link can read a copy of this chat as it is now: messages, pictures and files. Steps, such as commands, are left out.
+Anyone with the link can read a copy of this thread as it is now: messages, pictures and files. Steps, such as commands, are left out.
 Copy link
 Copy private link
 Create link
@@ -1625,8 +1629,8 @@ Delete link
 For you only
 Needs sign-in
 Public link
-Share chat
 Share link
+Share thread
 The link couldn’t be copied.
 The link stops working for everyone. A new one will have another address.
 There are newer messages.
@@ -1634,8 +1638,8 @@ There are newer messages.
 ## web/sharing.tsx
 
 Let the workspace prompt
-The agents it started are shared the same way.
-Who can open this agent
+Threads started from it are shared the same way.
+Who can open this thread
 
 ## web/signed-in.tsx
 
@@ -1661,7 +1665,7 @@ Zoom out
 
 ## web/spoken.ts
 
-Recording interrupted. You can save what you said in New agent.
+Recording interrupted. You can save what you said in New thread.
 
 ## web/standing.tsx
 
@@ -1707,7 +1711,7 @@ Standing instructions
 Starting context
 The Antigravity CLI’s share is the total minus the other parts.
 The total is the provider’s count of the first request.
-Who writes in this chat
+Who writes in this thread
 Working ahead
 Your instructions
 
@@ -1759,10 +1763,6 @@ Try again
 
 No matching files
 Opening the agent's machine…
-
-## web/swipe-results.ts
-
-.palette input:focus
 
 ## web/terminal/ghostty.ts
 
@@ -1866,10 +1866,10 @@ API price
 Cache expired in a pause
 Cache hits
 Cause of misses
-Chat compacted
 Instructions changed
 Model or thinking changed
 Old pictures left out
+Thread compacted
 Tools changed
 
 ## web/usage-model.ts
@@ -1916,7 +1916,7 @@ Unknown agent
 
 Codex is listening
 Codex speaking
-Delivery to the agent could not be confirmed. Check the chat.
+Delivery to the agent could not be confirmed. Check the thread.
 Delivery unconfirmed
 Mic muted
 Mic on

@@ -415,7 +415,7 @@ it("never lets a browser keep the page in place of a missing file", () => {
   );
 });
 
-describe("machine and runner choice on New agent", () => {
+describe("machine and runner choice on New thread", () => {
   it("lists only active runners, online ones first", () => {
     const runners = [
       { id: "old", owner: "ada", name: "Old", online: true, createdAt: 1, revokedAt: 2 },

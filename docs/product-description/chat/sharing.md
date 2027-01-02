@@ -2,7 +2,7 @@
 
 ## Public link
 
-“Share…” in More, or “Share” in the phone’s sheet, opens “Share chat” for the owner of any chat, archived ones too.
+“Share…” in More, or “Share” in the phone’s sheet, opens “Share thread” for the owner of any chat, archived ones too.
 
 - **Public link.** “Create link” makes an address at which anyone can read a copy of the chat as it is then, without signing in. It has what people and the agent said to each other, the pictures, recordings, pages, maps and files they sent, and the questions with their answers. Thinking, commands, tool results, pictures that tools returned, messages between agents, news from GitHub or schedules, errors and withdrawn messages are left out.
 - The copy stays as it is while the chat goes on. “There are newer messages” appears with “Update”, which replaces the copy at the same address.
@@ -26,7 +26,7 @@ Source: `src/sharing.ts`, `web/sharing.tsx`, `web/workspace.ts`.
 
 ## The simple case
 
-Open More → “Share…” → “Workspace”. “Who can open this agent” starts on the saved choice. Select “Workspace can prompt”. The dialog says “Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.” Press “Let the workspace prompt”. A member now sees the agent in “Shared with you” and can send a message. “Workspace” in “Share chat” now says “Workspace can prompt”.
+Open More → “Share…” → “Workspace”. “Who can open this thread” starts on the saved choice. Select “Workspace can prompt”. The dialog says “Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.” Press “Let the workspace prompt”. A member now sees the agent in “Shared with you” and can send a message. “Workspace” in “Share thread” now says “Workspace can prompt”.
 
 Source: `web/chat.tsx`, `web/sharing.tsx`, `web/workspace.ts`.
 
@@ -44,7 +44,7 @@ stateDiagram-v2
 
 ### Starting
 
-“Share chat” offers “Workspace” when there are other active members or the agent already has a sharing value, and says the current choice beside it. The workspace directory is cached: an old tab may need a fresh read before it offers the first share.
+“Share thread” offers “Workspace” when there are other active members or the agent already has a sharing value, and says the current choice beside it. The workspace directory is cached: an old tab may need a fresh read before it offers the first share.
 
 ### Ending at once
 
@@ -126,7 +126,7 @@ Source: `web/agent-list.tsx`, `web/chat.tsx`, `web/sharing.tsx`, `web/diff.tsx`.
 
 **Phone and desktop.** Same sharing choices; the narrow sheet and wide composer differ as described above.
 
-**Keyboard and assistive technology.** The dialog is named "Who can open this agent" and its radio group the same. The warning is an alert. The read-only sentence is a note. A member's bubble and the owner's differ for a screen reader only by the name read before the text.
+**Keyboard and assistive technology.** The dialog is named "Who can open this thread" and its radio group the same. The warning is an alert. The read-only sentence is a note. A member's bubble and the owner's differ for a screen reader only by the name read before the text.
 
 ## Edge cases
 

@@ -409,7 +409,7 @@ export function NewAgent({
     <section
       ref={screen}
       className="chat"
-      aria-label="New agent"
+      aria-label="New thread"
       onPointerDownCapture={noteUse}
       onDropCapture={noteUse}
       onKeyDownCapture={({ key }) => {
@@ -428,7 +428,7 @@ export function NewAgent({
           <BackIcon />
         </button>
         <h1 className="shown" aria-live="polite">
-          {busy ? "Starting agent…" : "New agent"}
+          {busy ? "Starting agent…" : "New thread"}
         </h1>
       </header>
       <div className="scroll start">
@@ -557,7 +557,7 @@ export function NewAgent({
                 const failure = problemOf(error);
                 report({
                   ...failure,
-                  text: `Your task wasn’t sent: ${asSentence(failure.text)} It’s back in New agent.`,
+                  text: `Your task wasn’t sent: ${asSentence(failure.text)} It’s back in New thread.`,
                   opens: "/new",
                 });
               }

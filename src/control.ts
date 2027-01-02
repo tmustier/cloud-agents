@@ -114,6 +114,7 @@ import { SessionQueries } from "./session-queries";
 import type { KeptSaying } from "./say";
 import { SayingStore } from "./saying-store";
 import { DetailsStore } from "./details-store";
+import { namesPrompt, ownNames, THREADS_WITH_NAMES } from "./dictation-names";
 import type { ConnectAsk } from "./connect-ask";
 import type { Kept, KeepIn, Purpose } from "./keep-secret";
 import { KeepTickets } from "./keep-tickets";
@@ -1679,6 +1680,20 @@ export class Control extends DurableObject<Env> {
 
   async details(): Promise<ShownDetails> {
     return shownDetails(this.#details.get());
+  }
+
+  dictationNames(): string | undefined {
+    const titles = this.ctx.storage.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM agents WHERE parent_id IS NULL AND name IS NOT NULL ORDER BY updated_at DESC LIMIT ?",
+        THREADS_WITH_NAMES,
+      )
+      .toArray();
+    return namesPrompt(
+      ownNames(this.#details.get().names ?? ""),
+      this.#projects.all().map(({ name }) => name),
+      titles.map(({ name }) => name),
+    );
   }
 
   async changeDetails(change: JsonObject): Promise<{ details: ShownDetails } | { error: string }> {

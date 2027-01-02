@@ -25,7 +25,7 @@ export function ModelsPage({
         <button
           type="button"
           className="icon only-narrow"
-          aria-label="All agents"
+          aria-label="All threads"
           onClick={() => back(placePath())}
         >
           <BackIcon />

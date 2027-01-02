@@ -6,7 +6,7 @@ A project groups a family and can set sharing and the repository for future star
 
 ## The simple case
 
-Make “Garden” from [New agent](../start/new-agent.md). It is immediately selectable even before it has a row in the list. Move an existing family into it from the chat’s More menu. Its old repository stays with it. A later start in Garden can use another repository entirely.
+Make “Garden” from [New thread](../start/new-agent.md). It is immediately selectable even before it has a row in the list. Move an existing family into it from the chat’s More menu. Its old repository stays with it. A later start in Garden can use another repository entirely.
 
 ## The interaction, event by event
 

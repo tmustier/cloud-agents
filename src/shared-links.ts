@@ -195,7 +195,7 @@ async function answerFile(
   const as = new URL(request.url).searchParams.get("as");
   if (isLivePage(file.contentType) && as === "page") {
     if (request.headers.get("sec-fetch-dest") === "document") {
-      return new Response("This page can only be opened in its chat.", { status: 403 });
+      return new Response("This page can only be opened in its thread.", { status: 403 });
     }
     const page = await env.FILES.get(file.r2Key);
     return page === null ? missing() : livePageAnswer(await page.text());

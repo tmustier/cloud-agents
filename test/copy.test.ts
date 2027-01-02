@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { copyChanges, copyIn } from "../scripts/copy.ts";
+import { copyChanges, copyIn, copyNow, otherNamesForAThread } from "../scripts/copy.ts";
 
 function copyOf(source: string): Array<string> {
   const path = join(mkdtempSync(join(tmpdir(), "copy-")), "page.tsx");
@@ -35,5 +35,19 @@ describe("the copy that docs/copy.txt shows", () => {
     expect(copyChanges(before, after)).toBe(
       "web/a.tsx\n  - Nothing was heard.\n  + No speech detected.",
     );
+  });
+
+  it("calls what people open a thread, and lets agents do the work in it", () => {
+    const copy = copyOf(`
+      const tab = { label: "Chat" };
+      const Menu = () => <><b>New agent</b><b>Ask an agent about this</b><b>OpenAI Chat Completions</b></>;
+      const rows = ["Compact the conversation", "New agents can use it.", "Open thread"];
+    `);
+    expect(otherNamesForAThread(`## web/a.tsx\n\n${copy.join("\n")}\n`)).toEqual([
+      "web/a.tsx: Chat",
+      "web/a.tsx: Compact the conversation",
+      "web/a.tsx: New agent",
+    ]);
+    expect(otherNamesForAThread(copyNow())).toEqual([]);
   });
 });

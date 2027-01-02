@@ -1179,7 +1179,7 @@ export function Chat({
         label: "Later…",
         run: async () => {
           const next = pathAfter();
-          askLater({ id, name: agent?.name ?? "this agent" }, () => leaveTo(next));
+          askLater({ id, name: agent?.name ?? "this thread" }, () => leaveTo(next));
         },
       };
   const usageItem = {
@@ -1235,9 +1235,7 @@ export function Chat({
           },
         ]),
     usageItem,
-    ...(busy || archived
-      ? []
-      : [{ name: "compact", label: "Compact the conversation", run: compact }]),
+    ...(busy || archived ? [] : [{ name: "compact", label: "Compact the thread", run: compact }]),
     ...(plan?.busy && !archived
       ? [
           {
@@ -1289,7 +1287,7 @@ export function Chat({
           {
             name: "new-here",
             label:
-              project === undefined ? "New agent in no project" : `New agent in ${project.name}`,
+              project === undefined ? "New thread in no project" : `New thread in ${project.name}`,
             run: () => go(newIn(project?.id)),
           },
         ]),
@@ -1398,7 +1396,7 @@ export function Chat({
       if (scroller.current === null && !wasTakenBack(error)) {
         const { text, signedOut } = problemOf(error);
         report({
-          text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${asSentence(text)} It’s back in that chat’s message box.`,
+          text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${asSentence(text)} It’s back in that thread’s message box.`,
           signedOut,
           opens: `/a/${id}`,
         });
@@ -1469,7 +1467,7 @@ export function Chat({
       : [
           {
             key: "chat",
-            label: "Chat",
+            label: "Thread",
             icon: <ChatIcon />,
             isOpen: !seesChanges && !hasPanel,
             open: () => showInstead(`/a/${id}`),
@@ -1548,7 +1546,7 @@ export function Chat({
       (lastKind !== "steps" || (live?.tools.length === 0 && live.partial.length === 0)));
   const workingLabel = showsWorking
     ? isCompacting
-      ? "Compacting the conversation…"
+      ? "Compacting the thread…"
       : waitsForOwner
         ? `Waiting for ${ownerName} to decide`
         : "Working…"
@@ -1603,12 +1601,12 @@ export function Chat({
         };
   return (
     <div className="agent" data-beside={seesPanel ? "" : undefined}>
-      <section className="chat" aria-label={agent?.name ?? "Agent"}>
+      <section className="chat" aria-label={agent?.name ?? "Thread"}>
         <header className="bar" data-pending={listPending ? "" : undefined}>
           <button
             type="button"
             className="icon only-narrow"
-            aria-label={news.length === 0 ? "All agents" : `All agents, ${news.length} with news`}
+            aria-label={news.length === 0 ? "All threads" : `All threads, ${news.length} with news`}
             onClick={() => back(placePath())}
           >
             <BackIcon />
@@ -1618,7 +1616,7 @@ export function Chat({
             {!narrow && parent !== undefined && (
               <AgentLink agent={parent.id}>{parent.name}</AgentLink>
             )}
-            <h1>{agent?.name ?? "Agent"}</h1>
+            <h1>{agent?.name ?? "Thread"}</h1>
             {!narrow && move !== undefined && (
               <p className="under move" data-state={move.state}>
                 <span key={move.state} className="move-text">
@@ -1777,7 +1775,7 @@ export function Chat({
                 data-kind="opening"
                 data-agent={openingRow.agent !== undefined ? "" : undefined}
               >
-                <span className="quiet earlier-label">Started this chat</span>
+                <span className="quiet earlier-label">Started this thread</span>
                 <AgentsContext value={agents}>
                   <AgentIdsContext value={ids}>
                     <AskedContext value={askedContext}>
@@ -2056,7 +2054,7 @@ export function Chat({
             )}
             {!isCompacting && live?.compactionFailure !== undefined && (
               <p className="aside failed" role="alert">
-                Couldn’t compact the conversation: {errorText(live.compactionFailure)}
+                Couldn’t compact the thread: {errorText(live.compactionFailure)}
               </p>
             )}
             {hasFailed && lastKind !== "error" && (
@@ -2147,7 +2145,7 @@ export function Chat({
         <Notice
           problem={
             stale && problem !== undefined && !problem.signedOut
-              ? stillShowing(problem, "Showing the saved chat")
+              ? stillShowing(problem, "Showing the saved thread")
               : problem
           }
         />
@@ -2432,7 +2430,7 @@ export function Chat({
                   {!isMine
                     ? "Only the owner can open this desktop."
                     : archived
-                      ? "Restore this agent to use its desktop."
+                      ? "Restore this thread to use its desktop."
                       : "An agent on a runner has no cloud desktop."}
                 </p>
               </section>
@@ -2455,7 +2453,7 @@ export function Chat({
                   {!isMine
                     ? "Only the owner can open a terminal here."
                     : archived
-                      ? "Restore this agent to open a terminal."
+                      ? "Restore this thread to open a terminal."
                       : "An agent on a runner has no sandbox. Open a terminal on that machine."}
                 </p>
               </section>
@@ -2535,7 +2533,7 @@ function Rename({
           }
         }}
       >
-        <h2>Rename agent</h2>
+        <h2>Rename thread</h2>
         <Input
           name="name"
           aria-label="Name"

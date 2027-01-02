@@ -134,7 +134,7 @@ function LoadingView({
         <button
           type="button"
           className="icon only-narrow"
-          aria-label="All agents"
+          aria-label="All threads"
           onClick={() => back(placePath())}
         >
           <BackIcon />
@@ -448,7 +448,7 @@ function Page() {
         ? "Cost"
         : route.settings
           ? "Settings"
-          : { focus: "Focus", scheduled: "Scheduled", archive: "Archive", threads: "Agents" }[
+          : { focus: "Focus", scheduled: "Scheduled", archive: "Archive", threads: "Threads" }[
               route.place ?? "threads"
             ]);
   useEffect(() => {
@@ -672,7 +672,7 @@ function Page() {
           <Suspense
             key="chat"
             fallback={
-              <LoadingView title={name ?? "Agent"}>
+              <LoadingView title={name ?? "Thread"}>
                 <div className="rows">
                   <ChatCover name={name} />
                 </div>
@@ -712,7 +712,7 @@ function Page() {
             <Settings part={route.settingsPart} agents={agents} />
           </Suspense>
         ) : route.fresh || (!narrow && under === "threads") ? (
-          <Suspense key="new" fallback={<LoadingView title="New agent" />}>
+          <Suspense key="new" fallback={<LoadingView title="New thread" />}>
             <NewAgent
               key={newKey}
               models={models}

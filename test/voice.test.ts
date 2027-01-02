@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { MAX_OWN_NAMES, namesInTitles, namesPrompt, ownNames } from "../src/dictation-names.ts";
 import { liveCall, dictate } from "../src/voice.ts";
 import { webRefusal } from "../src/web.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
+import { fc } from "./property.ts";
 
 const origin = "https://agents.example";
 const wave = "RIFF....WAVE" + "\0".repeat(40);
@@ -69,5 +71,51 @@ describe("voice", () => {
     expect(send).toHaveBeenCalledTimes(2);
     send.mockResolvedValue(new Response("private upstream failure", { status: 500 }));
     expect(await (await liveCall("v=0", token)).text()).not.toContain("private");
+  });
+});
+
+describe("names for dictation", () => {
+  it("come from where a title has capitals that a sentence doesn't", () => {
+    expect(
+      namesInTitles([
+        "Byron Bay travel planning",
+        "Best spots in Byron Bay",
+        "Hotel refund email to Raes",
+        "Public Service Opportunities",
+        "Learn from Lucas Meijer's work",
+        "iPhone keyboard covers the box",
+        "Fixing the email form",
+      ]),
+    ).toEqual(["Byron Bay", "Raes", "Lucas Meijer", "iPhone"]);
+  });
+
+  it("put the owner's own last, where Whisper reads them for sure, and each once", () => {
+    expect(
+      namesPrompt(
+        ["agy", "Byron bay"],
+        ["garden"],
+        ["Best spots in Byron Bay", "Trip to Raes next month"],
+      ),
+    ).toBe("Raes, garden, Byron bay, agy.");
+    expect(namesPrompt([], [], ["Fix the form"])).toBeUndefined();
+  });
+
+  it("keep every name of the owner's within what a prompt holds", async () => {
+    await fc.assert(
+      fc.property(
+        fc.string({ maxLength: MAX_OWN_NAMES }),
+        fc.array(fc.string({ maxLength: 60 }), { maxLength: 60 }),
+        fc.array(fc.lorem({ maxCount: 6 })),
+        (text, projects, titles) => {
+          const own = ownNames(text);
+          const prompt = namesPrompt(own, projects, titles) ?? "";
+          expect(prompt.length).toBeLessThanOrEqual(600);
+          for (const name of own) {
+            expect(prompt.toLowerCase()).toContain(name.toLowerCase());
+          }
+          expect(ownNames(own.join(", "))).toEqual(own);
+        },
+      ),
+    );
   });
 });

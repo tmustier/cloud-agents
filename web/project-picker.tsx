@@ -224,8 +224,8 @@ function NewProject({
           autoFocus
         />
         <p className="quiet">
-          A project groups agents, with or without a repository. You can share it, rename it and add
-          a repository in Settings.
+          A project groups threads, with or without a repository. You can share it, rename it and
+          add a repository in Settings.
         </p>
         <Notice problem={action.problem} />
         <div className="share-acts">

@@ -1937,7 +1937,7 @@ export class Agent extends DurableObject<Env> {
             rememberFailure(failedRun(changes));
             const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
             if (compaction !== undefined) {
-              showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
+              showStep(compaction === "ended" ? this.#step : "Compacting the thread");
             }
           },
           end: clearViews,

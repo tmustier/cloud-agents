@@ -92,9 +92,9 @@ flowchart LR
    - On **GPT-6.3 Astra**, the recording attaches as a WAV file (up to 25 MB / ~8.5 minutes) so the model hears the audio directly (and can inspect sandbox audio files with `read_audio`).
    - On other models, short phrases stream to **Whisper on Cloudflare Workers AI** for a live transcript preview in the composer.
 2. **Live Voice via the `Speech` container (`src/speech.ts`):** Tap the phone button inside any chat for a real-time hands-free conversation with **any model**. A WebSocket room connects to `pi-speech` running on a CPU `standard-2` container (Silero VAD + Parakeet STT + Supertonic 3 TTS, no internet access, 15-minute idle sleep) with barge-in, sentence-by-sentence streaming speech, and voice/language/speed/pause controls under **Settings → Voice**. Saying "stop" cancels both speech and the active agent run.
-3. **Codex Live WebRTC (`src/voice.ts`):** Press and hold the phone button in a chat (or tap it on **New agent**) to open a two-way WebRTC call backed by your OpenAI Codex sign-in, which delegates work to the connected cloud agent and relays updates back aloud.
+3. **Codex Live WebRTC (`src/voice.ts`):** Press and hold the phone button in a chat (or tap it on **New thread**) to open a two-way WebRTC call backed by your OpenAI Codex sign-in, which delegates work to the connected cloud agent and relays updates back aloud.
 4. **Multi-topic "Choose for me" routing (`src/say.ts`):** When creating a message under **Choose for me** (or pulling the **+** button aside to speak while viewing all projects), you can rattle off several unrelated tasks or status questions in one go. A sorter splits your message in your own words, routes each piece to the matching open thread (or starts a new one), and answers status questions inline. A **Just sent** strip lets you press **Change** to move a piece to another thread, start a fresh thread, or take it back.
 
 <p align="center">
-  <img src="../media/mobile-new-agent.png" alt="New agent with Choose for me, model/sandbox pickers, and voice controls" width="260" />
+  <img src="../media/mobile-new-agent.png" alt="New thread with Choose for me, model/sandbox pickers, and voice controls" width="260" />
 </p>
