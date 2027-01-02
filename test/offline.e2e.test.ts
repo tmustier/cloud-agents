@@ -10902,6 +10902,37 @@ await tools.bash({ command: "touch never.txt" });`),
     });
   });
 
+  it("keeps the pictures chosen while something else is added, and sends them together", async () => {
+    await onRunner("several-seen", async (cwd) => {
+      writeFileSync(join(cwd, "dot.png"), DOT);
+      const id = await start(
+        ask({ question: "Which to keep?", ...dotted("Bars", "Line", "Icons"), multiple: true }),
+        { target: "runner:several-seen", cwd },
+      );
+      const { page, until, press, during } = await openPage(`/a/${id}`, {
+        width: 402,
+        height: 780,
+      });
+      const field = `document.querySelector(".own-words textarea")`;
+      const isChosen = `document.querySelector(".questions .choose").ariaPressed === "true"`;
+      await during(async () => {
+        await press(".more-words");
+        await until(`document.activeElement === ${field}`);
+        await press(".questions .choose");
+        await until(isChosen);
+        await page.run(`${field}.focus()`);
+        await page.type("in blue");
+        await until(`${field}.value === "in blue" && ${isChosen}`);
+        await press(".view:nth-child(2)");
+        await until(`!(${isChosen})`);
+        await press(".questions .choose");
+        await until(`${field}.value === "in blue" && ${isChosen}`);
+        await press(".questions .buttons > button:first-child");
+        await says(id, "user", "Which to keep?\n→ Bars; Line; also: in blue");
+      });
+    });
+  });
+
   it("shows on Focus what its owner asked and what was sent, however much work came after", async () => {
     await onRunner("focuses", async (cwd) => {
       writeFileSync(join(cwd, "before.png"), DOT);
