@@ -22,7 +22,7 @@ git init -q source
 python3 -I - <<'PY'
 from PIL import Image, __version__
 print('Pillow', __version__)
-if __version__ != '13.0.0':
+if __version__ != '13.1.0':
     raise ValueError('Pillow version mismatch')
 Image.new('RGB', (3, 2), (12, 34, 56)).save('source/pixel.png')
 with Image.open('source/pixel.png') as image:

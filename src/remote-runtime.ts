@@ -7,9 +7,9 @@ export const RUNTIME_PACKAGES = [
   },
   {
     name: "pillow.whl",
-    url: "https://files.pythonhosted.org/packages/36/46/f509b74787f40ce0627501089d630b2c741b63b244c1f40b640b3b01e181/pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
-    sha256: "a625df9a2a5597fa5e5266e01aefc82604bb85d291e3547981e863560d75da6c",
-    size: 7_140_667,
+    url: "https://files.pythonhosted.org/packages/e8/5e/8a5ad7579b238ac22ff4974e84b8fd40ea50cc031fa585c637c983fc1b3f/pillow-13.1.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+    sha256: "59d6c11b33880e24b61bf525dd67861595f521865615c61604728e3bb62ac94c",
+    size: 7_666_170,
   },
   {
     name: "zstd.deb",
@@ -31,7 +31,7 @@ export const RUNTIME_ASSETS = RUNTIME_PACKAGES.flatMap(({ name, size }) =>
 
 export const RUNTIME_READY = `test "$(node --version)" = v26.15.1 &&
 test "$(npm --version)" = 11.21.3 &&
-python3 -I -c 'import PIL, PIL.Image, sys; sys.exit(PIL.__version__ != "13.0.0")' &&
+python3 -I -c 'import PIL, PIL.Image, sys; sys.exit(PIL.__version__ != "13.1.0")' &&
 zstd --version | grep -Fq 'v1.5.4,'`;
 
 const install = `sha256sum -c - <<'SHA'

@@ -38,7 +38,7 @@ it("isolates E2B account and machine keys, disables public traffic, and drops lo
   const send: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     if (request.method === "GET") {
-      expect(request.url).toBe("https://api.e2b.dev/v2/templates/cloud-agents-2cpu-2048-v2");
+      expect(request.url).toBe("https://api.e2b.dev/v2/templates/cloud-agents-2cpu-2048-v3");
       expect(request.headers.get("x-api-key")).toBe("account-key");
       return Response.json(template);
     }

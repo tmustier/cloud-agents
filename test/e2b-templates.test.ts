@@ -56,7 +56,7 @@ it("shares a cold build across launches, retries failed builds and skips ready a
     expect(call.headers.get("X-API-Key")).toBe(key);
     expect(call.redirect).toBe("manual");
     if (call.method === "GET") {
-      expect(new URL(call.url).pathname).toBe("/v2/templates/cloud-agents-2cpu-2048-v2");
+      expect(new URL(call.url).pathname).toBe("/v2/templates/cloud-agents-2cpu-2048-v3");
     }
   }
   const posts = calls.filter((r) => r.method === "POST");
@@ -67,7 +67,7 @@ it("shares a cold build across launches, retries failed builds and skips ready a
     "/v2/templates/team-template/builds/build-2",
   ]);
   expect(await posts[0]?.json()).toEqual({
-    name: "cloud-agents-2cpu-2048-v2",
+    name: "cloud-agents-2cpu-2048-v3",
     cpuCount: 2,
     memoryMB: 2048,
   });
@@ -116,6 +116,6 @@ it("keeps raw errors private and rejects unsupported shapes before contacting E2
   await expect(lookupE2bTemplate(key, 1234, send)).rejects.toThrow("Invalid E2B template size");
   expect(send).not.toHaveBeenCalled();
   await expect(lookupE2bTemplate(key, 3072, send)).rejects.toThrow(
-    /^Expected a private, ready E2B template cloud-agents-2cpu-3072-v2 with 2 vCPUs and 3072 MiB\.$/,
+    /^Expected a private, ready E2B template cloud-agents-2cpu-3072-v3 with 2 vCPUs and 3072 MiB\.$/,
   );
 });

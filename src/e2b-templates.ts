@@ -8,7 +8,7 @@ function alias(memoryMib: number) {
   if (!E2B_SIZES.includes(memoryMib)) {
     throw new Error("Invalid E2B template size");
   }
-  return `cloud-agents-2cpu-${memoryMib}-v2`;
+  return `cloud-agents-2cpu-${memoryMib}-v3`;
 }
 
 async function request(
