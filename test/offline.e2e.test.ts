@@ -8272,7 +8272,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           return false;
         })()`);
       await phone.until(
-        `${views}.map((one) => one.ariaLabel).join() === "Chat,Files,Desktop,Terminal"`,
+        `${views}.map((one) => one.ariaLabel).join() === "Thread,Files,Desktop,Terminal"`,
       );
       const areAllInSight = `(() => {
         const row = [...document.querySelectorAll(".tabs")].find((one) => one.checkVisibility());

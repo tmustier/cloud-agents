@@ -5,7 +5,7 @@ import type { Example } from "./layout-cases.ts";
 const rows = (list: unknown): Array<Row> => (Array.isArray(list) ? list.filter(row) : []);
 
 export const lists = new Map([
-  ["/", { rows: ".list a[data-agent]", empty: /no agents/i }],
+  ["/", { rows: ".list a[data-agent]", empty: /no threads/i }],
   ["/scheduled", { rows: ".day .slot-head", empty: /nothing scheduled/i }],
   ["/focus", { rows: ".focus-card", empty: /all clear/i }],
   ["/cost", { rows: ".used th[scope=row] > a", empty: /\$0\.00/ }],
@@ -15,7 +15,7 @@ export const lists = new Map([
   ["/a/works/changes", { rows: ".files details.file", empty: /no files/i }],
   [
     "/settings",
-    { rows: ".settings [data-part=projects] .item:not([data-add])", empty: /starting an agent/i },
+    { rows: ".settings [data-part=projects] .item:not([data-add])", empty: /starting a thread/i },
   ],
 ]);
 

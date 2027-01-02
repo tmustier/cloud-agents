@@ -14,7 +14,7 @@ import { Group, Item, SaveForm } from "./settings-part.tsx";
 import { LANGUAGES, loadVoicePrefs, saveVoicePrefs, VOICES } from "./voice/prefs.ts";
 import type { VoicePrefs } from "./voice/prefs.ts";
 
-export function VoiceSettings({ details }: { details: Answered<ShownDetails> }) {
+export function VoiceSettings({ details }: { details?: Answered<ShownDetails> }) {
   const [prefs, setPrefs] = useState<VoicePrefs>(loadVoicePrefs);
   const [testing, setTesting] = useState(false);
   const [problem, setProblem] = useState<Problem>();
@@ -130,8 +130,8 @@ export function VoiceSettings({ details }: { details: Answered<ShownDetails> }) 
       <Button hierarchy="secondary" disabled={testing} onClick={() => void playSample()}>
         {testing ? "Playing…" : "Play a sample"}
       </Button>
-      <Notice problem={details.problem} />
-      {details.value !== undefined && <Dictation names={details.value.names ?? ""} />}
+      <Notice problem={details?.problem} />
+      {details?.value !== undefined && <Dictation names={details.value.names ?? ""} />}
     </>
   );
 }

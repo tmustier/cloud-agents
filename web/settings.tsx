@@ -280,7 +280,7 @@ export function Settings({
       case "notifications":
         return <Notifications />;
       case "voice":
-        return <VoiceSettings details={inPart(details)} />;
+        return <VoiceSettings {...(!deviceOnly && { details: inPart(details) })} />;
       case "platform":
         return <PlatformKeys credentials={inPart(credentials)} signIns={inPart(signIns)} />;
     }
