@@ -1,0 +1,35 @@
+/**
+ * Decisions in which an agent has to pick one of the platform's tools and call it right: those that `tool_search` loads,
+ * and those whose descriptions were shortened. Each runs with the tools as they were and as they are (`before`).
+ */
+export const TOOL_CASES = [
+  "stop",
+  "stop-found",
+  "archive",
+  "settings",
+  "address",
+  "trial",
+  "report",
+  "runner",
+  "worker",
+  "keep",
+  "type",
+  "connect",
+  "alert",
+  "map",
+  "audio",
+  "sql-page",
+  "sql-memory",
+  "sql-cost",
+  "ask-secret",
+  "ask-fill",
+  "ask-choice",
+  "before-after",
+  "child",
+  "watch-site",
+  "pull-request",
+  "plain",
+  "bigger",
+  "transcript",
+] as const;
+export type ToolCase = (typeof TOOL_CASES)[number];

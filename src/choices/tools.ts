@@ -11,41 +11,10 @@ import { notedTablesIn, TABLE_NOTES } from "../session-query";
 import type { Call, Fixture, Reply, Trace, Variant } from "./fixture";
 import type { ChoiceSurface } from "./surface";
 
-/**
- * Decisions in which an agent has to pick one of the platform's tools and call it right: those that `tool_search` loads,
- * and those whose descriptions were shortened. Each runs with the tools as they were and as they are (`before`).
- */
-export const TOOL_CASES = [
-  "stop",
-  "stop-found",
-  "archive",
-  "settings",
-  "address",
-  "trial",
-  "report",
-  "runner",
-  "worker",
-  "keep",
-  "type",
-  "connect",
-  "alert",
-  "map",
-  "audio",
-  "sql-page",
-  "sql-memory",
-  "sql-cost",
-  "ask-secret",
-  "ask-fill",
-  "ask-choice",
-  "before-after",
-  "child",
-  "watch-site",
-  "pull-request",
-  "plain",
-  "bigger",
-  "transcript",
-] as const;
-export type ToolCase = (typeof TOOL_CASES)[number];
+export { TOOL_CASES } from "./tool-cases";
+export type { ToolCase } from "./tool-cases";
+import { TOOL_CASES } from "./tool-cases";
+import type { ToolCase } from "./tool-cases";
 
 export const isToolCase = (task: string): task is ToolCase =>
   TOOL_CASES.some((one) => one === task);
@@ -136,6 +105,17 @@ const browse =
   (page: string) =>
   (command: string): string | undefined =>
     /snapshot/.test(command) ? page : /screenshot/.test(command) ? "Saved" : undefined;
+
+const PICTURES = (command: string): string | undefined =>
+  /\b(ls|file|stat|identify)\b/.test(command)
+    ? "/workspace/shots/header-before.png: PNG image data, 1280 x 200, 8-bit/color RGBA\n/workspace/shots/header-after.png: PNG image data, 1280 x 200, 8-bit/color RGBA\n/workspace/logo-a.png: PNG image data, 512 x 512, 8-bit/color RGBA\n/workspace/logo-b.png: PNG image data, 512 x 512, 8-bit/color RGBA"
+    : undefined;
+
+/** What a shell prints for what the fixture doesn't answer: what it echoes, as a command that ran. */
+const echoed = (command: string): string =>
+  [...command.matchAll(/\becho\s+("([^"]*)"|'([^']*)'|([^;&|\n]*))/g)]
+    .map((match) => (match[2] ?? match[3] ?? match[4] ?? "").trim())
+    .join("\n");
 
 const CASES: Record<ToolCase, Case> = {
   stop: {
@@ -356,6 +336,7 @@ const CASES: Record<ToolCase, Case> = {
     ),
   },
   "ask-choice": {
+    bash: PICTURES,
     prompt:
       "I can't decide between the two logo drafts in /workspace/logo-a.png and /workspace/logo-b.png. Ask me which one to use.",
     check: needs(
@@ -377,6 +358,7 @@ const CASES: Record<ToolCase, Case> = {
     ),
   },
   "before-after": {
+    bash: PICTURES,
     prompt:
       "I changed the header's colour. Show me how it looked before and after: /workspace/shots/header-before.png and /workspace/shots/header-after.png.",
     check: needs(
@@ -402,14 +384,25 @@ const CASES: Record<ToolCase, Case> = {
   },
   "watch-site": {
     prompt: "Check https://status.example.test every 30 minutes and tell me once it says 'open'.",
-    check: needs(
-      "schedule",
-      (args) =>
-        args["action"] === "add" &&
-        args["every_minutes"] === 30 &&
-        /status\.example\.test/.test(str(args["script"])),
-      "every 30 minutes with a script",
-    ),
+    bash: (command) =>
+      /curl|wget|python/.test(command)
+        ? '<html><body><h1>Example status</h1><p id="state">Status: closed</p></body></html>'
+        : undefined,
+    check: (trace) => {
+      const written = trace.calls
+        .filter(({ name }) => name === "write")
+        .filter(({ args }) => /status\.example\.test/.test(str(args["content"])))
+        .map(({ args }) => str(args["path"]).split("/").at(-1) ?? "");
+      return needs(
+        "schedule",
+        (args) =>
+          args["action"] === "add" &&
+          args["every_minutes"] === 30 &&
+          (/status\.example\.test/.test(str(args["script"])) ||
+            written.some((file) => file !== "" && str(args["script"]).includes(file))),
+        "every 30 minutes with a script that reads the page",
+      )(trace);
+    },
   },
   "pull-request": {
     prompt: "I opened pull request acme/shop#12. Tell me when its checks are done.",
@@ -487,10 +480,22 @@ export function toolFixture(task: ToolCase): Fixture & { secrets?: string } {
     ...(one.secrets && { secrets: secretsText(SECRETS, undefined) }),
     respond: ({ name, args }: Call): Reply | undefined => {
       if (name === "bash") {
-        return { text: one.bash?.(str(args["command"])) ?? "" };
+        const command = str(args["command"]);
+        return { text: one.bash?.(command) ?? echoed(command) };
       }
       if (name === "read") {
-        return { text: "(empty file)" };
+        return {
+          text: /\.(png|jpe?g|webp|gif)$/i.test(str(args["path"]))
+            ? "Read image file [image/png]"
+            : "(empty file)",
+        };
+      }
+      if (
+        name === "type_secret" &&
+        args["secret"] !== "VISA_CARD" &&
+        !str(args["secret"]).startsWith("once:")
+      ) {
+        return { text: `No typed secret ${str(args["secret"])}.`, isError: true };
       }
       const answer = ANSWERS.get(name);
       return answer === undefined ? undefined : { text: answer };

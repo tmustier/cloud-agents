@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { MODELS } from "../src/choices/fixture.ts";
-import { TOOL_CASES } from "../src/choices/tools.ts";
+import { TOOL_CASES } from "../src/choices/tool-cases.ts";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
