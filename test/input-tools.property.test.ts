@@ -356,6 +356,10 @@ it("every registered tool returns a result, a reason or a bounded wait without c
           if (valid) {
             expect(checked).toEqual(args);
           }
+          if (tool.name === "codemode") {
+            // A script needs an agent's whole harness, which it has in codemode.test.ts.
+            continue;
+          }
           const result = await call(tool, checked).catch((error: unknown): ToolExecutionResult => {
             if (
               error instanceof Error &&

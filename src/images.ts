@@ -1391,6 +1391,7 @@ export function imagesExtension(store: ImageStore): Extension {
     tools: [
       defineTool({
         name: "view_image",
+        callers: ["model"],
         description:
           "Show an image from earlier in this conversation again, unchanged, by the id in the note that replaced it.",
         parameters: obj({ id: str({ description: "The image id from the note." }) }),

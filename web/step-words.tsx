@@ -1,10 +1,13 @@
 import { commandLine } from "pine-of-glass/dist/pi-traceline/command.js";
 import { useMemo } from "react";
 import type { ReactNode } from "react";
-import { gist, isGoing } from "../clients/pi-roam/shared/chat-model.ts";
+import { gist, isGoing, scriptTitle } from "../clients/pi-roam/shared/chat-model.ts";
 import type { Call } from "../clients/pi-roam/shared/chat-model.ts";
 import type { StepOutcome } from "../src/timeline.ts";
 import { filesRead, linesRead, pathOf, placeIn } from "./trace.ts";
+
+/** The tool that runs a script, which calls other tools. */
+export const SCRIPT = "codemode";
 
 /** What a tool does, while it does it and after. */
 const TOOLS = new Map<string, readonly [string, string]>([
@@ -149,6 +152,17 @@ export function CallWords({ call, linked = false }: { call: Call; linked?: boole
         )}
         {doing !== undefined && doing !== "" && <b className="doing">{doing}</b>}
         {command !== "" && <Command command={command} />}
+      </>
+    );
+  }
+  if (name === SCRIPT) {
+    const count = facts?.calls ?? call.calls?.length ?? 0;
+    return (
+      <>
+        <b className="doing">
+          {scriptTitle(args["code"] ?? "") ?? (isGoing(call) ? "Running a script" : "Ran a script")}
+        </b>
+        {count > 0 && <span className="quiet">{count === 1 ? "1 call" : `${count} calls`}</span>}
       </>
     );
   }

@@ -21,6 +21,8 @@ import {
 	type Made,
 	type Shown,
 	type Step,
+	scriptOutput,
+	scriptTitle,
 } from "../shared/chat-model.ts";
 import type { TimelineEntry } from "../shared/timeline.ts";
 import { watchLabel } from "../shared/watch-label.ts";
@@ -181,6 +183,17 @@ function CallWords({ call }: { readonly call: Call }) {
 	if (call.name === "antigravity") {
 		return <span className={styles.tool}>{call.arguments.title || "Antigravity"}</span>;
 	}
+	if (call.name === "codemode") {
+		const count = call.facts?.calls ?? call.calls?.length ?? 0;
+		return (
+			<>
+				<span className={styles.tool}>
+					{scriptTitle(call.arguments.code ?? "") ?? t(isGoing(call) ? "runningScript" : "ranScript")}
+				</span>{" "}
+				{count > 0 && <span className={styles.argument}>{t("calls", count)}</span>}
+			</>
+		);
+	}
 	const known = Object.entries(VERBS).find(([name]) => name === call.name)?.[1][isGoing(call) ? 0 : 1];
 	return (
 		<>
@@ -255,6 +268,9 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 					<ChevronRightIcon className={styles.chevron} />
 				</summary>
 				<div className={styles.inside}>
+					{shown.calls?.map((one) => (
+						<CallRow key={one.key} call={one} whole={whole} />
+					))}
 					{Object.entries(shown.arguments).map(([name, value]) =>
 						shown.patch !== undefined ? null : (
 							<div key={name}>
@@ -265,9 +281,11 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 										language={
 											name === "command"
 												? "bash"
-												: name === "content" && path !== undefined
-													? codeLanguage(path)
-													: undefined
+												: name === "code" && call.name === "codemode"
+													? "javascript"
+													: name === "content" && path !== undefined
+														? codeLanguage(path)
+														: undefined
 										}
 									/>
 								</pre>
@@ -281,10 +299,10 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 					)}
 					{shown.patch !== undefined && call.status !== "failed" ? null : shown.output !== "" ? (
 						<pre className={styles.code} data-cloud-output="">
-							{shown.output}
+							{call.name === "codemode" ? scriptOutput(shown.output) : shown.output}
 						</pre>
 					) : (
-						!going && <span className={styles.muted}>{t("noOutput")}</span>
+						!going && !call.inScript && <span className={styles.muted}>{t("noOutput")}</span>
 					)}
 					{call.clippedIn.length > 0 && (
 						<Button

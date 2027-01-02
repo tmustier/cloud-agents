@@ -4,6 +4,7 @@ import { withoutLeadingMarks } from "./image-marks";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { STEP_TOOL } from "./antigravity/conversation.ts";
+import { scriptTitle } from "../clients/pi-roam/shared/chat-model.ts";
 import { reactionOf } from "../clients/pi-roam/shared/reaction.ts";
 import { asksLine } from "../clients/pi-roam/shared/whose-move.ts";
 import { asksText } from "./asks.ts";
@@ -508,6 +509,9 @@ export function stepOf(name: string, args: JsonObject): string {
   const doing = name === "bash" ? oneLine(given("doing"), MAX_LINE) : undefined;
   if (doing !== undefined) {
     return doing;
+  }
+  if (name === "codemode") {
+    return oneLine(scriptTitle(given("code") ?? ""), MAX_LINE) ?? "Running a script";
   }
   const command = given("command");
   if (name === "bash" && command !== undefined) {

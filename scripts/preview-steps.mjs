@@ -60,6 +60,40 @@ const PATCH = `@@ -1,7 +1,8 @@
  createRoot(root).render(<App charts={Charts} radar={Radar} />);
 `;
 
+const SCRIPT = `// Checking who waits for a faster start
+const { issues } = JSON.parse(await tools.linear.list_issues({ query: "slow start", state: "open" }));
+const asked = await Promise.all(
+  issues.map(({ id }) => tools.linear.list_comments({ issueId: id })),
+);
+const people = new Set(asked.flatMap((one) => JSON.parse(one).comments.map(({ user }) => user)));
+await tools.bash({ command: "git log --since=2026-12-01 --format=%an | sort -u", doing: "Listing who changed it" });
+return { issues: issues.map(({ id }) => id), waiting: [...people] };`;
+
+const scriptCall = (index, name, args, more) => ({
+  callId: `script/c${index}`,
+  name,
+  arguments: args,
+  status: "done",
+  durationMs: 340,
+  ...more,
+});
+const SCRIPT_CALLS = [
+  scriptCall(1, "linear__list_issues", { query: "slow start", state: "open" }),
+  ...["WEA-42", "WEA-57", "WEA-61"].map((issueId, index) =>
+    scriptCall(index + 2, "linear__list_comments", { issueId }),
+  ),
+  scriptCall(
+    5,
+    "linear__list_comments",
+    { issueId: "WEA-70" },
+    { status: "failed", error: "Linear answered 404: no issue WEA-70" },
+  ),
+  scriptCall(6, "bash", {
+    command: "git log --since=2026-12-01 --format=%an | sort -u",
+    doing: "Listing who changed it",
+  }),
+];
+
 export const stepsOfWork = (first, start) => {
   const at = (minute) => start + minute * 60 * SECOND;
   return [
@@ -134,6 +168,12 @@ export const stepsOfWork = (first, start) => {
         { durationMs: 22_000 },
       ],
       [
+        "codemode",
+        { code: SCRIPT },
+        'Script completed\nWall time 1.9 seconds\nOutput:\n\n{"issues":["WEA-42","WEA-57","WEA-61"],"waiting":["Ada","Jun","Mette"]}',
+        { durationMs: 1900, calls: SCRIPT_CALLS },
+      ],
+      [
         "linear__save_issue",
         { id: "WEA-42", state: "In Review" },
         '{"id":"WEA-42","state":"In Review","url":"https://linear.app/weather/issue/WEA-42"}',
@@ -182,6 +222,10 @@ export function briefly(entries) {
         return part;
       }
       const facts = stepFacts(calls.get(part.callId), part.name, part);
+      if (part.calls !== undefined) {
+        const { calls: made, ...rest } = part;
+        return { ...rest, text: "", brief: true, facts: { ...facts, calls: made.length } };
+      }
       const isLong = part.text.length > BRIEF || (part.patch?.length ?? 0) > BRIEF;
       return isLong && !READ.has(part.name)
         ? { ...part, text: "", ...(part.patch !== undefined && { patch: "" }), brief: true, facts }

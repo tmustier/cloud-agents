@@ -1,5 +1,6 @@
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
+import { keptArgument } from "./script-calls";
 
 const DOING = {
   type: "string",
@@ -14,7 +15,11 @@ export function withDoing(extension: Extension<ToolRegistration>): Extension<Too
       return tool;
     }
     const known = isJsonObject(parameters["properties"]) ? parameters["properties"] : {};
-    return { ...tool, parameters: { ...parameters, properties: { ...known, doing: DOING } } };
+    return {
+      ...tool,
+      parameters: { ...parameters, properties: { ...known, doing: DOING } },
+      subject: (args) => keptArgument(args, "doing"),
+    };
   });
   return tools === undefined ? extension : { ...extension, tools };
 }

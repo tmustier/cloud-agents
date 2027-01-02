@@ -41,6 +41,7 @@ Dieser Browser kann ihn nicht zeigen. Nimm ein aktuelles Chrome, Edge oder Safar
 Dort öffnen
 Earlier messages, summarized
 Ein neuer Thread
+ein Skript
 ein Werkzeug
 eine Änderung
 eine Datei
@@ -48,6 +49,7 @@ einen Agenten
 einen Befehl
 Frühere Nachrichten, zusammengefasst
 Führt aus:
+Führt ein Skript aus
 Hält Wache
 Has a schedule
 Hat den Agenten gestartet:
@@ -85,9 +87,11 @@ Pi did not answer.
 Pi hat nicht geantwortet.
 Put off
 Puts this reply in the message box
+Ran a script
 Read its schedules
 Repository wählen…
 Restores and opens it
+Running a script
 Schreibt diese Antwort ins Nachrichtenfeld
 Sendet diese Antwort
 Sends this reply
@@ -95,6 +99,7 @@ Sent you
 Show all
 Show less
 Sitzung öffnen
+Skript ausgeführt
 Stand der Dinge, … …
 Started the agent
 Starting the desktop…
@@ -1732,8 +1737,10 @@ Messaged an agent
 Messaging an agent
 Opened a file
 Opening a file
+Ran a script
 Read a transcript
 Reading a transcript
+Running a script
 Searched transcripts
 Searching transcripts
 Sending an alert
@@ -1755,6 +1762,7 @@ Show all
 Show less
 Still running. Nothing new printed for ….
 Still running. Nothing printed yet.
+The script got the result. It isn’t kept in the thread.
 Try again
 
 ## web/suggestions.tsx

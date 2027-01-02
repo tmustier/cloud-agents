@@ -136,8 +136,12 @@ export const messages = lookPlugin.messages({
 		failures: (count: number) => `${count} failed`,
 		childDone: (name: string) => `${name} finished`,
 		childFailed: (name: string) => `${name} ended without an answer`,
-		did: ({ ran, read, edited, used }: Did) =>
+		runningScript: "Running a script",
+		ranScript: "Ran a script",
+		calls: (count: number) => (count === 1 ? "1 call" : `${count} calls`),
+		did: ({ scripts, ran, read, edited, used }: Did) =>
 			sentence("Thought", [
+				[scripts, `ran ${scripts === 1 ? "a script" : `${scripts} scripts`}`],
 				[ran, `ran ${ran === 1 ? "a command" : `${ran} commands`}`],
 				[read, `read ${read === 1 ? "a file" : `${read} files`}`],
 				[edited, `made ${edited === 1 ? "an edit" : `${edited} edits`}`],
@@ -271,8 +275,12 @@ export const messages = lookPlugin.messages({
 		failures: (count: number) => `${count} fehlgeschlagen`,
 		childDone: (name: string) => `${name} ist fertig`,
 		childFailed: (name: string) => `${name} endete ohne Antwort`,
-		did: ({ ran, read, edited, used }: Did) =>
+		runningScript: "Führt ein Skript aus",
+		ranScript: "Skript ausgeführt",
+		calls: (count: number) => (count === 1 ? "1 Aufruf" : `${count} Aufrufe`),
+		did: ({ scripts, ran, read, edited, used }: Did) =>
 			sentence("Nachgedacht", [
+				[scripts, `${scripts === 1 ? "ein Skript" : `${scripts} Skripte`} ausgeführt`],
 				[ran, `${ran === 1 ? "einen Befehl" : `${ran} Befehle`} ausgeführt`],
 				[read, `${read === 1 ? "eine Datei" : `${read} Dateien`} gelesen`],
 				[edited, `${edited === 1 ? "eine Änderung" : `${edited} Änderungen`} gemacht`],

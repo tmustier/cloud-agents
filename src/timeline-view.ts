@@ -16,6 +16,7 @@ import {
   isStopped,
   READ_RESULTS,
   READS_ARGUMENTS,
+  SHOWN_CALLS,
   writtenBy,
 } from "../clients/pi-roam/shared/chat-model.ts";
 import { checkerOf } from "./last-exchange";
@@ -25,10 +26,12 @@ import { picturesOf, withoutSender } from "./pi-session/input";
 import { explainRunFailure, withoutFileList } from "./protocol";
 import { stepFacts } from "./step-facts.ts";
 import type { StepCall } from "./step-facts.ts";
+import { CODEMODE, liveCallsOf, scriptCallsIn } from "./script-calls.ts";
 import { IDLE } from "./timeline";
 import type {
   LiveTool,
   QueuedMessage,
+  ScriptCall,
   TimelineAppend,
   TimelineEntry,
   TimelineEvent,
@@ -155,6 +158,17 @@ function resultPart(part: ResultPart, detail: StepDetail, call: StepCall | undef
     return shortenedResult(part);
   }
   const facts = stepFacts(call, name, part);
+  if (part.calls !== undefined) {
+    const { calls, ...rest } = part;
+    const shown = calls.filter((one) => SHOWN_CALLS.has(one.name));
+    return {
+      ...rest,
+      text: "",
+      brief: true,
+      facts: { ...facts, calls: calls.length },
+      ...(shown.length > 0 && { calls: shown }),
+    };
+  }
   if (READ_RESULTS.has(name) || (isError && isDeclined(text))) {
     return { ...shortenedResult(part), facts };
   }
@@ -238,6 +252,8 @@ export function toTimelineEntry(
         isJsonObject(details) && typeof details["patch"] === "string"
           ? details["patch"]
           : undefined;
+      const scriptCalls =
+        message.toolName === CODEMODE ? scriptCallsIn(details, message.toolCallId) : [];
       const part = resultPart(
         {
           type: "tool_result",
@@ -246,6 +262,7 @@ export function toTimelineEntry(
           text,
           isError: message.isError,
           ...(patch !== undefined && { patch }),
+          ...(scriptCalls.length > 0 && { calls: scriptCalls }),
         },
         detail,
         calls.get(message.toolCallId),
@@ -341,7 +358,7 @@ function toTimelineLive(
     ...IDLE,
     busy: live?.run !== undefined,
     partial: contentParts(live?.generation?.message?.content ?? [], "clipped"),
-    tools: (live?.tools ?? []).map(toLiveTool),
+    tools: (live?.tools ?? []).map((slot) => toLiveTool(slot, live?.nestedTools)),
     queued,
     compacting: (live?.compactions ?? []).length > 0,
   };
@@ -444,12 +461,17 @@ function withoutFiles(
       });
 }
 
-function toLiveTool(slot: NonNullable<LiveState["tools"]>[number]): LiveTool {
+function toLiveTool(
+  slot: NonNullable<LiveState["tools"]>[number],
+  nested: LiveState["nestedTools"],
+): LiveTool {
+  const calls = slot.name === CODEMODE ? liveCallsOf(nested ?? [], slot.callId) : [];
   return {
     callId: slot.callId,
     name: slot.name,
     status: slot.status === "sleeping" || slot.status === "waiting" ? "parked" : slot.status,
     output: shorten(slot.output ?? ""),
+    ...(calls.length > 0 && { calls }),
   };
 }
 
@@ -530,6 +552,16 @@ function newestId(view: SourceView): number {
   return view.entries.at(-1)?.id ?? view.before ?? -1;
 }
 
+/** The calls that are new or changed, or `undefined` when `after` is not `before` with such. */
+function changedCalls(
+  before: ReadonlyArray<ScriptCall>,
+  after: ReadonlyArray<ScriptCall>,
+): Array<ScriptCall> | undefined {
+  return before.every(({ callId }, index) => after[index]?.callId === callId)
+    ? after.filter((call, index) => !isDeepStrictEqual(before[index], call))
+    : undefined;
+}
+
 export function liveAppends(
   before: TimelineLive,
   after: TimelineLive,
@@ -591,6 +623,13 @@ export function liveAppends(
       !tool.output.startsWith(old.output)
     ) {
       return undefined;
+    }
+    const calls = changedCalls(old.calls ?? [], tool.calls ?? []);
+    if (calls === undefined) {
+      return undefined;
+    }
+    if (calls.length > 0) {
+      appends.push({ to: "calls", callId: tool.callId, calls });
     }
     if (tool.output.length > old.output.length) {
       if (

@@ -181,7 +181,7 @@ it("joins the steps between two answers, under a key that lasts as steps join", 
 	);
 	assert.equal(after[1]?.key, before[1]?.key);
 	assert.ok(after[1]?.kind === "steps");
-	assert.deepEqual(didOf(after[1].steps), { ran: 1, read: 0, edited: 0, used: 1, failed: 2 });
+	assert.deepEqual(didOf(after[1].steps), { scripts: 0, ran: 1, read: 0, edited: 0, used: 1, failed: 2 });
 });
 
 it("tells a child's report from a message, and names a person only among several", () => {

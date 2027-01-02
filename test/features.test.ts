@@ -44,12 +44,14 @@ describe("what a deployment's agents can do", () => {
       "audio",
       "page-use",
       "how-owner-decides",
+      "codemode",
     ]);
     expect(toolsOf(extensions)).toEqual([
       "feedback",
       "read_audio",
       "page_use",
       "how_owner_decides",
+      "codemode",
     ]);
   });
 
@@ -67,6 +69,7 @@ describe("what a deployment's agents can do", () => {
       "audio",
       "page-use",
       "how-owner-decides",
+      "codemode",
       "notes",
       "sandbox-only",
     ]);
@@ -75,6 +78,7 @@ describe("what a deployment's agents can do", () => {
       "audio",
       "page-use",
       "how-owner-decides",
+      "codemode",
       "notes",
     ]);
   });

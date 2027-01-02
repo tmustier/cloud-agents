@@ -285,7 +285,7 @@ it("counts each tool once and joins out-of-order results and expanded output to 
           }),
           expected,
         );
-        deepStrictEqual(didOf(steps), { ran, read, edited, failed, used });
+        deepStrictEqual(didOf(steps), { scripts: 0, ran, read, edited, failed, used });
       },
     ),
   );

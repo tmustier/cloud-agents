@@ -114,7 +114,7 @@ import { leftUndone, planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
 import { readTopics, topicsText, TOPIC_LIMITS } from "./topics";
 import type { Topics } from "./topics";
-import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
+import { addedTo, draftIn, draftsIn, gmailDraft } from "./ask-view.ts";
 import { ownsReason, reasonIn, withReasonSaid } from "./call-reason.ts";
 import { contentTypeOf, isHeaderValue } from "./content-type";
 import { isLivePage } from "./live-page";
@@ -277,6 +277,8 @@ import { checkerOf } from "./last-exchange";
 import { retiredTasks } from "./retired-tasks";
 import { worksAhead } from "./work-ahead";
 import { voiceSectionText } from "./speech-protocol";
+import { keptArgument, withScriptCalls } from "./script-calls.ts";
+import { withCleanTexts } from "./typed-results.ts";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
@@ -540,6 +542,10 @@ type CachedSinceAsked = {
   revision: string;
   value: SinceAsked;
 };
+
+/** A draft that a connector gave a script, for the card that asks whether to send it. */
+type ScriptDraft = { draft: JsonObject; at: number };
+const scriptDraftKey = (service: string, id: string): string => `scriptDraft:${service}${id}`;
 
 type EntryPageReader = (
   query: Omit<EntryQuery, "conversationId">,
@@ -1482,21 +1488,16 @@ export class Agent extends DurableObject<Env> {
                   return undefined;
                 },
                 afterTool: async (_call, result) => {
-                  const output = result.output ?? [];
-                  const texts = output.flatMap((item) => (item.type === "text" ? [item.text] : []));
-                  if (texts.length === 0 || this.ctx.storage.kv.get<boolean>(TYPED) !== true) {
+                  if (this.ctx.storage.kv.get<boolean>(TYPED) !== true) {
                     return undefined;
                   }
                   try {
-                    const cleaned = (await control.withoutTypedSecrets(agentId, texts)).values();
-                    return {
-                      ...result,
-                      output: output.map((item) =>
-                        item.type === "text" ? { ...item, text: cleaned.next().value ?? "" } : item,
-                      ),
-                    };
+                    return await withCleanTexts(result, (texts) =>
+                      control.withoutTypedSecrets(agentId, texts),
+                    );
                   } catch {
-                    return { ...result, isError: true, output: [{ type: "text", text: WITHHELD }] };
+                    const { structuredOutput: _, ...rest } = result;
+                    return { ...rest, isError: true, output: [{ type: "text", text: WITHHELD }] };
                   }
                 },
               }),
@@ -1728,6 +1729,25 @@ export class Agent extends DurableObject<Env> {
                       })
                       .fetch(request),
                   );
+                },
+              }),
+              hook(ToolTask, {
+                // A script's results aren't in the transcript, where the card of a send looks for its draft.
+                afterTool: (call, result) => {
+                  const end = call.name.indexOf("__") + 2;
+                  if (call.parent !== undefined && end > 1 && result.isError !== true) {
+                    const said = (result.output ?? []).map((item) =>
+                      item.type === "text" ? item.text : "",
+                    );
+                    for (const draft of draftsIn(said.join(""))) {
+                      const kept: ScriptDraft = { draft, at: Date.now() };
+                      this.ctx.storage.kv.put(
+                        scriptDraftKey(call.name.slice(0, end), String(draft["draft_id"])),
+                        kept,
+                      );
+                    }
+                  }
+                  return undefined;
                 },
               }),
               hook(ToolTask, {
@@ -4189,6 +4209,7 @@ export class Agent extends DurableObject<Env> {
           },
         },
         replay: "safe",
+        subject: (args) => keptArgument(args, "name"),
         execute: async (rawArgs, api, context) => {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
           const task = typeof args["task"] === "string" ? args["task"].trim() : "";
@@ -4666,6 +4687,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "ask_owner",
+        callers: ["model"],
         description: `Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. ${ASK_WHAT_COSTS} It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, without repeating the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.`,
         parameters: {
           type: "object",
@@ -4782,6 +4804,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "plan",
+        callers: ["model"],
         description:
           "Show your owner the steps of the work in hand, and tick them off as you go: first `steps`, then `done` alone, alongside the next step's first call, and `steps` again when the plan changes. It goes away with the work.",
         parameters: {
@@ -4813,6 +4836,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "where_it_stands",
+        callers: ["model"],
         description:
           "Keep the line at the top of this conversation up to date: it shows from two topics on and opens to where each stands. For a conversation with several things your owner may come back to, such as the restaurants, hotel and hairdresser of one trip. Each call replaces the whole list; without topics it says what they see now.",
         parameters: {
@@ -5165,6 +5189,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "send_file",
+        callers: ["model"],
         description:
           "Upload a local file (`path`) or inline UTF-8 text (`content`), returning a durable fileId. Your owner sees it in this conversation: a picture as a picture, a recording to play, an .html file as a live page. A page is one file with its styles, scripts and data in it (pictures as data: URIs) and reaches no network, storage or other page. Make it for a phone about 360px wide; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer, for them to add to and send, so it must make sense alone; an empty text takes it out. `pi.onRestore((state) => …)` gives the last state back when the page loads again, or undefined once they removed the answer; `pi.onSent(() => …)` says it went; `pi.onShow((label) => …)` says which option of a question is looked at. The conversation's light and dark look is in the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome first.",
         parameters: {
@@ -5332,6 +5357,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "ui",
+        callers: ["model"],
         deferred: true,
         description:
           "Show a map, your desktop or a file of your workspace as a native view in the conversation. Omit `data` to read the schema and mobile guide for `kind`. Pass `data` to validate, mirror any photo URLs, and render it. Reuse `id` to update an earlier view in place.",
@@ -7810,9 +7836,12 @@ export class Agent extends DurableObject<Env> {
       }
       const call = await this.#watchedCall(task.input.assistant, callId);
       if (call !== undefined) {
-        const outputSize = droppedBytes + output.length;
         const { startedAt } = task;
-        running.push({ id: taskId, call, startedAt, output, outputSize });
+        const own = { call, output, outputSize: droppedBytes + output.length };
+        const nested = (live.nestedTools ?? []).filter(
+          ({ parentTaskId }) => parentTaskId === taskId,
+        );
+        running.push({ id: taskId, startedAt, ...withScriptCalls(own, nested) });
       }
     }
     const written = live.generation?.message?.content ?? [];
@@ -8175,8 +8204,12 @@ export class Agent extends DurableObject<Env> {
     if (typeof id !== "string" || service === "") {
       return undefined;
     }
+    const ofScript = this.ctx.storage.kv.get<ScriptDraft>(scriptDraftKey(service, id));
     for await (const { model = [] } of this.#entriesBack()) {
       for (const message of model.toReversed()) {
+        if (ofScript !== undefined && message.timestamp < ofScript.at) {
+          return ofScript.draft;
+        }
         if (message.role !== "toolResult" || !message.toolName.startsWith(service)) {
           continue;
         }
@@ -8189,7 +8222,7 @@ export class Agent extends DurableObject<Env> {
         }
       }
     }
-    return undefined;
+    return ofScript?.draft;
   }
 
   readonly #watchedCall = watchedCalls((entry) => this.#entry(entry));

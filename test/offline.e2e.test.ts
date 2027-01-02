@@ -307,6 +307,8 @@ const codeLine = (words: string) =>
 
 const rowOf = (id: string) => `document.querySelector('.list a[data-agent="${id}"]')`;
 
+const script = (code: string) => `/codemode ${JSON.stringify({ code })}`;
+
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   let build: string;
@@ -4649,6 +4651,118 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "tool result", "from the runner");
       await says(id, "assistant", "It returned: FROM THE RUNNER");
       expect(readFileSync(join(cwd, "out.txt"), "utf8")).toBe("FROM THE RUNNER\n");
+    });
+  });
+
+  const scriptCalls = async (id: string): Promise<Array<JsonObject>> => {
+    const { json } = await worker.api("GET", `/agents/${id}/entries?through=1000`);
+    return objectsIn(json, "entries")
+      .flatMap((entry) => objectsIn(entry, "parts"))
+      .filter((part) => part["type"] === "tool_result" && part["name"] === "codemode")
+      .flatMap((part) => objectsIn(part, "calls"));
+  };
+
+  it("has a script's emails wait for its owner through a restart, with the draft on its card, and sends each once", async () => {
+    const draft = { to: "venue@example.com", subject: "Party", body: "Saturday" };
+    const id = await start(
+      script(`// Inviting the venue
+const threads = await tools.superhuman.list_threads({});
+const { draft: made } = JSON.parse(await tools.superhuman.create_or_update_draft(${JSON.stringify({ ...draft, draft_id: "venue" })}));
+text("threads " + (threads.length > 0) + ", draft " + made.draft_id);
+text(await tools.superhuman.send_draft({ draft_id: "venue", reason: "Asked to." }));
+return await tools.superhuman.send_email({ to: "late@example.com", body: "Hello", reason: "Asked to." });`),
+    );
+    const card = await asked(id);
+    expect(card).toMatchObject({ tool: "superhuman__send_draft", draft });
+    await worker.api("POST", `/approvals/${String(card["key"])}`, { allow: true });
+    const next = await vi.waitUntil(
+      async () =>
+        (await rows("/approvals")).find((row) => row["tool"] === "superhuman__send_email"),
+      WAIT,
+    );
+    expect(await rows("/offline/superhuman")).toHaveLength(1);
+    const port = Number(new URL(worker.url).port);
+    await worker.stop();
+    await startAgain(port);
+    expect(await rows("/offline/superhuman")).toEqual([]);
+    await worker.api("POST", `/approvals/${String(next["key"])}`, { allow: true });
+    await says(id, "assistant", "Sent venue");
+    await says(id, "assistant", "to late@example.com");
+    await says(id, "assistant", "threads true, draft venue");
+    expect(await rows("/offline/superhuman")).toHaveLength(1);
+    expect(await scriptCalls(id)).toEqual([
+      expect.objectContaining({ name: "superhuman__list_threads", status: "done" }),
+      expect.objectContaining({ name: "superhuman__create_or_update_draft", status: "done" }),
+      expect.objectContaining({
+        name: "superhuman__send_draft",
+        status: "done",
+        arguments: { draft_id: "venue", reason: "Asked to." },
+      }),
+      expect.objectContaining({ name: "superhuman__send_email", status: "done" }),
+    ]);
+    const counted = `SELECT s.name, COUNT(c.call_id) FROM tool_calls s JOIN tool_calls c ON c.agent_id = s.agent_id
+      AND c.entry = s.entry AND c.call_id LIKE s.call_id || '/%' WHERE s.agent_id = '${id}' AND s.name = 'codemode' GROUP BY 1`;
+    expect(await found(counted)).toEqual([["codemode", 4]]);
+  });
+
+  it("tells a script that its owner said no, and keeps what only the agent may call out of scripts", async () => {
+    const id = await start(
+      script(`const said = [];
+for (const call of [
+  () => tools.superhuman.send_email({ to: "no@example.com", body: "Hello", reason: "Asked to." }),
+  async () => tools.ask_owner({ questions: [] }),
+]) {
+  await call().catch((error) => said.push(error.message));
+}
+return said;`),
+    );
+    await decline((await asked(id))["key"], "not today");
+    await says(id, "assistant", "They said: not today");
+    expect(await rows("/offline/superhuman")).toEqual([]);
+    await says(id, "assistant", "tools.ask_owner does not exist");
+    expect(await scriptCalls(id)).toEqual([
+      expect.objectContaining({ status: "failed", error: expect.stringContaining("not today") }),
+    ]);
+  });
+
+  it("ends a script that computes without end, and goes on", async () => {
+    const id = await start(`${script("while (true) {}")}\n${script("return 6 * 7")}`);
+    await says(id, "tool error", "interrupt budget");
+    await says(id, "assistant", "It returned: ");
+    await says(id, "tool result", "42");
+  });
+
+  it("runs a script's commands at once on a runner, and a stop ends the script with them", async () => {
+    await onRunner("scripts", async (cwd) => {
+      const here = { target: "runner:scripts", cwd };
+      writeFileSync(join(cwd, "one.txt"), "one\n");
+      writeFileSync(join(cwd, "two.txt"), "two\n");
+      const id = await start(
+        script(`const files = await Promise.all(["one.txt", "two.txt"].map((path) => tools.read({ path })));
+const counted = await tools.bash({ command: "cat *.txt | wc -l; exit 3", doing: "Counting lines" });
+return { files, lines: counted.output.trim(), exitCode: counted.exitCode };`),
+        here,
+      );
+      await says(id, "assistant", `{"files":["one\\n","two\\n"],"lines":"2","exitCode":3}`);
+
+      const hung = await start(
+        script(`// Waiting for nothing
+await tools.bash({ command: "touch begun.txt; sleep 600 && touch late.txt" });
+await tools.bash({ command: "touch never.txt" });`),
+        here,
+      );
+      await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      await vi.waitFor(async () => {
+        const row = (await rows("/agents")).find((one) => one["id"] === hung);
+        expect(JSON.stringify(row)).toContain("touch begun.txt");
+      }, WAIT);
+      await worker.api("POST", `/agents/${hung}/abort`);
+      await says(hung, "tool error", "was aborted");
+      expect(await scriptCalls(hung)).toEqual([
+        expect.objectContaining({ name: "bash", status: "stopped" }),
+      ]);
+      await says(hung, "tool error", "which are not undone: bash (stopped)");
+      expect(existsSync(join(cwd, "never.txt"))).toBe(false);
     });
   });
 

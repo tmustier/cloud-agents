@@ -6,6 +6,7 @@ import {
 	type Known,
 	type LiveTool,
 	type QueuedMessage,
+	type ScriptCall,
 	type StepFacts,
 	type Timeline,
 	type TimelineEntry,
@@ -41,6 +42,20 @@ export const READ_RESULTS: ReadonlySet<string> = new Set([
 	"agent_start",
 ]);
 export const READS_ARGUMENTS: ReadonlySet<string> = new Set(["send_file"]);
+/** Tools whose calls the chat shows something from when a script made them. */
+export const SHOWN_CALLS: ReadonlySet<string> = new Set(["agent_start"]);
+
+/** What a script (`codemode`) says it is for: the comment it begins with, below the line of its options. */
+export function scriptTitle(code: string): string | undefined {
+	const first = code.split("\n").find((line) => line.trim() !== "" && !/^\s*\/\/\s*@options:/.test(line));
+	const title = /^\s*(?:\/\/+|\/\*+)\s*(.*?)\s*(?:\*\/)?\s*$/.exec(first ?? "")?.[1];
+	return title === undefined || title === "" ? undefined : title;
+}
+
+/** What a script gave, without the lines that say how it ended and how long it took, as its step shows both. */
+export function scriptOutput(text: string): string {
+	return text.replace(/^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n+/, "");
+}
 
 export type Call = {
 	readonly kind: "call";
@@ -60,6 +75,10 @@ export type Call = {
 	readonly briefIn?: readonly number[] | undefined;
 	readonly facts?: StepFacts | undefined;
 	readonly pictures?: readonly Picture[] | undefined;
+	/** The calls that a script made, in order. */
+	readonly calls?: readonly Call[] | undefined;
+	/** A script made it, so that its result isn't in the chat. */
+	readonly inScript?: boolean | undefined;
 };
 
 /** A picture in the transcript, by its entry and its place among that entry's pictures. */
@@ -825,6 +844,7 @@ function askedWith(call: Call): AskedWith[] {
 }
 
 function startedAgent(call: Call): StartedAgent[] {
+	if (call.calls !== undefined) return call.calls.flatMap(startedAgent);
 	if (call.name !== "agent_start" || call.status === "writing" || (call.status === "failed" && !isReport(call.output)))
 		return [];
 	const { name = "", task = "" } = call.arguments;
@@ -832,6 +852,7 @@ function startedAgent(call: Call): StartedAgent[] {
 }
 
 export type Did = {
+	readonly scripts: number;
 	readonly ran: number;
 	readonly read: number;
 	readonly edited: number;
@@ -839,7 +860,8 @@ export type Did = {
 	readonly failed: number;
 };
 
-const DID = new Map<string, "ran" | "read" | "edited">([
+const DID = new Map<string, "scripts" | "ran" | "read" | "edited">([
+	["codemode", "scripts"],
 	["bash", "ran"],
 	["read", "read"],
 	["edit", "edited"],
@@ -847,7 +869,7 @@ const DID = new Map<string, "ran" | "read" | "edited">([
 ]);
 
 export function didOf(steps: readonly Step[]): Did {
-	const did = { ran: 0, read: 0, edited: 0, used: 0, failed: 0 };
+	const did = { scripts: 0, ran: 0, read: 0, edited: 0, used: 0, failed: 0 };
 	for (const step of steps) {
 		if (step.kind !== "call") continue;
 		did[DID.get(step.name) ?? "used"]++;
@@ -925,6 +947,26 @@ function spokenRow(key: string, part: TimelinePart, writing: boolean): Row | und
 	return undefined;
 }
 
+function scriptCall(call: ScriptCall): Call {
+	const { callId, error, status, durationMs } = call;
+	return {
+		kind: "call",
+		key: callId,
+		callId,
+		name: call.name,
+		arguments: call.arguments,
+		status: status === "failed" && error !== undefined && isDeclined(error) ? "declined" : status,
+		output: error ?? "",
+		durationMs,
+		clippedIn: [],
+		inScript: true,
+		...(error !== undefined && { facts: { size: 0, failure: error.trim().split("\n", 1)[0] ?? "" } }),
+	};
+}
+
+const scriptCalls = (calls: readonly ScriptCall[] | undefined) =>
+	calls === undefined ? {} : { calls: calls.map(scriptCall) };
+
 function callRow(
 	key: string,
 	call: { readonly callId: string; readonly name: string },
@@ -948,6 +990,7 @@ function callRow(
 			startedAt: live?.startedAt,
 			printedAt: live?.printedAt,
 			clippedIn: clipped,
+			...scriptCalls(live?.calls),
 			...(brief.length > 0 && { briefIn: brief }),
 		};
 	}
@@ -976,6 +1019,7 @@ function callRow(
 		...(briefIn.length > 0 && { briefIn }),
 		...(result.facts !== undefined && { facts: result.facts }),
 		pictures: result.images?.map((index) => ({ entry: entry.id, index })),
+		...scriptCalls(result.calls),
 	};
 }
 
@@ -999,7 +1043,7 @@ export function detailedCall(call: Call, details: ReadonlyMap<number, TimelineEn
 				if (part.clipped && call.patch === undefined) clipped = [...clipped, id];
 			}
 			if (part.type === "tool_result" && part.callId === call.callId) {
-				shown = { ...shown, output: part.text, patch: part.patch };
+				shown = { ...shown, output: part.text, patch: part.patch, ...scriptCalls(part.calls) };
 				clipped = clippedOf(clipped, part, id, call.status);
 			}
 		}

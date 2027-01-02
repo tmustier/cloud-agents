@@ -122,6 +122,7 @@ export function stepTool(source: StepSource): ToolRegistration {
       name: STEP_TOOL,
       description: "Shows a step the Antigravity CLI took by itself. It is not for calling.",
       parameters: obj({ title: str() }, { open: true }),
+      callers: ["model"],
       replay: "safe",
       execute: async () => says("Only the Antigravity CLI takes such steps.", true),
     }),

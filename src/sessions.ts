@@ -8,6 +8,7 @@ import type { AppBatch, AppEvent } from "./app-events";
 import { PageUse } from "./page-use";
 import type { UseWindow, VisitEvents } from "./page-use";
 import { isJsonObject } from "./parse";
+import { CODEMODE, keptCallsIn } from "./script-calls.ts";
 import { withoutSender } from "./pi-session/input";
 import { isAgentBusy } from "./protocol";
 import type { SessionAgent } from "./session-agents";
@@ -232,6 +233,18 @@ export function rowsOf(
           result.feedback = JSON.stringify(message.details);
         }
         messages.push(result);
+        if (message.toolName === CODEMODE) {
+          const script = toolCalls.findLast(({ callId }) => callId === message.toolCallId);
+          for (const call of keptCallsIn(message.details, message.toolCallId)) {
+            toolCalls.push({
+              entry: script?.entry ?? entry.id,
+              callId: call.callId,
+              name: call.name,
+              arguments: JSON.stringify(call.arguments),
+              at: message.timestamp,
+            });
+          }
+        }
       }
     });
   }

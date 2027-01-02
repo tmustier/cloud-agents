@@ -500,14 +500,22 @@ export function gmailDraft(result: string): JsonObject | undefined {
   };
 }
 
-export function draftIn(result: string, id: string): JsonObject | undefined {
-  let found: JsonObject | undefined;
+export const draftIn = (result: string, id: string): JsonObject | undefined =>
+  draftsIn(result).find((draft) => draft["draft_id"] === id);
+
+/** The drafts of emails that a connector's result has whole. */
+export function draftsIn(result: string): Array<JsonObject> {
+  const found: Array<JsonObject> = [];
   const look = (value: JsonObject[string]): void => {
-    if (found !== undefined || typeof value !== "object" || value === null) {
+    if (typeof value !== "object" || value === null) {
       return;
     }
-    if (isJsonObject(value) && value["draft_id"] === id && value["body"] !== undefined) {
-      found = value;
+    if (
+      isJsonObject(value) &&
+      typeof value["draft_id"] === "string" &&
+      value["body"] !== undefined
+    ) {
+      found.push(value);
       return;
     }
     for (const inner of Object.values(value)) {
@@ -517,7 +525,7 @@ export function draftIn(result: string, id: string): JsonObject | undefined {
   try {
     look(parseJsonObject(result));
   } catch {
-    return undefined;
+    return [];
   }
   return found;
 }

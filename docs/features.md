@@ -4,8 +4,8 @@ cloud-agents is a core and a list of features. The core is an agent and its turn
 agents, messages, questions and approvals, and the API with its events. A feature is one thing agents can do on top:
 report what got in their way, listen to a recording. A deployment has the features in its list, and can add its own.
 
-This is the first cut of that split. Four features are behind it (`feedback`, `audio`, `page-use`,
-`how-owner-decides`); the rest of what agents can do is still in `src/agent.ts` and moves one by one.
+This is the first cut of that split. Five features are behind it (`feedback`, `audio`, `page-use`,
+`how-owner-decides`, `codemode`); the rest of what agents can do is still in `src/agent.ts` and moves one by one.
 
 ## A feature
 

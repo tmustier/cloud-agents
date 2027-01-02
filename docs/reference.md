@@ -115,6 +115,14 @@ An agent that creates a secret on a website keeps it with `keep_secret`, without
 
 `cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`).
 
+### Scripts that call tools
+
+Agents have Pi's code mode as the `codemode` tool: a JavaScript script that calls their other tools, connectors included, loops over results and returns only what matters, so that the rest stays out of the model's context. In a thread it is one step with its calls inside. A call that needs approval waits for it there too, a restart goes on with the finished calls' results, and a stop ends the script with the calls that still run. Tools that show something in the thread or ask the owner are left to the model.
+
+Scripts run in QuickJS on the agent's own thread (`src/features/codemode.ts`), without network or files of their own, so there is no second Worker to deploy. While a script computes, its agent does nothing else: one that only loops is ended after about two seconds. Work that Cloudflare itself cuts off, after about 30 seconds in something like `JSON.parse` over and over, is ended when it was cut off twice at the same place. Antigravity models have no code mode, as Google's CLI runs their tools.
+
+In `sessions_sql`, a script is a `tool_calls` row named `codemode`, and each call it made is a row of its own whose `call_id` is the script's followed by `/c1`, `/c2` and so on.
+
 ### Starting context
 
 What an agent's first model request holds, by part, is under **Tokens and cost** in a chat's menu and in the `context_parts` view of these tables: the platform's instructions, yours, the project's AGENTS.md, skills, each tool, the first message, and for an Antigravity model what Google's CLI adds by itself. The total is the provider's count and the parts are estimates; [`docs/starting-context.md`](starting-context.md) says how they are made and how far off they can be. `npm run context` counts the same for a checkout, before and after a change.

@@ -246,6 +246,18 @@ const namedFiles: Plugin = {
   },
 };
 
+// Cloudflare's plugin has a `.wasm` import give a compiled module; Node, where the unit tests run, would instantiate it.
+const quickjsInNode: Plugin = {
+  name: "quickjs-in-node",
+  enforce: "pre",
+  resolveId: (source) => (source === "quickjs-wasi/quickjs.wasm" ? "\0quickjs" : null),
+  load: (id) =>
+    id === "\0quickjs"
+      ? `import { readFileSync } from "node:fs";
+export default new WebAssembly.Module(readFileSync(${JSON.stringify(join(import.meta.dirname, "node_modules/quickjs-wasi/quickjs.wasm"))}));`
+      : null,
+};
+
 // The first browsers with `light-dark()`, which the page's sky needs unrewritten: rewritten, a colour is settled at the
 // root and no part of the page can be dusk by day.
 const LIGHT_DARK_BROWSERS = ["chrome123", "edge123", "firefox120", "safari17.5", "ios17.5"];
@@ -355,7 +367,7 @@ export default defineConfig((run) => ({
     homeScreenIcons,
     namedFiles,
     installedPage,
-    ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
+    ...(process.env["VITEST"] ? [quickjsInNode] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],

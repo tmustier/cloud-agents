@@ -1076,6 +1076,16 @@ describe.concurrent("ephemeral deployment e2e", () => {
     ).toBe(true);
   });
 
+  it("runs a real agent's script, whose commands run in its sandbox", async ({ expect }) => {
+    const { agentId, status } = await runAgent(
+      'Call the codemode tool once with exactly this code, then reply with what it returned:\n\n// Adding in the sandbox\nconst made = await Promise.all([20, 22].map((n) => tools.bash({ command: `echo ${n}` })));\nreturn "sum " + made.reduce((sum, { output }) => sum + Number(output), 0);',
+    );
+    expect(status).toBe("done");
+    expect(await resultsOf(agentId)).toContain("sum 42");
+    const { json } = await api("GET", `/agents/${agentId}/entries`);
+    expect(JSON.stringify(json)).toMatch(/"callId":"[^"]+\/c2","name":"bash"/);
+  });
+
   it("says how a run ended, and keeps that time when the agent is only looked at", async ({
     expect,
   }) => {
@@ -1605,7 +1615,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
               part.type === "text" ? `partial ${part.text.length}` : part.type,
             ),
             ...(event.type === "update" ? (event.append ?? []) : []).map(
-              (append) => `+${append.to} ${append.text.length}`,
+              (append) =>
+                `+${append.to} ${append.to === "calls" ? append.calls.length : append.text.length}`,
             ),
           ].join(" "),
         );

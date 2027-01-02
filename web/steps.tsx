@@ -5,6 +5,7 @@ import {
   didOf,
   expandedCall,
   isGoing,
+  scriptOutput,
 } from "../clients/pi-roam/shared/chat-model.ts";
 import type { Call, Step } from "../clients/pi-roam/shared/chat-model.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
@@ -23,7 +24,7 @@ import { useRetained } from "./retained.ts";
 import { spanWords, stopwatch } from "./span.ts";
 import { StepDetailsContext } from "./step-details.ts";
 import type { StepDetails } from "./step-details.ts";
-import { CallWords, Outcomes, ReadsWords } from "./step-words.tsx";
+import { CallWords, Outcomes, ReadsWords, SCRIPT } from "./step-words.tsx";
 import {
   briefEntries,
   callsOf,
@@ -44,8 +45,9 @@ function plural(count: number, one: string, many: string): Array<string> {
 }
 
 export function didWords(steps: ReadonlyArray<Step>): string {
-  const { ran, read, edited, used } = didOf(steps);
+  const { scripts, ran, read, edited, used } = didOf(steps);
   const said = [
+    ...plural(scripts, "ran a script", "ran # scripts"),
     ...plural(ran, "ran a command", "ran # commands"),
     ...plural(read, "read a file", "read # files"),
     ...plural(edited, "made an edit", "made # edits"),
@@ -472,17 +474,21 @@ const Code = ({ name, text, first }: { name: string; text: string; first?: numbe
 const SHORT_ARGUMENT = 80;
 
 function Arguments({ call }: { call: Call }) {
-  const { command, content, doing: _, ...rest } = call.arguments;
+  const { command, content, doing: _, ...others } = call.arguments;
+  const script = call.name === SCRIPT ? others["code"] : undefined;
+  const { code: _code, ...withoutCode } = others;
+  const rest = script === undefined ? others : withoutCode;
   const path = pathOf(call);
   const isFile = path !== undefined && ["read", "write", "edit"].includes(call.name);
-  const others = Object.entries(rest).filter(
+  const given = Object.entries(rest).filter(
     ([name]) => !isFile || !["path", "file_path", "offset", "limit"].includes(name),
   );
-  const short = others.filter(([, value]) => value.length <= SHORT_ARGUMENT && !/\n/.test(value));
-  const long = others.filter((one) => !short.includes(one));
+  const short = given.filter(([, value]) => value.length <= SHORT_ARGUMENT && !/\n/.test(value));
+  const long = given.filter((one) => !short.includes(one));
   return (
     <>
       {command !== undefined && <Code name="command.sh" text={command} />}
+      {script !== undefined && <Code name="script.js" text={script} />}
       {content !== undefined && <Code name={path ?? ""} text={content} />}
       {short.length > 0 && (
         <dl className="arguments">
@@ -516,7 +522,10 @@ function indented(text: string): string {
 }
 
 function Output({ call, output }: { call: Call; output: string }) {
-  const { text, reported } = useMemo(() => reportedIn(output), [output]);
+  const { text, reported } = useMemo(
+    () => reportedIn(call.name === SCRIPT ? scriptOutput(output) : output),
+    [call.name, output],
+  );
   const shown = useMemo(() => indented(text), [text]);
   const path = pathOf(call);
   return (
@@ -542,6 +551,7 @@ function CallDetails({ agent, call }: { agent: string; call: Call }) {
   // A command's output is there as it runs, and its result is read once it is done.
   const output = useRetained(shown.output === "" ? undefined : shown.output, isMissing);
   const isFileChange = Boolean(shown.patch) || call.name === "write";
+  const given = shown.patch ? <Diff patch={shown.patch} /> : <Arguments call={shown} />;
   const toggle = async () => {
     if (shown.clippedIn.length === 0) {
       setFull([]);
@@ -560,9 +570,16 @@ function CallDetails({ agent, call }: { agent: string; call: Call }) {
           tool={call.name}
         />
       )}
-      {shown.patch ? <Diff patch={shown.patch} /> : <Arguments call={shown} />}
+      {shown.calls !== undefined && shown.calls.length > 0 && (
+        <Trace agent={agent} lines={traceOf(shown.calls)} />
+      )}
+      {call.name !== SCRIPT && given}
       {output !== undefined && (!isFileChange || call.status === "failed") && (
         <Output call={shown} output={output} />
+      )}
+      {call.name === SCRIPT && given}
+      {call.inScript === true && call.status === "done" && (
+        <p className="quiet">The script got the result. It isn’t kept in the thread.</p>
       )}
       {isMissing && <Missing problem={unread} retry={retry} />}
       {clipped.clippedIn.length > 0 && (

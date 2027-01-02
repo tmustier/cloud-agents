@@ -23,6 +23,18 @@ export type StepOutcome = {
   tone: "success" | "warning" | "text" | "error";
 };
 
+/** A call that a script (`codemode`) made, whose result only the script received. */
+export type ScriptCall = {
+  callId: string;
+  name: string;
+  /** As in a `tool_call`, each value shortened. */
+  arguments: { [key: string]: string };
+  status: "pending" | "running" | "parked" | "done" | "failed" | "stopped";
+  durationMs?: number;
+  /** Why it failed. */
+  error?: string;
+};
+
 /** What one line says of a finished step whose result was left out (`?steps=brief`). */
 export type StepFacts = {
   /** Characters of the result that the model received. */
@@ -34,6 +46,8 @@ export type StepFacts = {
   diff?: { added: number; removed: number };
   /** Lines of a file that was written. */
   lines?: number;
+  /** Calls that a script made. */
+  calls?: number;
 };
 
 /**
@@ -70,6 +84,8 @@ export type TimelinePart =
       durationMs?: number;
       /** Its pictures; `GET /agents/:id/entries/:entryId/images/:index` has each. */
       images?: Array<number>;
+      /** The calls that a script made, in order. With `brief`, only those that the chat shows by themselves. */
+      calls?: Array<ScriptCall>;
     };
 
 /** One committed transcript entry. Entries never change; ids ascend. */
@@ -115,6 +131,8 @@ export type LiveTool = {
   startedAt?: number;
   /** When it last printed something, as far as anyone looked; missing if it printed nothing. */
   printedAt?: number;
+  /** The calls that a script made so far, in order. */
+  calls?: Array<ScriptCall>;
 };
 
 export type QueuedMessage = {
@@ -146,11 +164,15 @@ export type TimelineLive = {
   failure?: { reason: string; detail?: string };
 };
 
-/** Text added to the end of a streamed part, argument (`/stream?deltas=1`) or running tool output. */
+/**
+ * Text added to the end of a streamed part, argument (`/stream?deltas=1`) or running tool output, or a script's calls
+ * that are new or changed.
+ */
 export type TimelineAppend =
   | { to: "partial"; index: number; text: string }
   | { to: "argument"; index: number; key: string; text: string }
-  | { to: "tool"; callId: string; text: string };
+  | { to: "tool"; callId: string; text: string }
+  | { to: "calls"; callId: string; calls: Array<ScriptCall> };
 
 /** A hidden stretch of entries strictly inside a turn whose prompt is shown above it (`(after, through]`). */
 export type TimelineGap = { after: number; through: number };
@@ -293,7 +315,29 @@ export function applyTimelineEvent(
   return next;
 }
 
+function withCalls(
+  before: ReadonlyArray<ScriptCall>,
+  changed: ReadonlyArray<ScriptCall>,
+): Array<ScriptCall> {
+  const newest = new Map(changed.map((call) => [call.callId, call]));
+  const known = new Set(before.map(({ callId }) => callId));
+  return [
+    ...before.map((call) => newest.get(call.callId) ?? call),
+    ...changed.filter(({ callId }) => !known.has(callId)),
+  ];
+}
+
 function appendToLive(live: TimelineLive, append: TimelineAppend): TimelineLive {
+  if (append.to === "calls") {
+    return {
+      ...live,
+      tools: live.tools.map((tool) =>
+        tool.callId === append.callId
+          ? { ...tool, calls: withCalls(tool.calls ?? [], append.calls) }
+          : tool,
+      ),
+    };
+  }
   if (append.to === "tool") {
     return {
       ...live,

@@ -31,6 +31,7 @@ const NOT_OFFERED: ReadonlySet<string> = new Set([
   "edit",
   "write",
   "view_image",
+  "codemode",
   STEP_TOOL,
 ]);
 
