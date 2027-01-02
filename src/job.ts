@@ -29,7 +29,6 @@ export type JobRun = {
   endedAt: number;
   outcome: JobOutcome;
   exitCode?: number;
-  /** The end of its log. */
   tail: string;
 };
 
@@ -60,11 +59,9 @@ const SAVE_RETRY_MS = 2000;
 const TAIL_BYTES = 4000;
 const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
-/** The disk a job's last successful run left. Only the image it was made from can start with it. */
 type SavedDisk = {
   snapshot: string;
   image: string;
-  /** When the first run on this disk started, with an empty one. */
   emptyAt: number;
   savedAt: number;
   saveMs: number;
@@ -79,7 +76,6 @@ type RunRow = {
   tail: string;
 };
 
-/** One owner's scheduled job: runs a command in a container of its own when it is due, never two at once. */
 export class Job extends DurableObject<Env> {
   #watched: string | undefined;
   #removing: Promise<boolean | undefined> | undefined;
@@ -118,7 +114,6 @@ export class Job extends DurableObject<Env> {
     return spec === undefined ? undefined : this.#status(spec);
   }
 
-  /** Only the receipts needed for an owner's watch. No commands, credentials or logs. */
   review(cursor: Cursor) {
     const state = this.#state();
     if (state.kind === "unconfigured") {
@@ -146,7 +141,6 @@ export class Job extends DurableObject<Env> {
     );
   }
 
-  /** Starts a run now, also of a job that is not enabled. */
   async runNow(): Promise<{ id?: string; error?: string }> {
     const state = this.#state();
     if (state.kind === "unconfigured") {
@@ -161,7 +155,6 @@ export class Job extends DurableObject<Env> {
     if (isWaitingForRetry(state)) {
       return { error: "waiting for a retry; stop it before starting another run" };
     }
-    // Set first, so a run that fails to start is still looked at.
     await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
     const id = await this.#begin(state.spec);
     await this.#setAlarm();
@@ -192,7 +185,6 @@ export class Job extends DurableObject<Env> {
     return true;
   }
 
-  /** True when removed, false while cleanup will retry, undefined if the job was not configured. */
   remove(): Promise<boolean | undefined> {
     return (this.#removing ??= this.#remove().finally(() => {
       this.#removing = undefined;
@@ -228,7 +220,6 @@ export class Job extends DurableObject<Env> {
     return true;
   }
 
-  /** A run's whole log: from its container while it runs, from R2 afterwards. */
   async log(runId?: string): Promise<Response | undefined> {
     const run = this.#active();
     if (run !== undefined && (runId === undefined || runId === run.id)) {
@@ -247,7 +238,7 @@ export class Job extends DurableObject<Env> {
       return;
     }
     const run = activeJobRun(state);
-    // Cloudflare gives up on an alarm that keeps failing, which would end the schedule.
+    // Cloudflare stops retrying an alarm that keeps failing, which would end the schedule.
     await this.ctx.storage.setAlarm(
       Date.now() + (run === undefined ? POLL_MS : pollDelay(Date.now() - run.startedAt)),
     );
@@ -313,7 +304,6 @@ export class Job extends DurableObject<Env> {
     }
     const options = {
       instance: spec.size,
-      // Only what the interceptors above pass on.
       enableInternet: false,
       entrypoint: ["/usr/local/bin/run-job"],
       env: {
@@ -369,7 +359,7 @@ export class Job extends DurableObject<Env> {
     return id;
   }
 
-  /** Notes why the container stops. Watching also keeps this object, and so the container, from being let go. */
+  // Watching also keeps this object, and so its container, from being evicted.
   #watch(id: string): void {
     if (this.#watched === id) {
       return;
@@ -456,7 +446,6 @@ export class Job extends DurableObject<Env> {
     await this.#finish(run, outcome, exitCode);
   }
 
-  /** A run started on the jobs image from before images may still publish a tarball. */
   async #publishKnowledgeBase(path: string): Promise<void> {
     if (this.#owner() !== this.env.OWNER) {
       throw new Error("Only the primary owner can publish the knowledge base");
@@ -510,7 +499,6 @@ export class Job extends DurableObject<Env> {
       if (outcome === "done" && run.spec.keepDisk === true) {
         await this.#saveDisk(run);
       } else if (outcome === "failed" || outcome === "timed out") {
-        // The disk may be why.
         this.ctx.storage.kv.delete("disk");
       }
     }
@@ -578,7 +566,6 @@ export class Job extends DurableObject<Env> {
     await this.#prune();
   }
 
-  /** A failure only costs the next run its head start: it starts empty, not from an older disk. */
   async #saveDisk(run: ActiveJobRun): Promise<void> {
     this.ctx.storage.kv.delete("disk");
     const image = this.#container().images["jobs"];
@@ -608,7 +595,7 @@ export class Job extends DurableObject<Env> {
       try {
         return await this.#container().snapshotContainer({ name });
       } catch (error) {
-        // Cloudflare refuses a snapshot while it finishes the container's last one, after the call that made it returned.
+        // Cloudflare rejects a snapshot while it finishes the container's last one, even after the call that made it returned.
         const busy =
           error instanceof Error && error.message.includes("snapshot is already in progress");
         if (!busy || Date.now() - since >= SAVE_WAIT_MS) {
@@ -645,7 +632,6 @@ export class Job extends DurableObject<Env> {
   }
 
   async #prune(): Promise<void> {
-    // A month of runs is always kept, as its hours count towards the limit.
     const old = this.ctx.storage.sql
       .exec<{ id: string; ended_at: number }>(
         "SELECT id, ended_at FROM runs WHERE started_at < ? ORDER BY started_at DESC LIMIT -1 OFFSET ?",
@@ -661,7 +647,7 @@ export class Job extends DurableObject<Env> {
     }
   }
 
-  /** Streams a file out of the container; R2 needs its length up front. */
+  // R2 needs the length of a stream up front.
   async #store(
     path: string,
     put: (body: ReadableStream) => Promise<R2Object | null>,

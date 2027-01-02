@@ -8,7 +8,6 @@ import { mailChanges } from "./mail-edit.ts";
 import type { MailEdit } from "./mail-edit.ts";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
 
-/** The owner’s decision for one version of a gated tool call. */
 export const Approval = defineSignal({
   name: "approvals.decision",
   version: 1,
@@ -30,9 +29,7 @@ export const refusal = ({ reason, wrote }: Partial<ApprovalDecision>): string =>
 export type ApprovalDecision = {
   allow: boolean;
   reason?: string;
-  /** They sent the agent a message instead, which put the call aside. */
   wrote?: boolean;
-  /** What they changed in the email on its card. */
   edit?: MailEdit;
   at: number;
 };
@@ -47,7 +44,6 @@ export type ApprovalOutcome = {
   at: number;
 };
 
-/** The first placed message per writer. The ordinary single-owner turn needs no label. */
 export function approvalPrompts(
   owner: string,
   entries: ReadonlyArray<Pick<EntryRecord, "kind" | "data"> & { id: number }>,
@@ -68,7 +64,7 @@ export function approvalPrompts(
   return Array.from(writers, ([author, entry]) => ({ author, entry }));
 }
 
-/** Pi appends a result for the model's tool, not for any calls nested inside it. */
+// Pi appends a result for the model's tool, not for calls nested inside it.
 export function resultTask(
   task: number,
   nested: ReadonlyArray<{ taskId: number; parentTaskId: number }> = [],
@@ -91,12 +87,11 @@ export type ApprovalAsk = {
   key: string;
   tool: string;
   argumentsJson: string;
-  /** The saved draft the arguments name, as its service last returned it, and what the service itself asks. */
   draftJson?: string;
   until: number;
 };
 
-/** Signals Pi accepted but Control may not yet know about. Pi drops its signal memos on task completion. */
+// Pi drops its signal memos when a task completes, before Control may know of the signal.
 export function approvalReceipts(kv: SyncKvStorage) {
   const prefix = "approvalReceipt:";
   const name = (taskId: string, key: string) => `${prefix}${taskId}:${key}`;
@@ -112,7 +107,6 @@ export function approvalReceipts(kv: SyncKvStorage) {
   };
 }
 
-/** What an approval shows of the call that waits for it. */
 export const viewOf = ({
   tool,
   argumentsJson,
@@ -152,7 +146,7 @@ export function decisionOutcomeOf({
   return wrote === true ? "overtaken" : "refused";
 }
 
-/** Explicit approval record phase matching `specs/ApprovalLifecycle.tla`. */
+// specs/ApprovalLifecycle.tla
 export type ApprovalPhase =
   | { readonly kind: "pending"; readonly until: number }
   | { readonly kind: "decided"; readonly decision: ApprovalDecision; readonly until: number }
@@ -177,7 +171,6 @@ export type ApprovalPhaseInput = Pick<
   "decision" | "deliveredAt" | "withdrawnAt" | "until"
 >;
 
-/** Projects a persisted approval row into its mutually exclusive `ApprovalPhase`. */
 export function approvalPhaseOf(record: ApprovalPhaseInput, now: number): ApprovalPhase {
   if (record.deliveredAt !== undefined && record.decision !== undefined) {
     return {
@@ -226,7 +219,7 @@ function sameEdit(one: MailEdit | undefined, other: MailEdit | undefined): boole
   return JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
 }
 
-/** Pure transition function for `ApprovalPhase` matching `specs/ApprovalLifecycle.tla`. */
+// specs/ApprovalLifecycle.tla
 export function transitionApproval(
   phase: ApprovalPhase,
   event: ApprovalEvent,
@@ -361,7 +354,6 @@ export function transitionApproval(
   }
 }
 
-/** Public outcome projection of an `ApprovalPhase` for tool results; undefined while still pending. */
 export function approvalOutcomeOf(
   phase: ApprovalPhase,
 ): { readonly outcome: ApprovalOutcome["outcome"]; readonly at: number } | undefined {
@@ -382,7 +374,6 @@ export function approvalOutcomeOf(
 
 type Preview = (tool: string, args: JsonObject) => Promise<JsonObject | undefined>;
 
-/** The same first card on each wake, even if the draft has since changed. */
 export async function approvalVersion(
   api: Pick<HookApi, "memo">,
   context: Parameters<HookApi["memo"]>[2],
@@ -409,9 +400,6 @@ export async function approvalVersion(
   return api.memo(memo, { key: version, draftJson }, context);
 }
 
-/**
- * Parks gated tool calls until the owner approves or refuses those exact arguments, or the wait expires.
- */
 export function approvalExtension(
   needsApproval: (
     tool: string,
@@ -445,7 +433,6 @@ export function approvalExtension(
           const state = await api.readSignal(Approval, key, context);
           if (state === undefined) {
             const who = await identity(api.taskId);
-            // Runs again on every wake; Control deduplicates by (agent_id, task_id, key) and returns any committed decision.
             const taskId = String(api.taskId);
             const existing = await ask({
               ...who,
@@ -477,13 +464,10 @@ export async function digest(name: string, argumentsJson: string): Promise<strin
   return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The call that asked. Calls with the same tool and arguments share a key, so a key alone may not say which. */
 export type AskingCall = { agentId: string; taskId: string };
 
-/** The very version of a call that was approved. */
 export type ApprovedCall = AskingCall & { key: string };
 
-/** Which call a decision is about, if it says so. `isNeeded` refuses one that does not. */
 export function readAskingCall(
   body: JsonObject,
   isNeeded: boolean,
@@ -504,7 +488,6 @@ export class ApprovalConflict extends Error {
   override name = "ApprovalConflict";
 }
 
-/** What `edit` changes in the email on the card of a call, if anything. */
 export function changesOn(
   { argumentsJson, draftJson }: Pick<ApprovalAsk, "argumentsJson" | "draftJson">,
   edit: MailEdit,
@@ -520,13 +503,8 @@ export function changesOn(
   }
 }
 
-/** A whole key, as Slack messages and Pi plugins from before `AskingCall` send it alone. The CLI sends a prefix. */
 export const WHOLE_KEY = /^[0-9a-f]{64}$/;
 
-/**
- * The one call that ever had `key`. `asked` is all of its owner's records of it, so that a decision meant for a call
- * that is over never reaches another one with the same arguments.
- */
 export function onlyCall(asked: ReadonlyArray<AskingCall>, key: string): AskingCall {
   const [only, another] = asked;
   if (only === undefined) {
@@ -540,7 +518,6 @@ export function onlyCall(asked: ReadonlyArray<AskingCall>, key: string): AskingC
   return only;
 }
 
-/** The approval a decision is about: one that waits, or one decided the same way whose agent was not told yet. */
 export function approvalToDecide(
   { pending, recent }: Record<"pending" | "recent", ReadonlyArray<ApprovalRecord>>,
   { prefix, allow, of }: { prefix: string; allow: boolean; of: AskingCall | undefined },

@@ -3,15 +3,9 @@ import { EDGE, fluffOf } from "./cloud-shape.ts";
 
 export type SignInEnd = {
   worked: boolean;
-  /** What is connected now, or what isn't. */
   title: string;
   detail: string;
-  /** The page's own Settings, when it has an address. */
   settings?: string;
-  /**
-   * Whether the sign-in was to end here, as one from a phone's home screen does: a browser lies over the app there, and
-   * its ✕ leads back.
-   */
   isOver: boolean;
 };
 
@@ -103,7 +97,7 @@ main a {
 // agent-default (not a user rule): 2026-12-30 — how long iOS may take to unfold its bar.
 const UNFOLDS_MS = 400;
 
-/** A sign-in's address works once, so a reload of its page asks for one that is used: the tab then says again how it ended. */
+// A sign-in's address works only once, so reloading its page requests an address that is used: the tab keeps how it ended to show that again.
 const REMEMBER = `
 {
   const root = document.documentElement;
@@ -165,11 +159,9 @@ function drawPage({ look, title, detail, settings, isOver }: Page): string {
   return `<!doctype html><html lang="en" data-look="${look}"${isOver ? " data-over" : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${isOver ? CLOSE : ""}<main>${cloud(isOver)}<h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p>${back}</main><script>${REMEMBER}</script>${isOver ? `<script>${SETTLE}</script>` : ""}</body></html>`;
 }
 
-/** What a connection's sign-in ends on when it goes back to no page of ours. Whoever reads it may not be signed in to us there. */
 export const signInPage = ({ worked, ...end }: SignInEnd): string =>
   drawPage({ ...end, look: worked ? "worked" : "failed" });
 
-/** What a sign-in's address shows once it is used or too old, unless this tab knows how it ended. */
 export const overduePage = (where: Pick<SignInEnd, "settings" | "isOver">): string =>
   drawPage({
     ...where,
@@ -185,7 +177,7 @@ const answer = (page: string, status: number): Response =>
 export const signInAnswer = (end: SignInEnd): Response =>
   answer(signInPage(end), end.worked ? 200 : 400);
 
-/** An iPhone's or iPad's Home Screen app lays its browser over itself; `STYLE` leaves out Macs, as whom iPads come. */
+// A Home Screen app on an iPhone or iPad opens a browser over itself. iPads identify as Macintosh; `STYLE` leaves real Macs out.
 export const overdueAnswer = (request: Request, settings: string | undefined): Response =>
   answer(
     overduePage({
@@ -340,7 +332,6 @@ const PAIR_CSP = [
 
 const PAIR_CLOUD = `<svg viewBox="15 19 71 60" aria-hidden="true"><path class="fluff" d="${fluffOf(EDGE)}" stroke-width="${EDGE}"/><g class="face"><g class="blink" fill="var(--cloud-eyes)"><ellipse cx="37" cy="46" rx="5.6" ry="6.8"/><ellipse cx="57" cy="46" rx="5.6" ry="6.8"/><g fill="var(--cloud)"><circle cx="35.4" cy="43.2" r="2"/><circle cx="55.4" cy="43.2" r="2"/></g></g><path d="M43 57q4 4.5 8 0" stroke-width="2.8"/></g></svg>`;
 
-/** Self-contained sign-in & device-pairing page shown when Cloudflare Access is not configured. */
 export function pairingPage(
   mode: "pair" | "sign-in",
   status = 200,

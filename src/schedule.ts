@@ -1,44 +1,31 @@
-/** When an agent's schedules are due, and what the agent is told. Pure, so tests can use it. */
 import { shortened } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { instantOf, nextRun, parseSchedule, within } from "./job-spec";
 
 export type ScheduleTime =
   | { everyMinutes: number; offsetMinutes: number }
-  /** Local wall-clock time; `days` are the weekdays it is limited to, 0 for Sunday. */
   | { at: string; timeZone: string; days?: Array<number> }
   | { once: number };
 
-/** What the last run came to: it woke the agent, its script had nothing to say, or the agent was still busy with the one before. */
 export type ScheduleResult = "woke" | "quiet" | "failed" | "skipped";
 
 export type Schedule = {
   id: string;
-  /** What its owner sees it called. */
   name?: string;
   time: ScheduleTime;
-  /** What the agent is told when it is woken. */
   message: string;
-  /** Run by bash in the sandbox. Only what it prints, or its failure, wakes the agent. */
   script?: string;
-  /** Whether it is a command of the agent that runs in the background, at the latest until `nextAt`. */
   isCommand?: boolean;
-  /** What the command does, in the agent's words. */
   doing?: string;
   nextAt: number;
-  /** Set while a run is in progress. */
   startedAt?: number;
-  /** How long its script may take; it is due no longer than that before it is late. */
   maxMinutes?: number;
   last?: {
     at: number;
     result: ScheduleResult;
-    /** The last line of what a script that failed said. */
     why?: string;
   };
-  /** How often it ran, and how many of those runs had something for the agent. */
   runs?: { all: number; woke: number };
-  /** Its owner has it rest until they let it go on. */
   isPaused?: boolean;
 };
 
@@ -53,7 +40,7 @@ export type ManualRequest = {
   readonly resumeAt: number;
 };
 
-/** Explicit run/delivery state of a durable schedule, matching `specs/ScheduleLifecycle.tla`. */
+// specs/ScheduleLifecycle.tla
 export type ScheduleRunState =
   | { readonly kind: "idle"; readonly requested?: ManualRequest }
   | {
@@ -158,7 +145,6 @@ export type LegacyScheduleFields = {
   lost?: number;
 };
 
-/** Reads `ScheduleRunState`, lazily migrating legacy orthogonal optional fields. */
 export function readScheduleRun(row: LegacyScheduleFields): ScheduleRunState {
   if (row.run !== undefined) {
     if (row.run.kind === "idle" && row.startedAt !== undefined) {
@@ -208,7 +194,6 @@ const SCRIPT_MINUTES = 10;
 // agent-default (not a user rule): 2026-12-28 — a line on a phone.
 const MAX_NAME = 40;
 
-/** Reads a schedule from a tool call. Throws an Error saying what is wrong. */
 export function parseNewSchedule(args: JsonObject, timeZone: string, now: number): NewSchedule {
   const message = typeof args["message"] === "string" ? args["message"].trim() : "";
   if (message === "") {
@@ -249,7 +234,6 @@ function parseTime(args: JsonObject, defaultZone: string, now: number): Schedule
     return { once: now + within(wait, "in_minutes", 366 * 24 * 60) * MINUTE_MS };
   }
   if (every !== undefined) {
-    // Counted from now rather than from the full hour, when everything else is due.
     const offsetMinutes = Math.floor(now / MINUTE_MS);
     const parsed = parseSchedule({ everyMinutes: every, offsetMinutes });
     if ("everyMinutes" in parsed) {
@@ -277,7 +261,6 @@ function parseTime(args: JsonObject, defaultZone: string, now: number): Schedule
   return { ...time, days: [...new Set(numbers)].toSorted((a, b) => a - b) };
 }
 
-/** The first time after `after` that it is due; undefined when there is none. */
 export function nextDue(time: ScheduleTime, after: number): number | undefined {
   if ("once" in time) {
     return time.once > after ? time.once : undefined;
@@ -302,7 +285,6 @@ export function describeTime(time: ScheduleTime): string {
   return `${days} at ${time.at} ${time.timeZone}`;
 }
 
-/** One line for the agent's own list. */
 export function describeSchedule(schedule: Schedule): string {
   const { id, name, time, message, script, nextAt, last, isPaused } = schedule;
   if (schedule.isCommand === true) {
@@ -315,7 +297,6 @@ export function describeSchedule(schedule: Schedule): string {
   return `${id}: ${name === undefined ? "" : `"${name}", `}${describeTime(time)}${script === undefined ? "" : ", with a script"}; ${next}${ran}\n  ${message}`;
 }
 
-/** Whether a finished script has something for the agent. */
 export function resultOf({ exitCode, output }: ScriptEnd): ScheduleResult {
   if (exitCode !== 0) {
     return "failed";
@@ -326,7 +307,6 @@ export function resultOf({ exitCode, output }: ScriptEnd): ScheduleResult {
 // agent-default (not a user rule): 2026-12-27 — how much of a failed script's last line the list keeps.
 const MAX_WHY = 200;
 
-/** Why a script failed, in a line. */
 export function whyFailed({ exitCode, output, errors }: ScriptEnd): string {
   const said = errors.trim() === "" ? output : errors;
   return shortened(said.trim().split("\n").at(-1) ?? "", MAX_WHY) || `exit code ${exitCode}`;

@@ -5,7 +5,6 @@ import type { AskedBy } from "./sign-in-view";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
 
-/** The owner's own sign-in to Gmail, which sends what they approve. Agents have no way to use it. */
 export type GmailSender = {
   app: OwnApp;
   address: string;
@@ -14,21 +13,18 @@ export type GmailSender = {
   until: number;
 };
 
-/** A sign-in on its way, kept until Google sends the owner back. */
 export type SenderAsk = {
   connector: string;
   app: OwnApp;
   verifier: string;
   returnsTo?: string;
-  /** The agent that asked for it. */
   by?: AskedBy;
   createdAt?: number;
 };
 
-/** What an owner has to do before they can sign in, as for `NeededApp`. */
 export type SenderSetup = { redirectUri: string; setup: string };
 
-// Drafts, and sending them. It opens no other email.
+// Drafts and sending them, without access to any other email.
 const COMPOSE = "https://www.googleapis.com/auth/gmail.compose";
 const MAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 const TOKENS = "https://oauth2.googleapis.com/token";
@@ -43,7 +39,6 @@ const base64Url = (bytes: Uint8Array) =>
 
 const random = () => base64Url(crypto.getRandomValues(new Uint8Array(32)));
 
-/** Where to sign in, and what to keep until Google answers under `state`. */
 export async function askToSend(app: OwnApp, redirectUri: string) {
   const [state, verifier] = [`send-${random()}`, random()];
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -99,7 +94,6 @@ async function tokens(
   return { body, token, until: Date.now() + lasts * 1000 };
 }
 
-/** Takes the code Google sent the owner back with. Throws an Error that says what is missing. */
 export async function signedInToSend(
   { app, verifier }: SenderAsk,
   code: string,
@@ -128,7 +122,7 @@ export async function signedInToSend(
   if (typeof email !== "string") {
     throw new Error("Google didn’t return the account’s email address.");
   }
-  // An app whose project hasn't turned on the Gmail API signs in all the same, and fails at the first email.
+  // Sign-in succeeds for an app whose project hasn't enabled the Gmail API; the first email then fails.
   const works = await fetch(`${MAIL}/profile`, { headers: { authorization: `Bearer ${token}` } });
   if (!works.ok) {
     throw new Error(problemIn(await said(works), works.status));
@@ -137,7 +131,6 @@ export async function signedInToSend(
   return { app, address: email.toLowerCase(), renewal, token, until };
 }
 
-/** The same sign-in with a new token. `isEnded` when Google takes it no longer, so that only its owner can go on. */
 export async function renewed(
   sender: GmailSender,
 ): Promise<GmailSender | { problem: string; isEnded: boolean }> {
@@ -161,7 +154,6 @@ export async function forgetAtGoogle({ renewal }: GmailSender): Promise<void> {
   await response.body?.cancel();
 }
 
-/** Reads what `Control` keeps. */
 export function parseSender(stored: string | undefined): GmailSender | undefined {
   const value = stored === undefined ? undefined : parseJsonObject(stored);
   const app = readOwnApp(value?.["app"]);
@@ -177,18 +169,12 @@ export function parseSender(stored: string | undefined): GmailSender | undefined
     : undefined;
 }
 
-/** A saved draft in one version, and its text as it was handed to Google. */
 export type DraftToSend = { draftId: string; messageId: string; written: string };
 
-/** `isSent` is unknown when Google's answer to the sending itself was lost. */
 export type OwnSend =
   | { id: string; threadId: string }
   | { problem: string; isSent: false | "unknown" };
 
-/**
- * Sends a saved draft with its own links back in place. `claim` is asked right before, and says whether this is the one
- * time that the approval may be used. `refused` starts over with another token, if it can.
- */
 export async function sendDraft(
   { draftId, messageId, written }: DraftToSend,
   token: string,
@@ -226,7 +212,7 @@ export async function sendDraft(
     id: draftId,
     message: typeof threadId === "string" ? { threadId } : {},
   });
-  // Google takes an email of more than a few megabytes only this way.
+  // Google accepts an email of more than a few megabytes only through this upload.
   const sent = await fetch(
     "https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts/send?uploadType=multipart",
     {

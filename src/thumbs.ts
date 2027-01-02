@@ -27,7 +27,6 @@ const TRANSFORMABLE_TYPES = new Set([
   "image/heif",
 ]);
 
-/** What it takes of an `R2Bucket` and an `ImagesBinding`. */
 type Files = {
   get: (key: string) => Promise<Pick<R2ObjectBody, "size" | "body" | "arrayBuffer"> | null>;
   put: (key: string, bytes: ArrayBuffer, options: R2PutOptions) => Promise<R2Object | null | void>;
@@ -49,11 +48,9 @@ export function isTransformableImage(contentType: string): boolean {
   return TRANSFORMABLE_TYPES.has(base);
 }
 
-/** Beside the file in R2, keyed by variant so repeated cold PoP hits never re-bill Cloudflare Images. */
 export const thumbKey = (r2Key: string, variant: ThumbVariant): string =>
   `thumbs/${variant}/${r2Key}`;
 
-/** All derived R2 thumbnail keys for `r2Key`, for cleanup when the file is deleted. */
 export const thumbKeys = (r2Key: string): Array<string> =>
   THUMB_VARIANTS.map((variant) => thumbKey(r2Key, variant));
 
@@ -88,10 +85,6 @@ async function transformImage(
   }
 }
 
-/**
- * Downscaled WebP thumbnail for an R2 file, persisted in R2 under `thumbs/${variant}/${r2Key}`.
- * Returns undefined when bypassed (missing `IMAGES`, non-raster/animated/SVG, `<= 80 KB`) or on transform failure.
- */
 export async function fileThumb(
   { FILES, IMAGES }: { FILES: Files; IMAGES?: ImageTransformBinding },
   { id, r2Key, contentType, size }: Pick<FileRecord, "id" | "r2Key" | "contentType" | "size">,
@@ -164,10 +157,6 @@ function withBytes(source: Response, bytes: ArrayBuffer): Response {
   });
 }
 
-/**
- * Transforms an Agent transcript entry image response into a downscaled WebP thumbnail,
- * falling back to the original response on bypass or transform error.
- */
 export async function entryThumb(
   { IMAGES }: { IMAGES?: ImageTransformBinding },
   originalResponse: Response,

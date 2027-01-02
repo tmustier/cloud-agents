@@ -19,12 +19,11 @@ const SWEEP_MS = 60_000;
 // agent-default (not a user rule): 2026-12-28 — wait one output polling interval for the shell to finish before following it.
 const FOLLOW_SECONDS = 0.05;
 
-/** Which run of a command to start, or to follow if a restart cut off the one following it. */
 export type CommandRun = { id: string; isRestarted: boolean };
 
 const folderOf = (id: string, commands = COMMANDS) => `${commands}/${id}`;
 
-// Whoever follows a command waits for its lock: after a restart nobody reaps it, so its pid stays in use once it ends.
+// Whoever follows a command waits for its lock: after a restart nothing reaps the command, so its pid stays in use once it ends.
 // Ubuntu 26.04's date (uutils 0.10.0) prints %3N without its leading zeros, so it counts in %N.
 const RUN = String.raw`
 echo $$ > "$1/pid.tmp"; mv "$1/pid.tmp" "$1/pid"
@@ -82,7 +81,6 @@ if flock -w ${FOLLOW_SECONDS} "$1/lock" true; then
 fi
 `;
 
-/** Follows a command's output from its byte `from`, of which the first is 1. */
 const follow = (from = 1) => String.raw`
 tries=0
 while [ ! -e "$1/pid" ] && [ "$tries" -lt 100 ]; do sleep ${FOLLOW_SECONDS}; tries=$((tries + 1)); done
@@ -91,20 +89,11 @@ tail -c +${from} -f -s ${FOLLOW_SECONDS} --pid=$! "$1/out" 2>/dev/null
 exit "$(cat "$1/exit" 2>/dev/null || echo 137)"
 `;
 
-/** Ends everything the command started, also what outlived its shell. */
 export const killCommand = (id: string) =>
   `[ ! -e ${folderOf(id)}/pid ] || pkill -KILL -s "$(cat ${folderOf(id)}/pid)"`;
 
-/**
- * Whether the machine is there again with its programs, for a command whose connection ended: waits while it may still
- * come back. False when it is gone, or when something other than the connection failed since `begun`.
- */
 export type IsBack = (begun: number) => Promise<boolean>;
 
-/**
- * Runs a command apart from the connection that asked for it, so that it goes on when a deploy restarts the agent's
- * object, and the agent can follow it again from its first output.
- */
 export class LastingEnv extends RemoteExecutionEnv {
   readonly #run: CommandRun;
   readonly #history: CommandHistory;
@@ -228,12 +217,10 @@ export function withWakeParameter(tool: ToolRegistration): ToolRegistration {
   };
 }
 
-/** Whether it ends a line with `&` and never waits for that. */
 const leavesJob = (command: string): boolean =>
   /(?<![&<>\\])&[ \t]*(?:#.*|echo\s+"?\$!.*)?$/m.test(command) &&
   !/^\s*wait\b|[;&]\s*wait\b/m.test(command);
 
-/** `extension`, its `bash` following the same run of a command again after a restart. */
 export function withLastingCommands(
   extension: Extension<ToolRegistration>,
   envFor: (run: CommandRun) => ExecutionEnv,

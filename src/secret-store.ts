@@ -10,13 +10,11 @@ type SummaryRow = {
   name: string;
   how: string;
   updated_at: number;
-  /** The same in every row of a secret that several repositories share, and null for one that is not shared. */
   shared: string | null;
 };
 type SecretRow = SummaryRow & { value: string };
 
 const SUMMARY = "repo, name, how, updated_at, shared";
-/** Its `repo` for a secret every agent gets. */
 const EVERY = "";
 
 const isSameSecret = (a: SummaryRow, b: SummaryRow): boolean =>
@@ -37,7 +35,6 @@ function summaryOf(
   };
 }
 
-/** Of two rows with one name, the project's comes last and stays. */
 function byName<Row extends { name: string }>(rows: ReadonlyArray<Row>): Array<Row> {
   return [...new Map(rows.map((row) => [row.name, row])).values()];
 }
@@ -45,7 +42,6 @@ function byName<Row extends { name: string }>(rows: ReadonlyArray<Row>): Array<R
 // agent-default (not a user rule): 2026-12-27 — how long an approved typing may take to start in the sandbox.
 const TICKET_MS = 2 * 60_000;
 
-/** One owner's secrets, kept in `Control` beside its `agents` table. */
 export class SecretStore {
   readonly #sql: Pick<SqlStorage, "exec">;
 
@@ -86,7 +82,6 @@ export class SecretStore {
     return [...grouped.values()].map(({ row, repos }) => summaryOf(row, repos));
   }
 
-  /** Whether a project's setup may have used it: a card, or text for a web form, is only ever typed into a page. */
   reachesSetups(name: string): boolean {
     return this.all().some((secret) => secret.name === name && secret.use.kind !== "typed");
   }
@@ -98,7 +93,6 @@ export class SecretStore {
     return row === undefined ? undefined : { ...summaryOf(row, [EVERY]), value: row.value };
   }
 
-  /** What an agent in `repo` gets: a project's own secret replaces the one for every agent with the same name. */
   forRepo(repo: string | undefined): Array<SecretSummary> {
     const rows = this.#sql
       .exec<SummaryRow>(
@@ -109,13 +103,11 @@ export class SecretStore {
     return byName(rows).map((row) => this.#summary(row));
   }
 
-  /** Nothing for an agent that is not one of this owner's. */
   forAgent(agentId: string): Array<SecretSummary> {
     const agent = this.#agent(agentId);
     return agent === undefined ? [] : this.forRepo(agent.repo ?? undefined);
   }
 
-  /** A stamp of the exports a command needs, not of credentials held outside its machine. */
   environmentVersion(agentId: string): string {
     const agent = this.#agent(agentId);
     if (agent === undefined) {
@@ -138,7 +130,6 @@ export class SecretStore {
       .join(",");
   }
 
-  /** The same with their values. Pass `includeRepos = false` on hot egress paths that don't inspect `repos`. */
   valuesForAgent(agentId: string, includeRepos = true): Array<StoredSecret> {
     const agent = this.#agent(agentId);
     if (agent === undefined) {
@@ -156,7 +147,6 @@ export class SecretStore {
     }));
   }
 
-  /** The secrets scoped specifically to `repo`, with their values (excluding global secrets). */
   valuesForRepoOnly(repo: string): Array<StoredSecret> {
     const rows = this.#sql
       .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? ORDER BY name", repo)
@@ -164,12 +154,10 @@ export class SecretStore {
     return rows.map((row) => ({ ...this.#summary(row), value: row.value }));
   }
 
-  /** The repository whose secrets an agent gets. */
   repoOf(agentId: string): string | undefined {
     return this.#agent(agentId)?.repo ?? undefined;
   }
 
-  /** The agent's secrets that are typed into pages, with their values. */
   typedForAgent(agentId: string): Array<TypedSecret> {
     return typedSecrets(this.valuesForAgent(agentId, false));
   }
@@ -195,10 +183,6 @@ export class SecretStore {
       : undefined;
   }
 
-  /**
-   * A ticket the agent's sandbox trades once, soon, for the typed secret `name`, or for one `part` of that card. The
-   * value itself never passes through the `Agent`. Throws an Error when the agent has no such secret or part.
-   */
   typedTicket(agentId: string, name: string, part: CardPart | undefined, now: number): string {
     this.#sql.exec("DELETE FROM typed_tickets WHERE until <= ?", now);
     const secret = this.#typed(agentId, name);
@@ -219,7 +203,6 @@ export class SecretStore {
     return ticket;
   }
 
-  /** What a ticket was for, the first time it is asked for in time by the agent it was given to. */
   redeemTyped(agentId: string, ticket: string, now: number): ToType | undefined {
     const [row] = this.#sql
       .exec<{ name: string; part: CardPart | null; repo: string | null }>(
@@ -238,14 +221,12 @@ export class SecretStore {
       : toType(secret, row.part ?? undefined);
   }
 
-  /** Every place of the secrets called `name` that `repos` have, with `EVERY` for all agents. */
   sharing(name: string, repos: ReadonlyArray<string> | undefined): Array<string> {
     const rows = this.#rows().filter((row) => row.name === name);
     const asked = rows.filter((row) => isIn(repos ?? [EVERY], row.repo));
     return rows.filter((row) => asked.some((one) => isSameSecret(one, row))).map((row) => row.repo);
   }
 
-  /** Throws an Error saying what is missing or wrong. */
   set(change: SecretChange): SecretSummary {
     const { name } = change;
     const asked = change.repos ?? [EVERY];
@@ -306,7 +287,6 @@ export class SecretStore {
       .rowsWritten;
   }
 
-  /** Takes it from `repos` alone: others that share it keep it. */
   remove(name: string, repos: ReadonlyArray<string> | undefined): boolean {
     const removed = (repos ?? [EVERY]).map((repo) => this.#remove(repo, name));
     return removed.some((count) => count > 0);
@@ -335,7 +315,6 @@ export class SecretStore {
       .toArray();
   }
 
-  /** An agent whose repository could not be cloned does not work in it. */
   #agent(id: string): { repo: string | null } | undefined {
     return this.#sql
       .exec<{ repo: string | null }>(

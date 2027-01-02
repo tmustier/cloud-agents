@@ -13,7 +13,6 @@ const FILLERS = new Set(
     " ",
   ),
 );
-/** Words that tools of every kind have, so they tell apart the tools of one connection, but not what a tool is for. */
 const VERBS = new Set(
   "add call change create delete edit fetch find get list look make manage new open query read remove run search send set show update write".split(
     " ",
@@ -46,7 +45,6 @@ const count = (words: ReadonlyArray<string>, within: Set<string>): number =>
 
 const BETWEEN_NAMES = /[\s,;"'`()]+/;
 
-/** Whether `query` names a tool in full. */
 const namesIn = (query: string): ((tool: Pick<Tool, "name">) => boolean) => {
   const asked = new Set(query.toLowerCase().split(BETWEEN_NAMES));
   return ({ name }) => asked.has(name.toLowerCase());
@@ -54,7 +52,6 @@ const namesIn = (query: string): ((tool: Pick<Tool, "name">) => boolean) => {
 
 export type NamedAlready<T> = { named: ReadonlyArray<T>; rest: string };
 
-/** The tools of `had` that `query` names in full, and the query without them. */
 export function namedAlready<T extends Pick<Tool, "name">>(
   query: string,
   had: ReadonlyArray<T>,
@@ -66,17 +63,10 @@ export function namedAlready<T extends Pick<Tool, "name">>(
 }
 
 export type Matches<T extends Tool> = {
-  /** Tools the query names in full, or that match it best. */
   best: ReadonlyArray<T>;
-  /** Tools that only mention what is looked for. */
   mentions: ReadonlyArray<T>;
 };
 
-/**
- * The tools of `tools` that `query` looks for, best first. Those it names in full are all of them. A query that names
- * connections looks among theirs alone; any other needs a tool that is named for something it asks for and has most of
- * it, or all of its name asked for, as a word in common says little about tools of a hundred kinds.
- */
 export function matchTools<T extends Tool>(
   query: string,
   tools: ReadonlyArray<T>,
@@ -122,7 +112,6 @@ export function matchTools<T extends Tool>(
   };
 }
 
-/** Which of `best` to load, so that every request after this one doesn't carry more than it needs to. */
 export function withinBudget<T extends Tool>(
   { best }: Pick<Matches<T>, "best">,
   limit: number,
@@ -139,10 +128,6 @@ export function withinBudget<T extends Tool>(
   return chosen;
 }
 
-/**
- * Which of `best` to load so that the answer that shows them takes `bytes` at most, each `sizeOf`; the best match loads
- * whatever its size.
- */
 export function withinBytes<T extends Tool>(
   best: ReadonlyArray<T>,
   limit: number,
@@ -169,7 +154,6 @@ export const lineOf = ({ name, description }: Pick<Tool, "name" | "description">
   return `- ${name}: ${first.length > 160 ? `${first.slice(0, 159)}…` : first}`;
 };
 
-/** Names tools that were not loaded: a line each, then the names of the rest. */
 export function namesOf(tools: ReadonlyArray<Tool>): string {
   const rest = tools.slice(MAX_NAMED).map(({ name }) => name);
   return [

@@ -115,7 +115,6 @@ export function retryPolicyOf(state: ModelRetryState, now: number): RetryPolicy 
   }
 }
 
-/** Reads `modelRetry`, lazily migrating any legacy `refusals` KV entry. */
 export function readModelRetryState(kv: Pick<SyncKvStorage, "get">): ModelRetryState {
   const stored = kv.get<ModelRetryState>(MODEL_RETRY_KEY);
   if (stored !== undefined) {
@@ -151,10 +150,6 @@ export function writeModelRetryState(kv: RetryKv, state: ModelRetryState): void 
 
 type InFlightRequest = { readonly token: symbol; retryAt?: number };
 
-/**
- * When to ask a model again. A provider that is over its limit or its capacity takes the same request later, so a run
- * holds out for hours, unless the provider says it takes longer; any other failure ends it after a few tries.
- */
 export class ModelRetries {
   readonly #kv: RetryKv;
   #inFlight: InFlightRequest | undefined;
@@ -163,7 +158,7 @@ export class ModelRetries {
     this.#kv = kv;
   }
 
-  /** Only the generation's response sets its delay. Pi can ask for a summary alongside it. */
+  // Pi can request a summary alongside the generation; only the generation's response sets the delay.
   wrap<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
     return {
       ...provider,
@@ -198,7 +193,6 @@ export class ModelRetries {
     this.#inFlight = { token: this.#inFlight?.token ?? Symbol("direct"), retryAt };
   }
 
-  /** What a request of generation `task` came to. */
   answered(
     task: string,
     message: Pick<AssistantMessage, "stopReason" | "errorMessage">,
@@ -221,7 +215,6 @@ export class ModelRetries {
     }
   }
 
-  /** The policy for the failure `answered` heard of last. */
   policy(now: number): RetryPolicy {
     return retryPolicyOf(readModelRetryState(this.#kv), now);
   }
@@ -231,7 +224,6 @@ function isRefusal(error: string): boolean {
   return RATE_LIMITED.test(error) || OVERLOADED.test(error);
 }
 
-/** Why an agent waits to ask its model again, for the list. */
 export function whyRetrying(error: string): string {
   if (RATE_LIMITED.test(error)) {
     return "Rate limited";
@@ -306,11 +298,6 @@ export function transitionInboxHold(state: InboxHoldState, event: InboxHoldEvent
   }
 }
 
-/**
- * Whether a failed run continues to the next queued message or keeps the inbox intact.
- * A run whose blocking compaction failed leaves the context above its threshold, so continuing
- * would append more messages and repeat the same compaction failure for every queued item.
- */
 export class AfterFailedRun {
   #state: InboxHoldState = CONTINUE_INBOX;
 

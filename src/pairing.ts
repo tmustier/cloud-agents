@@ -19,7 +19,6 @@ export const PAIR_RATE_LIMIT_WINDOW_MS = 60_000;
 
 const pairAttemptsByIp = new Map<string, Array<number>>();
 
-/** Clears the in-memory pairing rate-limit table (for tests). */
 export function resetPairingRateLimit(): void {
   pairAttemptsByIp.clear();
 }
@@ -56,7 +55,6 @@ const ANSI_ESCAPE =
 // oxlint-disable-next-line no-control-regex -- intentionally stripping ASCII control characters.
 const ASCII_CONTROL = /[\u0000-\u001f\u007f]+/g;
 
-/** Strips ANSI escape sequences and ASCII control characters from a session label. */
 export function sanitizeSessionLabel(raw: string | undefined, fallback = "browser"): string {
   if (raw === undefined) {
     return fallback;
@@ -109,7 +107,6 @@ export type ResolvedWebSession = AuthPrincipal & {
   sessionExpiresAt: number;
 };
 
-/** Whether Cloudflare Access is configured as the deployment's web gate. */
 export function isAccessConfigured(
   env: Partial<Pick<Env, "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD">>,
 ): boolean {
@@ -120,21 +117,18 @@ export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/** High-entropy 256-bit hex pairing token carried in the URL fragment (`#<token>`). */
 export function generatePairingToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** High-entropy 256-bit browser session cookie value. */
 export function generateSessionToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** 8-character Crockford Base32 backup code formatted as `XXXX-XXXX` for typing in standalone PWAs. */
 export function generateBackupCode(): string {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
@@ -145,7 +139,6 @@ export function generateBackupCode(): string {
   return `${raw.slice(0, 4)}-${raw.slice(4)}`;
 }
 
-/** Normalizes a human-typed backup code to 8 uppercase Crockford characters, or undefined if malformed. */
 export function normalizeBackupCode(raw: string): string | undefined {
   const stripped = raw
     .trim()
@@ -192,7 +185,6 @@ export function clearSessionCookieHeader(url: URL): string {
   return setSessionCookieHeader(url, "", 0);
 }
 
-/** Short device label inferred from a browser's User-Agent for session listing. */
 export function sessionLabelFromRequest(request: Request): string {
   const ua = request.headers.get("user-agent") ?? "";
   const device = /iPhone/.test(ua)
@@ -223,7 +215,6 @@ export function sessionLabelFromRequest(request: Request): string {
   return device ?? browser ?? "Browser";
 }
 
-/** Whether `request` looks like a browser opening a page rather than a JSON API client. */
 export function wantsHtml(request: Request): boolean {
   if (request.method !== "GET") {
     return false;
@@ -265,7 +256,6 @@ type PairingDirectory = {
 
 const ACCESS_DISABLED_ERROR = "Browser pairing is disabled while Cloudflare Access is configured.";
 
-/** Resolves a browser session cookie when Cloudflare Access is not configured. */
 export async function signedInBySessionCookie(
   request: Request,
   env: Env,
@@ -290,7 +280,6 @@ export async function signedInBySessionCookie(
   }
 }
 
-/** Handles unauthenticated pairing redemption routes (`GET /pair` and `POST /auth/session`). */
 export async function answerPublicPairing(
   request: Request,
   url: URL,
@@ -396,7 +385,6 @@ export async function answerPublicPairing(
   }
 }
 
-/** Handles authenticated pairing & session management routes (`POST /pair`, `GET/DELETE /sessions`, `POST /logout`). */
 export async function answerPairingApi(
   request: Request,
   url: URL,
