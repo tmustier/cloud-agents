@@ -12330,6 +12330,10 @@ fieldset.does {
     padding-block-end: 12px;
   }
 
+  .fold:not([open]) + .newest-steps {
+    margin-block-start: 6px;
+  }
+
   .fold > summary,
   .aside.opens,
   .notifications-offer button[data-hierarchy],
