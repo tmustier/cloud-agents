@@ -12,6 +12,7 @@ import { withoutSender } from "./pi-session/input";
 import { isAgentBusy } from "./protocol";
 import type { SessionAgent } from "./session-agents";
 import type { SandboxEvent } from "./sandbox-usage";
+import type { StartingContext } from "./context-parts";
 import type { Sql } from "./sql";
 
 // A Durable Object's row holds 2 MB, and a character takes up to 4 bytes.
@@ -398,14 +399,15 @@ const SCHEMA = [
       json_extract(e.value, '$[2]') AS path, json_extract(e.value, '$[3]') AS details,
       b.visit, b.device, b.build, b.release, b.received_at
     FROM app_batches b JOIN json_each(b.events) e`,
+  `CREATE TABLE IF NOT EXISTS starting_contexts (
+    agent_id TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT NOT NULL, measured INTEGER, counted TEXT NOT NULL,
+    pictures INTEGER NOT NULL, parts TEXT NOT NULL) WITHOUT ROWID`,
   `CREATE VIEW IF NOT EXISTS context_parts AS
-    SELECT e.agent_id, e.at, json_extract(e.details, '$.model') AS model,
-      json_extract(p.value, '$.kind') AS kind, json_extract(p.value, '$.name') AS name,
-      json_extract(p.value, '$.chars') AS chars, json_extract(p.value, '$.tokens') AS tokens,
-      COALESCE(json_extract(p.value, '$.byDifference'), 0) AS by_difference,
-      json_extract(e.details, '$.measured') AS measured
-    FROM sandbox_events e JOIN json_each(e.details, '$.parts') p
-    WHERE e.event = 'starting_context'`,
+    SELECT s.agent_id, s.at, s.model, json_extract(p.value, '$.kind') AS kind,
+      json_extract(p.value, '$.name') AS name, json_extract(p.value, '$.chars') AS chars,
+      json_extract(p.value, '$.tokens') AS tokens,
+      COALESCE(json_extract(p.value, '$.byDifference'), 0) AS by_difference, s.measured
+    FROM starting_contexts s JOIN json_each(s.parts) p`,
   `CREATE TABLE IF NOT EXISTS sync (
     agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL, turns_through INTEGER,
     decisions_through INTEGER)`,
@@ -420,6 +422,7 @@ const EXPORT_KEYS = new Map<string, ReadonlyArray<string>>([
   ["turns", ["agent_id", "first_entry"]],
   ["decisions", ["id"]],
   ["sandbox_events", ["rowid"]],
+  ["starting_contexts", ["agent_id"]],
   ["app_batches", ["id"]],
 ]);
 
@@ -542,6 +545,22 @@ export class SessionStore {
       this.#sql
         .exec<{ ok: number }>("SELECT 1 AS ok FROM agents WHERE agent_id = ? LIMIT 1", agentId)
         .toArray().length > 0
+    );
+  }
+
+  keepStartingContext(
+    agentId: string,
+    { at, model, measured, counted, pictures, parts }: StartingContext,
+  ): void {
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO starting_contexts VALUES (?, ?, ?, ?, ?, ?, ?)",
+      agentId,
+      at,
+      model,
+      measured ?? null,
+      counted,
+      pictures,
+      JSON.stringify(parts),
     );
   }
 

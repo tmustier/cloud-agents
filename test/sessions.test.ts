@@ -497,11 +497,10 @@ it("counts only new E2B allocation per run across daily and monthly boundaries",
 it("lists what an agent's first request held, a row for each part with the provider's count", () => {
   const sql = nodeSql();
   const store = new SessionStore(sql);
-  store.addSandboxEvent("a1", 10, {
-    event: "sandbox_starting_context",
-    instance: "context",
+  store.keepStartingContext("a1", {
+    at: 10,
     model: "antigravity/gemini-4-neon",
-    counted: "Gemini heuristic, tools ÷ 3.1",
+    counted: "Gemini heuristic",
     pictures: 0,
     measured: 5000,
     parts: [
@@ -510,7 +509,7 @@ it("lists what an agent's first request held, a row for each part with the provi
       { kind: "cli", name: "Antigravity CLI", chars: 0, tokens: 3800, byDifference: true },
     ],
   });
-  store.addSandboxEvent("a1", 20, { event: "sandbox_stopped", instance: "small", why: "idle" });
+  expect(sql.exec("SELECT 1 FROM sandbox_events").toArray()).toEqual([]);
   expect(sql.exec("SELECT * FROM context_parts ORDER BY tokens").toArray()).toEqual(
     [
       { kind: "tools", name: "mcp_cloud_plan", chars: 620, tokens: 200, by_difference: 0 },

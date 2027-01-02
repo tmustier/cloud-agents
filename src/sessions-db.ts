@@ -16,6 +16,7 @@ import type { Rests } from "./keep-warm";
 import type { UseWindow } from "./page-use";
 import type { QueryResult } from "./session-query";
 import type { SandboxEvent } from "./sandbox-usage";
+import type { StartingContext } from "./context-parts";
 import { REVISION } from "./revision";
 
 // agent-default (not a user rule): 2026-12-26 — agents whose transcripts are copied at once.
@@ -97,6 +98,10 @@ export class Sessions extends DurableObject<Env> {
 
   keepSandboxEvent(agentId: string, at: number, event: SandboxEvent): void {
     this.#store.addSandboxEvent(agentId, at, event);
+  }
+
+  keepStartingContext(agentId: string, start: StartingContext): void {
+    this.#store.keepStartingContext(agentId, start);
   }
 
   async rests(owner: string): Promise<Rests> {

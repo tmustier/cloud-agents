@@ -5,6 +5,7 @@ export const WHOLE_TABLES = [
   "turns",
   "feedback_results",
   "sandbox_events",
+  "starting_contexts",
   "app_batches",
 ];
 

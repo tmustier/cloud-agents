@@ -296,6 +296,7 @@ import { shareOf } from "./keep-warm";
 import { KeepWarm } from "./keep-warm-jobs";
 import { CacheMisses, RENEWAL } from "./miss-counter";
 import { StartingContexts } from "./starting-context";
+import type { StartingContext } from "./context-parts";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
@@ -993,14 +994,8 @@ export class Agent extends DurableObject<Env> {
         console.log(JSON.stringify({ event: "keep_warm_unarmed", error: formatError(error) }));
       });
     });
-    this.#startingContexts = new StartingContexts(ctx.storage.kv, ({ at: _at, ...start }) => {
-      this.ctx.waitUntil(
-        this.#keepSandboxEvent({
-          event: "sandbox_starting_context",
-          instance: "context",
-          ...start,
-        }),
-      );
+    this.#startingContexts = new StartingContexts(ctx.storage.kv, (start) => {
+      this.ctx.waitUntil(this.#keepStartingContext(start));
     });
     this.keepWarm = new KeepWarm({
       last: () => this.#cacheMisses.last,
@@ -6490,6 +6485,18 @@ export class Agent extends DurableObject<Env> {
     this.ctx.storage.kv.delete("trialHandoff");
     await this.#keepSandboxEvent({ event: "sandbox_fallback", instance: "cloudflare", feature });
     this.sync.trigger();
+  }
+
+  async #keepStartingContext(start: StartingContext): Promise<void> {
+    const agentId = this.#selfId();
+    try {
+      await exports.Sessions.getByName(await this.#owner()).keepStartingContext(agentId, start);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "starting_context_not_kept", agentId, error: formatError(error) }),
+      );
+    }
   }
 
   async #keepSandboxEvent(event: SandboxEvent): Promise<void> {
