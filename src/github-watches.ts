@@ -59,10 +59,6 @@ type WatchRow = {
   created_at: number;
 };
 
-/**
- * Control's part of watching GitHub: who watches what, and the webhook of each watched repository. GitHub doesn't
- * repeat a delivery that failed, so it also looks for itself from time to time.
- */
 // agent-default (not a user rule): 2027-01-01 — concurrent GitHub watch polls while staying within rate limits.
 async function runWatchPool<T>(
   items: ReadonlyArray<T>,
@@ -78,11 +74,11 @@ async function runWatchPool<T>(
   );
 }
 
+// GitHub doesn't redeliver a webhook delivery that failed, so watches also poll from time to time.
 export class GitHubWatches extends LifecycleCapability {
   readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: Sql;
   readonly #token: (repo?: string) => string | undefined;
-  /** Where GitHub sends deliveries. */
   readonly #address: () => string;
   readonly #closed: (repo: string, number: number, closure: PullClosure) => Promise<void>;
   readonly #hear: (agentId: string, id: string, text: string) => Promise<void>;
@@ -142,7 +138,6 @@ export class GitHubWatches extends LifecycleCapability {
     return this.#hasWork() ? { rescheduleAt: Date.now() + LOOK_MS } : undefined;
   }
 
-  /** Starts a watch and says how things stand now. */
   async add(agentId: string, target: WatchTarget): Promise<string> {
     if ("ref" in target) {
       const commit = await this.#get(
@@ -191,7 +186,6 @@ export class GitHubWatches extends LifecycleCapability {
     return `Watching ${url}. You will be woken when a check fails and when all have finished, by reviews and comments, and when it is merged or closed. ${now}.`;
   }
 
-  /** The addresses each agent watches. */
   addresses(agents?: ReadonlyArray<string>): Map<string, Array<string>> {
     const found = new Map<string, Array<string>>();
     for (const { agentId, url } of this.#all(agents)) {
@@ -204,7 +198,6 @@ export class GitHubWatches extends LifecycleCapability {
     return this.#all(agentId);
   }
 
-  /** Ends the agent's watch of `url`, or all of them. */
   async remove(agentId: string, url?: string): Promise<Array<Watch>> {
     const ended = this.list(agentId).filter((watch) => url === undefined || watch.url === url);
     for (const watch of ended) {
@@ -234,7 +227,6 @@ export class GitHubWatches extends LifecycleCapability {
       .toArray()[0];
   }
 
-  /** Tells the agents a delivery is news for. */
   async tell(repo: string, news: GitHubNews): Promise<void> {
     const watches = this.#all().flatMap((watch) =>
       watch.repo === repo ? [this.#capture(watch)] : [],
@@ -252,7 +244,6 @@ export class GitHubWatches extends LifecycleCapability {
     );
   }
 
-  /** A pull request is concerned by the checks of its newest commit. Deliveries name none from forks. */
   async #watchingCommit(
     watches: ReadonlyArray<Registration>,
     sha: string,
@@ -278,7 +269,6 @@ export class GitHubWatches extends LifecycleCapability {
     );
   }
 
-  /** Tells an agent what its deliveries should have, had they all arrived. */
   async #look(watch: Registration): Promise<void> {
     if (watch.kind === "commit") {
       await this.#tellChecks(watch.repo, watch.sha, [watch]);
@@ -368,7 +358,6 @@ export class GitHubWatches extends LifecycleCapability {
     );
   }
 
-  /** Ends the watches of a commit that nothing checks. */
   async #tellNone(
     sha: string,
     suites: ReadonlyArray<Suite>,
@@ -418,7 +407,6 @@ export class GitHubWatches extends LifecycleCapability {
     );
   }
 
-  /** Remembers that the agent knows this. */
   #keep({ agentId, url, current }: Registration, news: { key: string } | undefined): void {
     if (news !== undefined && current()) {
       this.#sql.exec(
@@ -438,7 +426,6 @@ export class GitHubWatches extends LifecycleCapability {
       .map(watchOf);
   }
 
-  /** Plans the next look, unless there is one or nothing to look at. */
   async #planLook(): Promise<void> {
     const jobs = this.lifecycleServices?.jobs;
     if (jobs !== undefined && jobs.get(LOOK) === undefined && this.#hasWork()) {
@@ -466,7 +453,6 @@ export class GitHubWatches extends LifecycleCapability {
       .map(({ repo }) => repo);
   }
 
-  /** One failure doesn't keep the rest from being looked at; the next look tries again. */
   async #attempt(what: string, work: () => Promise<void>): Promise<void> {
     try {
       await work();
@@ -476,7 +462,7 @@ export class GitHubWatches extends LifecycleCapability {
     }
   }
 
-  /** One app can finish before another has reported that it started. */
+  // One GitHub app's checks can finish before another app's have started.
   async #settled(
     repo: string,
     sha: string,
@@ -501,7 +487,6 @@ export class GitHubWatches extends LifecycleCapability {
   }> {
     const commit = `/repos/${repo}/commits/${sha}`;
     const suites = (await this.#list(`${commit}/check-suites?`, "check_suites")).map(suiteOf);
-    // Of both, the newest of every name.
     const runs = await this.#list(`${commit}/check-runs?`, "check_runs");
     const statuses = await this.#list(`${commit}/status?`, "statuses");
     const checks = [
@@ -527,7 +512,6 @@ export class GitHubWatches extends LifecycleCapability {
     return this.#get(`/repos/${repo}/pulls/${number}`);
   }
 
-  /** Every page of a list, which some answers have under a key. */
   async #list(path: string, key?: string): Promise<Array<JsonObject>> {
     const all: Array<JsonObject> = [];
     for (let page = 1; ; page++) {
@@ -606,7 +590,6 @@ export class GitHubWatches extends LifecycleCapability {
     );
   }
 
-  /** An older version of this may have asked for fewer events. */
   async #updateHook(repo: string, id: number, hook: unknown): Promise<void> {
     const events = isJsonObject(hook) && Array.isArray(hook["events"]) ? hook["events"] : [];
     if (WEBHOOK_EVENTS.every((event) => events.includes(event))) {
@@ -629,7 +612,6 @@ export class GitHubWatches extends LifecycleCapability {
       return;
     }
     const gone = await this.#send("DELETE", `/repos/${repo}/hooks/${hookId}`);
-    // Otherwise it stays known, and the periodic look retries dropping it.
     if (gone.ok || gone.status === 404) {
       this.#sql.exec("DELETE FROM github_hooks WHERE repo = ? AND hook_id = ?", repo, hookId);
     }
@@ -732,12 +714,11 @@ function headOf(pull: JsonObject): string {
   return isJsonObject(pull["head"]) ? String(pull["head"]["sha"]) : "";
 }
 
-/** Used only to lazily migrate legacy rows written before the explicit `kind` column existed. */
 function legacyIsPullUrl(url: string): boolean {
   return /\/pull\/\d+$/.test(url);
 }
 
-/** False for a review that has no time yet: one still being written. */
+// A pending review has no submission time yet.
 function isSince(time: unknown, from: number): boolean {
   return typeof time === "string" && Date.parse(time) >= from;
 }

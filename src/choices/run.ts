@@ -225,7 +225,6 @@ function trialRegistry(
 }
 
 const toolsBefore = parseSurface(before);
-// The tools of the release after this one, so that agents are tried with them before they are sent to every agent.
 const toolsAfter = parseSurface(after);
 
 function toolTrial(task: ToolCase, trial: Trial, results: Map<string, Reply>) {

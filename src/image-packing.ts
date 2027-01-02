@@ -14,7 +14,6 @@ const WAIT_MS = 30 * 60_000;
 type Progress = { agentId: string; after: ChunkKey | null } | "done";
 
 export type PackingAgents = {
-  /** Packs some of an agent's image pieces; where to go on from, or null once it has none left as text. */
   pack(agentId: string, limit: number, after: ChunkKey | null): Promise<ChunkKey | null>;
 };
 
@@ -36,17 +35,12 @@ function parseProgress(value: unknown): Progress | undefined {
   return { agentId: value["agentId"], after: null };
 }
 
-/**
- * Goes once through every agent of this Control and has it keep the images it stored as base64 text as bytes, which
- * new images are kept as already: a quarter less of Durable Object storage, with every image as it was.
- */
 export class ImagePacking extends LifecycleCapability {
   readonly #sql: Sql;
   readonly #kv: Pick<SyncKvStorage, "get" | "put">;
   readonly #agents: PackingAgents;
   readonly #isReady: () => boolean;
 
-  /** Packs once `isReady`: after images that go to R2 went, as packing them would be wasted. */
   constructor(
     sql: Sql,
     kv: Pick<SyncKvStorage, "get" | "put">,

@@ -1,10 +1,6 @@
 import type { Sql } from "./sql";
 
-/**
- * Anthropic's cache lasts an hour and a read renews it. Reading it costs a fraction of writing it again, so a request
- * just before it runs out pays when the agent is likely enough to go on later. How likely is learned from the pauses
- * that agents of the same kind made before.
- */
+// Anthropic's one-hour cache is renewed by a read, which costs a fraction of writing it again.
 // agent-default (not a user rule): 2027-01-01 — renewed 5 minutes before the hour is over, as a request can wait.
 export const RENEW_AFTER_MS = 55 * 60_000;
 export const LASTS_MS = 60 * 60_000;
@@ -15,17 +11,14 @@ const MOST_RENEWALS = 24;
 const WEIGHT = 40;
 const LEARNED_FROM_MS = 28 * 86_400_000;
 
-/** Whose pause it is. `turns`: one, 2 to 5, or 6 and more messages that the agent got so far. */
 export type RestKind = { project: string | null; isHelper: boolean; turns: 1 | 2 | 6 };
 
 export const turnsKind = (turns: number): RestKind["turns"] => (turns < 2 ? 1 : turns < 6 ? 2 : 6);
 
-/** For each renewal in a row, how many pauses lasted that long, and how many of these ended before the next one. */
 export type Returns = Array<{ waiting: number; back: number }>;
 
 export type Rests = Array<RestKind & { returns: Returns }>;
 
-/** The pauses of Claude agents in a copy of their transcripts, longer than a cache is left alone. */
 export function restsIn(sql: Sql, now: number): Rests {
   const rows = sql
     .exec<{
@@ -73,7 +66,6 @@ export function restsIn(sql: Sql, now: number): Rests {
 const isSame = (one: RestKind, other: RestKind): boolean =>
   one.project === other.project && one.isHelper === other.isHelper && one.turns === other.turns;
 
-/** The chance at each renewal that an agent of `kind` goes on before the next, as `rests` have it. */
 function chances(rests: Rests, kind: RestKind): Array<number> {
   const wider = [
     rests,
@@ -98,10 +90,6 @@ function chances(rests: Rests, kind: RestKind): Array<number> {
   });
 }
 
-/**
- * How many renewals in a row pay for an agent of `kind`. `share` is what a renewal costs of what it saves when the agent
- * goes on. Worked out from the last one back: one that hardly pays by itself can be worth it for those after it.
- */
 export function renewalsThatPay(rests: Rests, kind: RestKind, share: number): number {
   let worth = 0;
   let pays = 0;
@@ -113,11 +101,9 @@ export function renewalsThatPay(rests: Rests, kind: RestKind, share: number): nu
   return pays;
 }
 
-/** What a renewal costs of what it saves, at the prices of a model: a read against a write for an hour, twice the input. */
 export const shareOf = ({ input, cacheRead }: { input: number; cacheRead: number }): number =>
   input === 0 ? 1 : cacheRead / (2 * input - cacheRead);
 
-/** How long an agent of each kind is kept warm now, and how often such agents went on in that time: most pauses first. */
 export type WarmRule = RestKind & { pauses: number; back: number; hours: number };
 
 export const warmRules = (rests: Rests, share: number): Array<WarmRule> =>

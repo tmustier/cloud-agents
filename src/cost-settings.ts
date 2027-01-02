@@ -1,40 +1,27 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
-/** What follows a jump: an agent that may fix it, one that only reports, or nothing. */
 export type AfterJump = "fix" | "report" | "nothing";
 
-/** When Cloudflare's costs of a day call for a look, in dollars a day at list price. */
 export type CostAlerts = {
   then: AfterJump;
-  /** A product jumps when its day costs this many times its usual one, */
   times: number;
-  /** and at least this much. */
   least: number;
-  /** The whole account's day, whatever is usual. */
   day: number;
 };
 
-/** When how much of a day's tokens one provider read from its cache calls for a look. */
 export type CacheAlerts = {
   then: AfterJump;
-  /** The lowest hit rate that doesn't, in percent, */
   below: number;
-  /** once the provider was sent this many million tokens that day. */
   least: number;
 };
 
-/** After how many minutes a sandbox stops once nothing happens there. */
 export type SandboxSleep = {
-  /** Since its agent's last command. */
   quiet: number;
-  /** The same, while a program it started still waits there. */
   programs: number;
-  /** Since its owner used it or wrote to its agent. */
   used: number;
 };
 
-/** Whether Claude's cache of a resting agent is kept warm for as long as that pays (`keep-warm.ts`). */
 export type CacheWarmth = { isOn: boolean };
 
 export type CostSettings = {
@@ -58,7 +45,7 @@ const isAfterJump = (value: unknown): value is AfterJump =>
   value === "fix" || value === "report" || value === "nothing";
 const isAmount = (value: unknown, least: number): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= least;
-/** Whole minutes, from which a time to stop can be reckoned: a date has an end, some 275,000 years from now. */
+// Whole minutes, as JavaScript's Date ends some 275,000 years from now.
 export const isMinutes = (value: unknown): value is number =>
   Number.isInteger(value) &&
   isAmount(value, 1) &&
@@ -82,7 +69,6 @@ function cacheOf({ then, below, least }: JsonObject): CacheAlerts | undefined {
     : undefined;
 }
 
-/** The parts of the settings that `body` sets, each whole; undefined when it holds none or a wrong one. */
 export function parseCostSettings(body: JsonObject): Partial<CostSettings> | undefined {
   const next: Partial<CostSettings> = {};
   const take = <Part extends keyof CostSettings>(
@@ -108,14 +94,12 @@ export function parseCostSettings(body: JsonObject): Partial<CostSettings> | und
   return isRight && Object.keys(next).length > 0 ? next : undefined;
 }
 
-/** How long all of `sleep` can last at most. */
 export const longestSleep = ({ quiet, programs, used }: SandboxSleep): number =>
   Math.max(quiet, programs, used);
 
 const minutesText = (minutes: number): string =>
   minutes === 1 ? "60 seconds" : `${minutes} minutes`;
 
-/** When a sandbox stops, as its agent is told. */
 export function sleepText({ quiet, programs }: SandboxSleep): string {
   const waits = "when a program you started, such as Chrome or a server, still runs but waits";
   return programs > quiet

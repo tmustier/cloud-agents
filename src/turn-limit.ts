@@ -2,7 +2,6 @@ import type { Context } from "@earendil-works/chord/context";
 import { configure } from "@earendil-works/pi-durable";
 import type { ConversationId, Cursor, Harness } from "@earendil-works/pi-durable";
 
-/** Agents created up to 2026-12-26 stored a limit of 200 tool rounds per run, which conversations forked in them copy. */
 export async function removeTurnLimits(pi: Harness, context: Context): Promise<void> {
   await pi.commit(async (tx) => {
     const ids: Array<ConversationId> = [];

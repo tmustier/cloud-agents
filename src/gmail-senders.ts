@@ -27,18 +27,14 @@ export type GmailSenderState = "none" | "active" | "revoked";
 
 type Keep = {
   kv: SyncKvStorage;
-  /** Where credentials are kept, by connector. */
   read: (connector: string) => string | undefined;
   write: (connector: string, sender: string) => void;
   forget: (connector: string) => void;
-  /** Apps that agents made, until a sign-in through them worked. */
   apps: {
     read: (connector: string) => OwnApp | undefined;
     forget: (connector: string) => void;
   };
-  /** The address that a connection reaches, when Google says it. */
   accountOf: (connector: string) => Promise<string | undefined>;
-  /** Tells the agent that asked for a sign-in how it went. */
   tell: (by: AskedBy, news: SignInNews) => void;
   callbackUrl: () => string;
   settings: string | undefined;
@@ -46,7 +42,6 @@ type Keep = {
   now?: () => number;
 };
 
-/** The owner's own sign-ins to Gmail, one for each connection to it, through which goes out what they approve. */
 export class GmailSenders implements DurableObjectCapability {
   readonly #keep: Keep;
   readonly #now: () => number;
@@ -71,13 +66,11 @@ export class GmailSenders implements DurableObjectCapability {
     return this.hasEnded(connector) ? "revoked" : "active";
   }
 
-  /** The app that a sign-in goes through: the one an agent made for it last, when an agent asks for it. */
   appOf(connector: string, isForAgent: boolean): OwnApp | undefined {
     const made = isForAgent ? this.#keep.apps.read(connector) : undefined;
     return made ?? this.of(connector)?.app;
   }
 
-  /** Starts a sign-in, or says what it needs first. */
   async connect(
     connector: string,
     { app: given, returnsTo, by }: { app?: OwnApp; returnsTo?: string; by?: AskedBy },
@@ -104,7 +97,7 @@ export class GmailSenders implements DurableObjectCapability {
     return { authUrl };
   }
 
-  /** Google sends the owner back to the address that all connectors share; `state` says that it is about this. */
+  // Google redirects to the callback address that all connectors share; `state` marks a sign-in of this kind.
   async onRequest({
     request,
   }: Parameters<NonNullable<DurableObjectCapability["onRequest"]>>[0]): Promise<
@@ -185,7 +178,6 @@ export class GmailSenders implements DurableObjectCapability {
     }
   }
 
-  /** A token that sends, other than `stale`. */
   async token(connector: string, stale?: string): Promise<{ token: string } | { problem: string }> {
     return this.#keep.locked(`sender/${connector}`, async () => {
       const sender = this.of(connector);
@@ -234,7 +226,6 @@ export class GmailSenders implements DurableObjectCapability {
     }
   }
 
-  /** Ends one, here and at Google. */
   async disconnect(connector: string): Promise<boolean> {
     this.#pruneExpired(this.#now());
     this.#cancelPending(connector);

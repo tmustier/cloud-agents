@@ -1,9 +1,3 @@
-/**
- * Registry of native curated UI views rendered directly in the conversation (`ui` tool).
- * Every view uses `application/vnd.cloud-agents.<kind>+json` in R2, shares `LiveAnswers`
- * for pick-to-composer replies, and supports in-place updates via a stable `id`.
- */
-
 import { MAP_PHOTOS_DEFAULT } from "./agent-rules.ts";
 import { MAP_VIEW_TYPE } from "./map-view.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "./work-views.ts";
@@ -13,17 +7,14 @@ export const UI_VIEW_KINDS = ["map", "desktop", "file"] as const;
 
 export type UiViewKind = (typeof UI_VIEW_KINDS)[number];
 
-/** Every kind in a conversation: also what the platform shows by itself. */
 export type ShownViewKind = UiViewKind | "sign-in";
 
-/** What the MIME types of all native views start with. */
 export const UI_VIEW_TYPES = "application/vnd.cloud-agents.";
 
 const KIND_SET: ReadonlySet<string> = new Set(UI_VIEW_KINDS);
 
 export const isUiViewKind = (value: string): value is UiViewKind => KIND_SET.has(value);
 
-/** MIME type stored in R2 for a native view kind. */
 export function uiViewType(kind: ShownViewKind): string {
   switch (kind) {
     case "map":
@@ -37,7 +28,6 @@ export function uiViewType(kind: ShownViewKind): string {
   }
 }
 
-/** Returns the native view kind for an R2 content-type, or undefined when not a native view. */
 export function uiViewKind(contentType: string): ShownViewKind | undefined {
   const match = /^application\/vnd\.cloud-agents\.([a-z0-9-]+)\+json(?:$|;)/i.exec(
     contentType.trim(),
@@ -48,7 +38,6 @@ export function uiViewKind(contentType: string): ShownViewKind | undefined {
 
 export const isUiView = (contentType: string): boolean => uiViewKind(contentType) !== undefined;
 
-/** Normalizes a view id or title into a safe slug used for filenames and in-place updates. */
 export function normalizeViewId(raw: string | undefined, fallback: string): string {
   const clean = (raw ?? "")
     .toLowerCase()
@@ -58,7 +47,6 @@ export function normalizeViewId(raw: string | undefined, fallback: string): stri
   return clean === "" ? fallback : clean;
 }
 
-/** Short catalog line included in every agent prompt so agents know what views exist without schema bloat. */
 export function uiMenuText(): string {
   return [
     "Showing something to use: call the `ui` tool for native mobile-first views — omit `data` first to read a kind's schema and guidelines, then pass `data` to render (reuse `id` to update an earlier view in place). Available kinds:",
@@ -157,7 +145,6 @@ Call \`ui({ kind: "file", data: { path: "src/app.ts" } })\`.
 
 A picture, a recording or a page goes with \`send_file\`, which also sends a file to download.`;
 
-/** Returns the on-demand schema and mobile design guide for a registered UI view kind. */
 export function uiGuide(kind: UiViewKind): string {
   switch (kind) {
     case "map":
@@ -181,7 +168,6 @@ export type UiViewRow =
   | { readonly kind: "turn"; readonly rows: ReadonlyArray<UiViewRow> }
   | { readonly kind: string };
 
-/** Maps each superseded native UI view file id to the latest file id for the same `(contentType, name)`. */
 export function supersededUiViews(rows: ReadonlyArray<UiViewRow>): Map<string, string> {
   const groups = new Map<string, Array<string>>();
   const visit = (items: ReadonlyArray<UiViewRow>) => {

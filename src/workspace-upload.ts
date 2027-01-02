@@ -5,7 +5,7 @@ import { MOST_PARTS } from "./upload-parts";
 // measured on Cloudflare; 16 MiB takes a third of the operations of 5 MiB and leaves room for other agents' backups.
 export const PART_BYTES = 16 * 1024 * 1024;
 
-/** Lets the runtime fill whole parts, as a container's output otherwise arrives here in some 100,000 pieces per GB. */
+// Without whole parts from the runtime, a container's output arrives in some 100,000 pieces per GB.
 export function wholeParts(
   stream: ReadableStream<Uint8Array>,
 ): ReadableStreamBYOBReader | undefined {
@@ -24,7 +24,6 @@ export function wholeParts(
   return undefined;
 }
 
-/** The caller drains stderr concurrently. verified resolves to the compressed byte count on process success and rejects on failure. */
 export async function uploadArchive(
   files: R2Bucket,
   key: string,
@@ -32,7 +31,6 @@ export async function uploadArchive(
   agentId: string,
   stream: ReadableStream<Uint8Array>,
   verified: Promise<number>,
-  /** Hears of the multipart upload once it begins, to abort it if this object is reset meanwhile. */
   noteUpload: (uploadId: string) => void,
 ): Promise<number> {
   const metadata = {

@@ -113,7 +113,6 @@ export async function sailboxExec(
     const bytes = { stdout: 0, stderr: 0 };
     const seq = { stdout: 0, stderr: 0 };
     let isLossy = false;
-    /** Follows the command again, or not when that fails; its output may then begin after a gap. */
     async function followAgain(cause: unknown) {
       for (const delay of FOLLOW_MS) {
         await new Promise((resolve) => {

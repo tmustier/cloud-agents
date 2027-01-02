@@ -1,13 +1,8 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse.ts";
 
-/** Something that happened in the page: when, what, at which address, and what was measured. */
 export type AppEvent = [at: number, kind: string, path: string, details?: JsonObject];
 
-/**
- * What a page sends at once, the `n`th of its visit, which a page that heard no answer sends again. A visit is one
- * opening of the page; a device keeps its name between them. `build` is the page's own script.
- */
 export type AppBatch = {
   visit: string;
   n: number;
@@ -48,7 +43,6 @@ const eventsIn = (values: ReadonlyArray<unknown>): Array<AppEvent> =>
     return event === undefined ? [] : [event];
   });
 
-/** The batch in `text`, or undefined when it is too large or not one. An event that is none is left out. */
 export function parseAppBatch(text: string): AppBatch | undefined {
   if (text.length > MAX_BATCH_CHARS) {
     return undefined;
@@ -82,7 +76,6 @@ export function parseAppBatch(text: string): AppBatch | undefined {
   };
 }
 
-/** The events of a batch as it was kept. */
 export function readAppEvents(text: string): Array<AppEvent> {
   const events: unknown = JSON.parse(text);
   return Array.isArray(events) ? eventsIn(events) : [];

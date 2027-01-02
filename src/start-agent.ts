@@ -1,7 +1,7 @@
 import { exports } from "cloudflare:workers";
 import type { Agent } from "./agent";
 
-/** A reset breaks the RPC stub, but the same initial task has the same operation ID on a fresh one. */
+// A reset breaks the RPC stub; the same initial task has the same operation ID on a fresh one.
 async function afterReset<T>(start: () => Promise<T>): Promise<T> {
   try {
     return await start();

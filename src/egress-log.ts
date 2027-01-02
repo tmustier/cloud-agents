@@ -45,10 +45,6 @@ const isStatic = (path: string, contentType: string | undefined) =>
 
 const TEST_COPY = /^cloud-agents-test-[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/;
 
-/**
- * A request that went through and that Thomas chose to keep out of the egress log: a package manager's download, one
- * to an agent's own test copy, Chrome's own background call, or a GET of a static file. Failed and denied ones stay.
- */
 export function isLeftOut({
   host,
   path,

@@ -39,7 +39,6 @@ export function evaluatePortalSave(state: PortalSaveState, now: number): PortalS
   return isQuiet ? { isQuiet: true } : { isQuiet: false, rescheduleAt: now + PORTAL_QUIET_MS };
 }
 
-/** What an agent's portals do later, also when nothing else wakes the agent. */
 export class PortalJobs extends LifecycleCapability {
   readonly #save: (isQuiet: boolean) => Promise<void>;
   readonly #publish: () => Promise<void>;
@@ -47,7 +46,6 @@ export class PortalJobs extends LifecycleCapability {
   #fallback: PortalSaveState = { kind: "idle" };
 
   constructor(options: {
-    /** Hears whether portals went quiet, or are still in use. */
     save: (isQuiet: boolean) => Promise<void>;
     publish: () => Promise<void>;
     kv?: PortalSaveKv;
@@ -81,7 +79,6 @@ export class PortalJobs extends LifecycleCapability {
     }
   }
 
-  /** Called with every request, message and end of a connection. */
   async used(): Promise<void> {
     const { state, scheduleAt } = recordPortalUse(this.#read(), Date.now());
     this.#write(state);

@@ -3,7 +3,6 @@ const WINDOW_BYTES = 64 * 1024 * 1024;
 const WINDOW_MESSAGES = 2048;
 const WINDOW_MS = 10_000;
 
-/** All requests on this tunnel share one flow-control window in both directions. */
 export class GuestBudget {
   readonly #renew: () => Promise<void>;
   #since = Date.now();

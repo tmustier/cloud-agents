@@ -55,7 +55,6 @@ const LEGACY_KEYS = ["stopped", "admitting"] as const;
 
 type RunControlKv = Pick<SyncKvStorage, "get" | "put" | "delete">;
 
-/** Reads the single `runControl` KV entry, lazily migrating legacy `stopped` and `admitting` keys. */
 export function readRunControlStorage(kv: Pick<SyncKvStorage, "get">): RunControlStorage {
   const stored = kv.get<RunControlStorage>(RUN_CONTROL_KEY);
   if (stored !== undefined) {
@@ -66,7 +65,6 @@ export function readRunControlStorage(kv: Pick<SyncKvStorage, "get">): RunContro
   return admitting === undefined ? { stopped } : { stopped, admitting };
 }
 
-/** Persists `runControl` and removes legacy `stopped` and `admitting` keys. */
 export function writeRunControlStorage(kv: RunControlKv, state: RunControlStorage): void {
   kv.put(RUN_CONTROL_KEY, state);
   for (const key of LEGACY_KEYS) {
@@ -84,10 +82,6 @@ export function pendingAdmissionOf(kv: Pick<SyncKvStorage, "get">): Admission | 
   return readRunControlStorage(kv).admitting;
 }
 
-/**
- * Serializes message admission, stop/withdrawal, and Retry Now across DO KV and Pi commits.
- * Tracks incomplete Pi-side cleanup so the next operation recovers even without a DO eviction.
- */
 export class RunControl {
   readonly #kv: RunControlKv;
   #queue = Promise.resolve();
@@ -151,7 +145,6 @@ export class RunControl {
     this.#needsPiRecovery = false;
   }
 
-  /** Serializes control work and runs `recover` first whenever prior admission or Pi cleanup did not finish. */
   async serialize<T>(recover: () => Promise<void>, work: () => Promise<T>): Promise<T> {
     const before = this.#queue;
     const { promise, resolve } = Promise.withResolvers<void>();

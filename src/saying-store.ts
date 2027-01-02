@@ -5,7 +5,6 @@ import type { Sql } from "./sql.ts";
 // agent-default (not a user rule): 2026-12-29 — for how long what was said can be sent again or elsewhere.
 const KEPT_MS = 24 * 3_600_000;
 
-/** What one owner said without choosing where it goes, kept in `Control` for a day. */
 export class SayingStore {
   readonly #sql: Sql;
 
@@ -30,7 +29,6 @@ export class SayingStore {
     return normalizeKeptSaying(parsed);
   }
 
-  /** Keeps `saying` unless there is one under its key, and gives the one there is. */
   keep(saying: KeptSaying, now: number): KeptSaying {
     this.#sql.exec("DELETE FROM sayings WHERE created_at < ?", now - KEPT_MS);
     this.#sql.exec(

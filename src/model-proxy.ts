@@ -1,7 +1,3 @@
-/**
- * Lets a test copy ask Anthropic through this Worker, which adds the owner's sign-in on the way out. The copy gets only a
- * token that is good for a while and for so many requests: whoever uploads a copy decides what its code does with it.
- */
 import { extractBearerToken, generateBearerToken, hashToken } from "./auth.ts";
 import type { Sql } from "./sql.ts";
 
@@ -14,17 +10,15 @@ export const LENT_REQUESTS = 2000;
 
 // pi-ai asks as a subscription's sign-in must only with a token that has "sk-ant-oat" in it.
 const TOKEN_PREFIX = "cloud-agents-lent-sk-ant-oat";
-/** `https://…/model-proxy/<owner>/api.anthropic.com`, as pi-ai uses message threads only with that host in the address. */
+// `https://…/model-proxy/<owner>/api.anthropic.com`, as pi-ai uses message threads only with that host in the address.
 const PROXY = /^\/model-proxy\/([^/]+)\/api\.anthropic\.com(\/.*)$/;
 const ENDPOINTS: ReadonlyMap<string, RegExp> = new Map([
   ["POST", /^\/v1\/messages(?:\/count_tokens)?$/],
   ["GET", /^\/v1\/models(?:\/[\w.-]+)?$/],
 ]);
 
-/** Other sign-ins, and what Cloudflare adds about the caller. */
 const HELD_BACK = /^(?:x-api-key|cookie|x-real-ip|x-forwarded-.*|cf-.*)$/;
 
-/** Where a request through the proxy goes: whose sign-in it asks for, still encoded, and the path at Anthropic. */
 export function proxiedModel({ pathname }: URL): { owner: string; path: string } | undefined {
   const [, owner, path] = PROXY.exec(pathname) ?? [];
   return owner === undefined || path === undefined ? undefined : { owner, path };
@@ -33,7 +27,6 @@ export function proxiedModel({ pathname }: URL): { owner: string; path: string }
 export const proxyAddress = (origin: string, owner: string): string =>
   `${origin}/model-proxy/${encodeURIComponent(owner)}/api.anthropic.com`;
 
-/** The owner's own sign-in for one request. A test copy that lends in turn has it go on to `baseUrl`. */
 export type ProxiedSignIn = { access: string; baseUrl?: string };
 export type LentUse = ProxiedSignIn | { refusal: "ended" | "used-up" | "signed-out" };
 
@@ -43,11 +36,10 @@ const REFUSALS = {
   "signed-out": "The service that lent this sign-in has no Anthropic subscription signed in.",
 };
 
-/** Anthropic's own form, which its clients read. */
+// Anthropic's own error form, which its clients read.
 const refuse = (status: number, type: string, message: string): Response =>
   Response.json({ type: "error", error: { type, message } }, { status });
 
-/** Sends `request` on to `path` at Anthropic with the sign-in that `signInFor` gives for its token. */
 export async function proxyModel(
   request: Request,
   path: string,
@@ -82,7 +74,6 @@ export async function proxyModel(
   return answered;
 }
 
-/** The tokens lent to test copies, of which only hashes are kept. */
 export class LentLogins {
   readonly #sql: Sql;
 
@@ -93,7 +84,6 @@ export class LentLogins {
       requests_left INTEGER NOT NULL)`);
   }
 
-  /** A token for `worker`, whose earlier one stays good until `replace`. */
   async issue(worker: string, now: number): Promise<{ token: string; expires: number }> {
     this.#sql.exec("DELETE FROM lent_logins WHERE until <= ?", now);
     const token = generateBearerToken(TOKEN_PREFIX);
@@ -108,7 +98,6 @@ export class LentLogins {
     return { token, expires };
   }
 
-  /** Ends every other token of `worker`, once it has `token`. */
   async replace(worker: string, token: string): Promise<void> {
     this.#sql.exec(
       "DELETE FROM lent_logins WHERE worker = ? AND token_hash != ?",
@@ -121,12 +110,10 @@ export class LentLogins {
     this.#sql.exec("DELETE FROM lent_logins WHERE token_hash = ?", await hashToken(token));
   }
 
-  /** Ends every token of `worker`. */
   revoke(worker: string): void {
     this.#sql.exec("DELETE FROM lent_logins WHERE worker = ?", worker);
   }
 
-  /** Counts one request with `token`; says why when it may not be made. */
   async use(token: string, now: number): Promise<"ended" | "used-up" | undefined> {
     const hash = await hashToken(token);
     const [counted] = this.#sql

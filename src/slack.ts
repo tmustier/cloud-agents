@@ -36,7 +36,6 @@ export type SlackApprovalAction = {
   userId: string;
   action: "allow" | "refuse";
   key: string;
-  /** The call that asked; a card from an older version does not say. */
   of?: AskingCall;
   responseUrl?: string;
   channel?: string;
@@ -65,9 +64,6 @@ type SlackInteractionReplyBody = {
   blocks?: Array<SlackBlock>;
 };
 
-/**
- * Verifies Slack's `v0=<hmac-sha256>` signature with a 5-minute replay window and constant-time comparison.
- */
 export async function verifySlackSignature(input: {
   signingSecret: string;
   timestamp: string | null;
@@ -266,8 +262,6 @@ export function parseSlackInteractionPayload(rawFormBody: string): SlackApproval
   return result;
 }
 
-/** What an agent tells its owner: its own Markdown, and how to answer it. */
-/** `text` as Slack shows it in `mrkdwn`, where `<…>` would be a link or a mention. */
 export function slackEscape(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
@@ -275,9 +269,7 @@ export function slackEscape(text: string): string {
 export function buildAlertBlocks(input: {
   agentName: string;
   text: string;
-  /** The agent on the page. */
   url?: string;
-  /** Its open questions, whose options become buttons. */
   asks?: { agentId: string; open: ReadonlyArray<Ask> };
 }): Array<SlackBlock> {
   const { agentId = "", open = [] } = input.asks ?? {};
@@ -329,7 +321,6 @@ export type SlackAnswer = {
   responseUrl?: string;
 };
 
-/** A press on an option of an agent's question; undefined for any other. */
 export function parseSlackAnswer(rawBody: string): SlackAnswer | undefined {
   let parsed: unknown;
   try {
@@ -454,7 +445,6 @@ export function buildApprovalResolvedBlocks(
   ];
 }
 
-/** The beginning of escaped Slack text, keeping each escape and Unicode code point whole. */
 function slackHead(text: string, most: number): string {
   const part = head(text, most);
   const amp = part.lastIndexOf("&");
@@ -568,7 +558,6 @@ export async function slackRespondToInteraction(input: {
   responseUrl: string;
   text: string;
   blocks?: Array<SlackBlock>;
-  /** Leaves the message with its other buttons as it is, and says `text` under it. */
   isBeside?: boolean;
 }): Promise<void> {
   const body: SlackInteractionReplyBody = {
@@ -585,7 +574,7 @@ export async function slackRespondToInteraction(input: {
   });
 }
 
-/** Slack refuses a section with a longer text. */
+// Slack refuses a section with a longer text.
 const MAX_SECTION = 3000;
 // agent-default (not a user rule): 2026-12-26 — leaves room for the arguments beside a long name.
 const MAX_NAME = 200;

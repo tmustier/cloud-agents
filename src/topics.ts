@@ -1,9 +1,7 @@
 import { isJsonObject } from "./parse.ts";
 
-/** Whose move a topic is: its owner's, nobody's yet, put off by its owner, or over. */
 export type TopicState = "yours" | "open" | "later" | "done";
 
-/** One of the things a conversation is about, and where it stands. */
 export type Topic = { title: string; state: TopicState; note?: string };
 
 export type Topics = { list: Array<Topic>; at: number };
@@ -33,7 +31,6 @@ function readTopic(value: unknown): Topic | Error {
     : { title: title.trim(), state, ...(said !== "" && { note: said }) };
 }
 
-/** Reads the arguments of `where_it_stands`: all topics from now on. Undefined when it only asks for them. */
 export function readTopics(args: unknown): Array<Topic> | Error | undefined {
   const given = isJsonObject(args) ? args["topics"] : undefined;
   if (given === undefined) {

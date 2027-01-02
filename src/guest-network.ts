@@ -3,16 +3,12 @@ import type { BrokenRequest } from "./guest-tunnel";
 import { guestTunnel } from "./guest-tunnel";
 import { formatError } from "./parse";
 
-/**
- * Where an agent's relay runs. Every frame crosses between it and the machine, so it belongs beside the machine, not
- * the agent. The name has the region in it, as Cloudflare places an object once, when it is first used.
- */
+// The name has the region in it, as Cloudflare places an object where it is first used.
 // agent-default (not a user rule): 2026-12-31 — E2B's and Sail's machines were 8–50 ms from Cloudflare's western US
 // sites, 57–100 ms from its eastern ones and 137–170 ms from London, where relays used to run beside the agents.
 const RELAY_REGION = "wnam";
 export const relayName = (agentId: string): string => `${RELAY_REGION}:${agentId}`;
 
-/** The agent's relay, or with `helper` one of the objects that make its upstream requests. */
 export const guestRelay = <Relay extends Rpc.DurableObjectBranded>(
   relays: DurableObjectNamespace<Relay>,
   agentId: string,
@@ -22,17 +18,14 @@ export const guestRelay = <Relay extends Rpc.DurableObjectBranded>(
     locationHint: RELAY_REGION,
   });
 
-/** Tells the guest's proxy to keep its output until the relay has it, for a provider that can lose some. */
 export const KEEP_OUTPUT = "keep-output";
 
 // https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections
 const OPEN_CONNECTIONS = 6;
 
-/**
- * Hands each upstream request to a helper object with a free connection. Were the relay to open them itself, a few
- * downloads that wait for room towards the machine would hold every connection it may have, and the one it needs to
- * write to the machine could never open: all of them would stand still.
- */
+// A Worker may have only OPEN_CONNECTIONS open at once. If the relay opened upstream requests itself, a few downloads
+// waiting for room towards the machine could hold all of them, and the connection that writes to the machine could
+// never open, so each request goes to a helper object with a free connection.
 export function spread(
   send: (request: Request, helper: number) => Promise<Response>,
 ): (request: Request, ended: Promise<void>) => Promise<Response> {
@@ -48,10 +41,6 @@ export function spread(
   };
 }
 
-/**
- * How a machine's tunnel ended: its error, or the proxy's exit code, and the last the proxy wrote to stderr.
- * `stopped` tells one that `stop` ended, as before a pause, from one that ended by itself.
- */
 export type GuestNetworkEnd = {
   ms: number;
   stopped: boolean;
@@ -148,7 +137,6 @@ function lifetime(closed: Promise<unknown>, cancel?: () => void): Response {
   );
 }
 
-/** Only the lifetime of the connection, not the traffic it carries, is visible to the Agent. */
 export async function serveGuestNetwork(
   process: MachineProcess,
   send: Parameters<typeof guestTunnel>[2],
@@ -158,10 +146,6 @@ export async function serveGuestNetwork(
   return lifetime(tunnel.closed, () => tunnel.stop());
 }
 
-/**
- * A machine's tunnel, kept while it works: whoever asks for the same machine again watches the one that is open,
- * so a caller that lost its view of it does not replace a proxy that still carries requests. Only `stop` ends it.
- */
 export class KeptGuestNetwork {
   #kept?: { readonly key: string; readonly tunnel: Promise<Tunnel> };
   readonly #ended: (key: string, end: GuestNetworkEnd) => void;
@@ -206,7 +190,7 @@ export class KeptGuestNetwork {
       const tunnel = await kept.tunnel.catch(() => undefined);
       if (tunnel !== undefined) {
         tunnel.stop();
-        // Returning ends the relay's call, and with it the kill still being sent to the machine.
+        // Returning ends the relay's RPC call, which cancels the kill still being sent to the machine.
         await Promise.race([
           tunnel.closed.catch(endsWithItsProcess),
           new Promise((resolve) => {
@@ -374,7 +358,6 @@ export class GuestNetwork {
     session.failure.abort(error);
     session.ready.resolve();
   }
-  /** Ends the tunnel of this machine, or of the one in use, also when this object never saw it open. */
   async disconnect(id?: string) {
     const session = this.#session;
     this.#session = undefined;

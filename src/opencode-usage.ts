@@ -13,7 +13,6 @@ const WINDOWS = [
   { name: "monthly", hours: 30 * 24 },
 ];
 
-/** What OpenCode says of the Go subscription that `key` belongs to. A key without one has no windows. */
 export async function openCodeGoUsage(key: string, now: number): Promise<PlanLimits | undefined> {
   const response = await fetch(USAGE, {
     headers: { accept: "application/json", authorization: `Bearer ${key}` },

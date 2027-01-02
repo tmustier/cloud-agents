@@ -3,24 +3,19 @@ export const REPEATED_CHARS = 2000;
 // agent-default (not a user rule): 2026-12-29 — the longest piece among those nine had 17 characters, and repeated lines of a log up to 200.
 const LONGEST_PIECE = 200;
 
-/** The length of the piece that `text` repeats from `at` on, if it is short. */
 function pieceAt(text: string, at: number): number | undefined {
   const start = text.slice(at, at + LONGEST_PIECE);
   const piece = text.slice(at + 1, at + 2 * LONGEST_PIECE).indexOf(start) + 1;
   return start.length === LONGEST_PIECE && piece > 0 ? piece : undefined;
 }
 
-/** Whether `text` is one short piece over and over. */
 export function isOnePiece(text: string): boolean {
   const piece = pieceAt(text, 0);
   return piece !== undefined && text.startsWith(text.slice(piece));
 }
 
-/**
- * `text`, with a long run of one short piece written as the piece and how often it comes. Such a run throws models off:
- * after a command that printed one word 9000 times, Claude Opus 5.6 gave no answer in 6 of 10 tries, and once it
- * wrote that word until its output limit.
- */
+// After a command that printed one word 9000 times, Claude Opus 5.6 gave no answer in 6 of 10 tries, and once it
+// wrote that word until its output limit.
 export function withoutLongRuns(text: string): string {
   let kept = "";
   let from = 0;

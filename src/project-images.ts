@@ -2,13 +2,10 @@ import type { ProjectImage } from "./project-image";
 import type { SandboxProvider } from "./sandbox-provider";
 import type { Sql } from "./sql";
 
-/** A project image, and what it is the workspace of. */
 export type KeptProjectImage = ProjectImage & {
   repo: string;
   branch: string;
-  /** Machines of another may have other versions of what setup uses. */
   provider: SandboxProvider;
-  /** When the first setup in it ran on a clean checkout; later ones on top of that keep it. */
   begunAt: number;
   savedAt: number;
 };
@@ -18,7 +15,6 @@ export type ProjectImages = { generation: number; image?: KeptProjectImage };
 // agent-default (not a user rule): 2026-12-26 — as in Amp: after this long a repository is set up from scratch.
 const MAX_AGE_MS = 72 * 60 * 60_000;
 
-/** The images of repositories agents were started on, and which agents need which. */
 export class ProjectImageStore {
   readonly #sql: Sql;
 
@@ -31,7 +27,6 @@ export class ProjectImageStore {
          saved_at INTEGER NOT NULL, is_forgotten INTEGER NOT NULL DEFAULT 0, image TEXT NOT NULL)`,
       `CREATE TABLE IF NOT EXISTS project_image_uses (
          image_id TEXT NOT NULL, agent_id TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (agent_id, image_id))`,
-      // Counts how often each repository's setups were forgotten; '' is for all of them.
       `CREATE TABLE IF NOT EXISTS project_setup_resets (
          repo TEXT PRIMARY KEY COLLATE NOCASE, count INTEGER NOT NULL)`,
     ]) {
@@ -39,7 +34,6 @@ export class ProjectImageStore {
     }
   }
 
-  /** Those that new agents start from: the latest of each branch on each provider. */
   list(): Array<KeptProjectImage> {
     return this.#sql
       .exec<{ image: string }>(
@@ -56,10 +50,6 @@ export class ProjectImageStore {
       });
   }
 
-  /**
-   * What a new agent starts from, which is then kept for it: its branch's image, or the repository's latest. Ask
-   * before its workspace is prepared, as `keep` wants to know which generation that is of.
-   */
   take(agentId: string, repo: string, branch: string, provider: SandboxProvider): ProjectImages {
     const generation = this.#generation(repo);
     const images = this.list().filter((one) => one.repo === repo && one.provider === provider);
@@ -71,7 +61,6 @@ export class ProjectImageStore {
     return { generation, image };
   }
 
-  /** False, and nothing kept, when the repository's setups were forgotten since `generation`. */
   keep(agentId: string, image: KeptProjectImage, generation: number): boolean {
     if (this.#generation(image.repo) !== generation) {
       return false;
@@ -90,7 +79,6 @@ export class ProjectImageStore {
     return true;
   }
 
-  /** The agent's backups from before `at`, which may have needed an image, are gone. */
   release(agentId: string, at: number): void {
     this.#sql.exec(
       "DELETE FROM project_image_uses WHERE agent_id = ? AND used_at < ?",
@@ -99,7 +87,6 @@ export class ProjectImageStore {
     );
   }
 
-  /** Those that no agent needs and none will start from. */
   unused(): Array<string> {
     const current = new Set(this.list().map(({ id }) => id));
     return this.#sql
@@ -132,7 +119,6 @@ export class ProjectImageStore {
       .reduce((sum, { count }) => sum + count, 0);
   }
 
-  /** Has the repository, or every one, set up from scratch next time, whatever is being set up now; how many images that forgets. */
   forget(repo?: string): number {
     this.#sql.exec(
       `INSERT INTO project_setup_resets (repo, count) VALUES (?, 1)

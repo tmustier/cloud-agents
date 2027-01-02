@@ -1,7 +1,6 @@
 import listed from "./connector-directory.json" with { type: "json" };
 import type { Connector } from "./connector-policy";
 
-/** An MCP server that is connected with a press. */
 export type Service = {
   readonly id: string;
   readonly name: string;
@@ -11,10 +10,8 @@ export type Service = {
   readonly free?: ReadonlyArray<string>;
 };
 
-/** A service that turns us away, so that looking for it says why. */
 export type ClosedService = { readonly name: string; readonly why: string };
 
-/** Where the owner makes the app that their sign-ins to a provider go through, for one that registers none by itself. */
 export const APPS = {
   google: {
     name: "Google",
@@ -81,10 +78,9 @@ const GOOGLE: ReadonlyArray<Service> = [
   ]),
 ];
 
-/** Each of these led to its sign-in, or connected without one, from a Worker on 2026-12-27. */
+// Each of these led to its sign-in, or connected without one, from a Worker on 2026-12-27.
 export const SERVICES: ReadonlyArray<Service> = [...GOOGLE, ...listed];
 
-/** The names of the built-in connectors, whose rules are in `connector-policy.ts`. */
 const BUILT_IN = [
   { id: "granola", name: "Granola", about: "Meeting notes and transcripts" },
   { id: "linear", name: "Linear", about: "Issues and projects" },
@@ -108,11 +104,9 @@ const CLOSED: ReadonlyArray<ClosedService> = [
   { name: "GitHub", why: "Agents already use GitHub with the key under Keys." },
 ];
 
-/** A service as people know it; its id for a server that its owner added. */
 export const serviceName = (id: string): string =>
   [...BUILT_IN, ...SERVICES].find((one) => one.id === id)?.name ?? id;
 
-/** Its service, and which of the owner's accounts there when they gave it a name. */
 export const accountName = ({
   id,
   service,
@@ -120,7 +114,6 @@ export const accountName = ({
 }: Pick<Connector, "id" | "service" | "account">): string =>
   `${serviceName(service ?? id)}${account === undefined ? "" : ` (${account})`}`;
 
-/** What the page shows: every service by name, and why some can't be connected. */
 export function directory() {
   const services = [
     ...BUILT_IN,

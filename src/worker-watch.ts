@@ -1,4 +1,3 @@
-/** What a Cloudflare alert about a failing Worker says. Pure, so tests can use it. */
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
@@ -6,7 +5,6 @@ export type WorkerIssue = { id: string; workers: Array<string>; text: string };
 
 const WORKER_NAME = /^[a-z0-9_][a-z0-9_-]*$/;
 
-/** The issues page of a Worker, in whichever account is signed in. */
 export function workerIssuesUrl(worker: string): string {
   return `https://dash.cloudflare.com/?to=/:account/workers/services/view/${worker}/production/issues`;
 }
@@ -16,7 +14,7 @@ export function parseWorkerName(text: string): string | undefined {
   return WORKER_NAME.test(name) ? name : undefined;
 }
 
-/** Undefined for anything else Cloudflare sends, such as the test of a new destination. */
+// Cloudflare also sends other payloads, such as the test of a new destination.
 export function readWorkerIssue(payload: JsonObject): WorkerIssue | undefined {
   const { alert_type: type, event_id: id, data } = payload;
   const issue = isJsonObject(data) ? data["issue"] : undefined;

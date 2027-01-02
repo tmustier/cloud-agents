@@ -41,7 +41,6 @@ export async function queryDuringRollout(
   return { ...(await connect().read(query)), notCopied };
 }
 
-/** One queue per owner, outside the Sessions object so a CPU reset loses only the in-flight SQL call. */
 export class SessionQueries {
   #ready: Promise<void> = Promise.resolve();
   #copying: Promise<Array<string>> | undefined;

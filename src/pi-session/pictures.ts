@@ -1,6 +1,6 @@
 import type { Conversation, EntryRecord, Harness } from "@earendil-works/pi-durable";
 
-/** `target` with some members replaced. A class with private fields only works as its own `this`. */
+// A class with private fields only works as its own `this`, so this is a proxy rather than a copy.
 function overriding<T extends object>(target: T, members: Partial<T>): T {
   return new Proxy(target, {
     get: (_, key) => {
@@ -12,7 +12,7 @@ function overriding<T extends object>(target: T, members: Partial<T>): T {
   });
 }
 
-/** `durable` as Pi reads it: Pi asks for one entry alone to show a picture in it, which then needs its data. */
+// Pi reads one entry alone to show a picture in it, which then needs its data.
 export function withPictures(
   durable: Harness,
   withImageData: (entry: EntryRecord) => Promise<EntryRecord>,

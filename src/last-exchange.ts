@@ -13,7 +13,6 @@ const CHECKER = /^\[source=check author=([^\]\n]*) requester=[^\]\n]*\]\n/;
 
 export type Entry = Pick<EntryRecord, "kind" | "data" | "model">;
 
-/** Older chats hold notes from a second reader, which sent an agent back to its answer; Pi kept them as a user's message without data. */
 export function checkerOf({ kind, model }: Entry): { source: "check"; author: string } | undefined {
   const message = kind === "pi.user" ? model?.[0] : undefined;
   const author = message === undefined ? undefined : CHECKER.exec(wordsOf(message))?.[1];
@@ -31,7 +30,6 @@ const clip = (text: string) =>
     ? text
     : `${head(text, MAX_TEXT / 2)}\n[… cut …]\n${tail(text, MAX_TEXT / 2)}`;
 
-/** Keeps what a conversation says from closing the tag it stands in. */
 const quoted = (text: string) => text.replaceAll("<", "&lt;");
 
 export const part = (name: string, text: string) => `<${name}>\n${quoted(text)}\n</${name}>`;
@@ -50,15 +48,12 @@ function shownIn(message: AssistantMessage): Array<string> {
 }
 
 export type Exchange = {
-  /** The last few messages before the one the agent was woken with, oldest first. */
   before: Array<string>;
   woken: string;
   answer: string;
-  /** What the agent sent beside its answer. */
   shown: Array<string>;
 };
 
-/** The end of a conversation, from its newest entry back; undefined when that is no answer. */
 export async function lastExchange(
   newestFirst: AsyncIterable<Entry>,
 ): Promise<Exchange | undefined> {

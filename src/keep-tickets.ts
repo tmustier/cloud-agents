@@ -21,7 +21,6 @@ function parseKeepIn(stored: string): KeepIn | undefined {
     : undefined;
 }
 
-/** Where each secret goes that an agent has the platform take off a page, and which ones each agent had it take. */
 export class KeepTickets {
   readonly #sql: Sql;
 
@@ -38,7 +37,6 @@ export class KeepTickets {
       agent_id TEXT NOT NULL, goes TEXT NOT NULL, PRIMARY KEY (agent_id, goes))`);
   }
 
-  /** What the agent's sandbox hands in the value with, once. */
   issue(agentId: string, to: KeepIn, now: number, approved = false): string {
     this.#sql.exec("DELETE FROM keep_tickets WHERE until <= ?", now);
     const ticket = crypto.randomUUID();
@@ -82,7 +80,6 @@ export class KeepTickets {
     );
   }
 
-  /** What `agentId` had taken, whose values are struck out of what its tools print. */
   keptBy(agentId: string): Array<KeepIn> {
     return this.#sql
       .exec<{ goes: string }>("SELECT goes FROM kept_by WHERE agent_id = ?", agentId)

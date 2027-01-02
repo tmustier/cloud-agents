@@ -20,7 +20,6 @@ const FRAME_LIMITS = new Map<string, number>([
 type Reply = "H" | "D" | "X" | "E" | "T" | "B" | "t" | "b" | "C" | "A" | "R";
 
 type Budget = (bytes: number) => Promise<void> | undefined;
-/** A request that failed on our side of the tunnel, not one the guest gave up on. */
 export type BrokenRequest = { host: string; bytes: number; ms: number; error: unknown };
 
 type Input = Pick<ReadableStreamDefaultReader<Uint8Array>, "read">;
@@ -29,10 +28,6 @@ type Input = Pick<ReadableStreamDefaultReader<Uint8Array>, "read">;
 const ACKNOWLEDGE = 4 * 1024 * 1024;
 const MARK = 16;
 
-/**
- * Has the guest send again what its provider lost, which `marksLoss` shows as an empty chunk: names how many bytes
- * arrived before the gap and a random mark, and goes on after that mark, as the guest then continues from there.
- */
 export function refilled(
   input: Input,
   tell: (type: "A" | "R", payload: Buffer) => void,
@@ -284,7 +279,7 @@ function responseHead(response: Response) {
   );
 }
 
-/** How many bytes the body must have. A compressed one has been unpacked, so its length says nothing. */
+// fetch has unpacked a compressed body, so its content-length doesn't give its length.
 function promisedLength(headers: Headers): number | undefined {
   const length = headers.get("content-length");
   return length === null || headers.has("content-encoding") || !/^\d+$/.test(length)
@@ -435,11 +430,9 @@ type TunnelPhase = "handshaking" | "open" | "closed";
 export function guestTunnel(
   input: ReadableStream<Uint8Array>,
   output: WritableStream<Uint8Array>,
-  /** `ended` resolves once nothing more is read from the response. */
   send: (request: Request, ended: Promise<void>) => Promise<Response>,
   budget?: Budget,
   broken?: (request: BrokenRequest) => void,
-  /** For a guest told to keep its output; hears after how many bytes some of it was lost. */
   lost?: (received: number) => void,
 ) {
   const ready = Promise.withResolvers<void>();

@@ -1,9 +1,7 @@
 import { formatError } from "./parse";
 
-/**
- * Asks a Durable Object again when a deploy reset it before it answered. `read` makes its own stub, as one that saw the
- * reset stays broken. Only for what may be asked twice: the error doesn't say whether a write was kept.
- */
+// A Durable Object stub that saw a reset stays broken, so `read` makes its own. The error doesn't say whether a write
+// was kept, so this is only for what may be asked twice.
 export async function readThroughDeploy<T>(read: () => Promise<T>): Promise<T> {
   try {
     return await read();

@@ -10,14 +10,12 @@ export type PlanModel = {
   efforts?: Array<string>;
 };
 
-/** What a plan offers. `efforts` are the CLI's thinking levels, once a session of it told them. */
 export type PlanModels = {
   models: Array<PlanModel>;
   efforts?: Array<string>;
   contextWindow?: number;
 };
 
-/** Leaves the model to the CLI, which works before it is known what a plan has. */
 export const DEFAULT_CHOICE = "default";
 
 const DEFAULT_MODEL: PlanModel = { id: DEFAULT_CHOICE, name: "Antigravity's own choice" };
@@ -68,7 +66,7 @@ function modelOf(
   };
 }
 
-/** `agy models` lists a model once for each effort, as `gemini-helium-low`; a session takes only `gemini-helium`. */
+// `agy models` lists a model once for each effort, as `gemini-helium-low`; a session takes only `gemini-helium`.
 function withoutEffort({ id, name }: PlanModel): PlanModel {
   const model = /^(.+)-(none|low|medium|high|xhigh|max)$/.exec(id);
   const named = /^(.+) \((none|low|medium|high|xhigh|max)\)$/i.exec(name);
@@ -79,10 +77,7 @@ function withoutEffort({ id, name }: PlanModel): PlanModel {
     : { id, name };
 }
 
-/**
- * The models in what `agy models` printed. How it prints them is not documented, so this takes the first column of each
- * line that is not a sentence; `offeredIn` replaces it once a session told them.
- */
+// How `agy models` prints its list isn't documented, so this takes the first column of each line that isn't a sentence.
 export function printedModels(printed: string): Array<PlanModel> {
   const models = printed.split("\n").flatMap((line) => {
     const [id = "", name = ""] = line
@@ -97,7 +92,6 @@ export function printedModels(printed: string): Array<PlanModel> {
   return [...new Map(models.map((model) => [model.id, model])).values()];
 }
 
-/** What a session of the CLI offers, keeping known per-model limits and efforts from `previous`. */
 export function offeredIn(
   options: ReadonlyArray<BridgeOption>,
   previous?: PlanModels,
@@ -129,7 +123,6 @@ export function offeredIn(
   };
 }
 
-/** Records the context window size reported by `usage_update` for `modelId`. */
 export function withContextWindow(plan: PlanModels, modelId: string, size: number): PlanModels {
   if (!Number.isInteger(size) || size <= 0) {
     return plan;
@@ -152,7 +145,6 @@ export function withContextWindow(plan: PlanModels, modelId: string, size: numbe
   return { ...plan, models, contextWindow };
 }
 
-/** The models to choose from: the CLI's own choice, those of `plan`, and `chosen` even when it is not known to be one. */
 export function planModels(
   { models, efforts, contextWindow }: PlanModels,
   chosen?: string,

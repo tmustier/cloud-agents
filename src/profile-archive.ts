@@ -14,7 +14,7 @@ export function archiveSize(size: number): number {
   return size + Math.ceil(size / CHUNK) * TAG;
 }
 
-/** Each save gets a new AES-GCM key; the nonce is the frame number under that key. */
+// Each save gets a new AES-GCM key, so the frame number is a safe nonce.
 export async function profileArchive(
   mode: "encrypt" | "decrypt",
   secret: string | undefined,

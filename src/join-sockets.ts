@@ -7,7 +7,6 @@ type Frame = string | ArrayBuffer;
 
 type BridgePhase = "connecting" | "open" | "closed";
 
-/** Passes messages until either socket ends. Only client frames are filtered; undefined drops a frame. */
 export function joinSockets(
   client: WebSocket,
   upstream: WebSocket,

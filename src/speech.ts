@@ -28,7 +28,7 @@ const READY_POLL_MS = 250;
 // agent-default (not a user rule): 2026-12-28 — 1 vCPU + 6 GiB RAM gives 12-18x real-time on AVX-512 VNNI.
 const INSTANCE = "standard-2";
 
-/** Room name matching pi-speech's `^p2-[A-Za-z0-9_-]{3,160}$`. */
+// pi-speech accepts room names that match `^p2-[A-Za-z0-9_-]{3,160}$`.
 export function roomName(owner: string, agentId: string): string {
   const hash = createHash("sha256").update(`${owner}/${agentId}`).digest("hex").slice(0, 40);
   return `p2-ca-${hash}`;
@@ -62,7 +62,6 @@ export type SpeechEvent =
 
 export const INITIAL_SPEECH_PHASE: SpeechPhase = { kind: "stopped" };
 
-/** Reconstructs the speech container phase after a DO restart from live container state and KV. */
 export function recoverSpeechPhase(
   running: boolean,
   persistedToken: string | undefined,
@@ -72,7 +71,6 @@ export function recoverSpeechPhase(
     : INITIAL_SPEECH_PHASE;
 }
 
-/** Pure transition function for Speech container startup, health polling, readiness, and failure. */
 export function transitionSpeech(state: SpeechPhase, event: SpeechEvent): SpeechPhase {
   switch (event.kind) {
     case "beginStart":
@@ -115,12 +113,10 @@ export function transitionSpeech(state: SpeechPhase, event: SpeechEvent): Speech
   }
 }
 
-/** Shared pi-speech container DO: serves STT/TTS rooms, voice list and voice samples. */
 export class Speech extends DurableObject<Env> {
   #phase: SpeechPhase = INITIAL_SPEECH_PHASE;
   #starting?: Promise<string>;
 
-  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
   revision(): string {
     return REVISION;
   }

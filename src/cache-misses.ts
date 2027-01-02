@@ -2,12 +2,6 @@ import type { CacheAlerts } from "./cost-settings";
 import type { WarmRule } from "./keep-warm";
 import type { Sql } from "./sql";
 
-/**
- * Why a provider read again, at the full price, what the request before had sent: its cache had run out (`expired`),
- * the start of the chat had changed (`compaction`, `pictures` left out to make room, `instructions`, `tools`), another
- * `model` or thinking level answered, the provider's client was started anew and read it all again (`restarted`, as
- * the Antigravity CLI does), or none of these (`other`).
- */
 export const MISS_CAUSES = [
   "expired",
   "compaction",
@@ -24,11 +18,9 @@ export type MissCause = (typeof MISS_CAUSES)[number];
 export type Missed = {
   times: number;
   tokens: number;
-  /** In dollars, what they cost beyond reading them from the cache, at the prices of the provider's API. */
   cost: number;
 };
 
-/** `renewed`: what requests read only to keep a cache warm. `saved`: what an agent then read from it, and not anew. */
 export const WARMTH = ["renewed", "saved"] as const;
 
 export type Warmth = (typeof WARMTH)[number];
@@ -52,13 +44,10 @@ export type MissRow = OfDay & { cause: MissCause };
 export type WarmRow = OfDay & { kind: Warmth };
 export type Booked = { missed: Array<MissRow>; warmth: Array<WarmRow> };
 
-/** What `GET /usage-report` says of them. */
 export type MissReport = {
-  /** When recording began. */
   since: number;
   rows: Array<MissRow>;
   alerts: CacheAlerts;
-  /** How caches are kept warm, and what came of it. */
   warm?: { isOn: boolean; rows: Array<WarmRow>; rules: Array<WarmRule> };
 };
 
@@ -67,13 +56,8 @@ const isWarmth = (value: string): value is Warmth => WARMTH.some((kind) => kind 
 
 const MISSED = "times INTEGER NOT NULL, tokens INTEGER NOT NULL, cost REAL NOT NULL";
 
-/**
- * The first day whose misses of the Antigravity CLI are counted. Before it the bridge counted a steered turn's tokens
- * as many times as it had requests, and some answers took several requests, so misses could not be told.
- */
 export const ANTIGRAVITY_COUNTED_FROM = "2027-01-03";
 
-/** Control's record of them, by the owner's day, agent, model and cause. */
 export class MissLedger {
   readonly #sql: Sql;
 
@@ -87,7 +71,6 @@ export class MissLedger {
       PRIMARY KEY (day, agent_id, model, cause)) WITHOUT ROWID`);
   }
 
-  /** Books on `day` what `totals`, all the agent has missed so far, adds to its last report; false when nothing. */
   record(agentId: string, totals: MissesByModel, day: string): boolean {
     const last = new Map(
       this.#sql
@@ -133,7 +116,6 @@ export class MissLedger {
     return isNew;
   }
 
-  /** What `owner`'s agents missed from `first` to `last`, and what keeping their caches warm did. */
   between(owner: string, first: string, last: string): Booked {
     const missed: Array<MissRow> = [];
     const warmth: Array<WarmRow> = [];
@@ -160,10 +142,8 @@ export class MissLedger {
   }
 }
 
-/** What a provider was sent, and how much of it its cache held. */
 export type Sent = { tokens: number; cached: number };
 
-/** Without `renewed`, which was read to keep a cache warm and would make the rate look better than the work's. */
 export function sentIn(
   usages: Iterable<{ input: number; cacheRead: number; cacheWrite: number }>,
   renewed = 0,
@@ -176,10 +156,6 @@ export function sentIn(
   return sent;
 }
 
-/**
- * What a provider's `sent` of `today` so far calls for. One look is enough for as long as its hit rate stays low:
- * `told` is the day the owner last heard of it, until the rate has `recovered`.
- */
 export function lookFor(
   { tokens, cached }: Sent,
   today: string,

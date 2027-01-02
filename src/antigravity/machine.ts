@@ -8,14 +8,13 @@ const DIR = "/root/.antigravity-bridge";
 const BRIDGE = `node ${DIR}/bridge.mjs`;
 const MEMORY_URL = `https://${ENVIRONMENT_HOST}${MEMORY_PATH}`;
 
-/** Gives a new machine what the CLI remembered on the last one. Without it the CLI is told the conversation anew. */
 const TAKE_MEMORY = `if [ ! -e ${DIR}/state.json ] &&
   curl -fsS --noproxy '*' --cacert ${CA} --retry 3 -o /run/antigravity-memory ${MEMORY_URL} 2>/dev/null; then
   tar --zstd -xf /run/antigravity-memory -C /root || rm -f ${DIR}/state.json
 fi
 rm -f /run/antigravity-memory`;
 
-// The desktop's launcher ends the proxy when the owner turns routing off, and finds a running one by this command line.
+// The desktop's launcher finds a running proxy by this command line, to end it when the owner turns routing off.
 const KEEP_PROXY = `while pgrep -fx "${BRIDGE}" >/dev/null; do
   if ! curl -fsS -m 2 ${PROXY}/ready >/dev/null 2>&1; then
     if [ -x /usr/local/sbin/browser-proxy ]; then
@@ -27,10 +26,6 @@ const KEEP_PROXY = `while pgrep -fx "${BRIDGE}" >/dev/null; do
   sleep 5
 done`;
 
-/**
- * Bash that leaves the bridge running on this machine with the CLI signed in as its owner. Prints `RUNNING` when the
- * one `BRIDGE_KEPT` is the token of still runs, `OK` after starting another, or `FAILED` and why.
- */
 export const START_BRIDGE = `answers() { curl -fsS -m 2 -H "Authorization: Bearer $1" http://127.0.0.1:${BRIDGE_PORT}/health >/dev/null 2>&1; }
 if [ -n "$BRIDGE_KEPT" ] && answers "$BRIDGE_KEPT"; then echo RUNNING; exit 0; fi
 ${WITH_AGY}
@@ -55,7 +50,7 @@ for _ in $(seq 100); do
 done
 echo "FAILED The bridge to the Antigravity CLI did not start: $(tail -n 1 out.log | cut -c1-200)"`;
 
-// Over SSH the CLI reads its sign-in from its file, as in bridge.mjs. It speaks to its server without a model here.
+// Over SSH the CLI reads its sign-in from its file, as in bridge.mjs. Reading its limits uses no model.
 const LIMITS = `${WITH_AGY}
 export SSH_CONNECTION="127.0.0.1 0 127.0.0.1 22"
 cd /tmp && timeout 30 ${AGY} --no-server usage --json 2>/dev/null`;
@@ -63,31 +58,22 @@ cd /tmp && timeout 30 ${AGY} --no-server usage --json 2>/dev/null`;
 export type KeptBridge = {
   token: string;
   epoch: string;
-  /** Of the bridge's code. */
   version: string;
-  /** The turn that was asked for and has not been seen to end. */
   open?: string;
-  /** The event that ended the last turn whose failure the chat shows. */
   failure?: number;
-  /** The CLI has to take its owner's sign-in anew. */
   isStale?: boolean;
 };
 
 export type BridgeHost = {
-  /** What the bridge's port answers; undefined when the machine sleeps or nothing listens there. */
   visit: (port: number, request: Request) => Promise<Response | undefined>;
-  /** Runs bash in the workspace, waking the machine; what it printed. */
   run: (script: string, env: Record<string, string>) => Promise<string>;
-  /** Hears of each request: the CLI works on the machine by itself, which keeps it awake and changes its files. */
   used: () => void;
-  /** The token of the bridge that was started last. Only the agent's object has it. */
   kept: { get: () => KeptBridge | undefined; put: (kept: KeptBridge) => void };
 };
 
 const randomHex = (bytes: number): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
 
-/** What the Worker may ask of the bridge in `code` (`PROTOCOL` in bridge.mjs). */
 export function protocolOf(code: string): number | undefined {
   const found = /^const PROTOCOL = (\d+);$/m.exec(code)?.[1];
   return found === undefined ? undefined : Number(found);
@@ -106,7 +92,6 @@ export type BridgeMachinePhase =
 
 type BootState = { ticket: string | undefined };
 
-/** The bridge on an agent's machine: started when it is not there, with a token only the agent's object knows. */
 export class BridgeMachine {
   readonly #host: BridgeHost;
   #boot: { readonly state: BootState; readonly ready: Promise<Bridge> } | undefined;
@@ -149,7 +134,6 @@ export class BridgeMachine {
     }
   }
 
-  /** The bridge started as `epoch`, if no other was started since. */
   known(epoch: string): Bridge | undefined {
     const kept = this.#host.kept.get();
     return kept?.epoch === epoch ? this.#bridgeOf(kept) : undefined;
@@ -167,7 +151,6 @@ export class BridgeMachine {
 
   #sourceVersion: Promise<string> | undefined;
 
-  /** The bridge for the next turn, once a stop that is under way is over: started if it does not run as it should. */
   async bridge(): Promise<Bridge> {
     await this.#waitForStop();
     const firstBoot = this.#inFlightBoot();
@@ -180,7 +163,7 @@ export class BridgeMachine {
     if (kept !== undefined && kept.isStale !== true) {
       const bridge = this.#bridgeOf(kept);
       const health = await bridge.health().catch(() => undefined);
-      // A new agy mostly reads all of the conversation anew, so newer code of the same protocol waits for a cold cache.
+      // A new agy process mostly reads the whole conversation again, so a newer bridge with the same protocol waits for a cold cache.
       if (
         health !== undefined &&
         (kept.version === version ||
@@ -253,12 +236,10 @@ export class BridgeMachine {
     return this.#bridgeOf(next);
   }
 
-  /** What the CLI prints of its plan's limits. */
   limits(): Promise<string> {
     return this.#host.run(LIMITS, {});
   }
 
-  /** Has the next turn start the CLI again with the sign-in its owner has by then. */
   signInAgain(): void {
     this.#change({ isStale: true });
   }
@@ -287,7 +268,6 @@ export class BridgeMachine {
     }
   }
 
-  /** Cancels the CLI's turn if one is open, which nobody waits for any more. */
   async stopTurn(): Promise<void> {
     const kept = this.#host.kept.get();
     if (kept?.open === undefined) {
@@ -302,7 +282,6 @@ export class BridgeMachine {
     }
   }
 
-  /** Stops the CLI's turn beside the agent's own run, which `abort` ends. The next turn waits for the CLI's. */
   async stopWith<T>(abort: Promise<T>): Promise<T> {
     const prev = this.#stop ?? Promise.resolve();
     const stopping = prev.then(() => this.stopTurn());

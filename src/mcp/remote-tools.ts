@@ -543,7 +543,6 @@ function encodeReposQuery(repos: ReadonlyArray<string> | undefined): string {
   return `?${params.toString()}`;
 }
 
-/** Creates the Worker-backed tools, 8 remote resources, and 6 prompts shared by stdio and Worker HTTP MCP. */
 export function createRemoteSurface(
   api: ApiClient,
   options: RemoteSurfaceOptions = {},

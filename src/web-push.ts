@@ -6,16 +6,12 @@
 import { shortened } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
-/** What a browser gives the page when it subscribes. */
 export type PushDevice = { endpoint: string; p256dh: string; auth: string };
 
-/** `publicKey` is what browsers subscribe with; `privateKey` signs what is sent to them. */
 export type PushKeys = { publicKey: string; privateKey: JsonWebKey };
 
-/** How a push service took a message; `gone` when the browser no longer subscribes. */
 export type Pushed = "delivered" | "gone" | "refused" | "failed";
 
-/** The push services of Chrome, Safari, Firefox and Edge. Anything else is not a browser's subscription. */
 const SERVICES = [
   /^fcm\.googleapis\.com$/,
   /^[\w-]+\.push\.apple\.com$/,
@@ -29,7 +25,7 @@ const SIGNING = { name: "ECDSA", namedCurve: "P-256" };
 const KEPT_SECONDS = 86_400;
 // agent-default (not a user rule): 2026-12-26 — RFC 8292 allows a day at most.
 const SIGNED_SECONDS = 12 * 3600;
-/** RFC 8188's record size, which one message stays under. */
+// RFC 8188's record size, which one message stays under.
 const RECORD = 4096;
 // agent-default (not a user rule): 2026-12-26 — keeps a message well inside one record, whatever its letters.
 export const MOST_PUSHED = 900;
@@ -51,7 +47,6 @@ export function toBase64Url(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(text).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-/** Undefined for what is not base64url. */
 export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> | undefined {
   if (!/^[\w-]*$/.test(text)) {
     return undefined;
@@ -80,7 +75,6 @@ async function pointOf(key: CryptoKey): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(raw);
 }
 
-/** A browser's subscription as the page sent it, if it is one at a known push service. */
 export function parsePushDevice(body: JsonObject): PushDevice | undefined {
   const { endpoint, p256dh, auth } = body;
   if (typeof endpoint !== "string" || typeof p256dh !== "string" || typeof auth !== "string") {
@@ -120,7 +114,6 @@ async function derived(
   return crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, bytes * 8);
 }
 
-/** `text` as only `device` can read it. `using` fixes what is otherwise made anew for each message. */
 export async function sealed(
   text: string,
   device: PushDevice,
@@ -153,7 +146,6 @@ export async function sealed(
   return joined(salt, size, Uint8Array.of(ours.length), ours, new Uint8Array(cipher));
 }
 
-/** Tells `endpoint`'s push service who sends: `subject` is where it can reach them, a `mailto:` or `https:` address. */
 export async function signedBy(
   keys: PushKeys,
   endpoint: string,
@@ -172,7 +164,6 @@ export async function signedBy(
   return `vapid t=${said}.${toBase64Url(signature)}, k=${keys.publicKey}`;
 }
 
-/** The request that has `device`'s push service hand it `text`. */
 export async function pushRequest(
   device: PushDevice,
   text: string,
@@ -193,7 +184,6 @@ export async function pushRequest(
   });
 }
 
-/** What a push service's answer means for the message and for the subscription. */
 export function pushedBy(status: number): Pushed {
   if (status >= 200 && status < 300) {
     return "delivered";
@@ -204,7 +194,6 @@ export function pushedBy(status: number): Pushed {
   return status === 429 || status >= 500 ? "failed" : "refused";
 }
 
-/** A question usually ends the answer. Direct alerts lead with the main point; failures include the reason below it. */
 export function pushedWords(text: string, kind: "outcome" | "message" = "outcome"): string {
   const parts = text
     .split(/\n{2,}/)

@@ -1,20 +1,15 @@
-/** Secrets the platform types into a web page for an agent, which never reads them. Pure, so tests can use it. */
 import { isJsonObject } from "./parse.ts";
 
 export type Card = {
   number: string;
-  /** Two digits. */
   month: string;
-  /** Four digits. */
   year: string;
   code: string;
   name: string;
 };
 
-/** What a typed secret is: a payment card, or one line of text such as a passport number. */
 export type TypedForm = "card" | "text";
 
-/** One field of a card, for a form that Chrome can't fill as a whole. */
 export const CARD_PARTS = ["number", "expiry", "month", "year", "code", "name"] as const;
 export type CardPart = (typeof CARD_PARTS)[number];
 
@@ -77,18 +72,15 @@ export function parseCard(value: string): Card {
   return { number, month, year, code, name };
 }
 
-/** How a card is named without giving it away, such as "Visa ending 4242". */
 export function cardLabel({ number }: Card): string {
   const brand = BRANDS.find(([pattern]) => pattern.test(number))?.[1] ?? "Card";
   return `${brand} ending ${number.slice(-4)}`;
 }
 
-/** What is typed into one field of a card form. */
 function cardPart(card: Card, part: CardPart): string {
   return part === "expiry" ? `${card.month}${card.year.slice(-2)}` : card[part];
 }
 
-/** Throws unless `value` is one line. */
 export function checkTypedText(value: string): void {
   if (/[\r\n]/.test(value)) {
     throw new Error("text typed into a page is one line");
@@ -97,10 +89,8 @@ export function checkTypedText(value: string): void {
 
 export type TypedSecret = { name: string; form: TypedForm; value: string };
 
-/** What the sandbox is handed to type: a whole card for Chrome to fill a payment form with, or the text of one field. */
 export type ToType = { card: Card } | { text: string };
 
-/** What typing `secret` takes, or of a card only its `part`. Throws an Error when the two don't go together. */
 export function toType({ form, value }: TypedSecret, part: CardPart | undefined): ToType {
   if (form === "text") {
     if (part !== undefined) {
@@ -132,7 +122,6 @@ function without(output: string, value: string, name: string, pattern?: RegExp):
   );
 }
 
-/** `output` with the values of `secrets` struck out, however a page spaced the digits of a card. */
 export function withoutTyped(output: string, secrets: ReadonlyArray<TypedSecret>): string {
   return secrets.reduce((cleaned, { name, form, value }) => {
     if (form === "text") {
@@ -153,12 +142,10 @@ export function withoutTyped(output: string, secrets: ReadonlyArray<TypedSecret>
   }, output);
 }
 
-/** The name of the tool an agent types a secret with. */
 export const TYPE_SECRET = "type_secret";
 
 export type Typing = { secret: string; site: string; part?: CardPart };
 
-/** Reads the arguments of `type_secret`: an Error says what is wrong with them. */
 export function parseTyping(args: unknown): Typing | Error {
   if (!isJsonObject(args)) {
     return new Error("Give secret, site and reason.");
@@ -182,7 +169,6 @@ export function parseTyping(args: unknown): Typing | Error {
   return { secret, site: host, ...(part !== undefined && { part }) };
 }
 
-/** The host of a site as an agent gives it, with or without the rest of an address. */
 export function siteOf(site: string): string | undefined {
   const address = site.trim();
   try {

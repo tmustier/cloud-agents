@@ -1,6 +1,5 @@
 import type { AgentRecord } from "./protocol.ts";
 
-/** The columns of an agent that Sessions copies. */
 export type SessionAgent = Pick<
   AgentRecord,
   | "id"

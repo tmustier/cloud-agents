@@ -46,7 +46,6 @@ export type JobWatch = Cursor & {
   health?: JobWatchHealth;
 };
 
-/** Projects stored or legacy `JobWatch` fields into its explicit health state. */
 export function jobWatchHealthOf(watch: JobWatch): JobWatchHealth {
   if (watch.health !== undefined) {
     return watch.health;
@@ -75,7 +74,6 @@ function failed(run: Finished): boolean {
   return run.outcome !== "done" && run.outcome !== "stopped" && run.outcome !== "deferred";
 }
 
-/** Runs arrive in completion order, with the cursor and newest result even if they succeeded. */
 export function watchReport({ runs, ...status }: JobRead, cursor: Cursor) {
   const anchor = runs.findIndex((run) => run.id === cursor.after);
   const gap =
@@ -143,7 +141,6 @@ async function bounded<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>
   }
 }
 
-/** A complete check has read the job and delivered all outstanding notices. */
 export async function checkJob({
   name,
   watch,
@@ -211,7 +208,6 @@ export type JobWatchObservation = {
   readonly notices: Set<string>;
 };
 
-/** Pure transition for a job watch observation; preserves prior incident state across unreadable reads. */
 export function observeJobWatch(
   name: string,
   watch: JobWatch,

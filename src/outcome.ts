@@ -577,7 +577,7 @@ export function failureLine(text: string): string {
   try {
     inner = said === undefined ? text : JSON.parse(said);
   } catch {
-    // It only looked like JSON.
+    // Not JSON after all.
   }
   return oneLine(inner, MAX_LINE) ?? "for an unknown reason";
 }

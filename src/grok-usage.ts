@@ -7,7 +7,6 @@ const USAGE = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 // agent-default (not a user rule): 2026-12-30 — how long xAI may take; a page waits less.
 const TIMEOUT_MS = 15_000;
 
-/** What xAI says of the SuperGrok or X subscription that `access` signs in to, which Grok's own apps draw on too. */
 export async function grokUsage(access: string, now: number): Promise<PlanLimits | undefined> {
   const response = await fetch(USAGE, {
     headers: {

@@ -7,7 +7,6 @@ const TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_BYTES = 3_700_000;
 const MAX_SIDE = 2000;
 
-/** `file` as an image a model takes; undefined for any other file, which the agent can still read with its tools. */
 export async function imageBlock(
   file: Pick<FileRef, "contentType" | "size">,
   read: () => Promise<ArrayBuffer | undefined>,

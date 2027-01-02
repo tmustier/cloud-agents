@@ -1,5 +1,3 @@
-/** What the owner's knowledge base sites recorded about their use, without who came or what they searched for. */
-
 const SITES = { "kb-view": "kb_view", "kb-mcp": "kb_mcp", "kb-share": "kb_share" } as const;
 
 export type Site = keyof typeof SITES;
@@ -33,7 +31,6 @@ export function parseVisitsQuery(
   return page === "" ? { site, since: start } : { site, since: start, page };
 }
 
-/** Beacons are the page reporting on itself, and an OAuth row's target is a client's id, so neither is a page. */
 export const VISITS_SQL = `
   WITH visits AS (
     SELECT ts, status, client_kind AS who,

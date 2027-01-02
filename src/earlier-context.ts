@@ -1,17 +1,12 @@
 import { isPersonEntry, startsCleanTurn } from "./timeline.ts";
 import type { TimelineEntry } from "./timeline.ts";
 
-/** Context from before a loaded timeline window: the opening message and any cut-off turn's prompt. */
 export type EarlierContext = {
   opening?: TimelineEntry;
   prompt?: TimelineEntry;
   beforePrompt?: number;
 };
 
-/**
- * Finds the chat's opening message and (when `firstLoaded` sits mid-turn) the message that prompted that turn,
- * reading only as far from either end as needed.
- */
 export async function earlierContext(
   firstLoaded: TimelineEntry | undefined,
   earlier: number,
@@ -53,7 +48,6 @@ export async function earlierContext(
   };
 }
 
-/** Synchronous `earlierContext` for in-memory older entries (oldest first, all `id <= earlier`). */
 export function earlierContextOf(
   older: ReadonlyArray<TimelineEntry>,
   firstLoaded: TimelineEntry | undefined,

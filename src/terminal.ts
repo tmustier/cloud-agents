@@ -40,14 +40,12 @@ const KEEP_ALIVE_MS = 30_000;
 export type ShellProcess = {
   readonly replay: Array<Uint8Array>;
   readonly stdout: ReadableStream<Uint8Array>;
-  /** Undefined if the connection went away without a report from the shell. */
   readonly exitCode: Promise<number | undefined>;
   write(data: Uint8Array): void;
   close(): void;
   resize(cols: number, rows: number): void;
 };
 
-/** An attached viewer has no deadline, a detached shell has one, and an ended shell has no record. */
 export type ShellDeadline = number | null | undefined;
 
 type KeptShell = {
@@ -58,7 +56,6 @@ type KeptShell = {
 type ViewerSocket = Pick<WebSocket, "send" | "close">;
 
 type Attachment = {
-  /** Settles once the shell shows, or could not. */
   shown: Promise<void>;
   receive: (data: string | ArrayBuffer) => void;
   leave: () => void;
@@ -96,7 +93,6 @@ type TerminalState =
     }
   | { readonly kind: "closed" };
 
-/** One shell in an agent's sandbox, shown to one viewer at a time. It outlives its viewer for a while. */
 export class SandboxTerminal {
   readonly #open: (size: TerminalSize, resume: boolean) => Promise<ShellProcess>;
   readonly #kept: KeptShell;
@@ -114,9 +110,8 @@ export class SandboxTerminal {
     open: (size: TerminalSize, resume: boolean) => Promise<ShellProcess>;
     kept: KeptShell;
     onInput: () => void;
-    /** The viewer left or the shell ended. */
     onQuiet: () => Promise<void>;
-    /** Called while a shell waits without a viewer, which alone would not keep its Durable Object in memory. */
+    // A shell without a viewer doesn't keep the Durable Object in memory by itself.
     keepAlive: () => Promise<void>;
   }) {
     this.#open = options.open;
@@ -136,7 +131,6 @@ export class SandboxTerminal {
       : undefined;
   }
 
-  /** Restarts the original grace period after a reset of the agent's object, without opening a shell. */
   recover(until: ShellDeadline): void {
     if (until === undefined) {
       return;
@@ -153,7 +147,6 @@ export class SandboxTerminal {
     this.#kept.remember(until);
   }
 
-  /** Shows the shell on `socket`, starting one if there is none. The caller passes on what the socket receives. */
   attach(socket: ViewerSocket, size: TerminalSize): Attachment {
     if (this.#viewer !== undefined) {
       send(this.#viewer.socket, { type: "elsewhere" });
@@ -204,7 +197,6 @@ export class SandboxTerminal {
     viewer.live = true;
   }
 
-  /** Ends the shell and everything it runs in front. */
   end(): void {
     const shell = this.#currentShell();
     if (this.#state.kind === "detachedGrace") {
@@ -293,7 +285,7 @@ export class SandboxTerminal {
         await this.#caughtUp();
       }
     } catch {
-      // The sandbox went away under the shell; its exit below says so.
+      // The sandbox stopped under the shell; the exit code below reports it.
     }
     const code = await shell.exitCode;
     if (this.#currentShell() !== shell) {
@@ -320,7 +312,6 @@ export class SandboxTerminal {
     await this.#onQuiet();
   }
 
-  /** Pauses the daemon's output until the viewer catches up. */
   async #caughtUp(): Promise<void> {
     const viewer = this.#viewer;
     if (viewer === undefined || viewer.unacked <= WINDOW_BYTES) {
@@ -398,7 +389,6 @@ export class SandboxTerminal {
       Math.max(0, until - Date.now()),
     );
     const heartbeat = setInterval(() => {
-      // Missing one beat is harmless; the next one tries again.
       this.#keepAlive().catch(() => {});
     }, KEEP_ALIVE_MS);
     this.#state = { kind: "detachedGrace", shell, until, expiry, heartbeat };

@@ -26,7 +26,6 @@ export type SlackCardRow = {
   readonly actor: string | null;
 };
 
-/** Explicit lifecycle phase of a tracked Slack approval card. */
 export type SlackCardPhase =
   | { readonly kind: "waiting"; readonly wakeAt: number }
   | { readonly kind: "watching_delivery"; readonly wakeAt: number }
@@ -47,7 +46,6 @@ function hasActiveDecision(row: Pick<SlackCardRow, "allow" | "withdrawnAt">): bo
   return row.allow !== null && row.withdrawnAt === null;
 }
 
-/** Projects a joined `slack_cards` + `approvals` row into its explicit lifecycle phase. */
 export function slackCardPhaseOf(row: SlackCardRow, now: number): SlackCardPhase {
   const isDecision = hasActiveDecision(row);
   if (row.allow === null && row.withdrawnAt === null) {
@@ -76,7 +74,6 @@ export function slackCardPhaseOf(row: SlackCardRow, now: number): SlackCardPhase
   return { kind: "needs_update", resolution, dueAt };
 }
 
-/** Pure post-update transition for a Slack card after calling `chat.update`. */
 export function afterSlackCardUpdate(
   row: Pick<SlackCardRow, "allow" | "withdrawnAt" | "deliveredAt" | "until">,
   outcome: SlackCardUpdateOutcome,

@@ -9,7 +9,7 @@ import {
   ThingId,
 } from "@earendil-works/pi-roam/v1";
 
-/** The things a session's agent is given. Pi Roam's sessions plugin serves this contract but doesn't export it. */
+// Pi Roam's sessions plugin serves this contract but doesn't export it.
 export const AgentThings = plugin("pi.sessions").remote("agent-things", {
   version: 1,
   params: { session: SessionId },

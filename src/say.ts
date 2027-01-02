@@ -4,9 +4,7 @@ import type { AgentRecord, AgentSettings, FileRef } from "./protocol.ts";
 import { answerContext, parseAnswer, parseSorting, sortContext, whole } from "./sorting.ts";
 import type { AskedThread, Part, SortedThread } from "./sorting.ts";
 
-/** What someone said without choosing where it goes, and what new agents it needs start with. */
 export type Said = {
-  /** The same for each try. */
   key: string;
   text: string;
   files: Array<FileRef>;
@@ -17,7 +15,6 @@ export type Said = {
 export type SentPartAgent = { id: string; name: string };
 export type SentPartAnswer = { text: string; about: Array<string> };
 
-/** Explicit discriminated state of one sorted part of what someone said. */
 export type SentPartState =
   | { state: "queued" }
   | { state: "existing"; agent: SentPartAgent }
@@ -26,13 +23,11 @@ export type SentPartState =
   | { state: "retracted" }
   | { state: "failed"; error: string };
 
-/** Where one thing they said went. */
 export type SentPart = {
   words: string;
   files: number;
 } & SentPartState;
 
-/** Stored shape from before `SentPart` used a discriminated `state`. */
 type LegacySentPart = {
   words: string;
   files: number;
@@ -46,7 +41,6 @@ export type StoredSentPart = (SentPart | LegacySentPart) & { moves: number };
 
 export type Goal = { kind: "thread"; id: string } | { kind: "new" } | { kind: "none" };
 
-/** What `Control` keeps of what was said, so that a second try or a change of mind finds it. */
 export type KeptSaying = {
   said: Said;
   parts: Array<Part>;
@@ -84,11 +78,9 @@ export function normalizeKeptSaying(raw: {
   };
 }
 
-/** What saying something needs of the rest of the Worker. */
 export type Threads = {
   mine: () => Promise<Array<AgentRecord>>;
   projects: () => Promise<Array<{ id: string; name: string }>>;
-  /** What the model answers; undefined when none could be asked. */
   ask: (context: Context, picked: string) => Promise<string | undefined>;
   lastAnswer: (id: string) => Promise<string | undefined>;
   start: (of: {
@@ -100,10 +92,8 @@ export type Threads = {
     said: Said;
   }) => Promise<{ id: string; name: string }>;
   send: (id: string, of: { id: string; text: string; files: Array<FileRef> }) => Promise<void>;
-  /** Stops an agent that was started by mistake and puts it away. */
   putAway: (id: string) => Promise<void>;
   kept: (key: string) => Promise<KeptSaying | undefined>;
-  /** Keeps `saying` unless there is one under its key, and gives the one there is. */
   keep: (saying: KeptSaying) => Promise<KeptSaying>;
   change: (saying: KeptSaying) => Promise<void>;
 };
@@ -199,7 +189,6 @@ async function answered(
 
 const filesOf = (said: Said, part: Part) => part.files.flatMap((at) => said.files[at] ?? []);
 
-/** Sends `part` where `goal` says, in a way that a second try with the same `requestId` does not repeat. */
 async function sendTo(
   goal: Goal | Extract<Part["to"], { kind: "new" }>,
   part: Part,
@@ -240,7 +229,6 @@ const shownOf = ({ sent }: KeptSaying): Array<SentPart> =>
 const agentOf = (part: SentPart): SentPartAgent | undefined =>
   part.state === "created" || part.state === "existing" ? part.agent : undefined;
 
-/** Sends each thing they said to the thread it belongs to, or to a new one, and answers what they ask about their threads. */
 export async function say(said: Said, threads: Threads): Promise<Array<SentPart>> {
   const existing = await threads.kept(said.key);
   const kept =
@@ -270,10 +258,6 @@ export async function say(said: Said, threads: Threads): Promise<Array<SentPart>
   return shownOf(saying);
 }
 
-/**
- * Sends the thing at `at` elsewhere, or nowhere, from where it went by mistake. `from` is the agent they saw it at: a
- * second try finds it gone from there, and changes nothing.
- */
 export async function sendElsewhere(
   key: string,
   at: number,

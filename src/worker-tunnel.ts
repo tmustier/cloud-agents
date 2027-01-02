@@ -7,13 +7,11 @@ export type TunnelSocket = {
   close(): Promise<void>;
 };
 
-/** Sends to the sandbox's proxy, and closes it. */
 export type TunnelProxy = {
   send(data: string | Uint8Array): void;
   close(): void;
 };
 
-/** What the proxy sent, and that it has gone. */
 export type Tunnel = {
   received(data: string | ArrayBuffer): void;
   stop(): void;
@@ -21,11 +19,6 @@ export type Tunnel = {
 
 type WorkerTunnelPhase = "connecting" | "connected" | "closed";
 
-/**
- * Carries one TCP connection between the sandbox's proxy (`container/desktop/browser-proxy.ts`) and `socket`, in the
- * frames and credits a runner's tunnel uses. `done` gets 200 and the bytes carried, or why it never connected. Give
- * the result what the proxy sends, and tell it when the proxy has gone.
- */
 export function relayTunnel(
   proxy: TunnelProxy,
   socket: TunnelSocket,
@@ -118,7 +111,6 @@ export function relayTunnel(
   };
 }
 
-/** Upgrades a proxy request to a WebSocket carrying `socket`, keeping the isolate alive until it closes. */
 export function webSocketTunnel(
   socket: TunnelSocket,
   done: (status: number, bytes: number) => void,

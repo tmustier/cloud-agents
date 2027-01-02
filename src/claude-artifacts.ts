@@ -94,7 +94,7 @@ export type ClaudeArtifactCall =
       text?: string;
     };
 
-/** Non-recursive RPC wire shape for Cloudflare Workers RPC (avoids recursive JsonValue serialization). */
+// Not recursive, as Workers RPC can't serialize the recursive JsonValue type.
 export type ClaudeArtifactRpcCall =
   | Extract<
       ClaudeArtifactCall,
@@ -218,7 +218,6 @@ export function uuidToBase58(uuid: string): string {
   return chars.reverse().join("");
 }
 
-/** Parses a claude.ai/artifact/[slug-]<base58>, claude.ai/code/artifact/<uuid>, bare base58 id, or bare UUID into a lowercase UUID. */
 export function parseClaudeArtifactId(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === "") {

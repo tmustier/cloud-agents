@@ -11,11 +11,8 @@ const COLUMNS = `owner TEXT NOT NULL, agent_id TEXT NOT NULL, ts INTEGER NOT NUL
 const NAMES =
   "owner, agent_id, ts, method, scheme, host, path, status, allowed, credential, duration_ms, bytes";
 
-/**
- * Makes the egress log, and gives an older one its present shape. Cloudflare bills every row a statement writes,
- * an index's entry and AUTOINCREMENT's counter in sqlite_sequence among them, which made each request cost three
- * rows where one does: the log is only read newest first by id.
- */
+// Cloudflare bills every row a statement writes, an index's entry and AUTOINCREMENT's counter in sqlite_sequence among
+// them, so the log has neither.
 function prepareEgressLog(sql: Sql): void {
   sql.exec(`CREATE TABLE IF NOT EXISTS egress_logs (id INTEGER PRIMARY KEY, ${COLUMNS})`);
   sql.exec("DROP INDEX IF EXISTS idx_egress_owner_agent_ts");
@@ -41,11 +38,8 @@ function prepareEgressLog(sql: Sql): void {
   sql.exec("ALTER TABLE egress_logs_reshaped RENAME TO egress_logs");
 }
 
-/**
- * A log of each owner's newest requests, kept in two tables: entries go into `egress_logs` until it holds
- * MAX_EGRESS_LOG_ROWS, and then the older table is dropped whole and this one takes its place. Cloudflare bills dropping
- * a table as one row written, where deleting the entries one by one costs one each. Each Control holds one owner's log.
- */
+// Cloudflare bills dropping a table as one row written, where deleting its entries costs one each, so the log is kept
+// in two tables and the older one is dropped whole.
 export class EgressLog {
   readonly #sql: Sql;
   #held: number;
@@ -92,7 +86,6 @@ export class EgressLog {
     this.#held += 1;
   }
 
-  /** The newest `limit` entries of `owner`, or of one of its agents, newest first. */
   list<Row extends Record<string, SqlStorageValue>>(
     owner: string,
     agentId: string | undefined,

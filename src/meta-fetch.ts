@@ -1,7 +1,5 @@
-/**
- * Meta answers a request that has no `User-Agent` with a redirect to a web page. A Worker's `fetch` adds none, and Pi's
- * sign-in to Meta, which takes no `fetch` of ours, doesn't either.
- */
+// Meta answers a request that has no `User-Agent` with a redirect to a web page. A Worker's `fetch` adds none, and
+// neither does Pi's sign-in to Meta, which doesn't use our `fetch`.
 const META = ["https://auth.meta.com/", "https://api.meta.ai/"];
 
 export function namedToMeta(send: typeof fetch): typeof fetch {

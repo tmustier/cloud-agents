@@ -3,7 +3,6 @@ export const wordsOf = (query: string): Array<string> =>
 
 const ENDING = /^([a-z]{4,}?)(?:ing|ed|es|s)$/i;
 
-/** The starts of words that count as `word`: "swiping" and "swipes" are found by "swipe", and it by them. */
 export function startsOf(word: string): Array<string> {
   const stem = ENDING.exec(word)?.[1];
   if (stem !== undefined) {
@@ -12,7 +11,6 @@ export function startsOf(word: string): Array<string> {
   return /^[a-z]{3,}e$/i.test(word) ? [word, `${word.slice(0, -1)}ing`] : [word];
 }
 
-/** `text` without capitals and accents. */
 export const plain = (text: string): string => {
   for (let i = 0; i < text.length; i++) {
     if (text.charCodeAt(i) >= 128) {
@@ -48,7 +46,6 @@ function startsAWord(text: string, start: string): boolean {
   return false;
 }
 
-/** Precompiled query word starts, so filtering thousands of names parses `query` once instead of per item. */
 export type CompiledWords = ReadonlyArray<ReadonlyArray<string>>;
 
 export function compileWords(query: string): CompiledWords {
@@ -68,7 +65,6 @@ export function compileWords(query: string): CompiledWords {
   });
 }
 
-/** Whether every word of `compiled` starts one of `text`, which is `plain` already. */
 export function hasCompiledWords(text: string, compiled: CompiledWords): boolean {
   if (compiled.length === 0) {
     return false;
@@ -88,7 +84,6 @@ export function hasCompiledWords(text: string, compiled: CompiledWords): boolean
   return true;
 }
 
-/** Whether every word of `query` starts one of `text`, which is `plain` already. */
 export function hasWords(text: string, query: string): boolean {
   return hasCompiledWords(text, compileWords(query));
 }
@@ -116,7 +111,6 @@ function toCodePoints(str: string, buf: Uint32Array<ArrayBuffer>) {
   return { buf: out, len: n };
 }
 
-/** How many letters to add, drop, change or swap with the next to make `first` of `second`; more than `most` counts as `most + 1`. */
 export function lettersApart(first: string, second: string, most: number): number {
   const aRes = toCodePoints(first, codeBufA);
   codeBufA = aRes.buf;

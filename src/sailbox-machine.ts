@@ -13,7 +13,6 @@ import { SAILBOX } from "./sandbox-size";
 type SailboxOptions = Omit<RemoteOptions, "proxy" | "renewal"> & {
   squashfuse: () => Promise<Response>;
   runtime: (name: string) => Promise<Response>;
-  /** Opens one lasting stream for a process's input. */
   input?: (id: string, exec: string) => ReturnType<OpenInput>;
 };
 

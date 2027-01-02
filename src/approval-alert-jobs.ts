@@ -7,7 +7,6 @@ import type { Sql } from "./sql";
 
 const ALERT = "approval-alert";
 
-/** Wakes Control for a first delivery even if no agent or device contacts it again. */
 export class ApprovalAlertJobs extends LifecycleCapability {
   readonly #sql: Sql;
   readonly #send: (notice: ApprovalNotice) => Promise<Delivery>;

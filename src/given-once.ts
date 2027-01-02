@@ -10,10 +10,6 @@ export const ONCE_MS = 15 * 60_000;
 
 type Row = { name: string; site: string; value: string; is_used: number };
 
-/**
- * What owners entered for one use on one site. A used one stays until its time is up, to be struck out of what the
- * agent's tools print.
- */
 export class GivenOnce extends LifecycleCapability {
   readonly #sql: Sql;
 
@@ -48,7 +44,6 @@ export class GivenOnce extends LifecycleCapability {
     await this.#arm();
   }
 
-  /** Why `name` can't be typed on `site`; undefined when it can. */
   problem(agentId: string, name: string, site: string, now = Date.now()): string | undefined {
     const rows = this.#of(agentId, now).filter((row) => row.is_used === 0);
     const row = rows.find((one) => one.name === name);
@@ -60,7 +55,6 @@ export class GivenOnce extends LifecycleCapability {
       : `Your owner gave ${name} for ${row.site}, so it isn't typed on ${site}.`;
   }
 
-  /** What the agent's sandbox trades for the value, once. */
   ticket(
     agentId: string,
     name: string,
@@ -93,7 +87,6 @@ export class GivenOnce extends LifecycleCapability {
     return row && { text: row.value };
   }
 
-  /** The same with the values, for what is struck out. */
   typedFor(agentId: string, now = Date.now()): Array<TypedSecret> {
     return this.#of(agentId, now).map(({ name, value }) => ({ name, form: "text", value }));
   }

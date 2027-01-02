@@ -38,7 +38,7 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
       return;
     }
     if (state.kind === "streaming") {
-      // A failed write means the daemon ended, which its output's end reports.
+      // A write fails once the daemon has exited, which the end of its output reports.
       state.input.write(bytes).catch(() => {});
     }
   };
@@ -101,7 +101,6 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
   };
 
   return {
-    /** Settles once the daemon ended or its client left. */
     ended: run(),
     receive: (data: string | ArrayBuffer) => {
       if (state.kind === "closed") {
@@ -129,10 +128,9 @@ const PING_FRAME = 6;
 const REQUEST_FRAME = 1;
 const TERMINAL_BOOKKEEPING = new Set(["ptyForeground", "ptyList", "ptyResize"]);
 
-/** What a desktop viewer sends by itself, every second while it is open, which is nobody using the machine. */
+// Waymote viewers send these by themselves every second while they are open.
 const DESKTOP_BOOKKEEPING = new Set(["ping", "feedback", "display-presented"]);
 
-/** Whether a desktop viewer's control message is its own bookkeeping rather than someone's input. */
 export function isDesktopBookkeeping(data: unknown): boolean {
   // Waymote retries acquisition every two seconds while another viewer has control.
   if (data === "acquire" || data === "release") {
@@ -160,7 +158,6 @@ export function isDesktopBookkeeping(data: unknown): boolean {
   }
 }
 
-/** Whether the pi-env frames are only pings and automatic terminal status requests. */
 export function isDaemonBookkeeping(data: ArrayBuffer): boolean {
   const view = new DataView(data);
   let at = 0;

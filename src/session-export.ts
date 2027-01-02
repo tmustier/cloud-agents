@@ -1,16 +1,11 @@
 import { keptOf, refIn } from "./sessions";
 import type { ExportPage, SqlValue, TextRef } from "./sessions";
 
-/** The whole texts at `refs` of one agent's transcript, or null where it has none. */
 export type FetchTexts = (
   agentId: string,
   refs: ReadonlyArray<Omit<TextRef, "agentId">>,
 ) => Promise<Array<string | null>>;
 
-/**
- * `cells` with each trimmed tool result fetched whole from its agent's transcript, up to `budget` of them; and how many
- * it could not fetch, which keep their start and end.
- */
 // agent-default (not a user rule): 2027-01-01 — distinct agents fetched at once for trimmed texts.
 const FETCH_PARALLEL = 12;
 
@@ -68,7 +63,6 @@ export async function wholeTexts(
   return { rows, notFetched: count - fetched };
 }
 
-/** The cells of an answer, with bytes named by their size. */
 export function shownCells(
   rows: ReadonlyArray<ReadonlyArray<SqlValue>>,
 ): Array<Array<string | number | null>> {
@@ -79,7 +73,6 @@ export function shownCells(
   );
 }
 
-/** What a Sessions object gives an export. */
 export type ExportSource = {
   schema: () => Promise<Array<{ type: string; name: string; sql: string }>>;
   page: (
@@ -88,7 +81,6 @@ export type ExportSource = {
   ) => Promise<ExportPage & { notFetched?: number }>;
 };
 
-/** Builds the SQLite file from the export's lines: tables, then their rows, then indexes and views. */
 export const LOADER = `import json, sqlite3, sys
 source, target = sys.argv[1], sys.argv[2]
 db = sqlite3.connect(target)
@@ -112,10 +104,6 @@ db.commit()
 db.close()
 `;
 
-/**
- * Writes every table of `source` as lines of JSON through `append`; answers how many rows of each it wrote, and how
- * many trimmed texts it could not fetch whole.
- */
 export async function exportLines(
   source: ExportSource,
   append: (line: string) => Promise<void>,

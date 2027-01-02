@@ -1,9 +1,5 @@
-/**
- * How a web page an agent sent runs inside the conversation. The `sandbox` in its policy gives it an origin of its own,
- * so it has neither the sign-in nor anything of the page around it, and it reaches no network. All it can do outside its
- * frame is say how tall it is and where in it something is written, and offer an answer, which its reader sends or not
- * (`web/live-page.tsx`).
- */
+// The CSP `sandbox` directive gives the page an opaque origin of its own, so it has neither the sign-in nor access to
+// the page around it.
 
 export const CHANNEL = "cloud-agents/live-page";
 
@@ -20,7 +16,6 @@ const POLICY = [
   "sandbox allow-scripts",
 ].join("; ");
 
-/** The conversation's own look, for a page to build on: `src/agent.ts` names these to agents. */
 const STYLE = `
 :where(:root) { color-scheme: light dark; }
 :where(:root[data-color-scheme="light"]) { color-scheme: light; }
@@ -50,7 +45,6 @@ const SCRIPT = `(() => {
   const channel = ${JSON.stringify(CHANNEL)};
   const post = (message) => parent.postMessage({ channel, ...message }, "*");
   const draw = (scheme) => { document.documentElement.dataset.colorScheme = scheme; };
-  // The frame's name says what colours the page around it has when this one loads.
   if (window.name === "light" || window.name === "dark") draw(window.name);
   const heard = { restore: [], sent: [], show: [] };
   let restored;
@@ -107,7 +101,7 @@ const SCRIPT = `(() => {
   });
 })();`;
 
-/** The doctype stays first, or the browser would draw the page as one from before standards. */
+// The doctype stays first, or the browser renders the page in quirks mode.
 export function livePage(html: string): string {
   const ours = `<meta name="viewport" content="width=device-width"><style>${STYLE}</style><script>${SCRIPT}</script>`;
   const doctype = /^(?:\s|<!--[\s\S]*?-->)*<!doctype\s+html\b[^>]*>/i.exec(html)?.[0];

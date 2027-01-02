@@ -1,17 +1,15 @@
-/** What a program writes in a folder that it can fill again: https://bford.info/cachedir/ */
+// https://bford.info/cachedir/
 const CACHE_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55";
 // agent-default (not a user rule): 2026-12-31 — a smaller cache comes back with the backup, so that Cargo needn't build
 // again. Python environments stay whatever their size, as nothing says how to install them again.
 const LARGE_CACHE_KB = 1_000_000;
 
-/** What a backup holds: all of the workspace, or the layer that has what differs in it from its project's image. */
 export type Packed = {
   folder: string;
-  /** The workspace itself. */
   whole: string;
 };
 
-/** An overlay's marks of a folder made anew and of one that was renamed, without which a layer says something else. */
+// overlayfs marks a folder made anew and one that was renamed in these attributes; without them a layer means something else.
 export const LAYER_MARKS =
   "--xattrs --xattrs-include=trusted.overlay.opaque --xattrs-include=trusted.overlay.redirect";
 
@@ -53,7 +51,6 @@ ignored() {
 }`;
 }
 
-/** Prints a changed path; a failed check also calls for a fresh backup. */
 export function workspaceChanges(
   packed: Packed,
   marker: string,
@@ -82,7 +79,6 @@ fi`
 find . "\${prune[@]}" -cnewer ${marker} -print -quit`;
 }
 
-/** Packs a portable backup. Only project machines run .agents/setup on an image restore. */
 export function packWorkspace(
   packed: Packed,
   marker: string,
@@ -116,10 +112,6 @@ if [ "\${codes[0]}" = 1 ]; then rm -f ${marker}.new; fi
 [ "\${codes[0]}" -le 1 ] && [ "\${codes[1]}" = 0 ] && [ "\${codes[2]}" = 0 ]`;
 }
 
-/**
- * Begins a backup that keeps larger files apart: prints them, as `workspace-files.py scan` does, given as $1. Fails
- * without a Python to run it.
- */
 export function scanWorkspace(
   packed: Packed,
   marker: string,
@@ -139,14 +131,12 @@ else
 fi`;
 }
 
-/** Packs the rest of a backup that scanWorkspace began, leaving out the files named on stdin. */
 export function packRest(packed: Packed, marker: string): string {
   return `
 cd ${packed.folder} && pieces=$(cat) && excluded=$(cat ${marker}.excluded) || exit
 ${packArchive(packed, marker, `printf '%s\\n' "$excluded" "$pieces" | grep -v '^$'`)}`;
 }
 
-/** Marks the backup reusable only if the tree stayed still from the start of the scan to the end of the archive. */
 export function finishBackup(
   packed: Packed,
   marker: string,

@@ -1,4 +1,4 @@
-/** Where `agents/lifecycle` looks for a name the runtime leaves out. */
+// Where `agents/lifecycle` looks for a name the runtime leaves out.
 const KEPT_NAME = "__ps_name";
 
 interface NamedObject {
@@ -8,10 +8,8 @@ interface NamedObject {
   };
 }
 
-/**
- * The name this object was addressed by. The runtime can start an object without it
- * (https://github.com/cloudflare/workerd/issues/9017), so the object keeps the name it was once given.
- */
+// The runtime can start an object without its name (https://github.com/cloudflare/workerd/issues/9017), so the object
+// keeps the name it was once given.
 export function objectName(ctx: NamedObject): string | undefined {
   const kept = ctx.storage.kv.get(KEPT_NAME);
   const name = ctx.id.name;
