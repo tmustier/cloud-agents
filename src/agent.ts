@@ -322,7 +322,7 @@ import {
   partOf,
   WHOLE_TABLES,
 } from "./session-archive";
-import { exportLines, LOADER } from "./session-export";
+import { exportLines, inParallel, LOADER } from "./session-export";
 import { isAccessConfigured } from "./pairing";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import {
@@ -2614,33 +2614,49 @@ export class Agent extends DurableObject<Env> {
     const notCopied = await sessions.copy(owner);
     await this.#sandboxReady();
     const machine = this.#executionEnv();
-    const lines = `${path}.jsonl`;
-    const written = (result: { ok: boolean; error?: { message: string } }) => {
-      if (!result.ok) {
-        throw new Error(`Could not write ${lines}: ${result.error?.message ?? "unknown error"}`);
-      }
-    };
-    written(await machine.writeFile(lines, "", context));
+    const folder = `/var/tmp/sessions-export-${crypto.randomUUID()}`;
+    const parts: Array<string> = [];
     let size = 0;
-    const { counts, notFetched } = await exportLines(
-      {
-        schema: () => sessions.exportSchema(),
-        page: (table, after) => sessions.exportPage(table, after),
-      },
-      async (line) => {
-        written(await machine.appendFile(lines, line, context));
-        size += line.length;
-      },
-    );
-    written(await machine.writeFile(`${path}.load.py`, LOADER, context));
+    const sending = inParallel(async (line, index) => {
+      const part = `${folder}.${index}`;
+      parts[index] = part;
+      const bytes = new TextEncoder().encode(line);
+      if (this.#runnerTarget === undefined) {
+        try {
+          if (await this.sandbox.putFile(part, bytes)) {
+            return;
+          }
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "file_not_put", error: formatError(error) }));
+        }
+      }
+      written(await machine.writeFile(part, bytes, context), part);
+    });
+    let exported: Awaited<ReturnType<typeof exportLines>>;
+    try {
+      exported = await exportLines(
+        {
+          schema: () => sessions.exportSchema(),
+          page: (table, after) => sessions.exportPage(table, after),
+        },
+        async (line) => {
+          context.abortSignal?.throwIfAborted();
+          size += line.length;
+          await sending.append(line);
+        },
+      );
+      await sending.settled();
+      sending.check();
+    } catch (error) {
+      await sending.settled();
+      await machine.exec(["rm", "-f", ...parts], undefined, BACKGROUND_CONTEXT);
+      throw error;
+    }
+    const { counts, notFetched } = exported;
     let said = "";
     const built = await machine.exec(
-      [
-        "sh",
-        "-c",
-        'rm -f "$0" && python3 "$0.load.py" "$0.jsonl" "$0" && rm -f "$0.jsonl" "$0.load.py"',
-        path,
-      ],
+      ["sh", "-c", 'rm -f "$1" && exec python3 -c "$0" "$@"', LOADER, path, ...parts],
       {
         timeout: EXPORT_BUILD_SECONDS,
         onOutput: (text) => {
@@ -2651,7 +2667,7 @@ export class Agent extends DurableObject<Env> {
     );
     if (!built.ok || built.value.exitCode !== 0) {
       throw new Error(
-        `Wrote ${lines} but could not build ${path} from it with python3 (${path}.load.py): ${built.ok ? said : built.error.message}`,
+        `Wrote ${folder}.* but could not build ${path} from them with python3: ${built.ok ? said : built.error.message}`,
       );
     }
     const rows = Object.entries(counts)

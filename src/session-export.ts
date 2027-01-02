@@ -81,23 +81,25 @@ export type ExportSource = {
   ) => Promise<ExportPage & { notFetched?: number }>;
 };
 
-export const LOADER = `import json, sqlite3, sys
-source, target = sys.argv[1], sys.argv[2]
+/** Builds the database $1 from the other files, in their order, and removes each once it is read. */
+export const LOADER = `import json, os, sqlite3, sys
+target, parts = sys.argv[1], sys.argv[2:]
 db = sqlite3.connect(target)
 later = []
-with open(source, encoding="utf-8") as lines:
-    for line in lines:
-        item = json.loads(line)
-        if "schema" in item:
-            for made in item["schema"]:
-                if made["type"] == "table":
-                    db.execute(made["sql"])
-                else:
-                    later.append(made["sql"])
-        else:
-            names = ", ".join('"%s"' % name for name in item["columns"])
-            marks = ", ".join("?" for _ in item["columns"])
-            db.executemany('INSERT INTO "%s" (%s) VALUES (%s)' % (item["table"], names, marks), item["rows"])
+for part in parts:
+    with open(part, encoding="utf-8") as file:
+        item = json.load(file)
+    os.remove(part)
+    if "schema" in item:
+        for made in item["schema"]:
+            if made["type"] == "table":
+                db.execute(made["sql"])
+            else:
+                later.append(made["sql"])
+    else:
+        names = ", ".join('"%s"' % name for name in item["columns"])
+        marks = ", ".join("?" for _ in item["columns"])
+        db.executemany('INSERT INTO "%s" (%s) VALUES (%s)' % (item["table"], names, marks), item["rows"])
 for sql in later:
     db.execute(sql)
 db.commit()
@@ -130,4 +132,37 @@ export async function exportLines(
     }
   }
   return { counts, notFetched };
+}
+
+// agent-default (not a user rule): 2027-01-02 — pages on their way to the machine at once. One at a time through its
+// command input, 1 GB took 7 to 20 minutes on E2B and Sailbox, and the watchdog stopped the slowest.
+const SEND_PARALLEL = 4;
+
+/** Runs `send` for each line, several at once, and answers when all are sent or, after a failure, when none is left. */
+export function inParallel(send: (line: string, index: number) => Promise<void>) {
+  const sending = new Set<Promise<void>>();
+  let failure: { error: unknown } | undefined;
+  let count = 0;
+  const check = () => {
+    if (failure !== undefined) {
+      throw failure.error;
+    }
+  };
+  return {
+    async append(line: string) {
+      check();
+      const sent = send(line, count++).catch((error: unknown) => {
+        failure ??= { error };
+      });
+      sending.add(sent);
+      void sent.then(() => sending.delete(sent));
+      if (sending.size >= SEND_PARALLEL) {
+        await Promise.race(sending);
+      }
+    },
+    async settled() {
+      await Promise.all(sending);
+    },
+    check,
+  };
 }

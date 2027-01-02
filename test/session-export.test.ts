@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vite-plus/test";
-import { exportLines, LOADER, wholeTexts } from "../src/session-export.ts";
+import { exportLines, inParallel, LOADER, wholeTexts } from "../src/session-export.ts";
 import type { FetchTexts } from "../src/session-export.ts";
 import { keptOf, refIn, rowsOf, SessionStore, trimBefore } from "../src/sessions.ts";
 import { nodeSql } from "./node-sql.ts";
@@ -135,7 +135,7 @@ it("exports the whole database with every text whole, which Python builds into S
   sql.exec(
     "INSERT INTO tool_calls (agent_id, entry, call_id, name, arguments, at) VALUES ('a', 1, 'x', 'bash', '{}', 1)",
   );
-  let lines = "";
+  const lines: Array<string> = [];
   const { counts, notFetched } = await exportLines(
     {
       schema: async () => store.exportSchema(),
@@ -145,20 +145,20 @@ it("exports the whole database with every text whole, which Python builds into S
       },
     },
     async (line) => {
-      lines += line;
+      lines.push(line);
     },
   );
   expect(counts).toMatchObject({ messages: 4, tool_calls: 1, turns: 1 });
   expect(notFetched).toBe(0);
   const folder = mkdtempSync(join(tmpdir(), "sessions-export-"));
-  writeFileSync(join(folder, "s.jsonl"), lines);
-  writeFileSync(join(folder, "load.py"), LOADER);
-  const built = spawnSync("python3", [
-    join(folder, "load.py"),
-    join(folder, "s.jsonl"),
-    join(folder, "s.db"),
-  ]);
+  const parts = lines.map((line, at) => {
+    const part = join(folder, `part.${at}`);
+    writeFileSync(part, line);
+    return part;
+  });
+  const built = spawnSync("python3", ["-c", LOADER, join(folder, "s.db"), ...parts]);
   expect(built.stderr.toString()).toBe("");
+  expect(readdirSync(folder)).toEqual(["s.db"]);
   const copy = new DatabaseSync(join(folder, "s.db"));
   expect(
     copy
@@ -204,4 +204,57 @@ it("drops the compressed copies the release before kept, leaving where the whole
   expect(sql.exec("SELECT name FROM sqlite_master WHERE name = 'compression'").toArray()).toEqual(
     [],
   );
+});
+
+it("sends several lines at once but not all, each under its own number", async () => {
+  const waiting: Array<() => void> = [];
+  const sent: Array<string> = [];
+  const sending = inParallel(async (line, index) => {
+    sent.push(`${index}${line}`);
+    await new Promise<void>((resolve) => {
+      waiting.push(resolve);
+    });
+  });
+  let appended = 0;
+  const all = (async () => {
+    for (const line of "abcdef") {
+      await sending.append(line);
+      appended += 1;
+    }
+  })();
+  await expect.poll(() => sent).toEqual(["0a", "1b", "2c", "3d"]);
+  expect(appended).toBe(3);
+  waiting.shift()?.();
+  await expect.poll(() => sent).toEqual(["0a", "1b", "2c", "3d", "4e"]);
+  for (; appended < 6; await new Promise(setImmediate)) {
+    waiting.shift()?.();
+  }
+  await all;
+  waiting.forEach((resolve) => resolve());
+  await sending.settled();
+  sending.check();
+  expect(sent).toHaveLength(6);
+});
+
+it("stops at the first line that can't be sent, once the others have ended", async () => {
+  const slow = Promise.withResolvers<void>();
+  const sending = inParallel(async (line) => {
+    if (line === "b") {
+      throw new Error("no room");
+    }
+    await slow.promise;
+  });
+  await sending.append("a");
+  await sending.append("b");
+  await new Promise(setImmediate);
+  await expect(sending.append("c")).rejects.toThrow("no room");
+  let isSettled = false;
+  const settled = sending.settled().then(() => {
+    isSettled = true;
+  });
+  await new Promise(setImmediate);
+  expect(isSettled).toBe(false);
+  slow.resolve();
+  await settled;
+  expect(() => sending.check()).toThrow("no room");
 });

@@ -1421,6 +1421,19 @@ fi`,
     return this.#connect().env;
   }
 
+  /** Writes a file through the machine's file API, much faster there than its streams; false where it has none. */
+  async putFile(path: string, bytes: Uint8Array<ArrayBuffer>): Promise<boolean> {
+    if (this.#machine.stageFile === undefined) {
+      return false;
+    }
+    await this.ready();
+    await this.#machine.stageFile(path, {
+      size: bytes.byteLength,
+      read: async (offset, length) => new Blob([bytes.subarray(offset, offset + length)]).stream(),
+    });
+    return true;
+  }
+
   envForCommand(run: CommandRun): ExecutionEnv {
     const { connection } = this.#connect();
     const { epoch } = this.#host;
