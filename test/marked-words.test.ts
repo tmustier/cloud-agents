@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { withoutMarks } from "../src/image-marks.ts";
-import { marksOf, piecesOf, withoutLoneMarks } from "../web/marked-words.ts";
+import { marksOf, piecesOf, withoutLoneMarks } from "../src/marked-words.ts";
 
 const file = (id: string, name: string, contentType: string) => ({
   id,

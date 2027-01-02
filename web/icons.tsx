@@ -152,6 +152,9 @@ export const MembersIcon = icon(
     <path d="M3 19c.4-3.6 2.6-5 6-5s5.6 1.4 6 5M15.5 5.6a3.25 3.25 0 0 1 0 5.8M17.5 14.4c2 .5 3.2 2 3.5 4.6" />
   </>,
 );
+export const LinksIcon = icon(
+  <path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.1-1.1" />,
+);
 export const AppearanceIcon = icon(
   <>
     <circle cx="12" cy="12" r="8.5" />

@@ -7,6 +7,7 @@ export const SETTINGS_PARTS = {
   sandbox: "Sandbox",
   profiles: "Chrome profiles",
   members: "Members",
+  links: "Shared links",
   appearance: "Appearance",
   notifications: "Notifications",
   voice: "Voice",

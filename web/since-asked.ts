@@ -6,7 +6,7 @@ import { canBeSeen, madeIn } from "../src/since-asked.ts";
 import type { SinceAsked } from "../src/since-asked.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
-import { answeredIn } from "./answered.ts";
+import { answeredIn } from "../src/answered.ts";
 import { api } from "./api.ts";
 import { canPersist, ownerSignal, session, stillSignedInHere } from "./owner.ts";
 import { bootedSinceAsked, fetchAhead, isKeptCurrent, kept, onForget } from "./kept.ts";

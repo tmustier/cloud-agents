@@ -1,5 +1,5 @@
 import { BusyCloud } from "./cloud.tsx";
-import { withSpokenQuote } from "./voice-call.ts";
+import { withSpokenQuote } from "../src/spoken-quote.ts";
 import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
@@ -42,8 +42,8 @@ import type {
 import { watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
-import { answeredIn, isSavedSecret } from "./answered.ts";
-import type { Answered } from "./answered.ts";
+import { answeredIn, isSavedSecret } from "../src/answered.ts";
+import type { Answered } from "../src/answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { agentsById, AgentsContext } from "./agent-mentions.tsx";
@@ -83,8 +83,13 @@ const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.Ma
 import type { Shot } from "./pictures.tsx";
 import { FileLink } from "./file-link.tsx";
 import { sizeText } from "./file-text.ts";
-import { marksOf, piecesOf, withoutLoneMarks } from "./marked-words.ts";
-import { withoutPictureMarks } from "./sending.ts";
+import {
+  marksOf,
+  piecesOf,
+  quotesOf,
+  withoutLoneMarks,
+  withoutPictureMarks,
+} from "../src/marked-words.ts";
 import type { Sending } from "./sending.ts";
 import { arrivedFile, attachmentUrl, useUploads } from "./uploads.ts";
 import { childOrder, FEW, startedPath, startedWords } from "./started.ts";
@@ -760,24 +765,6 @@ function LinkButton({ agent, id }: { agent: string; id: string }) {
 }
 
 export const plainWords = (text: string) => text.replaceAll(/[\s#*`>|]+/g, " ").trim();
-
-export function quotesOf(text: string): Array<{ quoted: boolean; words: string }> {
-  const parts: Array<{ quoted: boolean; words: string }> = [];
-  for (const line of text.split("\n")) {
-    const quoted = /^>( |$)/.test(line);
-    const words = quoted ? line.slice(2) : line;
-    const last = parts.at(-1);
-    if (last?.quoted === quoted) {
-      last.words += `\n${words}`;
-    } else {
-      parts.push({ quoted, words });
-    }
-  }
-  return parts.flatMap(({ quoted, words }) => {
-    const trimmed = words.trim();
-    return trimmed === "" ? [] : [{ quoted, words: trimmed }];
-  });
-}
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });

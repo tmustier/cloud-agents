@@ -17,3 +17,8 @@ declare module "*container/kb?raw" {
   const text: string;
   export default text;
 }
+
+declare module "*.wasm" {
+  const module: WebAssembly.Module;
+  export default module;
+}

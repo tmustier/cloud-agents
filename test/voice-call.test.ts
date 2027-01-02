@@ -2,7 +2,8 @@ import { voiceBrowser } from "./voice-browser.ts";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { VoiceTask } from "../web/voice-replies.ts";
 import { VoiceReplies } from "../web/voice-replies.ts";
-import { startCall, withSpokenQuote } from "../web/voice-call.ts";
+import { withSpokenQuote } from "../src/spoken-quote.ts";
+import { startCall } from "../web/voice-call.ts";
 
 afterEach(() => {
   vi.useRealTimers();

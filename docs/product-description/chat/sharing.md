@@ -1,14 +1,32 @@
 # Sharing an agent
 
+## Public link
+
+“Share…” in More, or “Share” in the phone’s sheet, opens “Share chat” for the owner of any chat, archived ones too.
+
+- **Public link.** “Create link” makes an address at which anyone can read a copy of the chat as it is then, without signing in. It has what people and the agent said to each other, the pictures, recordings, pages, maps and files they sent, and the questions with their answers. Thinking, commands, tool results, pictures that tools returned, messages between agents, news from GitHub or schedules, errors and withdrawn messages are left out.
+- The copy stays as it is while the chat goes on. “There are newer messages” appears with “Update”, which replaces the copy at the same address.
+- “Share link” opens the share sheet on a touch device; “Copy link” copies it elsewhere. “Delete link” asks again, then the address answers “This chat isn’t shared”. A new link has another address.
+- **Copy private link** copies the chat’s own address, which needs a sign-in.
+- **Workspace** opens the choice described below. It is there when there are other active members or the agent is already shared with them.
+
+Settings → Shared links lists every chat with a public link, with the same actions.
+
+The copy is kept in R2 (`shared-chats/<token>`) beside a record of the link (`shared-links/<owner>/<agent>`). Files and pictures are read from where they are and only those the copy names are given out, so deleting a file or removing a picture from a chat takes it out of the shared page too. Disabling a member ends their links. Search engines are asked not to list the page, and links in it don’t say where a reader came from.
+
+With a portals domain the address is `https://shared.<portals domain>/<token>`; without one it is `/s/<token>` on the Worker’s own address, as Cloudflare Access can guard the page’s domain.
+
+Source: `src/shared-chat.ts`, `src/shared-links.ts`, `src/shared-page.ts`, `src/shared-markdown.ts`, `web/share-chat.tsx`, `web/settings-links.tsx`.
+
 ## Summary
 
-Sharing is with the workspace, not a named person. “Private” is the owner alone. “Workspace can read” opens the conversation, attachments and changes. “Workspace can prompt” also lets a member write and stop a run. It does **not** transfer the agent: its tools, sign-ins and bill still belong to the owner.
+Sharing an agent itself is with the workspace, not a named person. “Private” is the owner alone. “Workspace can read” opens the conversation, attachments and changes. “Workspace can prompt” also lets a member write and stop a run. It does **not** transfer the agent: its tools, sign-ins and bill still belong to the owner.
 
 Source: `src/sharing.ts`, `web/sharing.tsx`, `web/workspace.ts`.
 
 ## The simple case
 
-Open More → “Share with the workspace”, or “Private” on a phone. “Who can open this agent” starts on the saved choice. Select “Workspace can prompt”. The dialog says “Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.” Press “Let the workspace prompt”. A member now sees the agent in “Shared with you” and can send a message. The owner’s menu now says “Shared: workspace can prompt”.
+Open More → “Share…” → “Workspace”. “Who can open this agent” starts on the saved choice. Select “Workspace can prompt”. The dialog says “Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.” Press “Let the workspace prompt”. A member now sees the agent in “Shared with you” and can send a message. “Workspace” in “Share chat” now says “Workspace can prompt”.
 
 Source: `web/chat.tsx`, `web/sharing.tsx`, `web/workspace.ts`.
 
@@ -26,7 +44,7 @@ stateDiagram-v2
 
 ### Starting
 
-The owner’s More menu offers sharing when there are other active members or the agent already has a sharing value. A read share says “Shared: workspace can read”. The workspace directory is cached: an old tab may need a fresh read before it offers the first share.
+“Share chat” offers “Workspace” when there are other active members or the agent already has a sharing value, and says the current choice beside it. The workspace directory is cached: an old tab may need a fresh read before it offers the first share.
 
 ### Ending at once
 
@@ -66,7 +84,7 @@ Source: `web/agent-list.tsx`, `web/chat.tsx`, `web/sharing.tsx`, `web/diff.tsx`.
 | The agent's state | Sharing can be changed in any state: working, at rest, needing the owner, stopped, archived. A member with a promptable row can write: a message to a stopped or failed agent starts a run. | A run ending changes nothing about access. |
 | Whose agent | Own: the menu item and the dialog. Shared to read or to prompt: no item; the table above. | The owner changing prompt to read while a member is typing: the member's page learns at its next list read and swaps the box for the read-only sentence; a message sent in the gap is refused with "its owner shared this agent to read only" and written back into the box. |
 | Kind of agent | Sharing a parent shares everything below it. Sharing a child shares it and what is below it, not its parent: members then see the child as a row of its own with no parent. A later change on the parent overwrites the children's. A runner agent is shared the same way; a prompt reaches the owner's own machine. A project decides the start; moving an agent re-shares its whole family as a new agent in the destination would be, overwriting a choice made in this dialog. | A child started while the parent is shared is shared the same way from its first moment. |
-| Keys held | The dialog is a form: arrow keys move between the radios, Enter presses the button, Escape cancels. No shortcut opens it; the palette lists it under its current label. | No effect. |
+| Keys held | The dialog is a form: arrow keys move between the radios, Enter presses the button, Escape cancels. No shortcut opens it; the palette lists “Share…”. | No effect. |
 
 ## Cancel and interrupt
 

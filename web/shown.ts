@@ -4,7 +4,7 @@ import type { AskedWith, Made, Shown, Turn } from "../clients/pi-roam/shared/cha
 import type { TimelineFile } from "../src/timeline.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
-import { answeredIn } from "./answered.ts";
+import { answeredIn } from "../src/answered.ts";
 
 export const isWeighed = ({ options }: Pick<AgentAsk, "options">): boolean =>
   options.some(({ shows }) => shows !== undefined);

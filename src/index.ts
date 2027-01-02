@@ -125,6 +125,17 @@ import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
 import { CALLBACK_PATH, overdueAnswer, pairingPage, settingsPage } from "./sign-in-page";
+import {
+  answerShared,
+  sharedLink,
+  sharedLinks,
+  sharedRequest,
+  sharedUrl,
+  shareChat,
+  unshareChat,
+} from "./shared-links";
+import type { SharedLink, SharedRequest } from "./shared-links";
+import type { TimelineEntry } from "./timeline";
 import { accessTo, attentionFor, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
@@ -353,17 +364,16 @@ async function reachAgent(
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const shared = sharedRequest(url, env.PORTAL_DOMAIN);
+    if (shared !== undefined) {
+      return answerSharedChat(request, shared, env, ctx);
+    }
     if (isPortalHost(url.hostname, env.PORTAL_DOMAIN)) {
       return answerPortal(
         request,
         await portalSettings(env),
         ({ agent }, asked) => exports.Agent.getByName(agent).fetch(asked),
-        async (portalOwner) => {
-          const user = await getDirectory().user(portalOwner);
-          return portalOwner === env.OWNER
-            ? user?.disabledAt === undefined
-            : user !== undefined && user.disabledAt === undefined;
-        },
+        (portalOwner) => isActiveOwner(portalOwner, env),
         async (sessionId) => {
           if (isAccessConfigured(env)) {
             return false;
@@ -456,6 +466,37 @@ export default {
     return answerApi(request, url, principal, env, undefined);
   },
 } satisfies ExportedHandler<Env>;
+
+async function isActiveOwner(owner: string, env: Env): Promise<boolean> {
+  const user = await getDirectory().user(owner);
+  return owner === env.OWNER
+    ? user?.disabledAt === undefined
+    : user !== undefined && user.disabledAt === undefined;
+}
+
+async function answerSharedChat(
+  request: Request,
+  shared: SharedRequest,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const { origin } = new URL(request.url);
+  return answerShared(request, shared, {
+    env,
+    ctx,
+    isActive: (owner) => isActiveOwner(owner, env),
+    picture: (agent, entry, index) => exports.Agent.getByName(agent).entryImage(entry, index),
+    icon: () => env.ASSETS.fetch(new URL("/icon.png", origin)),
+    page: async (chat, base) => {
+      const [{ sharedPage }, { sharedMarkdown }] = await Promise.all([
+        import("./shared-page"),
+        import("./shared-markdown"),
+      ]);
+      return sharedPage(chat, { origin, base, markdown: sharedMarkdown });
+    },
+    gone: async () => (await import("./shared-page")).notSharedPage(),
+  });
+}
 
 async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Response> {
   const principal =
@@ -1943,6 +1984,13 @@ async function answerApi(
         return json(settings, "error" in settings ? 400 : 200);
       }
     }
+    const describeLink = ({ token, ...link }: SharedLink) => ({
+      ...link,
+      url: sharedUrl(token, publicOrigin(url, env), env.PORTAL_DOMAIN),
+    });
+    if (parts[0] === "links" && parts.length === 1 && request.method === "GET") {
+      return json((await sharedLinks(env.FILES, owner)).map(describeLink));
+    }
     if (parts[0] === "profiles") {
       if (request.method === "GET" && parts.length === 1) {
         return json(await control.profiles());
@@ -2412,6 +2460,43 @@ async function answerApi(
           control.shareAgentTree(owner, id, sharing),
         ]);
         return json({ sharing, agents });
+      }
+      if (action === "link") {
+        if (request.method === "GET") {
+          const link = await sharedLink(env.FILES, owner, id);
+          return json({ link: link === undefined ? null : describeLink(link) });
+        }
+        if (request.method === "POST") {
+          let entries: Array<TimelineEntry>;
+          try {
+            entries = await agent.entriesToShare();
+          } catch (error) {
+            if (!missingMethod(error, "entriesToShare")) {
+              throw error;
+            }
+            return json(
+              { error: "This agent is still being updated. Try again once it has finished." },
+              503,
+            );
+          }
+          const [{ members }, record] = await Promise.all([
+            directory.pageInfo(owner),
+            control.agent(owner, id),
+          ]);
+          const link = await shareChat(
+            { files: env.FILES, fileOf: (fileId) => control.getFile(owner, fileId) },
+            { owner, agent: id, title: record?.name ?? "Chat" },
+            entries,
+            new Map(members.map((member) => [member.owner, member.displayName])),
+          );
+          return link === undefined
+            ? json({ error: "There’s nothing to share in this chat yet." }, 409)
+            : json({ link: describeLink(link) });
+        }
+        if (request.method === "DELETE") {
+          await unshareChat(env.FILES, owner, id);
+          return json({ link: null });
+        }
       }
       if (request.method === "POST" && action === "project") {
         const to = (await readJsonObject(request))["project"];

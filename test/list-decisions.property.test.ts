@@ -5,7 +5,7 @@ import type { TimelineEntry } from "../src/timeline.ts";
 import { askedNow, shownFor } from "../web/shown.ts";
 import type { Ask } from "../src/asks.ts";
 import { formatShown, readAnswers, readAsks, settle, skip } from "../src/asks.ts";
-import { answeredIn } from "../web/answered.ts";
+import { answeredIn } from "../src/answered.ts";
 import { fc } from "./property.ts";
 
 const word = fc.constantFrom("Yes", "No", "É", "é", "ب", "__proto__", "📘", "→ Yes", "│ text");

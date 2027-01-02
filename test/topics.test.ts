@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { readTopics } from "../src/topics.ts";
-import { answeredIn, isSavedSecret, savedAs } from "../web/answered.ts";
+import { answeredIn, isSavedSecret, savedAs } from "../src/answered.ts";
 import { topicsLine } from "../web/topics-line.ts";
 
 const topic = (state: "yours" | "open" | "later" | "done") => ({ title: state, state });

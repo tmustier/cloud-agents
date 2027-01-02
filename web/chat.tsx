@@ -60,7 +60,7 @@ import { askedNow, hasShown, lastSent, previewRows } from "./shown.ts";
 import type { Approvals } from "./approvals.tsx";
 import { changedCount, Changes, useChanges } from "./changes.tsx";
 import { AgentIdsContext, AgentsContext } from "./agent-mentions.tsx";
-import type { Answered } from "./answered.ts";
+import type { Answered } from "../src/answered.ts";
 import {
   AskedContext,
   Below,
@@ -193,7 +193,8 @@ import { PictureViewer } from "./pictures.tsx";
 import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ProfileDialog } from "./profile-dialog.tsx";
-import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
+import { ShareChat } from "./share-chat.tsx";
+import { ReadOnly, ShareDialog } from "./sharing.tsx";
 import { withArrived } from "./uploads.ts";
 import { hasOthers, nameIn, SHARING_CHOICES, useWorkspace } from "./workspace.ts";
 import { Sizing, useSizing } from "./view-cover.tsx";
@@ -569,7 +570,7 @@ export function Chat({
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [answers] = useState(() => new LiveAnswers());
   const [renaming, setRenaming] = useState(false);
-  const [sharing, setSharing] = useState(false);
+  const [sharing, setSharing] = useState<"link" | "access">();
   const [moving, setMoving] = useState(false);
   const [choosingProfile, setChoosingProfile] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
@@ -1194,11 +1195,11 @@ export function Chat({
       setCompacting(false);
     }
   };
+  const accessWords =
+    SHARING_CHOICES.find(({ sharing: one }) => one === agent?.sharing)?.label ?? "Private";
   const ownItems = [
     { name: "rename", label: "Rename", run: async () => setRenaming(true) },
-    ...(hasOthers(workspace) || agent?.sharing !== undefined
-      ? [{ name: "share", label: sharingLabel(agent?.sharing), run: async () => setSharing(true) }]
-      : []),
+    { name: "share", label: "Share…", run: async () => setSharing("link") },
     {
       name: "move",
       label: agent?.project === undefined ? "Add to project" : "Move to another project",
@@ -2280,12 +2281,11 @@ export function Chat({
                 : undefined
             }
             sharing={
-              isMine && (hasOthers(workspace) || agent?.sharing !== undefined)
+              isMine && agent !== undefined
                 ? {
-                    value:
-                      SHARING_CHOICES.find(({ sharing: one }) => one === agent?.sharing)?.label ??
-                      "Private",
-                    run: () => setSharing(true),
+                    value: "Share",
+                    about: agent.sharing === undefined ? undefined : accessWords,
+                    run: () => setSharing("link"),
                   }
                 : undefined
             }
@@ -2319,10 +2319,19 @@ export function Chat({
           </Suspense>
         )}
       </section>
-      {sharing && agent !== undefined && (
+      {sharing === "link" && agent !== undefined && (
+        <ShareChat
+          agent={id}
+          saidAt={Math.max(agent.saidAt ?? 0, agent.askedAt ?? 0)}
+          access={hasOthers(workspace) || agent.sharing !== undefined ? accessWords : undefined}
+          onAccess={() => setSharing("access")}
+          onClose={() => setSharing((shown) => (shown === "link" ? undefined : shown))}
+        />
+      )}
+      {sharing === "access" && agent !== undefined && (
         <ShareDialog
           sharing={agent.sharing ?? "private"}
-          onClose={() => setSharing(false)}
+          onClose={() => setSharing(undefined)}
           onShare={(next) => writes.share(id, next)}
         />
       )}

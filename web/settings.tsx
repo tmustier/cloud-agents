@@ -17,6 +17,7 @@ import {
   DecidesIcon,
   DetailsIcon,
   KeyIcon,
+  LinksIcon,
   MembersIcon,
   PlatformIcon,
   ProfilesIcon,
@@ -39,6 +40,7 @@ import { HowYouDecide } from "./settings-decides.tsx";
 import { YourDetails } from "./settings-details.tsx";
 import { GITHUB, PlatformKeys, platformKeys } from "./settings-keys.tsx";
 import { SandboxSettings } from "./sandbox-picker.tsx";
+import { SharedLinks } from "./settings-links.tsx";
 import { ChromeProfiles } from "./settings-profiles.tsx";
 import { Projects } from "./settings-projects.tsx";
 import { Secrets } from "./settings-secrets.tsx";
@@ -57,6 +59,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
   profiles: ProfilesIcon,
   sandbox: SandboxIcon,
   members: MembersIcon,
+  links: LinksIcon,
   appearance: AppearanceIcon,
   notifications: BellIcon,
   voice: VoiceIcon,
@@ -65,7 +68,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
 
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["connections", "secrets", "details", "decides"],
-  ["projects", "sandbox", "profiles", "members"],
+  ["projects", "sandbox", "profiles", "members", "links"],
   ["appearance", "notifications", "voice", "platform"],
 ];
 const PARTS = INDEX.flat();
@@ -79,6 +82,7 @@ const COVER_ROWS: Record<SettingsPart, number> = {
   sandbox: 2,
   profiles: 2,
   members: 2,
+  links: 1,
   appearance: 1,
   notifications: 1,
   voice: 3,
@@ -191,6 +195,7 @@ export function Settings({
   const sandbox = useAnswer(answers.sandbox);
   const profiles = useAnswer(answers.profiles);
   const workspace = useAnswer(answers.workspace);
+  const links = useAnswer(answers.links);
 
   const reads = [
     signIns,
@@ -204,6 +209,7 @@ export function Settings({
     profiles,
     sandbox,
     workspace,
+    links,
   ];
   const failed = reads.flatMap(({ problem }) => problem ?? []);
   const first = failed[0];
@@ -230,6 +236,7 @@ export function Settings({
     secrets: secrets.value?.length,
     projects: projects.value?.length,
     profiles: profiles.value?.length,
+    links: links.value?.length,
     members: workspace.value?.members.filter(({ disabled }) => !disabled).length,
     platform:
       credentials.value === undefined || signIns.value === undefined
@@ -266,6 +273,8 @@ export function Settings({
         return <ChromeProfiles profiles={inPart(profiles)} />;
       case "members":
         return <Members workspace={inPart(workspace)} />;
+      case "links":
+        return <SharedLinks links={inPart(links)} />;
       case "appearance":
         return <AppearanceSettings />;
       case "notifications":
@@ -286,6 +295,7 @@ export function Settings({
     sandbox: [sandbox],
     profiles: [profiles],
     members: [workspace],
+    links: [links],
     appearance: [],
     notifications: [],
     voice: [],

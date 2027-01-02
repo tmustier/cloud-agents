@@ -123,6 +123,7 @@ export const answers = {
   decides: kept("how-you-decide", api.howYouDecide),
   projects: kept("projects", api.projects),
   profiles: kept("profiles", api.profiles),
+  links: kept("links", api.publicLinks),
   sandbox: kept("sandbox", api.sandboxProvider),
   runners: kept("runners", api.runners),
   person: kept("person", () => api.whoami()),
@@ -148,6 +149,7 @@ export const answers = {
   profileOf: each(
     (agent: string) => new Question(`profile-of/${agent}`, () => api.agentProfile(agent)),
   ),
+  linkOf: each((agent: string) => new Question(`link-of/${agent}`, () => api.publicLink(agent))),
   agentsOf: each(
     (project: string) => new Question(`agents-of/${project}`, () => api.affectedAgents(project)),
   ),

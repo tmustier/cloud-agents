@@ -10,7 +10,7 @@ import {
   percentText,
   shareOf,
 } from "../web/figure-text.ts";
-import { marksOf, piecesOf, withoutLoneMarks } from "../web/marked-words.ts";
+import { marksOf, piecesOf, withoutLoneMarks } from "../src/marked-words.ts";
 import { fc } from "./property.ts";
 
 const attachment = fc.constantFrom(

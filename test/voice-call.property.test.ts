@@ -3,7 +3,7 @@ import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
 import { liveCall } from "../web/live-call.ts";
 import type { SpokenTask } from "../web/live-call.ts";
-import { withSpokenQuote } from "../web/voice-call.ts";
+import { withSpokenQuote } from "../src/spoken-quote.ts";
 import { fc } from "./property.ts";
 import { voiceBrowser } from "./voice-browser.ts";
 

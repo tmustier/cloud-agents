@@ -2,7 +2,7 @@
 
 ## Summary
 
-Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Sandbox, Chrome profiles and Members; Appearance, Notifications, Voice and Platform keys. “Record app activity” and “Signed in as” with the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself (including E2B and Sailbox API keys) are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
+Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Sandbox, Chrome profiles, Members and Shared links; Appearance, Notifications, Voice and Platform keys. “Record app activity” and “Signed in as” with the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself (including E2B and Sailbox API keys) are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
 The eleven parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### Starting
 
-Settings requests the lists for the index together. On the wide index counts appear as each is known, only when positive. The phone strip has names, not counts. Connections counts listed connections, including unfinished ones, plus GitHub if it has a token. Members counts active people, even though disabled people are still listed inside. Secrets, Projects, Chrome profiles and Platform keys count their entries. Your details, Sandbox, Appearance, Notifications and Voice have no counts. A missing number can therefore mean zero or not yet known.
+Settings requests the lists for the index together. On the wide index counts appear as each is known, only when positive. The phone strip has names, not counts. Connections counts listed connections, including unfinished ones, plus GitHub if it has a token. Members counts active people, even though disabled people are still listed inside. Secrets, Projects, Chrome profiles, Shared links and Platform keys count their entries. Your details, Sandbox, Appearance, Notifications and Voice have no counts. A missing number can therefore mean zero or not yet known.
 
 ### Ending at once
 
@@ -123,6 +123,10 @@ E2B and Sailbox proxy HTTP and HTTPS without direct internet access, and support
 Separately, an owner can start a temporary randomized **sandbox trial** (`sandbox_trial` tool) that splits eligible new agents equally across Cloudflare, E2B and Sailbox while both remote keys are present. While a trial is active, New agent shows “Automatic” as its default; if a key is missing, the trial pauses and New agent falls back to Cloudflare.
 
 Source: `web/sandbox-picker.tsx`, `web/sandbox-choice.ts`, `src/sandbox-provider.ts`, `src/sandbox-trial.ts`.
+
+### Shared links
+
+`/settings/links` lists the chats that anyone with their [public link](../chat/sharing.md#public-link) can read, newest first, with how much each shows. Opening one offers its address, “Share link” or “Copy link”, “Open chat” and “Delete link”, which asks again.
 
 ### Chrome profiles
 

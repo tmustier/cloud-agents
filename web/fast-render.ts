@@ -1,39 +1,19 @@
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import {
+  decoder,
+  encoder,
+  isFastRenderExports,
+  MD_BREAKS,
+  MD_IMAGE_LINKS,
+  MD_LINK_AGENTS,
+  MD_LINK_MENTIONS,
+  MD_LOCAL_AS_SPAN,
+  MD_WRITING,
+  readOutput,
+  withUtf8,
+} from "./fast-render/exports.ts";
+import type { FastRenderExports } from "./fast-render/exports.ts";
 import wasmUrl from "./fast-render/fast_render.wasm?url";
-
-export const MD_BREAKS = 1 << 0;
-export const MD_WRITING = 1 << 1;
-export const MD_LINK_MENTIONS = 1 << 2;
-export const MD_IMAGE_LINKS = 1 << 3;
-export const MD_LOCAL_AS_SPAN = 1 << 4;
-export const MD_LINK_AGENTS = 1 << 5;
-
-type FastRenderExports = {
-  memory: WebAssembly.Memory;
-  alloc: (len: number) => number;
-  dealloc: (ptr: number, len: number) => void;
-  result_ptr: () => number;
-  result_len: () => number;
-  result_flags: () => number;
-  set_agent_ids: (ptr: number, len: number) => void;
-  set_origin: (ptr: number, len: number) => void;
-  render_markdown: (ptr: number, len: number, opts: number, wrapRoot: number) => number;
-  find_settled_split: (ptr: number, len: number) => number;
-  render_diff: (ptr: number, len: number, canAsk: number, fromRow: number, toRow: number) => number;
-};
-
-function isFastRenderExports(
-  value: WebAssembly.Exports,
-): value is WebAssembly.Exports & FastRenderExports {
-  return (
-    typeof value["memory"] === "object" &&
-    typeof value["render_markdown"] === "function" &&
-    typeof value["render_diff"] === "function"
-  );
-}
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 let instance: FastRenderExports | undefined;
 let loading: Promise<void> | undefined;
@@ -131,34 +111,6 @@ export function subscribeFastRender(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
-}
-
-function withUtf8<T>(
-  wasm: FastRenderExports,
-  text: string,
-  fn: (ptr: number, len: number) => T,
-): T {
-  const bytes = encoder.encode(text);
-  const len = bytes.length;
-  if (len === 0) {
-    return fn(0, 0);
-  }
-  const ptr = wasm.alloc(len);
-  try {
-    new Uint8Array(wasm.memory.buffer, ptr, len).set(bytes);
-    return fn(ptr, len);
-  } finally {
-    wasm.dealloc(ptr, len);
-  }
-}
-
-function readOutput(wasm: FastRenderExports): string {
-  const len = wasm.result_len();
-  if (len === 0) {
-    return "";
-  }
-  const ptr = wasm.result_ptr();
-  return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
 }
 
 function syncContext(

@@ -6,14 +6,6 @@ import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
 
-export function sharingLabel(sharing: Sharing | undefined): string {
-  return sharing === "view"
-    ? "Shared: workspace can read"
-    : sharing === "prompt"
-      ? "Shared: workspace can prompt"
-      : "Share with the workspace";
-}
-
 export function Choices<Value extends string>({
   name,
   value,

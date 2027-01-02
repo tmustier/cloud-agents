@@ -34,12 +34,6 @@ type ChatQueue = {
 // agent-default (not a user rule): 2026-12-26 — how long a delivered message may stay beside the chat's own copy of it.
 const DELIVERED_MS = 4000;
 
-export const withoutPictureMarks = (text: string): string =>
-  text
-    .split("\n\n")
-    .filter((part) => part !== "\u{1F5BC}")
-    .join("\n\n");
-
 const empty: ReadonlyArray<Sending> = [];
 const queues = new Map<string, ChatQueue>();
 const changes = new EventTarget();

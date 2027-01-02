@@ -390,6 +390,7 @@ import type {
 } from "./protocol";
 import { EntryView } from "./entry-view";
 import { endedOnFailedStep, lastSaid, previousAnswer, saidInRun } from "./last-said";
+import { withoutWork } from "./shared-chat";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
 import { earlierContext } from "./earlier-context";
@@ -520,6 +521,16 @@ async function* toTimelineEntryStream(rows: AsyncIterable<EntryRecord>) {
   for await (const entry of rows) {
     yield* toTimelineEntries([entry]);
   }
+}
+
+async function spokenEntries(
+  newestFirst: AsyncIterable<EntryRecord>,
+): Promise<Array<TimelineEntry>> {
+  const found: Array<TimelineEntry> = [];
+  for await (const entry of toTimelineEntryStream(newestFirst)) {
+    found.push(withoutWork(entry));
+  }
+  return found.reverse();
 }
 
 const SINCE_ASKED_KEY = "sinceAsked";
@@ -7493,6 +7504,14 @@ export class Agent extends DurableObject<Env> {
     );
     const page = toTimelinePage(items, TIMELINE_PAGE);
     return { ...page, ...(await this.#earlierContext(page.entries, page.earlier)) };
+  }
+
+  /** The whole conversation for a copy of it that others can read, oldest first. */
+  async entriesToShare(): Promise<Array<TimelineEntry>> {
+    const cold = await this.#withColdStorage(({ entries }) =>
+      spokenEntries(this.#entriesBackFrom(entries)),
+    );
+    return cold.ok ? cold.value : spokenEntries(this.#entriesBack());
   }
 
   async resultTaskId(id: number): Promise<string | undefined> {

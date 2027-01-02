@@ -2,7 +2,6 @@ import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree
 import { EditIcon } from "@earendil-works/elanor-icons-react/edit";
 import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/format-list-bulleted";
-import { GroupIcon } from "@earendil-works/elanor-icons-react/group";
 import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { LayersIcon } from "@earendil-works/elanor-icons-react/layers";
 import { PaymentsIcon } from "@earendil-works/elanor-icons-react/payments";
@@ -13,7 +12,7 @@ import type { ReactNode } from "react";
 import type { AgentRow, AgentTopic } from "../clients/pi-roam/shared/agent-row.ts";
 import { contextText, costText, percentText, shareOf } from "./figure-text.ts";
 import type { FigureValues } from "./figures.tsx";
-import { ChevronIcon, PinnedIcon } from "./icons.tsx";
+import { ChevronIcon, PinnedIcon, ShareIcon } from "./icons.tsx";
 import { ticks } from "./haptics.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Picks } from "./model-picker.tsx";
@@ -108,7 +107,14 @@ export function ChatSheet({
         {(project !== undefined || sharing !== undefined || picks !== undefined) && (
           <div className="setup" role="group" aria-label="Project, sharing and model">
             {project !== undefined && lineOf(<FolderIcon />, project)}
-            {sharing !== undefined && lineOf(<GroupIcon />, sharing)}
+            {sharing !== undefined && (
+              <button type="button" className="setup-line" onClick={leaveFor(sharing.run)}>
+                <ShareIcon />
+                <span className="gist">{sharing.value}</span>
+                {sharing.about !== undefined && <span className="from">{sharing.about}</span>}
+                <ChevronIcon />
+              </button>
+            )}
             {picks !== undefined && <ModelPicker inCard {...picks} />}
           </div>
         )}

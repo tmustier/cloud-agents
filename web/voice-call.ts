@@ -1,12 +1,8 @@
 import { isJsonObject } from "../src/parse.ts";
+import { END_TRANSCRIPT, TRANSCRIPT } from "../src/spoken-quote.ts";
 import type { VoiceTask } from "./voice-replies.ts";
 import { api } from "./api.ts";
 import { openMicrophone } from "./open-microphone.ts";
-
-const TRANSCRIPT = `\n\n<user_voice_transcript>
-These are the user's transcribed words since the previous voice handoff. Use them for details the request above left out; do not redo work already done.
-`;
-const END_TRANSCRIPT = "\n</user_voice_transcript>";
 
 function taskWithTranscript(task: string, words: string) {
   if (!words) {
@@ -14,21 +10,6 @@ function taskWithTranscript(task: string, words: string) {
   }
   const escaped = words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   return task + TRANSCRIPT + escaped + END_TRANSCRIPT;
-}
-
-export function withSpokenQuote(text: string): string {
-  const at = text.lastIndexOf(TRANSCRIPT);
-  if (at < 0 || !text.endsWith(END_TRANSCRIPT)) {
-    return text;
-  }
-  const words = text
-    .slice(at + TRANSCRIPT.length, -END_TRANSCRIPT.length)
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
-  const task = text.slice(0, at);
-  const quote = words.endsWith(`\n${task}`) ? words.slice(0, -task.length - 1) : words;
-  return words === task ? task : `${task}\n\n> ${quote.replaceAll("\n", "\n> ")}`;
 }
 
 export type Captions = { user: string; assistant: string };

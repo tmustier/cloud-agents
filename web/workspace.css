@@ -56,6 +56,7 @@ dialog.share .quiet {
 
 .share-acts {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -63,6 +64,45 @@ dialog.share .quiet {
 .share-acts .plain {
   color: inherit;
   font-weight: var(--strong);
+}
+
+dialog.share-chat[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+dialog.share-chat h2 {
+  margin-block-end: 4px;
+}
+
+.public-link-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.link-address {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  color: var(--accent-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-acts a.plain {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  text-decoration: none;
+}
+
+.public-link-body .share-acts .plain {
+  margin-inline-start: auto;
+  color: var(--quiet);
+  font-size: var(--text-dense);
 }
 
 .warning {

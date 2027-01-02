@@ -3,6 +3,8 @@ import { isHeaderValue } from "./content-type.ts";
 // Files are served from the page's origin, and an SVG opened by itself can run scripts.
 const DRAWN = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
+export const isDrawn = (type: string): boolean => DRAWN.has(type);
+
 const HEADERS = {
   "cache-control": "no-store",
   "content-security-policy": "default-src 'none'; sandbox",
@@ -10,12 +12,12 @@ const HEADERS = {
 };
 
 export function pictureAnswer(body: BodyInit, type: string): Response {
-  const isDrawn = DRAWN.has(type);
+  const drawn = isDrawn(type);
   return new Response(body, {
     headers: {
       ...HEADERS,
-      "content-type": isDrawn ? type : "application/octet-stream",
-      "content-disposition": isDrawn ? "inline" : "attachment",
+      "content-type": drawn ? type : "application/octet-stream",
+      "content-disposition": drawn ? "inline" : "attachment",
     },
   });
 }

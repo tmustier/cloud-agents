@@ -54,7 +54,7 @@ stateDiagram-v2
     Focus --> Working: save secret, fill or sign-in
 ```
 
-Source: `web/agent-list.tsx`, `web/focus-view.tsx`, `web/approvals.tsx`, `web/questions.tsx`, `web/ask-card.tsx`, `web/secret-card.tsx`, `web/connect-card.tsx`, `web/fill-card.tsx`, `web/replies-kept.ts`, `web/answered.ts`, `web/held.tsx`, `web/list-motion.ts`, `web/main.tsx`, `src/outcome.ts`.
+Source: `web/agent-list.tsx`, `web/focus-view.tsx`, `web/approvals.tsx`, `web/questions.tsx`, `web/ask-card.tsx`, `web/secret-card.tsx`, `web/connect-card.tsx`, `web/fill-card.tsx`, `web/replies-kept.ts`, `src/answered.ts`, `web/held.tsx`, `web/list-motion.ts`, `web/main.tsx`, `src/outcome.ts`.
 
 ## Variants
 

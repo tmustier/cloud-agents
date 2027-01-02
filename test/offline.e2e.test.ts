@@ -57,6 +57,8 @@ import { parseQueryResult } from "../src/session-query.ts";
 import { assertConforms } from "./conform.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+/** Opens an address as someone who is not signed in. */
+const look = async (address: string) => await fetch(address, { redirect: "manual" });
 /** Where test runs side by side leave a folder for each test they take: scripts/test-offline.mjs names one for all. */
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
@@ -669,6 +671,52 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await name()).toBe("Two lines");
     await worker.api("POST", `/agents/${id}/name`, { name: " Three\n\nmore  lines" });
     expect(await name()).toBe("Three more lines");
+  });
+
+  it("shares a copy of a chat by link with anyone, without the work in between, until its owner deletes the link", async () => {
+    const sent = await worker.api("POST", "/files?name=plan.txt", "Day one: Bondi");
+    const kept = await worker.api("POST", "/files?name=private.txt", "Not in the chat");
+    const fileId = isJsonObject(sent.json) ? String(sent.json["id"]) : "";
+    const otherId = isJsonObject(kept.json) ? String(kept.json["id"]) : "";
+    const id = await start("Plan **Sydney** for <script>us</script>", { files: [fileId] });
+    await says(id, "assistant", "Plan **Sydney**");
+    expect((await worker.api("GET", `/agents/${id}/link`)).json).toEqual({ link: null });
+    const made = await Promise.all([1, 2, 3].map(() => worker.api("POST", `/agents/${id}/link`)));
+    const addresses = new Set(
+      made.map(({ json }) =>
+        isJsonObject(json) && isJsonObject(json["link"]) ? String(json["link"]["url"]) : "",
+      ),
+    );
+    expect(addresses.size).toBe(1);
+    const [address = ""] = addresses;
+    expect(address).toMatch(/\/s\/[\w-]{22}$/);
+    const page = await look(address);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("x-robots-tag")).toContain("noindex");
+    const first = await page.text();
+    expect(first).toContain("Plan **Sydney** for &lt;script&gt;us");
+    expect(first).toMatch(/Plan <strong[^>]*>Sydney<\/strong> for &lt;script&gt;us/);
+    expect(await (await look(`${address}/files/${fileId}`)).text()).toContain("Bondi");
+    expect((await look(`${address}/icon.png`)).headers.get("content-type")).toBe("image/png");
+    for (const rest of [`/files/${otherId}`, "/files/nope", "/pictures/1-0", "/../../list"]) {
+      expect((await look(`${address}${rest}`)).status, rest).not.toBe(200);
+    }
+    expect((await look(`${address.slice(0, -1)}_`)).status).toBe(404);
+
+    await worker.api("POST", `/agents/${id}/messages`, { text: "And the ferry to Manly" });
+    await says(id, "assistant", "And the ferry to Manly");
+    expect(await (await look(address)).text()).not.toContain("Manly");
+    await worker.api("POST", `/agents/${id}/link`);
+    expect(await (await look(address)).text()).toContain("Manly");
+    expect((await worker.api("GET", "/links")).json).toMatchObject([
+      { agent: id, url: address, messages: 4, files: 1 },
+    ]);
+
+    await worker.api("DELETE", `/agents/${id}/link`);
+    expect((await look(address)).status).toBe(404);
+    expect((await look(`${address}/files/${fileId}`)).status).toBe(404);
+    const again = await worker.api("POST", `/agents/${id}/link`);
+    expect(JSON.stringify(again.json)).not.toContain(address);
   });
 
   it("streams an answer as it is written, and serves the same entries afterwards", async () => {

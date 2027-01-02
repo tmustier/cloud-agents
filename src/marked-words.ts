@@ -1,5 +1,5 @@
-import { fileMark, imageMark } from "../src/image-marks.ts";
-import type { TimelineFile } from "../src/timeline.ts";
+import { fileMark, imageMark } from "./image-marks.ts";
+import type { TimelineFile } from "./timeline.ts";
 
 export type FileMarks = ReadonlyMap<string, ReadonlyArray<TimelineFile>>;
 
@@ -52,4 +52,28 @@ export function piecesOf(
     rest = rest.slice(next.at + next.mark.length);
   }
   return pieces;
+}
+
+export const withoutPictureMarks = (text: string): string =>
+  text
+    .split("\n\n")
+    .filter((part) => part !== "\u{1F5BC}")
+    .join("\n\n");
+
+export function quotesOf(text: string): Array<{ quoted: boolean; words: string }> {
+  const parts: Array<{ quoted: boolean; words: string }> = [];
+  for (const line of text.split("\n")) {
+    const quoted = /^>( |$)/.test(line);
+    const words = quoted ? line.slice(2) : line;
+    const last = parts.at(-1);
+    if (last?.quoted === quoted) {
+      last.words += `\n${words}`;
+    } else {
+      parts.push({ quoted, words });
+    }
+  }
+  return parts.flatMap(({ quoted, words }) => {
+    const trimmed = words.trim();
+    return trimmed === "" ? [] : [{ quoted, words: trimmed }];
+  });
 }

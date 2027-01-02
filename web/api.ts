@@ -38,6 +38,7 @@ import type { Details, ShownDetails } from "../src/details.ts";
 import type { HowOwnerDecides } from "../src/how-owner-decides.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
 import type { Given } from "../src/fill-ask.ts";
+import type { SharedCounts } from "../src/shared-chat.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
@@ -411,6 +412,14 @@ export function onMapTileAttribution(listener: () => void): () => void {
 
 export type { Member };
 
+/** The address at which anyone can read a copy of a chat as it was `at` a time. */
+export type PublicLink = {
+  agent: string;
+  title: string;
+  url: string;
+  at: number;
+} & SharedCounts;
+
 export type Workspace = {
   me: { owner: string; role: "admin" | "member"; recordsUse?: boolean };
   sharing: Sharing;
@@ -783,6 +792,12 @@ export const api = {
     write<{ agents: Array<string>; sharing: Sharing }>(`/agents/${id}/project`, { project }),
   share: (id: string, sharing: Sharing) =>
     write<{ agents: Array<string> }>(`/agents/${id}/sharing`, { sharing }),
+  publicLinks: () => read<Array<PublicLink>>("/links"),
+  publicLink: (id: string) => read<{ link: PublicLink | null }>(`/agents/${id}/link`),
+  publishLink: (id: string) =>
+    write<{ link: PublicLink | null }>(`/agents/${id}/link`, undefined, PROVIDER_TIMEOUT_MS),
+  deleteLink: (id: string) =>
+    write<{ link: PublicLink | null }>(`/agents/${id}/link`, undefined, TIMEOUT_MS, "DELETE"),
   setMember: (of: {
     owner: string;
     displayName?: string;

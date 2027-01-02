@@ -932,6 +932,7 @@ const agents = [
 ].filter(({ id }) => only === undefined || only.includes(id));
 
 const recordsTo = process.env.PREVIEW_RECORDS;
+const publicLinks = new Map();
 const workspace = {
   me: {
     owner: "ada",
@@ -3685,6 +3686,9 @@ function settingsAnswer(method, kind, id, body, query) {
     settings.signIns = settings.signIns.filter((one) => one.provider !== id);
     return { ok: true };
   }
+  if (kind === "links") {
+    return [...publicLinks.values()].toSorted((a, b) => b.at - a.at);
+  }
   if (kind === "profiles") {
     if (method === "GET") {
       return settings.profiles;
@@ -4233,6 +4237,24 @@ const serve = async (request, response) => {
       }
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ profile: agentProfiles.get(path) ?? null }));
+      return;
+    }
+    if (/^\/agents\/[\w-]+\/link$/.test(path)) {
+      if (request.method === "POST") {
+        const shared = agents.find(({ id }) => path === `/agents/${id}/link`);
+        publicLinks.set(path, {
+          agent: shared?.id,
+          title: shared?.name,
+          url: `https://shared.example.dev/${Buffer.from(path).toString("base64url").slice(-22)}`,
+          at: Date.now(),
+          messages: 12,
+          files: 3,
+        });
+      } else if (request.method === "DELETE") {
+        publicLinks.delete(path);
+      }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ link: publicLinks.get(path) ?? null }));
       return;
     }
     const asked = /^\/agents\/([\w-]+)\/since-asked$/.exec(path)?.[1];

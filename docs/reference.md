@@ -144,6 +144,8 @@ You can also add any custom MCP server by URL (`cloud-agents connectors add`).
 
 The users of a deployment share one workspace; each has their own `Control`. An agent can be shared with other members to `view` or to `prompt` (`cloud-agents share`, or the page). **An agent shared to `prompt` works for that member with the owner's sign-ins, machine, money, and read access to the owner's agent transcripts (via `sessions_sql`).** Personal-plan models cannot be prompted by other members; use API keys or organizational billing for shared prompt agents. What each level allows is in `src/sharing.ts`. Add members with `cloud-agents users add` and tokens with `cloud-agents tokens create`.
 
+**Public links.** The page’s “Share…” publishes a read-only copy of one chat to anyone with its link (`POST`, `GET` and `DELETE /agents/:id/link`, and `GET /links` for all of them). It is served from `shared.<PORTAL_DOMAIN>`, or under `/s/` of `WORKER_ORIGIN` without one. What it holds and how it ends: [sharing](product-description/chat/sharing.md#public-link).
+
 ### Runners and browsing from home
 
 `cloud-agents runners add mac --save && cloud-agents runner start mac` pairs a machine; `start --target runner:mac` runs an agent there instead of in a sandbox. **A paired runner is not a sandbox:** commands run directly as your local user, and `allowedDomains` is not enforced on a runner. `runner start mac --share-network` lets sandboxes browse through that machine (`cloud-agents network <agent> on`). Share only a computer you trust: it sees plain HTTP, cookies included.

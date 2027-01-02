@@ -47,6 +47,7 @@ export const routes: ReadonlyArray<Route> = [
     "/files/one",
     "/sandbox-provider",
     "/profiles",
+    "/links",
     "/runners",
     "/agents",
   ]),
@@ -196,7 +197,11 @@ export const routes: ReadonlyArray<Route> = [
     "/agents/one/desktop/control",
     "/agents/one/terminal",
   ]),
-  ...calls("page", "own", "GET", ["/agents/one/profile", "/agents/one/since-asked"]),
+  ...calls("page", "own", "GET", [
+    "/agents/one/profile",
+    "/agents/one/since-asked",
+    "/agents/one/link",
+  ]),
   ...calls("token", "own", "GET", [
     "/agents/one/network",
     "/agents/one/machine",
@@ -230,7 +235,9 @@ export const routes: ReadonlyArray<Route> = [
     "/agents/one/compact",
     "/agents/one/restore",
     "/agents/one/stop-sandbox",
+    "/agents/one/link",
   ]),
+  ...calls("page", "own", "DELETE", ["/agents/one/link"]),
   ...calls("token", "own", "POST", [
     "/agents/one/checkpoint-sandbox",
     "/agents/one/use-previous-backup",

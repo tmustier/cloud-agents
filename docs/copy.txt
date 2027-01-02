@@ -161,6 +161,10 @@ Wartet auf deine Freigabe
 Worker address
 Your answer
 
+## src/answered.ts
+
+Saved as …
+
 ## src/antigravity/failure.ts
 
 Antigravity limit
@@ -286,6 +290,41 @@ This account no longer has access to this portal.
 This link has expired.
 This session is no longer active.
 
+## src/shared-links.ts
+
+Not found
+This file is no longer available.
+This page can only be opened in its chat.
+
+## src/shared-page.ts
+
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow">…<style>…</style></head>…</html>
+<a class="file" href="…" download><span>…</span><span class="quiet">…</span></a>
+<a href="…" target="_blank"><img src="…?as=thumb" alt="…"… loading="lazy"></a>
+<a href="…" target="_blank"><img src="…?as=thumb" alt="Picture" loading="lazy"></a>
+<audio src="…" aria-label="…" controls preload="metadata"></audio>
+<body class="gone">…<h1>This chat isn’t shared</h1><p>The link may be incomplete, or the person who shared it has turned it off.</p></body>
+<body><header>…<h1>…</h1><p class="quiet">Shared chat · <time datetime="…">…</time></p></header><main>…</main><script>…</script></body>
+<div class="answer">…</div>
+<div class="answered"><span class="quiet">…</span><b>…</b></div>
+<div class="pictures">…</div>
+<div class="said">…</div>
+<figure><figcaption>…</figcaption><div class="sides"><div><span class="quiet">Before</span>…</div><div><span class="quiet">After</span>…</div></div></figure>
+<g fill="#2b2f55"><ellipse cx="42" cy="47" rx="5.6" ry="6.8"/><ellipse cx="62" cy="47" rx="5.6" ry="6.8"/></g><g fill="#f6d9c9"><circle cx="43.8" cy="44.5" r="2"/><circle cx="63.8" cy="44.5" r="2"/></g>
+<iframe data-src="…?as=page" title="…" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+<img src="…?as=thumb" alt="" loading="lazy">
+<li class="place">
+<link rel="icon" href="…"><link rel="apple-touch-icon" href="…">
+<meta property="og:description" content="…">
+<meta property="og:image" content="……"><meta name="twitter:card" content="summary">
+<meta property="og:type" content="article"><meta property="og:title" content="…">
+<p class="worked quiet">Worked for …</p>
+<path d="M35 49q5 5 10 0M55 49q5 5 10 0" fill="none" stroke="#2b2f55" stroke-width="4" stroke-linecap="round"/>
+<section class="map"><h2>…</h2>…<ol>…</ol></section>
+<svg class="sky" viewBox="15 19 71 60" aria-hidden="true"><path class="fluff" d="…" stroke-width="…"/>…</svg>
+<title>This chat isn’t shared</title>
+<video src="…#t=0.001" aria-label="…" controls playsinline preload="metadata"></video>
+
 ## src/sign-in-page.ts
 
 <!doctype html><html lang="en" data-look="…"…><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>…</title><style>…</style></head><body>…<main>…<h1>…</h1><p>…</p>…</main><script>…</script>…</body></html>
@@ -346,10 +385,6 @@ Cached, all requests
 From cache
 Latest request
 Tokens and cost
-
-## web/answered.ts
-
-Saved as …
 
 ## web/answers.ts
 
@@ -1433,6 +1468,14 @@ Token added ….
 Use letters, digits, dots and hyphens.
 Used by cloud-agents itself. Agents can’t read them.
 
+## web/settings-links.tsx
+
+Anyone with one of these links can read the copy of the chat behind it.
+Delete link
+Open chat
+Share a chat from its menu, and its public link is listed here.
+Shared links
+
 ## web/settings-models.tsx
 
 … or API key
@@ -1474,6 +1517,7 @@ Use an API key
 Chrome profiles
 How you decide
 Platform keys
+Shared links
 Your details
 
 ## web/settings-profiles.tsx
@@ -1553,12 +1597,27 @@ All agents
 Loading your settings…
 Signed in as …
 
+## web/share-chat.tsx
+
+…, up to …
+Anyone with the link can read …. …
+Anyone with the link can read a copy of this chat as it is now: messages, pictures and files. Steps, such as commands, are left out.
+Copy link
+Copy private link
+Create link
+Delete link
+For you only
+Needs sign-in
+Public link
+Share chat
+Share link
+The link couldn’t be copied.
+The link stops working for everyone. A new one will have another address.
+There are newer messages.
+
 ## web/sharing.tsx
 
 Let the workspace prompt
-Share with the workspace
-Shared: workspace can prompt
-Shared: workspace can read
 The agents it started are shared the same way.
 Who can open this agent
 
