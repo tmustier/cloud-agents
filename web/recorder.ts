@@ -441,7 +441,7 @@ export function record(): () => void {
       const given = Number.parseFloat(root.style.getPropertyValue("--page-height"));
       const isOnItsSide = isIPhoneOnItsSide();
       if (given > 0 && !isOnItsSide && Math.abs(given - left) > 1) {
-        odd("keyboard not believed");
+        odd("page height differs from the viewport");
       }
       const [, top = 0, , bottom = 0] = place(document.activeElement) ?? [];
       const to =
@@ -816,7 +816,7 @@ export function record(): () => void {
     "toggle",
     ({ target }) => {
       if (elementOf(target)?.matches(".turn-to-write:popover-open") === true) {
-        odd("no room to write, told to turn upright");
+        odd("no room to write, turn-upright prompt shown");
       }
     },
     heard,
@@ -1009,7 +1009,7 @@ export function record(): () => void {
       if (pressed !== null && !isHeard && pressed.isConnected) {
         odd("press without effect", { on: describe(pressed), at: [whole(x), whole(y)] });
       } else if (unheard.length > 3) {
-        odd("nothing hears the taps", { at: [whole(x), whole(y)] });
+        odd("taps without effect", { at: [whole(x), whole(y)] });
       }
     }, 400);
   };

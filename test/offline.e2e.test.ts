@@ -12046,7 +12046,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         visualViewport.dispatchEvent(new Event("resize"));
       })()`);
       const [[overruled = ""] = []] = await found(
-        "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard not believed'",
+        "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'page height differs from the viewport'",
       );
       expect(JSON.parse(String(overruled))).toMatchObject({
         left: 806,
