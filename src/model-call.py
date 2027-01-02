@@ -32,25 +32,37 @@ def main():
     parser.add_argument('--max-tokens', type=int, help='requested output token limit')
     args = parser.parse_args()
     call = None
+    pictures = []
     if args.list:
         if args.model or args.image or args.thinking or args.max_tokens is not None:
             parser.error('--list takes no other arguments')
     else:
         if not args.model:
             parser.error('choose a model or use --list')
-        images = [{'mimeType': mimetypes.guess_type(str(path))[0], 'data': base64.b64encode(path.read_bytes()).decode()} for path in args.image or []]
+        images = []
+        for path in args.image or []:
+            picture = path.read_bytes()
+            mime = mimetypes.guess_type(str(path))[0]
+            if args.model.startswith('amazon-bedrock/'):
+                images.append({'mimeType': mime, 'data': base64.b64encode(picture).decode()})
+            else:
+                images.append({'mimeType': mime, 'bytes': len(picture)})
+                pictures.append(picture)
         call = {'model': args.model, 'images': images, 'prompt': args.prompt if args.prompt is not None else sys.stdin.read()}
         if args.thinking is not None:
             call['thinking'] = args.thinking
         if args.max_tokens is not None:
             call['maxTokens'] = args.max_tokens
-    return send('model', call)
+    return send('model', call, pictures)
 
 
-def send(endpoint, call):
+def send(endpoint, call, pictures=()):
     url = f'{BASE}/{endpoint}'
     args = ['--json', '@-'] if call else []
     body = json.dumps(call).encode() if call else None
+    if pictures:
+        args = ['-H', 'Content-Type: application/octet-stream', '-H', f'X-Model-JSON-Bytes: {len(body)}', '--data-binary', '@-']
+        body = b''.join([body, *pictures])
     answer = subprocess.run(['curl', '-q', '-sS', '--cacert', CA, '--fail-with-body', *args, url], input=body, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         data = json.loads(answer.stdout)

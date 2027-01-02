@@ -365,3 +365,83 @@ it("reports exhausted subscriptions without falling through to a paid key", asyn
   });
   expect(send).toHaveBeenCalledOnce();
 });
+
+it.each([call.model, anthropic, "opencode-go/gemini-4-argon"])(
+  "streams both binary images in order for %s, without reading them ahead of fetch",
+  async (model) => {
+    vi.stubGlobal(
+      "FixedLengthStream",
+      class extends TransformStream {
+        constructor() {
+          super();
+        }
+      },
+    );
+    const first = Buffer.alloc(701_231, 0xab);
+    const second = Buffer.alloc(620_023, 0x34);
+    const prefix = Buffer.from(
+      JSON.stringify({
+        model,
+        prompt: "l’été",
+        images: [first, second].map(({ length }) => ({ mimeType: "image/jpeg", bytes: length })),
+      }),
+    );
+    const data = Buffer.concat([prefix, first, second]);
+    let offset = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (offset >= data.length) {
+          controller.close();
+          return;
+        }
+        const piece = data.subarray(offset, offset + 3217);
+        offset += piece.length;
+        controller.enqueue(piece);
+      },
+    });
+    let sent = "";
+    let loaded = 0;
+    const send: typeof fetch = async (_input, init) => {
+      loaded = offset;
+      sent = await new Response(init?.body).text();
+      return Response.json({ error: "stop here" }, { status: 400 });
+    };
+    vi.stubGlobal("fetch", send);
+    const init = {
+      method: "POST",
+      headers: {
+        "x-model-json-bytes": String(prefix.length),
+        "content-length": String(data.length),
+      },
+      body,
+      duplex: "half",
+    };
+    const result = await sandbox().fetch(new Request(endpoint, init));
+    expect(result.status).toBe(400);
+    expect(loaded).toBeLessThan(first.length);
+    expect(offset).toBe(data.length);
+    expect(sent.includes("l’été")).toBe(true);
+    const a = sent.indexOf(first.toString("base64"));
+    const b = sent.indexOf(second.toString("base64"));
+    expect(a).toBeGreaterThan(0);
+    expect(b).toBeGreaterThan(a);
+    expect(sent.includes("stored:")).toBe(false);
+  },
+);
+
+it("rejects length mismatches before a provider call", async () => {
+  const prefix = JSON.stringify({ ...call, images: [{ mimeType: "image/png", bytes: 30 }] });
+  const body = prefix + "short";
+  const response = await sandbox().fetch(
+    new Request(endpoint, {
+      method: "POST",
+      headers: {
+        "x-model-json-bytes": String(prefix.length),
+        "content-length": String(body.length),
+      },
+      body,
+    }),
+  );
+  expect(response.status).toBe(400);
+  expect(credential).not.toHaveBeenCalled();
+});

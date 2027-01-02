@@ -13,6 +13,8 @@ import type {
   Provider,
   Usage,
 } from "@earendil-works/pi-ai";
+import { DirectPictures } from "./direct-pictures";
+import { fetchWithImages } from "./images";
 import { OUTSIDE_TEXT } from "./agent-rules";
 import { searchModel, searchQuery, webSearch } from "./web-search";
 import type { SearchQuery, Source } from "./web-search";
@@ -27,6 +29,7 @@ interface DirectCall {
   model: string;
   prompt: string;
   images: Array<ImageContent>;
+  uploads?: DirectPictures;
   thinking?: ModelThinkingLevel;
   maxTokens?: number;
 }
@@ -40,7 +43,7 @@ interface DirectHost {
 
 const fields = new Set(["model", "prompt", "images", "thinking", "maxTokens"]);
 
-function parseCall(value: unknown): DirectCall | string {
+function parseCall(value: unknown, uploads?: DirectPictures): DirectCall | string {
   if (!isJsonObject(value) || Object.keys(value).some((key) => !fields.has(key))) {
     return "Expected JSON with model, prompt and optional images, thinking and maxTokens.";
   }
@@ -63,21 +66,38 @@ function parseCall(value: unknown): DirectCall | string {
   }
   const pictures: Array<ImageContent> = [];
   for (const image of images) {
-    const { data, mimeType } = isJsonObject(image) ? image : {};
+    const { data, mimeType, bytes } = isJsonObject(image) ? image : {};
+    if (typeof mimeType !== "string" || !/^image\/(?:jpeg|png|gif|webp)$/.test(mimeType)) {
+      return "Expected image/jpeg, image/png, image/gif or image/webp.";
+    }
+    if (uploads) {
+      if (
+        typeof bytes !== "number" ||
+        !Number.isSafeInteger(bytes) ||
+        bytes <= 0 ||
+        data !== undefined
+      ) {
+        return "Expected a byte count for each picture.";
+      }
+      pictures.push({ type: "image", mimeType, data: uploads.add(bytes) });
+      continue;
+    }
     if (
-      typeof mimeType !== "string" ||
-      !/^image\/(?:jpeg|png|gif|webp)$/.test(mimeType) ||
       typeof data !== "string" ||
       !data ||
       data.length % 4 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
     ) {
-      return "Each image needs a mimeType (image/jpeg, image/png, image/gif or image/webp) and base64 data.";
+      return "Expected base64 image data.";
     }
     pictures.push({ type: "image", data, mimeType });
   }
+  if (uploads && (!uploads.valid || model.startsWith("amazon-bedrock/"))) {
+    return "Expected a matching binary image upload for a provider that supports streaming.";
+  }
   return {
     model,
+    ...(uploads && { uploads }),
     prompt,
     images: pictures,
     ...(thinking && { thinking }),
@@ -122,9 +142,8 @@ export async function directModel(request: Request, host: DirectHost): Promise<R
   if (request.method !== "POST" && request.method !== "GET") {
     return json({ error: "Expected GET or POST." }, 405);
   }
-  const value: unknown =
-    request.method === "POST" ? await request.json().catch(() => undefined) : undefined;
   if (new URL(request.url).pathname === "/search") {
+    const value: unknown = await request.json().catch(() => undefined);
     const search = searchQuery(value);
     if (!search) {
       return json(
@@ -137,7 +156,20 @@ export async function directModel(request: Request, host: DirectHost): Promise<R
     }
     return searchWeb(request, host, search);
   }
-  const call = request.method === "GET" ? undefined : parseCall(value);
+  const prefix = request.headers.get("x-model-json-bytes");
+  const uploads =
+    prefix !== null && request.body
+      ? new DirectPictures(request.body, request.headers.get("content-length"))
+      : undefined;
+  const call =
+    request.method === "GET"
+      ? undefined
+      : parseCall(
+          await (uploads ? uploads.metadata(Number(prefix)) : request.json()).catch(
+            () => undefined,
+          ),
+          uploads,
+        );
   if (typeof call === "string") {
     return json({ error: call }, 400);
   }
@@ -321,7 +353,7 @@ async function complete(
       cacheRetention: "none",
       maxRetries: 0,
       signal: request.signal,
-      ...(!bedrock && { fetch: send }),
+      ...(!bedrock && { fetch: call.uploads ? fetchWithImages(call.uploads, send) : send }),
       onResponse: (response) => {
         status = response.status;
         retryAfter ??= response.headers["retry-after"];

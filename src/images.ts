@@ -1211,7 +1211,7 @@ const BODY_REF =
 
 type ExpandedBody = { length: number; chunks: AsyncIterable<Uint8Array>; ids: Array<string> };
 
-export function expandBody(body: string, store: ImageStore): ExpandedBody {
+export function expandBody(body: string, store: Pick<ImageStore, "read">): ExpandedBody {
   const encoder = new TextEncoder();
   const parts: Array<Uint8Array | StoredRef> = [];
   let length = 0;
@@ -1265,7 +1265,10 @@ export function uncompressed(init: RequestInit | undefined): RequestInit | undef
   return { ...init, headers, body: text };
 }
 
-function fetchWithImages(store: ImageStore, send: typeof fetch): typeof fetch {
+export function fetchWithImages(
+  store: Pick<ImageStore, "read" | "warm">,
+  send: typeof fetch,
+): typeof fetch {
   return async (input, sent) => {
     const init = uncompressed(sent);
     if (typeof init?.body !== "string" || init.body.search(BODY_REF) === -1) {
