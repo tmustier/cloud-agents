@@ -11415,7 +11415,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   // Thomas, 2 January 2027: "ideally cloud shoildnt move as soon as i pull down, but notice, get alerted !; and then come after the thing that is being pulled down".
   it("has the cloud notice a list that is pulled down, run after it and tug at its first heading until it is let go", async () => {
     await start("Mend the fence");
-    const { page, until, during } = await openThreads();
+    const { page, until, press, during } = await openThreads();
     /** Chrome's lists don't bounce as those of an iPhone do. */
     const pull = (px: number) =>
       page.run(`(() => {
@@ -11449,7 +11449,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     /** The one cloud in sight: that of the bar, one on its way, or the one that holds the heading. */
     const isOut = (which: ".cloud-button" | ".pulled > div" | ".tugging") =>
       until(
-        `[".cloud-button", ".pulled > div", ".tugging"].filter((one) => getComputedStyle(document.querySelector(\`.list \${one}\`)).visibility === "visible").join() === "${which}"`,
+        `[".cloud-button", ".pulled > div", ".tugging"].filter((one) => getComputedStyle(document.querySelector(\`.list \${one === ".cloud-button" ? "[data-cloud-home]" : one}\`)).visibility === "visible").join() === "${which}"`,
       );
     await during(async () => {
       await until(`${rowNamed("Mend the fence")} !== undefined`);
@@ -11501,6 +11501,30 @@ describe("the Worker and its page, without containers and with a stand-in model"
         return [list.scrollTop, transform, overflowY, marginBlockEnd].join() === "0,none,auto,0px";
       })()`);
       await finger("touchend");
+
+      // Thomas, 2 January 2027: "slingshot effdct if i pull enough and release ? and appropriate reactioj from the cloud".
+      const shiftOfList = `new DOMMatrix(getComputedStyle(document.querySelector(".list > .scroll")).transform).f`;
+      const isDizzy = `document.querySelector(".pulled .look path")?.getAttribute("d")?.includes("a2.4") === true`;
+      const isInPlace = () =>
+        until(
+          `${shiftOfList} === 0 && document.querySelector(".list > .scroll").style.marginBlockEnd === ""`,
+        );
+      for (const isTugging of [true, false]) {
+        await isOut(".cloud-button");
+        await finger("touchstart");
+        await pull(150);
+        await isOut(isTugging ? ".tugging" : ".pulled > div");
+        await finger("touchend");
+        await until(`${shiftOfList} < -5`);
+        await until(isDizzy);
+        await isOut(".pulled > div");
+        await isInPlace();
+        if (isTugging) {
+          await isOut(".cloud-button");
+        }
+      }
+      await press(".list .cloud-button");
+      await until(`document.querySelector(".list").dataset.pulled === undefined`);
     });
   });
 

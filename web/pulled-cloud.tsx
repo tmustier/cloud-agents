@@ -4,8 +4,9 @@ import { Cloud, StrainingCloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { useReducedMotion } from "./hooks.ts";
 import { chase, flyHome, startle } from "./startle.ts";
-import { haul, springUp, wrest } from "./haul.ts";
+import { haul, leftAfter, springUp, wrest } from "./haul.ts";
 import type { Haul } from "./haul.ts";
+import { flyOff, forceOf, snapUp, tumbleHome } from "./sling.ts";
 import { heave } from "./tug.ts";
 
 // agent-default (not a user rule): 2027-01-02 — how far the list is pulled down before the cloud notices, before it runs after the first heading and takes hold of it, how far back up it lets go, and how far down it leans back the most.
@@ -19,6 +20,8 @@ const HOLDING = 0.92;
 const IN_PX = { least: 30, most: 46 };
 // agent-default (not a user rule): 2027-01-01 — how long the heading takes back to its place once the cloud lets go.
 const DROPS_MS = 240;
+// agent-default (not a user rule): 2027-01-02 — where a cloud that is flung disappears: how far across the screen and below its top, and how small it is by then. Not 0: a matrix without a size can’t be interpolated.
+const FAR = { way: 0.56, y: 20, size: 0.04 };
 
 type Place = { readonly x: number; readonly y: number; readonly size: number };
 
@@ -104,7 +107,7 @@ export function TuggingCloud() {
   );
 }
 
-type Doing = "rests" | "startled" | "waits" | "chases" | "tugs" | "home";
+type Doing = "rests" | "startled" | "waits" | "chases" | "tugs" | "home" | "flung";
 
 // On an iPhone a list bounces past its top with a negative `scrollTop`, and what is in the list stays under the finger
 // even while the page is busy. So the cloud that holds the heading is drawn inside the list, and the rest of the
@@ -118,7 +121,7 @@ export function PulledCloud({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const isStill = useReducedMotion();
-  const [face, setFace] = useState<"open" | "glad">();
+  const [face, setFace] = useState<"open" | "glad" | "dizzy">();
   useEffect(() => {
     const list = scroller.current;
     const place = ref.current;
@@ -129,12 +132,16 @@ export function PulledCloud({
     if (list === null || !place || !cloud || !body || !tugging || !leans) {
       return undefined;
     }
+    const glint = place.querySelector<SVGElement>(":scope > .glint");
     const screen = place.closest(".list");
     let doing: Doing = "rests";
     let pulled = 0;
     // Scrolling with a mouse or a trackpad fires no event on release.
     let isHeld = true;
     let letGoAt = 0;
+    let movedAt = 0;
+    let pxPerMsUp = 0;
+    let stopSnapping = () => {};
     let heading: HTMLElement | null = null;
     let grip: Place = { x: 0, y: 0, size: 0 };
     let home = grip;
@@ -252,34 +259,48 @@ export function PulledCloud({
         tug,
       );
     };
-    const goHome = (since = 0) => {
-      let pose: string;
+    /** Where the cloud is and how it stands, as the one that holds the heading gives way to the one that flies. */
+    const leave = (giveUpList: () => void) => {
       const from = new DOMMatrix();
-      if (doing === "tugs") {
-        const up = transformOf(tugging.querySelector(".hauls")).f;
-        from.setMatrixValue(transformAt({ ...grip, y: grip.y + down() + up }));
-        pose = transformOf(leans)
-          .multiply(transformOf(tugging.querySelector(".heaves")))
-          .toString();
-        for (const one of heaving) {
-          one.cancel();
-        }
-        heaving = [];
-        takeList(since);
-        leaning = "";
-        leans.style.transform = "";
-        if (up !== 0) {
-          heading?.animate([{ transform: `translateY(${up}px)` }, { transform: "none" }], {
-            duration: DROPS_MS,
-            easing: "cubic-bezier(0.3, 0.9, 0.4, 1)",
-          });
-        }
-      } else {
+      if (doing !== "tugs") {
         from.setMatrixValue(getComputedStyle(cloud).transform);
-        from.f += pulled - chasedFrom;
-        pose = getComputedStyle(body).transform;
+        from.f += doing === "chases" ? pulled - chasedFrom : 0;
+        const pose = getComputedStyle(body).transform;
+        giveUpList();
+        stopMoving();
+        return { from: from.toString(), pose };
+      }
+      const up = transformOf(tugging.querySelector(".hauls")).f;
+      from.setMatrixValue(transformAt({ ...grip, y: grip.y + down() + up }));
+      const pose = transformOf(leans)
+        .multiply(transformOf(tugging.querySelector(".heaves")))
+        .toString();
+      for (const one of heaving) {
+        one.cancel();
+      }
+      heaving = [];
+      giveUpList();
+      leaning = "";
+      leans.style.transform = "";
+      if (up !== 0) {
+        heading?.animate([{ transform: `translateY(${up}px)` }, { transform: "none" }], {
+          duration: DROPS_MS,
+          easing: "cubic-bezier(0.3, 0.9, 0.4, 1)",
+        });
       }
       stopMoving();
+      return { from: from.toString(), pose };
+    };
+    const comeToRest = () => {
+      rest();
+      look();
+    };
+    const goHome = (since = 0) => {
+      const { from, pose } = leave(() => {
+        if (doing === "tugs") {
+          takeList(since);
+        }
+      });
       if (isStill) {
         rest();
         return;
@@ -288,9 +309,42 @@ export function PulledCloud({
       setFace("glad");
       place.style.setProperty("--look-y", "0");
       show("bar");
-      then(flyHome(cloud, body, pose, from.toString(), transformAt(home)), () => {
-        rest();
-        look();
+      then(flyHome(cloud, body, pose, from, transformAt(home)), comeToRest);
+    };
+    const snapList = (force: number) => {
+      cancelAnimationFrame(watching);
+      const from = pulled * leftAfter(performance.now() - letGoAt) - (hauling?.lifted() ?? 0);
+      hauling?.stop();
+      hauling = undefined;
+      stopSnapping();
+      wrest(list);
+      stopSnapping = snapUp(list, Math.max(0, from), force);
+      pulled = 0;
+    };
+    const sling = (force: number) => {
+      if (doing === "flung" || doing === "rests") {
+        snapList(force);
+        return;
+      }
+      const holds = doing === "tugs";
+      const { from, pose } = leave(() => snapList(force));
+      const { top, width } = place.getBoundingClientRect();
+      const far = { ...FAR, x: width * FAR.way, y: FAR.y - top };
+      const away = transformAt(far);
+      doing = "flung";
+      setFace("open");
+      place.style.setProperty("--look-y", "-1");
+      show("bar");
+      const eyes = body.querySelector(".look");
+      then(flyOff(cloud, body, eyes, { pose, from, to: away, holds }, force), () => {
+        stopMoving();
+        setFace("dizzy");
+        place.style.setProperty("--look-y", "0");
+        const way = { from: away, heading: transformAt(grip), to: transformAt(home) };
+        if (glint) {
+          glint.style.translate = `${far.x}px ${far.y}px`;
+        }
+        then(tumbleHome(cloud, body, glint, heading, way, force), comeToRest);
       });
     };
     const look = () => {
@@ -329,6 +383,7 @@ export function PulledCloud({
           return;
         case "startled":
         case "home":
+        case "flung":
       }
     };
 
@@ -336,6 +391,9 @@ export function PulledCloud({
       const was = pulled;
       pulled = Math.max(0, -list.scrollTop);
       if (pulled !== was) {
+        const now = performance.now();
+        pxPerMsUp = (was - pulled) / Math.max(1, now - movedAt);
+        movedAt = now;
         look();
       }
     };
@@ -343,18 +401,33 @@ export function PulledCloud({
       isHeld = true;
       look();
     };
-    const lift = ({ touches, timeStamp }: TouchEvent) => {
-      if (touches.length === 0) {
-        isHeld = false;
-        letGoAt = timeStamp;
+    const lift = ({ touches, timeStamp, type }: TouchEvent) => {
+      if (touches.length > 0) {
+        return;
+      }
+      isHeld = false;
+      letGoAt = timeStamp;
+      const force = forceOf(down(), pxPerMsUp, timeStamp - movedAt);
+      if (isStill || type === "touchcancel" || force === undefined) {
         look();
+      } else {
+        sling(force);
       }
     };
+    const press = (event: Event) => {
+      const button = screen?.querySelector(".cloud-button");
+      const isAway = doing === "home" || doing === "flung";
+      if (isAway && button && event.composedPath().includes(button)) {
+        rest();
+      }
+    };
+    screen?.addEventListener("pointerdown", press);
     list.addEventListener("scroll", follow, { passive: true });
     list.addEventListener("touchstart", land, { passive: true });
     list.addEventListener("touchend", lift, { passive: true });
     list.addEventListener("touchcancel", lift, { passive: true });
     return () => {
+      screen?.removeEventListener("pointerdown", press);
       list.removeEventListener("scroll", follow);
       list.removeEventListener("touchstart", land);
       list.removeEventListener("touchend", lift);
@@ -364,6 +437,7 @@ export function PulledCloud({
       }
       cancelAnimationFrame(watching);
       hauling?.stop();
+      stopSnapping();
       rest();
     };
   }, [scroller, isStill]);
@@ -377,6 +451,9 @@ export function PulledCloud({
           <path d="M6 5v13M6 29v0.01" />
         </svg>
       </div>
+      <svg className="glint" viewBox="-12 -12 24 24">
+        <path d="M0-12Q1.6-1.6 12 0Q1.6 1.6 0 12Q-1.6 1.6-12 0Q-1.6-1.6 0-12Z" />
+      </svg>
     </div>
   );
 }

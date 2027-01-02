@@ -7,7 +7,7 @@ const BEGINS_MS = 440;
 const GATHERS_MS = 400;
 const SPRINGS_MS = 450;
 // How much of a pull is left this many milliseconds after release, measured on an iPhone, which springs it back until the page animates it.
-const leftAfter = (ms: number) => Math.exp(-0.0094 * ms);
+export const leftAfter = (ms: number) => Math.exp(-0.0094 * ms);
 
 const upBy = (px: number): Keyframe => ({ transform: `translateY(${(-px).toFixed(1)}px)` });
 

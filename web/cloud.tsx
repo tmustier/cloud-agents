@@ -6,12 +6,15 @@ import { HeroPuff } from "./hero-puff.ts";
 import { useJustCounted, useReducedMotion } from "./hooks.ts";
 import { seenWhileInSight } from "./in-sight.ts";
 
-export type Mood = "open" | "glad" | "asleep" | "squish";
+export type Mood = "open" | "glad" | "asleep" | "squish" | "dizzy";
 
 const LIDS: Record<Exclude<Mood, "open">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
   squish: "M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5",
+  dizzy: [37.5, 58.5]
+    .map((x) => `M${x} 48a2.4 2.4 0 0 1 4.8 0a4.8 4.8 0 0 1-9.6 0a7.2 7.2 0 0 1 14.4 0`)
+    .join(""),
 };
 
 const FLUFF = fluffOf(EDGE);
@@ -215,7 +218,7 @@ export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
         d={LIDS[mood]}
         fill="none"
         stroke="var(--cloud-eyes)"
-        strokeWidth="4.8"
+        strokeWidth={mood === "dizzy" ? 3 : 4.8}
         strokeLinecap="round"
         strokeLinejoin="round"
       />

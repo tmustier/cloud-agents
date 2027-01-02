@@ -8007,7 +8007,7 @@ dialog.later h2 {
   visibility: visible;
 }
 
-.list[data-pulled] .cloud-button {
+.list[data-pulled] .cloud-button > * {
   visibility: hidden;
 }
 
@@ -8039,6 +8039,15 @@ dialog.later h2 {
   stroke: var(--asks);
   stroke-width: 7;
   stroke-linecap: round;
+  opacity: 0;
+}
+
+.pulled .glint {
+  position: absolute;
+  inset: -13px auto auto -13px;
+  inline-size: 26px;
+  block-size: 26px;
+  fill: var(--cloud);
   opacity: 0;
 }
 
