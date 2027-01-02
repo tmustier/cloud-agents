@@ -151,7 +151,8 @@ export function NewAgent({
   const [profile, setProfile] = useState<string>();
   const [picks, setPicks] = useState<Place>();
   const inCall = useSyncExternalStore(liveCall.subscribe, () => liveCall.view() !== undefined);
-  const leaves = useNarrow() && !inCall;
+  const narrow = useNarrow();
+  const leaves = narrow && !inCall;
   const [opensKeyboard] = useState(() => !isIPhoneOnItsSide());
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(
@@ -477,6 +478,7 @@ export function NewAgent({
                 ) : (
                   <ModelPicker
                     inCard
+                    asChip={narrow}
                     models={models.models}
                     agents={agents}
                     value={choice}

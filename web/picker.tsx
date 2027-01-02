@@ -33,6 +33,7 @@ export function Picker({
   className = "pick opener",
   opener,
   aside,
+  keepsKeyboard = false,
   onClose,
   children,
 }: {
@@ -41,6 +42,8 @@ export function Picker({
   className?: string | undefined;
   opener: ReactNode;
   aside?: ReactNode;
+  /** Opened while something is written, a sheet's search field takes over the keyboard that is up. */
+  keepsKeyboard?: boolean;
   onClose?: (() => void) | undefined;
   children: ReactNode;
 }) {
@@ -48,8 +51,12 @@ export function Picker({
   const [isOpen, setOpen] = useState(false);
   const popup = useRef<HTMLDivElement>(null);
   const writtenIn = useRef<HTMLElement>(undefined);
+  const searchIfWriting = () =>
+    keepsKeyboard && writtenIn.current !== undefined
+      ? (popup.current?.querySelector("input") ?? undefined)
+      : undefined;
   const change = (next: boolean) => {
-    if (!next && writtenIn.current !== undefined) {
+    if (writtenIn.current !== undefined && (!next || keepsKeyboard)) {
       holdKeyboard();
     }
     setOpen(next);
@@ -85,7 +92,7 @@ export function Picker({
             className="sheet picker"
             inert={!isOpen}
             // A focused search field opens a phone's keyboard over the list.
-            initialFocus={popup}
+            initialFocus={() => searchIfWriting() ?? popup.current ?? true}
             finalFocus={finalFocus}
           >
             <Drawer.Content className="picker-content">
@@ -129,6 +136,7 @@ export function PickList<Row extends PickRow>({
   above,
   below,
   scrollKey,
+  notesBelow = false,
   empty,
 }: {
   search: string;
@@ -141,6 +149,8 @@ export function PickList<Row extends PickRow>({
   above?: ReactNode;
   below?: ReactNode;
   scrollKey?: string | undefined;
+  /** On a phone, a row's note goes under its name. */
+  notesBelow?: boolean;
   empty: ReactNode;
 }) {
   const rows = groups.flatMap((group) => group.rows);
@@ -183,7 +193,11 @@ export function PickList<Row extends PickRow>({
         <SearchableDropdown.Input aria-label={search} placeholder={search} enterKeyHint="done" />
       </SearchableDropdown.InputGroup>
       {above}
-      <div key={scrollKey ?? groups[0]?.label} className="picker-scroll">
+      <div
+        key={scrollKey ?? groups[0]?.label}
+        className="picker-scroll"
+        data-notes-below={notesBelow ? "" : undefined}
+      >
         <SearchableDropdown.Empty>{empty}</SearchableDropdown.Empty>
         <SearchableDropdown.List aria-label={search} className="picker-list">
           {groups.map(({ key, label, icon, aside, indented, subheading, rows: own, footer }) =>
