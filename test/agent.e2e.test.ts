@@ -1082,7 +1082,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     );
     expect(status).toBe("done");
     expect(await resultsOf(agentId)).toContain("sum 42");
-    const { json } = await api("GET", `/agents/${agentId}/entries`);
+    const { json } = await api("GET", `/agents/${agentId}/entries?through=100000`);
     expect(JSON.stringify(json)).toMatch(/"callId":"[^"]+\/c2","name":"bash"/);
   });
 
