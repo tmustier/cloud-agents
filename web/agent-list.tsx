@@ -73,7 +73,7 @@ import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
-import { AppLinks, CloudButton, MenuMoodContext, PlaceLinks } from "./menu.tsx";
+import { AppLinks, CloudButton, MenuMoodContext, PlaceLinks, PlaceSwitch } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { lookWords } from "./scheduled.ts";
@@ -386,14 +386,6 @@ function List({
         <SearchTrigger />
         {swipes.narrow && hasFilters && filters}
         <div className="buttons">
-          <button
-            type="button"
-            className="icon only-narrow"
-            aria-label="Search"
-            onClick={openSearch}
-          >
-            <SearchIcon />
-          </button>
           {!swipes.narrow && (
             <button
               type="button"
@@ -480,6 +472,12 @@ function List({
       </div>
       {!swipes.narrow && <AppLinks />}
       {!swipes.narrow && isAllClear && <SunnyCloud />}
+      {swipes.narrow && <PlaceSwitch place="threads" needs={counts.focus} />}
+      {swipes.narrow && (
+        <button type="button" className="find" aria-label="Search" onClick={openSearch}>
+          <SearchIcon />
+        </button>
+      )}
       {swipes.narrow && swipes.context.swiped === undefined && (
         <HoldNew
           label={startLabel}

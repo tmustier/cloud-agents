@@ -117,6 +117,37 @@ function PlaceLink({
   );
 }
 
+const SWITCH = LINKS.filter(({ place }) => place === "focus" || place === "threads");
+
+export function PlaceSwitch({ place, needs }: { place: Place; needs: number }) {
+  return (
+    <nav className="place-switch" aria-label="Focus and Threads">
+      {SWITCH.map(({ place: to, name, Icon }) => {
+        const waits = to === "focus" && to !== place ? needs : 0;
+        return (
+          <a
+            key={to}
+            href={PLACE_PATHS[to]}
+            aria-label={waits > 0 ? `${name}, ${waits} for you` : name}
+            aria-current={to === place ? "page" : undefined}
+            onClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey) {
+                event.preventDefault();
+                if (to !== place) {
+                  showInstead(PLACE_PATHS[to]);
+                }
+              }
+            }}
+          >
+            <Icon />
+            {waits > 0 && <span className="count">{waits}</span>}
+          </a>
+        );
+      })}
+    </nav>
+  );
+}
+
 export function PlaceLinks({ counts }: { counts: MenuCounts }) {
   const here = location.pathname;
   return (
