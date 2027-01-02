@@ -19,6 +19,7 @@ type Setup = (
   control: Control,
   registry: ReturnType<typeof createRegistry>,
   kv: SyncKvStorage,
+  agent: Agent,
 ) => void;
 
 export const record: AgentRecord = {
@@ -92,7 +93,7 @@ export async function restore(commits: Commits, state = storedAgent(), setup?: S
     restoreAgents: async () => {},
     overtakeApprovals: async () => [],
   });
-  setup?.(control, registry, state.storage.kv);
+  setup?.(control, registry, state.storage.kv, agent);
   objects.Control.getByName.mockClear().mockReturnValue(control);
   const {
     options: { harness: open },
