@@ -259,6 +259,7 @@ export default defineConfig((run) => ({
     ssr: {
       build: {
         rolldownOptions: {
+          optimization: { inlineConst: false },
           output: {
             minify: {
               compress: true,
