@@ -33,7 +33,7 @@ Below the places, Search opens [Search](../global/palette-and-shortcuts.md) over
 
 ### The switch at the foot
 
-On a phone, Focus and Threads each have a switch at bottom left: the icons of the two, the one on screen marked. Pressing the other shows it in place of this one, as the menu does. In Threads, Focus has the number of its cards beside it. It is there because most trips through the menu were between these two: 193 of 236 picks in four days of Thomas's use, each through the top-left corner and the top two lines of the menu. Scheduled and Archive have no switch; the menu leads back from them.
+On a phone, Focus and Threads each have a switch at bottom left: the icons of the two, the one on screen marked. Pressing the other shows it in place of this one, as the menu does. In Threads, Focus has the number of its cards beside it. It is there because most trips through the menu were between these two: 193 of 236 picks in four days of Thomas's use, each through the top-left corner and the top two lines of the menu. Scheduled and Archive have no switch; the menu leads back from them. On a phone on its side the switch stands upright at bottom left of Focus, with the pager above it. Narrower than 360 px the pager has its count without the arrows, and a swipe on the card turns it.
 
 From 860 px there is no menu. Focus, Scheduled and Archive are links above the list, and Models, Cost and Settings sit below it.
 

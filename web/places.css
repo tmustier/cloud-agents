@@ -82,7 +82,6 @@ main > .place {
   text-align: center;
 }
 
-/* At the foot with a new agent, in reach of a thumb: the two places gone between most, and Search. */
 .place-switch,
 .find {
   position: absolute;
@@ -2041,7 +2040,6 @@ main > .place {
     align-items: flex-start;
   }
 
-  /* Over the foot of Threads, whose switch and Search stay in reach while a line shows. */
   main:not([data-inside]) ~ .toasts {
     inset-block-end: calc(84px + env(safe-area-inset-bottom));
     inset-inline-end: calc(16px + env(safe-area-inset-right));
@@ -2080,6 +2078,13 @@ main > .place {
     inset: auto 88px calc(16px + env(safe-area-inset-bottom)) 128px;
     justify-content: center;
     min-block-size: 56px;
+  }
+
+  /* agent-default (not a user rule): 2027-01-02 — narrower than 360px the row has no room for the arrows between the switch and +; a swipe on the card turns it. */
+  @media (width < 360px) {
+    .pager > .icon {
+      display: none;
+    }
   }
 
   .focus > :is(.bar, .pager, .place-switch, .hold-new) {
@@ -2185,10 +2190,24 @@ main > .place {
     translate: calc(100% - var(--behind-card) - 12px) 0;
   }
 
+  .focus > .place-switch {
+    inset-block-end: calc(8px + env(safe-area-inset-bottom));
+    inset-inline-start: 24px;
+    flex-direction: column;
+    inline-size: 56px;
+    block-size: auto;
+
+    a {
+      min-block-size: 48px;
+      padding-inline: 0;
+    }
+  }
+
   .pager {
     display: grid;
     grid-template-columns: 44px 44px;
-    inset-block-end: calc(8px + env(safe-area-inset-bottom));
+    inset-block-end: calc(120px + env(safe-area-inset-bottom));
+    inset-inline: 8px auto;
 
     > span {
       grid-row: 1;
