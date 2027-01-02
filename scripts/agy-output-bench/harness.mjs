@@ -429,6 +429,7 @@ async function runTrial(mcp, trial) {
     warmup: warmup && { modelCalls: warmup.modelCalls, tokens: warmup.tokens, lastPrompt: warmup.lastPrompt, resultChars: warmup.resultChars },
     setupSeconds: (t0 - started) / 1000,
     correct: grade.correct,
+    recall: grade.recall,
     detail: grade.detail,
     answer: text.slice(-1500),
     promptUsage,

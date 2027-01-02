@@ -675,5 +675,123 @@ const mcpToolSearch = {
   },
 };
 
-export const TASKS = [...tests, ...builds, lint, git, grep, logs, doc, install, mcpAgents, mcpTranscript, mcpToolSearch];
+
+// ---------- tasks that need the whole of an output ----------
+
+const diffReview = {
+  id: "diff-review-45k",
+  kind: "answer",
+  where: "whole",
+  bytes: 45_000,
+  setup(dir, seed) {
+    const r = rngOf(seed);
+    const files = [...new Set(Array.from({ length: 30 }, () => `${r.pick(WORDS)}_settings.py`))].sort().slice(0, 14);
+    const changed = new Set([0, 3, 5, 8, 10, 13].map((i) => files[i]));
+    const expect = [];
+    const before = {};
+    const after = {};
+    for (const f of files) {
+      const w = f.replace("_settings.py", "");
+      const constant = `${w.toUpperCase()}_${r.pick(["TIMEOUT_S", "MAX_RETRIES", "BATCH_SIZE", "POOL_SIZE", "TTL_S"])}`;
+      const old = r.int(2, 60);
+      let neu = old;
+      if (changed.has(f)) while (neu === old) neu = r.int(2, 90);
+      const lines = (name, value) => {
+        const out = [`"""Settings for the ${w} service."""`, "", `${constant} = ${value}`, ""];
+        for (let k = 0; k < 40; k++) out.push(`def ${name}_${k}(config):`, `    return config.get("${w}_${k}", ${constant}) + ${k}`, "");
+        return out.join("\n");
+      };
+      before[f] = lines("read_option", old);
+      after[f] = lines("option_value", neu);
+      if (changed.has(f)) expect.push({ file: f, constant, old, neu });
+    }
+    for (const f of files) write(dir, `config/${f}`, before[f]);
+    sh(dir, "git init -q -b main . && git add -A && git -c user.email=a@example.com -c user.name=a commit -qm 'Settings'");
+    for (const f of files) write(dir, `config/${f}`, after[f]);
+    return {
+      prompt: `Review the uncommitted changes in this repository (\`git diff\`). Besides renaming the helper functions, some of them change a default value. List every constant whose value changes, with its file and its old and new value.${ANSWER_NOTE}`,
+      expect,
+    };
+  },
+  grade(_dir, answer, expect) {
+    const text = String(answer);
+    const found = expect.filter((e) => text.includes(e.constant) && new RegExp(`\\b${e.neu}\\b`).test(text.slice(text.indexOf(e.constant), text.indexOf(e.constant) + 200)));
+    return { correct: found.length === expect.length, recall: found.length / expect.length, detail: `recall=${found.length}/${expect.length}` };
+  },
+};
+
+const COMMANDS = ["vaultctl rotate", "dbmigrate --check", "cdnpurge --all", "flagset freeze", "statuspage notify", "backupctl snapshot", "queuectl drain", "certbot renew", "dnsctl verify", "lbctl weight", "cachectl warm", "auditlog seal", "pagerctl silence", "sbom export", "licensecheck run", "smoketest prod", "tagctl release", "artifactctl sign", "chatops announce", "costctl budget"];
+
+const docChecklist = {
+  id: "doc-required-60k",
+  kind: "answer",
+  where: "whole",
+  bytes: 60_000,
+  setup(dir, seed) {
+    const r = rngOf(seed);
+    const cmds = r.shuffle(COMMANDS);
+    const required = cmds.slice(0, 6);
+    const optional = cmds.slice(6);
+    const phrasing = ["This step is required.", "Never skip this one.", "Mandatory before tagging.", "You must do this every release.", "Releases are blocked until this is done.", "Not optional."];
+    const steps = [];
+    required.forEach((c, i) => steps.push({ c, req: phrasing[i] }));
+    for (let i = 0; i < 40; i++) steps.push({ c: optional[i % optional.length], req: r.pick(["Optional.", "Skip it for patch releases.", "Useful but not needed.", "Only when the team asks.", "Nice to have."]) });
+    const ordered = [steps[0], ...r.shuffle(steps.slice(1, -1)), steps.at(-1)];
+    const text = ["# Release checklist", ""];
+    ordered.forEach((s, i) => {
+      text.push(`## Step ${i + 1}`, "", `Run \`${s.c}\` ${Array.from({ length: r.int(50, 90) }, () => r.pick(WORDS)).join(" ")}. ${s.req} ${Array.from({ length: r.int(30, 60) }, () => r.pick(WORDS)).join(" ")}.`, "");
+    });
+    write(dir, "docs/release.md", text.join("\n"));
+    return {
+      prompt: `Read docs/release.md and list the commands of every step that cannot be skipped on a release. Leave out the optional ones.${ANSWER_NOTE}`,
+      expect: { required, optional },
+    };
+  },
+  grade(_dir, answer, expect) {
+    const a = answerLine(answer) ?? "";
+    const found = expect.required.filter((c) => a.includes(c.split(" ")[0]));
+    const extra = [...new Set(expect.optional)].filter((c) => a.includes(c.split(" ")[0]));
+    return { correct: found.length === expect.required.length && extra.length === 0, recall: found.length / expect.required.length, detail: `recall=${found.length}/${expect.required.length} extra=${extra.length}` };
+  },
+};
+
+const errorCounts = {
+  id: "log-counts-120k",
+  kind: "answer",
+  where: "whole",
+  bytes: 120_000,
+  setup(dir, seed) {
+    const r = rngOf(seed);
+    const codes = r.shuffle(["E1042", "E2210", "E3307", "E4415", "E5120", "E6001", "E7734", "E8086"]).slice(0, 6);
+    const counts = Object.fromEntries(codes.map((c) => [c, r.int(1, 9)]));
+    const events = [];
+    for (const c of codes) for (let k = 0; k < counts[c]; k++) events.push(c);
+    const lines = [];
+    let t = Date.UTC(2027, 0, 1);
+    const total = 1500;
+    const at = new Set();
+    const slots = r.shuffle([...Array(total).keys()]).slice(0, events.length).sort((a, b) => a - b);
+    const order = r.shuffle(events);
+    slots.forEach((s, i) => at.add(`${s}:${order[i]}`));
+    const bySlot = Object.fromEntries(slots.map((s, i) => [s, order[i]]));
+    for (let i = 0; i < total; i++) {
+      t += r.int(100, 4000);
+      const ts = new Date(t).toISOString();
+      if (bySlot[i]) lines.push(`${ts} ERROR worker job=${r.hex(8)} code=${bySlot[i]} ${r.pick(["upstream refused", "bad payload", "lock lost", "quota exceeded"])}`);
+      else lines.push(`${ts} INFO  worker job=${r.hex(8)} step=${r.pick(WORDS)} took_ms=${r.int(1, 900)} ${r.pick(["ok", "retry=0", "cached", "queued"])}`);
+    }
+    write(dir, "logs/worker.log", `${lines.join("\n")}\n`);
+    return {
+      prompt: `Which error codes appear in logs/worker.log, and how many times does each appear?${ANSWER_NOTE}`,
+      expect: { counts },
+    };
+  },
+  grade(_dir, answer, expect) {
+    const a = answerLine(answer) ?? "";
+    const right = Object.entries(expect.counts).filter(([c, n]) => new RegExp(`${c}\\D{0,12}\\b${n}\\b|\\b${n}\\b\\D{0,12}${c}`).test(a));
+    return { correct: right.length === Object.keys(expect.counts).length, recall: right.length / Object.keys(expect.counts).length, detail: `recall=${right.length}/${Object.keys(expect.counts).length} ${a.slice(0, 120)}` };
+  },
+};
+
+export const TASKS = [...tests, ...builds, lint, git, grep, logs, doc, install, mcpAgents, mcpTranscript, mcpToolSearch, diffReview, docChecklist, errorCounts];
 export const TASK = Object.fromEntries(TASKS.map((t) => [t.id, t]));
