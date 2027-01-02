@@ -6941,6 +6941,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
           if (marks.size !== 1) {
             wrong.push("marks apart: " + [...marks].join());
           }
+          for (const one of document.querySelectorAll(".place-switch a")) {
+            if (getComputedStyle(one).backgroundColor !== "rgba(0, 0, 0, 0)") {
+              wrong.push("the mark is covered at " + one.dataset.to);
+            }
+          }
           for (const one of seen) {
             const { left, top, width } = one.getBoundingClientRect();
             widths.push(width);
