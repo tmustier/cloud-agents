@@ -6255,11 +6255,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const main = document.querySelector("main");
         document.querySelector("main > .agent .bar button, main > .chat .bar button").click();
         const slide = () =>
-          document.querySelector("main > .place:not([data-under])")?.getAnimations().find((one) => one.animationName === "enter-back" && one.playState === "running");
+          document.querySelector("main > .place:not([data-under])")?.getAnimations().find((one) => one.animationName === "enter-back");
         while (slide() === undefined) {
           await new Promise(requestAnimationFrame);
         }
-        slide().currentTime = 100;
+        // So slow that no late frame misses it on its way.
+        slide().effect.updateTiming({ duration: 60_000 });
+        while (slide().playState !== "running") {
+          await new Promise(requestAnimationFrame);
+        }
+        slide().currentTime = 40_000;
         const begun = new Promise((resolve) => {
           new MutationObserver(() => {
             const own = document.querySelector(".place [data-menu-button]");
@@ -6280,7 +6285,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector("main > .place").getBoundingClientRect().left > 300`);
 
       const { value: again } = await page.run(`(async () => {
+        const main = document.querySelector("main");
         document.querySelector('.place-menu a[href="/"]').click();
+        // Until then the list can still be on its way from when the menu closed on Archive.
+        while (main.dataset.menu !== undefined) {
+          await new Promise(requestAnimationFrame);
+        }
         const list = document.querySelector("main > .list");
         const slide = () => list.getAnimations().find(({ transitionProperty }) => transitionProperty === "translate");
         while (slide() === undefined) {
@@ -6290,7 +6300,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         slide().currentTime = 120;
         const before = list.getBoundingClientRect().left;
         const opens = new Promise((resolve) => {
-          new MutationObserver(() => resolve(list.getBoundingClientRect().left)).observe(document.querySelector("main"), { attributeFilter: ["data-menu"] });
+          new MutationObserver(() => resolve(list.getBoundingClientRect().left)).observe(main, { attributeFilter: ["data-menu"] });
         });
         list.querySelector("[data-menu-button]").click();
         return Math.round(Math.abs((await opens) - before));
