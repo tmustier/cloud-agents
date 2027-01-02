@@ -1,5 +1,5 @@
 // npm run test:ui -- [seconds] [width] [height] [--at /a/patches --press More --press 'Rename Security patches']
-// npm run test:ui -- --reproduce trace.bin [width] [height]
+// npm run test:ui -- --reproduce trace.bin [width] [height] [--times 10] [--shorten]
 // npm run test:ui -- --walk 20261230
 import { execFileSync, spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
@@ -8,20 +8,31 @@ import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import {
+  bombadil,
+  foundIn,
+  partsOf,
+  preview,
+  replayTrace,
+  RULE,
+  rules,
+  statesOf,
+} from "./ui-replay.mjs";
 import { SCREENS } from "../test/ui/screens.ts";
 import { shard } from "./shard.ts";
 
 const compare = (a, b) => a.localeCompare(b);
 const root = join(import.meta.dirname, "..");
 const {
-  values: { reproduce, at, press, walk: seed },
+  values: { reproduce, times, shorten, at, press, walk: seed },
   positionals,
 } = parseArgs({
   allowPositionals: true,
   options: {
     reproduce: { type: "string" },
+    times: { type: "string", default: "3" },
+    shorten: { type: "boolean", default: false },
     walk: { type: "string" },
     at: { type: "string", default: "/" },
     press: { type: "string", multiple: true, default: [] },
@@ -34,27 +45,14 @@ if (reproduce !== undefined && press.length > 0) {
 const seconds = reproduce === undefined ? (positionals.shift() ?? "120") : undefined;
 const [width = "402", height = "780"] = positionals;
 const LAST_ACTIONS = 6;
-/** Below this width the page is laid out for a phone, as in web/page.css. */
-const NARROW = 860;
-/** And below this height, as of a phone on its side. */
-const LOW = 500;
-async function preview(phone) {
-  const page = spawn(process.execPath, [join(root, "scripts/preview-page.mjs"), "0"], {
-    cwd: root,
-    env: {
-      ...process.env,
-      PREVIEW_MANY: "1",
-      ...(phone && { PREVIEW_IPHONE: "misreports" }),
-    },
-    stdio: ["ignore", "pipe", "inherit"],
+const size = { width: Number(width), height: Number(height) };
+if (reproduce !== undefined) {
+  const isBroken = await replayTrace(reproduce, {
+    ...size,
+    times: Number(times),
+    isShort: shorten,
   });
-  process.on("exit", () => page.kill());
-  for await (const line of createInterface({ input: page.stdout })) {
-    if (/^http:\/\/localhost:\d+$/.test(line)) {
-      return { page, url: line };
-    }
-  }
-  throw new Error("The preview failed to start");
+  process.exit(isBroken ? 1 : 0);
 }
 
 // Two machines share it as the seeded walk, and the explorer, whose presses and time no other machine can take over.
@@ -62,12 +60,12 @@ const { part, parts } = shard();
 if (seed !== undefined || (process.argv.length === 2 && part === 1)) {
   if (
     seed !== undefined &&
-    (!/^\d+$/.test(seed) || !Number.isSafeInteger(Number(seed)) || reproduce || press.length > 0)
+    (!/^\d+$/.test(seed) || !Number.isSafeInteger(Number(seed)) || press.length > 0)
   ) {
-    throw new Error("Use --walk with a numeric seed, without --reproduce or --press");
+    throw new Error("Use --walk with a numeric seed, without --press");
   }
   const { walk } = await import("../test/ui/walk.ts");
-  const first = await preview(true);
+  const first = await preview({ width: 402, height: 780 });
   try {
     process.exitCode = (await walk(
       first.url,
@@ -92,26 +90,24 @@ const run = mkdtempSync(join(tmpdir(), "test-ui-"));
 const trace = join(run, "trace.bin");
 const started = performance.now();
 
-const { page, url } = await preview(Number(width) < NARROW || Number(height) < LOW);
+const { page, url } = await preview(size);
 const start = new URL(at, url);
 if (start.origin !== url) {
   throw new Error("--at needs a page in the preview, such as /a/patches");
 }
-const rules = join(root, "test/ui/page.rules.ts");
-const spec = press.length === 0 && reproduce === undefined ? rules : join(run, "replay.ts");
+const spec = press.length === 0 ? rules : join(run, "replay.ts");
 if (spec !== rules) {
   writeFileSync(
     spec,
     `export * from ${JSON.stringify(rules)};
-     import { replay, recorded } from ${JSON.stringify(join(root, "test/ui/replay.ts"))};
-     export const useThePage = ${reproduce === undefined ? `replay(${JSON.stringify(press)})` : "recorded()"};`,
+     import { replay } from ${JSON.stringify(join(root, "test/ui/replay.ts"))};
+     export const useThePage = replay(${JSON.stringify(press)});`,
   );
 }
-const bombadil = join(root, "node_modules/.bin/bombadil");
 const explorer = spawn(
   bombadil,
   ["browser", "test", "--headless", "--no-sandbox"].concat(
-    reproduce === undefined ? ["--time-limit", `${seconds}s`] : ["--reproduce", reproduce],
+    ["--time-limit", `${seconds}s`],
     ["--width", width, "--height", height, "--output-path", trace],
     [start.href, spec],
   ),
@@ -131,19 +127,17 @@ const recent = [];
 const broken = new Map();
 let count = 0;
 const details = existsSync(trace) ? await coverage() : undefined;
-const [steps] = said.split("\nTest finished after ");
-for (const block of steps.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
-  const text = block.trim();
+for (const text of partsOf(said)) {
   if (ACTION.test(text)) {
     count++;
     recent.push(text.split("\n")[0]);
     continue;
   }
-  const rule = /^(\w+) was violated:/.exec(text)?.[1];
+  const rule = RULE.exec(text)?.[1];
   if (rule === undefined) {
     continue;
   }
-  const found = /however at [\d:.]+[:,]\s*([\s\S]*)$/.exec(text)?.[1]?.trim() ?? text;
+  const found = foundIn(text);
   const key = `${rule}\n${found}`;
   broken.set(key, broken.get(key) ?? { rule, found, by: recent.slice(-LAST_ACTIONS) });
 }
@@ -212,16 +206,8 @@ async function coverage() {
   const seen = new Set();
   const pressed = new Set();
   const actions = new Map();
-  const reading = spawn(bombadil, ["trace", "--json", trace], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const ended = once(reading, "close");
-  for await (const line of createInterface({ input: reading.stdout })) {
-    const { metadata } = JSON.parse(line);
-    if (!metadata) {
-      continue;
-    }
-    const cells = Object.fromEntries(metadata.snapshots.map(({ name, value }) => [name, value]));
+  for await (const { snapshots } of statesOf(trace)) {
+    const cells = Object.fromEntries(snapshots.map(({ name, value }) => [name, value]));
     const { visit, press, pressable, abstractLocation, lastAction } = cells;
     if (lastAction) {
       const name =
@@ -247,11 +233,6 @@ async function coverage() {
     if (press) {
       pressed.add(`${press.where.split(" at ")[0]}: ${press.label}`);
     }
-  }
-  const [exit] = await ended;
-  if (exit !== 0) {
-    console.warn(`Could not read the trace: exit ${exit}`);
-    return;
   }
   const missed = SCREENS.map(({ name }) => name).filter((name) => !screens.has(name));
   const untouched = [...seen].filter((one) => !pressed.has(one));

@@ -151,7 +151,8 @@ export async function stateOf(repo: string, id: number): Promise<RunState> {
   ]);
   const isOver = of["status"] === "completed";
   return {
-    sha: String(of["head_sha"]),
+    // The workflow of main runs the repeats, and only their name has the commit that they test.
+    sha: / times on (\w+)$/.exec(String(of["display_title"]))?.[1] ?? String(of["head_sha"]),
     url: String(of["html_url"]),
     isRepeated: String(of["path"]).includes(REPEATS),
     isOver,

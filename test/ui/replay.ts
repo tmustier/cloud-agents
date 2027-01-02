@@ -1,6 +1,7 @@
+import { always } from "@antithesishq/bombadil";
 import type { Tree } from "@antithesishq/bombadil/actions";
-import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
-import type { ActionTemplate } from "@antithesishq/bombadil/browser";
+import { actions, extract, registerCustomAction } from "@antithesishq/bombadil/browser";
+import type { Action, ActionTemplate } from "@antithesishq/bombadil/browser";
 import { useThePage } from "./page.rules.ts";
 import { isFingerPress } from "./press.ts";
 
@@ -35,12 +36,69 @@ function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefi
 
 const complete = registerCustomAction("ReplayComplete", () => Promise.resolve());
 
-/** A saved trace can include the waits and end marker of a --press sequence. */
-export function recorded() {
-  return weighted([
-    [1, useThePage],
-    [1, actions(() => ["Wait", complete()])],
-  ]);
+// agent-default (not a user rule): 2027-01-02 — how many looks at the page a button that isn't there yet gets to come.
+const LOOKS = 8;
+/** Longer than `lasting` in `page.rules.ts` gives what is wrong to pass. */
+const settle = registerCustomAction("Settle", async () => {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 1200);
+  });
+});
+
+/** These do nothing without what they name, so they are worth a wait. The others can be done anywhere. */
+const NEEDS = new Set(["FingerPress", "FingerWrite", "WriteWords"]);
+
+/** Of what a trace has, the explorer never types by key. */
+type Step = Exclude<Action, { TypeText: unknown }>;
+
+/** How `find` knows an action that the page has to offer first. */
+function wanted(action: Step): string | undefined {
+  if (typeof action === "string") {
+    return action === "Back" ? "Going back" : action === "Forward" ? "Going forward" : undefined;
+  }
+  if (!("Custom" in action) || !NEEDS.has(action.Custom.name)) {
+    return undefined;
+  }
+  const { name, args } = action.Custom;
+  return `${name}(${args.map((arg) => JSON.stringify(arg)).join(", ")})`;
+}
+
+const isOver = extract(
+  ({ lastAction }) =>
+    lastAction !== null &&
+    typeof lastAction === "object" &&
+    "Custom" in lastAction &&
+    lastAction.Custom.name === "ReplayComplete",
+);
+/** Ends Bombadil, which has no action for that, with its `--exit-on-violation`. */
+export const replayGoesOn = always(() => !isOver.current);
+
+/**
+ * The steps of a trace. Bombadil's own `--reproduce` ends at the first that the page doesn't offer at that moment, which
+ * is a matter of milliseconds: three of four replays of one trace ended before half of it. Here a button has a moment to
+ * come, and what never comes is left out.
+ */
+export function recorded(steps: ReadonlyArray<Step>) {
+  const left = [...steps];
+  const ending: Array<ActionTemplate> = ["Wait", settle(), "Wait", complete()];
+  let looks = 0;
+  return actions((): Array<ActionTemplate> => {
+    while (left[0] !== undefined) {
+      const [action] = left;
+      const name = wanted(action);
+      const isThere = name === undefined || find(useThePage.generate(), name) !== undefined;
+      if (!isThere && looks < LOOKS) {
+        looks++;
+        return ["Wait"];
+      }
+      left.shift();
+      looks = 0;
+      if (isThere) {
+        return [action];
+      }
+    }
+    return [ending.shift() ?? "Wait"];
+  });
 }
 
 /** Exact actions from a log, or the first available tap with a given label, in order. */
