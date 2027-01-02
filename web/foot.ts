@@ -8,7 +8,7 @@ export const footOf = (scroller: HTMLElement): number =>
   scroller.scrollHeight - scroller.clientHeight;
 
 export const isAtFoot = (scroller: HTMLElement): boolean =>
-  Math.abs(footOf(scroller) - scroller.scrollTop) <= AT_FOOT_PX;
+  footOf(scroller) - scroller.scrollTop <= AT_FOOT_PX;
 
 export function useFoot(
   scroller: RefObject<HTMLElement | null>,
@@ -22,15 +22,20 @@ export function useFoot(
       return undefined;
     }
     let stays = true;
+    let foot = footOf(list);
     const follow = () => {
+      foot = footOf(list);
       if (stays && !isAtFoot(list)) {
         list.scrollTo({ top: footOf(list), behavior: "instant" });
       }
     };
     const scrolled = () => {
-      if (list.clientHeight > 0) {
+      // iOS fires scroll for a list whose size just changed, and only then tells ResizeObserver.
+      const footNow = footOf(list);
+      if (list.clientHeight > 0 && footNow === foot) {
         stays = isAtFoot(list);
       }
+      foot = footNow;
     };
     follow();
     const resized = new ResizeObserver(follow);

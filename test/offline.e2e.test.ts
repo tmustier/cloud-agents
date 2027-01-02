@@ -14753,6 +14753,20 @@ await tools.bash({ command: "touch never.txt" });`),
           )
         ).value,
       ).toBe(0);
+
+      const grows = (anchoring: string) => `new Promise((done) => {
+        ${list}.style.overflowAnchor = "${anchoring}";
+        const more = document.createElement("div");
+        more.style.cssText = "flex: none; block-size: 300px";
+        document.querySelector(".list .threads").prepend(more);
+        ${list}.dispatchEvent(new Event("scroll"));
+        setTimeout(() => done([${isAtFoot}, more.remove()][0]), 200);
+      })`;
+      expect((await page.run(grows("none"))).value).toBe(true);
+      await setTimeout(200);
+      await page.run(`${list}.scrollTo({ top: ${list}.scrollTop - 100, behavior: "instant" })`);
+      await setTimeout(200);
+      expect((await page.run(grows("auto"))).value).toBe(false);
     });
   });
 
