@@ -59,7 +59,7 @@ async function attempt<T>(name: string, mode: IDBTransactionMode, work: Work<T>,
     const transaction = db.transaction(name, mode, { durability: "strict" });
     transaction.addEventListener("complete", () => resolve(value));
     transaction.addEventListener("abort", () =>
-      reject(transaction.error ?? new Error("The storage gave up")),
+      reject(transaction.error ?? new Error("Browser storage failed")),
     );
     work(transaction.objectStore(name), (found) => {
       value = found;

@@ -79,7 +79,7 @@ function unsent(
   said: string | undefined,
 ): void {
   if (said === "") {
-    report("I didn’t hear anything, so no agent started.");
+    report("No speech detected, so no agent was started.");
     return;
   }
   const { text, signedOut } = problemOf(error);
@@ -138,7 +138,7 @@ export function usePullToTalk({
         async () => {
           said = await understand(hearing, person);
           if (said === "") {
-            throw new Error("Nothing was heard.");
+            throw new Error("No speech detected.");
           }
           shown.say(said);
           const body = { key, text: said, files: [], ...choice, sendsDraft: false };
@@ -167,7 +167,7 @@ export function usePullToTalk({
         async () => {
           said = await understand(hearing, person);
           if (said === "") {
-            throw new Error("Nothing was heard.");
+            throw new Error("No speech detected.");
           }
           shown.say(said);
           return {
@@ -376,7 +376,7 @@ export function usePullToTalk({
       <div className="pull-words" aria-live="polite">
         <span>{projectName}</span>
         <p data-waits={words === "" ? "" : undefined}>
-          {words === "" ? (phase === "listening" ? "I’m listening…" : "") : words}
+          {words === "" ? (phase === "listening" ? "Listening…" : "") : words}
         </p>
       </div>
       <div className="pull-sky" aria-hidden="true">

@@ -827,7 +827,7 @@ export class Control extends DurableObject<Env> {
           detail: authSuccess
             ? by === undefined
               ? "New agents can use it."
-              : "The agent that asked has been told."
+              : "The agent that asked for it has been notified."
             : connectionFailure(authError, "oauth").error,
           settings: settingsPage(env.DOMAIN),
           isOver: settings === undefined,
@@ -3039,7 +3039,7 @@ export class Control extends DurableObject<Env> {
     }
     const first = await this.#pushTo([{ ...device, until: until ?? null }], {
       title: "Notifications are on",
-      body: "This device is told when an agent asks you something, fails or waits for your approval.",
+      body: "You’ll get a notification here when an agent asks you something, fails or needs your approval.",
       url: "/",
       needing: this.#needing(),
     });
@@ -3127,7 +3127,7 @@ export class Control extends DurableObject<Env> {
     active?: () => boolean,
   ): Promise<Notified> {
     if (devices.length === 0) {
-      return { kind: "unavailable", why: "No device asked for notifications", inFull: false };
+      return { kind: "unavailable", why: "No device has notifications turned on", inFull: false };
     }
     const keys = await this.#pushKeys();
     const said = JSON.stringify(message);
@@ -3171,8 +3171,8 @@ export class Control extends DurableObject<Env> {
       return { kind: "delivered", inFull: took.some(({ isSignedIn }) => isSignedIn) };
     }
     return results.some(({ pushed }) => pushed === "failed")
-      ? { kind: "failed", why: "A push service did not answer", inFull: false }
-      : { kind: "unavailable", why: "No device took the notification", inFull: false };
+      ? { kind: "failed", why: "A push service didn’t respond", inFull: false }
+      : { kind: "unavailable", why: "No device accepted the notification", inFull: false };
   }
 
   async slackApprovalWriters({ agentId, taskId, key }: SlackCall): Promise<Array<SlackWriter>> {

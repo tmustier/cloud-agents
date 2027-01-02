@@ -22,7 +22,7 @@ Bots, edits, deletions and empty text do not start work. A file share, even with
 
 | Text | Result |
 | --- | --- |
-| `!ls` or `!fleet` | In a DM, up to 25 unarchived agents in family order. Each has a name, short id, cost when positive, then a line such as “Working”, “Needs you · waits for your approval”, “Waiting …” or “Failed”. Empty: “No cloud agents yet.” |
+| `!ls` or `!fleet` | In a DM, up to 25 unarchived agents in family order. Each has a name, short id, cost when positive, then a line such as “Working”, “Needs you · waiting for your approval”, “Waiting …” or “Failed”. Empty: “No cloud agents yet.” |
 | `!approvals` | In a DM, up to ten pending cards, or “No pending approvals.” |
 | Either list in a channel | “Send that command in a direct message to see your list privately.” No names or arguments are posted. |
 | `!status` | Bound agent’s name, “(archived)” if applicable, and the same move line. No transcript. |

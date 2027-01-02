@@ -259,7 +259,7 @@ function Agent({
 ```ts
 // messages.ts
 export const messages = cloudInboxPlugin.messages({
-	en: { needsYou: "Needs you", approval: "Waits for your approval", failure: "Failed" },
+	en: { needsYou: "Needs you", approval: "Waiting for your approval", failure: "Failed" },
 });
 ```
 

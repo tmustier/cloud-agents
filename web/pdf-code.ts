@@ -43,7 +43,7 @@ async function startWorker(): Promise<Worker> {
     }
     worker.terminate();
     if (tries === TRIES) {
-      throw new Error("The reader for PDFs didn’t start");
+      throw new Error("Couldn’t load the PDF viewer");
     }
   }
 }

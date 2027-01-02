@@ -283,7 +283,8 @@ export function OwnAppForm({
             Use the app of my other account instead
           </button>
           <p className="quiet">
-            Google refuses this for an app made with the steps above, which is for one account only.
+            Google doesn’t allow this for an app made with the steps above, which is for one account
+            only.
           </p>
           <Notice problem={other.problem} />
         </>

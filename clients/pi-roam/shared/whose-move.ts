@@ -36,7 +36,7 @@ export function asksLine(asks: readonly Pick<AgentAsk, "question">[]): string {
 export function moveOf(agent: Moving, timeZone?: string, now: number = Date.now()): Move {
 	const { status, activity, needsYou, asks = [], retry, watches = [], schedules = [] } = agent;
 	if (needsYou === "approval" || agent.pendingApprovals > 0) {
-		return { state: "needsYou", words: "Needs you", about: "waits for your approval" };
+		return { state: "needsYou", words: "Needs you", about: "waiting for your approval" };
 	}
 	if (needsYou === "question" && asks.length > 0) {
 		return { state: "needsYou", words: "Needs you", about: asksLine(asks) };

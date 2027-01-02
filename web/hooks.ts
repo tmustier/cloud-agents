@@ -1143,7 +1143,7 @@ export function useTimeline(id: string) {
             return;
           }
           dispatch({ type: "disconnected" });
-          attempt.abort(new Error("The link was stale"));
+          attempt.abort(new Error("The connection was out of date"));
           wake?.();
         },
       };
@@ -1160,7 +1160,7 @@ export function useTimeline(id: string) {
         state.started = now;
         silent = setInterval(() => {
           if (Date.now() - state.heard > SILENT_MS) {
-            attempt.abort(new Error("The server went silent"));
+            attempt.abort(new Error("The server stopped responding"));
           }
         }, LIST_MS);
         try {

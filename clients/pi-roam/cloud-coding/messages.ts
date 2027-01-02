@@ -44,7 +44,7 @@ export const messages = lookPlugin.messages({
 		askSkipped: "Skipped",
 		askClosed: "Not open any more",
 		topicState: (state: "yours" | "open" | "later" | "done") =>
-			({ yours: "Waits for you", open: "Open", later: "Put off", done: "Done" })[state],
+			({ yours: "Waiting for you", open: "Open", later: "Put off", done: "Done" })[state],
 		sentBefore: "Before",
 		sentAfter: "After",
 		startedAgent: "A new agent",

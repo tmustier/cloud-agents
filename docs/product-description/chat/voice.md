@@ -21,7 +21,7 @@ Only one feature owns the microphone at a time (`web/microphone-owner.ts`). Star
 
 The owner opens a chat and taps the phone button. The browser asks for microphone access if needed, unlocks audio playback inside the tap gesture, and connects to a per-agent `pi-speech` room on the Worker. The bar above the box shows an animated orb, a status ("Connecting voice…", then "Listening"), a mute toggle and **End**.
 
-The owner speaks: "Check why the nightly build failed." The status changes to "Hearing you" and captions appear under **You**. After the configured silence pause, the transcribed words are sent to the agent. As the agent replies, its Markdown is stripped of code fences and tables and spoken sentence by sentence under **Agent** captions. Speaking over the agent—or tapping the orb, or saying "stop"—cuts playback immediately. Pressing **End** disconnects the room and returns the normal buttons.
+The owner speaks: "Check why the nightly build failed." The status changes to "You’re speaking" and captions appear under **You**. After the configured silence pause, the transcribed words are sent to the agent. As the agent replies, its Markdown is stripped of code fences and tables and spoken sentence by sentence under **Agent** captions. Speaking over the agent—or tapping the orb, or saying "stop"—cuts playback immediately. Pressing **End** disconnects the room and returns the normal buttons.
 
 ## The interaction, event by event
 
@@ -50,7 +50,7 @@ stateDiagram-v2
 
 **Speaking and barge-in.** As streaming or committed assistant entries arrive, `SpeechChunker` (`web/voice/speech-text.ts`) splits Markdown into speakable sentences, skipping fenced code blocks and tables and replacing bare URLs with "a link". Up to 8 utterances stay in flight in the room at once. The page's `BargeInDetector` monitors playback and microphone energy so speaking over the agent interrupts speech without echoing the agent's own voice. Spoken stop phrases ("stop", "stop it", "be quiet", "quiet", "shut up", "cancel") cut speech and can abort the active run (run-only stop, never family stop). Tapping the orb while speaking or preparing also interrupts playback.
 
-**Controls and preferences.** The bar shows captions (**You** and **Agent**), the phase orb, a status label (`Connecting voice…`, `Voice paused`, `Listening`, `Hearing you`, `Working…`, `Preparing speech…`, `Speaking`, `Muted`, or an error), a mute/unmute button, and **End**. If the browser blocks autoplay, "Voice audio is blocked." appears with an **Enable sound** button. Voice choice (10 Supertonic voices: Female 1–5, Male 1–5), language (11 languages: English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Japanese, Korean, Chinese), speed (0.6×–1.6×) and pause duration (0.3–2.0 s) are stored in `localStorage` (`cloud-agents.voice-prefs`) and edited in Settings → Voice (`web/settings-voice.tsx`, `web/voice/prefs.ts`).
+**Controls and preferences.** The bar shows captions (**You** and **Agent**), the phase orb, a status label (`Connecting voice…`, `Voice paused`, `Listening`, `You’re speaking`, `Working…`, `Preparing speech…`, `Speaking`, `Muted`, or an error), a mute/unmute button, and **End**. If the browser blocks autoplay, "Voice audio is blocked." appears with an **Enable sound** button. Voice choice (10 Supertonic voices: Female 1–5, Male 1–5), language (11 languages: English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Japanese, Korean, Chinese), speed (0.6×–1.6×) and pause duration (0.3–2.0 s) are stored in `localStorage` (`cloud-agents.voice-prefs`) and edited in Settings → Voice (`web/settings-voice.tsx`, `web/voice/prefs.ts`).
 
 Source: `src/speech.ts`, `src/speech-protocol.ts`, `web/voice.tsx`, `web/voice/speech-session.ts`, `web/voice/barge-in.ts`, `web/voice/interruption.ts`, `web/voice/playback.ts`, `web/voice/speech-text.ts`, `web/voice/prefs.ts`.
 
@@ -84,7 +84,7 @@ Source: `src/voice.ts` (`liveCall`), `web/live-call.ts`, `web/voice-call.ts`, `w
 
 ### Pull-to-talk
 
-Pulling the `+` button to the left past 76 px and holding it there for 500 ms wakes the cloud and starts listening (`web/pull-to-talk.tsx`). Pulling back inside 52 px before it arms cancels it. Releasing sends the transcribed words straight into starting a new agent in the current project (or routes them via `api.say` when no single project is selected). If nothing was heard, a notice says "I didn’t hear anything, so no agent started." If starting fails after transcription, the spoken text stays in the list as “Not sent”, to [try again, edit or delete](../start/new-agent.md).
+Pulling the `+` button to the left past 76 px and holding it there for 500 ms wakes the cloud and starts listening (`web/pull-to-talk.tsx`). Pulling back inside 52 px before it arms cancels it. Releasing sends the transcribed words straight into starting a new agent in the current project (or routes them via `api.say` when no single project is selected). If nothing was heard, a notice says "No speech detected, so no agent was started." If starting fails after transcription, the spoken text stays in the list as “Not sent”, to [try again, edit or delete](../start/new-agent.md).
 
 ### Read answer aloud
 

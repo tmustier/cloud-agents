@@ -326,7 +326,7 @@ function Note({ state, again }: { state: LinkState; again: () => void }) {
     <div className="terminal-note" role="status">
       {state.kind === "connecting" ? (
         <Loading
-          says={state.tries < 2 ? "Starting the shell…" : "Couldn’t get through. Trying again…"}
+          says={state.tries < 2 ? "Starting the shell…" : "Couldn’t connect. Trying again…"}
         />
       ) : (
         <>

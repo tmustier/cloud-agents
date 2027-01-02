@@ -131,7 +131,7 @@ export class GmailSenders implements DurableObjectCapability {
     try {
       const code = searchParams.get("code");
       if (code === null) {
-        throw new Error(searchParams.get("error") ?? "Google gave no code.");
+        throw new Error(searchParams.get("error") ?? "Google didn’t return a sign-in code.");
       }
       const sender = await signedInToSend(ask, code, callbackUrl());
       await this.#checkAccount(ask, sender);
@@ -193,7 +193,7 @@ export class GmailSenders implements DurableObjectCapability {
         return { problem: `There is no sign-in to send with. ${WHERE}` };
       }
       if (this.hasEnded(connector)) {
-        return { problem: `Google ended the sign-in to send with. ${WHERE}` };
+        return { problem: `The Gmail sign-in for sending has expired. ${WHERE}` };
       }
       // agent-default (not a user rule): 2026-12-29 — one that ends within a minute may end on the way.
       if (sender.token !== stale && sender.until > this.#now() + 60_000) {
@@ -205,7 +205,9 @@ export class GmailSenders implements DurableObjectCapability {
           this.#keep.kv.put(endedKey(connector), true);
         }
         return {
-          problem: next.isEnded ? `Google ended the sign-in to send with. ${WHERE}` : next.problem,
+          problem: next.isEnded
+            ? `The Gmail sign-in for sending has expired. ${WHERE}`
+            : next.problem,
         };
       }
       this.#keep.kv.delete(endedKey(connector));

@@ -46,7 +46,7 @@ const finished = (transaction: IDBTransaction): Promise<void> =>
   new Promise((resolve, reject) => {
     transaction.addEventListener("complete", () => resolve());
     transaction.addEventListener("abort", () =>
-      reject(transaction.error ?? new Error("The storage gave up")),
+      reject(transaction.error ?? new Error("Browser storage failed")),
     );
   });
 

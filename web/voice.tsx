@@ -64,7 +64,7 @@ function phaseLabel(phase: SpeechPhase): string {
     case "listening":
       return "Listening";
     case "hearing":
-      return "Hearing you";
+      return "You’re speaking";
     case "working":
       return "Working…";
     case "preparing":

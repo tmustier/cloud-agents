@@ -13,13 +13,13 @@ import { Group } from "./settings-part.tsx";
 type State = "on" | "off" | "blocked" | "install" | "none";
 
 const WORDS: Record<State, string> = {
-  on: "This device gets a notification when an agent asks you something, fails or waits for your approval.",
-  off: "Get a notification on this device when an agent asks you something, fails or waits for your approval.",
+  on: "You get a notification on this device when an agent asks you something, fails or needs your approval.",
+  off: "Get a notification on this device when an agent asks you something, fails or needs your approval.",
   blocked:
     "Notifications are blocked for this page. Allow them in the browser's or the phone's settings, then come back.",
   install:
-    "On an iPhone or iPad, only the app on your home screen can notify you. Press Add to home screen above, then turn notifications on in the app.",
-  none: "This browser can't notify for a page.",
+    "On an iPhone or iPad, notifications only work in the app added to your Home Screen. Press Add to Home Screen above, then turn on notifications in the app.",
+  none: "This browser doesn’t support notifications.",
 };
 
 const isSupported = () =>

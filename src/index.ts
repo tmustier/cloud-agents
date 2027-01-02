@@ -537,10 +537,10 @@ async function deliverDecision(
     if (await control.closeUndelivered(agentId, taskId, key)) {
       return "duplicate";
     }
-    return { conflict: "This call ended before the decision reached it." };
+    return { conflict: "This request ended before your decision arrived." };
   }
   if (result !== "delivered" && result !== "duplicate") {
-    throw new Error("The agent could not take this decision.");
+    throw new Error("The agent couldn’t apply this decision.");
   }
   return result;
 }
@@ -2338,7 +2338,7 @@ async function answerApi(
           const why = formatError(error);
           return json(
             {
-              error: `Nothing was handed over: ${why}. After an update, try again in a few minutes.`,
+              error: `Nothing was sent: ${why}. After an update, try again in a few minutes.`,
             },
             503,
           );

@@ -500,7 +500,7 @@ async function replay<T>(
   if (owner !== undefined) {
     const { owner: signedIn } = await api.whoami(signal);
     if (typeof signedIn !== "string" || !signedIn.trim()) {
-      throw new TypeError("The Worker didn’t identify the sender.");
+      throw new TypeError("The server didn’t return the sender.");
     }
     if (signedIn !== owner) {
       return undefined;
@@ -517,7 +517,7 @@ async function replay<T>(
 }
 
 /** Another page sent it or took it back, which leaves nothing to do here. */
-const gone = () => Object.assign(new Error("Another page has it"), { name: "Gone" });
+const gone = () => Object.assign(new Error("Sent from another tab"), { name: "Gone" });
 
 /** `kept` with its files, which go up from the device's copies where they have not arrived. */
 async function withFiles(

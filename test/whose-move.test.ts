@@ -30,7 +30,7 @@ describe("whose move it is", () => {
     const activity = "Asks whether to merge";
     expect(line({ needsYou: "question", activity })).toBe("Needs you · Asks whether to merge");
     expect(line({ status: "waiting_approval", pendingApprovals: 1 })).toBe(
-      "Needs you · waits for your approval",
+      "Needs you · waiting for your approval",
     );
     expect(line({ status: "running", activity: "Running the tests" })).toBe(
       "Working · Running the tests",

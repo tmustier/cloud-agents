@@ -35,7 +35,7 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
               <dt>App</dt>
               <dd>{shortId(client)}</dd>
               <dt>Its secret</dt>
-              <dd>Kept, not in the chat</dd>
+              <dd>Stored securely, not shown here</dd>
             </dl>
           )}
           <Notice problem={signIn.problem} />

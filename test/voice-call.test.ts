@@ -237,7 +237,7 @@ it("sends the gathered offer and distinguishes a live mic from speech recognized
   call.input.muted = false;
   call.input.onunmute();
   call.event({ type: "turn.created", turn: { role: "user" } });
-  expect(call.status).toHaveBeenLastCalledWith("Codex hears you");
+  expect(call.status).toHaveBeenLastCalledWith("Codex is listening");
   for (const text of ["What", " day"]) {
     call.event({ type: "input_transcript.added", item: { text } });
   }

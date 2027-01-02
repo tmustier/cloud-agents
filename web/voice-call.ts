@@ -62,7 +62,7 @@ function conversation(call: Call, delegate: (id: string, task: string) => void, 
     output = "";
     user = partial;
     call.captions({ user, assistant });
-    call.status("Codex hears you");
+    call.status("Codex is listening");
   };
   return (message: unknown) => {
     if (!isJsonObject(message)) {

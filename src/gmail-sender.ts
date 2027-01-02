@@ -117,14 +117,16 @@ export async function signedInToSend(
   const { body, token, until } = given;
   const { refresh_token: renewal, id_token: identity, scope } = body;
   if (typeof scope !== "string" || !scope.split(" ").includes(COMPOSE)) {
-    throw new Error("Google was not told that it may send. Sign in again and tick that box.");
+    throw new Error(
+      "Google didn’t grant permission to send email. Sign in again and tick the box that allows it.",
+    );
   }
   if (typeof renewal !== "string" || typeof identity !== "string") {
-    throw new Error("Google gave no lasting sign-in.");
+    throw new Error("Google didn’t return a refresh token. Sign in again.");
   }
   const { email } = parseJsonObject(fromBase64Url(identity.split(".")[1] ?? ""));
   if (typeof email !== "string") {
-    throw new Error("Google did not say whose account this is.");
+    throw new Error("Google didn’t return the account’s email address.");
   }
   // An app whose project hasn't turned on the Gmail API signs in all the same, and fails at the first email.
   const works = await fetch(`${MAIL}/profile`, { headers: { authorization: `Bearer ${token}` } });

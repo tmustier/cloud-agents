@@ -117,7 +117,7 @@ export function usePutOff() {
           until === "pin"
             ? "Pinned for later"
             : until === "news"
-              ? "Back when new"
+              ? "Back when there’s news"
               : `Back ${dueWords(until, pressedAt)}`,
         about: name,
         ms: HOLD_MS,

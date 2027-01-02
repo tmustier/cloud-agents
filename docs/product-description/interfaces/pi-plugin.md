@@ -201,7 +201,7 @@ What Pi shows and the page does not: “Stopped” with a stop icon under a stop
 
 **Read state.** Once a page the owner looks at shows a cloud session the Worker counts as unread, the plugin tells the Worker it was seen up to what the agent said last, so the page and the phone stop calling them to it. Reading on the page or phone does not clear Pi's own unread mark.
 
-**Approvals.** Under the message box of the session whose agent asks, “Waits for your approval” has one card per call. “Send this email?” shows the recipients, subject, message and attachments supplied by the service. The text of HTML mail includes the destinations of links. “Open the draft” opens the service when it provided a link. If Pi has only a draft id, or lacks the recipients or message, it offers “Open the chat” and **no Approve button**. Other calls show the tool’s name and arguments, with a lone argument as code and a `bash` command highlighted. Why the agent makes a call stands among those, as “reason”.
+**Approvals.** Under the message box of the session whose agent asks, “Waiting for your approval” has one card per call. “Send this email?” shows the recipients, subject, message and attachments supplied by the service. The text of HTML mail includes the destinations of links. “Open the draft” opens the service when it provided a link. If Pi has only a draft id, or lacks the recipients or message, it offers “Open the chat” and **no Approve button**. Other calls show the tool’s name and arguments, with a lone argument as code and a `bash` command highlighted. Why the agent makes a call stands among those, as “reason”.
 
 “Approve” and “Decline” decide that call. Typing in “Or say what to change” replaces the buttons with “Send back with this change”, a refusal with the reason, not an edit. Clearing it restores the available buttons. “Until” gives the local deadline; after it, “Expired” replaces the controls. Only the card being decided waits or shows its error. Success refreshes the lists. The session row still shows Pi’s “Working” mark. The step shows a running timer and the message box offers Stop. Pi’s own “Inbox” does not count these approvals. Open an agent’s session to see its cards.
 
@@ -258,7 +258,7 @@ The situations are those of [agent-states](../foundations/agent-states.md#the-sa
 | Situation | Pi’s row | In the open session | Pi’s word | Tool / contract row |
 | --- | --- | --- | --- | --- |
 | Working | cloud, name, animated mark in place of the time | live steps with timers; Stop | “Working” (the mark’s name) | `status: running`, `activity` |
-| Waits for an approval | **the same as working** | “Waits for your approval” card under the box; the step’s timer runs; Stop offered | “Waits for your approval” | `waiting_approval`, `needsYou: approval`, `approvals: n` |
+| Waits for an approval | **the same as working** | “Waiting for your approval” card under the box; the step’s timer runs; Stop offered | “Waiting for your approval” | `waiting_approval`, `needsYou: approval`, `approvals: n` |
 | Asked a question (owed) | time; Pi’s blue dot if it ended while the session was closed | the answer; nothing more | — | `idle`, `needsYou: question`, `replies` |
 | Finished, not yet seen | the same | the answer | — (Pi’s dot is Pi’s) | `idle`, `unread: true` |
 | Finished, seen | time | — | — | `idle` |
@@ -374,7 +374,7 @@ Source: `src/agent.ts` (`#connectPi`, `#runAsked`, `#nameFromMessage`, `#piSessi
 
 **Phone and desktop.** Pi’s own layouts. The plugin has no width-dependent behaviour except the Desktop pane’s touch and mobile keyboard handling.
 
-**Keyboard and assistive technology.** The cloud mark is announced “Cloud” before the name. The approvals block is a section with a level-2 heading “Waits for your approval”. Chips’ crosses are named “Stop watching *x*” and “Stop the schedule: *when*”. Archive rows are buttons described “Restores and opens it”; the cloud in them is an image named “Cloud”. The Desktop canvas is focusable and named “Desktop”; its status line has role `status`. The decision buttons and refusal field name their tool for screen readers. “Undo” names the watch or schedule.
+**Keyboard and assistive technology.** The cloud mark is announced “Cloud” before the name. The approvals block is a section with a level-2 heading “Waiting for your approval”. Chips’ crosses are named “Stop watching *x*” and “Stop the schedule: *when*”. Archive rows are buttons described “Restores and opens it”; the cloud in them is an image named “Cloud”. The Desktop canvas is focusable and named “Desktop”; its status line has role `status`. The decision buttons and refusal field name their tool for screen readers. “Undo” names the watch or schedule.
 
 ## Edge cases
 

@@ -1466,7 +1466,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await asked(ended);
     const before = (await gmailCalls()).length;
     await decideGmail(ended, { allow: true });
-    await says(ended, "assistant", "Google ended the sign-in to send with");
+    await says(ended, "assistant", "The Gmail sign-in for sending has expired");
     await says(ended, "assistant", "Nothing sent");
     expect(await gmailCalls()).toHaveLength(before);
     await worker.api("DELETE", "/connectors/gmail/sender");
@@ -1528,7 +1528,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
     const { page, until } = await openPage(`/a/${id}`, { width: 402, height: 874 });
     const card = question("Sign in for the Send button?");
-    await until(`(${card})?.innerText.includes("Kept, not in the chat")`);
+    await until(`(${card})?.innerText.includes("Stored securely, not shown here")`);
     await until(`(${card}).innerText.includes("Sign in to Google")`);
     if (PICTURES !== undefined) {
       writeFileSync(join(PICTURES, "sign-in-card.png"), await page.picture());
@@ -11280,7 +11280,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await is("listening");
       await touch("pointerup", 200);
       await until("window.replaced === 1");
-      await shows("I didn’t hear anything, so no agent started.");
+      await shows("No speech detected, so no agent was started.");
       await isGone();
 
       await page.run('window.says = "Mend the roof"; window.refuses = true');

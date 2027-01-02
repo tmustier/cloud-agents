@@ -34,7 +34,7 @@ export const messages = cloudPlugin.messages({
 		openChat: "Open the chat",
 		openDraft: "Open the draft",
 		field: (name: string) => name,
-		waiting: "Waits for your approval",
+		waiting: "Waiting for your approval",
 		refusalReason: "Or say what to change",
 		refuseWithReason: "Send back with this change",
 		until: (until: number) => `Until ${moment(until, "en")}`,

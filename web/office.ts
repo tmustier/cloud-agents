@@ -62,7 +62,7 @@ const PICTURE = /^data:image\/(?:png|jpeg|gif|webp);/i;
 async function wordHtml(bytes: Uint8Array): Promise<string> {
   await import(/* @vite-ignore */ WORD_READER);
   if (window.mammoth === undefined) {
-    throw new Error("The reader for Word files didn’t start");
+    throw new Error("Couldn’t load the Word file viewer");
   }
   const { value } = await window.mammoth.convertToHtml({
     arrayBuffer: bytes.slice().buffer,
