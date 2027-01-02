@@ -61,12 +61,18 @@ const objectsIn = (json: unknown, name: string): Array<JsonObject> => {
   return Array.isArray(list) ? list.filter(isJsonObject) : [];
 };
 
+/** Where an element stands once nothing on the page moves any more. */
 const topOf = async (page: Pick<ChromePage, "run">, selector: string): Promise<number> =>
   Number(
     (
-      await page.run(
-        `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top`,
-      )
+      await page.run(`(async () => {
+        const moving = () => document.getAnimations().filter((one) => one.playState === "running" && one.effect?.getComputedTiming().endTime < Infinity);
+        do {
+          await Promise.all(moving().map((one) => one.finished.catch(() => undefined)));
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        } while (moving().length > 0);
+        return document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top;
+      })()`)
     ).value,
   );
 
