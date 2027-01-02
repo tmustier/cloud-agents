@@ -5,7 +5,7 @@ export const REFUSAL = "That change was refused.";
 const wording: Partial<Record<Mode, string>> = {
   refused: REFUSAL,
   offline: "reach the server",
-  timeout: "answer in time",
+  timeout: "respond in time",
 };
 const pending =
   "[role=status], [aria-busy=true], .held, .toast, .sending, .leaving, .waiting, .starting, .working, .said[data-leaving], [data-pending], .starting-message";
