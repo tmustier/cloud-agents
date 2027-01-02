@@ -1302,6 +1302,64 @@ fn split_table_row(s: str, from: u64, to: u64) -> Vec<str> {
     cells
 }
 
+const FIRST_COLUMN_LINE: u64 = 24u64
+const OTHER_COLUMN_LINE: u64 = 16u64
+
+fn shown_width(html: [u8]) -> u64 {
+    let widest: u64 = 0
+    let line = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let n = html.len()
+    while i < n {
+        let b = html[i]
+        if b == B_LT {
+            if i + 2 < n && html[i + 1] == B_B_LOWER && html[i + 2] == B_R_LOWER {
+                let w = display_width(line.into_str_lossy())
+                if w > widest {
+                    widest = w
+                }
+                line = std.bytes.Bytes.new()
+            }
+            while i < n && html[i] != B_GT {
+                i += 1
+            }
+        } else if b == B_AMP {
+            line.push_byte(B_AMP)
+            while i < n && html[i] != B_SEMI {
+                i += 1
+            }
+        } else {
+            line.push_byte(b)
+        }
+        i += 1
+    }
+    let last = display_width(line.into_str_lossy())
+    if last > widest { last } else { widest }
+}
+
+fn push_cell_rest(mut out: std.bytes.Bytes, tag: str, cls: str, col: u64, width: u64, align: Align, html: [u8]) {
+    let line = if col == 0 { FIRST_COLUMN_LINE } else { OTHER_COLUMN_LINE }
+    if width <= line {
+        out.push_str(r#" data-measure="nowrap""#)
+    } else if col == 0 {
+        out.push_str(r#" data-measure="24" style="--table-cell-measure:24ch""#)
+    } else {
+        out.push_str(r#" data-measure="16" style="--table-cell-measure:16ch""#)
+    }
+    if align_attr(align) is .Some(a) {
+        out.push_str(r#" data-align=""#)
+        out.push_str(a)
+        out.push_byte(B_DQUOTE)
+    }
+    out.push_str(r#" class=""#)
+    out.push_str(cls)
+    out.push_str(r#"">"#)
+    out.push_bytes(html)
+    out.push_str("</")
+    out.push_str(tag)
+    out.push_byte(B_GT)
+}
+
 fn emit_table(
     mut out: std.bytes.Bytes,
     header: [str],
@@ -1314,102 +1372,62 @@ fn emit_table(
 ) {
     let cols = aligns.len()
     let widths = Vec.filled<u64>(cols, 0u64)
-    let c: u64 = 0
-    while c < cols && c < header.len() {
-        let w = display_width(header[c])
-        if w > widths[c] {
-            widths[c] = w
-        }
-        c += 1
-    }
-    for row in rows {
-        let rc: u64 = 0
-        while rc < cols && rc < row.len() {
-            let w = display_width(row[rc])
-            if w > widths[rc] {
-                widths[rc] = w
-            }
-            rc += 1
-        }
-    }
-
-    out.push_str(r#"<div data-fade="" class=""#)
-    out.push_str(CLS_TABLE_WRAP)
-    out.push_str(r#""><table data-reveal="with-next" class=""#)
-    out.push_str(CLS_TABLE)
-    out.push_str(r#""><thead><tr data-reveal="whole" class=""#)
-    out.push_str(CLS_TR)
-    out.push_str(r#"">"#)
-
+    let cells = std.bytes.Bytes.new()
+    let ends = Vec.new<u64>()
     let cell_opts = opts & (0xFFFFFFFFu32 ^ OPT_WRITING)
-    let hc: u64 = 0
-    while hc < cols {
-        let measure = if widths[hc] <= 16u64 {
-            "nowrap"
-        } else if widths[hc] <= 24u64 {
-            "24"
-        } else {
-            "16"
-        }
-        out.push_str(r#"<th scope="col" data-measure=""#)
-        out.push_str(measure)
-        out.push_byte(B_DQUOTE)
-        if align_attr(aligns[hc]) is .Some(a) {
-            out.push_str(r#" data-align=""#)
-            out.push_str(a)
-            out.push_byte(B_DQUOTE)
-        }
-        out.push_str(r#" class=""#)
-        out.push_str(CLS_TH)
-        out.push_str(r#"">"#)
-        let st = InlineState {
-            opts: cell_opts,
-            in_link: false,
-            depth: 0u64,
-            has_chips: has_chips,
-        }
-        render_inline(mut out, header[hc], index, refs, mut st, false)
-        has_chips = st.has_chips
-        out.push_str("</th>")
-        hc += 1
-    }
-    out.push_str("</tr></thead><tbody>")
-    for row in rows {
-        out.push_str(r#"<tr data-reveal="whole" class=""#)
-        out.push_str(CLS_TR)
-        out.push_str(r#"">"#)
-        let bc: u64 = 0
-        while bc < cols {
-            let measure = if widths[bc] <= 16u64 {
-                "nowrap"
-            } else if widths[bc] <= 24u64 {
-                "24"
-            } else {
-                "16"
-            }
-            out.push_str(r#"<td data-measure=""#)
-            out.push_str(measure)
-            out.push_byte(B_DQUOTE)
-            if align_attr(aligns[bc]) is .Some(a) {
-                out.push_str(r#" data-align=""#)
-                out.push_str(a)
-                out.push_byte(B_DQUOTE)
-            }
-            out.push_str(r#" class=""#)
-            out.push_str(CLS_TD)
-            out.push_str(r#"">"#)
+    let r: u64 = 0
+    while r <= rows.len() {
+        let c: u64 = 0
+        while c < cols {
+            let source = if r == 0 { header[c] } else { rows[r - 1][c] }
             let st = InlineState {
                 opts: cell_opts,
                 in_link: false,
                 depth: 0u64,
                 has_chips: has_chips,
             }
-            render_inline(mut out, row[bc], index, refs, mut st, false)
+            let start = cells.len()
+            render_inline(mut cells, source, index, refs, mut st, false)
             has_chips = st.has_chips
-            out.push_str("</td>")
-            bc += 1
+            let w = shown_width(cells.view_range(start, cells.len()))
+            if w > widths[c] {
+                widths[c] = w
+            }
+            ends.push(cells.len())
+            c += 1
         }
-        out.push_str("</tr>")
+        r += 1
+    }
+
+    out.push_str(r#"<div data-fade="" class=""#)
+    out.push_str(CLS_TABLE_WRAP)
+    out.push_str(r#""><table data-reveal="with-next" class=""#)
+    out.push_str(CLS_TABLE)
+    out.push_str(r#""><thead>"#)
+    let from: u64 = 0
+    let cell: u64 = 0
+    r = 0
+    while r <= rows.len() {
+        out.push_str(r#"<tr data-reveal="whole" class=""#)
+        out.push_str(CLS_TR)
+        out.push_str(r#"">"#)
+        let c: u64 = 0
+        while c < cols {
+            let to = ends[cell]
+            let html = cells.view_range(from, to)
+            if r == 0 {
+                out.push_str("<th scope=\"col\"")
+                push_cell_rest(mut out, "th", CLS_TH, c, widths[c], aligns[c], html)
+            } else {
+                out.push_str("<td")
+                push_cell_rest(mut out, "td", CLS_TD, c, widths[c], aligns[c], html)
+            }
+            from = to
+            cell += 1
+            c += 1
+        }
+        out.push_str(if r == 0 { "</tr></thead><tbody>" } else { "</tr>" })
+        r += 1
     }
     out.push_str("</tbody></table></div>")
 }

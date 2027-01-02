@@ -118,6 +118,19 @@ export function checkRows(): Array<string> {
       }
     }
   }
+  for (const cell of document.querySelectorAll(".answer :is(th, td)")) {
+    const said = cell.firstChild;
+    if (!visible(cell) || said?.nodeType !== Node.TEXT_NODE) {
+      continue;
+    }
+    for (const word of (said.nodeValue ?? "").matchAll(/[a-z]{2,16}/gi)) {
+      range.setStart(said, word.index);
+      range.setEnd(said, word.index + word[0].length);
+      if (range.getClientRects().length > 1) {
+        errors.add(`“${word[0]}” in a table of an answer breaks in the middle`);
+      }
+    }
+  }
   for (const table of document.querySelectorAll("table")) {
     if (!visible(table) || !table.closest(".used")) {
       continue;

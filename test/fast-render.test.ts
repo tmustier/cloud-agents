@@ -9,6 +9,12 @@ import {
   renderMarkdownHtml,
 } from "../web/fast-render.ts";
 
+const room = (html: string) =>
+  [...html.matchAll(/<t[hd] [^>]*>/g)].map(([tag]) => [
+    /data-measure="([^"]*)"/.exec(tag)?.[1],
+    /style="([^"]*)"/.exec(tag)?.[1],
+  ]);
+
 describe("fast-render Rust/Wasm engine", () => {
   it("loads synchronously in Node/Vitest", () => {
     expect(isFastRenderReady()).toBe(true);
@@ -95,6 +101,28 @@ describe("fast-render Rust/Wasm engine", () => {
     expect(html).toContain('aria-checked="true"');
     expect(html).toContain('aria-checked="false"');
     expect(html).not.toContain("<script");
+  });
+
+  it("gives table columns the same room as Elanor", () => {
+    const sample = [
+      "| Reader | Index entries found | Fathers matching | Stands alone on a name or date | Link | Two lines | Signs | Wide |",
+      "|---|---:|---|---|---|---|---|---|",
+      "| **Gemini 4 Neon, twice** | 95% | 97% | 2.0% | [short](https://example.com/a/long/address) | one line here<br>and one more | `a < b && c > d` | 日本語日本語日本 |",
+      "| Sol | 92% | 88% |",
+      "",
+      "| A first column that is longer than its line | A second one, longer too |",
+      "|---|---|",
+      "| 1 | 2 |",
+      "",
+      "| Twenty-four letters, yes | Sixteen letters! | Seventeen letters |",
+      "|---|---|---|",
+      "| 1 | 2 | 3 |",
+    ].join("\n");
+    const expected = room(renderToStaticMarkup(createElement(Markdown, { text: sample })));
+    expect(expected).toHaveLength(34);
+    expect(expected).toContainEqual(["16", "--table-cell-measure:16ch"]);
+    expect(expected).toContainEqual(["24", "--table-cell-measure:24ch"]);
+    expect(room(renderMarkdownHtml(sample, { mode: "chat" })?.html ?? "")).toEqual(expected);
   });
 
   it("blocks unsafe link and image URLs and strips machine file links", () => {
