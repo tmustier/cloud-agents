@@ -208,8 +208,11 @@ it("recovers a child's first task and its one return address on either side of t
                 .mockReturnValueOnce(
                   fake<Agent>({
                     start: async () => {
-                      throw new Error(
-                        "Internal error in Durable Object storage caused object to be reset",
+                      throw Object.assign(
+                        new Error(
+                          "Internal error in Durable Object storage caused object to be reset",
+                        ),
+                        { durableObjectReset: true },
                       );
                     },
                   }),

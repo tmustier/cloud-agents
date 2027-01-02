@@ -72,7 +72,7 @@ import { ConnectorProxyPool } from "./connectors";
 import { readAskingCall, viewOf } from "./approvals";
 import { QUESTION_CLOSED, readAnswers } from "./asks";
 import { addedSince } from "./archive";
-import { readThroughDeploy } from "./deploy-reset";
+import { readAgain } from "./read-again";
 import { fileAnswer, noSuchPart, partOf, pictureAnswer } from "./downloads";
 import { cachedMedia, entryImageCacheKey, fileCacheKey, MAX_EDGE_CACHE_BYTES } from "./edge-cache";
 import { stillKey, stillOf } from "./stills";
@@ -317,9 +317,7 @@ function forRoute(
   defaultOwner: string,
   image = false,
 ): Promise<RouteAgent | undefined> {
-  return readThroughDeploy(() =>
-    askForRoute(controlForOwner(owner, defaultOwner), owner, id, image),
-  );
+  return readAgain(() => askForRoute(controlForOwner(owner, defaultOwner), owner, id, image));
 }
 
 async function askForRoute(
@@ -348,7 +346,7 @@ async function reachAgent(
   if (record !== undefined) {
     return { record, access: "owner", control: controlForOwner(person, defaultOwner) };
   }
-  const sharers = await readThroughDeploy(async () => getDirectory().sharers(person));
+  const sharers = await readAgain(async () => getDirectory().sharers(person));
   const shared = await Promise.all(
     sharers.map(async (sharer) => {
       const theirs = await forRoute(sharer, id, defaultOwner, image);
@@ -502,7 +500,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
   const principal =
     (await authenticate(request, env)) ??
     (await signedIn(request, env)) ??
-    (await readThroughDeploy(() => signedInBySessionCookie(request, env, getDirectory())));
+    (await readAgain(() => signedInBySessionCookie(request, env, getDirectory())));
   if (principal === undefined) {
     if (web.kind === "page" && !isAccessConfigured(env) && wantsHtml(request)) {
       return pairingPage("sign-in", 401, undefined, env.OWNER);
@@ -818,7 +816,7 @@ async function signedIn(request: Request, env: Env): Promise<AuthPrincipal | und
       ? undefined
       : pagePrincipal(
           email,
-          await readThroughDeploy(async () => getDirectory().userByEmail(email)),
+          await readAgain(async () => getDirectory().userByEmail(email)),
           settings,
           env.OWNER,
         );
@@ -3234,7 +3232,7 @@ async function authenticate(request: Request, env: Env): Promise<AuthPrincipal |
   ) {
     return { owner: env.OWNER, role: "admin", authMode: "token" };
   }
-  const resolved = await readThroughDeploy(async () => getDirectory().resolveToken(token));
+  const resolved = await readAgain(async () => getDirectory().resolveToken(token));
   return resolved === undefined ? undefined : { ...resolved, authMode: "token" };
 }
 

@@ -1,4 +1,4 @@
-import worker, { Agent as LiveAgent } from "../src/index.ts";
+import worker, { Agent as LiveAgent, Control as LiveControl } from "../src/index.ts";
 import { NoContainer } from "./no-container.ts";
 import { outside } from "./outside.ts";
 import { gmailCalls } from "./gmail.ts";
@@ -9,7 +9,6 @@ import { slackCalls } from "./slack.ts";
 import { answerOffline } from "./sign-in.ts";
 
 export {
-  Control,
   Directory,
   Egress,
   GuestRelay,
@@ -30,6 +29,19 @@ const WATCHDOG = {
   longToolMs: 6000,
   cooldownMs: 1000,
 };
+
+/** The credential whose next reads end with Control, and the error Cloudflare then gives the one who asked. */
+const lostReads = { provider: "", times: 0, how: "" };
+
+export class Control extends LiveControl {
+  override async credential(...args: Parameters<LiveControl["credential"]>) {
+    if (lostReads.times > 0 && args[1] === lostReads.provider) {
+      lostReads.times--;
+      this.ctx.abort(lostReads.how);
+    }
+    return super.credential(...args);
+  }
+}
 
 export class Agent extends LiveAgent {
   override async start(...args: Parameters<LiveAgent["start"]>) {
@@ -80,6 +92,15 @@ export default {
         case "/offline/release": {
           const { name } = parseJsonObject(await request.text());
           release(String(name));
+          return Response.json({ ok: true });
+        }
+        case "/offline/lose-credential-reads": {
+          const { provider, times, how } = parseJsonObject(await request.text());
+          Object.assign(lostReads, {
+            provider: String(provider),
+            times: Number(times),
+            how: String(how),
+          });
           return Response.json({ ok: true });
         }
         case "/offline/slack":

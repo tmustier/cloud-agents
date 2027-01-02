@@ -194,6 +194,7 @@ import { watchedCalls, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
+import type { ControlReads, ControlWrites } from "./control-reads";
 import { notSignedIn } from "./connection-problems";
 import type { ConnectionProblem } from "./connection-problems";
 import { addedConnectorsText, agentCatalog, gate, mailSend } from "./connector-policy";
@@ -1095,9 +1096,9 @@ export class Agent extends DurableObject<Env> {
               return { own, measured, ...(await picking) };
             }
             try {
-              const hint = await (
-                await this.#control()
-              ).sandboxSize(project.repo, of?.parentId !== undefined, "all sizes");
+              const hint = await this.#read((control) =>
+                control.sandboxSize(project.repo, of?.parentId !== undefined, "all sizes"),
+              );
               return {
                 own,
                 measured,
@@ -1140,7 +1141,7 @@ export class Agent extends DurableObject<Env> {
         machine: machineFor(of),
         profile: {
           selected: () => ctx.storage.kv.get<ChromeProfile>("chromeProfile"),
-          load: async (profile) => this.#controlFor(await this.#owner()).loadProfile(profile),
+          load: (profile) => this.#read((control) => control.loadProfile(profile)),
           select: (profile) => {
             if (profile) {
               ctx.storage.kv.put("chromeProfile", profile);
@@ -1160,7 +1161,7 @@ export class Agent extends DurableObject<Env> {
           if (!record) {
             throw new Error("Agent has not finished starting");
           }
-          return this.#controlFor(record.owner).sandboxSettings(record.id);
+          return this.#readFor(record.owner, (control) => control.sandboxSettings(record.id));
         },
         egress: ctx.exports.Egress,
         kb:
@@ -1225,10 +1226,9 @@ export class Agent extends DurableObject<Env> {
           },
         },
         secrets: async () => {
-          const control = await this.#control();
           const id = this.#selfId();
-          return control.agentEnvironmentVersion(id).catch(async () => {
-            const secrets = await control.agentSecrets(id);
+          return this.#read((control) => control.agentEnvironmentVersion(id)).catch(async () => {
+            const secrets = await this.#read((control) => control.agentSecrets(id));
             return secrets.length === 0 ? "" : JSON.stringify(secrets);
           });
         },
@@ -1251,8 +1251,9 @@ export class Agent extends DurableObject<Env> {
               return undefined;
             }
             try {
-              const control = await this.#control();
-              return await control.projectImages(this.#selfId(), project, provider);
+              return await this.#read((control) =>
+                control.projectImages(this.#selfId(), project, provider),
+              );
             } catch (error) {
               // Cloudflare can keep Control on the release before for an hour.
               if (missingMethod(error, "projectImages")) {
@@ -1289,14 +1290,12 @@ export class Agent extends DurableObject<Env> {
         ctx.exports.Egress({
           props: { owner: await this.#owner(), agentId: this.#selfId(), target: connectorId },
         }),
-      async (connectorId) => (await this.#control()).connector(connectorId),
+      (connectorId) => this.#read((control) => control.connector(connectorId)),
       new DraftFiles(this.env.FILES, () => this.#owner()),
-      async (connectorId) => {
-        const control = await this.#control();
-        return control
-          .senderAddress(connectorId)
-          .catch(async () => ((await control.hasSender(connectorId)) ? "" : undefined));
-      },
+      (connectorId) =>
+        this.#read((control) => control.senderAddress(connectorId)).catch(async () =>
+          (await this.#read((control) => control.hasSender(connectorId))) ? "" : undefined,
+        ),
     );
     this.sync = new AgentSyncCapability(async () => {
       const again = await this.#reconcile();
@@ -1346,7 +1345,6 @@ export class Agent extends DurableObject<Env> {
             steps,
           ),
         );
-        const control = this.#controlFor(owner);
         let connections: Connections = { catalog: [], connectors: [...CONNECTORS], problems: [] };
         let catalogByName = new Map<string, CatalogTool>();
         let installedExtensions: Array<ReturnType<typeof connectorExtensions>[number]> = [];
@@ -1499,7 +1497,9 @@ export class Agent extends DurableObject<Env> {
                   }
                   try {
                     return await withCleanTexts(result, (texts) =>
-                      control.withoutTypedSecrets(agentId, texts),
+                      this.#readFor(owner, (control) =>
+                        control.withoutTypedSecrets(agentId, texts),
+                      ),
                     );
                   } catch {
                     const { structuredOutput: _, ...rest } = result;
@@ -1516,7 +1516,6 @@ export class Agent extends DurableObject<Env> {
               const catalogTool = catalogByName.get(tool);
               if (catalogTool !== undefined) {
                 const liveGate = await this.#liveConnectorGate(
-                  control,
                   catalogTool.connector,
                   catalogTool.name,
                   catalogTool.read,
@@ -1560,9 +1559,9 @@ export class Agent extends DurableObject<Env> {
                 if (keeping instanceof Error) {
                   return false;
                 }
-                const needs = await control
-                  .keepNeedsApproval(agentId, keeping.to)
-                  .catch(() => true);
+                const needs = await this.#readFor(owner, (control) =>
+                  control.keepNeedsApproval(agentId, keeping.to),
+                ).catch(() => true);
                 if (!needs) {
                   return false;
                 }
@@ -1587,14 +1586,14 @@ export class Agent extends DurableObject<Env> {
                     ) {
                       return true;
                     }
-                    return await control
-                      .hasAntigravityLineage(owner, agentId)
-                      .catch((error: unknown) => {
-                        if (missingMethod(error, "hasAntigravityLineage")) {
-                          return false;
-                        }
-                        throw error;
-                      });
+                    return await this.#readFor(owner, (control) =>
+                      control.hasAntigravityLineage(owner, agentId),
+                    ).catch((error: unknown) => {
+                      if (missingMethod(error, "hasAntigravityLineage")) {
+                        return false;
+                      }
+                      throw error;
+                    });
                   }
                 } catch {
                   // agent_start itself rejects an invalid target, without an approval card.
@@ -1677,7 +1676,9 @@ export class Agent extends DurableObject<Env> {
                 if (target.kind === "runner" || !this.sandbox.managedNetwork) {
                   return undefined;
                 }
-                const secrets = await control.agentSecrets(agentId);
+                const secrets = await this.#readFor(owner, (control) =>
+                  control.agentSecrets(agentId),
+                );
                 return secretsText(
                   trial || this.sandbox.capabilities.desktop
                     ? secrets
@@ -2159,7 +2160,7 @@ export class Agent extends DurableObject<Env> {
     const last = kv.get<OwnProviders>("ownProviders");
     const own = await ownProvidersFrom(async () => {
       const owner = await this.#owner();
-      return this.#controlFor(owner).ownProviders(owner);
+      return this.#readFor(owner, (control) => control.ownProviders(owner));
     }, last);
     if (JSON.stringify(own) !== JSON.stringify(last ?? NO_PROVIDERS)) {
       kv.put("ownProviders", own);
@@ -2233,7 +2234,8 @@ export class Agent extends DurableObject<Env> {
         if (this.#runnerTarget !== undefined) {
           return "runner";
         }
-        const plan = await (await this.#control()).antigravityPlan(await this.#owner());
+        const owner = await this.#owner();
+        const plan = await this.#readFor(owner, (control) => control.antigravityPlan(owner));
         return plan === undefined ? "signed-out" : undefined;
       },
       notice: () => this.#takeSandboxNotice(),
@@ -2336,19 +2338,28 @@ export class Agent extends DurableObject<Env> {
     throw new Error("This agent was not set up, as starting it was cut off. Start a new one.");
   }
 
-  #controlFor(owner: string) {
+  #controlFor(owner: string): ControlWrites {
     return exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+  }
+
+  #readFor<R>(owner: string, read: (control: ControlReads) => R): Promise<Awaited<R>> {
+    return readAgain(() =>
+      read(exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER))),
+    );
+  }
+
+  async #read<R>(read: (control: ControlReads) => R): Promise<Awaited<R>> {
+    return this.#readFor(await this.#owner(), read);
   }
 
   async #readConnections(owner: string): Promise<Connections | undefined> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
-        const control = this.#controlFor(owner);
         const fallback = async () => {
           const [fallbackTools, fallbackConnectors, fallbackProblems] = await Promise.all([
-            control.connectorCatalog(),
-            control.connectorList(),
-            control.connectorProblems().catch(() => []),
+            this.#readFor(owner, (control) => control.connectorCatalog()),
+            this.#readFor(owner, (control) => control.connectorList()),
+            this.#readFor(owner, (control) => control.connectorProblems()).catch(() => []),
           ]);
           return {
             catalog: fallbackTools,
@@ -2360,14 +2371,14 @@ export class Agent extends DurableObject<Env> {
           catalog: tools,
           connectors,
           problems,
-        } = await (typeof control.agentConnections === "function"
-          ? control.agentConnections().catch(async (error: unknown) => {
-              if (!missingMethod(error, "agentConnections")) {
-                throw error;
-              }
-              return fallback();
-            })
-          : fallback());
+        } = await this.#readFor(owner, (control) =>
+          typeof control.agentConnections === "function" ? control.agentConnections() : fallback(),
+        ).catch(async (error: unknown) => {
+          if (!missingMethod(error, "agentConnections")) {
+            throw error;
+          }
+          return fallback();
+        });
         return { catalog: agentCatalog(tools, connectors), connectors, problems };
       } catch (error) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -2422,14 +2433,13 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     const owner = await this.#owner();
-    const control = this.#controlFor(owner);
     const env = this.#executionEnv();
     const queue = [...ids];
     // agent-default (not a user rule): 2027-01-01 — bounded concurrency keeps DO memory below 128 MiB when copying attachments.
     await Promise.all(
       Array.from({ length: Math.min(4, queue.length) }, async () => {
         for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-          const file = await control.getFile(owner, id);
+          const file = await this.#readFor(owner, (control) => control.getFile(owner, id));
           const problem =
             file && (await this.#attachments.bring(this.env.FILES, file, env, context));
           if (problem !== undefined) {
@@ -2835,7 +2845,9 @@ export class Agent extends DurableObject<Env> {
       file: (path, context) => this.#fileAt(path, context),
       pageUse: (window) => exports.Sessions.getByName(agent.owner).pageUse(window),
       howOwnerDecides: {
-        read: async () => (await this.#controlFor(agent.owner).howOwnerDecides(agent.owner)).text,
+        read: async () =>
+          (await this.#readFor(agent.owner, (control) => control.howOwnerDecides(agent.owner)))
+            .text,
         edit: async (edits) => {
           const saved = await this.#controlFor(agent.owner).editHowOwnerDecides(agent.owner, edits);
           return "error" in saved ? new Error(saved.error) : saved.text;
@@ -2924,7 +2936,7 @@ export class Agent extends DurableObject<Env> {
     const local = new Map<string, string>();
     for (const named of namedIn(args)) {
       const sent = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(named)
-        ? await this.#controlFor(owner).getFile(owner, named)
+        ? await this.#readFor(owner, (control) => control.getFile(owner, named))
         : undefined;
       const name = sent?.name ?? named;
       const contentType = sent?.contentType ?? contentTypeOf(name) ?? "";
@@ -3516,13 +3528,13 @@ export class Agent extends DurableObject<Env> {
       const { secret, site } = typing;
       const problem =
         typing.part === undefined
-          ? await (await this.#control()).givenOnceProblem(this.#selfId(), secret, site)
+          ? await this.#read((control) => control.givenOnceProblem(this.#selfId(), secret, site))
           : `${secret} is one line of text and has no parts. Leave part out.`;
       return problem === undefined
         ? { secret, site, wholeCard: false, approve: false }
         : { problem };
     }
-    const secrets = await (await this.#control()).agentSecrets(this.#selfId());
+    const secrets = await this.#read((control) => control.agentSecrets(this.#selfId()));
     const typed = secrets.filter(({ use }) => use.kind === "typed");
     const use = typed.find(({ name }) => name === typing.secret)?.use;
     if (use?.kind !== "typed") {
@@ -3697,7 +3709,7 @@ export class Agent extends DurableObject<Env> {
         continue;
       }
       const { connector, purpose } = ask.connect;
-      const about = await (await this.#control()).signInAbout(connector, purpose);
+      const about = await this.#read((control) => control.signInAbout(connector, purpose));
       if ("error" in about) {
         return new Error(`"${ask.question}": ${about.error}`);
       }
@@ -3800,7 +3812,7 @@ export class Agent extends DurableObject<Env> {
       return undefined;
     }
     try {
-      return await this.#controlFor(record.owner).pickedSandboxSize(record.id);
+      return await this.#readFor(record.owner, (control) => control.pickedSandboxSize(record.id));
     } catch (error) {
       // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
       console.log(JSON.stringify({ event: "picked_size_failed", error: formatError(error) }));
@@ -3873,7 +3885,7 @@ export class Agent extends DurableObject<Env> {
         }
         const result =
           route === undefined
-            ? await this.#controlFor(await this.#owner()).network(self)
+            ? await this.#read((control) => control.network(self))
             : await this.setNetwork(route);
         return { output: [{ type: "text", text: JSON.stringify(result) }] };
       },
@@ -3945,7 +3957,9 @@ export class Agent extends DurableObject<Env> {
         parameters: { type: "object", properties: {} },
         replay: "safe",
         execute: async () => ({
-          output: [{ type: "text", text: await (await this.#control()).agentDetails(self) }],
+          output: [
+            { type: "text", text: await this.#read((control) => control.agentDetails(self)) },
+          ],
         }),
       },
       {
@@ -3975,17 +3989,17 @@ export class Agent extends DurableObject<Env> {
         replay: "safe",
         execute: async (rawArgs, api, context) => {
           const owner = await this.#owner();
-          const control = this.#controlFor(owner);
           const args = isJsonObject(rawArgs) ? rawArgs : {};
           const id = typeof args["id"] === "string" ? args["id"] : undefined;
           const search = typeof args["search"] === "string" ? args["search"].trim() : "";
-          const text = await readFleet(control, owner, {
+          const forAgent = {
             self,
             finished: args["finished"] === true,
             ...(id !== undefined && { id }),
             ...(search !== "" && { search }),
             room: await roomFor(api, context),
-          });
+          };
+          const text = await this.#readFor(owner, (control) => readFleet(control, owner, forAgent));
           return { output: [{ type: "text", text }] };
         },
       },
@@ -4019,7 +4033,9 @@ export class Agent extends DurableObject<Env> {
           const limitArg = typeof args["limit"] === "number" ? args["limit"] : undefined;
           const owner = await this.#owner();
           const id =
-            asked === self ? self : await agentIdFor(this.#controlFor(owner), owner, asked);
+            asked === self
+              ? self
+              : await this.#readFor(owner, (control) => agentIdFor(control, owner, asked));
           if (id === undefined) {
             return {
               output: [{ type: "text", text: `No agent ${asked}. Use agents_list.` }],
@@ -4063,17 +4079,16 @@ export class Agent extends DurableObject<Env> {
               true,
             );
           }
-          const control = await this.#control();
           const settings =
             request.until === undefined
-              ? await control.sandboxProvider()
-              : await control.setSandboxTrial(request.until);
+              ? await this.#read((control) => control.sandboxProvider())
+              : await (await this.#control()).setSandboxTrial(request.until);
           return "error" in settings
             ? toolSays(settings.error, true)
             : toolSays(JSON.stringify(trialState(settings)));
         },
       },
-      sandboxReportTool(async (window) => (await this.#control()).sandboxReport(window)),
+      sandboxReportTool((window) => this.#read((control) => control.sandboxReport(window))),
       {
         name: "sessions_sql",
         description: `Query a copy of every transcript of your owner's agents, archived ones included, with SQLite SQL: when things happened, how long turns, model calls and tools took, what they cost, what was said. Read-only, up to ${MAX_ROWS} rows; aggregate in SQL rather than reading many rows. The first query after agents worked copies what they said since, which can take a while. ${SESSIONS_TABLES}`,
@@ -4269,7 +4284,9 @@ export class Agent extends DurableObject<Env> {
                     true,
                   );
                 }
-                const runner = await ctrl.getRunner(owner, parsedTarget.runnerId);
+                const runner = await this.#readFor(owner, (control) =>
+                  control.getRunner(owner, parsedTarget.runnerId),
+                );
                 if (runner === undefined || runner.revokedAt !== undefined) {
                   return {
                     output: [
@@ -4324,7 +4341,8 @@ export class Agent extends DurableObject<Env> {
             if (refusal !== undefined) {
               return { output: [{ type: "text", text: refusal }], isError: true };
             }
-            const opened = await ctrl.openProject(args["repo"]);
+            const repo = args["repo"];
+            const opened = await this.#readFor(owner, (control) => control.openProject(repo));
             if ("error" in opened) {
               return { output: [{ type: "text", text: opened.error }], isError: true };
             }
@@ -4358,9 +4376,11 @@ export class Agent extends DurableObject<Env> {
             }
             let selected: ChromeProfile | undefined;
             try {
-              selected = await ctrl.profile(validName);
+              selected = await this.#readFor(owner, (control) => control.profile(validName));
               if (selected === undefined) {
-                const available = (await ctrl.profiles()).map((p) => p.name);
+                const available = (await this.#readFor(owner, (control) => control.profiles())).map(
+                  (p) => p.name,
+                );
                 const hint =
                   available.length > 0
                     ? ` Available profiles: ${available.join(", ")}.`
@@ -4428,12 +4448,15 @@ export class Agent extends DurableObject<Env> {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
           const id = typeof args["id"] === "string" ? args["id"].trim() : "";
           const owner = await this.#owner();
-          const control = this.#controlFor(owner);
-          const target = await control.agent(owner, id);
+          const target = await this.#readFor(owner, (control) => control.agent(owner, id));
           if (target === undefined) {
             return toolSays(`No agent ${id}. Use agents_list.`, true);
           }
-          const change = await readSettings(args, target.model, await modelsOf(control, owner));
+          const change = await readSettings(
+            args,
+            target.model,
+            await this.#readFor(owner, (control) => modelsOf(control, owner)),
+          );
           if ("error" in change) {
             return toolSays(`${change.error}. Nothing was changed.`, true);
           }
@@ -4481,15 +4504,20 @@ export class Agent extends DurableObject<Env> {
             };
           }
           const owner = await this.#owner();
-          const control = this.#controlFor(owner);
-          const id = asked === self ? self : await agentIdFor(control, owner, asked);
+          const id =
+            asked === self
+              ? self
+              : await this.#readFor(owner, (control) => agentIdFor(control, owner, asked));
           if (id === self) {
             return {
               output: [{ type: "text", text: "Cannot send an agent_send message to yourself." }],
               isError: true,
             };
           }
-          const target = id === undefined ? undefined : await control.agent(owner, id);
+          const target =
+            id === undefined
+              ? undefined
+              : await this.#readFor(owner, (control) => control.agent(owner, id));
           if (id === undefined || target === undefined) {
             return {
               output: [{ type: "text", text: `No agent ${asked}. Use agents_list.` }],
@@ -4576,7 +4604,7 @@ export class Agent extends DurableObject<Env> {
           const isStop = args["action"] === "stop";
           const watches = isStop
             ? await control.unwatchGitHub(self, target === "" ? undefined : target)
-            : await control.gitHubWatches(self);
+            : await this.#read((reads) => reads.gitHubWatches(self));
           const urls = watches.map(({ url }) => url).join("\n");
           const text = isStop ? `Stopped watching:\n${urls || "nothing"}` : urls || "No watches.";
           return { output: [{ type: "text", text }] };
@@ -4618,7 +4646,9 @@ export class Agent extends DurableObject<Env> {
                 message,
                 id: `runner:${self}:${api.callId}`,
               });
-              const problem = (await control.getRunner(owner, runner))?.problem;
+              const problem = (
+                await this.#readFor(owner, (reads) => reads.getRunner(owner, runner))
+              )?.problem;
               return {
                 output: [
                   {
@@ -4690,7 +4720,7 @@ export class Agent extends DurableObject<Env> {
           const url = worker === undefined ? undefined : workerIssuesUrl(worker);
           const watches = isStop
             ? await control.unwatchWorkers(self, url)
-            : await control.workerWatches(self);
+            : await this.#read((reads) => reads.workerWatches(self));
           const urls = watches.map((watch) => watch.url).join("\n");
           const text = isStop ? `Stopped watching:\n${urls || "nothing"}` : urls || "No watches.";
           return { output: [{ type: "text", text }] };
@@ -4966,10 +4996,9 @@ export class Agent extends DurableObject<Env> {
             typeof args["failure"] === "string" ? parseFailureId(args["failure"]) : undefined;
           const worker =
             typeof args["worker"] === "string" ? parseWorkerName(args["worker"]) : undefined;
-          const control = this.#controlFor(await this.#owner());
           if (failure !== undefined || worker !== undefined) {
             const query = failure === undefined ? { worker: worker ?? "" } : { failure };
-            const { text, isError } = await control.workerFailures(query);
+            const { text, isError } = await this.#read((control) => control.workerFailures(query));
             return { output: [{ type: "text", text }], isError };
           }
           const text = "Give worker, a Worker's name such as my-worker, or failure, an id.";
@@ -5010,9 +5039,7 @@ export class Agent extends DurableObject<Env> {
                   const text = `site must be one of ${SITE_NAMES.join(", ")}, and since a time.`;
                   return { output: [{ type: "text" as const, text }], isError: true };
                 }
-                const { text, isError } = await this.#controlFor(await this.#owner()).siteVisits(
-                  query,
-                );
+                const { text, isError } = await this.#read((control) => control.siteVisits(query));
                 return { output: [{ type: "text" as const, text }], isError };
               },
             },
@@ -5117,14 +5144,16 @@ export class Agent extends DurableObject<Env> {
             return { output: [{ type: "text", text: "id is required." }], isError: true };
           }
           const owner = await this.#owner();
-          const ctrl = this.#controlFor(owner);
-          if ((await ctrl.agent(owner, id)) === undefined) {
+          if ((await this.#readFor(owner, (control) => control.agent(owner, id))) === undefined) {
             return {
               output: [{ type: "text", text: `No agent ${id}. Use agents_list.` }],
               isError: true,
             };
           }
-          const ids = args["tree"] === true ? await ctrl.agentTree(owner, id) : [id];
+          const ids =
+            args["tree"] === true
+              ? await this.#readFor(owner, (control) => control.agentTree(owner, id))
+              : [id];
           const stopped = ids.filter((targetId) => targetId !== self);
           await Promise.all(
             stopped.map((targetId) => exports.Agent.getByName(targetId).stop(self, owner, stopped)),
@@ -5168,7 +5197,7 @@ export class Agent extends DurableObject<Env> {
           const uniqueIds = [...new Set(ids)];
           const outcomes = await Promise.all(
             uniqueIds.map(async (id) => {
-              const agent = await ctrl.agent(owner, id);
+              const agent = await this.#readFor(owner, (control) => control.agent(owner, id));
               if (agent === undefined) {
                 return { isError: true, line: `No agent ${id}. Use agents_list.` };
               }
@@ -5266,8 +5295,10 @@ export class Agent extends DurableObject<Env> {
               ? args["toAgent"].trim()
               : undefined;
           const owner = await this.#owner();
-          const ctrl = this.#controlFor(owner);
-          if (toAgent !== undefined && (await ctrl.agent(owner, toAgent)) === undefined) {
+          if (
+            toAgent !== undefined &&
+            (await this.#readFor(owner, (control) => control.agent(owner, toAgent))) === undefined
+          ) {
             return {
               output: [{ type: "text", text: `No agent ${toAgent}. Use agents_list.` }],
               isError: true,
@@ -5469,7 +5500,7 @@ export class Agent extends DurableObject<Env> {
             return { output: [{ type: "text", text: "fileId is required." }], isError: true };
           }
           const owner = await this.#owner();
-          const meta = await this.#controlFor(owner).getFile(owner, fileId);
+          const meta = await this.#readFor(owner, (control) => control.getFile(owner, fileId));
           if (meta === undefined) {
             return { output: [{ type: "text", text: `No file ${fileId}.` }], isError: true };
           }
@@ -5531,7 +5562,7 @@ export class Agent extends DurableObject<Env> {
   #credentials(): CredentialStore {
     const credential = async (provider: string) => {
       const owner = await this.#owner();
-      return readAgain(() => this.#controlFor(owner).credential(owner, provider));
+      return this.#readFor(owner, (control) => control.credential(owner, provider));
     };
     return {
       read: credential,
@@ -5653,7 +5684,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #takeInstructions(owner: string, target: AgentTarget["kind"]): Promise<void> {
-    const instructions = await this.#controlFor(owner).instructions(owner);
+    const instructions = await this.#readFor(owner, (control) => control.instructions(owner));
     const text = instructionSections(instructions, target);
     if (text !== undefined) {
       this.ctx.storage.kv.put("instructions", text);
@@ -5678,7 +5709,9 @@ export class Agent extends DurableObject<Env> {
         task: PI_SESSION_NAME,
         model: DEFAULT_MODEL,
         status: "idle",
-        workspaceSharing: await exports.Directory.getByName("directory").defaultSharing(),
+        workspaceSharing: await readAgain(() =>
+          exports.Directory.getByName("directory").defaultSharing(),
+        ),
       });
       this.#storePiSession(record, `${PI_SCRATCH}/${of.id}`);
       return { record, isNew: true };
@@ -5962,10 +5995,11 @@ export class Agent extends DurableObject<Env> {
     if (envelope.source !== "user" || envelope.files === undefined) {
       return text;
     }
-    const control = this.#controlFor(envelope.owner);
     const items = await Promise.all(
       envelope.files.map(async ({ id }) => {
-        const file = await control.getFile(envelope.owner, id);
+        const file = await this.#readFor(envelope.owner, (control) =>
+          control.getFile(envelope.owner, id),
+        );
         if (
           file !== undefined &&
           (/^audio\/(?:x-)?wav(?:;|$)/i.test(file.contentType) || /\.wav$/i.test(file.name))
@@ -6011,7 +6045,8 @@ export class Agent extends DurableObject<Env> {
             : E2B_UNSUPPORTED,
         );
       }
-      const plan = await (await this.#control()).antigravityPlan(await this.#owner());
+      const owner = await this.#owner();
+      const plan = await this.#readFor(owner, (control) => control.antigravityPlan(owner));
       if (plan !== undefined) {
         this.ctx.storage.kv.put("antigravityPlan", plan);
       }
@@ -6838,7 +6873,7 @@ export class Agent extends DurableObject<Env> {
   async #readSandboxSleep(): Promise<SandboxSleep> {
     const known = this.#sandboxSleep();
     try {
-      const { sleep } = await (await this.#control()).costSettings();
+      const { sleep } = await this.#read((control) => control.costSettings());
       if (!isDeepStrictEqual(sleep, known)) {
         this.ctx.storage.kv.put("sandboxSleep", sleep);
         await this.sandbox.followSleep();
@@ -6883,7 +6918,9 @@ export class Agent extends DurableObject<Env> {
       return false;
     }
     try {
-      return await exports.Directory.getByName("directory").isWebSessionActive(sessionId);
+      return await readAgain(() =>
+        exports.Directory.getByName("directory").isWebSessionActive(sessionId),
+      );
     } catch (error: unknown) {
       if (missingMethod(error, "isWebSessionActive")) {
         return true;
@@ -7242,7 +7279,7 @@ export class Agent extends DurableObject<Env> {
       recordPromise.then((record) =>
         record === undefined
           ? undefined
-          : this.#controlFor(record.owner).billedOf(record.owner, record.id),
+          : this.#readFor(record.owner, (control) => control.billedOf(record.owner, record.id)),
       ),
     ]);
     const usage: AgentUsage = {
@@ -7759,11 +7796,13 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #archiveOnceDone(owner: string): Promise<{ busy: Array<string>; waiting: Array<string> }> {
-    const ctrl = this.#controlFor(owner);
     const self = this.#selfId();
-    const plan = await ctrl.archivePlan(owner, self);
+    const plan = await this.#readFor(owner, (control) => control.archivePlan(owner, self));
     const busy = plan.members.filter((member) => member.id !== self && member.busy);
-    const waiting = "waiting" in plan ? plan.waiting : await ctrl.waitingIn(owner, self);
+    const waiting =
+      "waiting" in plan
+        ? plan.waiting
+        : await this.#readFor(owner, (control) => control.waitingIn(owner, self));
     if (busy.length + waiting.length === 0) {
       this.#applyTurn({ kind: "selfArchiveRequested" });
     }
@@ -7815,11 +7854,8 @@ export class Agent extends DurableObject<Env> {
     return (
       chat !== undefined &&
       record !== undefined &&
-      (await this.#controlFor(record.owner).renewalPays(
-        record.owner,
-        record.id,
-        renewals,
-        shareOf(chat.model.cost),
+      (await this.#readFor(record.owner, (control) =>
+        control.renewalPays(record.owner, record.id, renewals, shareOf(chat.model.cost)),
       ))
     );
   }
@@ -7912,15 +7948,14 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #liveConnectorGate(
-    control: ReturnType<typeof exports.Control.getByName>,
     connectorId: string,
     name: string,
     read: boolean,
   ): Promise<Gate | undefined> {
     try {
-      return await control.connectorToolGate(connectorId, name, read);
+      return await this.#read((control) => control.connectorToolGate(connectorId, name, read));
     } catch {
-      const connector = await control.connector(connectorId);
+      const connector = await this.#read((control) => control.connector(connectorId));
       if (connector === undefined) {
         return undefined;
       }
@@ -8034,8 +8069,7 @@ export class Agent extends DurableObject<Env> {
       };
     };
 
-    const control = await this.#control();
-    const liveGate = await this.#liveConnectorGate(control, tool.connector, tool.name, tool.read);
+    const liveGate = await this.#liveConnectorGate(tool.connector, tool.name, tool.read);
     if (liveGate === undefined) {
       return notRun(
         `The ${tool.connector} connection no longer allows ${tool.name}. Nothing was run.`,
@@ -8048,7 +8082,8 @@ export class Agent extends DurableObject<Env> {
       const decision = await api.readSignal(Approval, receiptKey, context);
       const isApproved =
         (decision?.kind === "value" && decision.value.allow) ||
-        (await control.approvedCard(this.#selfId(), taskId, receiptKey)) !== undefined;
+        (await this.#read((reads) => reads.approvedCard(this.#selfId(), taskId, receiptKey))) !==
+          undefined;
       if (!isApproved) {
         return notRun(
           `The ${tool.connector} connection requires your owner's approval for ${tool.name}. Nothing was run.`,
@@ -8060,8 +8095,10 @@ export class Agent extends DurableObject<Env> {
     let isOwnSend = false;
     if (tool.mail !== undefined && (tool.gate === "approve" || api.wake !== undefined)) {
       previous ??= (await approvalVersion(api, context, toolName(tool), args)).key;
-      const control = await this.#control();
-      const card = await control.approvedCard(this.#selfId(), taskId, previous);
+      const version = previous;
+      const card = await this.#read((control) =>
+        control.approvedCard(this.#selfId(), taskId, version),
+      );
       if (card === undefined) {
         return notRun("No approval for this email. Nothing sent.");
       }
@@ -8292,7 +8329,9 @@ export class Agent extends DurableObject<Env> {
     if (record === undefined) {
       throw new Error("The agent has no record");
     }
-    const credential = await this.#controlFor(record.owner).credential(record.owner, LUNA.provider);
+    const credential = await this.#readFor(record.owner, (control) =>
+      control.credential(record.owner, LUNA.provider),
+    );
     const { provider, modelId } = parseModel(record.model);
     const own = judgeModelFor({ provider, model: modelId }) ?? { provider, id: modelId };
     if (credential === undefined && provider === ANTIGRAVITY) {
@@ -8323,7 +8362,9 @@ export class Agent extends DurableObject<Env> {
     if (small !== undefined) {
       return small;
     }
-    const signIn = await this.#controlFor(record.owner).credential(record.owner, LUNA.provider);
+    const signIn = await this.#readFor(record.owner, (control) =>
+      control.credential(record.owner, LUNA.provider),
+    );
     return signIn === undefined ? undefined : LUNA;
   }
 
@@ -8444,7 +8485,9 @@ export class Agent extends DurableObject<Env> {
         const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
         if (
           endedOnFailedStep(items, answer.entry) &&
-          !(await this.#controlFor(record.owner).mayWake(record.owner, record.id))
+          !(await this.#readFor(record.owner, (control) =>
+            control.mayWake(record.owner, record.id),
+          ))
         ) {
           const verdict = { needsAnswer: true, replies: ["Continue"], line: undone };
           await commitVerdict(verdict, undefined, undefined, undefined, answer.text, run.at);
@@ -8597,7 +8640,9 @@ export class Agent extends DurableObject<Env> {
     let isWorkBelow: boolean;
     do {
       asked = this.#helperRests;
-      isWorkBelow = await this.#controlFor(record.owner).isWorkBelow(record.owner, record.id);
+      isWorkBelow = await this.#readFor(record.owner, (control) =>
+        control.isWorkBelow(record.owner, record.id),
+      );
     } while (isWorkBelow && asked !== this.#helperRests);
     return isWorkBelow;
   }
@@ -8620,7 +8665,7 @@ export class Agent extends DurableObject<Env> {
     const control = this.#controlFor(record.owner);
     if (
       settledOutcomeOf(this.#turn())?.isMidway !== true ||
-      (await control.goesOn(record.owner, record.id)) ||
+      (await this.#readFor(record.owner, (reads) => reads.goesOn(record.owner, record.id))) ||
       settledOutcomeOf(this.#turn())?.through !== through ||
       !this.#applyTurn({ kind: "waitEnded" }).changed
     ) {
@@ -8707,9 +8752,9 @@ export class Agent extends DurableObject<Env> {
     const goesOn =
       end === "answered" &&
       mayBeMidway &&
-      (await this.#controlFor(record.owner)
-        .goesOn(record.owner, record.id)
-        .catch(() => false));
+      (await this.#readFor(record.owner, (control) =>
+        control.goesOn(record.owner, record.id),
+      ).catch(() => false));
     const { effects } = this.ctx.storage.transactionSync(() => {
       if (end === "aborted") {
         applyAskSet(this.ctx.storage.kv, { kind: "aborted" });

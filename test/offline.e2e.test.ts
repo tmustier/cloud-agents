@@ -439,6 +439,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
   });
 
+  it("reads its credential again when Control is reset during the read", async () => {
+    await worker.api("POST", "/offline/lose-credential-reads", {
+      provider: "anthropic",
+      times: 2,
+      how: "Durable Object reset because its code was updated.",
+    });
+    const id = await start("hello");
+    const { json } = await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+    expect(json).toMatchObject({ status: "done", text: "You said: hello" });
+  });
+
   it("reads stable choice metadata over the public registry Worker RPC", async () => {
     const { json } = await worker.api("GET", "/offline/choice");
     expect(json).toEqual({

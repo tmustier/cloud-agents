@@ -1,10 +1,6 @@
 import { exports } from "cloudflare:workers";
 import type { Agent } from "./agent";
-
-const LOST = [
-  "Network connection lost",
-  "Internal error in Durable Object storage caused object to be reset",
-];
+import { endedWithItsObject } from "./read-again";
 
 export async function waitForAgent(
   agent: DurableObjectStub<Agent>,
@@ -16,7 +12,7 @@ export async function waitForAgent(
   try {
     return await agent.wait(operationId, timeoutMs);
   } catch (error) {
-    if (!(error instanceof Error && LOST.some((message) => error.message.includes(message)))) {
+    if (!endedWithItsObject(error)) {
       throw error;
     }
     // agent-default (not a user rule): 2026-12-31 — asked once more, for what is left of the time.

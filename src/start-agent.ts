@@ -1,18 +1,16 @@
 import { exports } from "cloudflare:workers";
 import type { Agent } from "./agent";
+import { endedWithItsObject } from "./read-again";
 
 // A reset breaks the RPC stub; the same initial task has the same operation ID on a fresh one.
 async function afterReset<T>(start: () => Promise<T>): Promise<T> {
   try {
     return await start();
   } catch (error) {
-    if (!(
-      error instanceof Error &&
-      error.message.includes("Internal error in Durable Object storage caused object to be reset")
-    )) {
+    if (!endedWithItsObject(error)) {
       throw error;
     }
-    // agent-default (not a user rule): 2026-12-30 — one replay for a storage reset.
+    // agent-default (not a user rule): 2026-12-30 — one replay for a reset.
     return start();
   }
 }
