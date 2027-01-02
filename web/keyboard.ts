@@ -85,6 +85,9 @@ function markWritten(field: Element | null): void {
 export const isWrittenIn = (element: Element): boolean =>
   element.querySelector(`[${WRITTEN_IN}]`) !== null;
 
+export const boxWrittenIn = (): HTMLElement | undefined =>
+  document.querySelector<HTMLElement>(`[contenteditable][${WRITTEN_IN}]`) ?? undefined;
+
 // agent-default (not a user rule): 2027-01-01 — what is left to see around what is written in, above and below.
 const AROUND_PX = 24;
 
