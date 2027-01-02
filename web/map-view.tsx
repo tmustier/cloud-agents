@@ -1,6 +1,12 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { distanceMeters, formatDistance, googleMapsHref, mapAnswerText } from "../src/map-view.ts";
+import {
+  distanceMeters,
+  formatDistance,
+  googleMapsHref,
+  mapAnswerText,
+  onlyDay,
+} from "../src/map-view.ts";
 import type { MapCategory, MapPlace } from "../src/map-view.ts";
 import { answers as known } from "./answers.ts";
 import { useAnswer } from "./hooks.ts";
@@ -476,8 +482,10 @@ function MapScreen({
     );
   }
 
-  const activeDayObj = spec.days?.find((day) => day.id === activeDay);
-  const hasFilters = (spec.days !== undefined && spec.days.length > 0) || tags.length > 0;
+  const soleDay = onlyDay(spec);
+  const dayTabs = soleDay === undefined ? (spec.days ?? []) : [];
+  const shownDay = soleDay ?? spec.days?.find((day) => day.id === activeDay);
+  const hasFilters = dayTabs.length > 0 || tags.length > 0;
   const fitKey = `${activeDay}:${activeTag}:${sheetOpen ? "fs" : "in"}`;
   const canPick = answers !== undefined;
   const pickVerb = spec.pickPrompt ?? "Pick";
@@ -489,7 +497,7 @@ function MapScreen({
 
   const renderFilters = () => (
     <>
-      {spec.days !== undefined && spec.days.length > 0 && (
+      {dayTabs.length > 0 && (
         <div ref={glideRow} className="map-pills" role="tablist" aria-label="Days">
           <button
             type="button"
@@ -503,12 +511,12 @@ function MapScreen({
           >
             All ({spec.places.length})
           </button>
-          {spec.days.map((day, index) => {
+          {dayTabs.map((day, index) => {
             const count = spec.places.filter((place) => place.day === day.id).length;
             const color = pinColor(
               { id: "", name: "", lat: 0, lng: 0, category: "other", day: day.id },
               dayIndex,
-              spec.days !== undefined && spec.days.length > 1,
+              dayTabs.length > 1,
             );
             return (
               <button
@@ -522,7 +530,7 @@ function MapScreen({
                   setActiveTag("all");
                 }}
               >
-                {spec.days !== undefined && spec.days.length > 1 && (
+                {dayTabs.length > 1 && (
                   <span className="map-pill-dot" style={{ background: color }} aria-hidden="true" />
                 )}
                 <span>{day.label}</span>
@@ -533,8 +541,8 @@ function MapScreen({
           })}
         </div>
       )}
-      {activeDayObj?.summary !== undefined && (
-        <p className="map-day-summary quiet">{activeDayObj.summary}</p>
+      {shownDay?.summary !== undefined && (
+        <p className="map-day-summary quiet">{shownDay.summary}</p>
       )}
       {tags.length > 0 && (
         <div ref={glideRow} className="map-pills" role="group" aria-label="Filter places">
@@ -858,7 +866,9 @@ function MapScreen({
             {group.dayLabel !== undefined && activeDay === "all" && (
               <div className="place-group-head">
                 <strong>{group.dayLabel}</strong>
-                {group.summary !== undefined && <span className="quiet">{group.summary}</span>}
+                {group.summary !== undefined && soleDay === undefined && (
+                  <span className="quiet">{group.summary}</span>
+                )}
               </div>
             )}
             {group.items.map((item) => (

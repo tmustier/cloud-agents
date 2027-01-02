@@ -14,6 +14,7 @@ import {
   isMapView,
   MAP_VIEW_TYPE,
   mapAnswerText,
+  onlyDay,
   parseMapView,
 } from "../src/map-view.ts";
 import {
@@ -529,5 +530,37 @@ describe("map tile proxy", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+const placeOn = (id: string, day?: string) => ({
+  id,
+  name: id,
+  lat: 0,
+  lng: 0,
+  category: "other" as const,
+  ...(day !== undefined && { day }),
+});
+
+describe("onlyDay", () => {
+  const today = { id: "today", label: "Today" };
+
+  it("is the one day that holds every place, which is no choice beside All", () => {
+    expect(onlyDay({ days: [today], places: [placeOn("a", "today"), placeOn("b", "today")] })).toBe(
+      today,
+    );
+  });
+
+  it("is none when a day leaves places out or there are several", () => {
+    expect(
+      onlyDay({ days: [today], places: [placeOn("a", "today"), placeOn("b")] }),
+    ).toBeUndefined();
+    expect(
+      onlyDay({
+        days: [today, { id: "tomorrow", label: "Tomorrow" }],
+        places: [placeOn("a", "today")],
+      }),
+    ).toBeUndefined();
+    expect(onlyDay({ places: [placeOn("a")] })).toBeUndefined();
   });
 });

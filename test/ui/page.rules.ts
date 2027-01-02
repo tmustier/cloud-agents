@@ -116,7 +116,7 @@ const fingerPress = registerCustomAction(
         document.activeElement?.outerHTML.slice(0, 80),
         ...[...document.querySelectorAll("*")].map(
           (one) =>
-            `${one.getAttribute("aria-expanded")} ${one.getAttribute("aria-pressed")} ${one.getAttribute("aria-current")} ${one.hasAttribute("open")} ${one.hasAttribute("data-open")} ${Math.round(one.scrollTop)} ${Math.round(one.scrollLeft)}`,
+            `${one.getAttribute("aria-expanded")} ${one.getAttribute("aria-pressed")} ${one.getAttribute("aria-selected")} ${one.getAttribute("aria-current")} ${one.hasAttribute("open")} ${one.hasAttribute("data-open")} ${Math.round(one.scrollTop)} ${Math.round(one.scrollLeft)}`,
         ),
         ...[...document.querySelectorAll("svg path")].map((one) => one.getAttribute("d")),
         ...[...document.querySelectorAll("iframe")].map((one) => one.src),

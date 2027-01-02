@@ -420,6 +420,16 @@ export function formatDistance(meters: number): string {
   return `${Math.round(meters / 1000)} km`;
 }
 
+/** The day that holds every place, when it is the only one: choosing it would show what "All" does. */
+export function onlyDay(spec: Pick<MapViewSpec, "days" | "places">): MapDay | undefined {
+  const [day, ...others] = spec.days ?? [];
+  return day !== undefined &&
+    others.length === 0 &&
+    spec.places.every((place) => place.day === day.id)
+    ? day
+    : undefined;
+}
+
 export function mapAnswerText(spec: MapViewSpec, pickedIds: ReadonlyArray<string>): string {
   const byId = new Map(spec.places.map((place) => [place.id, place]));
   const picked = pickedIds.flatMap((id) => {
