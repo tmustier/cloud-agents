@@ -7,34 +7,22 @@ import type { ConnectionProblem } from "./connection-problems.ts";
 import { SAVE_ATTACHMENTS } from "./gmail-attachments.ts";
 import { isJsonObject, parseJsonObject } from "./parse";
 
-/**
- * Remote MCP server configuration and tool access policy.
- * - `read`: only read tools are offered.
- * - `write`: read tools and `free` tools run immediately; others wait for approval; `blocked` tools are omitted.
- * - `open`: every tool except `blocked` runs immediately.
- */
 export type Connector = {
   readonly id: string;
   readonly url: string;
   readonly description: string;
-  /** `client`: OAuth with a pre-registered client whose secret is uploaded via `connect --key-cmd`. */
   readonly auth: "oauth" | "bearer" | "client";
   readonly access: "read" | "write" | "open";
   readonly free?: ReadonlyArray<string>;
   readonly blocked?: ReadonlyArray<string>;
-  /** The owner's own app that sign-ins go through, for `client`, and what they ask for. */
   readonly client?: { readonly app: keyof typeof APPS; readonly scope: string };
-  /** The server's own tools for signing in to more accounts over one connection. Only its owner runs `add`. */
   readonly accountTools?: { readonly list: string; readonly add: string };
-  /** The service in the directory that it is a connection to, and which of the owner's accounts there. */
   readonly service?: string;
   readonly account?: string;
 };
 
-/** The owner's own app at a provider, which `client` sign-ins go through. */
 export type OwnApp = { id: string; secret: string };
 
-/** Reads one from outside, with the blanks a paste brings taken off; undefined for anything else. */
 export function readOwnApp(value: unknown): OwnApp | undefined {
   if (
     !isJsonObject(value) ||
@@ -47,13 +35,11 @@ export function readOwnApp(value: unknown): OwnApp | undefined {
   return id === "" || secret === "" ? undefined : { id, secret };
 }
 
-/** What the owner has to do at a provider before they can sign in there. */
 export type NeededApp = {
   name: string;
   setup: string;
   guide: string;
   redirectUri: string;
-  /** Whether they gave one for another account, which this one can go through too. */
   hasOther: boolean;
 };
 
@@ -66,7 +52,6 @@ export type ConnectResult = {
 
 type ConnectionFailure = { error: string; recovery?: "retry" | "sign-in" };
 
-/** An actionable category, without returning a provider's response body, URL or credentials. */
 export function connectionFailure(
   error: string | null | undefined,
   auth: Connector["auth"],
@@ -108,16 +93,13 @@ export function connectionFailure(
   return { error: "Couldn’t connect" };
 }
 
-/** An account that a connection reaches. */
 export type ConnectorAccount = { email: string; isDefault: boolean };
 
-/** A connector as `GET /connectors` lists it. */
 export type ConnectorStatusRow = {
   id: string;
   description: string;
   auth: Connector["auth"];
   access: Connector["access"];
-  /** Its address, for a server the owner added. */
   added?: string;
   service?: string;
   account?: string;
@@ -127,9 +109,7 @@ export type ConnectorStatusRow = {
   tools: number;
   offered: number;
   approval: number;
-  /** Whether more accounts can be added to the connection. */
   takesAccounts?: boolean;
-  /** For Gmail: whose own sign-in sends what the owner approves, or null while there is none. */
   sender?: string | null;
   authUrl?: string;
 };
@@ -199,7 +179,6 @@ export function connectorById(id: string): Connector | undefined {
 }
 
 const ADDED_ID = /^[a-z][a-z0-9-]{1,30}$/;
-/** What follows `/connectors/` in the API besides a connector's name. */
 const API_WORDS: ReadonlySet<string> = new Set(["tools", "callback", "directory"]);
 const AUTHS: ReadonlyArray<Connector["auth"]> = ["oauth", "bearer"];
 const ACCESSES: ReadonlyArray<Connector["access"]> = ["read", "write", "open"];
@@ -210,7 +189,6 @@ const MOST_DESCRIPTION = 200;
 // agent-default (not a user rule): 2026-12-27
 const ACCOUNT = /^[\p{L}\p{N}][\p{L}\p{N} @._-]{0,39}$/u;
 
-/** A connection to a service of the directory, or a second one to a built-in server, for one account there. */
 function ofService(id: string, service: string, body: JsonObject): Connector {
   const builtIn = connectorById(service);
   const found = SERVICES.find((one) => one.id === service);
@@ -243,11 +221,6 @@ function ofService(id: string, service: string, body: JsonObject): Connector {
   };
 }
 
-/**
- * Reads an MCP server an owner adds beside the ones above (`PUT /connectors/:id`): a `service` of the directory and
- * which `account` there, or where it is and how to sign in to it; and what agents may do there. Throws an Error saying
- * what is wrong.
- */
 export function parseAddedConnector(id: string, body: unknown): Connector {
   if (!ADDED_ID.test(id)) {
     throw new Error("name it with 2 to 31 lower-case letters, digits and hyphens, a letter first");
@@ -286,7 +259,6 @@ export function parseAddedConnector(id: string, body: unknown): Connector {
   };
 }
 
-/** A connection with other access. Its sign-in stays. */
 export function withAccess(connector: Connector, access: unknown): Connector {
   const found = ACCESSES.find((one) => one === access);
   if (found === undefined) {
@@ -301,7 +273,6 @@ const AGENT_MAY: Readonly<Record<Connector["access"], string>> = {
   open: "You can read and make changes without asking. When its server wants your owner to confirm a call, as Gmail has so far for every email to somebody else but not for one only to the connected address, they are shown it as an approval card and the call pauses until they answer.",
 };
 
-/** What an agent is told of the servers its owner added, and which of them don't work; undefined for none. */
 export function addedConnectorsText(
   connectors: ReadonlyArray<Connector>,
   problems: ReadonlyArray<ConnectionProblem> = [],
@@ -318,7 +289,6 @@ export function addedConnectorsText(
       ].join("\n");
 }
 
-/** What agents may do with a connector, as a person is told. */
 export function describeAccess(access: Connector["access"]): string {
   switch (access) {
     case "read":
@@ -341,13 +311,8 @@ export type McpTool = {
   serverId: string;
 };
 
-/** What a connector's server listed when it could last be asked. */
 export type KeptTools = { url: string; tools: Array<McpTool> };
 
-/**
- * The tools a connector offers: those it lists now, or while it connects again or can't be reached, those it last did.
- * An agent reads them once, as it wakes, and a call that waited for its owner fails if its tool is missing then.
- */
 export function offeredTools(
   { id, url }: Pick<Connector, "id" | "url">,
   state: string | undefined,
@@ -415,20 +380,14 @@ export type CatalogTool = {
   connector: string;
   name: string;
   description: string;
-  /** JSON-encoded schema string so Cloudflare DO RPC `Serializable` avoids recursive JSON types. */
+  // JSON-encoded, as Durable Object RPC's `Serializable` doesn't allow recursive JSON types.
   inputSchemaJson: string;
   gate: Gate;
   mail?: MailService;
-  /** One of ours, which its server doesn't have. */
   isOwn?: true;
-  /** Only reads replay after a restart so writes cannot execute twice. */
   read: boolean;
 };
 
-/**
- * Whether a call of `tool` says why, for the card it shows its owner: one that waits for their approval, or that sends
- * an email, which Gmail asks them about itself.
- */
 export const takesReason = (
   tool: Pick<CatalogTool, "gate" | "mail" | "isOwn" | "inputSchemaJson">,
 ): boolean =>
@@ -436,7 +395,6 @@ export const takesReason = (
   tool.isOwn !== true &&
   !ownsReason(parseJsonObject(tool.inputSchemaJson));
 
-/** The tools that open an email name the one that saves its files, which comes with them. */
 function besideGmail(tool: CatalogTool): Array<CatalogTool> {
   if (tool.name !== "get_message" && tool.name !== "get_thread") {
     return [tool];
@@ -452,7 +410,6 @@ function besideGmail(tool: CatalogTool): Array<CatalogTool> {
       ];
 }
 
-/** `tools` with the present access to each email connection, which Control may have listed under an earlier release. */
 export function agentCatalog(
   tools: Array<CatalogTool>,
   connectors: Array<Connector>,
@@ -519,7 +476,6 @@ export function normalizeCallResult(raw: unknown): CallResult {
 const textOf = ({ content }: CallResult): string =>
   content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 
-/** The accounts in the answer of a connector's `accountTools.list`. Throws what the server said when it refused. */
 export function accountsIn(result: CallResult): Array<ConnectorAccount> {
   const text = textOf(result);
   if (result.isError) {
@@ -536,7 +492,6 @@ export function accountsIn(result: CallResult): Array<ConnectorAccount> {
   );
 }
 
-/** The link in the answer of a connector's `accountTools.add`. Throws what the server said when there is none. */
 export function accountLinkIn(result: CallResult): string {
   const text = textOf(result).replaceAll(String.raw`\u0026`, "&");
   const links = [...text.matchAll(/https:\/\/[^\s"'<>\\)\]]+/g)].map(([link]) => link);

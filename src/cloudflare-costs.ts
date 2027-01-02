@@ -9,7 +9,6 @@ import { formatError, isJsonObject } from "./parse";
 import type { Sql } from "./sql";
 import { isTestCopyName } from "./test-copy";
 
-/** What Cloudflare bills for, as the Cost page names it. Containers are split by what they ran for. */
 export type CloudflareProduct =
   | "sandboxes"
   | "jobs"
@@ -21,30 +20,21 @@ export type CloudflareProduct =
   | "d1"
   | "builds";
 
-/** What one product added to the bill on one of Cloudflare's days (UTC). */
 export type CloudflareRow = {
   day: string;
   product: CloudflareProduct;
-  /** The owner's agent it was for: its sandbox, its Durable Object, its test copies, and the builds of its pushes. */
   agentId?: string;
-  /** What it was for when no agent's. */
   source?: CostSource;
   cost: number;
 };
 
-/** What the Cloudflare account is charged for a calendar month, as far as its analytics count it. */
 export type CloudflareBill = {
-  /** When every product was last read; undefined while one never has been. */
   readAt?: number;
-  /** Why some were not read the last time. */
   problem?: string;
-  /** The Workers Paid plan. */
   plan: number;
-  /** What went past the usage the plan includes, on the day it did. */
   rows: Array<CloudflareRow>;
 };
 
-/** Minutes of Workers Builds by day, then by the agent whose push they built. */
 export type BuildMinutes = ReadonlyMap<string, ReadonlyMap<string, number>>;
 
 type MeterName =
@@ -69,11 +59,8 @@ type MeterName =
 
 type Meter = {
   product: "containers" | "durableObjects" | "workers" | "r2" | "d1" | "builds";
-  /** Dollars a unit. */
   price: number;
-  /** Units the plan includes each month. */
   included: number;
-  /** A level held, in GB, billed by the GB-month; others are amounts used. */
   isLevel?: true;
 };
 
@@ -81,7 +68,7 @@ const MILLION = 1_000_000;
 const GIB = 2 ** 30;
 const GB = 1e9;
 
-/** Workers Paid list prices and what it includes, from Cloudflare's pricing pages on 26 December 2026. */
+// Workers Paid list prices and allowances, from Cloudflare's pricing pages on 26 December 2026.
 const METERS: Record<MeterName, Meter> = {
   containerCpu: { product: "containers", price: 0.00002, included: 375 * 60 },
   containerMemory: { product: "containers", price: 0.0000025, included: 25 * 3600 },
@@ -105,7 +92,6 @@ const METERS: Record<MeterName, Meter> = {
   buildMinutes: { product: "builds", price: 0.005, included: 6000 },
 };
 
-/** List price before account-wide allowances, from a containersUsageAdaptiveGroups sum. */
 export function containerUsd(sum: JsonObject): number {
   const { cpuTimeSec, allocatedMemory, allocatedDisk, txBytes } = sum;
   if (
@@ -127,7 +113,6 @@ export function containerUsd(sum: JsonObject): number {
   );
 }
 
-/** List price of a sandbox's reserved memory and disk so far, excluding metered CPU and egress. */
 export function allocationUsd(size: { memoryMib: number; diskMb: number }, ms: number): number {
   return (
     (ms / 1000) *
@@ -136,8 +121,7 @@ export function allocationUsd(size: { memoryMib: number; diskMb: number }, ms: n
   );
 }
 
-/** Workers Paid, a month. */
-const PLAN = 5;
+const WORKERS_PAID_MONTHLY_USD = 5;
 
 const R2_FREE = new Set(["DeleteObject", "DeleteBucket", "AbortMultipartUpload"]);
 const R2_CLASS_A = new Set([
@@ -158,39 +142,26 @@ const R2_CLASS_A = new Set([
   "PutBucketLifecycleConfiguration",
 ]);
 
-/**
- * One meter's amount on a day, for what: `agent:<id>`, `job:<name>`, `worker:<name>`, `namespace:<id>`, `d1:<id>`,
- * `r2:<bucket>`, or "" for the account.
- */
 export type Reading = { day: string; meter: MeterName; subject: string; quantity: number };
 
-/** What one reading added to a month's bill. */
 type Share = Omit<Reading, "quantity"> & { cost: number };
 
 type Dataset = {
   name: string;
-  /** Its field under `accounts`. */
   field: string;
   meters: ReadonlyArray<MeterName>;
-  /** Its selection, given its own filter. */
   body: (filter: string) => string;
-  /** By `date`, or by `datetime`, as each dataset is known to accept. */
   byTime?: true;
   read: (row: JsonObject, known: Known) => Array<Reading>;
 };
 
-/** The agents an object's name may be, and the name of each Durable Object seen, by its id. */
 type Known = {
   agents: ReadonlySet<string>;
   names: ReadonlyMap<string, string>;
-  /** Of a namespace, as `namespace:<id>`. */
   workerOf: (resource: string) => string | undefined;
 };
 
-/**
- * Who a container is for: an agent by the id that names the Durable Object that runs it, a job by that object's name
- * `<owner>:<job>`, or the namespace, whose id is that of the container's application without its hyphens.
- */
+// A container's namespace id is that of its application without the hyphens.
 function containerSubject(name: string, namespace: string, { agents, workerOf }: Known): string {
   if (agents.has(name)) {
     return `agent:${name}`;
@@ -201,7 +172,6 @@ function containerSubject(name: string, namespace: string, { agents, workerOf }:
     : named(namespace);
 }
 
-/** A subject whose id Cloudflare gave; "" for one it didn't. */
 const named = (subject: string): string => (/:(?:__unknown__)?$/.test(subject) ? "" : subject);
 
 const namespaceOf = (id: unknown): string => `namespace:${text(id).replaceAll("-", "")}`;
@@ -369,7 +339,6 @@ const DATASETS: ReadonlyArray<Dataset> = [
   },
 ];
 
-/** The dataset whose rows name the Durable Objects, which the containers' rows need. */
 const OBJECTS = "durableObjectsPeriodicGroups";
 
 function readings(
@@ -403,13 +372,11 @@ function amount(value: unknown): number {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
-/** A GraphQL request to Cloudflare's analytics. */
 export type AnalyticsQuery = { query: string; variables: Record<string, string | number> };
 
 // agent-default (not a user rule): 2026-12-26 — rows asked for at once; a window that fills them is split in two.
 const LIMIT = 10_000;
 
-/** Part of one day, from `from` up to `to`, as ISO times. */
 export type TimeWindow = { from: string; to: string };
 
 export function datasetQuery(
@@ -439,7 +406,6 @@ export function datasetQuery(
   };
 }
 
-/** The rows of `field` in Cloudflare's answer, or why there are none. */
 export function answerRows(answer: JsonObject, field: string): Array<JsonObject> {
   const errors = Array.isArray(answer["errors"]) ? answer["errors"].filter(isJsonObject) : [];
   if (errors.length > 0) {
@@ -462,7 +428,7 @@ export function answerRows(answer: JsonObject, field: string): Array<JsonObject>
 }
 
 const DAY_MS = 86_400_000;
-// agent-default (not a user rule): 2026-12-26 — Cloudflare refuses to reach back further than 4 weeks and 4 days.
+// agent-default (not a user rule): 2026-12-26 — Cloudflare's analytics go back no further than 4 weeks and 4 days.
 const REACH_DAYS = 30;
 // agent-default (not a user rule): 2026-12-26 — days read again each time, as Cloudflare's counts of them still grow.
 const REREAD_DAYS = 2;
@@ -484,7 +450,6 @@ type ReadRow = {
 const usageKey = ({ day, meter, subject }: { day: string; meter: string; subject: string }) =>
   JSON.stringify([day, meter, subject]);
 
-/** Control's copy of what Cloudflare's analytics counted, by day, meter and what it was for. */
 export class CloudflareLedger {
   readonly resources: CloudflareResources;
   readonly #sql: Sql;
@@ -508,7 +473,6 @@ export class CloudflareLedger {
     sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_reads (
       dataset TEXT PRIMARY KEY, read_at INTEGER, good_at INTEGER, problem TEXT)`);
     if (!namedResources) {
-      // What was read before 29 December 2026 doesn't say which database, bucket or Worker it was for.
       sql.exec("UPDATE cloudflare_reads SET read_at = NULL, good_at = NULL");
     }
   }
@@ -518,18 +482,12 @@ export class CloudflareLedger {
     this.#version += 1;
   }
 
-  /** When everything was last read, whether or not it worked; undefined while something never was. */
   readAt(): number | undefined {
     const reads = this.#reads();
     const times = DATASETS.map(({ name }) => reads.get(name)?.read_at ?? undefined);
     return times.every((time) => time !== undefined) ? Math.min(...times) : undefined;
   }
 
-  /**
-   * Reads what Cloudflare counted since each dataset was last read well, and keeps it in place of what it had for those
-   * days. `ask` sends one query; `agents` are the ids of the agents a Durable Object's name may be. The Durable Objects
-   * go first, as their names say whom each container ran for.
-   */
   async read(
     ask: (query: AnalyticsQuery) => Promise<JsonObject>,
     account: string,
@@ -587,7 +545,6 @@ export class CloudflareLedger {
     );
   }
 
-  /** The months there are readings of, `YYYY-MM`, oldest first, and the first day read. */
   months(): MonthsRead {
     const rows = this.#sql
       .exec<{ month: string; first: string }>(
@@ -603,7 +560,6 @@ export class CloudflareLedger {
     return { months: rows.map(({ month }) => month), since: rows[0]?.first };
   }
 
-  /** What `month` (`YYYY-MM`) costs, with `agentId` only for agents of `owner`. */
   bill(owner: string, month: string, builds: BuildMinutes): CloudflareBill {
     const mine = new Set(
       this.#sql
@@ -621,7 +577,7 @@ export class CloudflareLedger {
       rows.set(key, sum);
     }
     const bill: CloudflareBill = {
-      plan: PLAN,
+      plan: WORKERS_PAID_MONTHLY_USD,
       rows: [...rows.values()].filter(({ cost }) => cost !== 0),
     };
     const readAt = this.readAt();
@@ -640,7 +596,6 @@ export class CloudflareLedger {
     return bill;
   }
 
-  /** What each reading of `month` added to its bill: its part of what its meter was charged that day. */
   #shares(month: string, builds: BuildMinutes): Array<Share> {
     const readings = this.#sql
       .exec<{ day: string; meter: string; subject: string; quantity: number }>(
@@ -676,10 +631,6 @@ export class CloudflareLedger {
     });
   }
 
-  /**
-   * What made the account's costs on `day` jump, or that the day was dear; undefined when neither. Only once that day
-   * is over and Cloudflare has had time to count it.
-   */
   jump(day: string, alerts?: CostAlerts): Jump | undefined {
     const before = utcDay(Date.parse(day) - JUMP_BASELINE_DAYS * DAY_MS);
     const costs = new Map<string, Map<Meter["product"], number>>();
@@ -703,7 +654,6 @@ export class CloudflareLedger {
     return jumpOf(day, costs, alerts, missing);
   }
 
-  /** The agents and sources that cost the most on `day`, dearest first. */
   dearest(day: string, count: number): Array<{ payer: Payer; cost: number }> {
     const payerOf = this.resources.payers();
     const costs = new Map<string, { payer: Payer; cost: number }>();
@@ -723,7 +673,6 @@ export class CloudflareLedger {
     return [...costs.values()].toSorted((a, b) => b.cost - a.cost).slice(0, count);
   }
 
-  /** What each agent has added to the account's bills in every month kept, by its id. */
   spentByAgent(buildsIn: (month: string) => BuildMinutes): Map<string, number> {
     const payerOf = this.resources.payers();
     const spent = new Map<string, number>();
@@ -738,7 +687,6 @@ export class CloudflareLedger {
     return spent;
   }
 
-  /** Makes the rows of `meters` from `start` to `end` say what `found` adds up to, writing only rows that change. */
   #keep(meters: ReadonlyArray<MeterName>, start: string, end: string, found: Array<Reading>): void {
     this.#version += 1;
     const totals = new Map<string, Reading>();
@@ -848,10 +796,6 @@ async function readWindow(
 // agent-default (not a user rule): 2026-12-31 — the shortest part of a day a full answer is split into.
 const SHORTEST_WINDOW_MS = 60_000;
 
-/**
- * A day with more rows than one answer holds, read in parts of it, halved until each fits. Its rows are summed by
- * `#keep` afterwards, which a level's maximum must not be, so a dataset of levels still fails.
- */
 async function readDay(
   ask: (query: AnalyticsQuery) => Promise<JsonObject>,
   dataset: Dataset,
@@ -929,7 +873,6 @@ function median(values: Array<number>): number {
       : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
-/** What to tell of `day`: the products whose cost jumped against the days before it in `costs`, or a dear day. */
 export type Jump = { text: string; jumped: boolean };
 
 export function jumpOf(
@@ -967,7 +910,6 @@ export function jumpOf(
   return { text: text + unread, jumped: parts.length > 0 };
 }
 
-/** The task of the agent that looks into a jump: what happened, where to look, and what its owner allows it. */
 export function investigationTask(of: {
   jump: Jump;
   day: string;
@@ -996,17 +938,12 @@ function daysInMonth(day: string): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-/** At list price: a level is a day's share of a GB-month. */
 function dayCost(meter: Meter, quantity: number, day: string): number {
   return meter.isLevel === true
     ? (quantity * meter.price) / daysInMonth(day)
     : quantity * meter.price;
 }
 
-/**
- * What each day of `month` added to what `meter` is charged, given what was `used` on its days: nothing until the plan's
- * allowance is gone. A level is charged by its average over the days read, for the part of the month they are.
- */
 function dayCharges(
   meter: Meter,
   month: string,
@@ -1033,7 +970,6 @@ function dayCharges(
   return charges;
 }
 
-/** Build minutes, which Cloudflare counts for the account, given to the agents whose pushes were built. */
 function byPusher(
   readings: ReadonlyArray<Omit<Reading, "day" | "meter">>,
   minutes: ReadonlyMap<string, number> | undefined,
@@ -1046,12 +982,10 @@ function byPusher(
   ];
 }
 
-/** `since` is undefined when nothing was read yet. */
 export type MonthsRead = { months: Array<string>; since: string | undefined };
 
 export type Split = { parts: Array<{ agentId: string; quantity: number }>; rest: number };
 
-/** `total` given to agents by what is known of each, never more than there is, and what is left. */
 export function splitBy(total: number, known: ReadonlyMap<string, number> | undefined): Split {
   const sum = [...(known?.values() ?? [])].reduce((all, one) => all + one, 0);
   const scale = sum > total ? total / sum : 1;

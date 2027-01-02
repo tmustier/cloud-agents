@@ -15,16 +15,14 @@ import type { CallEvent, Known, PromptBlock, ResultBlock, ToolEvent } from "./br
 import { ANTIGRAVITY } from "./sign-in";
 import { answerRoom, bytesOf, headBytes } from "../answer-room.ts";
 
-/** The bridge's name for our tools' server (`MCP_SERVER` in bridge.mjs). */
+// `MCP_SERVER` in bridge.mjs
 const SERVER = "cloud";
 
-/** Shows a step the CLI took itself that none of the agent's own tools stands for. */
 export const STEP_TOOL = "antigravity";
 
-/** Calls a tool that `tool_search` loaded: the CLI reads the list of tools once, when its session starts. */
+// The CLI reads the list of tools once, when its session starts, so it calls tools that `tool_search` loads later through this one.
 export const CALL_TOOL = "call_tool";
 
-/** What the CLI has tools of its own for, or can't be shown. */
 const NOT_OFFERED: ReadonlySet<string> = new Set([
   "bash",
   "read",
@@ -34,7 +32,6 @@ const NOT_OFFERED: ReadonlySet<string> = new Set([
   STEP_TOOL,
 ]);
 
-/** Where in the bridge's events a message of the CLI ends, kept as the message's `responseId`. */
 export type Place = { epoch: string; turn: string; seq: number };
 
 export function formatPlace({ epoch, turn, seq }: Place): string {
@@ -46,7 +43,6 @@ export function parsePlace(text: string | undefined): Place | undefined {
   return epoch === undefined || turn === undefined ? undefined : { epoch, turn, seq: Number(seq) };
 }
 
-/** What a tool call of the CLI stands for: the event it came with, and that its message ends at. */
 export type CallPlace = { epoch: string; kind: "step" | "call"; seq: number; end: number };
 
 export function formatCallId({ epoch, kind, seq, end }: CallPlace): string {
@@ -71,22 +67,16 @@ const textOf = (content: string | ReadonlyArray<TextContent | ImageContent>): st
 const isSummary = (message: UserMessage): boolean => textOf(message.content).startsWith(SUMMARY);
 
 export type Standing = {
-  /** Where the CLI's last message ends; none before its first. */
   place: Place | undefined;
-  /** What became of the calls in that message. */
   results: Array<ToolResultMessage>;
-  /** What other models did since. */
   missed: Array<Message>;
-  /** The messages to answer. */
   asked: Array<UserMessage>;
-  /** All that was said before those. */
   earlier: Array<Message>;
 };
 
 const isOwn = (message: Message): message is AssistantMessage =>
   message.role === "assistant" && message.provider === ANTIGRAVITY;
 
-/** How the conversation stands for the CLI, whose session remembers its own part of it. */
 export function standingOf(transcript: ReadonlyArray<Message>): Standing {
   const messages = transcript.filter(({ role }) => role !== "system");
   const lastAnswer = messages.findLastIndex(({ role }) => role === "assistant");
@@ -109,10 +99,6 @@ export function standingOf(transcript: ReadonlyArray<Message>): Standing {
   };
 }
 
-/**
- * What was said after the end of the CLI's memory, which can be older than its last message here: the machine was
- * replaced, and the copy it began with was made before. Undefined when it remembers its last message.
- */
 export function forgotten(
   { earlier }: Pick<Standing, "earlier">,
   known: ReadonlyArray<Known>,
@@ -161,14 +147,12 @@ function told(message: Message): string {
   }
 }
 
-/** How many bytes of history the CLI takes in front of `texts`. */
 export const roomBefore = (texts: ReadonlyArray<string>): number =>
   Math.max(
     0,
     texts.reduce((room, text) => room - bytesOf(text), MOST_PROMPT_BYTES),
   );
 
-/** The conversation as text, without its beginning when all of it is longer than `most` bytes. */
 export function historyText(messages: ReadonlyArray<Message>, most = MOST_PROMPT_BYTES): string {
   const pieces: Array<string> = [];
   let size = 0;
@@ -191,10 +175,8 @@ export function historyText(messages: ReadonlyArray<Message>, most = MOST_PROMPT
   return pieces.reverse().join("\n\n");
 }
 
-/** The words of `message`, which count towards what the CLI takes at once. */
 export const wordsOf = (message: UserMessage): string => textOf(message.content);
 
-/** Names a message the same whenever it is asked for again. */
 export async function idOf(message: UserMessage): Promise<string> {
   const bytes = new TextEncoder().encode(textOf(message.content));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -232,14 +214,12 @@ const schemaLine = ({ name, parameters }: Pick<Tool, "name" | "parameters">): st
 
 const SCHEMAS_INTRO = `Call them with ${CALL_TOOL}. Their arguments, as JSON Schema:`;
 
-/** What one loaded tool adds to a search's answer on Antigravity, in bytes: its line in the list and its arguments. */
 export const loadedBytes = (tool: Pick<Tool, "name" | "parameters">, line: string): number =>
   bytesOf(line) + bytesOf(schemaLine(tool)) + 2;
 
 const isVendorKey = (key: string): boolean =>
   key.startsWith("x-") || key === "$schema" || key === "title" || key === "examples";
 
-/** Keys whose value names what it holds, such as the arguments in `properties`, instead of saying something of it. */
 const NAMING_KEYS = new Set(["properties", "patternProperties", "$defs", "definitions"]);
 
 const isList = (value: JsonValue): value is ReadonlyArray<JsonValue> => Array.isArray(value);
@@ -252,7 +232,6 @@ function plainerValue(value: JsonValue, chars: number): JsonValue {
       : value;
 }
 
-/** `schema` without keys that only vendors read, and with each description cut to `chars`. */
 function plainer(
   schema: { readonly [key: string]: JsonValue },
   chars: number,
@@ -283,7 +262,6 @@ function plainer(
 // agent-default (not a user rule): 2027-01-02 — how much of each description is kept when loaded tools' arguments don't fit whole.
 const DESCRIPTION_CHARS = [Infinity, 300, 100, 0];
 
-/** The arguments of `tools`, as much of them as fits in `bytes`: whole, else with shorter descriptions. */
 function schemasWithin(tools: ReadonlyArray<Tool>, bytes: number): string {
   const lines = (chars: number) => [
     SCHEMAS_INTRO,
@@ -330,14 +308,12 @@ function toolSearchAddon(
     : schemasWithin(found, answerRoom(ANTIGRAVITY).bytes - bytesOf(text) - 1);
 }
 
-/** A result as the CLI gets it: with how to call what a search loaded, as its list of tools stays as it was. */
 export function answerText(result: ToolResultMessage, tools: ReadonlyArray<Tool>): string {
   const text = resultText(result);
   const addon = toolSearchAddon(result, tools, text);
   return addon === undefined ? text : `${text}\n${addon}`;
 }
 
-/** Structured MCP content blocks for a tool result when it contains images; undefined for plain text results. */
 export async function answerContent(
   result: ToolResultMessage,
   tools: ReadonlyArray<Tool>,
@@ -370,7 +346,6 @@ export async function answerContent(
   return blocks;
 }
 
-/** The tools that `tool_search` loaded in `messages`, which the CLI calls with `call_tool`. */
 export function loadedBySearch(messages: ReadonlyArray<Message>): Set<string> {
   const loaded = new Set<string>();
   for (const message of messages) {
@@ -391,10 +366,6 @@ export function loadedBySearch(messages: ReadonlyArray<Message>): Set<string> {
   return loaded;
 }
 
-/**
- * The tools the CLI's session is given. Those `tool_search` loaded are left out: it calls them with `call_tool`, as a
- * session can't be given more without reading all of the conversation anew.
- */
 export function offeredTools(
   tools: ReadonlyArray<Tool>,
   loaded: ReadonlySet<string> = new Set(),
@@ -423,7 +394,6 @@ export function offeredTools(
 
 export type ShownCall = { name: string; arguments: JsonObject };
 
-/** Which tool a call from the CLI is for, and with what. */
 export function calledTool(call: CallEvent): ShownCall {
   const { name, arguments: given } = call.arguments;
   if (call.name !== CALL_TOOL || typeof name !== "string") {
@@ -432,7 +402,6 @@ export function calledTool(call: CallEvent): ShownCall {
   return { name, arguments: isJsonObject(given) ? given : {} };
 }
 
-/** Whether a step is the CLI's own account of a call to one of our tools, which shows as that call already. */
 export function isOwnAccount(step: ToolEvent, names: ReadonlySet<string>): boolean {
   const given = Object.values(step.input).filter((value) => typeof value === "string");
   if (given.includes(SERVER) && given.some((value) => names.has(value))) {
@@ -464,7 +433,6 @@ function firstText(input: JsonObject, names: ReadonlyArray<string>): string | un
 const WRITE_KEYS = ["Content", "content"];
 const EDIT_KEYS = ["Target", "Edits", "edits", "Replacement", "oldText", "old_string"];
 
-/** A step of the CLI as a call of the tool of ours that does the same, or else of `STEP_TOOL`. */
 export function shownStep(step: ToolEvent): ShownCall {
   const command = firstText(step.input, COMMANDS);
   if (step.kind === "execute" && command !== undefined) {

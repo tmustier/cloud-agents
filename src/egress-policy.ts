@@ -1,7 +1,3 @@
-/**
- * Pure domain allowlist parsing, matching, child narrowing, and sandbox egress log types.
- */
-
 export type EgressLogEntry = {
   id?: number;
   owner: string;
@@ -16,7 +12,6 @@ export type EgressLogEntry = {
   credential?: string;
   durationMs: number;
   bytes?: number;
-  /** The answer's Content-Type, which decides whether the log leaves it out; it isn't kept. */
   contentType?: string;
 };
 
@@ -44,20 +39,17 @@ export function connectEntry(
   };
 }
 
-/**
- * Whether a browser sent the request, for a page it shows. Browsers add `sec-fetch-site` to HTTPS requests and
- * `origin` to WebSockets, and pages can neither set nor remove them; git, gh, curl and Node send neither. Any page may call these hosts, and `api.github.com`
- * lets every origin read its answers, so such a request must never carry the owner's credentials.
- */
+// Browsers add `sec-fetch-site` to HTTPS requests and `origin` to WebSockets, and pages can neither set nor remove them;
+// git, gh, curl and Node send neither. Any page may call these hosts, and `api.github.com` lets every origin read its
+// responses, so a request from a browser gets none of the owner's credentials.
 export function isFromBrowser(headers: Headers): boolean {
   return headers.has("sec-fetch-site") || headers.has("origin");
 }
 
-/**
- * What the Antigravity CLI signs in to and asks its models from (antigravity.google/docs/business/networking). Google
- * allows a subscription only in the unmodified CLI, so these connections leave as the CLI made them: Cloudflare answers
- * TLS in a sandbox's place and adds `CF-Worker` to all a Worker fetches, which neither Egress nor the CLI can prevent.
- */
+// What the Antigravity CLI signs in to and requests its models from (antigravity.google/docs/business/networking). Google
+// allows a subscription only in the unmodified CLI, so these connections pass through as the CLI made them: otherwise
+// Cloudflare terminates TLS for the sandbox and adds `CF-Worker` to every request a Worker makes, which neither Egress
+// nor the CLI can prevent.
 const ANTIGRAVITY_HOSTS: ReadonlySet<string> = new Set([
   "accounts.google.com",
   "oauth2.googleapis.com",
@@ -71,18 +63,15 @@ const ANTIGRAVITY_HOSTS: ReadonlySet<string> = new Set([
   "lh3.googleusercontent.com",
 ]);
 
-/** Whether a connection to `host` is carried as bytes, so that Egress sees no request of it and adds nothing. */
 export function leavesUntouched(host: string, port: number): boolean {
   return port === 443 && ANTIGRAVITY_HOSTS.has(host.toLowerCase().replace(/\.+$/, ""));
 }
 
-/** What a sandbox sends in place of the owner's Cloudflare login, which only Egress holds. */
 export const CLOUDFLARE_PLACEHOLDER = "Bearer set-by-cloud-agents";
 
 export const NO_DEPLOY_LOGIN =
   "The sandbox has no managed Cloudflare login (Settings → Platform keys → Add key → Cloudflare deploys).";
 
-/** Only local denials are safe to repeat verbatim, not an upstream response that may echo credentials. */
 export async function cloudflareReadError(response: Response, operation: string): Promise<string> {
   const body = await response.text();
   if (body.includes(NO_DEPLOY_LOGIN)) {
@@ -105,7 +94,6 @@ export function hasCloudflarePlaceholder(request: Request): boolean {
   );
 }
 
-/** Whether `host` and `path` address Cloudflare's Workers Builds API. */
 export function isCloudflareBuildsPath(host: string, path: string): boolean {
   if (host.toLowerCase().replace(/\.+$/, "") !== "api.cloudflare.com") {
     return false;
@@ -124,7 +112,6 @@ export function isCloudflareBuildsPath(host: string, path: string): boolean {
 }
 
 // agent-rule (not a user rule): 2026-12-30 — restrict sandbox Workers Builds requests to reads and retries.
-/** Only read calls and build retries may use a sandbox secret against Cloudflare's Workers Builds API. */
 export function buildsRequestAllowed(method: string, path: string): boolean {
   const normalized = decodePath(path);
   if (normalized === undefined) {
@@ -232,7 +219,7 @@ const GRAPHQL_PUNCTUATORS = new Set([
   "}",
 ]);
 
-/** Single-pass GraphQL lexer matching spec comment/string precedence so `# """` cannot hide mutations. */
+// Lexes comments and strings in the precedence of the GraphQL spec, so that `# """` can't hide a mutation.
 function tokenizeGraphQL(query: string): Array<string> | undefined {
   const tokens: Array<string> = [];
   let i = 0;
@@ -390,10 +377,6 @@ function skipDirectives(tokens: ReadonlyArray<string>, start: number): number | 
   return i;
 }
 
-/**
- * Parses top-level GraphQL operations and extracts every root selection field of any `mutation`.
- * Fails closed (`undefined`) on invalid syntax, subscriptions, or fragment spreads inside a mutation root.
- */
 function inspectGraphQLMutations(
   tokens: ReadonlyArray<string>,
 ): { hasMutation: boolean; mutationFields: Array<string> } | undefined {
@@ -519,7 +502,6 @@ function inspectGraphQLMutations(
   return { hasMutation, mutationFields };
 }
 
-/** Whether `request` targets GitHub's GraphQL endpoint (`POST https://api.github.com/graphql`). */
 export function isGitHubGraphQLRequest(method: string, host: string, path: string): boolean {
   return (
     method.toUpperCase() === "POST" &&
@@ -528,12 +510,6 @@ export function isGitHubGraphQLRequest(method: string, host: string, path: strin
   );
 }
 
-/**
- * Whether a GitHub GraphQL request from an unrelated sandbox could mutate a protected repository.
- * Uses a single-pass GraphQL lexer and a mutation root-field allowlist so comment/block-string differentials,
- * aliases, fragment spreads, and opaque node-ID git/admin mutations fail closed while read queries and
- * PR/issue collaboration mutations on other repos continue to work.
- */
 export function isGitHubGraphQLWriteBlocked(
   bodyText: string,
   protectedRepos: ReadonlyArray<string>,
@@ -578,7 +554,6 @@ export function isGitHubGraphQLWriteBlocked(
   });
 }
 
-/** Whether `request` writes to `repo` on github.com or api.github.com. */
 export function isGitHubWriteToRepo(
   method: string,
   host: string,
@@ -644,10 +619,6 @@ export function isGitHubWriteToRepo(
 const VALID_DOMAIN_PATTERN =
   /^(\*|(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
 
-/**
- * Validates and normalizes an allowlist of domain patterns (`example.com`, `*.example.com`, or `*`).
- * Throws an Error if any pattern is malformed.
- */
 export function normalizeAllowedDomains(domains: ReadonlyArray<string>): Array<string> {
   const seen = new Set<string>();
   const result: Array<string> = [];
@@ -664,12 +635,6 @@ export function normalizeAllowedDomains(domains: ReadonlyArray<string>): Array<s
   return result;
 }
 
-/**
- * Matches a hostname against a single normalized allowlist pattern.
- * - `*` matches any host
- * - `*.example.com` matches subdomains (`api.example.com`, `a.b.example.com`) but not apex `example.com`
- * - `example.com` matches exact host `example.com`
- */
 export function matchDomainPattern(host: string, pattern: string): boolean {
   const normalizedHost = host.trim().toLowerCase().replace(/\.+$/, "");
   if (normalizedHost === "") {
@@ -679,16 +644,12 @@ export function matchDomainPattern(host: string, pattern: string): boolean {
     return true;
   }
   if (pattern.startsWith("*.")) {
-    const suffix = pattern.slice(1); // ".example.com"
+    const suffix = pattern.slice(1);
     return normalizedHost.length > suffix.length && normalizedHost.endsWith(suffix);
   }
   return normalizedHost === pattern;
 }
 
-/**
- * Evaluates whether `host` is permitted under an optional allowlist.
- * `undefined` means unrestricted (logging only); an empty array `[]` denies all HTTP/HTTPS egress.
- */
 export function isDomainAllowed(
   host: string,
   allowedDomains: ReadonlyArray<string> | undefined,
@@ -717,12 +678,6 @@ export function sandboxDomainAllowed(
   );
 }
 
-/**
- * Ensures a child agent cannot widen its parent's egress allowlist.
- * - If parent is unrestricted (`undefined`), returns normalized child domains (or `undefined`).
- * - If parent has an allowlist and child omits `allowedDomains`, inherits the parent's allowlist.
- * - If both are specified, every child pattern must be permitted by the parent's allowlist.
- */
 export function resolveChildAllowedDomains(
   parentAllowed: ReadonlyArray<string> | undefined,
   requested: ReadonlyArray<string> | undefined,
@@ -764,9 +719,6 @@ function isPatternSubsetOf(pattern: string, parentAllowed: ReadonlyArray<string>
   return false;
 }
 
-/**
- * Strips query parameters and truncates long paths so secrets in query strings are never logged.
- */
 export function sanitizeEgressPath(url: URL): string {
   return url.pathname.slice(0, 256) || "/";
 }
