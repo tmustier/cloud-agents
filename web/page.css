@@ -6127,15 +6127,18 @@ img[data-awaited] {
   object-fit: contain;
 }
 
-.large[data-fit="down"] {
+.large:is([data-fit="down"], [data-fit="wide"]) {
   align-items: start;
   block-size: max-content;
 }
 
-.large[data-fit="down"] > img {
+.large:is([data-fit="down"], [data-fit="wide"]) > img {
   inline-size: 100%;
-  max-inline-size: 560px;
   max-block-size: none;
+}
+
+.large[data-fit="down"] > img {
+  max-inline-size: 560px;
 }
 
 .large[data-fit="across"] {

@@ -11,6 +11,8 @@ import { BackIcon, ChevronIcon, GrowIcon, ShrinkIcon } from "./icons.tsx";
 import { LiveAnswersContext, LivePage } from "./live-page.tsx";
 import { heightFor, rememberHeight, useUnmeasured } from "./view-cover.tsx";
 import { mediaNow } from "./media.ts";
+import { filling, startsFilled } from "./picture-fit.ts";
+import type { Box, Fit } from "./picture-fit.ts";
 import { Picture, VisibleImage } from "./pictures.tsx";
 import { leavesOf } from "./shown.ts";
 import { Stillness } from "./still.ts";
@@ -23,8 +25,6 @@ const HIGH = { least: 150, most: 420 };
 const LEAST_IN_FOCUS = 230;
 // agent-default (not a user rule): 2026-12-29 — a longer picture shows its top, or nobody could make it out.
 const NARROWEST = 0.45;
-// agent-default (not a user rule): 2026-12-29 — a picture that would take less than this share of the width when shown whole is scrolled instead.
-const LEAST_WIDTH = 0.55;
 // agent-default (not a user rule): 2026-12-29 — a row that hasn't scrolled for this long has come to rest; not every Safari version fires scrollend.
 const REST_MS = 150;
 const GROW = { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
@@ -677,41 +677,54 @@ export function Thumb({
   );
 }
 
-type Fit = "whole" | "down" | "across";
+type Viewed = { ratio?: number; room?: Box; isFilled?: boolean };
+type Fits = { fit: Fit; other?: Fit | undefined };
+
+function fitOf({ ratio, room, isFilled }: Viewed): Fits {
+  if (ratio === undefined || room === undefined) {
+    return { fit: "whole" };
+  }
+  const filled = filling(ratio, room);
+  return filled !== undefined && (isFilled ?? startsFilled(ratio, room))
+    ? { fit: filled, other: "whole" }
+    : { fit: "whole", other: filled };
+}
 
 function Large({ src, alt }: { src: string; alt: string }) {
-  const [{ fit, other }, setFit] = useState<{ fit: Fit; other?: Fit; isPressed?: boolean }>({
-    fit: "whole",
-  });
+  const box = useRef<HTMLButtonElement>(null);
+  const [viewed, setViewed] = useState<Viewed>({});
+  const { fit, other } = fitOf(viewed);
+  useLayoutEffect(() => {
+    const leaf = box.current?.closest<HTMLElement>(".leaf");
+    if (leaf === null || leaf === undefined) {
+      return undefined;
+    }
+    const resized = new ResizeObserver(([entry]) => {
+      if (entry !== undefined) {
+        // A desktop's scrollbar takes width only while the picture is filled, so it can't decide how to fill it.
+        const room = { width: leaf.offsetWidth, height: entry.contentRect.height };
+        setViewed((now) => ({ ...now, room }));
+      }
+    });
+    resized.observe(leaf);
+    return () => resized.disconnect();
+  }, []);
   return (
     <button
+      ref={box}
       type="button"
       className="large"
       data-fit={fit}
       aria-disabled={other === undefined}
-      onClick={() =>
-        setFit((now) =>
-          now.other === undefined
-            ? { fit: now.fit, isPressed: true }
-            : { fit: now.other, other: now.fit },
-        )
-      }
+      onClick={() => setViewed((now) => ({ ...now, isFilled: fitOf(now).other !== "whole" }))}
     >
       <VisibleImage
         src={src}
         alt={alt}
         draggable={false}
-        onLoad={({ currentTarget: image }) => {
-          const { clientWidth, clientHeight } = image.closest(".leaf") ?? image;
-          const ratio = image.naturalWidth / Math.max(image.naturalHeight, 1);
-          const fills = ratio * clientHeight > clientWidth ? "across" : "down";
-          const isLong = ratio * clientHeight < clientWidth * LEAST_WIDTH;
-          setFit(({ isPressed }) =>
-            isPressed === true || isLong
-              ? { fit: fills, other: "whole" }
-              : { fit: "whole", other: fills },
-          );
-        }}
+        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) =>
+          setViewed((now) => ({ ...now, ratio: naturalWidth / Math.max(naturalHeight, 1) }))
+        }
       />
     </button>
   );
