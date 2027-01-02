@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { startMcp } from "./mcp.mjs";
 import { TASK, TASKS } from "./tasks.mjs";
+import { rngOf, WORDS } from "./lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.BENCH_ROOT ?? "/root/bench";
@@ -52,12 +53,14 @@ function readJson(path, fallback) {
 
 // ---------- plan ----------
 
-function plan(reps, taskIds, arms) {
+function plan(reps, taskIds, arms, contexts) {
   const trials = [];
-  for (let rep = 0; rep < reps; rep++) {
-    for (const task of taskIds) {
-      const seed = randomBytes(4).readUInt32BE(0);
-      for (const arm of arms) trials.push({ id: `t${randomBytes(4).toString("hex")}`, task, arm, rep, seed });
+  for (const ctx of contexts) {
+    for (let rep = 0; rep < reps; rep++) {
+      for (const task of taskIds) {
+        const seed = randomBytes(4).readUInt32BE(0);
+        for (const arm of arms) trials.push({ id: `t${randomBytes(4).toString("hex")}`, task, arm, rep, seed, ctx });
+      }
     }
   }
   for (let i = trials.length - 1; i > 0; i--) {
@@ -242,6 +245,47 @@ export function metricsOf(steps) {
   };
 }
 
+// ---------- a long earlier session, for trials that start with a full context ----------
+
+
+function writeHandover(trial) {
+  const r = rngOf(trial.seed ^ 0x5bd1e995);
+  const dir = join(ROOT, "handover");
+  mkdirSync(dir, { recursive: true });
+  const parts = [];
+  let size = 0;
+  const target = Number(process.env.HANDOVER_CHARS ?? 520_000);
+  let n = 0;
+  while (size < target) {
+    n++;
+    const w = r.pick(WORDS);
+    const kind = r.int(0, 3);
+    let block;
+    if (kind === 0) {
+      block = `## ${n}. ${w} service notes\n\n${Array.from({ length: r.int(4, 9) }, () => `The ${w} ${r.pick(["worker", "queue", "page", "endpoint", "cron job"])} ${r.pick(["now batches writes", "was moved behind the gateway", "keeps a cursor per tenant", "retries twice with jitter", "reads its limits from the config service"])}; ${r.pick(["see the PR for the numbers", "the dashboard shows the before and after", "this was agreed with the owner", "watch for timeouts on large tenants"])}.`).join(" ")}`;
+    } else if (kind === 1) {
+      block = `### web/${w}-${n}.tsx\n\n\`\`\`tsx\n${Array.from({ length: r.int(15, 40) }, (_, i) => `${"  ".repeat(r.int(0, 3))}${r.pick(["const", "export function", "return", "if (", "await", "useEffect(() =>"])} ${w}${r.pick(["State", "Rows", "Id", "Props", "Ref"])}${i} ${r.pick(["= useMemo(() => rows.filter(Boolean), [rows]);", "{", "(props.items ?? []).map(toRow);", "&& setOpen(false);", "= await fetchJson(`/api/${w}`);"])}`).join("\n")}\n\`\`\``;
+    } else if (kind === 2) {
+      block = `### Log excerpt ${n}\n\n${Array.from({ length: r.int(20, 50) }, () => `2026-12-${r.int(20, 31)}T${String(r.int(0, 23)).padStart(2, "0")}:${String(r.int(10, 59))}:${String(r.int(10, 59))}Z ${r.pick(["INFO ", "DEBUG", "WARN "])} ${w}.${r.pick(["sync", "render", "fetch", "cache"])} tenant=${r.hex(6)} ms=${r.int(1, 900)} ${r.pick(["ok", "hit", "miss", "queued", "flushed"])}`).join("\n")}`;
+    } else {
+      block = `### Decision ${n}: ${w}\n\n- Context: ${Array.from({ length: r.int(12, 30) }, () => r.pick(WORDS)).join(" ")}.\n- Chosen: ${r.pick(["keep it server-side", "move it to the client", "cache it for a minute", "drop it"])}.\n- Left open: ${Array.from({ length: r.int(6, 14) }, () => r.pick(WORDS)).join(" ")}.`;
+    }
+    parts.push(block);
+    size += block.length + 2;
+  }
+  const file = join(dir, `${trial.id}.md`);
+  writeFileSync(file, `# Handover: the ${r.pick(WORDS)} dashboard project\n\n${parts.join("\n\n")}\n`);
+  return file;
+}
+
+function agyUsage() {
+  try {
+    return execFileSync("bash", ["-c", `cd /tmp && SSH_CONNECTION="127.0.0.1 0 127.0.0.1 22" HOME=${homedir()} timeout 30 ${AGY} --no-server usage --json`], { encoding: "utf8", timeout: 40_000 }).slice(0, 2000);
+  } catch (e) {
+    return `usage failed: ${String(e.message).slice(0, 200)}`;
+  }
+}
+
 // ---------- one trial ----------
 
 async function runTrial(mcp, trial) {
@@ -253,8 +297,10 @@ async function runTrial(mcp, trial) {
   const started = Date.now();
   const setup = task.setup(dir, trial.seed);
   const state = mcp.add(trial.id, setup.mcp);
-  writeFileSync(join(ROOT, "arms", `${trial.id}.json`), JSON.stringify({ arm: trial.arm }));
+  writeFileSync(join(ROOT, "arms", `${trial.id}.json`), JSON.stringify({ arm: trial.arm, phase: trial.ctx === "loaded" ? "warmup" : "task" }));
   const acp = new Acp(dir, trial.id);
+  let warmStop;
+  let warmSeconds = 0;
   let session;
   let stopReason;
   let error;
@@ -281,9 +327,25 @@ async function runTrial(mcp, trial) {
     const wanted = process.env.BENCH_MODEL ?? "gemini-4-neon";
     const match = model?.values.find((v) => v.value === wanted || String(v.name).toLowerCase() === wanted);
     if (match && model.current !== match.value) await acp.request("session/set_config_option", { sessionId: session, configId: "model", value: match.value });
+    const effort = options.find((o) => o.id === "thought_level");
+    const wantedEffort = process.env.BENCH_EFFORT ?? "medium";
+    if (effort && effort.current !== wantedEffort && effort.values.some((v) => v.value === wantedEffort)) {
+      await acp.request("session/set_config_option", { sessionId: session, configId: "thought_level", value: wantedEffort });
+    }
+    const deadline = new Promise((_, reject) => setTimeout(() => reject(new Error("trial timed out")), TRIAL_MS));
+    if (trial.ctx === "loaded") {
+      const handover = writeHandover(trial);
+      const warm = await Promise.race([
+        acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: `Before your task: the agent that worked on this machine before you left a handover at ${handover}. Read all of it in one go with \`cat ${handover}\`, then reply with one sentence on what it covers. Your task follows after that.` }] }),
+        deadline,
+      ]);
+      warmStop = warm.stopReason;
+      warmSeconds = (Date.now() - t0) / 1000;
+      writeFileSync(join(ROOT, "arms", `${trial.id}.json`), JSON.stringify({ arm: trial.arm, phase: "task" }));
+    }
     const answer = await Promise.race([
       acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: setup.prompt }] }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("trial timed out")), TRIAL_MS)),
+      deadline,
     ]);
     stopReason = answer.stopReason;
     promptUsage = answer.usage ?? answer._meta?.antigravity?.turnUsage ?? null;
@@ -294,13 +356,17 @@ async function runTrial(mcp, trial) {
   const seconds = (Date.now() - t0) / 1000;
   await new Promise((r) => setTimeout(r, 1500));
   acp.stop();
+  const taskStart = trial.ctx === "loaded" ? t0 + warmSeconds * 1000 : 0;
   const text = acp.updates
-    .filter((u) => u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text")
+    .filter((u) => u.at >= taskStart && u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text")
     .map((u) => u.content.text)
     .join("");
   const lastUsage = [...acp.updates].reverse().find((u) => u.sessionUpdate === "usage_update");
   const { steps, file } = session ? readSteps(session) : { steps: [] };
-  const metrics = metricsOf(steps);
+  const inputs = steps.map((st, i) => (st.type === "USER_INPUT" ? i : -1)).filter((i) => i >= 0);
+  const split = trial.ctx === "loaded" && inputs.length > 1 ? inputs[1] : 0;
+  const metrics = metricsOf(steps.slice(split));
+  const warmup = split > 0 ? metricsOf(steps.slice(0, split)) : undefined;
   let grade;
   try {
     grade = task.grade(dir, text, setup.expect, { calls: state.calls });
@@ -318,7 +384,10 @@ async function runTrial(mcp, trial) {
     session,
     stopReason,
     error,
-    seconds,
+    seconds: seconds - warmSeconds,
+    warmSeconds,
+    warmStop,
+    warmup: warmup && { modelCalls: warmup.modelCalls, tokens: warmup.tokens, lastPrompt: warmup.lastPrompt, resultChars: warmup.resultChars },
     setupSeconds: (t0 - started) / 1000,
     correct: grade.correct,
     detail: grade.detail,
@@ -339,6 +408,7 @@ async function runTrial(mcp, trial) {
   rmSync(dir, { recursive: true, force: true });
   if (session) rmSync(brainDir(session), { recursive: true, force: true });
   rmSync(join(ROOT, "arms", `${trial.id}.json`), { force: true });
+  rmSync(join(ROOT, "handover", `${trial.id}.md`), { force: true });
   return result;
 }
 
@@ -393,7 +463,7 @@ function status() {
   for (const f of done) {
     const r = readJson(join(OUT, "results", `${f}.json`), null);
     if (!r) continue;
-    const a = (byArm[r.arm] ??= { n: 0, ok: 0, err: 0 });
+    const a = (byArm[`${r.arm} ${r.ctx ?? "fresh"}`] ??= { n: 0, ok: 0, err: 0 });
     a.n++;
     a.ok += r.correct ? 1 : 0;
     a.err += r.error ? 1 : 0;
@@ -407,6 +477,7 @@ async function runAll(workers, only) {
   const schedule = readJson(join(OUT, "schedule.json"), []);
   const done = new Set(readdirSync(join(OUT, "results")).map((f) => f.replace(".json", "")));
   const queue = schedule.filter((t) => !done.has(t.id) && (!only || only.includes(t.id) || only.includes(t.task)));
+  log(`usage before: ${agyUsage().replace(/\s+/g, " ")}`);
   log(`running ${queue.length} trials with ${workers} workers (${done.size} done before); agy ${execFileSync(AGY, ["--version"], { encoding: "utf8" }).trim()}`);
   installHook();
   const mcp = startMcp(PORT);
@@ -420,7 +491,7 @@ async function runAll(workers, only) {
       try {
         const r = await runTrial(mcp, trial);
         failedInARow = r.error && !r.metrics.modelCalls ? failedInARow + 1 : 0;
-        log(`w${w} done  ${trial.id} ${trial.task} ${trial.arm} correct=${r.correct} ${r.seconds.toFixed(0)}s calls=${r.metrics.modelCalls} in=${r.metrics.tokens.input_tokens ?? 0} cached=${r.metrics.tokens.cache_read_tokens ?? 0} ${r.error ?? ""} ${r.detail.slice(0, 80)}`);
+        log(`w${w} done  ${trial.id} ${trial.task} ${trial.arm} ${trial.ctx ?? "fresh"} correct=${r.correct} ${r.seconds.toFixed(0)}s calls=${r.metrics.modelCalls} in=${r.metrics.tokens.input_tokens ?? 0} cached=${r.metrics.tokens.cache_read_tokens ?? 0} ${r.error ?? ""} ${r.detail.slice(0, 80)}`);
       } catch (e) {
         failedInARow++;
         log(`w${w} CRASH ${trial.id} ${e.stack?.slice(0, 400)}`);
@@ -437,6 +508,7 @@ async function runAll(workers, only) {
   mcp.close();
   removeHook();
   rmSync(join(OUT, "running"), { force: true });
+  log(`usage after: ${agyUsage().replace(/\s+/g, " ")}`);
   writeFileSync(join(OUT, "DONE"), status());
   upload(true);
   log("DONE");
@@ -447,7 +519,8 @@ if (cmd === "plan") {
   const reps = Number(rest[0] ?? 1);
   const tasks = rest[1] ? rest[1].split(",") : TASKS.map((t) => t.id);
   const arms = rest[2] ? rest[2].split(",") : ARMS;
-  plan(reps, tasks, arms);
+  const contexts = rest[3] ? rest[3].split(",") : ["fresh"];
+  plan(reps, tasks, arms, contexts);
 } else if (cmd === "run") {
   const w = rest.indexOf("--workers");
   const o = rest.indexOf("--only");

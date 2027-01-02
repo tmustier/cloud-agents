@@ -23,7 +23,8 @@ process.stdin.on("end", () => {
   const trial = basename(cwd);
   const armFile = join(ROOT, "arms", `${trial}.json`);
   if (!existsSync(armFile)) return reply({});
-  const { arm } = JSON.parse(readFileSync(armFile, "utf8"));
+  const { arm: trialArm, phase } = JSON.parse(readFileSync(armFile, "utf8"));
+  const arm = phase === "warmup" ? "warmup" : trialArm;
   const result = typeof event.result === "string" ? event.result : "";
   const tool = String(event.toolCall?.name ?? "");
   const spill = /full output in a file at file:\/\/(\S+?output\.txt)/.exec(result)?.[1];
@@ -114,6 +115,8 @@ function show(arm, full, agyPreview, spill, tool) {
       return piStyle(full, spill, tool === "run_command" || tool.startsWith("command"));
     case "full":
       return headTail(full, spill, 128_000, 128_000);
+    case "warmup":
+      return full;
     default:
       return undefined;
   }
