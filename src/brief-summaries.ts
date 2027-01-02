@@ -11,11 +11,14 @@ import type { CommitChange } from "@earendil-works/pi-durable";
 // agent-default (not a user rule): 2026-12-29 — a summary this long takes about 90 seconds to write, so it is mostly ready before the context is full and the agent has to wait for it.
 const SUMMARY_CHARS = 15_000;
 
+// `toLocaleString` would load ICU's number formats every time the server starts, which took workerd 12 ms.
+const grouped = (whole: number) => String(whole).replaceAll(/\B(?=(?:\d{3})+$)/g, ",");
+
 /**
  * Pi asks for each summary to preserve the one before it, so in a long conversation they only grow, until the agent
  * mostly waits for them: https://github.com/earendil-works/pi/issues/12242.
  */
-export const BRIEF_SUMMARY = `This replaces what is said above about an earlier summary. Write the summary anew at every compaction, in at most ${SUMMARY_CHARS.toLocaleString("en")} characters in all, however long the earlier one is: that one is a source, not text to carry over.
+export const BRIEF_SUMMARY = `This replaces what is said above about an earlier summary. Write the summary anew at every compaction, in at most ${grouped(SUMMARY_CHARS)} characters in all, however long the earlier one is: that one is a source, not text to carry over.
 
 - Keep in full: what the user asked for and what of it is still open, their standing instructions, permissions and limits in their own words, the work in hand with its exact paths, ids and commands, and what others were promised or still owe.
 - Give finished work one short line per piece of work, not per step, with where its result is.

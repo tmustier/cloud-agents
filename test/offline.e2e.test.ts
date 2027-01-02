@@ -37,7 +37,7 @@ import {
 import { installRunnerCopy } from "../cli/runner-copy.ts";
 import { openAuthenticatedWebSocket, resolveLocalPiEnvBinary } from "../cli/runner.ts";
 import { buildOffline } from "../offline/built.ts";
-import { PLAN } from "../offline/gmail.ts";
+import { plan } from "../offline/gmail.ts";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
 import { connectionFailure } from "../src/connector-policy.ts";
@@ -4239,7 +4239,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(all, "assistant", "part 3");
       const saved = join(cwd, "mail", "m-1");
       expect(readdirSync(saved).toSorted()).toEqual(["..-..-out.txt", "menu.txt", "plan.pdf"]);
-      expect(readFileSync(join(saved, "plan.pdf")).equals(PLAN)).toBe(true);
+      expect(readFileSync(join(saved, "plan.pdf")).equals(plan())).toBe(true);
       expect(readFileSync(join(saved, "menu.txt"), "utf8")).toBe("menu");
 
       const one = await save({ messageId: "m-1", partIds: ["3", "9"], folder: "one" });
