@@ -128,27 +128,12 @@ describe("judging a run", () => {
 
   it("asks whether an answer is only a note on the way when an event woke an agent that goes on by itself", async () => {
     const note = "S3 is still running.";
-    const judged = async (
-      answer: string,
-      more: { goesOn?: boolean; asked?: string; needsAnswer?: boolean } = {},
-    ) => {
-      const { goesOn = true, asked, needsAnswer = false } = more;
-      let prompt = "";
-      const { isMidway } = await judge(
-        async (context) => {
-          prompt = context.systemPrompt ?? "";
-          return said(JSON.stringify({ needsAnswer, status: "Tests run", midway: true }));
-        },
-        { asked, answer, goesOn },
-      );
-      return { isAsked: prompt.includes('"midway": boolean'), isMidway };
-    };
-    expect(await judged(note)).toEqual({ isAsked: true, isMidway: true });
-    expect((await judged(`${note} Merge?`, { needsAnswer: true })).isMidway).toBeUndefined();
-    expect((await judged(note, { goesOn: false })).isAsked).toBe(false);
-    expect((await judged(note, { asked: "Is it done?" })).isAsked).toBe(false);
-    expect((await judged("What I changed. ".repeat(100))).isAsked).toBe(false);
-    expect((await judged("It is live.\n\n**Checked:** every suite")).isAsked).toBe(false);
+    expect(await judgedNote(note)).toEqual({ isAsked: true, isMidway: true });
+    expect((await judgedNote(`${note} Merge?`, { needsAnswer: true })).isMidway).toBeUndefined();
+    expect((await judgedNote(note, { goesOn: false })).isAsked).toBe(false);
+    expect((await judgedNote(note, { asked: "Is it done?" })).isAsked).toBe(false);
+    expect((await judgedNote("What I changed. ".repeat(100))).isAsked).toBe(false);
+    expect((await judgedNote("It is live.\n\n**Checked:** every suite")).isAsked).toBe(false);
   });
 
   it("keeps the status on one short line", () => {
@@ -183,6 +168,22 @@ describe("judging a run", () => {
     expect(JSON.stringify(message).length).toBeLessThan(10_000);
   });
 });
+
+const judgedNote = async (
+  answer: string,
+  more: { goesOn?: boolean; asked?: string; needsAnswer?: boolean } = {},
+) => {
+  const { goesOn = true, asked, needsAnswer = false } = more;
+  let prompt = "";
+  const { isMidway } = await judge(
+    async (context) => {
+      prompt = context.systemPrompt ?? "";
+      return said(JSON.stringify({ needsAnswer, status: "Tests run", midway: true }));
+    },
+    { asked, answer, goesOn },
+  );
+  return { isAsked: prompt.includes('"midway": boolean'), isMidway };
+};
 
 const verdictWith = (
   more: Partial<Record<"needsAnswer" | "yesNo", boolean>> & {
