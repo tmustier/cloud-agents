@@ -1517,7 +1517,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const stored = { type: "api_key", key: secret };
     expect((await api("PUT", "/credentials/cloudflare-alerts", stored)).status).toBe(200);
     const { agentId, status } = await runAgent(
-      `Call the worker_watch tool to watch the Worker e2e-shop-${RUN}, then end your turn. When you are woken, reply with only the function name in the error.`,
+      `Call the worker_watch tool to watch the Worker e2e-shop-${RUN}, then end your turn. When you are woken, an error says “at” and then the function it happened in: reply with only the name of that function.`,
       { model: SONNET },
     );
     expect(status).toBe("done");
