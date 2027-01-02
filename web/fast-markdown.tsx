@@ -1,3 +1,4 @@
+import { announce } from "@earendil-works/elanor-react";
 import { Markdown as FallbackMarkdown } from "@earendil-works/elanor-markdown/react";
 import type { MarkdownComponents } from "@earendil-works/elanor-markdown/react";
 import {
@@ -174,13 +175,17 @@ function morphChildren(target: ParentNode, source: ParentNode): void {
           current.nodeValue = next.nodeValue;
         }
       } else if (isElement(current) && isElement(next)) {
+        const showsCopyResult =
+          current.matches(COPY_BUTTON) && current.getAttribute("data-copy-state") !== "idle";
         for (const attr of Array.from(current.attributes)) {
           if (!next.hasAttribute(attr.name)) {
             current.removeAttribute(attr.name);
           }
         }
         for (const attr of Array.from(next.attributes)) {
-          if (current.getAttribute(attr.name) !== attr.value) {
+          const isCopyResult =
+            showsCopyResult && (attr.name === "data-copy-state" || attr.name === "title");
+          if (!isCopyResult && current.getAttribute(attr.name) !== attr.value) {
             current.setAttribute(attr.name, attr.value);
           }
         }
@@ -278,27 +283,41 @@ const SettledBlock = memo(function SettledBlock({
   );
 });
 
-function handleCopy(button: HTMLButtonElement): void {
+const COPY_BUTTON = 'button[data-elanor="copy-button"]';
+const COPIED_MS = 2000;
+const copyResets = new WeakMap<HTMLButtonElement, number>();
+
+function showCopyState(button: HTMLButtonElement, state: "idle" | "copied" | "error"): void {
+  clearTimeout(copyResets.get(button));
+  copyResets.delete(button);
+  const { elanorCopiedLabel, elanorErrorLabel } = button.dataset;
+  const feedback =
+    state === "copied" ? elanorCopiedLabel : state === "error" ? elanorErrorLabel : undefined;
+  button.dataset["copyState"] = state;
+  button.title = feedback ?? button.ariaLabel ?? "";
+  if (feedback !== undefined) {
+    announce(feedback, button);
+  }
+  if (state === "copied") {
+    copyResets.set(
+      button,
+      window.setTimeout(() => showCopyState(button, "idle"), COPIED_MS),
+    );
+  }
+}
+
+async function handleCopy(button: HTMLButtonElement): Promise<void> {
   const value = button.dataset["elanorCopyValue"];
   if (value === undefined) {
     return;
   }
-  const done = (state: "copied" | "error") => {
-    button.dataset["copyState"] = state;
-    const prev = button.dataset["copyTimer"];
-    if (prev !== undefined) {
-      clearTimeout(Number(prev));
-    }
-    const timer = window.setTimeout(() => {
-      button.dataset["copyState"] = "idle";
-      delete button.dataset["copyTimer"];
-    }, 2000);
-    button.dataset["copyTimer"] = String(timer);
-  };
-  void navigator.clipboard.writeText(value).then(
-    () => done("copied"),
-    () => done("error"),
-  );
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    showCopyState(button, "error");
+    return;
+  }
+  showCopyState(button, "copied");
 }
 
 /**
@@ -327,10 +346,10 @@ export const FastMarkdown = memo(function FastMarkdown({
     if (target === undefined) {
       return;
     }
-    const copyBtn = target.closest<HTMLButtonElement>('button[data-elanor="copy-button"]');
+    const copyBtn = target.closest<HTMLButtonElement>(COPY_BUTTON);
     if (copyBtn !== null) {
       event.preventDefault();
-      handleCopy(copyBtn);
+      void handleCopy(copyBtn);
       return;
     }
     const chip = target.closest<HTMLAnchorElement>("a[data-agent-chip]");
