@@ -171,15 +171,40 @@ priv fn check_gif_animated(bytes: [u8], caps: image.Caps) -> bool {
     f2 is .Some(_)
 }
 
+/// Where a PNG's `IEND` chunk ends, or the length of `bytes` when it has none. Pillow ignores what follows it, while
+/// the image package rejects it as malformed.
+priv fn png_length(bytes: [u8]) -> u64 {
+    if bytes.len() < 8u64 || bytes[0] != 137u8 || bytes[1] != 80u8 || bytes[2] != 78u8 || bytes[3] != 71u8 {
+        return bytes.len()
+    }
+    let pos: u64 = 8u64
+    while pos + 12u64 <= bytes.len() {
+        let clen: u64 = (bytes[pos].to_u64() << 24u64)
+            | (bytes[pos + 1u64].to_u64() << 16u64)
+            | (bytes[pos + 2u64].to_u64() << 8u64)
+            | bytes[pos + 3u64].to_u64()
+        if clen > bytes.len() - pos - 12u64 { break }
+        let next: u64 = pos + 12u64 + clen
+        if bytes[pos + 4u64] == 73u8 && bytes[pos + 5u64] == 69u8 && bytes[pos + 6u64] == 78u8 && bytes[pos + 7u64] == 68u8 {
+            return next
+        }
+        pos = next
+    }
+    bytes.len()
+}
+
 priv fn load_image(path: str) -> Result<LoadedImage, str> needs { std.sys.Fs } {
-    let bytes: Vec<u8> = try {
+    let read: Vec<u8> = try {
         std.sys.Fs.read(path)?
     } catch {
-        std.sys.IoError { .. } => return .Err("No such file or directory: '${path}'"),
+        std.sys.IoError { kind: .NotFound, .. } => return .Err("[Errno 2] No such file or directory: '${path}'"),
+        std.sys.IoError { kind: .Denied, .. } => return .Err("[Errno 13] Permission denied: '${path}'"),
+        std.sys.IoError { .. } => return .Err("cannot read '${path}'"),
     }
+    let bytes: [u8] = read.view_of()[0u64..png_length(read.view_of())]
     let caps: image.Caps = image_caps()
     let hdr: image.Header = try {
-        image.inspect(bytes.view_of(), caps)?
+        image.inspect(bytes, caps)?
     } catch {
         image.Error.PixelLimit { w, h } => return .Err("Image size (${w}x${h}) exceeds limit of ${caps.max_pixels} pixels, could be decompression bomb DOS attack."),
         image.Error.Malformed => return .Err("cannot identify image file '${path}'"),
@@ -190,16 +215,16 @@ priv fn load_image(path: str) -> Result<LoadedImage, str> needs { std.sys.Fs } {
         _ => return .Err("cannot identify image file '${path}'"),
     }
     let img: image.Image = try {
-        image.decode(bytes.view_of(), caps)?
+        image.decode(bytes, caps)?
     } catch {
         image.Error.PixelLimit { w, h } => return .Err("Image size (${w}x${h}) exceeds limit of ${caps.max_pixels} pixels, could be decompression bomb DOS attack."),
         image.Error.Malformed => return .Err("image file is truncated or malformed: '${path}'"),
         image.Error.Unsupported => return .Err("unsupported image format in '${path}'"),
     }
     let animated: bool = match hdr.format {
-        .Gif => check_gif_animated(bytes.view_of(), caps),
-        .Webp => check_webp_animated(bytes.view_of()),
-        .Png => check_apng_animated(bytes.view_of()),
+        .Gif => check_gif_animated(bytes, caps),
+        .Webp => check_webp_animated(bytes),
+        .Png => check_apng_animated(bytes),
         _ => false,
     }
     .Ok(LoadedImage { img: move img, format: hdr.format, is_animated: animated })
@@ -579,7 +604,7 @@ priv fn run_batch(batch_json: str) -> i32 needs { std.sys.Fs, std.sys.Stdio, Pos
             let v: Option<FileVersion> = stat_version(path)
             if v is .None {
                 cached_ver = .None
-                emit_batch_error("No such file or directory: '${path}'")
+                emit_batch_error("[Errno 2] No such file or directory: '${path}'")
                 continue
             }
             v
