@@ -543,6 +543,7 @@ function formatApprovals(rows: ReadonlyArray<ApprovalRecord>) {
     ...rest,
     arguments: parseJsonObject(argumentsJson),
     ...(draftJson !== undefined && { draft: parseJsonObject(draftJson) }),
+    view: viewOf({ tool: rest.tool, argumentsJson, ...(draftJson !== undefined && { draftJson }) }),
   }));
 }
 

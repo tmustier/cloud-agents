@@ -66,14 +66,13 @@ describe("the text about how an owner decides", () => {
       { old: "- **First.**" },
       { old: "a", new: "b" },
     ];
-    expect(editsText(edits)).toBe(
-      "Add:\n- **Third.**\n\nRemove:\n- **First.**\n\nReplace:\na\n\nWith:\nb",
-    );
+    expect(editsText(edits)).toBe("Add:\n• Third.\n\nRemove:\n• First.\n\nReplace:\na\n\nWith:\nb");
     expect(askView(HOW_OWNER_DECIDES, { edits, reason: "From this week." })).toEqual({
       title: "Change what agents read about how you decide?",
       why: "From this week.",
       fields: [],
       body: editsText(edits),
+      rich: "**Add**\n\n- **Third.**\n\n**Remove**\n\n> - **First.**\n\n**Replace**\n\n> a\n\n**With**\n\nb",
     });
   });
 

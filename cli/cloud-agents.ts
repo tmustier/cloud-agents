@@ -16,7 +16,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { ADDRESS_PARTS } from "../src/addresses.ts";
-import { askLines, askView } from "../src/ask-view.ts";
+import { askLines, askView, isAskView } from "../src/ask-view.ts";
 import { parseWorkspaceChanges } from "../src/changes.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
@@ -685,11 +685,13 @@ export async function main(argv: Array<string>): Promise<void> {
         const decision = isJsonObject(a["decision"]) ? a["decision"] : undefined;
         const until =
           typeof a["until"] === "number" ? new Date(a["until"]).toISOString() : "unknown";
-        const view = askView(
-          String(a["tool"]),
-          isJsonObject(a["arguments"]) ? a["arguments"] : {},
-          isJsonObject(a["draft"]) ? a["draft"] : undefined,
-        );
+        const view = isAskView(a["view"])
+          ? a["view"]
+          : askView(
+              String(a["tool"]),
+              isJsonObject(a["arguments"]) ? a["arguments"] : {},
+              isJsonObject(a["draft"]) ? a["draft"] : undefined,
+            );
         const state =
           typeof a["withdrawnAt"] === "number"
             ? "withdrawn"

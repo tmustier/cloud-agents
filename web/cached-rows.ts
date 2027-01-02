@@ -6,6 +6,7 @@ import type {
   ShownFile,
 } from "../clients/pi-roam/shared/agent-row.ts";
 import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
+import { isAskView } from "../src/ask-view.ts";
 import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 
@@ -185,6 +186,7 @@ const isApproval = fields<Approval>({
   tool: text,
   arguments: record,
   draft: maybe(record),
+  view: maybe(isAskView),
   until: instant,
   prompts: maybe(list(fields({ author: text, entry: number }))),
 });

@@ -11,12 +11,25 @@ export type AskView = {
   why?: string;
   fields: ReadonlyArray<{ name: string; value: string }>;
   body?: string;
+  /** `body` as Markdown, for where that is drawn. */
+  rich?: string;
   quoted?: string;
   says?: string;
   warning?: string;
   note?: string;
   url?: string;
 };
+
+export const isAskView = (value: unknown): value is AskView =>
+  isJsonObject(value) &&
+  typeof value["title"] === "string" &&
+  Array.isArray(value["fields"]) &&
+  value["fields"].every(
+    (field) =>
+      isJsonObject(field) &&
+      typeof field["name"] === "string" &&
+      typeof field["value"] === "string",
+  );
 
 export const DRAFT_IDS: ReadonlyArray<string> = ["draft_id", "draftId"];
 const KNOWN_BY_MAIL = new Set([
@@ -145,18 +158,40 @@ export function askView(tool: string, said: JsonObject, draft?: JsonObject): Ask
   return reason === undefined ? view : { ...view, why: reason };
 }
 
-/** Each change to the text about how the owner decides, as it would be made. */
-export function editsText(edits: ReadonlyArray<Edit>): string {
-  return edits
+const changes = (
+  edits: ReadonlyArray<Edit>,
+  label: (name: string) => string,
+  kept: (text: string) => string,
+  gone: (text: string) => string,
+): string =>
+  edits
     .map(({ old, new: added }) =>
       old === undefined
-        ? `Add:\n${added ?? ""}`
+        ? `${label("Add")}${kept(added ?? "")}`
         : added === undefined
-          ? `Remove:\n${old.trim()}`
-          : `Replace:\n${old.trim()}\n\nWith:\n${added}`,
+          ? `${label("Remove")}${gone(old.trim())}`
+          : `${label("Replace")}${gone(old.trim())}\n\n${label("With")}${kept(added)}`,
     )
     .join("\n\n");
-}
+
+/** Markdown as it reads where nothing draws it: bold and italic without their marks, list items with a bullet. */
+export const unmarked = (markdown: string): string =>
+  markdown
+    .replaceAll(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, "$2")
+    .replaceAll(/(?<![\w*])\*(?=[^\s*])([^\n*]*?[^\s*])\*(?![\w*])/g, "$1")
+    .replaceAll(/^(\s*)[-*+] (?=\S)/gm, "$1• ");
+
+/** Each change to the text about how the owner decides, as it would be made. */
+export const editsText = (edits: ReadonlyArray<Edit>): string =>
+  changes(edits, (name) => `${name}:\n`, unmarked, unmarked);
+
+const editsMarkdown = (edits: ReadonlyArray<Edit>): string =>
+  changes(
+    edits,
+    (name) => `**${name}**\n\n`,
+    (text) => text,
+    (text) => text.replaceAll(/^/gm, "> "),
+  );
 
 function viewOfCall(tool: string, args: JsonObject, draft?: JsonObject): AskView {
   if (tool === "keep_secret") {
@@ -167,7 +202,7 @@ function viewOfCall(tool: string, args: JsonObject, draft?: JsonObject): AskView
     return {
       title: "Change what agents read about how you decide?",
       fields: [],
-      ...(Array.isArray(edits) && { body: editsText(edits) }),
+      ...(Array.isArray(edits) && { body: editsText(edits), rich: editsMarkdown(edits) }),
     };
   }
   if (tool === "agent_start" && typeof args["target"] === "string") {
@@ -229,7 +264,7 @@ function viewOfCall(tool: string, args: JsonObject, draft?: JsonObject): AskView
         return value === "" ? [] : [{ name: label, value }];
       }),
       ...mailFields(draft, args),
-      ...others.map(([key, value]) => ({ name: sentence(key), value: words(value) })),
+      ...others.map(([key, value]) => ({ name: sentence(key), value: readable(value) })),
       ...(typeof asked["answers"] === "string" &&
       asked["answers"] !== "" &&
       !(isLetter && GMAIL_ONCE.test(asked["answers"]))
@@ -495,7 +530,7 @@ function typing({ secret, site, reason, part, ...others }: JsonObject): AskView 
     title: `Type ${what} into ${normalizedSite}?`,
     fields: Object.entries(others).map(([key, value]) => ({
       name: sentence(key),
-      value: words(value),
+      value: readable(value),
     })),
     ...(reason !== undefined && { body: words(reason) }),
   };
@@ -520,6 +555,28 @@ function keeping({ site, name, kind, hosts, app, press, label }: JsonObject): As
     title: `Keep ${target} from ${normalizedSite}?`,
     fields,
   };
+}
+
+const isNested = (value: JsonObject[string]): value is JsonObject | Array<JsonObject[string]> =>
+  typeof value === "object" && value !== null && /^[[{]/.test(words(value));
+
+/** A value of any shape as lines a person reads: text as it is, with its own line breaks, and names instead of JSON. */
+export function readable(value: JsonObject[string]): string {
+  if (!isNested(value)) {
+    return words(value);
+  }
+  if (Array.isArray(value)) {
+    const items = value.map(readable);
+    return items.join(items.some((one) => one.includes("\n")) ? "\n\n" : "\n");
+  }
+  return Object.entries(value)
+    .map(([key, inner]) => {
+      const said = readable(inner);
+      return isNested(inner) || said.includes("\n")
+        ? `${sentence(key)}:\n${said.replaceAll(/^(?=.)/gm, "  ")}`
+        : `${sentence(key)}: ${said}`;
+    })
+    .join("\n");
 }
 
 function sentence(name: string): string {

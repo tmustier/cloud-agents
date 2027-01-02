@@ -6,6 +6,7 @@ import { PART_SIZE } from "../src/upload-parts.ts";
 import type { BegunUpload, UploadedPart } from "../src/upload-parts.ts";
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
+import type { AskView } from "../src/ask-view.ts";
 import type { MailEdit } from "../src/mail-edit.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
 import type { UserRecord } from "../src/auth.ts";
@@ -363,6 +364,8 @@ export type Approval = {
   tool: string;
   arguments: JsonObject;
   draft?: JsonObject;
+  /** The card as the Worker draws it, which knows tools that a page opened before a release doesn't. */
+  view?: AskView;
   until: number;
 };
 

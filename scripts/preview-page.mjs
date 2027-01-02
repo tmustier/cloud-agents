@@ -8,6 +8,7 @@
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 // PREVIEW_SAID=8000000 has that many characters said in the threads, from the messages of commits, for how fast Search is with them.
 // PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js. PREVIEW_IPHONE=misreports also has it say wrong heights of the keyboard once it was turned, as a real one does.
+// PREVIEW_APPROVAL=call.json makes the first approval a call of the `tool` with the `arguments` in that file, to look at its card.
 // PREVIEW_HEAD=file.html puts that file at the start of the page's head, to try the page with a script or a style of one's own.
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,6 +20,7 @@ import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { parentPort, workerData } from "node:worker_threads";
 import { automaticName } from "../src/agent-name.ts";
+import { askView } from "../src/ask-view.ts";
 import { APPS, directory, SERVICES } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
 import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
@@ -35,6 +37,8 @@ import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
+const withViews = (asks) =>
+  asks.map((one) => ({ ...one, view: askView(one.tool, one.arguments, one.draft) }));
 const port = Number(process.argv[2] ?? 4173);
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
@@ -1084,6 +1088,14 @@ let approvals = [
     until: now + 15 * HOUR,
   },
 ];
+
+if (process.env.PREVIEW_APPROVAL !== undefined) {
+  Object.assign(
+    approvals[0],
+    { draft: undefined },
+    JSON.parse(readFileSync(process.env.PREVIEW_APPROVAL, "utf8")),
+  );
+}
 
 function decide(key, { agentId }) {
   approvals = approvals.filter((one) => one.key !== key || one.agentId !== agentId);
@@ -2386,7 +2398,9 @@ function listSince(since) {
     ...(ids !== undefined && { delta: true }),
     ...(removed?.length && { removed }),
     agents: ids === undefined ? [...rows.values()] : ids.flatMap((id) => rows.get(id) ?? []),
-    ...((ids === undefined || String(approvalsVersion) !== approvalsAt) && { approvals }),
+    ...((ids === undefined || String(approvalsVersion) !== approvalsAt) && {
+      approvals: withViews(approvals),
+    }),
   };
 }
 let timesRead = 0;
@@ -3935,7 +3949,7 @@ async function answer(method, path, body, query) {
     if (method === "POST" && body.reason?.includes("fail")) {
       return undefined;
     }
-    return method === "GET" ? approvals : decide(id, body);
+    return method === "GET" ? withViews(approvals) : decide(id, body);
   }
   if (kind === "drafts") {
     const versions = drafts.get(id) ?? new Map();
