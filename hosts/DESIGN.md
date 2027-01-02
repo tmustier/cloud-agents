@@ -49,16 +49,16 @@ Three servers and 10,000 agents are agent defaults, not requested. One server is
 
 The first column of results is the one-server spike; the second is what is built now, run as three servers.
 
-|                                 | Cloudflare | One-server spike                   | Now, three servers                                                    |
-| ------------------------------- | ---------- | ---------------------------------- | --------------------------------------------------------------------- |
-| 1 One live copy                 | yes        | only while servers replace whole   | yes: an agent's own log says who has it                               |
-| 2 Nothing confirmed is lost     | yes        | yes: 0 of 1,430                    | yes: see "Trials" below                                               |
-| 3 Reached by name from anywhere | yes        | no: inside one program             | yes: the whole suite goes in through a server picked at random        |
-| 4 Wake-ups fire                 | yes        | on one server                      | yes: a dead server's list is taken over, its agents woken             |
-| 5 Any number of servers         | yes        | no                                 | yes for more, fewer and killed; replacing one by one is not a test yet |
-| 6 Rest costs nothing            | yes        | no: about 2 MB each, for good      | yes: 10,011 agents at rest, memory back to where it began             |
-| 7 Secrets stay outside          | yes        | same code; E2B, Sailbox not tried  | unchanged                                                             |
-| 8 Says what it can't do         | not needed | no: the core assumes Cloudflare    | not started                                                           |
+|                                 | Cloudflare | One-server spike                  | Now, three servers                                                     |
+| ------------------------------- | ---------- | --------------------------------- | ---------------------------------------------------------------------- |
+| 1 One live copy                 | yes        | only while servers replace whole  | yes: an agent's own log says who has it                                |
+| 2 Nothing confirmed is lost     | yes        | yes: 0 of 1,430                   | yes: see "Trials" below                                                |
+| 3 Reached by name from anywhere | yes        | no: inside one program            | yes: the whole suite goes in through a server picked at random         |
+| 4 Wake-ups fire                 | yes        | on one server                     | yes: a dead server's list is taken over, its agents woken              |
+| 5 Any number of servers         | yes        | no                                | yes for more, fewer and killed; replacing one by one is not a test yet |
+| 6 Rest costs nothing            | yes        | no: about 2 MB each, for good     | yes: 10,011 agents at rest, memory back to where it began              |
+| 7 Secrets stay outside          | yes        | same code; E2B, Sailbox not tried | unchanged                                                              |
+| 8 Says what it can't do         | not needed | no: the core assumes Cloudflare   | not started                                                            |
 
 ## The design
 
@@ -153,6 +153,45 @@ statements at the end of every call, cost 10%.
 The last three rows are in the server and its build, and hold on Cloudflare too; they were measured on a copy of the
 build and are not done. Below Node's 10 MB a program of its own can't go: for less, setups have to share one.
 
+## Trials on three servers
+
+All on one machine, with a stand-in model; Postgres, and S3 as served by versitygw from a local disk.
+
+| Trial                                                                                        | What was done                                     | Result                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The whole offline suite, every request through a server picked at random                     | 290 tests                                         | Postgres 288, S3 286, one server with its own disk 290. The rest: archiving refused as busy (issue 30, 1 to 3 tests), a child asked while it starts (issue 44), and one test that timed out under load and passes alone.                                          |
+| A server killed at random, its disk deleted, a new one started; agents started all the while | 200 kills, 2,725 agents whose start was confirmed | 0 missing, 0 never finished, 0 with a wrong transcript. 20 ended as failed: their read of the credential was in flight to the killed server (issue 60). The last confirmed agent answered again through another server in a median of 48 to 135 ms, at worst 4 s. |
+| A server frozen, so that it neither answers nor closes its connections, then let go          | 20 freezes, 1,257 agents                          | 0 missing, 0 wrong. Every frozen server ended itself when it woke and found its list taken. An agent on the frozen server answered again after 5 to 10 s, which is the silence the others wait for.                                                               |
+| Agents run and left alone                                                                    | 10,011 agents                                     | Memory back to where it began 90 s later; a call wakes one in a median of 35 ms.                                                                                                                                                                                  |
+
+What the trials found and what was done about it:
+
+- **A reader could miss entries** while another server folded a log into a base (S3, Postgres and Rivet alike). Servers
+  then took each other for gone. Every store now has to pass a test for it.
+- **A server was taken for dead because an answer took long**: one still starting, or busy, or with a slow store
+  between. Now only proof counts (nobody listens at its address, or a later server does), or silence on both ways at
+  once: no sign of life in the store and no answer when asked directly, for 5 s (agent default, not requested).
+- **Calls to a frozen server waited for ever.** They end when it falls silent.
+- **The test machine's disk filled up** with the stand-in S3's files after some 40 trials. A server that can't store
+  keeps trying and ends itself once it loses its list; nothing was lost, and nothing cleans up after it either.
+
+## How fast
+
+An agent with five tool calls and a stand-in model, as the page sees it (`trials/speed.mjs`):
+
+|                                   | Before | Now     |
+| --------------------------------- | ------ | ------- |
+| One server, its own disk          | 103 ms | 95–101  |
+| One server, Postgres beside it    | 199 ms | 145 ms  |
+| Three servers, Postgres beside it | –      | 150–160 |
+| A call to another server          | 434 µs | 73 µs   |
+| Commits for 40 such agents        | 41,396 | 2,114   |
+| Writes to the server's own list   | 723    | 45      |
+
+What is left is the server's own work: about 2,240 SQL statements and 68 ms of its code for each such agent, on one
+processor. The host layer is about a quarter of the busy time. One insert into Postgres that is safe on disk takes
+0.53 ms here, and a tool call needs several.
+
 ## Known limits
 
 - Each owner's list, settings and sign-ins are one object, on Cloudflare too. More servers spread agents, not that.
@@ -161,9 +200,18 @@ build and are not done. Below Node's 10 MB a program of its own can't go: for le
 - An object with an open connection stays in memory: connections that outlive their object are not built.
 - Within one server all agents share a process. A fault there pauses them until another server has them.
 - A holder that was replaced can answer a question from its own copy until its next write or sign of life.
+- A call that was in flight to a server that died fails, as on Cloudflare, and the caller has to try again. Where the
+  core doesn't, an agent fails (issue 60).
+- A server that the store still hears but the other servers can't reach keeps its agents until it can be reached or
+  stops.
+- On S3 an agent's log is one small file for each entry until it is folded into a base: taking over an agent with 30
+  entries took 0.5 to 0.8 s on the busy test machine, against one question on Postgres.
 - Desktop, previews and dictation exist on Cloudflare alone until someone writes those parts.
 
 ## Not built, not known
 
-Everything under "What changes". Calls between servers and the sharing out of agents are the hard part. What hosted
-S3 or Postgres cost for each write is not measured.
+- Replacing servers one by one for a new version, as a test of its own: a server that leaves says so and its agents
+  move, but calls in flight to it are not waited for.
+- Promise 8, and the short list as a type the core is compiled against.
+- Hosted S3 or Postgres, real models, and servers on different machines: everything above ran on one machine.
+- Rivet as the store since the log changed.
