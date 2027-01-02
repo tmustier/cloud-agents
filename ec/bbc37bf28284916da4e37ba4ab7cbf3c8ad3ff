@@ -5,3 +5,5 @@
 2027-01-02T05:20:22Z test:offline passed on ecbbc37bf28284916da4e37ba4ab7cbf3c8ad3ff by dae2d743-23e4-4cf7-bd63-9148c4fe7463 in 3.1 min (https://github.com/tmustier/cloud-agents/actions/runs/53253119049)
 
 2027-01-02T05:20:24Z test:e2e passed on ecbbc37bf28284916da4e37ba4ab7cbf3c8ad3ff by dae2d743-23e4-4cf7-bd63-9148c4fe7463 in 3.2 min
+
+2027-01-02T05:20:43Z released on ecbbc37bf28284916da4e37ba4ab7cbf3c8ad3ff by dae2d743-23e4-4cf7-bd63-9148c4fe7463
