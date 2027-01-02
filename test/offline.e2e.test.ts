@@ -11124,7 +11124,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const pull = (px: number) =>
       page.run(`(() => {
         const list = document.querySelector(".list > .scroll");
-        Object.defineProperty(list, "scrollTop", { configurable: true, value: ${-px} });
+        Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: ${-px} });
         list.dispatchEvent(new Event("scroll"));
       })()`);
     const finger = (kind: string) =>
@@ -11189,6 +11189,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await tugs(false);
       await pull(0);
       await isOut(".cloud-button");
+
+      // Thomas, 2 January 2027: "now let it actually succeed in slowly sliding the menu back up".
+      await finger("touchstart");
+      await pull(120);
+      await isOut(".tugging");
+      await until(
+        `new DOMMatrix(getComputedStyle(document.querySelector(".list > .scroll")).transform).f < -60`,
+      );
+      await isOut(".tugging");
+      await isOut(".cloud-button");
+      await until(`(() => {
+        const list = document.querySelector(".list > .scroll");
+        const { transform, overflowY, marginBlockEnd } = getComputedStyle(list);
+        return [list.scrollTop, transform, overflowY, marginBlockEnd].join() === "0,none,auto,0px";
+      })()`);
+      await finger("touchend");
     });
   });
 

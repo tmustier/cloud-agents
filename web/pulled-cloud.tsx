@@ -4,6 +4,8 @@ import { Cloud, StrainingCloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { useReducedMotion } from "./hooks.ts";
 import { chase, flyHome, startle } from "./startle.ts";
+import { haul, springUp, wrest } from "./haul.ts";
+import type { Haul } from "./haul.ts";
 import { heave } from "./tug.ts";
 
 // agent-default (not a user rule): 2027-01-02 — how far the list is pulled down before the cloud notices, before it runs after the first heading and takes hold of it, how far back up it lets go, and how far down it leans back the most.
@@ -113,7 +115,7 @@ export function TuggingCloud() {
 
 /**
  * What the cloud does about a list that is pulled down. It `rests` in the bar, is `startled` there once the list is on
- * its way, `waits` with its eyes on it, `chases` it, `tugs` at its heading, and goes `home`.
+ * its way, `waits` with its eyes on it, `chases` it, `tugs` it back up by its heading, and goes `home`.
  */
 type Doing = "rests" | "startled" | "waits" | "chases" | "tugs" | "home";
 
@@ -147,12 +149,15 @@ export function PulledCloud({
     let pulled = 0;
     // A mouse or a trackpad doesn't say when it lets go.
     let isHeld = true;
+    let letGoAt = 0;
     let heading: HTMLElement | null = null;
     let grip: Place = { x: 0, y: 0, size: 0 };
     let home = grip;
     let chasedFrom = 0;
     let moving: Animation | undefined;
     let heaving: Array<Animation> = [];
+    let hauling: Haul | undefined;
+    let watching = 0;
     let leaning = "";
 
     const show = (what: "bar" | "list" | undefined) => {
@@ -163,6 +168,8 @@ export function PulledCloud({
       }
     };
     const isTaut = () => isHeld && pulled >= (doing === "waits" ? HOLDS_PX : LETS_GO_PX);
+    /** How far down the list still is, which is less than it is pulled once the cloud has won some of it. */
+    const down = () => Math.max(0, pulled - (hauling?.lifted() ?? 0));
     const measure = () => {
       const origin = place.getBoundingClientRect();
       heading = list.querySelector<HTMLElement>(".head h2 button");
@@ -212,7 +219,7 @@ export function PulledCloud({
       );
     };
     const lean = () => {
-      const taut = within((pulled - HOLDS_PX) / (TAUT_PX - HOLDS_PX));
+      const taut = within((down() - HOLDS_PX) / (TAUT_PX - HOLDS_PX));
       const next = leanAt(Math.round(taut * LEANS) / LEANS);
       // Not a custom property: what is in it would inherit that, and WebKit then works out each of its animations anew.
       if (next !== leaning) {
@@ -226,8 +233,33 @@ export function PulledCloud({
       tugging.style.transform = transformAt(grip);
       lean();
       show("list");
-      heaving = isStill ? [] : heave(tugging, heading);
+      if (!isStill) {
+        heaving = heave(tugging, heading);
+        hauling = haul(list);
+        watching = requestAnimationFrame(watch);
+      }
       look();
+    };
+    const watch = () => {
+      if (doing === "tugs") {
+        look();
+        watching = requestAnimationFrame(watch);
+      }
+    };
+    /** Takes the list from the finger where the cloud has it by now. */
+    const takeList = (since: number) => {
+      cancelAnimationFrame(watching);
+      const lifted = hauling?.lifted() ?? 0;
+      hauling?.stop();
+      hauling = undefined;
+      if (pulled <= lifted) {
+        wrest(list);
+      } else if (lifted > 0) {
+        springUp(list, pulled, lifted, since);
+      } else {
+        return;
+      }
+      pulled = 0;
     };
     const run = () => {
       doing = "chases";
@@ -238,12 +270,12 @@ export function PulledCloud({
         tug,
       );
     };
-    const goHome = () => {
+    const goHome = (since = 0) => {
       let pose: string;
       const from = new DOMMatrix();
       if (doing === "tugs") {
         const up = transformOf(tugging.querySelector(".hauls")).f;
-        from.setMatrixValue(transformAt({ ...grip, y: grip.y + pulled + up }));
+        from.setMatrixValue(transformAt({ ...grip, y: grip.y + down() + up }));
         pose = transformOf(leans)
           .multiply(transformOf(tugging.querySelector(".heaves")))
           .toString();
@@ -251,6 +283,7 @@ export function PulledCloud({
           one.cancel();
         }
         heaving = [];
+        takeList(since);
         leaning = "";
         leans.style.transform = "";
         if (up !== 0) {
@@ -307,10 +340,10 @@ export function PulledCloud({
           }
           return;
         case "tugs":
-          if (isTaut()) {
-            lean();
+          if (!isHeld || down() === 0 || (hauling === undefined && !isTaut())) {
+            goHome(performance.now() - letGoAt);
           } else {
-            goHome();
+            lean();
           }
           return;
         case "startled":
@@ -329,9 +362,10 @@ export function PulledCloud({
       isHeld = true;
       look();
     };
-    const lift = ({ touches }: TouchEvent) => {
+    const lift = ({ touches, timeStamp }: TouchEvent) => {
       if (touches.length === 0) {
         isHeld = false;
+        letGoAt = timeStamp;
         look();
       }
     };
@@ -347,6 +381,8 @@ export function PulledCloud({
       for (const one of heaving) {
         one.cancel();
       }
+      cancelAnimationFrame(watching);
+      hauling?.stop();
       rest();
     };
   }, [scroller, isStill]);
