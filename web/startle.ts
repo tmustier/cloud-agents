@@ -1,9 +1,9 @@
 /** The cloud of the bar as it notices that the list under it is pulled away, gets a fright, runs after it, and comes home. */
 
 // agent-default (not a user rule): 2027-01-02 — how long its eyes are on the list before it is startled, how long that takes, and how long it takes to the heading and back.
-const NOTICES_MS = 130;
-const STARTLED_MS = 520;
-const CHASE_MS = 360;
+const NOTICES_MS = 100;
+const STARTLED_MS = 390;
+const CHASE_MS = 240;
 const HOME_MS = 460;
 
 const STARTLED: Array<Keyframe> = [

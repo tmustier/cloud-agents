@@ -80,6 +80,14 @@ function gripOf(heading: HTMLElement | null, pulled: number, origin: DOMRect): P
   };
 }
 
+const Drop = () => (
+  <i>
+    <svg viewBox="0 0 9 9">
+      <path d="M0 0H4.5A4.5 4.5 0 1 1 0 4.5Z" />
+    </svg>
+  </i>
+);
+
 /** The cloud as it holds the first heading. It is in the list, as what is beside it comes after a finger on an iPhone. */
 export function TuggingCloud() {
   return (
@@ -93,6 +101,10 @@ export function TuggingCloud() {
         <span className="grip">
           <i />
           <i />
+        </span>
+        <span className="sweat">
+          <Drop />
+          <Drop />
         </span>
       </div>
     </div>

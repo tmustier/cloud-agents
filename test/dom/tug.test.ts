@@ -98,6 +98,20 @@ describe("the pull of the cloud that holds a heading", () => {
     expect(moves.flatMap(({ frames }) => frames).length).toBeLessThan(200);
   });
 
+  it("has each drop of sweat fly off without turning over, and begin anew unseen", () => {
+    const drops = moves.filter(({ part }) => part.matches(".sweat > i"));
+    expect(drops).toHaveLength(2);
+    for (const { frames } of drops) {
+      const turns = frames.map((frame) => numbersIn(frame)[2] ?? 0);
+      for (const [which, turned] of turns.slice(1).entries()) {
+        expect(Math.abs(turned - (turns[which] ?? 0))).toBeLessThan(90);
+      }
+      expect([frames.at(0)?.opacity, frames.at(-1)?.opacity]).toEqual([0, 0]);
+      const offsets = frames.map(({ offset }) => Number(offset));
+      expect(offsets).toEqual(offsets.toSorted((one, other) => one - other));
+    }
+  });
+
   it("shows one pair of eyes at a time", () => {
     for (const at of [0, 0.2, 0.3, 0.4, 0.7, 1]) {
       expect(shownAt(".open-eyes", at) + shownAt(".shut-eyes", at)).toBe(1);
