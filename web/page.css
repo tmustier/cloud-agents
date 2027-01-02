@@ -6649,6 +6649,10 @@ img[data-awaited] {
   color: var(--semantic-color-text-positive);
 }
 
+.step-fold .bullet:has(> .busy) {
+  justify-items: end;
+}
+
 .step-fold .bullet > svg {
   inline-size: 12px;
   block-size: 12px;
@@ -6702,7 +6706,7 @@ img[data-awaited] {
 }
 
 /* The typewriter face sits lower in its line, which would push the words beside it below the time at the end. */
-.step-fold .words > :is(.command, .place, .places) {
+.step-fold .words > * + :is(.command, .place, .places) {
   margin-block-start: -3px;
 }
 
