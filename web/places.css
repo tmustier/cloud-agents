@@ -104,8 +104,8 @@ main > .place {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   box-sizing: border-box;
+  position: relative;
   min-inline-size: 48px;
   padding-inline: 12px;
   border-radius: var(--round-full);
@@ -128,16 +128,20 @@ main > .place {
 }
 
 .place-switch .count {
-  min-inline-size: 22px;
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 0;
+  min-inline-size: 18px;
   box-sizing: border-box;
-  padding: 0 6px;
+  padding: 0 5px;
+  pointer-events: none;
   border-radius: var(--round-full);
   background: var(--asks);
   color: #1c1300;
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   font-weight: var(--strong);
-  line-height: 22px;
+  line-height: 18px;
   text-align: center;
 }
 
