@@ -153,7 +153,6 @@ import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
 import { REVISION } from "./revision";
-import { handleMcpHttp } from "./mcp/worker";
 import { readTimelineCursor } from "./timeline-view";
 
 export { Agent } from "./agent";
@@ -799,6 +798,7 @@ async function answerApi(
       if (askedIn !== undefined) {
         return json({ error: "not available here" }, 403);
       }
+      const { handleMcpHttp } = await import("./mcp/worker");
       return await handleMcpHttp(request, url, principal, env, (innerRequest, innerUrl) =>
         answerApi(innerRequest, innerUrl, principal, env, undefined),
       );

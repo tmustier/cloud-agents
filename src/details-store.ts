@@ -1,6 +1,6 @@
 import { parseAddress } from "./addresses";
 import type { SavedAddress } from "./addresses";
-import { changedDetails } from "./details";
+import { appliedDetails, phoneIn } from "./details";
 import type { Details } from "./details";
 import { isJsonObject, parseJsonObject } from "./parse";
 
@@ -21,11 +21,15 @@ export class DetailsStore {
     const [row] = this.#sql
       .exec<{ details: string }>("SELECT details FROM owner_details")
       .toArray();
-    return changedDetails({ addresses: [] }, row === undefined ? {} : parseJsonObject(row.details));
+    return appliedDetails({ addresses: [] }, row === undefined ? {} : parseJsonObject(row.details));
   }
 
-  change(change: unknown): Details {
-    const details = changedDetails(this.get(), change);
+  async change(change: unknown): Promise<Details> {
+    return this.#apply(change, await phoneIn(change));
+  }
+
+  #apply(change: unknown, phone?: string): Details {
+    const details = appliedDetails(this.get(), change, phone);
     this.#sql.exec(
       "INSERT INTO owner_details (id, details) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET details = excluded.details",
       JSON.stringify(details),
@@ -53,7 +57,7 @@ export class DetailsStore {
           address,
         };
         if (same === undefined) {
-          this.change({ addresses: [...addresses, saved] });
+          this.#apply({ addresses: [...addresses, saved] });
         }
         use["billing"] = saved.id;
       }
