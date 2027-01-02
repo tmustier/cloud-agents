@@ -35,7 +35,11 @@ export function checkMiddle(): Array<string> {
     const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
     const lines: Array<DOMRect> = [];
     for (let text = texts.nextNode(); text !== null; text = texts.nextNode()) {
-      if (text.nodeValue?.trim() && text.parentElement && visible(text.parentElement)) {
+      if (
+        text.nodeValue?.trim() &&
+        text.parentElement?.closest(".sr-only") === null &&
+        visible(text.parentElement)
+      ) {
         range.selectNodeContents(text);
         lines.push(...range.getClientRects());
       }

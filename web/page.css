@@ -10750,7 +10750,10 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 .tabs button {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
   min-block-size: 32px;
   padding-inline: 12px;
   border-radius: var(--round-full);
@@ -10759,6 +10762,11 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   transition:
     var(--press),
     color var(--semantic-transition-feedback);
+}
+
+.tabs button > svg {
+  inline-size: 20px;
+  block-size: 20px;
 }
 
 .tabs button[aria-current] {
