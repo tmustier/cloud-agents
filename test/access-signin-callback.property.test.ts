@@ -214,14 +214,14 @@ it("persists GmailSenders invalid_grant revocation and enforces senderAsk TTL", 
   try {
     expect(senders.stateOf("gmail")).toBe("active");
     const first = await senders.token("gmail");
-    expect(first).toEqual({ problem: expect.stringContaining("Google ended") });
+    expect(first).toEqual({ problem: expect.stringContaining("sign-in for sending has expired") });
     expect(tokenRequests).toBe(1);
     expect(senders.hasEnded("gmail")).toBe(true);
     expect(senders.stateOf("gmail")).toBe("revoked");
 
     // Subsequent calls short-circuit on the persisted revocation without hitting Google again.
     const second = await senders.token("gmail");
-    expect(second).toEqual({ problem: expect.stringContaining("Google ended") });
+    expect(second).toEqual({ problem: expect.stringContaining("sign-in for sending has expired") });
     expect(tokenRequests).toBe(1);
 
     // Expired senderAsk callbacks are rejected after SENDER_ASK_TTL_MS.
