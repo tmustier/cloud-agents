@@ -75,6 +75,9 @@ function faultsOf(root: ParentNode, anySize = false): Array<string> {
   }
 
   function faultOf(control: HTMLElement, off: number): string | undefined {
+    if (control.localName === "select" && getComputedStyle(control).appearance !== "none") {
+      return `${name(control)} is 29px high on an iPhone, which draws a menu itself`;
+    }
     const isInline =
       getComputedStyle(control).display === "inline" ||
       control.matches("p .link, p .inline, .agent-chip, .title .agent-link");
