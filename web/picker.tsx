@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useNarrow } from "./hooks.ts";
 import { boxWrittenIn, holdKeyboard } from "./keyboard.ts";
+import { LOW } from "./keyboard-room.ts";
 
 export type PickRow = {
   key: string;
@@ -53,8 +54,9 @@ export function Picker({
   const popup = useRef<HTMLDivElement>(null);
   const writtenIn = useRef<HTMLElement>(undefined);
   const focusedAtPress = useRef<HTMLElement>(undefined);
+  // A phone on its side has no room for a list above its keyboard.
   const searchIfWriting = () =>
-    keepsKeyboard && writtenIn.current !== undefined
+    keepsKeyboard && writtenIn.current !== undefined && document.documentElement.clientHeight >= LOW
       ? (popup.current?.querySelector("input") ?? undefined)
       : undefined;
   const change = (next: boolean) => {
