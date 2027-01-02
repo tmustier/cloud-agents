@@ -305,6 +305,16 @@ export async function openInChrome(
     }
     return { value: isJsonObject(result) ? result["value"] : undefined };
   };
+  // Chrome looks up a frame of another site under the mouse in what it last drew, and gives the mouse to the page around
+  // the frame while that is older than the layout. That page then gets the moves too, and none once the frame does.
+  const untilFrameTakesMouse = async (at: JsonObject) => {
+    for (let moves = 0, before = -1; moves !== before;) {
+      before = moves;
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+      moves = Number((await run("window.movesPastFrame")).value);
+    }
+    await run(`removeEventListener("mousemove", window.countMove, true)`);
+  };
   return {
     run,
     reload: async () => {
@@ -325,10 +335,21 @@ export async function openInChrome(
       const { value } = await run(`(() => {
         const element = document.querySelector(${JSON.stringify(selector)});
         element.scrollIntoView({ block: "center", behavior: "instant" });
-        const { x, y } = element.getBoundingClientRect();
-        return { x: x + 12, y: y + ${below} };
+        const { left, top } = element.getBoundingClientRect();
+        const [x, y] = [left + 12, top + ${below}];
+        const frame = document.elementFromPoint(x, y);
+        const isOnFrame = frame?.tagName === "IFRAME";
+        if (isOnFrame) {
+          window.movesPastFrame = 0;
+          window.countMove = ({ target }) => { window.movesPastFrame += Number(target === frame); };
+          addEventListener("mousemove", window.countMove, true);
+        }
+        return { x, y, isOnFrame };
       })()`);
-      const at = isJsonObject(value) ? value : {};
+      const { isOnFrame, ...at } = isJsonObject(value) ? value : {};
+      if (isOnFrame === true) {
+        await untilFrameTakesMouse(at);
+      }
       for (const type of ["mousePressed", "mouseReleased"]) {
         await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
       }

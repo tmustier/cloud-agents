@@ -1840,7 +1840,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
                 parent.postMessage([shown.id, shown.value.length, getComputedStyle(shown).webkitTextSecurity].join(" "), "*");
               }, 20);
             </script>`
-          : `<body style="margin:0"><iframe src="http://pay.localhost:${url.port}/" style="border:0;width:300px;height:60px"></iframe>
+          : `<body style="margin:0"><div style="height:1000px"></div><iframe src="http://pay.localhost:${url.port}/" style="border:0;width:300px;height:60px"></iframe>
             <button onclick="this.focus()">Next</button>
             <script>addEventListener("message", ({ data }) => { window.told = data; });</script>`,
       );
@@ -1861,7 +1861,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const tells = (what: string) =>
       vi.waitUntil(async () => (await page.run("window.told")).value === what, WAIT);
     await tells(" 0 none");
+    // Chrome then draws so late that a press sent as the frame scrolls into view would go to the page around it.
+    await page.slowDown(10);
     await page.pressAt("iframe", 20);
+    await page.slowDown(1);
     const run = spawn(process.execPath, ["--input-type=module", "-e", script]);
     run.stdin.end(
       JSON.stringify({
