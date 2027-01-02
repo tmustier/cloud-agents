@@ -7,3 +7,5 @@
 2027-01-02T04:37:47Z test:e2e passed on da78c8d5926a2977827038e2d1c9c97f9a848323 by 1c06eb17-df18-4149-86ce-62a88ef424d3 in 2.5 min
 
 2027-01-02T04:37:55Z test passed on da78c8d5926a2977827038e2d1c9c97f9a848323 by 1c06eb17-df18-4149-86ce-62a88ef424d3 in 2.2 min (https://github.com/tmustier/cloud-agents/actions/runs/53248938821)
+
+2027-01-02T04:37:55Z test:ui passed on da78c8d5926a2977827038e2d1c9c97f9a848323 by 1c06eb17-df18-4149-86ce-62a88ef424d3 in 2.5 min (https://github.com/tmustier/cloud-agents/actions/runs/53248938821)
