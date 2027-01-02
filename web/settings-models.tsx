@@ -9,6 +9,7 @@ import type { CustomApi } from "../src/own-providers.ts";
 import { mayHavePlan } from "../src/plan-limits.ts";
 import { answers } from "./answers.ts";
 import { api } from "./api.ts";
+import { canComeBack } from "./home-screen.tsx";
 import { signInsChanged, useAction } from "./hooks.ts";
 
 import { RowsCover } from "./in-order.tsx";
@@ -513,7 +514,7 @@ function SignIn({
       if (!isShown) {
         return;
       }
-      api.startLogin(provider, method).then(
+      api.startLogin(provider, method, !canComeBack).then(
         (first) => {
           started = first.id;
           if (isShown) {
@@ -614,6 +615,9 @@ function SignIn({
       {step.open !== undefined && (
         <>
           <Opens url={step.open.url} />
+          {step.comesBack && (
+            <p className="quiet">Sign in there, then come back. There’s nothing to copy.</p>
+          )}
           {(method === BY_LINK || LOOPBACK.test(step.ask?.placeholder ?? "")) && (
             <p className="quiet">The last page won’t load. Copy its address and paste it below.</p>
           )}
@@ -739,7 +743,14 @@ function Answer({
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      <Notice problem={action.problem} />
+      <Notice
+        problem={
+          action.problem ??
+          (ask.problem === undefined
+            ? undefined
+            : { text: ask.problem, signedOut: false, isHint: true })
+        }
+      />
       <div className="does">
         <Button
           type="submit"

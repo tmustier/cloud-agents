@@ -1,6 +1,6 @@
 import type { AuthInteraction } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";
-import { Logins, whyOf } from "../src/logins.ts";
+import { isModelSignIn, Logins, whyOf } from "../src/logins.ts";
 
 const WAYS = {
   type: "select" as const,
@@ -197,6 +197,95 @@ describe("a sign-in on the page", () => {
     now = 21 * 60 * 1000;
     expect(logins.step(third.id)).toBeUndefined();
     expect(ended).toEqual(["anthropic", "openrouter", "openrouter"]);
+  });
+
+  const OPENROUTER = "http://127.0.0.1:53211/oauth/callback/x";
+
+  /** As pi-ai signs in to OpenRouter: it listens on its own machine, or takes the address that was to lead there. */
+  async function byReturn({ prompt, notify }: AuthInteraction): Promise<void> {
+    notify({ type: "progress", message: `Listening on ${OPENROUTER}` });
+    notify({
+      type: "auth_url",
+      url: `https://openrouter.ai/auth?${new URLSearchParams({ callback_url: OPENROUTER, code_challenge: "c" })}`,
+    });
+    const pasted = await prompt({
+      type: "manual_code",
+      message: "Paste the redirect URL",
+      placeholder: OPENROUTER,
+    });
+    const code = URL.canParse(pasted) ? new URL(pasted).searchParams.get("code") : pasted;
+    if (code !== "right") {
+      throw new Error(code === null ? "Missing authorization code" : `Refused ${code}`);
+    }
+  }
+
+  const WAY_BACK = { url: "https://agents.example/connectors/callback", isOver: true };
+
+  it("has OpenRouter lead back here, so that there is no code to paste", async () => {
+    const logins = new Logins((_provider, interaction) => byReturn(interaction));
+    const begin = async () => {
+      const first = await logins.start("openrouter", undefined, WAY_BACK);
+      if (first.state !== "waiting" || first.open === undefined) {
+        throw new Error("The sign-in shows no link");
+      }
+      expect(first).toMatchObject({ comesBack: true });
+      expect(first.ask).toBeUndefined();
+      expect(first.note).toBeUndefined();
+      const link = new URL(first.open.url);
+      expect(link.searchParams.get("callback_url")).toBe(WAY_BACK.url);
+      expect(link.searchParams.get("code_challenge")).toBe("c");
+      return { id: first.id, state: link.searchParams.get("state") ?? "" };
+    };
+    const good = await begin();
+    const params = new URLSearchParams({ state: good.state, code: "right" });
+    expect(isModelSignIn(params)).toBe(true);
+    expect(
+      await logins.cameBack(new URLSearchParams({ state: "model-x", code: "right" })),
+    ).toBeUndefined();
+    expect(logins.step(good.id)?.state).toBe("waiting");
+    expect(await logins.cameBack(params)).toMatchObject({ step: { state: "done" }, isOver: true });
+    expect(logins.step(good.id)?.state).toBe("done");
+
+    const refused = await begin();
+    const wrong = new URLSearchParams({ state: refused.state, code: "wrong" });
+    expect((await logins.cameBack(wrong))?.step).toMatchObject({ error: "Refused [hidden]" });
+
+    const denied = await begin();
+    const no = new URLSearchParams({ state: denied.state, error: "access_denied" });
+    expect((await logins.cameBack(no))?.step).toMatchObject({ error: "access_denied" });
+
+    const ended = await begin();
+    logins.cancel(ended.id);
+    expect(
+      await logins.cameBack(new URLSearchParams({ state: ended.state, code: "right" })),
+    ).toBeUndefined();
+  });
+
+  it("keeps a sign-in open when the address pasted has no code in it", async () => {
+    const logins = new Logins((_provider, interaction) => byReturn(interaction));
+    const first = await logins.start("openai");
+    const link = first.state === "waiting" ? (first.open?.url ?? "") : "";
+    for (const pasted of [link, `${link}&code=true`, "https://openrouter.ai/keys", OPENROUTER]) {
+      const step = await logins.answer(first.id, pasted);
+      expect(step).toMatchObject({
+        state: "waiting",
+        ask: {
+          placeholder: OPENROUTER,
+          problem: expect.stringContaining("http://127.0.0.1:53211"),
+        },
+      });
+    }
+    expect(await logins.answer(first.id, `${OPENROUTER}?code=right`)).toMatchObject({
+      state: "done",
+    });
+
+    const claude = new Logins((_provider, interaction) => byCode(interaction));
+    const asked = await claude.start("anthropic");
+    expect(await claude.answer(asked.id, "https://provider.example/copy_code")).toMatchObject({
+      state: "waiting",
+      ask: { problem: expect.stringContaining("Paste the code shown") },
+    });
+    expect((await claude.answer(asked.id, "right"))?.state).toBe("done");
   });
 
   it("ignores late waiting notifications after reaching a terminal state", async () => {

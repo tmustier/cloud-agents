@@ -124,7 +124,7 @@ import {
 import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
-import { overdueAnswer, pairingPage, settingsPage } from "./sign-in-page";
+import { CALLBACK_PATH, overdueAnswer, pairingPage, settingsPage } from "./sign-in-page";
 import { accessTo, attentionFor, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
@@ -375,7 +375,7 @@ export default {
         },
       );
     }
-    if (url.pathname === "/connectors/callback") {
+    if (url.pathname === CALLBACK_PATH) {
       if (request.method !== "GET") {
         return new Response("Not found", { status: 404 });
       }
@@ -1209,7 +1209,11 @@ async function answerApi(
           return json({ error: "provider is required" }, 400);
         }
         const method = typeof body["method"] === "string" ? body["method"] : undefined;
-        return json(await control.startLogin(owner, body["provider"], method), 201);
+        const wayBack = {
+          url: `${publicOrigin(url, env)}${CALLBACK_PATH}`,
+          isOver: body["isOver"] === true,
+        };
+        return json(await control.startLogin(owner, body["provider"], method, wayBack), 201);
       }
       if (parts.length === 2 && loginId !== undefined) {
         if (request.method === "DELETE") {

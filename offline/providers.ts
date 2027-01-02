@@ -111,6 +111,12 @@ export async function answerProviders(request: Request): Promise<Response> {
   if (at === "auth.x.ai/oauth2/token") {
     return xai.token();
   }
+  if (at === "openrouter.ai/api/v1/auth/keys") {
+    const { code, code_verifier } = parseJsonObject(await request.text());
+    return code === "offline" && typeof code_verifier === "string"
+      ? Response.json({ key: KEY })
+      : Response.json({ error: { message: "Invalid code" } }, { status: 403 });
+  }
   if (at === "radius.pi.dev/v1/oauth/device") {
     return radius.device();
   }

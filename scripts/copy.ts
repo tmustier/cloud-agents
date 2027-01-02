@@ -12,6 +12,7 @@ const SOURCES = [
   "clients/pi-roam/*messages.ts",
   "src/notification-words.ts",
   "src/sign-in-page.ts",
+  "src/logins.ts",
   "src/portals.ts",
   "src/slack.ts",
   "src/gmail-senders.ts",

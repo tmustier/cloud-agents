@@ -116,7 +116,7 @@ import type { ConnectAsk } from "./connect-ask";
 import type { Kept, KeepIn, Purpose } from "./keep-secret";
 import { KeepTickets } from "./keep-tickets";
 import { SecretStore } from "./secret-store";
-import { settingsPage, signInAnswer } from "./sign-in-page";
+import { CALLBACK_PATH, overdueAnswer, settingsPage, signInAnswer } from "./sign-in-page";
 import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
 import {
   describeUse,
@@ -229,7 +229,8 @@ import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { earlierSizes, legacySize, rememberedSize, rememberSize } from "./sandbox-size";
 import type { SizeChoice, SizeSample } from "./sandbox-size";
-import { Logins } from "./logins";
+import { isModelSignIn, Logins } from "./logins";
+import type { WayBack } from "./logins";
 import type { LoginStep } from "./logins";
 import {
   customSignIn,
@@ -871,6 +872,7 @@ export class Control extends DurableObject<Env> {
       .use(this.#approvalAlerts)
       .use(this.#givenOnce)
       .use(this.#senders)
+      .use({ onRequest: ({ request }) => this.#modelSignInCameBack(request) })
       .use(this.connectors.mcp)
       .use(this.#watches)
       .use(this.#runnerWatches)
@@ -1330,8 +1332,39 @@ export class Control extends DurableObject<Env> {
     return id;
   }
 
-  startLogin(owner: string, provider: string, method?: string): Promise<LoginStep> {
-    return this.#loginsOf(owner).start(provider, method);
+  async startLogin(
+    owner: string,
+    provider: string,
+    method?: string,
+    wayBack?: WayBack,
+  ): Promise<LoginStep> {
+    const step = await this.#loginsOf(owner).start(provider, method, wayBack);
+    if (step.state === "waiting" && step.comesBack && step.open !== undefined) {
+      const state = new URL(step.open.url).searchParams.get("state") ?? "";
+      await exports.Directory.getByName("directory").registerOAuthState(state, owner);
+    }
+    return step;
+  }
+
+  async #modelSignInCameBack(request: Request): Promise<Response | undefined> {
+    const { pathname, searchParams } = new URL(request.url);
+    if (pathname !== CALLBACK_PATH || !isModelSignIn(searchParams)) {
+      return undefined;
+    }
+    const settings = settingsPage(this.env.DOMAIN);
+    const end = await this.#logins.get(this.#owner())?.cameBack(searchParams);
+    if (end === undefined) {
+      return overdueAnswer(request, settings);
+    }
+    const { step, isOver } = end;
+    const name = this.#provider(step.provider)?.name ?? step.provider;
+    return signInAnswer({
+      ...(step.state === "done"
+        ? { worked: true, title: `Signed in to ${name}`, detail: "Your agents can use its models." }
+        : { worked: false, title: `Couldn’t sign in to ${name}`, detail: step.error }),
+      settings,
+      isOver,
+    });
   }
 
   loginStep(owner: string, id: string): LoginStep | undefined {

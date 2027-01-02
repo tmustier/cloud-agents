@@ -3482,6 +3482,9 @@ function loginStep(id, provider, method) {
   } else if (provider === "anthropic") {
     step.open = { url: "https://claude.ai/oauth/authorize?client_id=preview" };
     step.ask = { message: "Paste the code from Claude", placeholder: "code#state", secret: true };
+  } else if (provider === "openrouter") {
+    step.open = { url: "https://openrouter.ai/auth?code_challenge=preview" };
+    step.comesBack = true;
   } else if (method === "browser") {
     step.open = { url: "https://auth.openai.com/oauth/authorize?client_id=preview" };
     step.ask = {

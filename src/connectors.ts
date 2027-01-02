@@ -43,6 +43,7 @@ import type {
 import { questionIn, wantsToAsk } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import { CALLBACK_PATH } from "./sign-in-page";
 
 export {
   CONNECTORS,
@@ -195,7 +196,7 @@ export class Connectors {
   }
 
   callbackUrl(): string {
-    return `${this.#origin()}/connectors/callback`;
+    return `${this.#origin()}${CALLBACK_PATH}`;
   }
 
   async connect(connector: Connector, bearer?: string): Promise<ConnectResult> {

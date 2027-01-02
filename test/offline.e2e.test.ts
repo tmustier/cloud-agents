@@ -4661,6 +4661,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
     }, WAIT);
 
+    const { json: started } = await worker.api("POST", "/logins", { provider: "openrouter" });
+    expect(started).toMatchObject({ state: "waiting", comesBack: true });
+    const link =
+      isJsonObject(started) && isJsonObject(started["open"]) ? String(started["open"]["url"]) : "";
+    const { searchParams } = new URL(link);
+    expect(searchParams.get("callback_url")).toBe(`${worker.url}/connectors/callback`);
+    const back = () =>
+      fetch(
+        `${worker.url}/connectors/callback?code=offline&state=${searchParams.get("state") ?? ""}`,
+      );
+    const ended = await back();
+    expect(ended.status).toBe(200);
+    expect(await ended.text()).toContain("Signed in to OpenRouter");
+    expect(await rows("/credentials")).toContainEqual(
+      expect.objectContaining({ provider: "openrouter", type: "oauth" }),
+    );
+    expect((await back()).status).toBe(400);
+    await worker.api("DELETE", "/credentials/openrouter");
+
     await signsIn("radius");
     expect(await offered("radius")).toEqual(["radius/only-on-the-list"]);
     await vi.waitFor(async () => {

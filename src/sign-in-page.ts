@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { EDGE, fluffOf } from "./cloud-shape.ts";
 
+/** Where every service and provider leads back to; the `state` with it says whose sign-in of what it was. */
+export const CALLBACK_PATH = "/connectors/callback";
+
 export type SignInEnd = {
   worked: boolean;
   title: string;

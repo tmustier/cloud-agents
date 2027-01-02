@@ -789,8 +789,8 @@ export const api = {
   disableMember: (owner: string) =>
     write<UserRecord>(`/users/${encodeURIComponent(owner)}`, {}, TIMEOUT_MS, "DELETE"),
   signIns: () => read<Array<SignInRow>>("/logins"),
-  startLogin: (provider: string, method?: string) =>
-    write<LoginStep>("/logins", { provider, method }, PROVIDER_TIMEOUT_MS),
+  startLogin: (provider: string, method: string | undefined, isOver: boolean) =>
+    write<LoginStep>("/logins", { provider, method, isOver }, PROVIDER_TIMEOUT_MS),
   loginStep: (id: string) => read<LoginStep>(`/logins/${id}`),
   answerLogin: (id: string, answer: string) =>
     write<LoginStep>(`/logins/${id}`, { answer }, PROVIDER_TIMEOUT_MS),

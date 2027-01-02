@@ -10,7 +10,7 @@ import {
 } from "./gmail-sender";
 import type { GmailSender, SenderAsk, SenderSetup } from "./gmail-sender";
 import { formatError } from "./parse";
-import { signInAnswer } from "./sign-in-page";
+import { CALLBACK_PATH, signInAnswer } from "./sign-in-page";
 import type { SignInEnd } from "./sign-in-page";
 import type { AskedBy, SignInNews } from "./sign-in-view";
 
@@ -106,7 +106,7 @@ export class GmailSenders implements DurableObjectCapability {
     const { kv, write, callbackUrl, settings, apps, tell } = this.#keep;
     const { pathname, searchParams } = new URL(request.url);
     const key = `${ASK}${searchParams.get("state") ?? ""}`;
-    const ask = pathname === "/connectors/callback" ? kv.get<SenderAsk>(key) : undefined;
+    const ask = pathname === CALLBACK_PATH ? kv.get<SenderAsk>(key) : undefined;
     if (ask === undefined) {
       return undefined;
     }

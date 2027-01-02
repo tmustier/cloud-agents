@@ -211,6 +211,15 @@ What you approve now goes out from ….
 Your Send button is on
 Your Send button isn’t set up
 
+## src/logins.ts
+
+Login cancelled
+No longer asked
+That address doesn’t contain a sign-in code. Finish signing in, then copy the address of the page that won’t load. It starts with ….
+That address doesn’t contain a sign-in code. Paste the code shown after you sign in.
+The provider didn’t return a sign-in code.
+The provider said: …
+
 ## src/notification-words.ts
 
 An agent has something for you. Sign in to see it.
@@ -1388,6 +1397,7 @@ Search providers
 Sign in
 Sign in again
 Sign in there and enter this code:
+Sign in there, then come back. There’s nothing to copy.
 Sign out
 Signed in
 The last page won’t load. Copy its address and paste it below.
