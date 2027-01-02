@@ -101,7 +101,7 @@ export function StartingContextFigures({ start }: { start: StartingContext }) {
                 message
               </th>
               <td>Not estimated</td>
-              <td />
+              <td>{percentText(undefined)}</td>
             </tr>
           )}
           {start.measured !== undefined && rest !== 0 && (
@@ -114,7 +114,7 @@ export function StartingContextFigures({ start }: { start: StartingContext }) {
           <tr>
             <th scope="row">{start.measured === undefined ? "Total" : "Total, measured"}</th>
             <td>{tokensText(total, start.measured !== undefined)}</td>
-            <td />
+            <td>{percentText(shareOf(total))}</td>
           </tr>
         </tbody>
       </Figures>

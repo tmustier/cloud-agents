@@ -1175,9 +1175,27 @@ describe.concurrent("ephemeral deployment e2e", () => {
     await expect
       .poll(() => read("/usage-report?days=1"), poll)
       .toMatchObject({ rows: expect.arrayContaining([expect.objectContaining({ agentId })]) });
-    expect(await read(`/agents/${agentId}/usage`)).toMatchObject({
+    const used = await read(`/agents/${agentId}/usage`);
+    expect(used).toMatchObject({
       models: expect.arrayContaining([expect.objectContaining({ requests: 1 })]),
+      start: {
+        parts: expect.arrayContaining([
+          expect.objectContaining({ kind: "platform", name: "preamble" }),
+          expect.objectContaining({ kind: "tools", name: "bash" }),
+          expect.objectContaining({ kind: "message", name: "first message" }),
+        ]),
+      },
     });
+    const start = isJsonObject(used) && isJsonObject(used["start"]) ? used["start"] : {};
+    const parts = Array.isArray(start["parts"]) ? start["parts"] : [];
+    const sum = parts.reduce(
+      (total: number, part) =>
+        total + (isJsonObject(part) && typeof part["tokens"] === "number" ? part["tokens"] : 0),
+      0,
+    );
+    // agent-default (not a user rule): 2027-01-02 — how far the parts' estimates may be from the provider's count: a tenth, where this agent's were 1.6% under Anthropic's 20,425 that day.
+    expect(sum / Number(start["measured"]), JSON.stringify(start)).toBeGreaterThan(0.9);
+    expect(sum / Number(start["measured"]), JSON.stringify(start)).toBeLessThan(1.1);
     expect(await read("/bills")).toMatchObject({ month: new Date().toISOString().slice(0, 7) });
     expect(await read("/limits")).toMatchObject({
       windows: expect.arrayContaining([expect.objectContaining({ hours: 168 })]),
