@@ -6,20 +6,22 @@ See [composing.md](composing.md) for the message box around these controls, [sen
 
 ## Summary
 
-Only one feature owns the microphone at a time (`web/microphone-owner.ts`). Starting a new recording or call stops the previous one. Opening a modal dialog, hiding the composer controls or navigating away ends a recording; a live call can continue when switching browser tabs, and a Codex Live call started on the new-agent screen hands off into the chat it starts.
+Only one feature owns the microphone at a time (`web/microphone-owner.ts`). Starting a new recording or call stops the previous one. Opening a modal dialog, hiding the composer controls or navigating away ends a recording; a live call can continue when switching browser tabs, and a Codex Live call started on the New thread screen hands off into the thread it starts.
 
 | Path | How it starts | What it sends | Needs Send? |
 | --- | --- | --- | --- |
 | **Dictate message** | Microphone button (models other than Astra) | Editable text inserted at the caret | Yes |
 | **Record voice message** | Microphone button (when model is GPT-6.3 Astra) | Uploaded WAV file chip (up to 25 MB / 8 min 40 sec) | Yes |
-| **Live voice (`pi-speech`)** | Tap phone button in a chat | Transcribed turns posted as follow-ups (or steers while an approval waits) | No |
-| **Codex Live** | Hold phone button 450 ms or Shift-click in a chat; tap phone button on New thread | Delegated tasks posted as steers; answers read back to the call | No |
+| **Live voice (`pi-speech`)** | Tap phone button in a thread | Transcribed turns posted as follow-ups (or steers while an approval waits) | No |
+| **Codex Live** | Hold phone button 450 ms or Shift-click in a thread; tap phone button on New thread | Delegated tasks posted as steers; answers read back to the call | No |
 | **Pull-to-talk** | Pull `+` left past 76 px and hold 500 ms | Transcribed task starts a new agent (or routes via `say` when "Any" project) | No |
 | **Read answer aloud** | Speaker button under an answer | Speaks the answer locally | — |
 
+Dictation and pull-to-talk spell the names of the owner's projects and threads, and the words they add under Settings → Voice, as they are written there (`src/dictation-names.ts`).
+
 ## The simple case
 
-The owner opens a chat and taps the phone button. The browser asks for microphone access if needed, unlocks audio playback inside the tap gesture, and connects to a per-agent `pi-speech` room on the Worker. The bar above the box shows an animated orb, a status ("Connecting voice…", then "Listening"), a mute toggle and **End**.
+The owner opens a thread and taps the phone button. The browser asks for microphone access if needed, unlocks audio playback inside the tap gesture, and connects to a per-agent `pi-speech` room on the Worker. The bar above the box shows an animated orb, a status ("Connecting voice…", then "Listening"), a mute toggle and **End**.
 
 The owner speaks: "Check why the nightly build failed." The status changes to "You’re speaking" and captions appear under **You**. After the configured silence pause, the transcribed words are sent to the agent. As the agent replies, its Markdown is stripped of code fences and tables and spoken sentence by sentence under **Agent** captions. Speaking over the agent—or tapping the orb, or saying "stop"—cuts playback immediately. Pressing **End** disconnects the room and returns the normal buttons.
 
@@ -44,7 +46,7 @@ stateDiagram-v2
     error --> connecting : tap orb ("Try voice again")
 ```
 
-**Starting.** Tapping the phone button in a chat starts a `SpeechSession` against the Worker's shared `Speech` Durable Object (`src/speech.ts`). The Durable Object boots the `pi-speech` container on demand (up to 30 s readiness timeout; unavailable in offline Workers without containers, returning 503). Each owner + agent pair gets a deterministic room name (`p2-ca-<hash>`). The page requests microphone capture (with noise suppression, mono, echo cancellation chosen by device list), acquires a screen wake lock when supported, and enables voice mode on the agent (`setVoiceMode(true, language)`), refreshing that TTL every 5 minutes while connected.
+**Starting.** Tapping the phone button in a thread starts a `SpeechSession` against the Worker's shared `Speech` Durable Object (`src/speech.ts`). The Durable Object boots the `pi-speech` container on demand (up to 30 s readiness timeout; unavailable in offline Workers without containers, returning 503). Each owner + agent pair gets a deterministic room name (`p2-ca-<hash>`). The page requests microphone capture (with noise suppression, mono, echo cancellation chosen by device list), acquires a screen wake lock when supported, and enables voice mode on the agent (`setVoiceMode(true, language)`), refreshing that TTL every 5 minutes while connected.
 
 **Listening and sending.** Microphone audio is resampled to 16 kHz PCM and streamed over the room WebSocket. When the user pauses for the configured silence duration (default from Voice settings, 0.3–2.0 s), the completed utterance is sent to the agent: as a follow-up normally, or as a steer if a tool call is waiting for approval.
 
@@ -68,17 +70,17 @@ When the selected model is GPT-6.3 Astra (`AUDIO_MODEL`), the microphone button 
 
 - **Size limit:** recordings larger than 25 MB (8 min 40 sec) are rejected with "Voice messages can be up to 8 min 40 sec (25 MB). Save this recording and attach a shorter clip." and offered for download via **Save recording** / **Discard**.
 - **Sending:** Send stays disabled until the WAV finishes uploading. Unlike ordinary file chips, the voice chip's filename is not inserted into the message text; if sent with no other words, the text becomes `"Listen to the attached voice message."`
-- **Model mismatch:** switching the chat's model away from GPT-6.3 Astra while a voice recording chip is in the box blocks Send until the chip is removed or the model is switched back.
+- **Model mismatch:** switching the thread's model away from GPT-6.3 Astra while a voice recording chip is in the box blocks Send until the chip is removed or the model is switched back.
 
 Source: `web/voice.tsx`, `web/record.ts`, `web/draft.ts` (`AUDIO_MODEL`, `toSend`), `src/audio.ts`.
 
 ### Codex Live calls
 
-Holding the phone button for 450 ms (moving no more than 12 px) and letting go, or Shift-clicking it in a chat—or tapping the phone button on the new-agent screen—starts a WebRTC call to OpenAI's Codex Live (`gpt-live-1.2-codex`, `src/voice.ts`). This requires an OpenAI Codex sign-in in Settings; without one, the Worker refuses with "Sign in to OpenAI Codex in Settings to use live voice."
+Holding the phone button for 450 ms (moving no more than 12 px) and letting go, or Shift-clicking it in a thread—or tapping the phone button on the New thread screen—starts a WebRTC call to OpenAI's Codex Live (`gpt-live-1.2-codex`, `src/voice.ts`). This requires an OpenAI Codex sign-in in Settings; without one, the Worker refuses with "Sign in to OpenAI Codex in Settings to use live voice."
 
 - **During the call:** the bar shows a live microphone level meter (turning into "No mic sound" if no audio is detected for 5 s), status, **You** and **Codex** captions, an **Enable sound** prompt if playback is blocked, and **Hang up**.
-- **Delegation and handoff:** Codex delegates tasks to the agent as steers, tagging each with an ID so `VoiceReplies` (`web/voice-replies.ts`) can relay progress and completed answers back into the call. A call started on the new-agent screen outlives that screen and hands off into the new chat as soon as the agent opens; if the destination is missing or read-only, the call hangs up.
-- **Ending:** pressing **Hang up**, navigating away from the chat (other than the new-agent handoff), opening a modal dialog, or signing out ends the call.
+- **Delegation and handoff:** Codex delegates tasks to the agent as steers, tagging each with an ID so `VoiceReplies` (`web/voice-replies.ts`) can relay progress and completed answers back into the call. A call started on the New thread screen outlives that screen and hands off into the new thread as soon as the agent opens; if the destination is missing or read-only, the call hangs up.
+- **Ending:** pressing **Hang up**, navigating away from the thread (other than the New thread handoff), opening a modal dialog, or signing out ends the call.
 
 Source: `src/voice.ts` (`liveCall`), `web/live-call.ts`, `web/voice-call.ts`, `web/voice-replies.ts`, `web/voice.tsx`.
 
@@ -116,7 +118,7 @@ Every completed agent answer has a "Read answer aloud" button (`web/read-aloud.t
 
 **What is kept, and where.** Voice preferences (voice, language, speed, pause) live in `localStorage` (`cloud-agents.voice-prefs`). Interrupted or failed recordings are held in page memory until saved or discarded. Uploaded WAV voice messages are stored in R2 like other attachments.
 
-**Notifications and unread.** Active voice calls mark read state according to the chat view; live voice updates the agent's voice-mode flag so the agent knows it is being heard rather than only read.
+**Notifications and unread.** Active voice calls mark read state according to the thread view; live voice updates the agent's voice-mode flag so the agent knows it is being heard rather than only read.
 
 ## Edge cases
 

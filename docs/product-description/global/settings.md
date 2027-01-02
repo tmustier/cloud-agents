@@ -43,7 +43,7 @@ Press an expandable row to reveal its controls. Press its heading again to fold 
 
 ### Becoming a run
 
-No chat run starts. Most forms submit with “Save”, “Add” or “Create”. Some choices, including a stored card’s billing address, a typed secret’s “Ask me each time” switch, a connection’s access level and the default sandbox provider, apply immediately at selection and show “· Saving…” while in flight. Opening a provider that has a subscription but no sign-in starts sign-in at once. Appearance and Voice preferences save locally on this device as they change.
+No agent starts work. Most forms submit with “Save”, “Add” or “Create”. Some choices, including a stored card’s billing address, a typed secret’s “Ask me each time” switch, a connection’s access level and the default sandbox provider, apply immediately at selection and show “· Saving…” while in flight. Opening a provider that has a subscription but no sign-in starts sign-in at once. Appearance and Voice preferences save locally on this device as they change.
 
 ### While the agent works
 
@@ -126,7 +126,7 @@ Source: `web/sandbox-picker.tsx`, `web/sandbox-choice.ts`, `src/sandbox-provider
 
 ### Shared links
 
-`/settings/links` lists the chats that anyone with their [public link](../chat/sharing.md#public-link) can read, newest first, with how much each shows. Opening one offers its address, “Share link” or “Copy link”, “Open thread” and “Delete link”, which asks again.
+`/settings/links` lists the threads that anyone with their [public link](../chat/sharing.md#public-link) can read, newest first, with how much each shows. Opening one offers its address, “Share link” or “Copy link”, “Open thread” and “Delete link”, which asks again.
 
 ### Chrome profiles
 
@@ -156,9 +156,11 @@ See [Notifications](notifications.md).
 
 ### Voice
 
-`/settings/voice` has Voice and Language selectors, Speed (0.70–1.50×) and Pause before sending (0.4–1.6 seconds). “Play a sample” becomes “Playing…” during playback and stops cleanly if the page is hidden or signed out. The note distinguishes tapping the phone in a chat to talk from holding it for Codex Live. Preferences belong to this browser, not a second phone, and remain usable offline.
+`/settings/voice` has Voice and Language selectors, Speed (0.70–1.50×) and Pause before sending (0.4–1.6 seconds). “Play a sample” becomes “Playing…” during playback and stops cleanly if the page is hidden or signed out. The note distinguishes tapping the phone in a thread to talk from holding it for Codex Live. Preferences belong to this browser, not a second phone, and remain usable offline.
 
-Source: `web/settings-voice.tsx`, `web/voice/prefs.ts`.
+Under Dictation, “Names and terms” holds words that dictation should spell the owner's way, separated by commas, up to 400 characters (agent default, not requested). They belong to the owner and hold on every device. Names of projects and those in the titles of the 300 latest threads are added without being listed.
+
+Source: `web/settings-voice.tsx`, `web/voice/prefs.ts`, `src/dictation-names.ts`.
 
 ### Platform keys
 
@@ -173,7 +175,7 @@ Source: `web/settings-keys.tsx`.
 | Variant | Set before | Changed during |
 | --- | --- | --- |
 | Device | Below 860 px: horizontal index above all parts. Wide: agent list and vertical index beside them. | The index changes position; the parts stay on the page. |
-| The agent’s state | No effect on the screen. A working agent gets a new or replaced secret at its next step; a removed sign-in, key or connection fails it at its next use, in its own chat. | Same. |
+| The agent’s state | No effect on the screen. A working agent gets a new or replaced secret at its next step; a removed sign-in, key or connection fails it at its next use, in its own thread. | Same. |
 | Whose agent | Everything here is the reader’s own. Another member’s agent that the reader prompts runs with its owner’s sign-ins, connections and secrets, not the reader’s. | Changing the workspace default affects future agents; a project change can affect existing agents; described in [chat/sharing.md](../chat/sharing.md). |
 | Kind of agent | Repository scope follows the starting repository, not project membership. | Changing projects does not change which repository supplied the secrets. |
 | Keys held | Enter submits a valid form. Escape disarms a risky action. | Fold an ordinary row to discard its inputs. |
