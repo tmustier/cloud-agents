@@ -53,3 +53,31 @@ export function cutOffBox(): string | null {
   }
   return null;
 }
+
+/** The message box being written in where a finger can scroll it away: each scroller around it taken to either end. */
+export function scrolledAway(): string | null {
+  const { activeElement: box } = document;
+  if (box === null || !box.matches(":is(.dock, .reply-box) [role='textbox']")) {
+    return null;
+  }
+  for (let up = box.parentElement; up !== null && up !== document.body; up = up.parentElement) {
+    const { overflowY } = getComputedStyle(up);
+    if (up.scrollHeight - up.clientHeight < 1 || !["auto", "scroll"].includes(overflowY)) {
+      continue;
+    }
+    const was = up.scrollTop;
+    for (const [end, top] of [
+      ["start", 0],
+      ["end", up.scrollHeight],
+    ] as const) {
+      up.scrollTo({ top, behavior: "instant" });
+      const cut = cutOffBox();
+      if (cut !== null) {
+        up.scrollTo({ top: was, behavior: "instant" });
+        return `${cut}, once ${up.className || up.tagName} was scrolled to its ${end}`;
+      }
+    }
+    up.scrollTo({ top: was, behavior: "instant" });
+  }
+  return null;
+}

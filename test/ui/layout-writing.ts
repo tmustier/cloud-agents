@@ -1,3 +1,4 @@
+import { scrolledAway } from "./cut-off-box.ts";
 import { keyboardTop } from "./keyboard-top.ts";
 import { outOfReach } from "./layout-controls.ts";
 
@@ -199,6 +200,10 @@ export async function checkWritten(): Promise<Array<string>> {
         found.push(`Written at ${Math.round(at)} under ${hit?.outerHTML.slice(0, 90)}`);
       }
     }
+  }
+  const away = scrolledAway();
+  if (away !== null) {
+    found.push(`Cut off: ${away}`);
   }
   const surface = field.closest("dialog, [role=dialog], :popover-open");
   const end = surface?.getBoundingClientRect().bottom ?? 0;

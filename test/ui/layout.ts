@@ -6,7 +6,7 @@ import { checkText } from "./layout-text.ts";
 import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
 import { answer, lists } from "./layout-data.ts";
-import { cutOffBox } from "./cut-off-box.ts";
+import { cutOffBox, scrolledAway } from "./cut-off-box.ts";
 import { checkCorners } from "./layout-corners.ts";
 import { checkInsets } from "./layout-insets.ts";
 import type { Device } from "./devices.ts";
@@ -214,7 +214,7 @@ function check() {
   if (keyboard && keyboardTop() >= innerHeight) {
     found.push("Keyboard never opened");
   }
-  const cutOff = keyboard ? cutOffBox() : null;
+  const cutOff = keyboard ? (cutOffBox() ?? scrolledAway()) : null;
   if (cutOff !== null) {
     found.push(`Cut off: ${cutOff}`);
   }
@@ -249,7 +249,7 @@ function checkWriting(): Array<string> {
   if (field === null || field === document.body || left >= innerHeight) {
     return ["Keyboard never opened"];
   }
-  const cutOff = cutOffBox();
+  const cutOff = cutOffBox() ?? scrolledAway();
   if (cutOff !== null) {
     return [`Cut off: ${cutOff}`];
   }

@@ -57,6 +57,13 @@ export const OPENED: ReadonlyArray<Written> = [
     draft: "And the second one?",
   },
   {
+    name: "Reply on a card that asks to fill in a form",
+    path: "/focus",
+    open: press("Next card", "Reply to Library loans"),
+    shows: ".reply-box [contenteditable]",
+    draft: "I signed in myself.",
+  },
+  {
     name: "Email to edit",
     path: "/a/approval",
     open: press("Show all or edit"),

@@ -1116,6 +1116,7 @@ main[data-place="focus"] .place-switch .count {
 }
 
 .focus-card > .what {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
