@@ -9,7 +9,7 @@ import { noWayOut, strandedFocus, wrongScreen } from "./on-screen.ts";
 import { watchDotFlights } from "./dot-flight.ts";
 import { DEVICES } from "./devices.ts";
 import { keyboardTop } from "./keyboard-top.ts";
-import { links, visit } from "./explore.ts";
+import { links, OVERLAY, visit } from "./explore.ts";
 import { leftMoving, swipe } from "./swipe.ts";
 import { followFrames, onReaderInput } from "./frames.ts";
 import { isFingerPress, resultOf } from "./press.ts";
@@ -661,8 +661,9 @@ const hiddenAnswer = extract(({ document }) =>
       return false;
     }
     const send = question.querySelector<HTMLButtonElement>(".own-words button");
+    const takesSeveral = question.matches("[data-several], :has([data-several])");
     return (
-      question.querySelector('[aria-pressed="true"]') !== null ||
+      (!takesSeveral && question.querySelector('[aria-pressed="true"]') !== null) ||
       (send !== null && send.disabled !== (input.value.trim() === ""))
     );
   }),
@@ -742,10 +743,13 @@ const overlappedLines = extract(({ document }) => {
 /** Thomas, 30 December 2026: two-line question overlapped the agent name after narrowing on iOS Safari. */
 export const rowLinesStayBelowNames = always(() => overlappedLines.current.length === 0);
 
+const BEHIND = `main[data-inside], ${OVERLAY}`;
+
 const plusOverRow = extract(({ document }) => {
   const plus = document.querySelector(".list .hold-new > button.new");
   const list = document.querySelector(".list > .scroll");
-  if (plus === null || list === null || document.querySelector("main[data-inside]") !== null) {
+  // Nobody reads the list behind a chat or a dialog, and the keyboard of Search leaves it a fraction of its room.
+  if (plus === null || list === null || document.querySelector(BEHIND) !== null) {
     return false;
   }
   if (list.querySelector(".row[data-open]:not([data-flip-ghost] *)") !== null) {

@@ -658,7 +658,12 @@ function Weighed({
   const finish = multiple ? onGoOn : onChoose;
   const hasAnswer = multiple && (reply?.text ?? "") !== "";
   return (
-    <div className="question weighed" role="group" aria-label={question}>
+    <div
+      className="question weighed"
+      role="group"
+      aria-label={question}
+      data-several={multiple ? "" : undefined}
+    >
       <h3>{question}</h3>
       {why !== undefined && !isWhyOfPick && <p>{why}</p>}
       {multiple && <p>Choose all that apply.</p>}

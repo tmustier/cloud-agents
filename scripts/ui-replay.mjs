@@ -15,12 +15,34 @@ const NARROW = 860;
 /** And below this height, as of a phone on its side. */
 const LOW = 500;
 
-export async function preview({ width, height }) {
+/** Has the clock of Node and of the page go on from `at`, as what there is to press says “In 3 hours” or “15:00”. */
+function clockFrom(at) {
+  const folder = mkdtempSync(join(tmpdir(), "ui-clock-"));
+  const script = `{
+    const Now = Date;
+    const past = ${Date.now() - at};
+    globalThis.Date = class Date extends Now {
+      constructor(...given) {
+        super(...(given.length === 0 ? [Now.now() - past] : given));
+      }
+      static now() {
+        return Now.now() - past;
+      }
+    };
+  }`;
+  const [server, page] = ["clock.mjs", "clock.html"].map((name) => join(folder, name));
+  writeFileSync(server, script);
+  writeFileSync(page, `<script>${script}</script>`);
+  return { NODE_OPTIONS: `--import ${server}`, PREVIEW_HEAD: page };
+}
+
+export async function preview({ width, height }, at) {
   const page = spawn(process.execPath, [join(root, "scripts/preview-page.mjs"), "0"], {
     cwd: root,
     env: {
       ...process.env,
       PREVIEW_MANY: "1",
+      ...(at !== undefined && clockFrom(at)),
       ...((width < NARROW || height < LOW) && { PREVIEW_IPHONE: "misreports" }),
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -76,7 +98,9 @@ async function recording(trace) {
   const steps = [];
   let from;
   let size;
-  for await (const { action, state, violations } of statesOf(trace)) {
+  let at;
+  for await (const { action, state, violations, timestamp } of statesOf(trace)) {
+    at ??= timestamp / 1000;
     const { pathname, hash } = new URL(state.url);
     if (action && !["Wait", "Settle", "ReplayComplete"].includes(nameOf(action))) {
       steps.push({ action: asTaken(action), from, size });
@@ -84,10 +108,10 @@ async function recording(trace) {
     from = pathname + hash;
     size = action?.SetViewport ?? size;
     if (violations.length > 0) {
-      return { steps, broke: violations.map(({ name }) => name) };
+      return { steps, at, broke: violations.map(({ name }) => name) };
     }
   }
-  return { steps, broke: [] };
+  return { steps, at, broke: [] };
 }
 
 const shownStep = ({ action }) => {
@@ -101,8 +125,8 @@ const shownStep = ({ action }) => {
 };
 
 /** Plays the steps `times` over in windows of their own, and says which rules each time broke. */
-async function play(steps, { times, size, folder }) {
-  const at = steps[0]?.from ?? "/";
+async function play(steps, { times, size, at, folder }) {
+  const from = steps[0]?.from ?? "/";
   const spec = join(folder, `steps-${steps.length}-${Date.now()}.ts`);
   writeFileSync(
     spec,
@@ -112,9 +136,10 @@ async function play(steps, { times, size, folder }) {
      export const useThePage = recorded(${JSON.stringify(steps.map(({ action }) => action))});`,
   );
   const { width, height } = steps[0]?.size ?? size;
-  const { page, url } = await preview(size);
   const results = [];
   const playOnce = async () => {
+    // One of its own, as what is answered or archived there is so for the next that opens it.
+    const { page, url } = await preview(size, at);
     const explorer = spawn(
       bombadil,
       ["browser", "test", "--headless", "--no-sandbox", "--no-screenshots"].concat(
@@ -122,7 +147,7 @@ async function play(steps, { times, size, folder }) {
         ["--time-limit", `${60 + steps.length * 2}s`, "--exit-on-violation"],
         ["--width", String(width), "--height", String(height)],
         ["--output-path", join(folder, `${Date.now()}-${results.length}-${Math.random()}.bin`)],
-        [new URL(at, url).href, spec],
+        [new URL(from, url).href, spec],
       ),
       { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
     );
@@ -133,6 +158,7 @@ async function play(steps, { times, size, folder }) {
       });
     }
     await once(explorer, "close");
+    page.kill();
     const parts = partsOf(said);
     const broken = parts.flatMap((text) => {
       const rule = RULE.exec(text)?.[1];
@@ -141,27 +167,26 @@ async function play(steps, { times, size, folder }) {
     if (broken.length === 0 && !said.includes(`${OVER} was violated`)) {
       throw new Error(`The replay ended early: ${said.slice(-1000)}`);
     }
-    return broken;
+    return {
+      broken,
+      missed: [...said.matchAll(/ NotThere\((.*)\)$/gm)].map(([, step]) => JSON.parse(step)),
+    };
   };
   let begun = 0;
   const windows = Math.min(times, Math.max(1, availableParallelism() - 1));
-  try {
-    await Promise.all(
-      Array.from({ length: windows }, async () => {
-        while (begun < times) {
-          begun++;
-          results.push(await playOnce());
-        }
-      }),
-    );
-  } finally {
-    page.kill();
-  }
+  await Promise.all(
+    Array.from({ length: windows }, async () => {
+      while (begun < times) {
+        begun++;
+        results.push(await playOnce());
+      }
+    }),
+  );
   return results;
 }
 
 const broke = (results, wanted) =>
-  results.filter((broken) =>
+  results.filter(({ broken }) =>
     broken.some(({ rule }) => wanted.length === 0 || wanted.includes(rule)),
   );
 
@@ -190,18 +215,30 @@ async function shorten(steps, wanted, how) {
 
 /** Returns whether the steps in the trace broke a rule again. */
 export async function replayTrace(trace, { times, width, height, isShort }) {
-  const { steps, broke: wanted } = await recording(trace);
+  const { steps, at, broke: wanted } = await recording(trace);
   const folder = mkdtempSync(join(tmpdir(), "ui-replay-"));
-  const how = { times, size: { width, height }, folder };
+  const how = { times, size: { width, height }, at, folder };
   console.log(
     `${steps.length} steps${wanted.length > 0 ? `, which broke ${wanted.join(", ")}` : " that broke nothing"}.`,
   );
   const kept = isShort ? await shorten(steps, wanted, how) : steps;
   const results = await play(kept, how);
   const again = broke(results, wanted);
-  const seen = new Map(results.flat().map(({ rule, found }) => [rule, found]));
+  const seen = new Map(
+    results.flatMap(({ broken }) => broken.map(({ rule, found }) => [rule, found])),
+  );
   for (const [rule, found] of seen) {
     console.log(`\n✗ ${rule}\n${found}`);
+  }
+  const missed = Map.groupBy(
+    results.flatMap((one) => one.missed),
+    (step) => step,
+  );
+  if (missed.size > 0) {
+    console.log("\nNot there, so left out:");
+    for (const [step, all] of missed) {
+      console.log(`  ${all.length} of ${results.length} times: ${step}`);
+    }
   }
   if (isShort) {
     console.log(`\nAt ${kept[0]?.from}:\n  ${kept.map(shownStep).join("\n  ")}`);

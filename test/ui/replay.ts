@@ -48,6 +48,11 @@ const settle = registerCustomAction("Settle", async () => {
 /** These do nothing without what they name, so they are worth a wait. The others can be done anywhere. */
 const NEEDS = new Set(["FingerPress", "FingerWrite", "WriteWords"]);
 
+/** Stands for a step in what Bombadil says, which has no other way to be told. */
+const missing = registerCustomAction("NotThere", (_document, _window, _step: string) =>
+  Promise.resolve(),
+);
+
 /** Of what a trace has, the explorer never types by key. */
 type Step = Exclude<Action, { TypeText: unknown }>;
 
@@ -76,15 +81,15 @@ export const replayGoesOn = always(() => !isOver.current);
 /**
  * The steps of a trace. Bombadil's own `--reproduce` ends at the first that the page doesn't offer at that moment, which
  * is a matter of milliseconds: three of four replays of one trace ended before half of it. Here a button has a moment to
- * come, and what never comes is left out.
+ * come, and what never comes is named and left out.
  */
 export function recorded(steps: ReadonlyArray<Step>) {
   const left = [...steps];
   const ending: Array<ActionTemplate> = ["Wait", settle(), "Wait", complete()];
   let looks = 0;
   return actions((): Array<ActionTemplate> => {
-    while (left[0] !== undefined) {
-      const [action] = left;
+    const [action] = left;
+    if (action !== undefined) {
       const name = wanted(action);
       const isThere = name === undefined || find(useThePage.generate(), name) !== undefined;
       if (!isThere && looks < LOOKS) {
@@ -93,9 +98,7 @@ export function recorded(steps: ReadonlyArray<Step>) {
       }
       left.shift();
       looks = 0;
-      if (isThere) {
-        return [action];
-      }
+      return [isThere ? action : missing(name)];
     }
     return [ending.shift() ?? "Wait"];
   });
