@@ -6788,7 +6788,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
           backAsItOpens: await goes("opens", back),
           backAsItCloses: await goes("closes", back),
           rowAsItOpens: await goes("opens", row),
-          switchAsItOpens: await goes("opens", () => document.querySelector('.place .place-switch a[href="/"]').click()),
           backAndCloses: await goes("opens", back, close),
           rowAndOpens: await goes("opens", row, press),
         };
@@ -6801,10 +6800,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
         backAsItOpens: goesOn,
         backAsItCloses: goesOn,
         rowAsItOpens: goesOn,
-        switchAsItOpens: goesOn,
         backAndCloses: goesOn,
         rowAndOpens: goesOn,
       });
+    });
+  });
+
+  it("shows one cloud when the bottom switch opens Threads as the menu opens on Focus", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 812 });
+    await during(async () => {
+      await until(`document.querySelector(".focus [data-menu-button]") !== null`);
+      await page.run(`document.querySelector(".focus [data-menu-button]").click()`);
+      await until(`document.querySelector('main[data-cloud-out="over"][data-menu]') !== null`);
+      await page.run(`document.querySelector('.focus .place-switch a[href="/"]').click()`);
+      await until(`document.querySelector('main[data-place="threads"]') !== null`);
+      const { value } =
+        await page.run(`Array.from(document.querySelectorAll(".menu-cloud, .list [data-cloud-home]"))
+        .filter(one => one.checkVisibility({ visibilityProperty: true }))
+        .map(one => one.className)`);
+      expect(value).toEqual(["menu-cloud"]);
     });
   });
 
