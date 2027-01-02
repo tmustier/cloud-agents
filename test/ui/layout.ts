@@ -84,7 +84,9 @@ function start(example: Example) {
 
 // agent-default (not a user rule): 2026-12-30 — let the last answer paint before measuring. A stalled preview fails rather than leaving the test running.
 const QUIET = 250;
-const TIMEOUT = 8000;
+// agent-default (not a user rule): 2027-01-02 — eight seconds of polling, excluding time Chrome spends descheduled on a busy runner.
+const POLL_MS = 40;
+const POLLS = 8000 / POLL_MS;
 const moves = (effect: AnimationEffect | null): effect is KeyframeEffect =>
   effect !== null && "target" in effect;
 const has = (selector: string) =>
@@ -92,9 +94,8 @@ const has = (selector: string) =>
     node.checkVisibility({ visibilityProperty: true }),
   );
 async function ready(expected?: string) {
-  const since = performance.now();
   let calmSince: number | undefined;
-  while (performance.now() - since < TIMEOUT) {
+  for (let poll = 0; poll < POLLS; poll++) {
     const mounted = document.querySelector("#root main, #root .sign-in .notice") !== null;
     const waiting = [
       ...document.querySelectorAll(
@@ -128,7 +129,7 @@ async function ready(expected?: string) {
       return;
     }
     await new Promise((done) => {
-      setTimeout(done, 40);
+      setTimeout(done, POLL_MS);
     });
   }
   throw new Error(
