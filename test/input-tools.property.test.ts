@@ -67,6 +67,8 @@ async function setup() {
     antigravityPlan: async () => undefined,
     fleetText: async () => "One",
     agentDetails: async () => "Owner",
+    howOwnerDecides: async () => ({ text: "", weekly: true }),
+    editHowOwnerDecides: async () => ({ text: "" }),
     agent: async (_owner: string, id: string) =>
       id === "self" ? record : id === "other" ? { ...record, id } : undefined,
     agentTree: async () => ["other"],
