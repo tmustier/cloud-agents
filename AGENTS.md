@@ -66,6 +66,7 @@ npm run test:ui     # explores the page like a finger for two minutes and says w
 npm run test:loads  # opens every screen while answers come late, and says what moved or loaded twice; no sign-in
 npm run test:layout # measures every screen, also on an iPhone's side, a Duo and iPads, about 5 minutes; no sign-in
 npm run page:cost   # what each screen costs while nobody touches it: how often it wakes and draws, why, and what it asks for
+npm run server:cost # what the server costs an isolate: what it loads at the start, how long workerd takes to start it, and its heap
 npm run speed:page  # how long the page keeps a slowed-down phone busy, with 900 agents and a long chat
 npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
 npm run phone       # an iPhone simulator to try the page on: tap, drag, type, record; its `compare` takes the same steps before and after a change
@@ -74,6 +75,7 @@ npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run test:e2e:delete # deletes the test copy the live tests kept in this checkout
 npm run fmt         # formats code with oxfmt via Vite+
 npm run copy        # writes docs/copy.txt, every string a person may read, after a change to copy
+npm run providers   # writes src/builtin-providers.ts, Pi's model providers, after an update of Pi
 ```
 
 In a cloud sandbox, run what takes minutes, such as `test:e2e`, with `wake: true` in the bash tool and end your turn once nothing else is left to do. The machine stays up for it, and one message brings the exit code, the duration and the end of the output. A program left behind with `&` has neither: its machine may stop under it, and nobody tells you.
