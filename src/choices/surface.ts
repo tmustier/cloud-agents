@@ -6,7 +6,6 @@ export type ChoiceSurface = {
   preamble: string;
   skills: string;
   tools: Array<Pick<ToolRegistration, "name" | "description" | "parameters" | "deferred">>;
-  /** `tool_search`'s description, which names the deferred tools of the platform. */
   search?: string;
 };
 
@@ -36,7 +35,6 @@ export function hasReference(surface: ChoiceSurface): boolean {
   );
 }
 
-/** A surface kept as JSON, such as the tools of an earlier release. Throws an Error when it isn't one. */
 export function parseSurface(raw: unknown): ChoiceSurface {
   if (!isJsonObject(raw) || !Array.isArray(raw["tools"])) {
     throw new Error("A surface has a preamble, skills and tools.");
