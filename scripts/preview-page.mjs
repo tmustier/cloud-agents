@@ -2002,6 +2002,33 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         14,
         `Two baptisms fit, and the third needs the county archive. **Sign in to it on my desktop** and I go on from there.
 
+The settlement papers say it in one line:
+
+> James Harris, cordwainer, son of William, now of this parish with his wife Ann.
+
+What speaks for each baptism:
+
+- **Wells, 1807:** the father is William, as in the papers
+  - The mother is Mary, who married him in 1798
+  - The clerk wrote the trade beside the name
+
+  - The page is torn below the date
+- **Wookey, 1809:** the father is John, and this James was buried the same year
+- **Cheddar, 1811:** only the index is online
+
+1. Read the page in the county archive
+2. Compare the hand with the marriage of 1798
+
+\`\`\`sh
+rg --ignore-case "harris|harries|harys" registers/wells-st-cuthbert-1798-1812.txt
+\`\`\`
+
+The years fit if the gap between two children is at most
+$$
+g = 1811 - 1806
+$$
+and the chance that both are his is $$p = 0.1$$ or less.
+
 How well each model read the registers:
 
 | Reader | Index entries found | Fathers matching | Stands alone on a name or date | Cost per page (API price, with agents) |
