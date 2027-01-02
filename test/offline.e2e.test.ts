@@ -275,6 +275,9 @@ const drinkQuestion = (question: string) =>
 const showLog = (data: JsonObject) =>
   `/ui ${JSON.stringify({ kind: "file", id: "log", data: { path: "log.txt", ...data } })}`;
 
+const codeLine = (words: string) =>
+  `[...document.querySelectorAll(".file-text > [data-line]")].find((one) => one.textContent.trim() === ${JSON.stringify(words)})`;
+
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   let build: string;
@@ -8134,7 +8137,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       name: "count.mjs",
       content: [
         "import { readFileSync } from 'node:fs';",
-        "const rows = readFileSync('found.csv', 'utf8').split('\\n'); for (const row of rows) { const [name, born] = row.split(','); if (born > 1800) { console.log(name, born) } }",
+        String.raw`const rows = readFileSync('found.csv', 'utf8').split('\n'); for (const row of rows) { const [name, born] = row.split(','); if (born > 1800) { console.log(name, born) } }`,
         "",
       ].join("\n"),
     };
@@ -8143,16 +8146,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
     await phone.during(async () => {
       await phone.press(".made a");
-      const line = (words: string) =>
-        `[...document.querySelectorAll(".file-text > [data-line]")].find((one) => one.textContent.trim() === ${JSON.stringify(words)})`;
-      await phone.until(`${line("const [name, born] = row.split(',');")} !== undefined`);
+      await phone.until(`${codeLine("const [name, born] = row.split(',');")} !== undefined`);
       expect(
         (await phone.page.run(`document.querySelector(".file-text").textContent`)).value,
       ).toContain("    console.log(name, born)\n  }\n}\n");
       await phone.until(
         `[...document.querySelectorAll(".file-text span")].some((one) => one.style.color.includes("code-string"))`,
       );
-      await phone.until(`(${line("if (born > 1800) {")}.click(), true)`);
+      await phone.until(`(${codeLine("if (born > 1800) {")}.click(), true)`);
       await phone.press(".file-dock button");
       await phone.until('document.activeElement?.matches(".file-dock textarea") === true');
       await phone.page.type("Or 1790?");

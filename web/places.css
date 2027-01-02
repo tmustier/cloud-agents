@@ -1176,7 +1176,7 @@ main > .place {
   }
 }
 
-.focus-card h2,
+.focus-card h2:where(:not(.answer *)),
 .focus-card :is(.approval:not([data-full]), .question) h3 {
   font-size: var(--text-title);
   font-weight: var(--stronger);
