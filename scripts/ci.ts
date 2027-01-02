@@ -1,7 +1,9 @@
 // npm run ci [-- check unit clients specs offline ui loads layout e2e|smoke] [--wait]
+// npm run ci -- ui offline --times 20 [--at <commit>]
 // npm run ci -- result [run] [--wait]
 // The first runs suites on GitHub's machines, on the files as they are here, committed or not. Without names it takes
-// those that AGENTS.md asks for after the changes since main. The second says what came of them.
+// those that AGENTS.md asks for after the changes since main. The second runs them over and over, which shows what fails
+// now and then, also on a commit from before. The last says what came of either.
 import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -22,10 +24,18 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { parseJob, readSuites, suiteOf } from "./ci-plan.ts";
 import type { Suite } from "./ci-plan.ts";
-import { fetchEvidence, isPublic, readIfThere, repositoryIn, startRun, stateOf } from "./ci-run.ts";
+import {
+  fetchEvidence,
+  isPublic,
+  readIfThere,
+  repositoryIn,
+  startRepeats,
+  startRun,
+  stateOf,
+} from "./ci-run.ts";
 import type { RunState } from "./ci-run.ts";
 import { casesIn, lookUp } from "./failing.ts";
-import { endOf, failuresIn, saveFailures, savedFailures, shown } from "./failures.ts";
+import { endOf, failuresIn, saveFailures, savedFailures, shown, tally } from "./failures.ts";
 import { suitesFor } from "./release-plan.ts";
 
 const LAST = ".wrangler/ci/last";
@@ -89,7 +99,9 @@ function suitesOfChanges(remote: string, sha: string): Array<Suite> {
   ];
 }
 
-async function start(names: ReadonlyArray<string>, waits: boolean): Promise<void> {
+type How = { times: number; at: string | undefined; waits: boolean };
+
+async function start(names: ReadonlyArray<string>, { times, at, waits }: How): Promise<void> {
   const remote = "origin";
   const { suites: named, live } = readSuites(names);
   const repo = repositoryIn(git(["config", `remote.${remote}.url`]));
@@ -102,15 +114,21 @@ async function start(names: ReadonlyArray<string>, waits: boolean): Promise<void
   if (leaks.status !== 0) {
     throw new Error(`Nothing was pushed: ${leaks.stdout}${leaks.stderr}`);
   }
-  const sha = commitAsIs();
+  if (times > 1 && live !== undefined) {
+    throw new Error("The live tests have one deployment, so they can't run many times at once.");
+  }
+  const sha = at === undefined ? commitAsIs() : git(["rev-parse", "--verify", `${at}^{commit}`]);
   const suites = names.length === 0 ? suitesOfChanges(remote, sha) : named;
-  const { id, url } = await startRun({ repo, remote, sha, suites, live });
+  const { id, url } =
+    times > 1
+      ? await startRepeats({ repo, remote, sha, suites, times })
+      : await startRun({ repo, remote, sha, suites, live });
   mkdirSync(".wrangler/ci", { recursive: true });
   writeFileSync(LAST, String(id));
   const head = git(["rev-parse", "HEAD"]);
   const untracked = git(["ls-files", "--others", "--exclude-standard"]).split("\n").filter(Boolean);
   say(`${[...suites, live].filter(Boolean).join(", ")} on ${sha.slice(0, 8)}: ${url}`);
-  if (sha !== head) {
+  if (at === undefined && sha !== head) {
     say("It has your uncommitted changes, in a commit that is on no branch of yours.");
   }
   if (untracked.length > 0) {
@@ -121,6 +139,10 @@ async function start(names: ReadonlyArray<string>, waits: boolean): Promise<void
   }
   if (waits) {
     await result(String(id), true);
+    return;
+  }
+  if (times > 1) {
+    say(`When it ended: npm run ci -- result ${id}`);
     return;
   }
   say(`Watch with github_watch: ${repo}@${sha}`);
@@ -153,6 +175,16 @@ function keep(folder: string, checks: string): string {
   return receipts;
 }
 
+/** How often each job failed of the times it ran. */
+function sayRates({ jobs }: RunState): void {
+  const byJob = Map.groupBy(jobs, ({ name }) => name.replace(/ · \d+$/, ""));
+  for (const [name, times] of byJob) {
+    const done = times.filter(({ passed }) => passed !== undefined);
+    const failed = done.filter(({ passed }) => passed === false).length;
+    say(`${failed === 0 ? "✓" : "✗"} ${name}: ${failed} of ${done.length} failed`);
+  }
+}
+
 async function result(given: string | undefined, waits: boolean): Promise<void> {
   const id = Number(given ?? readIfThere(LAST));
   const repo = repositoryIn(git(["config", "remote.origin.url"]));
@@ -169,17 +201,21 @@ async function result(given: string | undefined, waits: boolean): Promise<void> 
         : `${open.length} of ${state.jobs.length} still run`
     }`,
   );
-  for (const { name, passed, seconds } of state.jobs) {
+  for (const { name, passed, seconds } of state.isRepeated ? [] : state.jobs) {
     say(
       `${passed === undefined ? "…" : passed ? "✓" : "✗"} ${name}${seconds ? ` ${seconds} s` : ""}`,
     );
+  }
+  if (state.isRepeated) {
+    sayRates(state);
   }
   if (failed.length > 0) {
     const checks = process.env["CHECK_DIR"] ?? ".wrangler/checks";
     mkdirSync(checks, { recursive: true });
     const folders = await fetchEvidence(repo, id, resolve(".wrangler/ci", String(id)));
     const receipts = folders.map((folder) => keep(folder, checks)).join("");
-    say(`\n${shown(folders.flatMap(savedFailures))}`);
+    const failures = folders.map(savedFailures);
+    say(`\n${shown(state.isRepeated ? tally(failures) : failures.flat())}`);
     const red = receipts.split("\n").filter((line) => / failed \(\d+\)/.test(line));
     const known = await lookUp([...new Set(red.flatMap(casesIn))], red[0] ?? "");
     say(`\n${known.map((one) => `${one}\n`).join("")}Receipts and traces: ${checks}`);
@@ -245,12 +281,20 @@ if (import.meta.main) {
     } else {
       const { values, positionals } = parseArgs({
         allowPositionals: true,
-        options: { wait: { type: "boolean", default: false } },
+        options: {
+          wait: { type: "boolean", default: false },
+          times: { type: "string", default: "1" },
+          at: { type: "string" },
+        },
       });
       if (positionals[0] === "result") {
         await result(positionals[1], values.wait);
       } else {
-        await start(positionals, values.wait);
+        const times = Number(values.times);
+        if (!Number.isSafeInteger(times) || times < 1) {
+          throw new Error(`--times is ${values.times}; it has to be a number such as 20.`);
+        }
+        await start(positionals, { times, at: values.at, waits: values.wait });
       }
     }
   } catch (error) {

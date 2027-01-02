@@ -9,6 +9,7 @@ import { jobsFor, parseJob } from "./ci-plan.ts";
 import type { Job, Live, Suite } from "./ci-plan.ts";
 
 const WORKFLOW = "agent-ci.yml";
+const REPEATS = "repeats.yml";
 const PASSING = new Set(["success", "skipped", "neutral"]);
 const run = promisify(execFile);
 
@@ -35,38 +36,66 @@ export async function isPublic(repo: string): Promise<boolean> {
 
 export type Started = { id: number; url: string };
 
+/** Gives GitHub `sha`, which needn't be on a branch, only while `start` needs it there: machines ask for the commit. */
+async function withBranch(
+  remote: string,
+  sha: string,
+  start: (branch: string) => Promise<string>,
+): Promise<Started> {
+  const branch = `agent-ci/${sha}`;
+  await command("git", "push", "--quiet", "--force", remote, `${sha}:refs/heads/${branch}`);
+  let answer: string;
+  try {
+    answer = await start(branch);
+  } finally {
+    await command("git", "push", "--quiet", remote, "--delete", branch);
+  }
+  const { workflow_run_id: id, html_url: url } = parseJsonObject(answer);
+  return { id: Number(id), url: String(url) };
+}
+
+const dispatch = (repo: string, workflow: string, ref: string, inputs: Record<string, string>) =>
+  github(
+    `repos/${repo}/actions/workflows/${workflow}/dispatches`,
+    "-H",
+    "X-GitHub-Api-Version: 2026-03-10",
+    "-f",
+    `ref=${ref}`,
+    ...Object.entries(inputs).flatMap(([name, value]) => ["-f", `inputs[${name}]=${value}`]),
+  );
+
 /** Starts the suites on `sha`, which `repo` needn't have on a branch yet. */
-export async function startRun(of: {
+export const startRun = (of: {
   repo: string;
   remote: string;
   sha: string;
   suites: ReadonlyArray<Suite>;
   live?: Live | undefined;
-}): Promise<Started> {
-  const branch = `agent-ci/${of.sha}`;
-  await command("git", "push", "--quiet", "--force", of.remote, `${of.sha}:refs/heads/${branch}`);
-  const inputs = {
-    suites: of.suites.join(" ") || "none",
-    jobs: JSON.stringify(jobsFor(of.suites)),
-    live: of.live ?? "none",
-  };
-  let answer: string;
-  try {
-    answer = await github(
-      `repos/${of.repo}/actions/workflows/${WORKFLOW}/dispatches`,
-      "-H",
-      "X-GitHub-Api-Version: 2026-03-10",
-      "-f",
-      `ref=${branch}`,
-      ...Object.entries(inputs).flatMap(([name, value]) => ["-f", `inputs[${name}]=${value}`]),
-    );
-  } finally {
-    // GitHub needs it only to start the run, whose machines and restarts ask for the commit itself.
-    await command("git", "push", "--quiet", of.remote, "--delete", branch);
-  }
-  const { workflow_run_id: id, html_url: url } = parseJsonObject(answer);
-  return { id: Number(id), url: String(url) };
-}
+}): Promise<Started> =>
+  withBranch(of.remote, of.sha, (branch) =>
+    dispatch(of.repo, WORKFLOW, branch, {
+      suites: of.suites.join(" ") || "none",
+      jobs: JSON.stringify(jobsFor(of.suites)),
+      live: of.live ?? "none",
+    }),
+  );
+
+/** Runs the suites on `sha` so many times over, with the workflow of main, so that commits older than it can be asked. */
+export const startRepeats = (of: {
+  repo: string;
+  remote: string;
+  sha: string;
+  suites: ReadonlyArray<Suite>;
+  times: number;
+}): Promise<Started> =>
+  withBranch(of.remote, of.sha, () =>
+    dispatch(of.repo, REPEATS, "main", {
+      name: `${of.suites.join(" ")} · ${of.times} times on ${of.sha.slice(0, 8)}`,
+      sha: of.sha,
+      jobs: JSON.stringify(jobsFor(of.suites)),
+      times: JSON.stringify(Array.from({ length: of.times }, (_, at) => at + 1)),
+    }),
+  );
 
 /** The latest run on each commit that was asked for these suites, whether it has ended or not. */
 export async function runsOf(repo: string, sha: string): Promise<Array<Started>> {
@@ -88,6 +117,8 @@ export type JobState = {
 export type RunState = {
   sha: string;
   url: string;
+  /** Whether it is of `startRepeats`. */
+  isRepeated: boolean;
   isOver: boolean;
   passed: boolean;
   minutes: number;
@@ -99,21 +130,34 @@ const secondsBetween = (from: unknown, to: unknown) =>
     ? Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000))
     : 0;
 
+const PAGE = 100;
+
+async function jobsIn(repo: string, id: number): Promise<Array<JsonObject>> {
+  const found: Array<JsonObject> = [];
+  for (let page = 1; ; page++) {
+    const path = `repos/${repo}/actions/runs/${id}/jobs?per_page=${PAGE}&page=${page}`;
+    const jobs = objects(parseJsonObject(await github(path))["jobs"]);
+    found.push(...jobs);
+    if (jobs.length < PAGE) {
+      return found;
+    }
+  }
+}
+
 export async function stateOf(repo: string, id: number): Promise<RunState> {
-  const [of, listed] = (
-    await Promise.all([
-      github(`repos/${repo}/actions/runs/${id}`),
-      github(`repos/${repo}/actions/runs/${id}/jobs?per_page=100`),
-    ])
-  ).map((text) => parseJsonObject(text));
-  const isOver = of?.["status"] === "completed";
+  const [of, jobs] = await Promise.all([
+    github(`repos/${repo}/actions/runs/${id}`).then(parseJsonObject),
+    jobsIn(repo, id),
+  ]);
+  const isOver = of["status"] === "completed";
   return {
-    sha: String(of?.["head_sha"]),
-    url: String(of?.["html_url"]),
+    sha: String(of["head_sha"]),
+    url: String(of["html_url"]),
+    isRepeated: String(of["path"]).includes(REPEATS),
     isOver,
     passed: isOver && of["conclusion"] === "success",
-    minutes: Math.round(secondsBetween(of?.["run_started_at"], of?.["updated_at"]) / 6) / 10,
-    jobs: objects(listed?.["jobs"])
+    minutes: Math.round(secondsBetween(of["run_started_at"], of["updated_at"]) / 6) / 10,
+    jobs: jobs
       .filter((one) => one["conclusion"] !== "skipped")
       .map((one) => ({
         name: String(one["name"]).replace("tests / ", ""),

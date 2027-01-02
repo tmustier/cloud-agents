@@ -1,0 +1,38 @@
+name: Repeated tests
+run-name: Repeated tests · ${{ inputs.name }}
+
+# npm run ci -- <suites> --times <n>: which cases fail now and then on one commit. Apart from agent-ci.yml, whose runs
+# a release takes as the verdict on a commit.
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: What to call the run
+        type: string
+        required: true
+      sha:
+        description: The commit to test
+        type: string
+        required: true
+      jobs:
+        description: Jobs of scripts/ci-plan.ts, as a JSON list
+        type: string
+        default: '["ui 1/2", "ui 2/2"]'
+      times:
+        description: The numbers of the times each job runs, as a JSON list
+        type: string
+        default: "[1, 2, 3, 4, 5]"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/suites.yml
+    with:
+      sha: ${{ inputs.sha }}
+      jobs: ${{ inputs.jobs }}
+      times: ${{ inputs.times }}
+      # agent-default (not a user rule): 2027-01-02 — leaves most of the 47 machines seen at once to the runs that
+      # agents wait for.
+      parallel: 16

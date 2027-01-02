@@ -8,16 +8,30 @@ on:
         description: Jobs, as a JSON list
         type: string
         required: true
+      sha:
+        description: The commit to test, where it isn't the one of the run
+        type: string
+        default: ""
+      times:
+        description: The numbers of the times each job runs, as a JSON list
+        type: string
+        default: "[1]"
+      parallel:
+        description: How many machines at once
+        type: number
+        default: 256
 
 permissions:
   contents: read
 
 jobs:
   suite:
-    name: ${{ matrix.job }}
+    name: ${{ inputs.times == '[1]' && matrix.job || format('{0} · {1}', matrix.job, matrix.time) }}
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.parallel }}
       matrix:
+        time: ${{ fromJSON(inputs.times) }}
         job: ${{ fromJSON(inputs.jobs) }}
     runs-on: ubuntu-latest
     # agent-default (not a user rule): 2027-01-01 — several times what any job takes, as GitHub would let one that hangs run for six hours.
@@ -26,6 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ${{ inputs.sha || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .node-version
@@ -52,7 +67,8 @@ jobs:
         id: name
         env:
           JOB: ${{ matrix.job }}
-        run: echo "name=evidence-${JOB//[ \/]/-}" >> "$GITHUB_OUTPUT"
+          TIME: ${{ inputs.times == '[1]' && ' ' || format('-time-{0}', matrix.time) }}
+        run: echo "name=evidence-${JOB//[ \/]/-}${TIME% }" >> "$GITHUB_OUTPUT"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

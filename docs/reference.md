@@ -228,6 +228,8 @@ npm run ci             # the suites your changes call for, on GitHub Actions, in
 
 `npm run ci` takes the files as they are, committed or not, and starts `.github/workflows/agent-ci.yml` on them. `scripts/ci-plan.ts` says how many machines share each suite; each runs its part with `SHARD`, as `SHARD=2/4 npm run test:offline` does here. `npm run ci -- result` prints the failures of the last run with their errors. GitHub charges nothing for this in a public repository.
 
+`npm run ci -- offline --times 20` runs a suite so many times on the same commit, or with `--at <commit>` on another one, and `npm run ci -- result <run>` then says how often each case failed. That tells a case that fails now and then from one that a change broke, and shows whether a fix holds. It is a workflow of its own, `repeats.yml`, as a release takes the runs of `agent-ci.yml` for its verdict on a commit, and uses 16 machines at most.
+
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for contributor setup, Chrome requirements, and optional live tests (`npm run test:e2e`).
 
 To run a self-hosted hourly check on your own fork, set `CLOUD_AGENTS_REPO=<owner>/<repo>` and run [`scripts/hourly.sh`](../scripts/hourly.sh) from a local checkout (it runs your local `scripts/check-main.sh` against your configured repository; for a public one that reads the result of `.github/workflows/ci.yml`).

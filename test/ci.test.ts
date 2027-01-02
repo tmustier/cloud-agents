@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { ALL_SUITES, jobsFor, parseJob, readSuites, sayOfGitHub } from "../scripts/ci-plan.ts";
 import { verdictOn } from "../scripts/ci-run.ts";
-import { failuresIn } from "../scripts/failures.ts";
+import { failuresIn, tally } from "../scripts/failures.ts";
 import { ours, shard } from "../scripts/shard.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -194,10 +194,43 @@ it("starts without names what AGENTS.md calls the usual suites, from the page of
   expect(JSON.parse(jobs)).toEqual(jobsFor(["check", "unit", "offline"]));
 });
 
+it("runs suites many times over with the workflow of main, also on a commit from before", () => {
+  const first = git("rev-parse", "HEAD");
+  writeFileSync(join(dir, "here/web/app.ts"), "2\n");
+  git("commit", "--quiet", "-am", "second");
+  const { status, stdout, stderr } = ci(["ui", "--times", "3", "--at", "HEAD~"]);
+  expect(status, stderr).toBe(0);
+  expect(stdout).toContain("npm run ci -- result 7");
+  const asked = readFileSync(join(dir, "asked"), "utf8");
+  expect(asked).toContain("workflows/repeats.yml/dispatches");
+  expect(asked).toContain("ref=main\n");
+  expect(asked).toContain(`inputs[sha]=${first}`);
+  expect(asked).toContain("inputs[times]=[1,2,3]");
+  expect(readFileSync(join(dir, "tested"), "utf8")).toContain(first);
+  expect(git("ls-remote", "origin", "refs/heads/agent-ci/*")).toBe("");
+  expect(ci(["ui", "--times", "0"]).status).toBe(2);
+  expect(ci(["e2e", "--times", "2"]).status).toBe(2);
+  expect(parseJob("tests / ui 2/2 · 14")).toEqual(parseJob("ui 2/2"));
+});
+
+const layout = (folder: string) => ({
+  title: `Focus, iPad — /tmp/${folder}/Focus.png`,
+  text: "a",
+});
+
+it("counts on how many machines each case failed", () => {
+  const rule = { title: "nothingShakes", text: "b" };
+  expect(tally([[layout("x"), rule, rule], [], [layout("y")]])).toEqual([
+    { title: "2 × Focus, iPad", text: "a" },
+    { title: "1 × nothingShakes", text: "b" },
+  ]);
+});
+
 /** A run of `unit` of which two machines are to say how they did. */
 const state = (passes: Array<boolean | undefined>, isOver = false) => ({
   sha: "",
   url: "",
+  isRepeated: false,
   isOver,
   passed: false,
   minutes: 0,

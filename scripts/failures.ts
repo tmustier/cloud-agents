@@ -83,3 +83,21 @@ export const shown = (failures: ReadonlyArray<Failure>) =>
   [...new Set(failures.map(({ title, text }) => `### ${title}\n\n\`\`\`\n${text}\n\`\`\`\n`))].join(
     "\n",
   );
+
+/** Of suites that ran many times: how often each case failed, those that failed most first, each with one failure. */
+export function tally(machines: ReadonlyArray<ReadonlyArray<Failure>>): Array<Failure> {
+  const found = new Map<string, { times: number; text: string }>();
+  for (const failures of machines) {
+    const here = new Map(failures.map(({ title, text }) => [caseIn(title), text]));
+    for (const [title, text] of here) {
+      const { times = 0, text: first = text } = found.get(title) ?? {};
+      found.set(title, { times: times + 1, text: first });
+    }
+  }
+  return [...found]
+    .toSorted(([, a], [, b]) => b.times - a.times)
+    .map(([title, { times, text }]) => ({ title: `${times} × ${title}`, text }));
+}
+
+/** A failure of `test:layout` without the path of its picture, which each run has anew. */
+const caseIn = (title: string) => title.replace(/ — \/.*\.png$/, "");

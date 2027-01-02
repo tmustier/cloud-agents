@@ -56,6 +56,7 @@ When a rule is needed all the same, it goes in `src/agent-rules.ts`, with a mark
 - **While you edit**, run here what you are at: `npm run check`, `npx vp test run test/<file>.test.ts`, `npm run test:offline -- -t "<words of a test>"`.
 - **For whole suites**, `npm run ci`. It takes the files as they are here, committed or not (untracked ones aside, which it names), and picks the suites that the changes since `main` ask for; or name them: `npm run ci -- check unit offline`, and `ui loads layout` for the page, `clients` for Pi, `specs` for the models. Call `github_watch` on the `owner/repo@sha` it prints, and go on or end your turn.
 - **When the news says that something failed**, `npm run ci -- result` prints each failure once with its error, what is known of the case, and the time of each part. It puts receipts and traces in `.wrangler/checks`, where `npm run failing` and `test:ui -- --reproduce` find them. When all passed there is nothing to look up or clean up.
+- **When a case fails that your change doesn't explain**, `npm run ci -- <suite> --times 20 --at <commit>` runs it over and over on one commit, and `npm run ci -- result <run>` says how often each case failed.
 
 A private fork pays GitHub for these minutes; there, run the commands below instead. Live `e2e` or `smoke` on Actions needs a separate GitHub Actions test environment; without it use the sandbox sign-in below.
 

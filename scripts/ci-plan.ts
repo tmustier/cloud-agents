@@ -48,7 +48,7 @@ export function jobsFor(suites: ReadonlyArray<Suite>): Array<string> {
 export type Job = { suite: Suite; script: string; shard: string | undefined };
 
 export function parseJob(name: string): Job | undefined {
-  const [, suite = "", shard] = /^(?:tests \/ )?(\w+)(?: (\d+\/\d+))?$/.exec(name) ?? [];
+  const [, suite = "", shard] = /^(?:tests \/ )?(\w+)(?: (\d+\/\d+))?(?: · \d+)?$/.exec(name) ?? [];
   return isSuite(suite) ? { suite, script: SUITES[suite].script, shard } : undefined;
 }
 
