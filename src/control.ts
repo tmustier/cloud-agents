@@ -317,13 +317,9 @@ export type SpawnAgentInput = {
   repo?: string;
   profile?: ChromeProfile;
   network?: NetworkRoute;
-  /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
-  /** For an agent no other started, which goes where that one is. Default: its repository's project. */
   project?: string;
-  /** For an agent no other started, which is shared as that one is. Default: as its project says. */
   sharing?: Sharing;
-  /** How it is shared when neither `sharing` nor its project says. Default: private. */
   workspaceSharing?: Sharing;
 };
 
@@ -332,11 +328,10 @@ export type RegisteredRunnerResult = {
   token: string;
 };
 
-/** An account API token that can only read Cloudflare's analytics ("Account Analytics Read"). */
+// An account API token with only the "Account Analytics Read" permission.
 const CLOUDFLARE_KEY = "cloudflare-analytics";
-/** A fine-grained GitHub token that can only read the owner's plan ("Plan: Read"). */
+// A fine-grained GitHub token with only the "Plan: Read" permission.
 const GITHUB_BILLING_KEY = "github-billing";
-/** The login that agents deploy with, which can list the account's Workers. */
 const CLOUDFLARE_LOGIN = "cloudflare-deploy";
 const COSTS_STALE_MS = {
   // agent-default (not a user rule): 2026-12-26 — how old Cloudflare's and GitHub's figures may be when the Cost page opens.
@@ -393,13 +388,11 @@ async function readCloudflareApi(token: string, account: string, path: string) {
   return { result, total: typeof total === "number" ? total : undefined };
 }
 
-/** Whether what is used of the provider belongs to a subscription, rather than being billed by use. */
 const isPlan = ({ provider, subscription, signedIn }: SignInRow): boolean =>
   signedIn !== undefined &&
   mayHavePlan(provider, signedIn.type) &&
   (signedIn.type !== "oauth" || subscription !== undefined);
 
-/** Where the models that a provider listed are kept, by its id. */
 const CATALOGUE = "catalogue:";
 const PINS_ORDERED = "pinsOrdered";
 // agent-default (not a user rule): 2026-12-27 — how old a provider's list of models may get before it is asked again.
@@ -418,7 +411,6 @@ const PUSH_TIMEOUT_MS = 10_000;
 // agent-default (not a user rule): 2026-12-27 — how often listing agents checks for multi-day quiet agents to archive.
 const QUIET_CHECK_MS = 60_000;
 
-/** The providers that say what is left of a subscription when asked. The others only say it with an agent's answers. */
 const USAGE_READERS = {
   anthropic: claudeUsage,
   "openai-codex": chatGptUsage,
@@ -428,7 +420,6 @@ const USAGE_READERS = {
 };
 type Asked = keyof typeof USAGE_READERS;
 const ASKED: ReadonlyArray<Asked> = ["anthropic", "openai-codex", "opencode-go", "radius", "xai"];
-/** Asked even when agents just heard of the plan, for the limits of single models. */
 const HAS_MODEL_LIMITS: ReadonlySet<Asked> = new Set(["anthropic"]);
 // agent-default (not a user rule): 2026-12-28 — how old what a provider said of its plan may get.
 const PLAN_LIMITS_MS = 5 * 60_000;
@@ -444,10 +435,6 @@ const draftsDigest = (map: Record<string, string>): string => {
     : createHash("sha256").update(JSON.stringify(entries)).digest("base64url");
 };
 
-/**
- * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
- * R2 file index, Slack thread bindings, and sandbox egress logs.
- */
 // agent-default (not a user rule): 2027-01-01 — concurrent agent backup cleanup passes.
 async function runBackupPool(
   ids: ReadonlyArray<string>,
@@ -658,7 +645,6 @@ export class Control extends DurableObject<Env> {
   readonly #askedLimits = new Map<string, { at: number }>();
   readonly #unreadLimits = new Set<string>();
   readonly #refreshingRepositories = new Map<string, Promise<Array<RepositoryOption>>>();
-  /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
   readonly #listChanges = new ListChanges();
@@ -711,7 +697,6 @@ export class Control extends DurableObject<Env> {
   #readingGitHub: Promise<void> | undefined;
   #nextCostCheck = 0;
 
-  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
   revision(): string {
     return REVISION;
   }
@@ -1074,7 +1059,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** What a new agent of `owner` is told: the published file as it is now, or as it last was, and the owner's own. */
   async instructions(owner: string): Promise<Instructions> {
     if (this.env.SHARED_INSTRUCTIONS_URL !== "") {
       try {
@@ -1117,7 +1101,6 @@ export class Control extends DurableObject<Env> {
       );
   }
 
-  /** The providers `owner` can sign in to, and which they are signed in to. */
   signIns(owner: string): Array<SignInRow> {
     const stored = new Map(
       this.credentialInfo(owner).map((summary) => [summary.provider, summary]),
@@ -1127,7 +1110,6 @@ export class Control extends DurableObject<Env> {
       if (signedIn === undefined) {
         return signIn;
       }
-      // Kept as the CLI's files, which the page would call a key.
       return {
         ...signIn,
         signedIn: signIn.provider === ANTIGRAVITY ? { ...signedIn, type: "oauth" } : signedIn,
@@ -1181,10 +1163,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /**
-   * Keeps the files the Antigravity CLI holds `owner`'s sign-in in, base64 of a gzipped tar of them. Only their newest
-   * sign-in may store them, from its machine, or any sandbox could sign its owner in as somebody else.
-   */
   keepAntigravitySignIn(owner: string, agentId: string, files: string, ticket: string): boolean {
     if (!this.#signInTickets.allows(owner, ticket) || agentId !== signInMachine(owner)) {
       return false;
@@ -1193,7 +1171,6 @@ export class Control extends DurableObject<Env> {
     return true;
   }
 
-  /** Whether `agentId` or any ancestor in its spawn chain runs an Antigravity sandbox. */
   hasAntigravityLineage(owner: string, agentId: string): boolean {
     const visited = new Set<string>();
     let currentId: string | undefined = agentId;
@@ -1218,7 +1195,6 @@ export class Control extends DurableObject<Env> {
     return this.secret(owner, ANTIGRAVITY);
   }
 
-  /** The models of `owner`'s Antigravity plan, as far as they are known; undefined when they are not signed in. */
   antigravityPlan(owner: string): PlanModels | undefined {
     const { kv } = this.ctx.storage;
     return this.secret(owner, ANTIGRAVITY) === undefined
@@ -1228,7 +1204,6 @@ export class Control extends DurableObject<Env> {
         });
   }
 
-  /** Keeps what a session of the Antigravity CLI offers, which is surer than what the CLI printed at the sign-in. */
   setAntigravityPlan(plan: PlanModels): void {
     this.ctx.storage.kv.put("antigravityPlan", plan);
   }
@@ -1253,7 +1228,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** Has `provider` list its models again, if it does. What it listed before stays when it can't. */
   async #listModels(owner: string, provider: string): Promise<void> {
     const known = this.#provider(provider);
     if (known?.refreshModels === undefined) {
@@ -1274,7 +1248,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** What `owner`'s sign-ins say of the model providers, asking those again that listed their models a while ago. */
   ownProviders(owner: string): OwnProviders {
     const own: OwnProviders = { custom: this.#customProviders(), catalogues: {}, allowed: {} };
     const signedIn = new Set(this.credentialInfo(owner).map(({ provider }) => provider));
@@ -1301,7 +1274,6 @@ export class Control extends DurableObject<Env> {
     return own;
   }
 
-  /** Adds a model provider of the owner's own once it has listed its models with `key`, unless they named them. */
   async addProvider(
     owner: string,
     of: CustomProvider,
@@ -1333,7 +1305,6 @@ export class Control extends DurableObject<Env> {
     return { ...of, row: { ...customSignIn(of), signedIn } };
   }
 
-  /** Removes a model provider of the owner's own, with its key. */
   removeProvider(owner: string, id: string): void {
     const kept = this.#customProviders().filter((one) => one.id !== id);
     if (kept.length < this.#customProviders().length) {
@@ -1342,7 +1313,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** What a provider's sign-in knows this installation by, the same at every sign-in. */
   #deviceId(): string {
     const { kv } = this.ctx.storage;
     const id = kv.get<string>("deviceId") ?? crypto.randomUUID();
@@ -1350,7 +1320,6 @@ export class Control extends DurableObject<Env> {
     return id;
   }
 
-  /** Starts signing `owner` in to a model provider; the answer says what to do next. */
   startLogin(owner: string, provider: string, method?: string): Promise<LoginStep> {
     return this.#loginsOf(owner).start(provider, method);
   }
@@ -1367,10 +1336,8 @@ export class Control extends DurableObject<Env> {
     return this.#loginsOf(owner).cancel(id);
   }
 
-  /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
     if (provider === ANTIGRAVITY) {
-      // Only sandboxes get it, from Egress.
       return undefined;
     }
     const models = createModels({ credentials: this.#store(owner) });
@@ -1382,7 +1349,6 @@ export class Control extends DurableObject<Env> {
     return this.#read(owner, provider);
   }
 
-  /** Raw secret string for stateless Egress injection. */
   secret(owner: string, provider: string): string | undefined {
     const credential = this.#read(owner, provider);
     if (credential === undefined) {
@@ -1391,27 +1357,20 @@ export class Control extends DurableObject<Env> {
     return credential.type === "api_key" ? credential.key : credential.access;
   }
 
-  /** The same, renewing a sign-in that has run out first. */
   async renewedSecret(owner: string, provider: string): Promise<string | undefined> {
     await this.credential(owner, provider);
     return this.secret(owner, provider);
   }
 
-  /** Renewed OAuth access token only (undefined for API keys or signed-out providers). */
   async renewedOAuthSecret(owner: string, provider: string): Promise<string | undefined> {
     const credential = await this.credential(owner, provider);
     return credential?.type === "oauth" ? credential.access : undefined;
   }
 
-  /** For an `Agent` or a Worker from before `lendTestLogin`. */
   lendModelLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
     return this.lendTestLogin(owner, copy, agentId);
   }
 
-  /**
-   * Signs a test copy of this Worker in to Anthropic through this one (`model-proxy.ts`), so agents there can run without
-   * the owner's own sign-in. The copy is reached directly, so the token never passes through a sandbox.
-   */
   async lendTestLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
     const { worker } = copy;
     if (agentId !== undefined) {
@@ -1467,7 +1426,6 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  /** For the stateless Worker: the owner's sign-in for one request that a test copy makes with the token it was lent. */
   async useLentLogin(owner: string, token: string): Promise<LentUse> {
     const refusal = await this.#lentLogins.use(token, Date.now());
     if (refusal !== undefined) {
@@ -1481,7 +1439,6 @@ export class Control extends DurableObject<Env> {
     return { access, ...(typeof baseUrl === "string" && { baseUrl }) };
   }
 
-  /** For stateless Egress: ends what a test copy was lent, as when an agent deletes it. */
   revokeLentLogin(worker: string): void {
     this.#lentLogins.revoke(worker);
   }
@@ -1490,7 +1447,6 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.all();
   }
 
-  /** The secrets an agent in `repo` gets, or in none. */
   secretsFor(repo: string | undefined): Array<SecretSummary> {
     return this.#secrets.forRepo(repo);
   }
@@ -1525,7 +1481,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** A repository as GitHub spells it. One that has the secret already may be gone from there. */
   async #secretRepo(
     asked: string,
     had: ReadonlyArray<string>,
@@ -1555,14 +1510,12 @@ export class Control extends DurableObject<Env> {
     return isRemoved;
   }
 
-  /** A setup may have used a secret that has changed since. An empty name stands for every repository. */
   #forgetSetups(repos: ReadonlyArray<string>): void {
     for (const repo of repos.includes("") ? [undefined] : uniqueRepos(repos)) {
       this.#projectImages.forget(repo);
     }
   }
 
-  /** Whether the agent's sandbox has the code of its repository, whose secrets it gets only then. */
   setCheckedOut(agentId: string, isThere: boolean): void {
     this.ctx.storage.sql.exec(
       "UPDATE agents SET checkout_failed = ? WHERE id = ?",
@@ -1595,7 +1548,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** Its owner's details as the agent gets them, with what each of its cards is billed to. */
   agentDetails(agentId: string): string {
     const cards = this.#secrets
       .forAgent(agentId)
@@ -1605,7 +1557,6 @@ export class Control extends DurableObject<Env> {
     return detailsText(this.#details.get(), cards);
   }
 
-  /** What the agent may know of its secrets. */
   agentSecrets(agentId: string): Array<SecretSummary> {
     return this.#secrets.forAgent(agentId);
   }
@@ -1614,22 +1565,18 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.environmentVersion(agentId);
   }
 
-  /** For stateless Egress: the hosts whose requests from the agent's sandbox may get a secret. */
   agentSecretHosts(agentId: string): Array<string> {
     return secretHosts(this.#secrets.forAgent(agentId));
   }
 
-  /** For stateless Egress: what a request from the agent's sandbox gets. */
   agentSecretHeaders(agentId: string, host: string, path: string): Array<RequestHeader> {
     return secretHeaders(this.#secrets.valuesForAgent(agentId, false), { host, path });
   }
 
-  /** For stateless Egress: what the agent's sandbox has in its environment. */
   agentSecretExports(agentId: string): string {
     return secretExports(this.#secrets.valuesForAgent(agentId, false));
   }
 
-  /** For stateless Egress: reads a single non-typed secret value by name without exposing it to the agent. */
   agentSecretValue(agentId: string, name: string): string | undefined {
     const found = this.#secrets
       .valuesForAgent(agentId, false)
@@ -1637,10 +1584,6 @@ export class Control extends DurableObject<Env> {
     return found?.value;
   }
 
-  /**
-   * For an `Agent` whose owner approved typing the secret `name`, or one part of that card, into a page: what its
-   * sandbox trades for the value.
-   */
   typedSecretTicket(
     agentId: string,
     name: string,
@@ -1657,7 +1600,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** For stateless Egress: what a ticket stands for, once. */
   redeemTypedSecret(agentId: string, ticket: string): ToType | undefined {
     return (
       this.#givenOnce.redeem(agentId, ticket) ??
@@ -1665,17 +1607,14 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Keeps what an owner entered for one use by their agent. */
   async giveOnce(agentId: string, given: Given): Promise<void> {
     await this.#givenOnce.give(agentId, given);
   }
 
-  /** For an `Agent`: why what its owner gave for one use can't be typed on `site`, if it can't. */
   givenOnceProblem(agentId: string, name: string, site: string): string | undefined {
     return this.#givenOnce.problem(agentId, name, site);
   }
 
-  /** For an `Agent`: what a tool printed, without the values of secrets that were typed into a page or taken off one. */
   withoutTypedSecrets(agentId: string, outputs: ReadonlyArray<string>): Array<string> {
     const typed = [
       ...this.#secrets.typedForAgent(agentId),
@@ -1701,12 +1640,10 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  /** The repository of `agentId`, if any, for Egress policy checks. */
   agentRepo(agentId: string): string | undefined {
     return this.#secrets.repoOf(agentId);
   }
 
-  /** Who deployed a test copy Worker, when, and whether that agent is still running or awaiting approval. */
   testCopyOwner(
     worker: string,
   ): { agentId: string; deployedAt: number | null; active: boolean } | undefined {
@@ -1728,7 +1665,6 @@ export class Control extends DurableObject<Env> {
     return { ...owner, active };
   }
 
-  /** Prefers a repo-scoped api.github.com secret when present, falling back to the general GitHub login. */
   #githubTokenFor(repo?: string): string | undefined {
     if (repo !== undefined && repo !== "") {
       const headers = secretHeaders(this.#secrets.valuesForRepoOnly(repo), {
@@ -1744,7 +1680,6 @@ export class Control extends DurableObject<Env> {
     return this.secret(this.#owner(), "github");
   }
 
-  /** Current access gate for a connector tool, checked at call time by awake agents. */
   connectorToolGate(connectorId: string, name: string, read: boolean): Gate | undefined {
     const connector = this.connector(connectorId);
     if (connector === undefined) {
@@ -1756,7 +1691,6 @@ export class Control extends DurableObject<Env> {
     return gate(connector, { name, annotations: { readOnlyHint: read } });
   }
 
-  /** For an `Agent` that has its sandbox take a secret off a page: what the sandbox hands it in with. */
   keepTicket(
     agentId: string,
     to: KeepIn,
@@ -1769,7 +1703,6 @@ export class Control extends DurableObject<Env> {
   }
 
   // agent-rule (not a user rule): 2026-12-30 — require approval when keep_secret overwrites an existing secret/app or creates a global secret (prevents cross-repo env pivots and silent secret swaps).
-  /** Whether a `keep_secret` call requires owner approval before running. */
   keepNeedsApproval(agentId: string, to: KeepIn): boolean {
     if (this.#cannotKeep(agentId, to) !== undefined) {
       return false;
@@ -1820,7 +1753,6 @@ export class Control extends DurableObject<Env> {
       : `There is a secret ${to.name} already, ${describeUse(existing.use)}. Only its value can change from here: leave out kind and hosts, or pick another name.`;
   }
 
-  /** For stateless Egress: keeps what a sandbox took off a page, once for each ticket. */
   async keepTaken(
     agentId: string,
     ticket: string,
@@ -1901,7 +1833,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** What a sign-in that an agent asks its owner for is about, or why there can't be one yet. */
   async signInAbout(
     connectorId: string,
     purpose: Purpose,
@@ -1932,7 +1863,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** Starts a sign-in that an agent asked for, on its desktop or from the card that its owner pressed. */
   async askToSignIn(
     by: AskedBy,
     connectorId: string,
@@ -1990,14 +1920,12 @@ export class Control extends DurableObject<Env> {
       : { error: started.error ?? `${service} couldn't be reached.` };
   }
 
-  /** `Directory` sends whoever comes back with this state here. */
   async #opened(authUrl: string, service: string): Promise<SignInStart> {
     const state = new URL(authUrl).searchParams.get("state") ?? "";
     await exports.Directory.getByName("directory").registerOAuthState(state, this.#owner());
     return { authUrl, service };
   }
 
-  /** The address that a connection to Gmail reaches, when its sign-in can say so. */
   async #gmailAddress(id: string): Promise<string | undefined> {
     const owner = this.#owner();
     try {
@@ -2053,7 +1981,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */
   async connectorBearer(owner: string, id: string): Promise<string | undefined> {
     const connector = this.connector(id);
     if (connector === undefined) {
@@ -2073,7 +2000,6 @@ export class Control extends DurableObject<Env> {
     return this.connectors.oauthAccessToken(id);
   }
 
-  /** Serialises OAuth refresh per connector after an upstream 401 from Egress, skipping duplicate rotations. */
   async refreshConnectorBearer(
     owner: string,
     id: string,
@@ -2172,7 +2098,6 @@ export class Control extends DurableObject<Env> {
     return origin;
   }
 
-  /** `returnsTo` is where the sign-in ends once it worked, instead of on a page that says so. */
   async connectConnector(
     origin: string,
     id: string,
@@ -2230,12 +2155,10 @@ export class Control extends DurableObject<Env> {
     return this.connectors.connect(connector, bearer);
   }
 
-  /** The owner's app that a connection's sign-in goes through. One account's connections share it. */
   #ownApp(connector: Connector): OwnApp | undefined {
     return parseOwnApp(this.secret(this.#owner(), appKey(connector)));
   }
 
-  /** Whether a connection through its account's app is signed in, which another app would end. */
   async #isAppInUse(connector: Connector): Promise<boolean> {
     await this.lifecycle.start();
     const matchingConnectors = this.connectorList().filter(
@@ -2247,17 +2170,14 @@ export class Control extends DurableObject<Env> {
     return tokens.some((token) => token !== undefined);
   }
 
-  /**
-   * The app for a new sign-in. Google lets only the account that made a personal app through it, and doesn't come back to
-   * say so, so another account's app counts once a sign-in through it has worked.
-   */
+  // Google lets only the account that made a personal app sign in through it, and doesn't say so when another tries,
+  // so another account's app counts once a sign-in through it has worked.
   async #appToSignIn(connector: Connector): Promise<OwnApp | undefined> {
     const own = this.#ownApp(connector);
     const isBorrowed = own !== undefined && own.id === this.#otherApp(connector)?.id;
     return isBorrowed && !(await this.#isAppInUse(connector)) ? undefined : own;
   }
 
-  /** One they gave for another account at the same provider. */
   #otherApp(connector: Connector): OwnApp | undefined {
     const other = this.ctx.storage.sql
       .exec<{ provider: string }>(
@@ -2270,7 +2190,6 @@ export class Control extends DurableObject<Env> {
     return other === undefined ? undefined : parseOwnApp(this.secret(this.#owner(), other));
   }
 
-  /** Ends a connector's sign-in. One the owner added goes altogether. */
   async disconnectConnector(id: string): Promise<{ removed: boolean }> {
     await this.lifecycle.start();
     const owner = this.#owner();
@@ -2289,7 +2208,6 @@ export class Control extends DurableObject<Env> {
     return { removed: registered || stored || rowsWritten > 0 };
   }
 
-  /** The built-in connectors (with any saved access override), then those this owner added. */
   connectorList(): Array<Connector> {
     const stored = this.ctx.storage.sql
       .exec<{ connector: string }>("SELECT connector FROM added_connectors ORDER BY created_at")
@@ -2320,7 +2238,6 @@ export class Control extends DurableObject<Env> {
     return saved;
   }
 
-  /** Adds an MCP server of the owner's, or saves a connector's updated access. Connecting it is a step of its own. */
   async addConnector(connector: Connector): Promise<void> {
     const prev =
       connectorById(connector.id) === undefined ? this.connector(connector.id) : undefined;
@@ -2368,7 +2285,6 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  /** Starts the owner's own sign-in to Gmail, through which goes out what they approve, or says what it needs first. */
   async connectSender(
     origin: string,
     connector: string,
@@ -2382,7 +2298,6 @@ export class Control extends DurableObject<Env> {
     return { removed: await this.#senders.disconnect(connector) };
   }
 
-  // Agents that run since before the last release ask for it.
   hasSender(connector: string): boolean {
     return this.senderAddress(connector) !== undefined;
   }
@@ -2391,7 +2306,6 @@ export class Control extends DurableObject<Env> {
     return this.#senders.of(connector)?.address;
   }
 
-  /** For `Egress` alone: a token that sends, given only for an email that its owner approved. */
   async senderToken(
     connector: string,
     call: ApprovedCall,
@@ -2402,7 +2316,6 @@ export class Control extends DurableObject<Env> {
       : { problem: "There is no approval for this email." };
   }
 
-  /** Whether this is the one time that an approval may be used to send. */
   claimSend(connector: string, call: ApprovedCall): boolean {
     return (
       this.#isApprovedToSend(connector, call) &&
@@ -2427,13 +2340,11 @@ export class Control extends DurableObject<Env> {
     return this.connectors.catalog();
   }
 
-  /** For an `Agent`: which of its owner's connections don't work, and why. */
   async connectorProblems(): Promise<Array<ConnectionProblem>> {
     await this.lifecycle.start();
     return this.connectors.problems();
   }
 
-  /** For an `Agent` cold start: catalog, list and connection problems in a single RPC and discovery pass. */
   async agentConnections(): Promise<{
     catalog: Array<CatalogTool>;
     connectors: Array<Connector>;
@@ -2486,7 +2397,6 @@ export class Control extends DurableObject<Env> {
     return undefined;
   }
 
-  /** What the card of a call that its owner approved showed next to its arguments; undefined unless they approved it. */
   approvedCard(
     agentId: string,
     taskId: string,
@@ -2592,7 +2502,6 @@ export class Control extends DurableObject<Env> {
       });
   }
 
-  /** What every reader of this tool result can see, without the private request, service login or decision text. */
   approvalOutcomes(agent: string, task: string): Array<ApprovalOutcome> {
     const now = Date.now();
     return this.ctx.storage.sql
@@ -2728,7 +2637,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** Puts aside the calls of an agent that wait for its owner, who wrote to it instead. The agent still has to be told. */
   overtakeApprovals(
     agentId: string,
     waiting?: ReadonlyArray<Pick<ApprovalAsk, "taskId" | "key">>,
@@ -2777,11 +2685,7 @@ export class Control extends DurableObject<Env> {
     return undefined;
   }
 
-  /**
-   * Sends a notification with `words` to the devices that asked for them, and the owner a direct message in Slack,
-   * whose thread then reaches the agent, unless a signed-in device took the notification. A new message each time,
-   * as Slack need not notify about a reply in a thread.
-   */
+  // A new Slack message each time, as Slack doesn't always notify about a reply in a thread.
   async #messageOwner(
     agentId: string,
     {
@@ -2858,7 +2762,6 @@ export class Control extends DurableObject<Env> {
     return delivery;
   }
 
-  /** What the owner wrote for `key` and has not sent: its message as JSON, and when it was written. */
   draft(key: string): { message: string; at: number } | undefined {
     return this.ctx.storage.sql
       .exec<{ message: string; at: number }>(
@@ -2869,7 +2772,6 @@ export class Control extends DurableObject<Env> {
       .toArray()[0];
   }
 
-  /** Keeps `draft` unless a newer one is kept already; an empty one dates the clearing. */
   keepDraft(key: string, draft: { message: string; at: number }): void {
     const { sql } = this.ctx.storage;
     sql.exec(
@@ -2884,7 +2786,6 @@ export class Control extends DurableObject<Env> {
     this.#invalidateDrafts();
   }
 
-  /** Forgets the text but remembers the revision so a retried save cannot restore it. */
   dropDraft(key: string, revision?: string): void {
     this.#invalidateDrafts();
     if (revision !== undefined) {
@@ -2929,7 +2830,6 @@ export class Control extends DurableObject<Env> {
       .one().n;
   }
 
-  /** Prefers the revision in this editor, then the newest, or cycles to the next older copy. */
   draftVersion(key: string, revision: string, next: boolean) {
     this.#adoptDraft(key);
     const row = this.ctx.storage.sql
@@ -2953,7 +2853,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** Consumes only the edited revision. Two edits of the same base leave both drafts recoverable. */
   editDraft(
     key: string,
     edit: { message: string; base: string; revision: string; replaces: ReadonlyArray<string> },
@@ -2970,7 +2869,6 @@ export class Control extends DurableObject<Env> {
     }
     this.dropDraft(key, edit.base);
     for (const revision of edit.replaces) {
-      // One that is still on its way finds its place taken.
       this.ctx.storage.sql.exec(
         `INSERT INTO draft_versions VALUES (?, ?, ?, '[]')
          ON CONFLICT (owner, key, revision) DO UPDATE SET message = '[]'`,
@@ -2983,7 +2881,6 @@ export class Control extends DurableObject<Env> {
     return { count: this.#draftCount(key) };
   }
 
-  /** The key browsers subscribe with, made the first time one asks. */
   async pushKey(): Promise<string> {
     return (await this.#pushKeys()).publicKey;
   }
@@ -3001,11 +2898,6 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  /**
-   * Has `device` notified of what the owner is told from now on, and of no more than that something waits once
-   * its sign-in has ended at `until`. With `tellsIt`, only if it gets a first notification that says so; without,
-   * for a device that is notified already and shows that it is still signed in.
-   */
   async addPushDevice(
     device: PushDevice,
     until: number | undefined,
@@ -3048,7 +2940,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Removes Web Push subscriptions bound to a revoked browser session, or all session-bound ones when omitted. */
   removePushDevicesForSession(sessionId?: string): void {
     if (sessionId === undefined) {
       this.ctx.storage.sql.exec(
@@ -3066,7 +2957,6 @@ export class Control extends DurableObject<Env> {
     this.listEvents.revokeSession(sessionId);
   }
 
-  /** Whether `endpoint` is told what the owner is told. */
   hasPushDevice(endpoint: string): boolean {
     return (
       this.ctx.storage.sql
@@ -3079,7 +2969,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Notifies every device of the owner's about `agentId`, under its name; none of someone who may no longer sign in. */
   async #push(agentId: string, words: string, active?: () => boolean): Promise<Notified> {
     const owner = this.#owner();
     const user = await exports.Directory.getByName("directory").user(owner);
@@ -3105,7 +2994,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** The number that the app's icon shows. */
   #needing(): number {
     const { rows } = this.#currentList(this.#owner());
     return countNeeding(Array.from(rows.values()), Date.now());
@@ -3241,7 +3129,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Answers what went wrong, if anything did. */
   async alertOwner(agentId: string, text: string): Promise<string | undefined> {
     const delivery = await this.#alert(agentId, text, false);
     return delivery.kind === "delivered" ? undefined : delivery.why;
@@ -3273,10 +3160,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /**
-   * Alerts the owner about a run that ended with entry `through`, unless they saw it or this message went out before.
-   * False when it should be tried again.
-   */
   async alertUnlessSeen(
     owner: string,
     agentId: string,
@@ -3374,7 +3257,6 @@ export class Control extends DurableObject<Env> {
     return true;
   }
 
-  /** A stopped tool cannot act on a later decision, even if a new run asks for the same arguments. */
   withdrawApprovals(agentId: string, tasks: ReadonlyArray<string>, status: AgentRunState): void {
     let changed = false;
     for (const taskId of tasks) {
@@ -3396,7 +3278,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** True when the call already picked up a decision on wake, before the signal reached it. */
   closeUndelivered(agentId: string, taskId: string, key: string): boolean {
     const delivered =
       this.ctx.storage.sql.exec(
@@ -3459,7 +3340,6 @@ export class Control extends DurableObject<Env> {
     this.#noteListChange(agentId);
   }
 
-  /** The agent's current envd login, for Egress. Cleared when the machine is paused or removed. */
   e2bAccess(agentId: string, change?: E2bAccess | null): E2bAccess | undefined {
     const key = `e2b:${agentId}`;
     if (change === undefined) {
@@ -3496,7 +3376,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** For the stateless Worker making requests to api.e2b.dev. Migrates any legacy global request secret to the platform key. */
   e2bKey(): string | undefined {
     const key = this.secret(this.#owner(), "e2b")?.trim();
     if (key) {
@@ -3521,7 +3400,6 @@ export class Control extends DurableObject<Env> {
     return migrated;
   }
 
-  /** The only Sailbox ID this agent may address via Egress. */
   sailboxAccess(agentId: string, change?: string | null): string | undefined {
     const key = `sailbox:${agentId}`;
     if (change === undefined) {
@@ -3535,7 +3413,6 @@ export class Control extends DurableObject<Env> {
     return undefined;
   }
 
-  /** For stateless Sailbox management requests. Moves the service's original benchmark key out of guest-facing secrets. */
   sailboxKey(): string | undefined {
     const key = this.secret(this.#owner(), "sailbox")?.trim();
     if (key) {
@@ -3763,7 +3640,6 @@ export class Control extends DurableObject<Env> {
     return { from, to, agents, events, tests, meters, notCopied };
   }
 
-  /** Idempotently registers a new agent. Replaying with the same `(owner, requestId)` returns the existing record. */
   spawnAgent(input: SpawnAgentInput): SpawnAgentResult {
     if (input.requestId !== undefined) {
       const existing = this.ctx.storage.sql
@@ -3902,7 +3778,6 @@ export class Control extends DurableObject<Env> {
     return { record, created, usesSandboxSettings };
   }
 
-  /** Returns the tasks still asking, for the agent to check against Pi's task records. */
   reportAgentState(owner: string, id: string, report: AgentFleetReport): Array<string> {
     const waiting = this.ctx.storage.sql
       .exec<{ task_id: string }>(
@@ -3956,7 +3831,6 @@ export class Control extends DurableObject<Env> {
     return waiting.map((row) => row.task_id);
   }
 
-  /** What `owner`'s agents used of models. */
   usageReport(owner: string, days: number): UsageReport {
     const report = this.#usage.report(owner, days, Date.now());
     const { missed, warmth } = this.#misses.between(
@@ -3986,7 +3860,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** What `owner` is charged for `month`, this one when left out; at once, however old, when `isKept`. */
   async bills(owner: string, month?: string, isKept = false): Promise<Bills> {
     const today = new Date().toISOString().slice(0, 10);
     const now = today.slice(0, 7);
@@ -4059,14 +3932,12 @@ export class Control extends DurableObject<Env> {
       .map(({ id, name, repo }) => ({ id, name, ...(repo !== undefined && { repo }) }));
   }
 
-  /** The resulting project, including any inheritance when a choice is removed. Undefined for an unknown project. */
   setCostProject(source: CostSource, project: string | undefined): SourceHome | undefined {
     return this.#projects.chooseHome(source, project)
       ? this.#projects.homesOf([source])[0]
       : undefined;
   }
 
-  /** Whether it pays to renew the cache of agent `id` after `renewals` in a row; `share` as in `renewalsThatPay`. */
   async renewalPays(owner: string, id: string, renewals: number, share: number): Promise<boolean> {
     const agent = this.agent(owner, id);
     if (!this.costSettings().warm.isOn || agent === undefined || agent.archivedAt !== undefined) {
@@ -4084,7 +3955,6 @@ export class Control extends DurableObject<Env> {
     return renewals < renewalsThatPay(rests, kind, share);
   }
 
-  /** How long `owner`'s agents paused before, read anew once a day while somebody asks. */
   async #restsOf(owner: string): Promise<Rests> {
     const { kv } = this.ctx.storage;
     const kept = kv.get<KeptRests>(`rests:${owner}`);
@@ -4110,7 +3980,6 @@ export class Control extends DurableObject<Env> {
       sleep: USUAL_SLEEP,
       warm: USUAL_WARMTH,
       ...kept,
-      // The first release of these alerts kept an amount of dollars instead of the rate.
       cache: { ...USUAL_CACHE_ALERTS, ...kept?.cache },
     };
   }
@@ -4120,7 +3989,6 @@ export class Control extends DurableObject<Env> {
     this.#nextHitCheck = 0;
   }
 
-  /** Sets what `owner` pays a month for the plan of `provider`; null takes it away. */
   setPlanPrice(owner: string, provider: string, monthly: number | null): void {
     const { [provider]: _, ...others } = this.#planPrices(owner);
     this.ctx.storage.kv.put(
@@ -4133,7 +4001,6 @@ export class Control extends DurableObject<Env> {
     return this.ctx.storage.kv.get(`planPrices:${owner}`) ?? {};
   }
 
-  /** The model providers whose bill grows with use, as `owner` is not signed in to a subscription there. */
   #providersByKey(owner: string): Set<string> {
     return new Set(
       this.signIns(owner).flatMap((signIn) =>
@@ -4163,7 +4030,6 @@ export class Control extends DurableObject<Env> {
     return this.secret(this.#owner(), name) !== undefined;
   }
 
-  /** What `id` and the agents below it have added to the owner's bills, as far as Control may read them. */
   billedOf(owner: string, id: string): Billed {
     const below = this.agentTree(owner, id).filter((one) => one !== id);
     const sumBelow = (costOf: (one: string) => number | undefined) =>
@@ -4186,12 +4052,10 @@ export class Control extends DurableObject<Env> {
     return billed;
   }
 
-  /** Notes the commits an agent put on GitHub, whose checks and builds are then its own. */
   recordPushes(agentId: string, pushes: Array<Push>): void {
     this.#github.notePushes(agentId, pushes, Date.now());
   }
 
-  /** Notes that an agent deployed a test copy, and which namespaces it has while Cloudflare still says so. */
   async recordTestCopy(agentId: string, worker: string): Promise<void> {
     this.#cloudflare.resources.noteDeploy(agentId, worker);
     const read = this.#cloudflareApi();
@@ -4200,7 +4064,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** Undefined without the login that lists the account's Workers. */
   #cloudflareApi(): ReadCloudflare | undefined {
     const token = this.secret(this.#owner(), CLOUDFLARE_LOGIN);
     return token === undefined
@@ -4208,7 +4071,6 @@ export class Control extends DurableObject<Env> {
       : (path) => readCloudflareApi(token, this.env.ACCOUNT_ID, path);
   }
 
-  /** Reads which Worker each resource belongs to. Without it their costs are still counted, only less well named. */
   async #readCloudflareResources(): Promise<void> {
     const read = this.#cloudflareApi();
     if (read === undefined) {
@@ -4244,12 +4106,10 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** Reads what Cloudflare and GitHub charge again when what Control has is older than `stale`. */
   async #readCosts(stale: number): Promise<void> {
     await Promise.all([this.#readCloudflare(stale), this.#readGitHub(stale)]);
   }
 
-  /** The keys to what of GitHub was last read longer than `stale` ago. */
   #oldAtGitHub(stale: number) {
     const keyIfOld = (part: "checks" | "usage", name: string) =>
       isOlder(this.#github.readAt(part), stale) ? this.secret(this.#owner(), name) : undefined;
@@ -4291,7 +4151,6 @@ export class Control extends DurableObject<Env> {
     return this.#readingGitHub;
   }
 
-  /** Reads Cloudflare's analytics again when what Control has is older than `stale`; never fails. */
   #readCloudflare(stale: number): Promise<void> {
     const key = this.secret(this.#owner(), CLOUDFLARE_KEY);
     if (key === undefined || !isOlder(this.#cloudflare.readAt(), stale)) {
@@ -4324,10 +4183,6 @@ export class Control extends DurableObject<Env> {
     return this.#readingCloudflare;
   }
 
-  /**
-   * Once a day, when yesterday's Cloudflare costs jumped, starts an agent to find out why and fix what is safe to, and
-   * tells the owner in Slack.
-   */
   async #tellCloudflareJump(now: number): Promise<void> {
     const { kv } = this.ctx.storage;
     const day = new Date(now - CLOUDFLARE_COUNTED_MS).toISOString().slice(0, 10);
@@ -4378,7 +4233,6 @@ export class Control extends DurableObject<Env> {
     return this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
   }
 
-  /** What an investigation calls each of `owner`'s agents. */
   #agentNames(owner: string): Map<string, string> {
     return new Map(
       this.ctx.storage.sql
@@ -4388,7 +4242,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Starts an agent on what `text` tells, in this Worker's own project, and tells the owner in Slack. */
   async #haveLookedInto(
     owner: string,
     {
@@ -4425,7 +4278,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Starts an agent once a provider read too little of what it was sent on `day` from its cache. */
   async #checkHits(owner: string, day: string): Promise<void> {
     const { cache } = this.costSettings();
     const { kv } = this.ctx.storage;
@@ -4479,7 +4331,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** What is known to be left of each of `owner`'s subscriptions, asking the providers that can be when what they said is old. */
   async planLimits(owner: string, force = false): Promise<Limits> {
     const now = Date.now();
     const previous = this.#keptPlans(owner);
@@ -4624,7 +4475,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** What an agent heard before now was about another sign-in. */
   #forgetLimits(owner: string, provider: string): void {
     this.#saveLimits(owner, { [provider]: { at: Date.now(), windows: [] } }, "sign-in");
     this.#askedLimits.delete(`${provider}:${owner}`);
@@ -4637,7 +4487,6 @@ export class Control extends DurableObject<Env> {
     this.#noteListChange(id);
   }
 
-  /** Keeps when a person last wrote to or answered an agent, and what questions remain open. */
   noteAsked(owner: string, id: string, asks: ReadonlyArray<Ask> = []): void {
     writeAsked(this.ctx.storage.sql, owner, id, asks, Date.now());
     this.#noteListChange(id);
@@ -4653,7 +4502,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** A newly pinned agent goes to the top of the pinned ones; one pinned already keeps its place. */
   pinAgent(owner: string, id: string, pinned: boolean): void {
     if (pinned) {
       this.ctx.storage.sql.exec(
@@ -4672,7 +4520,6 @@ export class Control extends DurableObject<Env> {
     this.#noteListChange(id);
   }
 
-  /** The pinned families in the order their owner put them, top first, by the agent at the head of each. */
   orderPins(owner: string, order: ReadonlyArray<string>): void {
     this.ctx.storage.transactionSync(() => {
       order.forEach((id, place) => {
@@ -4710,7 +4557,6 @@ export class Control extends DurableObject<Env> {
       .toArray();
   }
 
-  /** All agents for Sessions on first read, then only those that may have changed. */
   sessionsAgents(owner: string, since?: string) {
     const { cursor, ids } = this.#listChanges.since(since);
     return {
@@ -4781,7 +4627,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Newest first; archived agents only when asked for. */
   listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
     return (
       includeArchived ? Array.from(this.#rowsById(owner).values()) : this.#activeAgents(owner)
@@ -4797,12 +4642,10 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Takes the branches an agent's sandbox says it committed to, and asks GitHub how far each has got. */
   async reportBranches(agentId: string, heads: ReadonlyArray<BranchHead>): Promise<void> {
     await this.#landings.report(agentId, heads);
   }
 
-  /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
   async archiveQuiet(owner: string, waitForPortals = true): Promise<Array<string>> {
     this.#quietCheckedAt = Date.now();
     const quiet = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt);
@@ -4822,7 +4665,6 @@ export class Control extends DurableObject<Env> {
     return archived;
   }
 
-  /** Moves all images of an agent archived long enough that its files go to R2, where they are cheaper to keep. */
   async #coolAllImages(id: string): Promise<void> {
     try {
       const agent = exports.Agent.getByName(id);
@@ -4873,11 +4715,9 @@ export class Control extends DurableObject<Env> {
         Date.now(),
       );
       await runBackupPool(helpers, async (id) => {
-        // `withOldBackups` passes over an archived one from here on.
         if (this.#rowsById(owner).get(id)?.archivedAt !== undefined) {
           await this.#coolAllImages(id);
         }
-        // It may have been given work while others' files were deleted.
         if (
           isHelperWithOldBackups(
             this.ctx.storage.sql,
@@ -4912,7 +4752,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** The ids of the agents that no other agent started. */
   threadIds(owner: string): Array<string> {
     return [...this.#rowsById(owner).values()].flatMap(({ id, parentId }) =>
       parentId === undefined ? [id] : [],
@@ -4970,7 +4809,6 @@ export class Control extends DurableObject<Env> {
     return this.#drafts;
   }
 
-  /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
   async pageList(owner: string, includeArchived = true, since?: string, compact = false) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
       await this.archiveQuiet(owner, false);
@@ -5000,7 +4838,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** Everything the web page needs from Control on first paint, in one call. */
   async pageBoot(
     owner: string,
     compact = false,
@@ -5030,7 +4867,6 @@ export class Control extends DurableObject<Env> {
     return { agents, approvals, drafts, models, cursor };
   }
 
-  /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
   sharedAgents(owner: string): Array<AgentRecord> {
     return this.ctx.storage.sql
       .exec<AgentSqlRow>(
@@ -5041,7 +4877,6 @@ export class Control extends DurableObject<Env> {
       .map(toAgentRecord);
   }
 
-  /** Only ids that were visible to members enter this separate change history. */
   sharedChanges(owner: string, since?: string) {
     const { cursor, ids } = this.#listChanges.since(this.#sharedCursor);
     if (ids === undefined) {
@@ -5076,7 +4911,6 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** This owner's projects by name, each with how many agents no other agent started are in it. */
   projects(): Array<AgentProject & { agents: number }> {
     return this.#projects.all();
   }
@@ -5097,10 +4931,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /**
-   * Changes a project; undefined when there is none. With a `sharing`, the agents in it are shared so at once. Without
-   * one they follow the workspace from now on, and those that exist stay as they are.
-   */
   changeProject(
     id: string,
     change: ProjectChange,
@@ -5132,7 +4962,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** Its agents stay as they are, in no project. */
   removeProject(id: string): boolean {
     for (const agent of this.#projects.agents(id)) {
       this.#noteListChange(agent);
@@ -5140,11 +4969,6 @@ export class Control extends DurableObject<Env> {
     return this.#projects.remove(id);
   }
 
-  /**
-   * Puts an agent in a project, or in none, with the agent that started it and every agent below that one. They are
-   * then shared as a new agent there would be: as the project says, or else as `workspaceSharing` does. Undefined when
-   * there is no such agent or project.
-   */
   moveAgent(
     owner: string,
     agentId: string,
@@ -5180,7 +5004,6 @@ export class Control extends DurableObject<Env> {
     return { agents, sharing };
   }
 
-  /** Shares `rootId` and every agent below it as `sharing` says. */
   shareAgentTree(owner: string, rootId: string, sharing: Sharing): Array<string> {
     const tree = this.agentTree(owner, rootId);
     this.#share(owner, tree, sharing);
@@ -5199,7 +5022,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** What an archive of this family would stop, from the last reports. */
   archivePlan(owner: string, rootId: string) {
     const tree = this.agentTree(owner, rootId);
     const rows = this.ctx.storage.sql
@@ -5246,15 +5068,10 @@ export class Control extends DurableObject<Env> {
     return { family, members, ends: archiveEnds(family), waiting };
   }
 
-  /** Whether a watch, a schedule or an agent below it that is at work may still wake `id`. */
   mayWake(owner: string, id: string): boolean {
     return this.archivePlan(owner, id).waiting.length > 0 || this.isWorkBelow(owner, id);
   }
 
-  /**
-   * Whether `id` is in the middle of work that will wake it by itself: its command, a look at it soon, GitHub, or an
-   * agent below it. Not a runner or a pull request or issue: those can wait for a person, and for days.
-   */
   goesOn(owner: string, id: string): boolean {
     const { family, members } = this.archivePlan(owner, id);
     const now = { updatedAt: Date.now() };
@@ -5267,12 +5084,10 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Whether an agent that `id` started, or one of theirs, is at work. */
   isWorkBelow(owner: string, id: string): boolean {
     return this.archivePlan(owner, id).members.some((member) => member.id !== id && member.busy);
   }
 
-  /** Archives `rootId` and every agent below it, or none of them while one is busy. */
   archiveAgentTree(owner: string, rootId: string, expected?: ReadonlyArray<string>): ArchiveResult {
     return this.#applyArchive(owner, this.archivePlan(owner, rootId), expected);
   }
@@ -5309,7 +5124,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** Archives an agent and every agent below it, and ends what would wake them. */
   async archive(
     owner: string,
     rootId: string,
@@ -5338,7 +5152,6 @@ export class Control extends DurableObject<Env> {
         for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
           const row = byId.get(id);
           const hasSchedules = row?.schedules !== null && row?.schedules !== undefined;
-          // Without a domain for portals no agent has one open, and its object need not wake to be asked.
           const hasPortals =
             this.env.PORTAL_DOMAIN !== "" && row?.portals !== null && row?.portals !== undefined;
           const agent = hasSchedules || hasPortals ? exports.Agent.getByName(id) : undefined;
@@ -5353,10 +5166,6 @@ export class Control extends DurableObject<Env> {
     return result;
   }
 
-  /**
-   * As `archive`, when an agent rather than its owner asks: none of them either while one waits for a watch or a
-   * schedule, which archiving would end.
-   */
   async archiveAtRest(owner: string, rootId: string): Promise<ArchiveResult & Waiting> {
     const plan = this.archivePlan(owner, rootId);
     const { waiting } = plan;
@@ -5365,7 +5174,6 @@ export class Control extends DurableObject<Env> {
       : { ...(await this.#endWakes(owner, this.#applyArchive(owner, plan))), waiting };
   }
 
-  /** The names of `rootId` and the agents below it that a watch or a schedule will wake. */
   waitingIn(owner: string, rootId: string): Array<string> {
     return this.archivePlan(owner, rootId).waiting;
   }
@@ -5389,7 +5197,6 @@ export class Control extends DurableObject<Env> {
     this.#noteListChange(id);
   }
 
-  /** Keeps an agent's schedules for the list of agents. The agent itself runs them. */
   setSchedules(owner: string, id: string, schedules: ReadonlyArray<Schedule>): void {
     this.ctx.storage.sql.exec(
       "UPDATE agents SET schedules = ? WHERE owner = ? AND id = ?",
@@ -5404,7 +5211,6 @@ export class Control extends DurableObject<Env> {
     return toAgentRecord(this.env.PORTAL_DOMAIN === "" ? { ...row, portals: null } : row);
   }
 
-  /** False, and nothing listed, for an archived agent, which has no portals. */
   setPortals(owner: string, id: string, portals: ReadonlyArray<PortalRow>): boolean {
     const isListed =
       portals.length === 0 ||
@@ -5431,7 +5237,6 @@ export class Control extends DurableObject<Env> {
     this.#noteListChange(id);
   }
 
-  /** The identity, sharing and status fields the Worker needs before routing a call. */
   agentForRoute(owner: string, id: string): RouteAgent | undefined {
     const row = this.ctx.storage.sql
       .exec<RouteRow>(
@@ -5473,7 +5278,6 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** The files with these ids, in their order; undefined when one is missing. */
   fileRefs(owner: string, ids: ReadonlyArray<string>): Array<FileRef> | undefined {
     const refs = ids.flatMap((id): Array<FileRef> => {
       const file = this.getFile(owner, id);
@@ -5484,7 +5288,6 @@ export class Control extends DurableObject<Env> {
     return refs.length === ids.length ? refs : undefined;
   }
 
-  /** Says that a person's uploads `ids` came with a message to `agentId`, for those who may read that agent. */
   bindFiles(owner: string, ids: ReadonlyArray<string>, agentId: string): void {
     for (const id of ids) {
       this.ctx.storage.sql.exec(
@@ -5496,7 +5299,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** A file of `agentId`'s conversation, for a member who may read it: one the agent made or was sent. */
   agentFile(owner: string, agentId: string, id: string): FileRecord | undefined {
     const row = this.ctx.storage.sql
       .exec<FileSqlRow>(
@@ -5558,7 +5360,6 @@ export class Control extends DurableObject<Env> {
     return rows.map(toFileRecord);
   }
 
-  /** What the agent sent its owner to keep: not what its views of the conversation are made of. */
   sentFiles(owner: string, agentId: string): Array<SentFile> {
     return this.ctx.storage.sql
       .exec<FileSqlRow>(
@@ -5638,7 +5439,6 @@ export class Control extends DurableObject<Env> {
     return { runner: saved, token };
   }
 
-  /** Active runner token hash while not revoked; undefined when unknown or revoked. */
   runnerTokenHash(owner: string, id: string): string | undefined {
     const row = this.ctx.storage.sql
       .exec<{ token_hash: string }>(
@@ -5650,7 +5450,6 @@ export class Control extends DurableObject<Env> {
     return row?.token_hash;
   }
 
-  /** Starts a watch for an agent. Refusals come back as text, for the agent to read. */
   async watchGitHub(
     agentId: string,
     target: WatchTarget,
@@ -5694,7 +5493,6 @@ export class Control extends DurableObject<Env> {
     return this.#runnerWatches.all(agentId);
   }
 
-  /** Starts a watch of a Worker; false when no alerts can arrive. */
   watchWorker(agentId: string, worker: string): boolean {
     if (this.cloudflareAlertsSecret() === undefined) {
       return false;
@@ -5711,7 +5509,6 @@ export class Control extends DurableObject<Env> {
     return this.#workerWatches.remove(agentId, url);
   }
 
-  /** What Cloudflare sends with its alerts, once the owner has set them up. */
   cloudflareAlertsSecret(): string | undefined {
     return this.secret(this.#owner(), "cloudflare-alerts");
   }
@@ -5728,7 +5525,6 @@ export class Control extends DurableObject<Env> {
     return askGitHub(token, this.#githubCopies);
   }
 
-  /** The repository `text` names, or why no agent can start in it. */
   async openProject(
     text: string,
   ): Promise<{ project: Project } | { error: string; isForNow?: true }> {
@@ -5749,7 +5545,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** What a new agent's workspace starts from, if anything. */
   projectImages(agentId: string, project: Project, provider: SandboxProvider): ProjectImages {
     return this.#projectImages.take(agentId, project.repo, project.branch, provider);
   }
@@ -5758,7 +5553,7 @@ export class Control extends DurableObject<Env> {
     return this.#projectImages.list();
   }
 
-  // Cloudflare can keep a busy agent on the release before this one for an hour: it finds no snapshot, and keeps none.
+  // Cloudflare can keep a busy agent on the previous release for an hour; that agent finds no snapshot and keeps none.
   projectSetups() {
     return { generation: 0 };
   }
@@ -5795,7 +5590,6 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /** What the project of one of the owner's agents picked for its sandboxes. */
   pickedSandboxSize(agentId: string): SizeChoice | undefined {
     const agent = this.agent(this.#owner(), agentId);
     return agent?.project && this.#projects.get(agent.project.id)?.sandboxSize;
@@ -5834,7 +5628,6 @@ export class Control extends DurableObject<Env> {
     return this.#projectImages.forget(repo);
   }
 
-  /** None for an owner without a GitHub login, such as a member who has stored none: that is no failure of ours. */
   async repositories(force = false): Promise<Array<RepositoryOption>> {
     const owner = this.#owner();
     const token = this.secret(owner, "github");
@@ -5879,7 +5672,6 @@ export class Control extends DurableObject<Env> {
     this.#refreshingRepositories.delete(owner);
   }
 
-  /** The sites are those of the owner of this deployment. */
   async siteVisits(query: VisitsQuery): Promise<{ text: string; isError: boolean }> {
     if (this.#owner() !== this.env.OWNER) {
       return { text: "Your owner has no such sites.", isError: true };
@@ -5893,7 +5685,6 @@ export class Control extends DurableObject<Env> {
     return { text: visitsText(query, results), isError: false };
   }
 
-  /** What Cloudflare has recorded, read with a key of the owner's that can change nothing. */
   async workerFailures(query: FailuresQuery): Promise<{ text: string; isError: boolean }> {
     const key = this.secret(this.#owner(), "cloudflare-observability");
     if (key === undefined) {
@@ -5916,7 +5707,6 @@ export class Control extends DurableObject<Env> {
     return this.#watches.remove(agentId, url);
   }
 
-  /** Ends the agent's watch of `url`, wherever it is, or all of them. */
   async unwatch(agentId: string, url?: string): Promise<number> {
     const runners = this.#runnerWatches.remove(agentId, url);
     const workers = this.unwatchWorkers(agentId, url);
@@ -6229,7 +6019,6 @@ type AgentSqlRow = {
   asked_at: number | null;
   schedules: string | null;
   said_through: number | null;
-  /** 0 after the owner marked it as unread. */
   seen_through: number | null;
   owed: number | null;
   needs_answer: number | null;
@@ -6563,7 +6352,6 @@ const appKey = ({ client, account }: Connector): string =>
 
 const senderKey = (connector: string): string => `connector:sender:${connector}`;
 
-/** Where the app stays that an agent made for the Send button, until a sign-in through it works. */
 const senderAppKey = (connector: string): string => `connector:sender-app:${connector}`;
 
 const gmailProfile = async (token: string | undefined): Promise<Response | undefined> =>
