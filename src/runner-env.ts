@@ -18,7 +18,6 @@ const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 
 type ConnectionPayload = Parameters<Connection["request"]>[1];
 
-/** `folder` as a path on the runner's machine: `~` is its home, and the rest is relative to where the runner works. */
 export function folderOnRunner(folder: string, info: Pick<RemoteInfo, "cwd" | "home" | "os">) {
   const paths = info.os === "windows" ? win32 : posix;
   const expanded = /^~(?=$|[\\/])/.test(folder) ? paths.join(info.home, folder.slice(1)) : folder;
@@ -72,10 +71,6 @@ export type RunnerTargetOptions = {
   cwd?: string;
 };
 
-/**
- * Swappable `ExecutionEnv` target that speaks `pi-env` over a WebSocket relayed through the
- * owner's paired `Runner` Durable Object to an outbound Mac/Rex runner daemon.
- */
 export class RunnerTarget {
   readonly read = runnerReads(() => this.#current?.connection);
   readonly #loadOwner: () => Promise<string>;
@@ -206,7 +201,6 @@ export class RunnerTarget {
       events.end("runner websocket error");
     });
     ws.accept();
-    // Signal Runner DO that our listeners are attached so it can now spawn `pi-env serve` on the runner.
     ws.send("ready");
     return {
       write: (bytes) => {
@@ -220,7 +214,7 @@ export class RunnerTarget {
         try {
           ws.close(1000, "closed");
         } catch {
-          // Ignore already-closed socket.
+          // The socket is already closed.
         }
       },
     };

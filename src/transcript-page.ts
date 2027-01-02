@@ -11,10 +11,6 @@ const NOTE_ROOM: AnswerRoom = { bytes: 120, lines: 1 };
 
 const timeOf = (at: number) => new Date(at).toISOString().slice(0, 19).replace("T", " ");
 
-/**
- * `agent_transcript`'s answer: from line `from` (negative counts from the end), `limit` lines at most, and fewer when
- * they don't fit in `room`, with where the next page starts.
- */
 export function transcriptPage(
   id: string,
   lines: ReadonlyArray<TranscriptLine>,

@@ -46,7 +46,6 @@ function byteCount(value: string | null): number | undefined {
 const isPart = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MOST_PARTS;
 
-/** Keeps a file that comes whole, in one request. */
 export async function uploadWhole(
   request: Request,
   url: URL,
@@ -93,7 +92,7 @@ function partsIn(body: unknown): Array<R2UploadedPart> | undefined {
 /**
  * A file too large for one request comes in parts, which R2 puts together:
  * `POST /files/parts?name=&size=`, `PUT /files/:id/parts/:number?upload=`, then `POST /files/:id/whole?upload=`.
- * `DELETE /files/:id/parts?upload=` gives it up; R2 itself does so after a week. Undefined for any other request.
+ * `DELETE /files/:id/parts?upload=` cancels it; R2 aborts an unfinished upload itself after a week. Undefined for any other request.
  */
 export async function uploadInParts(
   request: Request,
@@ -153,7 +152,6 @@ export async function uploadInParts(
   } catch (error) {
     problem = formatError(error);
   }
-  // Also there when it was put together before and only the answer got lost.
   const whole = await host.files.head(keyOf(by, id));
   if (whole === null) {
     return json({ error: `The parts couldn’t be put together: ${problem}` }, 409);

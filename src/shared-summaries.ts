@@ -29,7 +29,6 @@ const ROOM_FOR_SUMMARY = 32_000;
 
 const END_OF_TRANSCRIPT = "</conversation>";
 
-/** What pi-durable asks after the transcript in its summary request, with the focus the owner gave, if any. */
 function instructionsIn(messages: ReadonlyArray<Message>): string | undefined {
   const asked = messages.find(({ role }) => role === "user");
   const text = asked === undefined ? "" : contentText(asked);
@@ -45,10 +44,6 @@ ${instructions}
 ${BRIEF_SUMMARY}`;
 }
 
-/**
- * Whether `model` likely has the start of `chat` cached, which then costs less to read than `transcript` at the full
- * price, and has room for a summary after it. A transcript can be short, as of a chat whose latest message is huge.
- */
 export function isWorthSharing(
   model: Pick<Model<Api>, "provider" | "id" | "contextWindow" | "cost">,
   chat: ReadonlyArray<Message>,
@@ -97,23 +92,16 @@ function sum(one: Usage, other: Usage): Usage {
 }
 
 export type SummaryHost = {
-  /** The chat that the summary under way for a session is of, as its latest request had it. */
   chatOf: (sessionId: string) => Promise<ReadonlyArray<Message> | undefined>;
-  /** Told what a summary took, before it is stored. */
   wrote: (summary: string, message: AssistantMessage) => Promise<void>;
 };
 
-/** The text of a summary, as pi-durable takes it from an answer. */
 const summaryOf = (message: AssistantMessage): string =>
   message.content
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n")
     .trim();
 
-/**
- * `provider`, asked for the summary of a compaction at the end of the chat, which it has cached, rather than about a
- * transcript, which it reads at the full price. An answer that isn't a summary is asked for again the other way.
- */
 export function providerWithSharedSummaries<TApi extends Api>(
   provider: Provider<TApi>,
   host: SummaryHost,
@@ -160,7 +148,6 @@ export function providerWithSharedSummaries<TApi extends Api>(
   };
 }
 
-/** `provider`, which gives a summary asked for in the chat the cache that the chat's own requests have. */
 export function providerWithSummaryCache<TApi extends Api>(
   provider: Provider<TApi>,
 ): Provider<TApi> {
@@ -179,7 +166,6 @@ export function providerWithSummaryCache<TApi extends Api>(
 
 const STORED_SUMMARY = /<summary>\n([^]*)\n<\/summary>$/;
 
-/** Where what the summary of the compaction `entry` took is kept, as `wrote` had it; undefined for another entry. */
 export async function summaryKeyOf(
   entry: Pick<EntryRecord, "kind" | "model">,
 ): Promise<string | undefined> {
@@ -192,7 +178,6 @@ export async function summaryKeyOf(
 export const summaryKey = async (summary: string): Promise<string> =>
   `summaryCost:${await digest("summary", summary)}`;
 
-/** The chat as the summary under way in `conversationId` found it, which is what the agent's latest request then had. */
 export async function chatBeingSummarized(
   pi: Pick<Harness, "snapshot" | "getTask" | "conversation">,
   conversationId: ConversationId,
@@ -210,7 +195,6 @@ export async function chatBeingSummarized(
       : [];
   });
   const [tail] = tails;
-  // Two at once can't be told apart by their requests.
   if (tails.length !== 1 || typeof tail !== "number") {
     return undefined;
   }

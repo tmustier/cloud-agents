@@ -3,21 +3,16 @@ import type { Context } from "@earendil-works/pi-ai";
 import { imageMark } from "./image-marks.ts";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
 
-/** An open thread, as the model that sorts gets it. */
 export type SortedThread = {
   id: string;
   name: string;
   project?: string;
-  /** What it was first asked. */
   task: string;
-  /** Where it stands. */
   line?: string;
 };
 
 export type Part = {
-  /** Their own words, whole. */
   words: string;
-  /** Places in the list of files, from 0. */
   files: Array<number>;
   to:
     | { kind: "thread"; id: string }
@@ -41,7 +36,6 @@ name: for "new", what it is about in two to six words, sentence case, no full st
 files: the numbers of the attached files that go with the part. Where they put a file, the message has its mark, such as [Image 2].
 about: for "ask", the numbers of the threads to look in, at most three, or [] if it is about them all. Otherwise [].`;
 
-/** Keeps what they wrote from closing the tag it stands in. */
 const quoted = (text: string) => text.replaceAll("<", "&lt;");
 const lineOf = (text: string) => text.replaceAll(/\s+/g, " ").trim();
 const quotedLine = (text: string) => quoted(lineOf(text));
@@ -79,7 +73,6 @@ export function sortContext(
   };
 }
 
-/** The JSON object in what a model wrote. */
 function objectIn(text: string): ReturnType<typeof parseJsonObject> | undefined {
   try {
     return parseJsonObject(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
@@ -95,7 +88,6 @@ function indexOfChoice(value: unknown): number {
   return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number - 1 : -1;
 }
 
-/** Where `begin` stands in `said`, however their spaces, capitals and quotation marks differ. */
 function placeOf(begin: string, said: string): number | undefined {
   const words = begin
     .trim()
@@ -110,21 +102,18 @@ function placeOf(begin: string, said: string): number | undefined {
   return begin.trim() === "" || at === -1 ? undefined : at;
 }
 
-/** A stretch of a message without what only tied it to its neighbours. */
 const trimmed = (words: string) =>
   words
     .trim()
     .replace(/^(?:[,;.–—-]\s*)?(?:(?:and|also|then|oh)\b[,\s]*)*/iu, "")
     .replace(/(?:[,;–—-]|\s|\b(?:and|also|oh)\b)+$/iu, "");
 
-/** Everything said, as one new thread: what is left when it could not be sorted. */
 export const whole = (said: string, marks: ReadonlyArray<string>): Array<Part> => [
   { words: said, files: marks.map((_, at) => at), to: { kind: "new" } },
 ];
 
 const PICTURE = /^\[Image \d+\]$/;
 
-/** `words` with the marks of the pictures among `files` counted anew, as the others stay with another part. */
 function markedAnew(words: string, files: ReadonlyArray<number>, marks: ReadonlyArray<string>) {
   const pictures = files.flatMap((at) => marks[at] ?? []).filter((mark) => PICTURE.test(mark));
   return words.replaceAll(/\[Image \d+\]/g, (mark) => {
@@ -133,11 +122,9 @@ function markedAnew(words: string, files: ReadonlyArray<number>, marks: Readonly
   });
 }
 
-/** What a model answered to `sortContext`. All that was said, and every file, is in one part or another. */
 export function parseSorting(
   answer: string,
   said: string,
-  /** What stands for each file in the text: a mark, as `image-marks.ts` has it. */
   marks: ReadonlyArray<string>,
   threads: ReadonlyArray<SortedThread>,
   projects: ReadonlyArray<string>,
@@ -213,9 +200,7 @@ answer: one to three short sentences in plain English that answer the question f
 threads: the numbers of the threads the answer rests on, the most useful first, at most three.`;
 
 export type AskedThread = SortedThread & {
-  /** Whose move it is, and since when. */
   state: string;
-  /** The last thing its agent said. */
   said?: string;
 };
 
@@ -233,7 +218,6 @@ export function answerContext(question: string, threads: ReadonlyArray<AskedThre
   };
 }
 
-/** What a model answered to `answerContext`, with the ids of the threads it rests on. */
 export function parseAnswer(
   answer: string,
   threads: ReadonlyArray<SortedThread>,

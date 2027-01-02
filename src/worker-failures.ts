@@ -1,4 +1,3 @@
-/** What Cloudflare has recorded about failing Workers, put into words for an agent. Pure, so tests can use it. */
 import { head } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";

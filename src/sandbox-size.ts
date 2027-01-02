@@ -8,16 +8,13 @@ type Name = (typeof NAMES)[Memory];
 export type Size = Name | `${Name}-${Disk}`;
 export type Cause = "memory" | "disk" | "oom" | "cpu";
 const MEMORIES = [2, 3, 4, 6, 8, 16] as const;
-/** The disk of a size whose name has none. */
 const PLAIN: Record<Memory, Disk> = { 2: 9, 3: 10, 4: 12, 6: 12, 8: 20, 16: 30 };
 // agent-default (not a user rule): 2026-12-31 — sizes for real builds have room for a Rust project's target folder.
 const LEAST_DISK: Record<Memory, Disk> = { 2: 9, 3: 9, 4: 9, 6: 9, 8: 20, 16: 30 };
 
-/** The CPUs a provider's machines have at each size, and its largest size. */
 export type Ladder = {
   cpus: Record<Memory, number>;
   largest: Memory;
-  /** How long commands may keep every CPU busy in one run before the next one gets more. */
   fullCpuSeconds: number;
 };
 // agent-default (not a user rule): 2026-12-30 — small sizes keep four CPUs, as Cloudflare bills CPU by use.
@@ -79,13 +76,11 @@ export function allocation(size: Size, ladder = CLOUDFLARE) {
   return { vcpu: ladder.cpus[memory], memoryMib: memory * 1024, diskMb: disk * 1000 };
 }
 
-/** The nearest size a provider has. */
 export function within(size: Size, { largest }: Ladder): Size {
   const { memory, disk } = dimensions(size);
   return memory > largest ? sizeOf(largest, disk) : size;
 }
 
-/** A size that an agent, its owner or a project picks, by its memory. */
 export const SIZE_CHOICES = ["2gb", "3gb", "4gb", "6gb", "8gb", "16gb"] as const;
 export type SizeChoice = (typeof SIZE_CHOICES)[number];
 const CHOSEN: Record<SizeChoice, Memory> = {
@@ -97,7 +92,6 @@ const CHOSEN: Record<SizeChoice, Memory> = {
   "16gb": 16,
 };
 
-/** What one agent may pick: `auto` follows what it needs, also when its project picked a size. */
 export type SandboxSize = SizeChoice | "auto";
 export const SANDBOX_SIZES: ReadonlyArray<SandboxSize> = ["auto", ...SIZE_CHOICES];
 export const NO_SUCH_SIZE = `Sandbox size: ${SANDBOX_SIZES.join(", ")}.`;
@@ -116,7 +110,6 @@ export function legacySize(size: Size) {
   return memory > 3 || disk > 10 ? "big" : memory > 2 || disk > 9 ? "small" : "compact";
 }
 
-/** A hint for an agent on the previous Worker, which knows no size over 6 GiB and 14 GB. */
 export function earlierSizes(size: Size, floor: Memory | undefined) {
   const { memory, disk } = dimensions(size);
   return {
@@ -135,7 +128,6 @@ export function larger(a: Size, b: Size): Size {
 const NEXT = { 2: 3, 3: 4, 4: 6, 6: 8, 8: 16, 16: 16 } as const;
 const DOWN = { 2: 2, 3: 2, 4: 3, 6: 4, 8: 6, 16: 8 } as const;
 
-/** The smallest size with more CPUs, when commands kept all of this one's busy; this one's while they use over half. */
 function memoryForCpus(running: Memory, usage: SandboxUsage, { cpus, fullCpuSeconds }: Ladder) {
   const { cpuFullSeconds = 0, cpuHalfSeconds = 0 } = usage;
   if (cpuFullSeconds >= fullCpuSeconds) {
@@ -195,7 +187,6 @@ export function needs(running: Size, usage: SandboxUsage, ladder = CLOUDFLARE) {
   const target = larger(size, running);
   return {
     size,
-    /** What it says about other agents of the project, which may not build for as long. */
     shared: sizeOf(memory, disk),
     causes,
     moveTo: target === running ? undefined : target,
@@ -212,13 +203,11 @@ type Cohort = { repo: string; child: boolean };
 export type SizeSample = {
   run: string;
   size: Size;
-  /** `size` without what CPUs added to it. */
   shared?: Size;
   measured: boolean;
   oom?: boolean;
 };
 export type PreferredSize = {
-  /** What the agent, its owner or its project picked, which wins over what was measured. */
   chosen?: SizeChoice;
   own: Size;
   measured?: boolean;
@@ -242,7 +231,6 @@ function measuredSize({
   if (!project) {
     return own;
   }
-  // Older Control versions report repeated misses without a size.
   const minimum = oomFloor ?? (repeatedOom ? 3 : 2);
   const floor = sizeOf(minimum, dimensions(project).disk);
   return larger(own, measured ? floor : larger(project, floor));

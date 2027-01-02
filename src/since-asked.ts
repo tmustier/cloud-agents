@@ -6,17 +6,11 @@ import { DESKTOP_VIEW_TYPE } from "./work-views.ts";
 import { IDLE } from "./timeline.ts";
 import type { TimelineEntry } from "./timeline.ts";
 
-/** What a conversation came to since its agent was last asked for something. */
 export type SinceAsked = {
-  /** What the last run before `asked` that showed something sent, when nothing since shows anything. */
   before: Array<TimelineEntry>;
-  /** Undefined when nobody ever wrote to it, such as an agent that only a schedule wakes. */
   asked?: TimelineEntry;
-  /** The calls that sent something in the last run that did, with their results. */
   sent: Array<TimelineEntry>;
-  /** That run ended before the one that gave `answer`. */
   isSentBefore?: true;
-  /** The last answer to a person, or to an agent when no person got one. */
   answer?: TimelineEntry;
 };
 
@@ -30,7 +24,6 @@ const isPerson = ({ role, source }: TimelineEntry) =>
 const isRunsEnd = ({ role, parts, error }: TimelineEntry) =>
   role === "assistant" && error === undefined && !parts.some(({ type }) => type === "tool_call");
 
-/** What the calls among `entries` sent. */
 export const madeIn = (entries: ReadonlyArray<TimelineEntry>): Made | undefined =>
   withTurns(rowsOf(entries, IDLE), false).findLast((row) => row.kind === "made");
 
@@ -47,7 +40,6 @@ function showsAnything(entries: ReadonlyArray<TimelineEntry>): boolean {
   );
 }
 
-/** The calls that sent something in the last run that did, gathered from the newest entry back. */
 class Sends {
   readonly entries: Array<TimelineEntry> = [];
   readonly #shownIn = new Set<string>();
@@ -83,7 +75,6 @@ class Sends {
   }
 }
 
-/** The entry among `entries` that holds the last answer to a person. */
 function answerIn(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | undefined {
   const answers = rowsOf(entries, IDLE).flatMap((row) =>
     row.kind === "answer" && !row.sentBack ? [row] : [],
@@ -100,11 +91,6 @@ function answerIn(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | undefi
   return entries.find(({ id }) => id === (person ?? last));
 }
 
-/**
- * Reads a conversation from its newest entry back to the last message from a person, and a few messages further when
- * nothing since then can be seen. A helper's work is asked for by another agent, so there that agent's message counts
- * too. What it said after `newsThrough` is no news, and so not the answer.
- */
 export async function sinceAsked(
   newestFirst: AsyncIterable<TimelineEntry>,
   isHelper: boolean,

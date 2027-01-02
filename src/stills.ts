@@ -8,7 +8,6 @@ const MOST_BYTES = 100_000_000;
 // agent-default (not a user rule): 2026-12-30 — how long the page may wait for a still; the largest seen took half a second.
 const LONGEST_MS = 10_000;
 
-/** What it takes of an `R2Bucket` and a `MediaBinding`. */
 type Files = {
   get: (key: string) => Promise<Pick<R2ObjectBody, "size" | "body" | "arrayBuffer"> | null>;
   put: (key: string, bytes: ArrayBuffer, options: R2PutOptions) => Promise<R2Object | null | void>;
@@ -21,13 +20,8 @@ type Cuts = {
   };
 };
 
-/** Beside the file, so that both are found by its id. */
 export const stillKey = (r2Key: string): string => `stills/${r2Key}`;
 
-/**
- * The first frame of a recording as a JPEG, made once and kept; undefined when Cloudflare can't read the recording, and
- * offline, which has no `MEDIA`.
- */
 export async function stillOf(
   { FILES, MEDIA }: { FILES: Files; MEDIA?: Cuts },
   { id, r2Key, contentType, size }: Pick<FileRecord, "id" | "r2Key" | "contentType" | "size">,
@@ -39,7 +33,7 @@ export async function stillOf(
   if (kept !== null) {
     return await kept.arrayBuffer();
   }
-  // Cloudflare reads MP4s. Asked for a frame of a WebM, it never answered, on 30 December 2026.
+  // Cloudflare Media Transformations read MP4s. Asked for a frame of a WebM on 30 December 2026, they never responded.
   if (MEDIA === undefined || size > MOST_BYTES || contentType.startsWith("video/webm")) {
     return undefined;
   }

@@ -1,6 +1,5 @@
 import type { ExportPage } from "./sessions";
 
-/** Tables an archive copies whole from the database for each query, beside the months of messages and tool calls. */
 export const WHOLE_TABLES = [
   "agents",
   "turns",
@@ -9,13 +8,10 @@ export const WHOLE_TABLES = [
   "app_batches",
 ];
 
-/** Tables whose old rows move to the archive, a file for each month and batch. */
 export const ARCHIVED_TABLES = ["messages", "tool_calls"];
 
-/** Where an owner's archive is in R2. */
 export const archivePrefix = (owner: string) => `sessions-archive/${owner}/`;
 
-/** The object of one batch of `table`, named by its month and its first row so that a batch moved again replaces it. */
 export const archiveKey = (
   owner: string,
   table: string,
@@ -24,7 +20,6 @@ export const archiveKey = (
 ) =>
   `${archivePrefix(owner)}${table}/${month}/${String(first.at).padStart(15, "0")}-${first.rowid}.jsonl.gz`;
 
-/** The table and month of an archive object's key. */
 export function partOf(key: string): { table: string; month: string } | undefined {
   const found = /\/(messages|tool_calls)\/(\d{4}-\d{2})\/[^/]+\.jsonl\.gz$/.exec(key);
   return found?.[1] === undefined || found[2] === undefined
@@ -32,7 +27,6 @@ export function partOf(key: string): { table: string; month: string } | undefine
     : { table: found[1], month: found[2] };
 }
 
-/** `page` as gzip of one JSON object per row, which DuckDB's read_json and Basin Pipelines also take. */
 export async function gzipLines(page: ExportPage): Promise<ArrayBuffer> {
   const text = page.rows
     .map((row) =>
@@ -50,7 +44,6 @@ export async function gzipLines(page: ExportPage): Promise<ArrayBuffer> {
   return new Response(stream).arrayBuffer();
 }
 
-/** The months an `archive` argument names: one, such as 2026-11, a range 2026-10..2026-12, or all. */
 export function monthsIn(spec: string): ((month: string) => boolean) | undefined {
   const text = spec.trim();
   if (text === "all") {
@@ -65,10 +58,6 @@ export function monthsIn(spec: string): ((month: string) => boolean) | undefined
   return (month) => month >= from && month <= to;
 }
 
-/**
- * Loads archive files and the database's whole tables into a SQLite file on the agent's machine, and runs queries
- * on it: `load <db> <spec.json>`, `loaded <db>`, `query <db> <sql file> <result file>`.
- */
 export const ARCHIVE_PY = `import gzip, json, os, sqlite3, sys
 MAX_ROWS, MAX_CELL, MAX_CHARS = 1000, 2000, 400000
 command, path = sys.argv[1], sys.argv[2]

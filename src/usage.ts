@@ -5,12 +5,10 @@ import type { MissReport } from "./cache-misses";
 import type { Sql } from "./sql";
 
 export type ModelUsage = {
-  /** Tokens sent that no cache held. */
   input: number;
   output: number;
   cacheRead: number;
   cacheWrite: number;
-  /** In dollars, at the prices of the provider's API, which a subscription doesn't charge. */
   cost: number;
 };
 
@@ -18,28 +16,21 @@ export type UsageByModel = { [model: string]: ModelUsage };
 
 export type UsageRow = ModelUsage & { day: string; model: string; agentId: string };
 
-/** `GET /usage-report?days=`: what the agents used, per day, model and agent. Days are the owner's, `YYYY-MM-DD`. */
 export type UsageReport = {
-  /** When recording began; what came before is in no row. */
   since: number;
-  /** Every day asked for, oldest first, with today last. */
   days: Array<string>;
   rows: Array<UsageRow>;
-  /** The providers that charge for it, as the owner signed in with a key and not to a subscription. */
   byKey: Array<string>;
-  /** Missing from what a device kept of the release before. */
   misses?: MissReport;
   projects: Array<CostProject>;
 };
 
-/** `GET /agents/:id/usage`: all an agent has used. */
 export type AgentUsage = {
   billed?: Billed;
   models: Array<ModelUsage & { model: string; requests: number }>;
   tools: Array<{
     name: string;
     calls: number;
-    /** Characters it answered with, which the model then read. */
     characters: number;
   }>;
 };
@@ -64,7 +55,6 @@ export function sumOf(usages: Iterable<ModelUsage>): ModelUsage {
   return sum;
 }
 
-/** What each agent used on each day, whatever the model. */
 export function costByDay(rows: ReadonlyArray<UsageRow>) {
   return [...Map.groupBy(rows, ({ day, agentId }) => `${day} ${agentId}`).values()].flatMap((own) =>
     own.slice(0, 1).map(({ day, agentId }) => ({ day, agentId, cost: sumOf(own).cost })),
@@ -91,7 +81,6 @@ type UsedRow = {
 const USED = `input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL,
   cache_write INTEGER NOT NULL, cost REAL NOT NULL`;
 
-/** Control's record of what agents use, by day, agent and model. */
 export class UsageLedger {
   readonly #sql: Sql;
   readonly #since: number;
@@ -112,7 +101,6 @@ export class UsageLedger {
     sql.exec("CREATE INDEX IF NOT EXISTS usage_by_utc_day ON usage_split_days (utc_day)");
   }
 
-  /** Books what `totals`, all the agent has used so far, adds to its last report; nothing when the report has none. */
   record(
     agent: { id: string; createdAt: number },
     totals: UsageByModel | undefined,
@@ -149,12 +137,10 @@ export class UsageLedger {
     }
   }
 
-  /** The owner's day at `now`. */
   dayOf(now: number): string {
     return this.#date.format(now);
   }
 
-  /** What `owner`'s agents used in the last `count` days. One Control may hold the agents of an earlier owner too. */
   report(
     owner: string,
     count: number,
@@ -167,7 +153,6 @@ export class UsageLedger {
     return { since: this.#since, days, rows: this.rowsOn(owner, days, "local") };
   }
 
-  /** Local dates for Models, UTC for Cost. Rows from before we kept both have only their local day. */
   rowsOn(owner: string, days: ReadonlyArray<string>, calendar: "local" | "utc"): Array<UsageRow> {
     const day = calendar === "utc" ? "utc_day" : "day";
     return this.#sql
@@ -239,10 +224,6 @@ function usageOf(row: UsedRow): ModelUsage {
 
 type ModelName = { provider: string; id: string };
 
-/**
- * Books, once, what judging an agent's runs cost: the release of 26 December 2026 kept its sum apart, without the model,
- * for which `model` stands in. It joins the agent's totals before they are first reported, so no day gets it.
- */
 export async function bookJudgeSpent(
   kv: Pick<SyncKvStorage, "get" | "delete">,
   model: ModelName,
@@ -264,7 +245,6 @@ export async function bookJudgeSpent(
   kv.delete("judgeSpent");
 }
 
-/** Adds to `requests` and `tools` what `entries` hold. */
 export function countHistory(
   entries: ReadonlyArray<Pick<EntryRecord, "model">>,
   requests: Map<string, number>,
@@ -292,7 +272,6 @@ type Counts = {
   tools: Map<string, AgentUsage["tools"][number]>;
 };
 
-/** Count the immutable root transcript on demand. A partial scan never advances the saved cursor. */
 export async function historyCounts(
   kv: Pick<SyncKvStorage, "get" | "put">,
   history: (

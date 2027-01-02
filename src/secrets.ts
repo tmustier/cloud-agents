@@ -1,4 +1,3 @@
-/** A project's secrets and how each reaches its agents. Pure, so tests can use it. */
 import { matchDomainPattern, normalizeAllowedDomains } from "./egress-policy";
 import { isUnambiguous, isUnderPrefix } from "./job-spec";
 import { formatError, isJsonObject } from "./parse";
@@ -6,36 +5,25 @@ import { parseRepo } from "./project";
 import { cardLabel, checkTypedText, parseCard } from "./typed-secrets";
 import type { TypedSecret } from "./typed-secrets";
 
-/** The header a proxy secret is sent in: a line with `{secret}` for the value, or Basic authentication. */
 export type SecretHeader = { header: string } | { basicUser: string };
 
-/**
- * `proxy`: added to matching requests outside the sandbox, so an agent can use it but not read it.
- * `env`: a real value in the sandbox's environment, which an agent can read and leak.
- * `typed`: typed into a page in the sandbox's Chrome (when the owner approves if `approve` is set), and kept from what the agent reads.
- */
 export type SecretUse =
   | ({
       kind: "proxy";
-      /** `api.example.com` or `*.example.com`, each with a path if only requests under it get the secret. */
       hosts: Array<string>;
     } & SecretHeader)
   | { kind: "env" }
   | { kind: "typed"; form: "text"; approve?: boolean }
-  /** `card` names it without giving it away, such as "Visa ending 4242"; it is read from the value when that is set. */
   | {
       kind: "typed";
       form: "card";
       card: string;
-      /** Which of its owner's addresses it is billed to (`Details`), when not to the default one. */
       billing?: string;
       approve?: boolean;
     };
 
-/** A secret without its value (`GET /secrets`). */
 export type SecretSummary = {
   name: string;
-  /** The repositories whose agents get it; without any, all agents do. */
   repos?: Array<string>;
   use: SecretUse;
   updatedAt: number;
@@ -44,13 +32,9 @@ export type SecretSummary = {
 export type SecretChange = {
   createOnly?: true;
   name: string;
-  /** Where it is set. A secret that one of these has already is changed for all that share it. Without any, for every agent. */
   repos?: Array<string>;
-  /** Who gets it from now on, `null` for every agent. Left out, whoever had it and `repos`. */
   moveTo?: Array<string> | null;
-  /** Left out, the secret keeps its value. */
   value?: string;
-  /** Left out, the secret keeps its use. */
   use?: SecretUse;
 };
 
@@ -173,7 +157,6 @@ const BLOCKED_KEEP_EXTRA_PREFIXES = [
 ];
 
 // agent-rule (not a user rule): 2026-12-30 — block runtime-hijacking env variable names in exported secrets.
-/** Whether `name` alters runtime/shell/proxy execution and must not be stored as an exported secret. */
 export function isBlockedEnvSecretName(name: string): boolean {
   const upper = name.toUpperCase();
   return (
@@ -181,7 +164,6 @@ export function isBlockedEnvSecretName(name: string): boolean {
   );
 }
 
-/** Stricter check for agent-initiated `keep_secret`, also blocking broad tool/CLI prefixes that owners may still store manually. */
 export function isBlockedKeepSecretName(name: string): boolean {
   if (isBlockedEnvSecretName(name)) {
     return true;
@@ -195,7 +177,6 @@ export function isBlockedKeepSecretName(name: string): boolean {
 const SLOT = "{secret}";
 const BEARER = `Authorization: Bearer ${SLOT}`;
 
-/** What a proxy secret's environment variable holds, for tools that insist on a key. */
 export const PLACEHOLDER = "added-by-egress";
 
 type Place = { host: string; pathPrefix: string };
@@ -249,7 +230,6 @@ function parseApprove(value: unknown): boolean | undefined {
   return value;
 }
 
-/** Reads a use, from a request or as stored. Throws an Error saying what is wrong. */
 export function parseSecretUse(value: unknown): SecretUse {
   if (!isJsonObject(value)) {
     throw new Error("use is an object");
@@ -289,7 +269,6 @@ export function parseSecretUse(value: unknown): SecretUse {
   return { kind: "proxy", hosts: hosts.map(parseHost), ...parseHeader(value) };
 }
 
-/** Whether agents use a secret the same way, whatever its owner chose about it, such as to be asked first. */
 export function isSameUse(one: SecretUse, other: SecretUse): boolean {
   const how = (use: SecretUse) =>
     use.kind === "proxy"
@@ -303,22 +282,17 @@ export function isSameUse(one: SecretUse, other: SecretUse): boolean {
   return how(one) === how(other);
 }
 
-/** For `?repo=`: the secrets an agent without a repository gets. */
 export const NO_REPO = "none";
 
 export function isSameRepo(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
-/** Each once, as GitHub's names ignore case. */
+// GitHub's repository names ignore case.
 export function uniqueRepos(repos: ReadonlyArray<string>): Array<string> {
   return repos.filter((repo, i) => repos.findIndex((one) => isSameRepo(one, repo)) === i);
 }
 
-/**
- * Reads every `repo` of a request about secrets, which leaves it out for the ones every agent gets. Throws an Error for
- * anything but repositories, as a slip must not make a project's secret everyone's.
- */
 export function parseSecretRepos(given: ReadonlyArray<string>): Array<string> | undefined {
   if (given.length === 0) {
     return undefined;
@@ -348,7 +322,6 @@ function parseMoveTo(value: unknown): Array<string> | null {
   return repos;
 }
 
-/** Reads `PUT /secrets/:name`. Throws an Error saying what is wrong. */
 export function parseSecretChange(
   name: string,
   repos: Array<string> | undefined,
@@ -410,7 +383,6 @@ function headerOf(name: string, header: SecretHeader, value: string): RequestHea
   };
 }
 
-/** `use` and `value` as they are stored. Throws unless the value can be used that way. */
 function checkedSecret(name: string, use: SecretUse, value: string): SecretSetting {
   if (use.kind !== "typed" && isBlockedEnvSecretName(name)) {
     throw new Error("reserved runtime variable and cannot be stored as an exported secret");
@@ -440,7 +412,6 @@ function isAt({ host, pathPrefix }: Place, url: { host: string; path: string }):
   return matchDomainPattern(url.host, host) && isUnderPrefix(url.path, pathPrefix);
 }
 
-/** The headers a request gets. Of two secrets in the same header, the one set for a closer address counts. */
 export function secretHeaders(
   secrets: ReadonlyArray<SecretSummary & { value: string }>,
   url: { host: string; path: string },
@@ -462,7 +433,6 @@ export function secretHeaders(
   return [...new Map(closestLast.map(({ header }) => [header.name, header])).values()];
 }
 
-/** The hosts whose requests get a secret. */
 export function secretHosts(secrets: ReadonlyArray<SecretSummary>): Array<string> {
   return [
     ...new Set(
@@ -473,7 +443,6 @@ export function secretHosts(secrets: ReadonlyArray<SecretSummary>): Array<string
   ];
 }
 
-/** What bash reads to have the secrets in its environment. */
 export function secretExports(
   secrets: ReadonlyArray<{ name: string; use: SecretUse; value: string }>,
 ): string {
@@ -488,7 +457,6 @@ export function secretExports(
     .join("");
 }
 
-/** How a secret is used, in words. */
 export function describeUse(use: SecretUse): string {
   if (use.kind === "env") {
     return "environment variable, readable by agents";
@@ -503,7 +471,6 @@ export function describeUse(use: SecretUse): string {
   return `added to HTTPS requests to ${use.hosts.join(", ")} as "${header}"`;
 }
 
-/** What an agent in a sandbox is told. */
 export function secretsText(
   secrets: ReadonlyArray<SecretSummary>,
   repo: string | undefined,
@@ -544,7 +511,6 @@ export function secretsText(
   ].join("\n");
 }
 
-/** A typed secret set again without saying whether it asks for approval (or where a card is billed to) keeps what it had. */
 function withTyped(
   use: SecretUse | undefined,
   before: SecretUse | undefined,
@@ -567,7 +533,6 @@ function withTyped(
   return use;
 }
 
-/** Throws what to tell whoever asked. */
 export function changedSecret(
   change: SecretChange,
   existing: SecretSetting | undefined,
@@ -603,7 +568,6 @@ export function changedSecret(
   }
 }
 
-/** The secrets that are typed into pages, with their values. */
 export function typedSecrets(
   secrets: ReadonlyArray<{ name: string; use: SecretUse; value: string }>,
 ): Array<TypedSecret> {

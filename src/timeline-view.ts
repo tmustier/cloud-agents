@@ -33,7 +33,6 @@ import type {
 // agent-default (not a user rule): 2026-12-21 — longest text or tool argument sent before its middle is left out.
 const MAX_TEXT = 8000;
 
-/** The parts of pi-durable's `EntryRecord` and `ConversationView` a timeline is made from. */
 type SourceEntry = Pick<EntryRecord, "kind" | "model" | "data"> & { readonly id: number };
 type SourceView = Pick<ConversationView, "docs"> & {
   readonly entries: ReadonlyArray<SourceEntry>;
@@ -46,7 +45,6 @@ function isEntryId(id: number): id is EntryId {
   return Number.isSafeInteger(id) && id > 0;
 }
 
-/** The first raw record to watch, or no cursor for a normal full snapshot. */
 export function readTimelineCursor(params: URLSearchParams): TimelineCursor | undefined {
   const after = params.get("after");
   const revision = params.get("revision");
@@ -57,7 +55,6 @@ export function readTimelineCursor(params: URLSearchParams): TimelineCursor | un
   return isEntryId(from) ? { from, revision } : undefined;
 }
 
-/** Attach atomically at a proven boundary, falling back to a full window when the cursor no longer connects. */
 export async function watchTimeline(
   session: { watch(window?: ConversationWindow): Promise<ConversationWatch> },
   revision: string,
@@ -100,7 +97,6 @@ function shorten(text: string): string {
   return `${first}\n… ${text.length - first.length - last.length} characters left out …\n${last}`;
 }
 
-/** `full` keeps every character; otherwise long tool text is shortened and the entry marked `clipped`. */
 export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry | undefined {
   const clip = full ? whole : shorten;
   const result: TimelineEntry = { id: entry.id, role: "user", parts: [] };
@@ -225,7 +221,6 @@ export function toTimelineEntries(entries: ReadonlyArray<SourceEntry>): Array<Ti
   return entries.flatMap((entry) => toTimelineEntry(entry) ?? []);
 }
 
-/** The newest `size` raw records, supplied newest first, and the cursor for the next older page. */
 export function toTimelinePage(entries: ReadonlyArray<SourceEntry>, size: number): TimelinePage {
   const page: TimelinePage = { entries: toTimelineEntries(entries.slice(0, size).reverse()) };
   const next = entries[size];
@@ -298,7 +293,6 @@ function toQueued(item: Exclude<InboxState["items"][number], { mode: "write" }>)
   return queued;
 }
 
-/** What a person wrote that was taken back before the agent read it. */
 export type UnreadMessage = { text: string; files: Array<TimelineFile> };
 
 export function toUnread(text: string, data: JsonObject): UnreadMessage {
@@ -307,7 +301,6 @@ export function toUnread(text: string, data: JsonObject): UnreadMessage {
   return { text: writtenBy(author, files.length === 0 ? text : withoutFileList(text)), files };
 }
 
-/** The files a message brought, as `Agent.deliver` recorded them. */
 function filesOf(entry: { readonly kind: string; readonly data?: unknown }): Array<TimelineFile> {
   if (
     (entry.kind !== "cloud.message" && entry.kind !== "cloud.withdrawn") ||
@@ -334,7 +327,6 @@ function filesOf(entry: { readonly kind: string; readonly data?: unknown }): Arr
   );
 }
 
-/** The parts a person wrote: `files` show as themselves, not as the text and images the model got. */
 function withoutFiles(
   parts: Array<TimelinePart>,
   files: ReadonlyArray<TimelineFile>,
@@ -359,7 +351,6 @@ function toLiveTool(slot: NonNullable<LiveState["tools"]>[number]): LiveTool {
   };
 }
 
-/** Turns successive views of one conversation into the events a client needs to follow it. */
 export class TimelineFeed {
   #newest = -1;
   #live: TimelineLive = IDLE;
@@ -431,7 +422,6 @@ function newestId(view: SourceView): number {
   return view.entries.at(-1)?.id ?? view.before ?? -1;
 }
 
-/** The text added between two live states, or `undefined` when anything else changed too. */
 export function liveAppends(
   before: TimelineLive,
   after: TimelineLive,

@@ -35,7 +35,6 @@ const LOOK_ROWS = 2000;
 const APP_BATCHES_MS = 30 * 24 * 60 * 60 * 1000;
 const APP_BATCHES_FORGOTTEN = 10;
 
-/** One message of an agent's transcript: what a person or agent sent, a model's answer, or a tool's result. */
 export type MessageRow = {
   entry: number;
   seq: number;
@@ -68,7 +67,6 @@ export type ToolCallRow = {
   at: number | null;
 };
 
-/** A page of an agent's transcript as rows, and the last entry it covers. */
 export type SessionPage = {
   messages: Array<MessageRow>;
   toolCalls: Array<ToolCallRow>;
@@ -149,7 +147,6 @@ const EMPTY = {
   durationMs: null,
 } as const;
 
-/** What a request to a model took, and which model that was. */
 export type RequestCost = Pick<
   MessageRow,
   "model" | "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "cost"
@@ -169,7 +166,6 @@ export function costOf(
   };
 }
 
-/** The rows of the sessions database that `entries` make; `summaries` has what writing the summary of a compaction took, by its entry. */
 export function rowsOf(
   entries: ReadonlyArray<SourceEntry>,
   summaries: ReadonlyMap<number, RequestCost> = new Map(),
@@ -240,7 +236,6 @@ export function rowsOf(
   return { messages, toolCalls };
 }
 
-/** `papercut` until 29 December 2026, for snags alone. */
 const FEEDBACK_TOOLS = ["papercut", "feedback"];
 
 function renamePapercuts(sql: Sql): void {
@@ -253,10 +248,6 @@ function renamePapercuts(sql: Sql): void {
   }
 }
 
-/**
- * The turns that start at user messages matching `where`: one for each entry with one, until the next such entry.
- * It was the view `turns` until 30 December 2026, which read every message for each query of it.
- */
 const turnsOf = (where: string) => `WITH starts AS (
     SELECT agent_id, entry, at, source, author,
       LEAD(entry) OVER (PARTITION BY agent_id ORDER BY entry, seq) AS next_entry
@@ -298,12 +289,11 @@ function byEntry(rows: ReadonlyArray<MessageRow>): Array<Array<MessageRow>> {
 const latest = (a: number | null, b: number | null) =>
   a === null ? b : b === null ? a : Math.max(a, b);
 
-/** Without a rowid, as Cloudflare bills a row written for each index a row is in, and the rowid would be one more. */
+// Without a rowid: Cloudflare bills a row written for each index a row is in, and the rowid would be one more.
 const TOOL_CALLS = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
     arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id)) WITHOUT ROWID`;
 
-/** Until 30 December 2026 tool_calls had a rowid. */
 function dropToolCallRowids(sql: Sql): void {
   const [table] = sql
     .exec<{ sql: string }>(
@@ -325,10 +315,6 @@ function dropToolCallRowids(sql: Sql): void {
   sql.exec("ANALYZE tool_calls");
 }
 
-/**
- * From 10:40 UTC to the next release on 30 December 2026, old tool results kept a compressed copy in text_gz, up to the
- * row that table compression names. The agent's transcript has the whole text, so only where it is stays.
- */
 function uncompress(sql: Sql): void {
   const [cursor] = sql
     .exec<{ name: string }>(
@@ -357,10 +343,6 @@ function viewToTable(sql: Sql): boolean {
   return turns?.type !== "table";
 }
 
-/**
- * The tables an owner queries, as `SESSIONS_SCHEMA` in `session-query.ts` describes them.
- * `sync` is this store's own: how far each agent's transcript has been copied.
- */
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS agents (
     agent_id TEXT PRIMARY KEY, name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
@@ -420,7 +402,6 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS trimmed (through_at INTEGER NOT NULL, through_rowid INTEGER NOT NULL)",
 ];
 
-/** The columns each table an export copies is read in order of, so that a page starts where the last ended. */
 const EXPORT_KEYS = new Map<string, ReadonlyArray<string>>([
   ["agents", ["rowid"]],
   ["messages", ["rowid"]],
@@ -431,20 +412,16 @@ const EXPORT_KEYS = new Map<string, ReadonlyArray<string>>([
   ["app_batches", ["id"]],
 ]);
 
-/** Before when a tool result keeps only the start and end of its text. */
 export function trimBefore(now: number): number {
   return now - WHOLE_FOR_MS;
 }
 
-/** Before when rows move to the archive, for a database of `bytes`. */
 export function archiveBefore(now: number, bytes: number): number {
   return bytes > HOT_CAP_BYTES ? now : now - HOT_FOR_MS;
 }
 
-/** The month of `at` in UTC, as an archive names it: 2026-12. */
 export const monthOf = (at: number) => new Date(at).toISOString().slice(0, 7);
 
-/** Messages of one month due to move to the archive, with the tool calls of their model calls. */
 export type ArchiveBatch = {
   month: string;
   first: { at: number; rowid: number };
@@ -453,20 +430,17 @@ export type ArchiveBatch = {
   toolCalls: ExportPage;
 };
 
-/** Where the whole text of a trimmed tool result is: its agent's transcript. */
 export type TextRef = { agentId: string; entry: number; seq: number };
 
 const NOTE = (length: string, agentId: string, entry: string, seq: string) =>
   `\n… [${length} characters in all; the whole text is in the transcript of agent ${agentId}, entry ${entry}, message ${seq}] …\n`;
 
-/** What `text` keeps of a long tool result once it is old: its start and end, and where the whole is. */
 export function keptOf(whole: string, { agentId, entry, seq }: TextRef): string {
   // SQLite length and substr count code points, not UTF-16 units.
   const points = Array.from(whole);
   return `${points.slice(0, KEPT_HEAD_CHARS).join("")}${NOTE(String(points.length), agentId, String(entry), String(seq))}${points.slice(-KEPT_TAIL_CHARS).join("")}`;
 }
 
-/** `keptOf` in SQL, for a row of messages whose text is `whole`, of `length` characters. */
 const keptSql = (whole: string, length: string) => {
   const note = NOTE("\u0000", "\u0001", "\u0002", "\u0003")
     .replaceAll("'", "''")
@@ -481,7 +455,6 @@ const keptSql = (whole: string, length: string) => {
 const KEPT_NOTE =
   /\n… \[(\d+) characters in all; the whole text is in the transcript of agent ([0-9A-Za-z-]+), entry (\d+), message (\d+)\] …\n/;
 
-/** Where the whole of the trimmed text in `cell` is, if it holds one. */
 export function refIn(cell: string): TextRef | undefined {
   const found = KEPT_NOTE.exec(cell);
   return found?.[2] === undefined
@@ -494,17 +467,14 @@ export type SqlValue = SqlStorageValue;
 const charsOfBytes = (value: SqlValue) =>
   typeof value === "object" && value !== null ? value.byteLength : 8;
 
-/** Rows due to be trimmed, and the last row looked at. */
 export type DueBatch = { due: Array<number>; through: { at: number; rowid: number } | undefined };
 
-/** A page of an export: a table's columns, rows, and the key to go on after. */
 export type ExportPage = {
   columns: Array<string>;
   rows: Array<Array<SqlValue>>;
   after: Array<SqlValue> | undefined;
 };
 
-/** A copy of every transcript of one owner, in tables to query. */
 export class SessionStore {
   readonly #sql: Sql;
   readonly #pending = new Map<string, { through: number; busy: boolean; updatedAt: number }>();
@@ -574,7 +544,6 @@ export class SessionStore {
     );
   }
 
-  /** Metrics from the last transcript copy, for the owner's selected trial agents in [from, to). */
   trialMetrics(from: number, to: number, agentIds?: Array<string>): TrialMetrics {
     agentIds ??= this.#sql
       .exec<{ agent_id: string }>(
@@ -753,7 +722,6 @@ export class SessionStore {
       visit,
       n,
     );
-    // A few of the oldest at a time: to look through all of them would read them all.
     this.#sql.exec(
       `DELETE FROM app_batches WHERE received_at < ? AND id IN (SELECT id FROM app_batches ORDER BY id LIMIT ?)`,
       now - APP_BATCHES_MS,
@@ -761,7 +729,6 @@ export class SessionStore {
     );
   }
 
-  /** How the page was used, from the visits whose recorder names what is pressed: those before 1 January 2027 don't. */
   pageUse(window: UseWindow): string {
     const use = new PageUse(window);
     let visit: VisitEvents & { events: Array<AppEvent> } = { visit: "", device: "", events: [] };
@@ -800,7 +767,7 @@ export class SessionStore {
     return use.text();
   }
 
-  /** Rewrites only the agents that changed: every query copies first, and Cloudflare bills each row written. */
+  // Only the agents that changed, as every query copies first and Cloudflare bills each row written.
   setAgents(records: ReadonlyArray<SessionAgent>): void {
     for (const agent of records) {
       this.#sql.exec(
@@ -834,7 +801,6 @@ export class SessionStore {
     }
   }
 
-  /** Changed agents not yet copied, plus busy agents and interrupted copies from earlier batches. */
   behind(
     records: ReadonlyArray<SessionAgent>,
     full = true,
@@ -945,7 +911,6 @@ export class SessionStore {
     }
   }
 
-  /** Long tool results from before `before` whose text is still whole, oldest first, at most `maxRows`. */
   dueForTrim(before: number, maxRows: number): DueBatch {
     const [from] = this.#sql
       .exec<{ at: number; rowid: number }>(
@@ -974,7 +939,6 @@ export class SessionStore {
     return { due, through };
   }
 
-  /** Keeps the start and end of each text and where the whole is, and looks on after `through` next time. */
   trim(rowids: ReadonlyArray<number>, through: { at: number; rowid: number }): void {
     for (let at = 0; at < rowids.length; at += 500) {
       this.#sql.exec(
@@ -991,7 +955,6 @@ export class SessionStore {
     );
   }
 
-  /** The oldest messages from before `before`, of one month and to about `maxChars`, with their model calls' tool calls. */
   dueForArchive(before: number, maxChars: number): ArchiveBatch | undefined {
     const columns = this.#columnsOf("messages");
     const rows: Array<Array<SqlValue>> = [];
@@ -1061,7 +1024,6 @@ export class SessionStore {
     };
   }
 
-  /** Deletes what `batch` moved to the archive. */
   forgetArchived(batch: ArchiveBatch): void {
     const agent = batch.toolCalls.columns.indexOf("agent_id");
     const entry = batch.toolCalls.columns.indexOf("entry");
@@ -1089,7 +1051,6 @@ export class SessionStore {
       .map(({ name }) => name);
   }
 
-  /** The tables, indexes and views an export makes, tables first: those an owner queries, not Cloudflare's or this store's. */
   exportSchema(): Array<{ type: string; name: string; sql: string }> {
     return this.#sql
       .exec<{ type: string; name: string; table: string; sql: string }>(
@@ -1103,7 +1064,6 @@ export class SessionStore {
       .map(({ type, name, sql }) => ({ type, name, sql }));
   }
 
-  /** Rows of `table` after the key `after`, to about `maxChars`, and the key of the last. */
   exportPage(
     table: string,
     after: ReadonlyArray<SqlValue> | undefined,
@@ -1141,7 +1101,6 @@ export class SessionStore {
     return { columns, rows, after: rows.length === 0 ? undefined : last };
   }
 
-  /** Adds what `added` brings to the agent's turns, reading only its last turn when they follow its other messages. */
   #addTurns(agentId: string, added: ReadonlyArray<MessageRow>, last: number | null): void {
     const rows = added.toSorted((a, b) => a.entry - b.entry || a.seq - b.seq);
     const [first] = rows;
@@ -1241,7 +1200,6 @@ export class SessionStore {
     }
   }
 
-  /** Counts the agent's turns again from the one that holds `entry`, for messages that came in out of order. */
   #recountTurns(agentId: string, entry: number): void {
     const [held] = this.#sql
       .exec<{ start: number | null }>(
@@ -1262,7 +1220,6 @@ export class SessionStore {
       return;
     }
     let start = held?.start ?? entry;
-    // The archive holds the messages of earlier turns, which stay as they were counted.
     if (start < kept.first) {
       if (kept.turn === null) {
         return;

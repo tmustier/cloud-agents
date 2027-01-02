@@ -8,7 +8,7 @@ export const PART_SIZE = 16 * 1024 * 1024;
 /** https://developers.cloudflare.com/r2/platform/limits/ */
 export const MOST_PARTS = 10_000;
 
-/** All parts but the last must have the same size. */
+// R2 requires all parts but the last to have the same size.
 export const partSizeFor = (size: number): number =>
   Math.max(PART_SIZE, Math.ceil(size / MOST_PARTS));
 

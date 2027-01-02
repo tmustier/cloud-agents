@@ -6,10 +6,9 @@ import type { Conversation, EntryRecord } from "@earendil-works/pi-durable";
 import { formatDeliveredMessage } from "./protocol.ts";
 import { isJsonObject } from "./parse.ts";
 
-/** The watchdog of `/wut` in tmustier/vibes (`extensions/wut.ts`): its questions, notes, timings and limits are the same. */
+// Matches the watchdog of `/wut` in tmustier/vibes (`extensions/wut.ts`): the same questions, notes, timings and limits.
 export const WATCHDOG_TIMING = {
   tickMs: 30_000,
-  /** How long an agent works on a message before it may be nudged. */
   minRunMs: 15 * 60_000,
   checkIntervalMs: 3 * 60_000,
   longToolMs: 10 * 60_000,
@@ -40,11 +39,8 @@ const QUESTION = [
   "Otherwise reply exactly: OK",
 ].join("\n");
 
-/** What the watchdog keeps about the message an agent works on: each new one starts afresh. */
 export type Watched = {
-  /** The entry of that message. */
   anchor: number;
-  /** The newest entry looked at. */
   through: number;
   startedAt: number;
   checkedAt: number;
@@ -56,25 +52,21 @@ export type Watched = {
 
 export type RunningCall<Id> = {
   id: Id;
-  /** Its tool and arguments. */
   call: string;
   startedAt: number;
   output: string;
-  /** Grows with the output, also once its beginning is dropped. */
   outputSize: number;
 };
 
-/** An agent at work: the first entry of its run, and the calls that block it. Parked ones, which wait for a person, another agent or a time, are not among them. */
 export type Work<Id> = {
   first: number;
   running: ReadonlyArray<RunningCall<Id>>;
-  /** The answer, or else the thoughts, being written. */
   partial: string;
 };
 
 type Entry = Pick<EntryRecord, "id" | "kind" | "data" | "model">;
 
-/** A note can steer only the run it was written for, before Pi withdraws its queue on abort. */
+// A note can steer only the run it was written for, as Pi withdraws its queue on abort.
 export async function noteFromWatchdog(
   root: Conversation,
   first: number,
@@ -105,14 +97,10 @@ export async function noteFromWatchdog(
 
 export type Watchable<Id> = {
   kept: { get: () => Watched | undefined; put: (watched: Watched) => void };
-  /** Undefined while the agent rests or only waits. */
   work: () => Promise<Work<Id> | undefined>;
-  /** Entries from `min` on, oldest first. */
   entriesFrom: (min: number) => AsyncIterable<Entry>;
-  /** Entries newest first. */
   entriesBack: () => AsyncIterable<Entry>;
   ask: (context: Context, signal: AbortSignal) => Promise<string>;
-  /** Tells the agent `text` at its next step, unless its run is over. */
   note: (text: string, first: number) => Promise<boolean>;
   stop: (calls: ReadonlyArray<Id>) => Promise<void>;
   onError: (error: unknown) => void;
@@ -162,7 +150,6 @@ export function watchdogStatusOf(
   return "observing";
 }
 
-/** Advances durable watch state across new entries, starting fresh on a new message or run. */
 export function advanceWatched(
   before: Watched | undefined,
   first: number,
@@ -183,7 +170,6 @@ export function advanceWatched(
   return watched;
 }
 
-/** Decides whether an observer LLM check is due now, gating nudges on cooldown while keeping hung tools exempt. */
 export function evaluateWatchdogCheck<Id>(
   watched: Watched,
   blockingIds: ReadonlyArray<Id>,
@@ -203,7 +189,6 @@ export function evaluateWatchdogCheck<Id>(
   return { kind: "check", mayNudge, mayStop, observed: blockingIds };
 }
 
-/** Updates watch counters after an observer call: aborts leave state untouched; errors back off without dropping calls. */
 export function transitionAfterCheck(
   watched: Watched,
   outcome: WatchdogCheckOutcome,
@@ -219,7 +204,6 @@ export function transitionAfterCheck(
   }
 }
 
-/** Decides how to act on an observer finding given the current anchor, budgets, cooldown, and still-blocking calls. */
 export function decideWatchdogAction<Id>(
   watched: Watched,
   finding: Finding,
@@ -288,7 +272,6 @@ export class Watchdog<Id extends string | number> {
     }
   }
 
-  /** Looks every so often while the agent `isActive`. */
   watch(isActive: boolean): void {
     if (!isActive) {
       if (this.#runner.kind === "watching") {
@@ -307,7 +290,6 @@ export class Watchdog<Id extends string | number> {
     }
   }
 
-  /** When a running call was last seen to have printed something; undefined if it was not. */
   printedAt(id: Id): number | undefined {
     const output = this.#outputs.get(id);
     return output === undefined || output.size === 0 ? undefined : output.since;
@@ -388,7 +370,6 @@ export class Watchdog<Id extends string | number> {
     mayNudge: boolean,
     observed: ReadonlySet<Id>,
   ): Promise<void> {
-    // The call may have returned, or a new message come, while the model answered.
     const work = await this.#agent.work();
     if (work === undefined) {
       return;
@@ -427,7 +408,6 @@ export class Watchdog<Id extends string | number> {
     await this.#agent.note(nudge(decision.reason), work.first);
   }
 
-  /** Reads on to the newest entry, and starts afresh at a new message or run. */
   async #follow(first: number): Promise<Watched> {
     const { kept } = this.#agent;
     const before = kept.get();
@@ -506,7 +486,6 @@ export class Watchdog<Id extends string | number> {
           : `RIGHT NOW (in flight):\nAgent's reply so far (still streaming):\n${tail(work.partial, MAX_PARTIAL)}`
         : `RIGHT NOW (in flight):\nTools running right now (the agent is blocked until they return):\n${live.join("\n\n")}`,
     ].join("\n\n");
-    // Keeps what the agent read from closing the tag it stands in.
     const quoted = activity.replaceAll("</activity", "&lt;/activity");
     const text = `Here is what the coding agent has been doing since the user's last message:\n\n<activity>\n${quoted}\n</activity>\n\n${QUESTION}`;
     return {
@@ -529,7 +508,6 @@ function startedAt(anchor: number, now: number): Watched {
   };
 }
 
-/** Whether a person or another agent asks something in `entry`, rather than a check, a schedule or this watchdog. */
 function isAsked({ kind, data }: Entry): boolean {
   const source = isJsonObject(data) ? data["source"] : undefined;
   return (
@@ -564,12 +542,10 @@ function textOf({ content }: Message): string {
         .join("\n");
 }
 
-/** A tool call in one line, its arguments shortened. */
 export function callText({ name, arguments: given }: Pick<ToolCall, "name" | "arguments">): string {
   return `${name}: ${clip(JSON.stringify(given), MAX_ARGUMENTS)}`;
 }
 
-/** The watchdog needs just the labels from the single assistant entry named by a round's tasks. */
 export function watchedCalls(read: (entry: number) => Promise<Pick<Entry, "model"> | undefined>) {
   let round: { entry: number; calls: Map<string, string> } | undefined;
   return async (entry: number, callId: string): Promise<string | undefined> => {

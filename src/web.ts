@@ -10,7 +10,6 @@ const AGENT = String.raw`agents\/[\w-]{1,100}`;
 const NAMED = String.raw`[\w.-]{1,100}`;
 const UPLOAD = String.raw`[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}`;
 
-/** What the page may ask for with each method, by the path after `/api`. */
 const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
@@ -52,7 +51,6 @@ const cacheOf = (path: string): string =>
       ? LOGO_CACHE
       : "no-store";
 
-/** Of the script in `index.html` that sets the page's colours and lets the opening cloud squish before the bundle loads. */
 export const FIRST_SCRIPT = "sha256-UOVfaDsYiAlIBvYYj2aFQOxRdqMTJo+8+JOm28Wmqj4=";
 
 const PAGE_HEADERS = {
@@ -80,7 +78,6 @@ export type WebRequest =
   | { kind: "portal"; place: PortalPlace; path?: string }
   | { kind: "api"; url: URL };
 
-/** What of the browser's page `url` asks for; undefined for the token API. */
 export function webRequest(url: URL, hasPortals = false): WebRequest | undefined {
   const page = pageAt(url.pathname);
   if (page !== undefined) {
@@ -115,13 +112,8 @@ function isSameOriginGet(request: Request, inner: URL): boolean {
   );
 }
 
-/**
- * Why the page's login may not make this call. It reaches agents, what they ask approval for, and its person's own
- * sign-ins, connections and secrets, whose values it can set and never read. An admin's also reaches the workspace's
- * members and its default for sharing. It reaches a shell in the sandboxes of its person's own agents. It reaches no
- * tokens, jobs or logs, and cannot add or revoke runners. The browser sends the login by itself, so a change, a socket, or
- * a container-waking/state-changing GET must also come from the page's own origin.
- */
+// The browser sends the page's login with every request, so a change, a socket, or a GET that wakes a container or
+// changes state must also come from the page's own origin.
 export function webRefusal(request: Request, inner: URL): string | undefined {
   if (request.headers.get("upgrade") !== null) {
     if (request.method !== "GET" || !SOCKETS.test(inner.pathname)) {
@@ -141,11 +133,8 @@ export function webRefusal(request: Request, inner: URL): string | undefined {
   return request.headers.get("origin") === inner.origin ? undefined : "sent from another site";
 }
 
-/**
- * `response` from the assets, with the page's own headers. The assets answer a missing file with the page itself, as
- * happens while a deploy rolls out; kept under a script's address, that would break the page until its cache expires.
- * It may show live pages (`live-page.ts`) and the portals under `portalDomain`.
- */
+// Cloudflare's assets serve the page itself for a missing file, as happens while a deploy rolls out. Cached under a
+// script's address, that would break the page until the cache expires.
 export function assetAnswer(
   response: Response,
   kind: "page" | "file",
@@ -169,10 +158,6 @@ export function assetAnswer(
   return new Response(response.body, { status: response.status, headers });
 }
 
-/**
- * `page` with initial state at its end, so that it can draw the list (and an open chat) without asking first. The
- * browser starts on the page's script meanwhile. The page is not stored, so nothing of the state stays on the device.
- */
 export function withBoot(page: Response, boot: Promise<string | undefined>): Response {
   return new HTMLRewriter()
     .on("body", {
@@ -190,5 +175,4 @@ export function withBoot(page: Response, boot: Promise<string | undefined>): Res
     .transform(page);
 }
 
-/** JSON that can't end the element it stands in. */
 export const inScript = (json: string): string => json.replaceAll("<", String.raw`\u003c`);

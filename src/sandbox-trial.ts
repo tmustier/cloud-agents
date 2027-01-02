@@ -116,7 +116,6 @@ export function transitionTrialHandoff(
   }
 }
 
-/** Concurrent coding tools can finish on the old VM. A feature request and all later tools share the cold start. */
 export class TrialHandoff {
   #state: TrialHandoffState = INITIAL_TRIAL_HANDOFF_STATE;
   readonly #running = new Set<Promise<void>>();

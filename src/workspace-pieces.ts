@@ -14,14 +14,8 @@ const TRAILER = 33;
 const RAW = 0;
 const DEFLATED = 1;
 
-/** A file as the machine found it: path from the workspace, size, SHA-256, mode, user, group and mtime in ns. */
 export type Found = [string, number, string, number, number, number, string];
-/**
- * A file kept apart, and where its bytes are: a pack under the agent's folder, an offset in it, how many bytes they
- * take there and whether they are deflated (1) or not (0).
- */
 export type Piece = [...Found, string, number, number, number];
-/** The pieces of one backup, and the size of each pack they are in. */
 export type PieceList = { packs: Record<string, number>; files: Array<Piece> };
 
 function filePath(path: unknown): boolean {
@@ -55,7 +49,6 @@ function isFound(value: unknown): value is Found {
   return Array.isArray(value) && value.length === 7 && hasFile(value);
 }
 
-/** A piece as backups of 30 December 2026 listed it, before files were deflated. */
 type RawPiece = [...Found, string, number];
 
 function isPiece(value: unknown): value is Piece | RawPiece {
@@ -76,7 +69,6 @@ function withStored(piece: Piece | RawPiece): Piece {
   return piece.length === 11 ? piece : [...piece, piece[1], RAW];
 }
 
-/** Reads what the machine's scan printed. */
 export function parseFound(text: string): Array<Found> {
   const files = parseJsonObject(text)["files"];
   if (!Array.isArray(files) || !files.every(isFound)) {
@@ -135,7 +127,6 @@ export async function writePieceList(
   });
 }
 
-/** The pack keys a list of pieces needs. */
 export function packsOf(folder: string, list: PieceList | undefined): Array<string> {
   return list === undefined ? [] : Object.keys(list.packs).map((pack) => packKey(folder, pack));
 }
@@ -144,10 +135,6 @@ export function packKey(folder: string, pack: string): string {
   return `${folder}/pieces/${pack}`;
 }
 
-/**
- * Which files are kept already, in `lists` (the latest backup's first), and which must be sent. A pack of which less
- * than half is still used sends its files again, so that it can go once the backups that use it do.
- */
 export type PiecePlan = { kept: Array<Piece>; send: Array<Found>; packs: Record<string, number> };
 
 export function planPieces(
@@ -201,7 +188,6 @@ export function planPieces(
   return { kept, send, packs };
 }
 
-/** Reads exactly as many bytes as asked for, straight into the caller's buffer where the stream lets it. */
 class Exactly {
   readonly #reader:
     | { whole: ReadableStreamBYOBReader }
@@ -213,7 +199,6 @@ class Exactly {
     this.#reader = whole === undefined ? { chunks: stream.getReader() } : { whole };
   }
 
-  /** Reads `view`'s length; the bytes are in the returned view, which may be over a buffer moved from `view`'s. */
   async readInto(view: Uint8Array): Promise<Uint8Array> {
     if (view.byteLength === 0) {
       return view;
@@ -268,7 +253,7 @@ class Exactly {
   }
 }
 
-/** One pack being written, in uniform parts as R2 requires, or with one put when it is small. */
+// Written in parts of one size, as R2 requires, or in one put when it is small.
 class Pack {
   readonly key: string;
   size = 0;
@@ -287,7 +272,6 @@ class Pack {
     this.key = packKey(folder, name);
   }
 
-  /** Reads `count` bytes of the machine's output into this pack. */
   async take(from: Exactly, count: number): Promise<void> {
     let left = count;
     while (left > 0) {
@@ -329,10 +313,6 @@ class Pack {
   }
 }
 
-/**
- * Stores what the machine sends of `wanted`, in their order: each file's length, bytes, SHA-256 and whether it changed
- * while it was read. A file gone meanwhile is left out, as are copies of it whose contents then differ.
- */
 export async function storePieces(options: {
   files: R2Bucket;
   folder: string;
@@ -341,7 +321,6 @@ export async function storePieces(options: {
   exit: Promise<number>;
   wanted: ReadonlyArray<Found>;
   name: () => string;
-  /** Hears of each object before it is written, and of its multipart upload. */
   note: (key: string, uploadId?: string) => void;
 }): Promise<{ pieces: Array<Piece>; packs: Record<string, number>; changed: boolean }> {
   const from = new Exactly(options.stream);
@@ -415,7 +394,6 @@ export async function storePieces(options: {
             encoding,
           ]);
         } else {
-          // Empty now: the archive has it, as it is left out of the pieces.
           changed = true;
         }
       }
@@ -441,21 +419,18 @@ export async function storePieces(options: {
   }
 }
 
-/** The pieces in the order they are read back: by pack, then offset. */
 export function restoreOrder(list: PieceList): Array<Piece> {
   return list.files.toSorted((a, b) => (a[7] === b[7] ? a[8] - b[8] : a[7] < b[7] ? -1 : 1));
 }
 
 export type PiecesStream = {
   stream: ReadableStream<Uint8Array>;
-  /** Settles once all is written, or when it failed. */
   sent: Promise<void>;
   stop: () => void;
 };
 
 type Run = { pack: string; offset: number; length: number };
 
-/** What the machine reads to write the pieces back: the length of their list, the list, then their bytes in its order. */
 function piecesLayout(list: PieceList) {
   const order = restoreOrder(list);
   const header = new TextEncoder().encode(
@@ -514,7 +489,6 @@ async function writeRun(
   }
 }
 
-/** The same bytes as `piecesStream`, for a machine that takes several ranges of them at once. */
 export function piecesSource(files: R2Bucket, folder: string, list: PieceList): RangeSource {
   const { head, runs } = piecesLayout(list);
   return {
@@ -552,7 +526,6 @@ export function piecesSource(files: R2Bucket, folder: string, list: PieceList): 
   };
 }
 
-/** Fetches the pieces from R2 one run of adjacent pieces at a time. */
 export function piecesStream(files: R2Bucket, folder: string, list: PieceList): PiecesStream {
   const { head, runs } = piecesLayout(list);
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();

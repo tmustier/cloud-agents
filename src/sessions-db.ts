@@ -29,7 +29,6 @@ const ARCHIVE_CHARS = 8_000_000;
 
 const ROLLBACK = new Error("Every query is rolled back");
 
-/** Whole texts from an agent's transcript; none from an agent on a release before it could give them. */
 const fetchTextsFor =
   (owns: (agentId: string) => boolean, expectedOwner?: string): FetchTexts =>
   (agentId, refs) => {
@@ -59,15 +58,12 @@ type CopyPhase =
   | { readonly kind: "armed"; readonly owner: string; readonly waiter: CopyWaiter }
   | { readonly kind: "running"; readonly owner: string; waiter?: CopyWaiter };
 
-/**
- * Each owner's queryable copy of their agents' transcripts. Reads run in a transaction that is always rolled back.
- */
 export class Sessions extends DurableObject<Env> {
   readonly #store: SessionStore;
   #phase: CopyPhase = { kind: "idle" };
   #cursor: string | undefined;
 
-  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
+  // After a deploy, a Durable Object can run the previous build for a while.
   revision(): string {
     return REVISION;
   }
@@ -86,7 +82,6 @@ export class Sessions extends DurableObject<Env> {
     this.#store.addSandboxEvent(agentId, at, event);
   }
 
-  /** The pauses of `owner`'s Claude agents so far, from a fresh copy. */
   async rests(owner: string): Promise<Rests> {
     await this.copy(owner);
     return restsIn(this.ctx.storage.sql, Date.now());
@@ -114,7 +109,6 @@ export class Sessions extends DurableObject<Env> {
     this.#store.addAppBatch(batch, REVISION, Date.now());
   }
 
-  // Busy agents running the pre-queue Worker still call query directly during a rolling deployment.
   async query(owner: string, query: string): Promise<QueryResult & { notCopied: Array<string> }> {
     const notCopied = await this.copy(owner);
     return { ...(await this.read(query)), notCopied };
@@ -124,7 +118,6 @@ export class Sessions extends DurableObject<Env> {
     return this.#store.exportSchema();
   }
 
-  /** A page of `table` after `after`, with each trimmed text fetched whole from its agent's transcript. */
   async exportPage(table: string, after: Array<SqlValue> | undefined) {
     const page = this.#store.exportPage(table, after, EXPORT_PAGE_CHARS);
     const { rows, notFetched } = await wholeTexts(
@@ -209,11 +202,6 @@ export class Sessions extends DurableObject<Env> {
     });
   }
 
-  /**
-   * Moves the oldest messages past the hot window, with their tool calls, to the archive in R2: each text whole, as
-   * fetched from its agent's transcript where the database kept only its start and end. The object is written before
-   * the rows are deleted, and a batch moved again after a failure has the same name and replaces it.
-   */
   async #archive(owner: string): Promise<void> {
     const batch = this.#store.dueForArchive(
       archiveBefore(Date.now(), this.ctx.storage.sql.databaseSize),
@@ -250,7 +238,6 @@ export class Sessions extends DurableObject<Env> {
     );
   }
 
-  /** Trims the next long tool results old enough, after the copy so that no query waits for it. */
   #trim(): void {
     const { due, through } = this.#store.dueForTrim(trimBefore(Date.now()), TRIM_ROWS);
     if (through !== undefined) {
@@ -258,7 +245,6 @@ export class Sessions extends DurableObject<Env> {
     }
   }
 
-  /** Copies the new entries of every agent that may have some; answers the agents that could not be read. */
   async #copy(owner: string): Promise<Array<string>> {
     const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
     const { agents, cursor, full } = await control

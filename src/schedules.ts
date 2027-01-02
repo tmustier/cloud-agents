@@ -46,9 +46,7 @@ type Kept = Omit<Schedule, "startedAt"> & {
   maxMinutes: number;
   run: ScheduleRunState;
   command?: { seconds: number; output: string; doing?: string };
-  /** Whether the agent knows that its script fails. */
   isFailing?: boolean;
-  /** Came due while the agent couldn't act, and hasn't run since. */
   isResting?: boolean;
 };
 
@@ -57,11 +55,9 @@ function inProgress(schedule: Kept): boolean {
 }
 
 type Machine = {
-  /** Starts a script and returns; the machine is woken for it. */
   start: (id: string, script: string, seconds: number, command?: boolean) => Promise<void>;
   look: (id: string) => Promise<ScriptEnd | "running" | "gone">;
   kill: (id: string) => Promise<void>;
-  /** Puts the machine back to sleep if only scripts have used it since it woke. */
   rest: () => Promise<void>;
 };
 
@@ -75,10 +71,9 @@ const LOST_TRIES = 3;
 const LOST_RETRY_MS = 60_000;
 // agent-default (not a user rule): 2026-12-30 — grace after timeout -k 10 before killing a script that still reports running.
 const OVERRUN_GRACE_MS = 5 * 60_000;
-// Starting a machine and unpacking a large workspace may take this long.
+// agent-default (not a user rule): 2026-12-23 — starting a machine and unpacking a large workspace may take this long.
 const HUNG_S = 15 * 60;
 
-/** An agent's own schedules: each wakes it, or runs a script that wakes it only when there is something to say. */
 export class Schedules extends LifecycleCapability {
   readonly #sql: Sql;
   readonly #machine: Machine;
@@ -95,17 +90,10 @@ export class Schedules extends LifecycleCapability {
     sql: Sql;
     machine: Machine;
     commands?: CommandHost;
-    /** Sends the agent a message; the same `id` counts once. */
     wake: (id: string, text: string) => Promise<void>;
-    /** The ids of messages the agent has not finished with. */
     unanswered: () => Promise<Array<string>>;
     changed: (schedules: Array<Schedule>) => Promise<void>;
-    /**
-     * Whether the agent can act on what a schedule brings. While it can't, as when its last run failed, a schedule that
-     * comes due rests instead of running, until `resume`.
-     */
     canAct?: () => Promise<boolean>;
-    /** Hears of a schedule that began to rest. */
     rested?: (schedule: Schedule) => Promise<void>;
   }) {
     super("cloud-agent-schedules");
@@ -126,7 +114,6 @@ export class Schedules extends LifecycleCapability {
     await this.resume();
   }
 
-  /** Has each schedule that rests without being paused come due again at its time, as when the agent runs again. */
   async resume(): Promise<void> {
     const due = this.#all().filter(
       (schedule) =>
@@ -159,7 +146,6 @@ export class Schedules extends LifecycleCapability {
     return publicPart(kept);
   }
 
-  /** Queues one immediate run. The tool memo supplies the same id on replay, even after delivery or cancellation. */
   async command({ id, command, seconds, doing }: WakeCommand): Promise<void> {
     if (!this.#commands) {
       throw new Error("No support for background commands");
@@ -169,7 +155,6 @@ export class Schedules extends LifecycleCapability {
       return;
     }
     const now = Date.now();
-    // The page says that the agent waits until then, which is the latest that it hears of the command.
     const until = now + seconds * 1000;
     const kept: Kept = {
       id,
@@ -190,7 +175,6 @@ export class Schedules extends LifecycleCapability {
     return schedule?.command !== undefined && schedule.run.kind === "delivering";
   }
 
-  /** Ends one schedule, or all of them, and a script it is running. The agent hears of a command that others ended. */
   async remove(id?: string, byAgent = false): Promise<Array<Schedule>> {
     const ended = this.#all().filter((one) => id === undefined || one.id === id);
     for (const schedule of ended) {
@@ -215,10 +199,6 @@ export class Schedules extends LifecycleCapability {
     return ended.map(publicPart);
   }
 
-  /**
-   * Has one run now, whatever its time says and also while it is paused. Refuses a fresh run already in progress,
-   * and silently restarts one that is already overdue.
-   */
   async run(id: string): Promise<RunScheduleResult> {
     const schedule = this.#get(id);
     if (schedule === undefined) {
@@ -254,7 +234,6 @@ export class Schedules extends LifecycleCapability {
     return "started";
   }
 
-  /** Has one that repeats rest, or go on. A run that has begun ends first. */
   async pause(id: string, isPaused: boolean): Promise<boolean> {
     const schedule = this.#get(id);
     const nextAt = schedule === undefined ? undefined : nextDue(schedule.time, Date.now());
@@ -328,7 +307,6 @@ export class Schedules extends LifecycleCapability {
 
   async #begin(snapshot: Kept): Promise<LifecycleJobOutcome> {
     const { id, script, maxMinutes } = snapshot;
-    // Asked before the script runs: one that notes what it has reported would lose what is not passed on.
     const unanswered = snapshot.command ? [] : await this.#unanswered();
     const schedule = this.#current(snapshot);
     if (
@@ -364,7 +342,6 @@ export class Schedules extends LifecycleCapability {
       if (!schedule.command) {
         return this.#lose(started, formatError(error));
       }
-      // The answer to a start can be lost while the command runs.
       if (this.#current(started)) {
         return this.#look(started, formatError(error));
       }
@@ -473,7 +450,6 @@ export class Schedules extends LifecycleCapability {
     return outcome;
   }
 
-  /** Tries again after a run that ended with its machine, which says nothing about the script. */
   async #lose(snapshot: Kept, why: string, count = 1): Promise<LifecycleJobOutcome> {
     const schedule = this.#current(snapshot);
     if (schedule === undefined) {
@@ -663,7 +639,6 @@ function publicPart(kept: Kept): Schedule {
   return schedule;
 }
 
-/** What the agent is told once its command is over. The page shows the first line as the title. */
 function commandText({ id, message, command }: Kept, end: ScriptEnd): string {
   const after = `after ${Math.round((end.durationMs ?? 0) / 1000)} s`;
   const isLost = end.errors !== "";

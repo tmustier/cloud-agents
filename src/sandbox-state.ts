@@ -30,7 +30,6 @@ export type SandboxHostEvent =
   | { readonly kind: "retire" }
   | { readonly kind: "reconcile"; readonly running: boolean };
 
-/** Pure transition function for the sandbox host lifecycle; `prepared` is only ever true while `running`. */
 export function transitionSandboxHost(
   state: SandboxHostState,
   event: SandboxHostEvent,
@@ -108,7 +107,6 @@ export type WorkspaceSyncMarks = {
   readonly restoring: boolean;
 };
 
-/** Derives the explicit workspace sync phase from persisted `unsaved` / `restoring` marks and machine state. */
 export function workspaceSyncPhaseOf(
   machine: { readonly running: boolean; readonly paused?: boolean },
   marks: WorkspaceSyncMarks,
@@ -122,7 +120,6 @@ export function workspaceSyncPhaseOf(
   return machine.running || machine.paused ? { kind: "dirty" } : { kind: "lostWork" };
 }
 
-/** Projects an explicit workspace sync phase back onto the backwards-compatible `unsaved` / `restoring` KV marks. */
 export function marksOfWorkspaceSync(phase: WorkspaceSyncPhase): WorkspaceSyncMarks {
   switch (phase.kind) {
     case "clean":

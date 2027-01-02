@@ -1,9 +1,4 @@
-/**
- * Proxies map tiles for native interactive maps (`web/slippy-map.tsx`) so the page keeps `img-src 'self'` and
- * readers' devices never contact third-party tile servers directly. Defaults to OpenStreetMap standard tiles
- * (with 7-day caching, identifying User-Agent, forwarded Referer, and attribution per OSM's Tile Usage Policy),
- * and allows any deployment to override via `MAP_TILE_LIGHT_URL` / `MAP_TILE_DARK_URL`.
- */
+// OpenStreetMap's Tile Usage Policy asks for caching, an identifying User-Agent, the Referer and attribution.
 
 export type TileStyle = "light" | "dark";
 export type TileRequest = { style: TileStyle; z: number; x: number; y: number };
@@ -25,7 +20,6 @@ const RASTER_TILE_TYPES: ReadonlySet<string> = new Set([
   "image/gif",
 ]);
 
-/** Parses `/tiles/:style/:z/:x/:y` path parts; returns undefined when any coordinate is out of bounds. */
 export function parseTileRequest(parts: ReadonlyArray<string>): TileRequest | undefined {
   if (parts.length !== 5 || parts[0] !== "tiles") {
     return undefined;
@@ -60,7 +54,6 @@ export function parseTileRequest(parts: ReadonlyArray<string>): TileRequest | un
   return { style, z, x, y };
 }
 
-/** Attribution shown on maps: configured value, or OpenStreetMap attribution when using the built-in default tiles. */
 export function tileAttribution(config: TileConfig = {}): string {
   const custom = config.attribution?.trim() ?? "";
   if (custom !== "") {
@@ -71,7 +64,6 @@ export function tileAttribution(config: TileConfig = {}): string {
   return hasCustomUrl ? "" : DEFAULT_TILE_ATTRIBUTION;
 }
 
-/** Expands the configured HTTPS tile URL template (`{z}`, `{x}`, `{y}`), defaulting to OpenStreetMap when unset. */
 export function tileUpstreamUrl(
   { style, z, x, y }: TileRequest,
   config: TileConfig = {},
@@ -95,7 +87,6 @@ export function tileUpstreamUrl(
   }
 }
 
-/** Fetches a map tile (using Cloudflare edge cache when present) and returns it with safe static image headers. */
 export async function tileAnswer(
   tile: TileRequest,
   config: TileConfig = {},

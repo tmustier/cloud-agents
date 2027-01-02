@@ -111,7 +111,6 @@ export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
 
 export const SANDBOX_CWD = "/workspace";
 
-/** The desktop gateway's WebSockets: its picture, and the viewer's mouse, keys and clipboard. */
 export type DesktopChannel = "stream" | "control";
 
 export function parseDesktopChannel(value: string | undefined): DesktopChannel | undefined {
@@ -130,7 +129,6 @@ export const PROBE_MS = 15_000;
 // agent-default (not a user rule): 2026-12-31 — how long a forced stop waits to save before it stops the machine anyway.
 export const FORCED_SAVE_MS = 3 * MINUTE_MS;
 
-/** What `work` gave, or `undefined` once `ms` have gone by; the work goes on, and its later failure is dropped. */
 async function inTime<T>(work: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
@@ -145,13 +143,10 @@ async function inTime<T>(work: Promise<T>, ms: number): Promise<{ value: T } | u
 }
 const PI_ENV = "/usr/local/bin/pi-env";
 const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
-/** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
 export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
 
-/** Where a sandbox finds the knowledge base it loads. */
 export type KnowledgeBase = Pick<R2Bucket, "head" | "get">;
 
-/** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
 const ENVIRONMENT = "/run/agent-environment";
 const SECRETS = "/run/agent-secrets";
 // agent-default (not a user rule): 2027-01-01 — E2B machines were back 7 to 20 seconds after E2B paused them.
@@ -160,12 +155,8 @@ const COMEBACK_MS = 60_000;
 // A name that does not resolve or a connection reset is worth retrying: Cloudflare's network drops both now and then.
 const FETCH_SECRETS = `curl -fsS --retry 3 --retry-all-errors --cacert ${CA} https://${ENVIRONMENT_HOST}/`;
 /**
- * Once for a command and all it starts, so that `NAME=other command` holds. /run is in memory, so the secrets are in no
- * snapshot or backup. When loading fails none are left, as an old one may have been changed or deleted.
- */
-/**
- * `pkill -f x` finds the shell it runs in too, as that one's command line has the x, and with -A it leaves out the
- * shells above it. Only procps has -A.
+ * `pkill -f x` also matches the shell it runs in, whose command line has the x; with -A it leaves out the shells above
+ * it. Only procps has -A.
  */
 export const SPARE_OWN_SHELL = `pkill() { command pkill -A "$@"; }
 pgrep() { command pgrep -A "$@"; }`;
@@ -184,11 +175,10 @@ else
   rm -f ${SECRETS} ${SECRETS}.new
   exit $code
 fi`;
-/** A terminal asks for them itself, as Pi opens new ones without the agent's object. */
+// Pi opens terminals without the agent's object, so a terminal fetches its secrets itself.
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
 
-/** The knowledge base snapshot a sandbox mounts on first use: a squashfs image of the store with its search index. */
 export { KB_OBJECT, KB_TARBALL };
 
 export type EgressBinding = (init: { props: EgressProps }) => ReturnType<MachineNetwork["egress"]>;
@@ -198,17 +188,12 @@ export type WorkspaceSnapshotRecord = {
   containerSnapshotId?: string;
   r2Key?: string;
   savedAt: number;
-  /** The backup before this one, keeping the last whole one through consecutive changes during packing. */
   previous?: Backup;
-  /** Files changed while this one was packed, so some of them may be half written in it. */
   changedWhilePacked?: true;
-  /** The list of the larger files kept apart from the archive, in packs of their own. */
   files?: string;
-  /** The project image that the backup is a layer on; without one it is the whole workspace. */
   base?: ProjectImage;
 };
 
-/** What a save's container snapshot came to, for its log. */
 type Snapshotted = { snapshotSize?: number; snapshotError?: string; snapshotKept?: true };
 
 type Backup = {
@@ -229,7 +214,6 @@ function withoutSnapshot(record: WorkspaceSnapshotRecord): WorkspaceSnapshotReco
   return rest;
 }
 
-/** Why a start that has a backup can't begin from the container snapshot of it; undefined when it can. */
 export function whySnapshotUnused(
   saved: WorkspaceSnapshotRecord | undefined,
   start: { canSnapshot: boolean; image: string; moves: boolean; profile: boolean },
@@ -263,13 +247,10 @@ function backupOf(record: WorkspaceSnapshotRecord & { r2Key: string }): Backup {
   };
 }
 
-/** An object that may be left over from a backup that was cut off, or one that is going. */
 export type Loose = { key: string; uploadId?: string };
 
-/** A mark kept in storage, as the container outlives a reset of its object. */
 export type Mark = { get(): boolean; set(on: boolean): void };
 
-/** As old as the start of the last backup, to tell what changed since. */
 const SAVED = "/run/workspace-saved";
 // agent-default (not a user rule): 2026-12-24 — how often files are backed up while an agent works.
 const SAVE_EVERY_MS = 10 * 60_000;
@@ -313,12 +294,10 @@ async function archiveDiagnostics(stderr: ReadableStream<Uint8Array>): Promise<s
   return errors + decoder.decode();
 }
 
-/** Where backups were kept before each had a name of its own. */
 function backupKeys(folder: string): [string, string] {
   return [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
 }
 
-/** What the machine's mark of its last backup says it is. */
 function backupMark(key: string): string {
   if (key.endsWith("/workspace-2.tar.zst")) {
     return "2";
@@ -326,7 +305,6 @@ function backupMark(key: string): string {
   return /\/backups\/([\w-]+)\.tar\.zst$/.exec(key)?.[1] ?? "1";
 }
 
-/** Has the hashes of the larger files, as they were when last read, so that a backup reads only those that changed. */
 const PIECES_CACHE = "/run/workspace-files.json";
 
 function lines(paths: ReadonlyArray<string>): ReadableStream<Uint8Array> {
@@ -415,7 +393,7 @@ function inPattern(path: string): string {
   return path.replaceAll("/", String.raw`\/`);
 }
 
-/** Writes the shell terminals start. Its prompt leaves out the hostname, which is 64 characters long. */
+// The prompt leaves out the hostname, which is 64 characters long here.
 function writeShell(folder: string, managed: boolean): string {
   const directory = `$\{PWD/#${inPattern(folder)}/${inPattern(SANDBOX_CWD)}}`;
   return [
@@ -434,17 +412,13 @@ const NO_CHROME = { ok: false, said: "This sandbox has no interactive Chrome des
 // agent-default (not a user rule): 2026-12-27 — longest that work with a secret in a page may take.
 const IN_CHROME_TIMEOUT_S = 60;
 
-/** A script for the sandbox's node, with what it imports: node takes a program of one file from the command line. */
+// node takes a program of one file from the command line.
 const forNode = (source: string): string =>
   source.replace(
     '"./sandbox-chrome.mjs"',
     JSON.stringify(`data:text/javascript,${encodeURIComponent(chromeScript)}`),
   );
 
-/**
- * Where a secret is typed: on a page of `site`, as a `wholeCard` into its payment form or into the field with the
- * cursor. With a `ticket` it is typed; without, the sandbox only says whether it could be.
- */
 export type TypingRequest = {
   site: string;
   wholeCard: boolean;
@@ -452,28 +426,22 @@ export type TypingRequest = {
   expectedFrameHost?: string;
 };
 
-/** What the scripts for a page of Chrome read. */
 type InChrome =
   | TypingRequest
   | (TypingRequest & { check: true })
   | (Taking & { ticket: string })
   | { url: string };
 
-/** The port of the gateway that container/desktop/desktop starts. */
 const DESKTOP_PORT = 7420;
 
 const KB_OBJECT = "kb-store.sqfs";
 const KB = "/opt/kb";
 const KB_LOCK = `exec 9>${KB}.lock && flock 9`;
 const KB_MOUNT = `{ mountpoint -q ${KB}/store || mount -t squashfs -o loop,ro ${KB}/image.sqfs ${KB}/store; }`;
-/** Succeeds when what was published with etag `$1` is in place, mounting the image if this start lost the mount. */
 const KB_REUSE = `${KB_LOCK}
 [ "$(cat ${KB}/image.etag 2>/dev/null)" = "$1" ] && { [ -e ${KB}/store/REVISION ] || ${KB_MOUNT}; } && rm -f ${KB}/.failed`;
-/**
- * Writes the image of etag $1 and size $2 from stdin or staged file $3 and mounts it at /opt/kb/store, where the published index was
- * built, since kb keys it by that path. The index cache holds a link to it, as kb also writes a lock there.
- * A replaced image stays open to whatever still reads it.
- */
+// kb keys its index by the path it was built at, so the image is mounted at /opt/kb/store. kb also writes a lock in the
+// index cache, so that holds a link to it. A replaced image stays open to whatever still reads it.
 const KB_REPLACE = `${KB_LOCK}
 set -e
 trap 'rm -f ${KB}/next.sqfs' EXIT
@@ -489,7 +457,6 @@ ln -sfn store/REVISION ${KB}/REVISION
 rm -f /opt/kb-index/index-*
 ln -s ${KB}/store/.kb-index/index-*.sqlite /opt/kb-index/
 echo "$1" > ${KB}/image.etag`;
-/** What jobs published before images, which each machine unpacks and indexes itself, until an image is published. */
 const KB_TARBALL = "kb-store.tar.zst";
 const KB_UNPACK = `${KB_LOCK}
 set -e
@@ -506,7 +473,6 @@ echo "$1" > ${KB}/image.etag`;
 type ConnectionPayload = Parameters<Connection["request"]>[1];
 
 class TrackedConnection extends Connection {
-  /** When a request last ended because the connection did. */
   lostAt = 0;
   readonly #onStart: () => void;
   readonly #onFinish: () => void;
@@ -538,15 +504,10 @@ class TrackedConnection extends Connection {
 
 type ProjectOptions = {
   get: () => Project | undefined;
-  /** Hears, for each machine, whether the repository's code is there. */
   checkedOut: (isThere: boolean) => Promise<void>;
-  /** Hears what went wrong while preparing the machine, or "". */
   prepared: (problem: string) => void;
-  /** What a new agent's workspace starts from, if anything; undefined when agents neither use nor leave images. */
   images: () => Promise<ProjectImages | undefined>;
-  /** The packages that PACK_IMAGE reads. */
   imageTools: () => Promise<Response>;
-  /** False when setups were forgotten since `generation`. */
   keepImage: (image: ProjectImageSource, generation: number) => Promise<boolean>;
 };
 
@@ -583,7 +544,6 @@ const isNear = (one: number | undefined, other: number | undefined): boolean =>
   one === other ||
   (one !== undefined && other !== undefined && Math.abs(one - other) < ACTIVITY_LAG_MS);
 
-/** Whether `next` tells a restarted object nothing that `kept` doesn't, but times that moved less than ACTIVITY_LAG_MS. */
 function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
   return (
     kept.startedAt === next.startedAt &&
@@ -612,14 +572,9 @@ type SizeMemory = {
   remember: (sample: SizeSample) => Promise<void>;
 };
 
-/** Processes of the browser and the desktop, by the name `ps` gives them, which never count as the agent's work. */
 const DESKTOP_PROGRAMS =
   "^(chrome|chrome_crashpad|agent-browser|labwc|waymote|cua-driver|at-spi|dbus-daemon|dconf-service|Xvfb|Xwayland)";
-/**
- * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
- * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds, less what
- * the browser and the desktop used: Chrome with a page open uses a fifth to a third of a vCPU all by itself.
- */
+// Chrome with a page open uses a fifth to a third of a vCPU by itself.
 const READ_LEFT = [
   `for d in /run/commands/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ! flock -n "$d/lock" true && { echo working; exit 0; }; done`,
   `for d in /run/schedules/*; do
@@ -636,17 +591,12 @@ const WORKING_CPU_SHARE = 0.1;
 // agent's last command, so that one spinning by itself does not run all night.
 const BUSY_HOLD_MS = 2 * 60 * 60 * 1000;
 
-/**
- * How long a new machine waited for its network, in ms, whether a request got through (unknown from a machine started
- * by code from before it said), and what its failed attempts met meanwhile.
- */
 export type NetworkWait = {
   ms: number | undefined;
   network: "got" | "none" | undefined;
   fails: string | undefined;
 };
 
-/** What `READ_NETWORK_WAIT` printed: the wait and how it ended, then the failed attempts' curl codes and statuses, if any. */
 export function parseNetworkWait(said: string): NetworkWait {
   const [wait = "", fails] = said
     .split("\n")
@@ -660,7 +610,6 @@ export function parseNetworkWait(said: string): NetworkWait {
   };
 }
 
-/** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
 export function cpuOf(left: string): number | undefined {
   return counter(left, "cpu");
 }
@@ -670,10 +619,6 @@ function counter(left: string, key: string): number | undefined {
   return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
-/**
- * Per-agent Linux sandbox spoken to over `pi-env` stdio.
- * Persists `/workspace` via R2 tar+zstd backups, also while the agent works, with optional image-specific snapshots as a fast path.
- */
 export class Sandbox {
   readonly #machine: SandboxMachine;
   readonly #profile: SandboxProfile;
@@ -704,12 +649,9 @@ export class Sandbox {
   #host: SandboxHostState = INITIAL_SANDBOX_HOST_STATE;
   #loadingKb: Promise<boolean> | undefined;
   readonly #secrets: () => Promise<string>;
-  /** Which secrets the running machine has loaded; undefined when that failed or is not known. */
   #loadedSecrets: string | undefined;
   #loading: Promise<void> | undefined;
-  /** The answer, asked for ahead, for the next tool that waits for the machine. */
   #nextSecrets: Promise<string | undefined> | undefined;
-  /** Whether someone may have written in the workspace since the machine started. */
   #isTouched = false;
   #freezing: Promise<void> | undefined;
   #projectInterrupted = false;
@@ -718,31 +660,25 @@ export class Sandbox {
   #checkout: Promise<void> | undefined;
   #setup: Promise<string> | undefined;
   #routingEnabled = false;
-  /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
-  /** Stops an agent asked for, whose backup can take longer than the idle time. */
   #stopping = 0;
-  /** The machine whose end would come as a surprise. */
   #watched: symbol | undefined;
   #transition: Promise<void> | undefined;
   #saving:
     | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
     | undefined;
   #routine: ReturnType<typeof setTimeout> | undefined;
-  /** Counts what may have changed files, to notice changes made during a backup. */
   #marks = 0;
   #current: { gen: symbol; connection: TrackedConnection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
   #heldBy: string | undefined;
   #heldLoggedAt = 0;
-  /** The latest script to start, while nothing else has used this machine. */
   #lastScript: symbol | undefined;
   #workedAt = 0;
   #agentWorkedAt = 0;
   #seenAt = 0;
   #shellUntil: ShellDeadline;
-  /** The machine's CPU time, in microseconds, when `rest` last looked. */
   #cpu: SandboxActivity["cpu"];
   #heldMemory: HeldMemory = {};
   readonly #awake: () => Promise<void>;
@@ -751,13 +687,11 @@ export class Sandbox {
   readonly #record: (event: SandboxEvent) => void;
   readonly #size: SizeMemory;
   readonly #sleep: () => SandboxSleep;
-  /** The size of the machine that runs, or last ran. */
   #running: string;
   #startedAt: number | undefined;
   #allocatedAt: number | undefined;
   #lastAttempt = 0;
   #oomKills = 0;
-  /** The run whose agent was told that its commands could use more CPUs. */
   #toldOfCpus: number | undefined;
 
   constructor(options: {
@@ -773,34 +707,22 @@ export class Sandbox {
     files: R2Bucket;
     loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
     saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
-    /** Notes the objects a backup writes or deletes until it is done with them. */
     loose: { get(): Array<Loose>; set(loose: Array<Loose>): void };
     saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
     keepAlive: () => Promise<void>;
-    /** Whether `/workspace` may hold work no backup has. */
     unsaved: Mark;
-    /** Whether the container is still being given its files, so that `/workspace` must not be backed up. */
     restoring: Mark;
-    /** Shows the agent a notice with its next tool result, or wakes it for a backup failure. */
     tellAgent: (text: string, urgent?: "backup") => void;
-    /** Hears whether the files could be restored. */
     restored: (problem: string | undefined) => Promise<void>;
-    /** The workspace's real path. When it isn't `SANDBOX_CWD`, that is a link to it. */
     folder: () => string;
-    /** Where the workspace moves once a fresh container starts; until then that is a link to it. */
     nextFolder: NextFolder;
     project: ProjectOptions;
-    /** Tells apart the sets of secrets the agent may have; "" is none. */
     secrets: () => Promise<string>;
-    /** Keeps what happened to the machine. */
     record?: (event: SandboxEvent) => void;
-    /** Arms the durable idle check before starting a machine. */
     awake: () => Promise<void>;
     activity: { get: () => SandboxActivity | undefined; put: (activity: SandboxActivity) => void };
-    /** What this agent or its project needed over the past week. */
     size?: SizeMemory;
-    /** When its owner has it stop. */
     sleep?: () => SandboxSleep;
   }) {
     this.#awake = options.awake;
@@ -899,7 +821,7 @@ export class Sandbox {
     });
   }
 
-  /** A container outlives its object's restart, for example after a deploy, but the timeout it was given does not. */
+  // A container outlives its object's restart, as after a deploy, but the timeout it was given doesn't.
   async keepAfterRestart(): Promise<void> {
     if (this.#machine.running) {
       if (this.#machine.renewAt === undefined) {
@@ -973,7 +895,6 @@ export class Sandbox {
     return this.#workspaceSyncPhase().kind === "restoring";
   }
 
-  /** From here on the workspace is not as its project's setup left it, unless that was kept before. */
   async #beginWriting(): Promise<void> {
     await this.#freezing;
     this.#isTouched = true;
@@ -1008,7 +929,6 @@ export class Sandbox {
     }
   }
 
-  /** Backs up while the agent works, as it may not pause for hours and its container can end at any time. */
   async #saveRoutinely(): Promise<void> {
     await this.#saveUnsaved(true);
     if (this.#active > 0) {
@@ -1019,10 +939,6 @@ export class Sandbox {
     }
   }
 
-  /**
-   * Whether the backup has no container snapshot that the next start could begin from, as after a routine save or
-   * one that couldn't take it: a machine that only runs scripts would otherwise start from the image every time.
-   */
   async #lacksSnapshot(): Promise<boolean> {
     if (this.#machine.snapshot === undefined || this.#profile.selected !== undefined) {
       return false;
@@ -1037,7 +953,6 @@ export class Sandbox {
     }
   }
 
-  /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `clientLeft` once it ended. */
   async openDaemon(token: string): Promise<DaemonProcess> {
     await this.#enter("daemon");
     await this.#linkNextFolder();
@@ -1058,7 +973,6 @@ export class Sandbox {
     );
   }
 
-  /** Saves what someone using the sandbox from outside may have written since the last save. */
   async clientLeft(): Promise<void> {
     if (this.running) {
       this.#markUnsaved();
@@ -1066,7 +980,6 @@ export class Sandbox {
     }
   }
 
-  /** Starts the sandbox and its desktop, if need be; the token its gateway asks for. */
   async startDesktop(): Promise<string> {
     if (!this.#machine.desktop) {
       throw new Error(
@@ -1098,7 +1011,6 @@ export class Sandbox {
     return token.trim();
   }
 
-  /** What the desktop shows now, as a PNG. */
   async desktopPicture(): Promise<Uint8Array> {
     await this.startDesktop();
     const proc = await this.#machine.exec(["grim", "-"], {
@@ -1113,7 +1025,6 @@ export class Sandbox {
     return new Uint8Array(stdout);
   }
 
-  /** Types a secret into a page of the sandbox's Chrome, or checks that it could; what to tell the agent. */
   async typeSecret({
     site,
     wholeCard,
@@ -1137,7 +1048,6 @@ export class Sandbox {
     );
   }
 
-  /** Takes a secret off a page of the sandbox's Chrome and hands it to `Control`; what to tell the agent. */
   async keepSecret(from: Taking & { ticket: string }): Promise<{ ok: boolean; said: string }> {
     if (!this.#machine.desktop) {
       return NO_CHROME;
@@ -1146,7 +1056,6 @@ export class Sandbox {
     return this.#inChrome(takeSecretScript, from);
   }
 
-  /** Opens an address in a new tab of the desktop's Chrome. */
   async openPage(url: string): Promise<{ ok: boolean; said: string }> {
     if (!this.#machine.desktop) {
       return NO_CHROME;
@@ -1196,7 +1105,6 @@ export class Sandbox {
     });
   }
 
-  /** Install route-aware interception before Control can publish a required route. */
   async enableRouting(): Promise<void> {
     if (this.#transition) {
       await this.#transition;
@@ -1231,7 +1139,6 @@ export class Sandbox {
     }
   }
 
-  /** Sends changes to the editable areas of the front tab for as long as a touch viewer is connected. */
   async watchDesktopFields(socket: WebSocket, signal: AbortSignal): Promise<void> {
     try {
       const proc = await this.#machine.exec(["node", "--input-type=module", "-e", fieldsScript], {
@@ -1272,7 +1179,6 @@ export class Sandbox {
     }
   }
 
-  /** Opens one of the desktop gateway's WebSockets without waking the sandbox or extending its idle deadline. */
   async openDesktop(channel: DesktopChannel): Promise<Response> {
     if (!this.#machine.desktop || !this.#machine.fetch) {
       throw new Error("This sandbox has no desktop gateway");
@@ -1286,7 +1192,6 @@ export class Sandbox {
     );
   }
 
-  /** What a server in the sandbox answers; undefined when it sleeps or nothing listens on `port`. */
   async visit(port: number, request: Request): Promise<Response | undefined> {
     if (!this.#machine.running || this.#isRestoring()) {
       return undefined;
@@ -1299,13 +1204,11 @@ export class Sandbox {
     }
   }
 
-  /** Notes that programs work in the sandbox by themselves, which keeps it awake and may change its files. */
   noteWork(): void {
     this.noteActivity();
     this.#markUnsaved();
   }
 
-  /** Runs bash in the workspace once the project is set up, waking the sandbox; what it printed. */
   async run(script: string, env: Record<string, string>): Promise<string> {
     await this.ready();
     await this.#beginWriting();
@@ -1317,7 +1220,6 @@ export class Sandbox {
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
-  /** Saves what servers wrote while no agent worked: all of the machine once `isQuiet`, until then its files. */
   async saveVisits(isQuiet: boolean): Promise<void> {
     if (!this.#machine.running || this.#isRestoring() || this.#active > 0) {
       return;
@@ -1330,7 +1232,6 @@ export class Sandbox {
       }
       return;
     }
-    // A backup made while they were in use has the files alone, and may already have the last change.
     const isWhole =
       this.#profile.selected !== undefined ||
       (await this.#loadWorkspace())?.containerSnapshotId !== undefined;
@@ -1340,7 +1241,6 @@ export class Sandbox {
     }
   }
 
-  /** Starts a script that goes on by itself, waking the sandbox. */
   async startScript(id: string, script: string, seconds: number, command = false): Promise<void> {
     if (command) {
       this.#lastScript = undefined;
@@ -1478,7 +1378,6 @@ fi`,
     }
   }
 
-  /** Puts a sandbox that only scripts have used back to sleep, as they may run often. */
   async restAfterScripts(): Promise<void> {
     const last = this.#lastScript;
     if (last === undefined || !this.#machine.running) {
@@ -1487,7 +1386,6 @@ fi`,
     if (this.dirty || (await this.#lacksSnapshot())) {
       await this.saveWorkspace();
     }
-    // Someone may have come meanwhile.
     if (this.#lastScript !== last || this.#transition !== undefined) {
       return;
     }
@@ -1512,7 +1410,6 @@ fi`,
     return this.#connect().env;
   }
 
-  /** The environment for one command that outlives a restart of the agent's object. */
   envForCommand(run: CommandRun): ExecutionEnv {
     const { connection } = this.#connect();
     const { epoch } = this.#host;
@@ -1529,7 +1426,6 @@ fi`,
     );
   }
 
-  /** Whether a machine that lost its connection, as one does that its provider paused, has its programs again. */
   async #comesBack(epoch: number): Promise<boolean> {
     const until = Date.now() + COMEBACK_MS;
     while (
@@ -1549,7 +1445,6 @@ fi`,
     return false;
   }
 
-  /** Changes a file in the environment made for it. */
   changeFile<T>(change: (env: ExecutionEnv) => Promise<T>): Promise<T> {
     return this.#fileChanges.run(this.#envOptions(this.#connect().connection), change);
   }
@@ -1601,10 +1496,6 @@ fi`,
     return this.#current;
   }
 
-  /**
-   * Persists `/workspace` to R2 (durable fallback across image upgrades) and attempts a Cloudflare container snapshot
-   * (fast path). Coalesces concurrent calls.
-   */
   async saveWorkspace(isRoutine = false): Promise<WorkspaceSnapshotRecord | undefined> {
     while (this.#saving !== undefined) {
       const { isRoutine: isPartial, marks, work } = this.#saving;
@@ -1652,8 +1543,6 @@ fi`,
     }
   }
 
-  /** What the agent changed in `/workspace`, from the running container; never starts one. */
-  /** The workspace's files by path, without those git ignores. Wakes the sandbox. */
   async listFiles(): Promise<Array<string>> {
     await this.#start(this.#host.epoch, "files");
     const list = `${AWAIT_READY}; ${AWAIT_CODE}; if command -v rg >/dev/null; then rg --files --hidden --glob '!.git' --sort path; else find . -name .git -prune -o -type f -printf '%P\\n' | sort; fi | head -n ${MAX_LISTED}`;
@@ -1688,7 +1577,6 @@ fi`,
     return changes;
   }
 
-  /** What a script of ours prints about the workspace of the running container. */
   async #askPython(code: string, about: string): Promise<string> {
     const proc = await this.#machine.exec(
       ["timeout", String(CHANGES_TIMEOUT_S), "python3", "-I", "-", SANDBOX_CWD],
@@ -1720,7 +1608,6 @@ fi`,
     this.#host = transitionSandboxHost(this.#host, { kind: "retire" });
   }
 
-  /** Gives the running machine the size its agent picked, if it can take more while it runs; what it has then. */
   async growForAgent(chosen: SizeChoice): Promise<string | undefined> {
     const size = within(
       preferredSize({ ...(await this.#size.preferred()), chosen }),
@@ -1956,7 +1843,6 @@ fi`,
     }
     const image = await this.#runningImage();
     if (!isRoutine) {
-      // A failure to list the changes must not cost the backup; the next read tries again.
       await this.readChanges().catch((error: unknown) => {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
         console.log(JSON.stringify({ event: "changes_failed", error: formatError(error) }));
@@ -1982,17 +1868,15 @@ fi`,
       : await this.#packWorkspace(image, packing, existing);
     const snapshotting = Date.now();
     let snapshotted: Snapshotted = {};
-    // Routine backups go without: each snapshot is kept for 30 days.
+    // Routine backups take no snapshot, as Cloudflare keeps each snapshot for 30 days.
     if (!isRoutine && !this.#profile.selected && this.#machine.snapshot) {
       try {
         const snapshot = await this.#machine.snapshot(`ws-${Date.now()}`);
         record.containerSnapshotId = snapshot.id;
         snapshotted = { snapshotSize: snapshot.size };
       } catch (error) {
-        // Snapshot failure never discards the R2 backup or blocks container shutdown.
         snapshotted = { snapshotError: formatError(error) };
-        // Nothing in the workspace changed since the last snapshot, which still restores it; a save as the
-        // container shuts down can't take a new one.
+        // A save as the container shuts down can't take a new snapshot; the last one still restores an unchanged workspace.
         const kept = reuse && existing.image === image ? existing.containerSnapshotId : undefined;
         if (kept !== undefined) {
           record.containerSnapshotId = kept;
@@ -2159,7 +2043,6 @@ fi`,
     return { record, size, uploading, going };
   }
 
-  /** Sends the larger files that changed to packs of their own; leaves them to the archive on a machine without Python. */
   async #savePieces(
     packed: Packed,
     folder: string,
@@ -2252,7 +2135,6 @@ fi`,
     }
   }
 
-  /** The objects of `backup` that no backup in `keeping` needs. */
   #objectsOf(
     folder: string,
     backup: Backup,
@@ -2263,7 +2145,6 @@ fi`,
     if (backup.files === undefined) {
       return [backup.r2Key];
     }
-    // Without its list its packs stay until the agent's files are deleted.
     return [backup.r2Key, backup.files, ...packsOf(folder, list).filter((key) => !kept.has(key))];
   }
 
@@ -2272,7 +2153,6 @@ fi`,
     this.#loose.set([...loose, object]);
   }
 
-  /** Deletes `objects`, noted first so that the next backup finishes the job if this object is reset meanwhile. */
   async #deleteLoose(objects: Array<Loose>, keeping = new Set<string>()): Promise<void> {
     this.#loose.set(objects);
     const uploads = objects.filter(
@@ -2281,7 +2161,7 @@ fi`,
     if (uploads.length > 0) {
       await Promise.all(
         uploads.map(({ key, uploadId }) =>
-          // R2 leaves an object whose upload was completed as it is.
+          // Aborting a completed multipart upload leaves R2's object as it is.
           this.#files
             .resumeMultipartUpload(key, uploadId)
             .abort()
@@ -2305,7 +2185,6 @@ fi`,
     this.#loose.set([]);
   }
 
-  /** Aborts and deletes what a backup cut off left behind, keeping what `record` needs. */
   async #cleanUp(
     folder: string,
     record: WorkspaceSnapshotRecord | undefined,
@@ -2325,7 +2204,6 @@ fi`,
     for (const key of lists.flatMap((list) => packsOf(folder, list))) {
       needed.add(key);
     }
-    // Without a list a pack may be needed, so it stays until the agent's files are deleted.
     const unsure = new Set(
       isKnown
         ? []
@@ -2337,7 +2215,6 @@ fi`,
     );
   }
 
-  /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
   async #hasChanged(
     saved: WorkspaceSnapshotRecord | undefined,
     wholeMachine = false,
@@ -2381,7 +2258,6 @@ CHECK`);
     }
   }
 
-  /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
   deleteBackups(): Promise<boolean> {
     return this.#whileStopped(() => this.#deleteBackups());
   }
@@ -2430,10 +2306,6 @@ CHECK`);
     return true;
   }
 
-  /**
-   * Deletes the backup before the latest, unless files changed while the latest was packed; false while the sandbox
-   * runs, as its next backup would take the latest's place.
-   */
   keepLatestBackup(): Promise<boolean> {
     return this.#whileStopped(() => this.#keepLatestBackup());
   }
@@ -2461,7 +2333,6 @@ CHECK`);
     return true;
   }
 
-  /** Has the next container start with the backup before the latest, which then takes that one's place. */
   async usePreviousBackup(): Promise<WorkspaceSnapshotRecord> {
     const record = await this.#whileStopped(() => this.#usePreviousBackup());
     if (record === false) {
@@ -2486,7 +2357,6 @@ CHECK`);
     return record;
   }
 
-  /** Empty for a container from before images were written down, whose snapshot then goes unused. */
   async #runningImage(): Promise<string> {
     const proc = await this.#machine.exec(["sh", "-c", `cat ${IMAGE} 2>/dev/null || true`]);
     if (proc.stdout === null) {
@@ -2509,7 +2379,6 @@ CHECK`);
     } else if (this.#lastScript !== undefined || !this.#machine.running || this.#isRestoring()) {
       this.#lastScript = Symbol("script");
     }
-    // A container still marked as being restored was cut off at it, for example by a deploy.
     if (!this.#machine.running || this.#isRestoring()) {
       const begun = Date.now();
       const startedAt = Math.max(begun, this.#lastAttempt + 1);
@@ -2532,7 +2401,6 @@ CHECK`);
         const previousSync = this.#workspaceSyncPhase();
         const restoringPhase = beginWorkspaceRestore(previousSync);
         const hasLostWork = restoringPhase.hadUnsaved;
-        // Before anyone waiting for this start can use the machine.
         this.#isTouched = false;
         this.#freezing = undefined;
         if (this.#machine.running || (this.#isRestoring() && this.#machine.paused)) {
@@ -2584,7 +2452,6 @@ CHECK`);
         this.#oomKills = 0;
         this.noteActivity();
         this.#writeWorkspaceSync(restoringPhase);
-        // A snapshot has the workspace where it was.
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
         let snapshotFailure: string | undefined;
         const startFrom = async (id: string, check: () => Promise<number>) => {
@@ -2595,7 +2462,6 @@ CHECK`);
             }
             return true;
           } catch (error) {
-            // Snapshot expired or unavailable: the caller drops its handle and falls back to the image.
             snapshotFailure = formatError(error);
             if (this.#machine.running) {
               await this.#machine.destroy("snapshot restore failed").catch(() => {});
@@ -2630,7 +2496,6 @@ CHECK`);
             await this.#saveWorkspaceRecord(cleared);
           }
         }
-        // Before the secrets are loaded, so that a change of them meanwhile is noticed.
         const images =
           saved === undefined && this.#project.get() !== undefined
             ? await this.#project.images()
@@ -2650,7 +2515,6 @@ CHECK`);
           this.#machine.networkProbe === undefined
             ? undefined
             : await this.#read(this.#machine.networkProbe).then(parseNetworkWait, () => undefined);
-        // Nothing has run on it yet: commands, terminals and Chrome wait for the network too.
         if (wait?.network === "none" && !isReplacement) {
           this.#record({
             event: "sandbox_no_network",
@@ -2694,7 +2558,6 @@ CHECK`);
         this.#writeWorkspaceSync(restoredSync);
         await this.#restored(undefined);
         if (this.#project.get() !== undefined) {
-          // The last machine may not have had it; only this one's clone knows about this one.
           await this.#project.checkedOut(true);
         }
         if (lostWork) {
@@ -2797,7 +2660,6 @@ CHECK`);
     if (epoch !== this.#host.epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
-    // The object may have restarted, or failed, between the container's start and this.
     if (this.#projectLaunch === undefined) {
       if (this.#machine.network === "proxy") {
         await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), false);
@@ -2808,7 +2670,6 @@ CHECK`);
     this.noteActivity();
   }
 
-  /** Records a machine that ends by itself, which its next user would only notice by what is missing. */
   #watch(): void {
     const machine = Symbol();
     this.#watched = machine;
@@ -2847,7 +2708,6 @@ CHECK`);
     }
   }
 
-  /** The agent, or a program it started, works in the machine. */
   noteActivity(): void {
     this.#agentWorkedAt = Date.now();
     this.#touchMachine(this.#agentWorkedAt);
@@ -2859,31 +2719,27 @@ CHECK`);
     this.#profile.active(this.#inactivityMs);
   }
 
-  /** Its owner uses the machine, or talks to its agent. */
   noteInteraction(): void {
     this.#seenAt = Date.now();
     this.#touchMachine(this.#seenAt);
   }
 
-  /** Cloudflare's own timer, for when the object is gone: it counts any message, a client's keepalive too. */
+  // Cloudflare's own inactivity timer, for when the object is gone: any message resets it, a client's keepalive too.
   get #inactivityMs(): number {
     return longestSleep(this.#sleep()) * MINUTE_MS;
   }
 
-  /** Has a machine that runs follow what `sleep` says now. */
   async followSleep(): Promise<void> {
     if (this.#machine.running) {
       await this.#machine.setInactivityTimeout(this.#inactivityMs);
     }
   }
 
-  /** When the machine may stop if nothing happens before then. */
   get restsAt(): number {
     const { quiet, used } = this.#sleep();
     return Math.max(this.#workedAt + quiet * MINUTE_MS, this.#seenAt + used * MINUTE_MS);
   }
 
-  /** Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if ever. */
   async rest(): Promise<number | undefined> {
     this.#heldBy = undefined;
     this.#heldMemory = {};
@@ -2997,7 +2853,6 @@ CHECK`);
       Date.now() > before.at &&
       (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
     if (left?.split("\n").includes("working")) {
-      // What runs may need the network, which nobody else asks for while the agent waits.
       await this.#machine.ensureNetwork?.().catch(() => {});
       this.#heldBy = "command or script running";
       this.noteActivity();
@@ -3044,7 +2899,6 @@ CHECK`);
     } else if (this.dirty || (await this.#lacksSnapshot())) {
       await this.saveWorkspace().catch(() => {});
     }
-    // Someone may have come meanwhile.
     const isBack = this.#workedAt !== worked || this.#seenAt !== seen;
     if (
       isBack ||
@@ -3113,7 +2967,6 @@ CHECK`);
     return undefined;
   }
 
-  /** Starts the machine ahead of the agent's first command, as its project may take a while to set up. */
   async prepare(): Promise<void> {
     await this.#start(this.#host.epoch, "prepare");
   }
@@ -3128,7 +2981,6 @@ CHECK`);
     return this.#launching;
   }
 
-  /** Starts the machine, if need be, for something that may use the agent's code and secrets as they are now. */
   async #enter(reason: WakeReason): Promise<void> {
     await this.#start(this.#host.epoch, reason);
     let checkoutWait: Promise<void> | undefined;
@@ -3199,18 +3051,15 @@ CHECK`);
     return this.#setup;
   }
 
-  /** Has the next tool not wait to hear whether the secrets changed: asks while the model still writes the call. */
   expectTools(): void {
     this.#nextSecrets =
       this.managedNetwork && this.#loadedSecrets !== undefined ? this.#askSecrets() : undefined;
   }
 
-  /** Without an answer the machine asks for itself, and has none if it gets none either. */
   #askSecrets(): Promise<string | undefined> {
     return this.#secrets().catch(() => undefined);
   }
 
-  /** One at a time, as tools that run side by side all ask for it. */
   #refreshSecrets(asked?: Promise<string | undefined>): Promise<void> {
     this.#loading ??= this.#loadSecrets(asked).finally(() => {
       this.#loading = undefined;
@@ -3241,7 +3090,6 @@ CHECK`);
     }
   }
 
-  /** Resolves once the machine is up with its files, and its project set up or that failed. */
   async ready(options?: { refreshSecrets?: boolean }): Promise<void> {
     this.#waiting++;
     try {
@@ -3294,7 +3142,6 @@ CHECK`);
     return new TextDecoder().decode(stdout).trim();
   }
 
-  /** Puts the workspace together from a project image and a layer: an empty one for a new agent, or what `fill` writes. */
   async #openImage(image: ProjectImage, isNew: boolean, fill?: () => Promise<void>): Promise<void> {
     await this.#runScript(PREPARE_LAYER, {});
     const parts = await Promise.allSettled([this.#fetchImage(image), fill?.()]);
@@ -3339,10 +3186,6 @@ CHECK`);
     }
   }
 
-  /**
-   * Keeps the workspace for the project's next agents, right after it was prepared. Whatever anyone writes from then on
-   * goes in a layer above it, so the agent goes on while the image is made.
-   */
   async #makeImage(generation: number, from: ProjectImageSource | undefined): Promise<void> {
     const begunAt = Date.now();
     const awake = setInterval(() => void this.#keepAlive().catch(() => {}), KEEP_ALIVE_MS);
@@ -3351,7 +3194,6 @@ CHECK`);
       if (!commit) {
         return;
       }
-      // Setup would run on top of another such image again.
       if (outside && from?.outside) {
         await this.#read(RELEASE);
         return;
@@ -3421,7 +3263,6 @@ CHECK`);
     }
   }
 
-  /** The machine's platform, or undefined when someone was on the machine while its project was prepared. */
   async #freeze(id: string): Promise<string | undefined> {
     try {
       return this.#isTouched
@@ -3452,7 +3293,6 @@ CHECK`);
     return new TextDecoder().decode(stdout).trim() === "reused" ? "reused" : "started";
   }
 
-  /** Makes the folder a workspace moves to lead to it until it has moved. */
   async #linkNextFolder(): Promise<void> {
     const next = this.#nextFolder.get();
     if (next === undefined) {
@@ -3477,7 +3317,6 @@ CHECK`);
     }
   }
 
-  /** Runs a command on input that the machine takes in parallel, much faster there than one stream. */
   async #runOnStaged(command: Array<string>, cwd: string, source: RangeSource): Promise<void> {
     const path = `/var/tmp/restore-${crypto.randomUUID()}`;
     try {
@@ -3562,7 +3401,6 @@ CHECK`);
     }
   }
 
-  /** Undefined when it can't be opened, as setup then prepares the workspace. */
   async #openNew(image: KeptProjectImage): Promise<ProjectImageSource | undefined> {
     try {
       await this.#openImage(image, true);
@@ -3581,7 +3419,6 @@ CHECK`);
     }
   }
 
-  /** Leaves no container behind when it fails, as an agent would work in an empty folder and back that up. */
   async #restoreWorkspace(backup: Backup): Promise<void> {
     const { folder } = packedOn(backup.base);
     const fill = async () => {
@@ -3605,7 +3442,6 @@ CHECK`);
     throw new Error(problem);
   }
 
-  /** Mounts the published store for the first kb command on a running machine. */
   loadKnowledgeBase(): Promise<boolean> {
     if (!this.#machine.running) {
       return Promise.resolve(false);
@@ -3629,7 +3465,6 @@ CHECK`);
     return this.#loadingKb;
   }
 
-  /** The bytes it downloaded, none when the machine had what was published; undefined if it failed. */
   async #loadKb(): Promise<number | undefined> {
     if (!this.managedNetwork) {
       return;
