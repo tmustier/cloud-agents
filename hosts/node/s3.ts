@@ -24,7 +24,10 @@ export function s3(of: { url: string; key: string; secret: string; region?: stri
     return keys;
   };
   const drop = async (keys: ReadonlyArray<string>) => void (await Promise.all(keys.map((key) => ask("DELETE", key, {}, [404]))));
-  const bytes = async (key: string) => new Uint8Array(await (await ask("GET", key)).arrayBuffer());
+  const found = async (key: string) => {
+    const answer = await ask("GET", key, {}, [404]);
+    return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : undefined;
+  };
   const numbered = (at: number) => String(at).padStart(12, "0");
   const numberOf = (key: string) => Number(key.slice(key.lastIndexOf("/") + 1));
 
@@ -32,14 +35,24 @@ export function s3(of: { url: string; key: string; secret: string; region?: stri
     append: async (name, at, entry) =>
       (await ask("PUT", `log/${name}/e/${numbered(at)}`, { headers: { "if-none-match": "*" }, body: entry as never }, [409, 412])).ok,
     read: async (name, seen = 0) => {
-      const [bases, entries] = [await list(`log/${name}/b/`), await list(`log/${name}/e/`)];
-      const newest = bases.toSorted().findLast((key) => numberOf(key) > seen);
-      const from = newest === undefined ? seen : numberOf(newest);
-      const after = entries.toSorted().filter((key) => numberOf(key) > from);
-      return {
-        ...(newest !== undefined && { base: { at: from, bytes: await bytes(newest) } }),
-        entries: await Promise.all(after.map(async (key) => ({ at: numberOf(key), entry: await bytes(key) }))),
-      };
+      for (;;) {
+        // The entries first: a rebase writes its base before it drops entries, so the newest base found afterwards has
+        // every entry after it still in this list. The other way round, an older base could meet a list with a gap.
+        const entries = await list(`log/${name}/e/`);
+        const newest = (await list(`log/${name}/b/`)).toSorted().findLast((key) => numberOf(key) > seen);
+        const from = newest === undefined ? seen : numberOf(newest);
+        const [base, ...after] = await Promise.all([
+          newest === undefined ? undefined : found(newest),
+          ...entries.toSorted().filter((key) => numberOf(key) > from).map(async (key) => ({ at: numberOf(key), entry: await found(key) })),
+        ]);
+        // What is gone since it was listed went with a newer base, which the next look finds.
+        if (after.every(({ entry }) => entry !== undefined) && (newest === undefined || base !== undefined)) {
+          return {
+            ...(base !== undefined && { base: { at: from, bytes: base } }),
+            entries: after as Array<{ at: number; entry: Uint8Array }>,
+          };
+        }
+      }
     },
     rebase: async (name, at, whole) => {
       await ask("PUT", `log/${name}/b/${numbered(at)}`, { body: whole as never });

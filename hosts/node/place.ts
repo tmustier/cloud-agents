@@ -58,9 +58,20 @@ export async function place(
       one.ms += performance.now() - from;
     }
   };
+  /** A store that left an entry out would have an object built on less than it was told: refused here, for all of them. */
+  const whole = (name: string, after: number | undefined, found: Awaited<ReturnType<Log["read"]>>) => {
+    let last = found.base?.at ?? after ?? 0;
+    for (const { at } of found.entries) {
+      if (at !== last + 1) {
+        throw new Error(`The store gave ${name} without entry ${last + 1}`);
+      }
+      last = at;
+    }
+    return found;
+  };
   const near: Log = {
     append: (name, ...of) => timed("append", name, shared.log.append(prefix + name, ...of)),
-    read: (name, after) => timed("read", name, shared.log.read(prefix + name, after)),
+    read: (name, after) => timed("read", name, shared.log.read(prefix + name, after).then((found) => whole(name, after, found))),
     rebase: (name, ...of) => timed("rebase", name, shared.log.rebase(prefix + name, ...of)),
   };
   const late = Number(env["STATE_DELAY_MS"] ?? 0);

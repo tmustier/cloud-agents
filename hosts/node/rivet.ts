@@ -17,9 +17,10 @@ const held = actor({
     append: async (c, at: number, entry: Uint8Array) =>
       (await c.db.execute("INSERT INTO entries VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING at", at, entry)).length === 1,
     read: async (c, seen: number) => {
+      // The entries first: a rebase stores its base before it drops entries, so no gap follows the base found after them.
+      const entries = (await c.db.execute("SELECT at, entry FROM entries WHERE at > ? ORDER BY at", seen)) as Array<Entry>;
       const [base] = (await c.db.execute("SELECT at, bytes FROM base WHERE at > ?", seen)) as Array<{ at: number; bytes: ArrayLike<number> }>;
-      const entries = (await c.db.execute("SELECT at, entry FROM entries WHERE at > ? ORDER BY at", base?.at ?? seen)) as Array<Entry>;
-      return { base, entries };
+      return { base, entries: base === undefined ? entries : entries.filter(({ at }) => at > base.at) };
     },
     rebase: async (c, at: number, bytes: Uint8Array) => {
       await c.db.execute("INSERT INTO base VALUES (1, ?, ?) ON CONFLICT (one) DO UPDATE SET at = excluded.at, bytes = excluded.bytes", at, bytes);

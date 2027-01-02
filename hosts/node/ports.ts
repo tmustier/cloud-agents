@@ -62,7 +62,10 @@ export interface BlobStore {
 export interface Log {
   /** Answers `false` when there is an entry `at` already. */
   append(name: string, at: number, entry: Uint8Array): Promise<boolean>;
-  /** The newest base, and the entries after it in order. With `after`, only what is newer than that entry. */
+  /**
+   * The newest base, and the entries after it in order. With `after`, only what is newer than that entry. Whatever is
+   * appended or rebased meanwhile, no entry is missing between the base, or `after`, and the last one given.
+   */
   read(name: string, after?: number): Promise<{ base?: { at: number; bytes: Uint8Array }; entries: Array<{ at: number; entry: Uint8Array }> }>;
   /** Stores what all entries up to `at` come to, which may then go. */
   rebase(name: string, at: number, bytes: Uint8Array): Promise<void>;

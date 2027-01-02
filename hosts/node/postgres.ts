@@ -12,11 +12,19 @@ export async function postgres(pool: Pool): Promise<{ log: Log; blobs: BlobStore
     append: async (name, at, entry) =>
       (await rows("INSERT INTO log_entries VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING at", [name, at, entry])).length === 1,
     read: async (name, seen = 0) => {
-      const [base] = await rows("SELECT at, bytes FROM log_bases WHERE name = $1 AND at > $2", [name, seen]);
-      const entries = await rows("SELECT at, entry FROM log_entries WHERE name = $1 AND at > $2 ORDER BY at", [name, base?.at ?? seen]);
+      // One statement sees one moment: with two, a rebase in between would leave a gap after the older base.
+      const found = await rows(
+        `WITH base AS (SELECT at, bytes FROM log_bases WHERE name = $1 AND at > $2)
+         SELECT true AS is_base, at, bytes FROM base
+         UNION ALL
+         SELECT false, at, entry FROM log_entries WHERE name = $1 AND at > COALESCE((SELECT at FROM base), $2)
+         ORDER BY is_base DESC, at`,
+        [name, seen],
+      );
+      const base = found[0]?.is_base === true ? found[0] : undefined;
       return {
         ...(base !== undefined && { base: { at: Number(base.at), bytes: base.bytes } }),
-        entries: entries.map(({ at, entry }) => ({ at: Number(at), entry })),
+        entries: found.slice(base === undefined ? 0 : 1).map(({ at, bytes }) => ({ at: Number(at), entry: bytes })),
       };
     },
     rebase: async (name, at, bytes) => {

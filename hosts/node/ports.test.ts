@@ -29,6 +29,39 @@ export function conforms(name: string, log: Log | undefined, blobs: BlobStore): 
       assert.deepEqual([since.base, since.entries.map(({ at }) => at)], [undefined, [4]]);
       assert.equal((await log.read(`${here}/base`, 1)).base?.at, 2);
     });
+    test(`${name}: a reader finds no gap while another appends and rebases`, async () => {
+      const of = `${here}/gap`;
+      let isWriting = true;
+      const writer = (async () => {
+        for (let at = 1; at <= 240; at++) {
+          assert.equal(await log.append(of, at, bytes(String(at))), true);
+          if (at % 7 === 0) {
+            await log.rebase(of, at - 2, bytes(String(at - 2)));
+          }
+        }
+        isWriting = false;
+      })();
+      const reader = async (keepsUp: boolean) => {
+        let seen = 0;
+        let looks = 0;
+        while (isWriting) {
+          const { base, entries } = await log.read(of, keepsUp ? seen : undefined);
+          looks++;
+          assert.equal(base && Number(Buffer.from(base.bytes).toString()), base?.at);
+          let last = base?.at ?? (keepsUp ? seen : 0);
+          for (const { at, entry } of entries) {
+            assert.equal(at, last + 1, `entry ${last + 1} is missing after ${base === undefined ? "entry" : "base"} ${last}`);
+            assert.equal(Buffer.from(entry).toString(), String(at));
+            last = at;
+          }
+          assert.ok(last >= seen, `a look found less (${last}) than the one before (${seen})`);
+          seen = last;
+        }
+        return looks;
+      };
+      const looks = await Promise.all([reader(false), reader(false), reader(true), reader(true), writer]);
+      assert.ok(Number(looks[0]) > 5 && Number(looks[2]) > 5, "the readers looked too seldom to meet a rebase");
+    });
   }
   test(`${name}: keeps blobs with what is said about them`, async () => {
     const key = (of: string) => `${here}/${of}`;
