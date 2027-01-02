@@ -225,7 +225,6 @@ export class Sessions extends DurableObject<Env> {
     return trackRecord(this.#store.decisions.tally(Date.now() - RECORD_MS));
   }
 
-  // A model reads decisions for a minute or more, which a query that waits for the next copy must not wait for.
   async #takeDecisions(owner: string): Promise<void> {
     if (this.#isDeciding) {
       return;

@@ -5,8 +5,8 @@ import type { DecisionLabel, DecisionToRead } from "./decisions.ts";
 
 // agent-default (not a user rule): 2027-01-02 — the models that sort what is said into threads read these too.
 export const READERS = ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.3-astra"];
-// agent-default (not a user rule): 2027-01-02 — six helper agents read a week of Thomas's decisions at about this
-// many per minute; a line of answer for each fits many times over.
+// agent-default (not a user rule): 2027-01-02 — a line of answer for each of 40 decisions fits many times over, and
+// a slow model has time to read them.
 export const READ_LIMITS = { maxTokens: 4000, ms: 90_000 };
 // agent-default (not a user rule): 2027-01-02 — enough of each decision to tell what it was about.
 const TEXT_CHARS = 600;
