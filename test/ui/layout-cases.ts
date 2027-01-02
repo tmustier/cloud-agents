@@ -75,8 +75,20 @@ const phone: Array<Screen> = [
     open: click('.models-page .item[aria-label="Anthropic"] > .item-head'),
     shows: ".ways",
   },
+  {
+    name: "Share on a phone",
+    path: "/a/works",
+    open: press("More", "Share", "Delete link"),
+    shows: "dialog[open] .link-address",
+  },
 ];
 const more: Array<Screen> = [
+  {
+    name: "Shared link in Settings",
+    path: "/settings/links",
+    open: click("[data-part=links] .item-head"),
+    shows: "[data-part=links] .link-address",
+  },
   { name: "Chat with an agent's brief", path: "/a/child", shows: ".from-agent" },
   { name: "Chat with a form", path: "/a/fill", shows: ".questions" },
   { name: "Chat with a sign-in", path: "/a/connect", shows: ".questions" },
@@ -127,8 +139,26 @@ const over: Array<Screen> = [
   {
     name: "Share",
     path: "/a/merged",
-    open: press("More", "Share with the workspace"),
-    shows: "dialog[open]",
+    open: press("More", "Share…"),
+    shows: "dialog[open] .public-link",
+  },
+  {
+    name: "Share, with a public link",
+    path: "/a/works",
+    open: press("More", "Share…"),
+    shows: "dialog[open] .link-address",
+  },
+  {
+    name: "Share, about to delete the link",
+    path: "/a/works",
+    open: press("More", "Share…", "Delete link"),
+    shows: "dialog[open] .link-address",
+  },
+  {
+    name: "Share with the workspace",
+    path: "/a/merged",
+    open: press("More", "Share…", "Workspace"),
+    shows: "dialog[open] .choice",
   },
   { name: "Later", path: "/focus", open: press("Later"), shows: "dialog[open]" },
   {

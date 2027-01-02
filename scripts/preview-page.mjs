@@ -932,7 +932,21 @@ const agents = [
 ].filter(({ id }) => only === undefined || only.includes(id));
 
 const recordsTo = process.env.PREVIEW_RECORDS;
-const publicLinks = new Map();
+const linkTo = ({ id, name }, at = Date.now()) => ({
+  agent: id,
+  title: name,
+  url: `https://shared.example.dev/${Buffer.from(`/agents/${id}/link`).toString("base64url").slice(-22)}`,
+  at,
+  messages: 12,
+  files: 3,
+});
+const publicLinks = new Map(
+  agents.flatMap((agent) =>
+    agent.id === "sydney-itinerary" || agent.id === "works"
+      ? [[`/agents/${agent.id}/link`, linkTo(agent, Date.now() - 86_400_000)]]
+      : [],
+  ),
+);
 const workspace = {
   me: {
     owner: "ada",
@@ -4242,14 +4256,9 @@ const serve = async (request, response) => {
     if (/^\/agents\/[\w-]+\/link$/.test(path)) {
       if (request.method === "POST") {
         const shared = agents.find(({ id }) => path === `/agents/${id}/link`);
-        publicLinks.set(path, {
-          agent: shared?.id,
-          title: shared?.name,
-          url: `https://shared.example.dev/${Buffer.from(path).toString("base64url").slice(-22)}`,
-          at: Date.now(),
-          messages: 12,
-          files: 3,
-        });
+        if (shared !== undefined) {
+          publicLinks.set(path, linkTo(shared));
+        }
       } else if (request.method === "DELETE") {
         publicLinks.delete(path);
       }

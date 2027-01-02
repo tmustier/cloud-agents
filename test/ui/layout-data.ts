@@ -122,6 +122,9 @@ function fill(path: string, value: unknown, one: Example) {
       if (path === "secrets") {
         item["name"] = `KEY_${word.toUpperCase()}_${index}`;
       }
+      if (path === "links") {
+        item["title"] = names[index % names.length] ?? word;
+      }
       if (path === "connectors") {
         item["description"] = word;
       }
