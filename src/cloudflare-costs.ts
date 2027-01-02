@@ -37,7 +37,7 @@ export type CloudflareBill = {
 
 export type BuildMinutes = ReadonlyMap<string, ReadonlyMap<string, number>>;
 
-type MeterName =
+export type MeterName =
   | "containerCpu"
   | "containerMemory"
   | "containerDisk"
@@ -633,25 +633,62 @@ export class CloudflareLedger {
 
   jump(day: string, alerts?: CostAlerts): Jump | undefined {
     const before = utcDay(Date.parse(day) - JUMP_BASELINE_DAYS * DAY_MS);
-    const costs = new Map<string, Map<Meter["product"], number>>();
-    for (const { day: on, meter, quantity } of this.#sql
-      .exec<{ day: string; meter: string; quantity: number }>(
-        "SELECT day, meter, SUM(quantity) AS quantity FROM cloudflare_usage WHERE day >= ? AND day <= ? GROUP BY day, meter",
-        before,
-        day,
-      )
-      .toArray()) {
-      if (isMeterName(meter)) {
-        const products = costs.get(on) ?? new Map<Meter["product"], number>();
-        const { product } = METERS[meter];
-        products.set(product, (products.get(product) ?? 0) + dayCost(METERS[meter], quantity, on));
-        costs.set(on, products);
-      }
-    }
-    const missing = [...this.#reads()]
+    return jumpOf(day, this.dayCosts(before, day), alerts, this.missing());
+  }
+
+  missing(): Array<string> {
+    return [...this.#reads()]
       .flatMap(([dataset, { problem }]) => (problem === null ? [] : [dataset]))
       .toSorted();
-    return jumpOf(day, costs, alerts, missing);
+  }
+
+  /** Each day's cost by product at list price, before what the plan includes. */
+  dayCosts(from: string, to: string): Map<string, Map<Meter["product"], number>> {
+    const costs = new Map<string, Map<Meter["product"], number>>();
+    for (const { day: on, meter, quantity } of this.#daily(from, to)) {
+      const products = costs.get(on) ?? new Map<Meter["product"], number>();
+      const { product } = METERS[meter];
+      products.set(product, (products.get(product) ?? 0) + dayCost(METERS[meter], quantity, on));
+      costs.set(on, products);
+    }
+    return costs;
+  }
+
+  #daily(from: string, to: string): Array<{ day: string; meter: MeterName; quantity: number }> {
+    return this.#sql
+      .exec<{ day: string; meter: string; quantity: number }>(
+        "SELECT day, meter, SUM(quantity) AS quantity FROM cloudflare_usage WHERE day >= ? AND day <= ? GROUP BY day, meter",
+        from,
+        to,
+      )
+      .toArray()
+      .flatMap(({ day, meter, quantity }) =>
+        isMeterName(meter) ? [{ day, meter, quantity }] : [],
+      );
+  }
+
+  /** What the month of `day` is charged so far, after what the plan includes, and what it comes to if the rest of
+   * the month goes as the last week did. */
+  pace(day: string): Pace {
+    const month = day.slice(0, 7);
+    const from = utcDay(Date.parse(day) - (PACE_DAYS - 1) * DAY_MS);
+    return paceOf(day, this.#daily(from < `${month}-01` ? from : `${month}-01`, day));
+  }
+
+  /** Storage at the end of `day` against a week before, and what the difference costs a month at list price. */
+  storageGrowth(day: string): StorageGrowth {
+    const before = utcDay(Date.parse(day) - STORAGE_GROWTH_DAYS * DAY_MS);
+    const levels = this.#daily(before, day).filter(({ meter }) => METERS[meter].isLevel === true);
+    const at = (on: string) => levels.filter((one) => one.day === on);
+    const then = new Map(at(before).map(({ meter, quantity }) => [meter, quantity]));
+    let gb = 0;
+    let monthly = 0;
+    for (const { meter, quantity } of at(day)) {
+      const added = quantity - (then.get(meter) ?? 0);
+      gb += added;
+      monthly += added * METERS[meter].price;
+    }
+    return { days: STORAGE_GROWTH_DAYS, gb, monthly };
   }
 
   dearest(day: string, count: number): Array<{ payer: Payer; cost: number }> {
@@ -911,7 +948,8 @@ export function jumpOf(
 }
 
 export function investigationTask(of: {
-  jump: Jump;
+  text: string;
+  measures?: string;
   day: string;
   account: string;
   usage: string;
@@ -922,9 +960,18 @@ export function investigationTask(of: {
     of.dearest.length === 0
       ? "Nothing stands out that day."
       : `What cost the most that day: ${of.dearest.map(({ name, cost }) => `${name} ${money(cost)}`).join(", ")}.`;
-  return `Your owner's Cloudflare costs crossed a line, and they asked for an agent to find out why. ${of.jump.text}
+  return `Your owner's Cloudflare costs crossed a line, and they asked for an agent to find out why. ${of.text}
 
-${dearest} The Cost page (${of.usage}) shows the month's bill by day, product, project and agent. Costs above are at list price, before what the Workers Paid plan includes; those on the page are what it charges after that.
+${dearest} The Cost page (${of.usage}) shows the month's bill by day, product, project and agent. Costs above are at list price, before what the Workers Paid plan includes; those on the page are what it charges after that.${
+    of.measures === undefined
+      ? ""
+      : `
+
+How the day measures up:
+${of.measures}
+
+An agent-hour is an hour in which an agent did anything. Idle sandboxes were up with nothing running and no turn of their agent; sandbox_events in sessions_sql has their idleUsd and idleMs.`
+  }
 
 Find out what is causing it, using Cloudflare's GraphQL analytics for account ${of.account} at https://api.cloudflare.com/client/v4/graphql. Send them without an Authorization header: your owner's read-only analytics key is added on the way out. Group the product's dataset by whatever pins it down: script, bucket, database, container instance (a container's instance has the id of the Durable Object that runs it, and Durable Objects' names are agent ids or <owner>:<job>), and by hour. Then find the code, job, repository or agent behind it. src/cloudflare-costs.ts in cloud-agents lists the datasets and prices it uses.
 
@@ -995,5 +1042,70 @@ export function splitBy(total: number, known: ReadonlyMap<string, number> | unde
       quantity: quantity * scale,
     })),
     rest: Math.max(0, total - sum),
+  };
+}
+
+export type Pace = { month: string; spent: number; projected: number };
+
+export type StorageGrowth = { days: number; gb: number; monthly: number };
+
+// agent-default (not a user rule): 2027-01-02 — the days whose average use is taken for the rest of the month.
+const PACE_DAYS = 7;
+// agent-default (not a user rule): 2027-01-02 — the days over which storage growth is measured.
+const STORAGE_GROWTH_DAYS = 7;
+
+// A level, such as GB stored, goes on growing or shrinking as it did from the first to the last day it was read.
+function levelTrend(levels: ReadonlyMap<string, number>): (day: string) => number {
+  const days = [...levels.keys()].toSorted();
+  const first = days[0];
+  const last = days.at(-1);
+  if (first === undefined || last === undefined) {
+    return () => 0;
+  }
+  const end = levels.get(last) ?? 0;
+  const span = daysBetween(first, last);
+  const slope = span === 0 ? 0 : (end - (levels.get(first) ?? 0)) / span;
+  return (day) => Math.max(0, end + slope * daysBetween(last, day));
+}
+
+export function paceOf(
+  day: string,
+  daily: ReadonlyArray<{ day: string; meter: MeterName; quantity: number }>,
+): Pace {
+  const month = day.slice(0, 7);
+  const length = daysInMonth(day);
+  const date = Number(day.slice(8, 10));
+  const from = utcDay(Date.parse(day) - (PACE_DAYS - 1) * DAY_MS);
+  const charged = (meter: Meter, used: ReadonlyMap<string, number>) =>
+    dayCharges(meter, month, used).reduce((sum, { charge }) => sum + charge, 0);
+  let spent = 0;
+  let projected = 0;
+  for (const [name, readings] of Map.groupBy(daily, ({ meter }) => meter)) {
+    const meter = METERS[name];
+    const used = new Map<string, number>();
+    for (const { day: on, quantity } of readings) {
+      if (on.startsWith(month) && on <= day) {
+        used.set(on, (used.get(on) ?? 0) + quantity);
+      }
+    }
+    const recent = readings.filter(({ day: on }) => on >= from && on <= day);
+    const levels = new Map<string, number>();
+    for (const { day: on, quantity } of recent) {
+      levels.set(on, (levels.get(on) ?? 0) + quantity);
+    }
+    const ahead = new Map(used);
+    const at = levelTrend(levels);
+    const usual = recent.reduce((sum, { quantity }) => sum + quantity, 0) / PACE_DAYS;
+    for (let next = date + 1; next <= length; next += 1) {
+      const on = `${month}-${String(next).padStart(2, "0")}`;
+      ahead.set(on, meter.isLevel === true ? at(on) : usual);
+    }
+    spent += charged(meter, used);
+    projected += charged(meter, ahead);
+  }
+  return {
+    month,
+    spent: spent + WORKERS_PAID_MONTHLY_USD,
+    projected: projected + WORKERS_PAID_MONTHLY_USD,
   };
 }

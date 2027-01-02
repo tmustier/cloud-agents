@@ -18,6 +18,7 @@ const SOURCES = [
   "src/logins.ts",
   "src/portals.ts",
   "src/slack.ts",
+  "src/cost-alert.ts",
   "src/gmail-senders.ts",
   "src/gmail-sender.ts",
   "src/ask-view.ts",

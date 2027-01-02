@@ -338,7 +338,7 @@ it("reads a day with more rows than one answer holds in parts of it, and counts 
   expect(parts.length).toBeGreaterThan(2);
   expect(parts.every((one) => String(one.variables["from"]).startsWith("2026-12-25"))).toBe(true);
   // 24 hours of 1,000 instances that each used a CPU-second, at $0.00002 a second.
-  expect(book.jump("2026-12-25", { then: "report", times: 0, least: 0, day: 0 })?.text).toContain(
+  expect(book.jump("2026-12-25", { ...USUAL_ALERTS, times: 0, least: 0, day: 0 })?.text).toContain(
     "Cloudflare cost $0.48 on 2026-12-25",
   );
 });
@@ -392,7 +392,8 @@ it("tells of a product that costs three times its usual, or a dear day", () => {
   ).toBe(
     "Cloudflare cost $2.50 on 2026-12-20 at list price: Workers Builds $2.50 (usually $0.50 a day).",
   );
-  expect(jumpOf("2026-12-17", days(dear))).toEqual({
+  expect(jumpOf("2026-12-17", days(dear))).toBeUndefined();
+  expect(jumpOf("2026-12-17", days(dear), { ...USUAL_ALERTS, day: 10 })).toEqual({
     text: "Cloudflare cost $12.00 on 2026-12-17 at list price, as much as on the days before.",
     jumped: false,
   });
@@ -420,7 +421,7 @@ it("names the dearest agents and jobs of a day, and briefs the agent that looks 
     { source: "job:nightly" },
   ]);
   const of = {
-    jump: { text: "Cloudflare cost $9.00 on 2026-12-25 at list price.", jumped: true },
+    text: "Cloudflare cost $9.00 on 2026-12-25 at list price.",
     day: "2026-12-25",
     account: "acct",
     usage: "https://agents.example/usage",

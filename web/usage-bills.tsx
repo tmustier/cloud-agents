@@ -6,6 +6,7 @@ import { ago } from "./agent-list.tsx";
 import { keepPlanPrice } from "./answers.ts";
 import { api } from "./api.ts";
 import { CostAsk } from "./cost-ask.tsx";
+import { CostMeasures } from "./cost-measures.tsx";
 import { CostControls } from "./cost-settings.tsx";
 import { costText, countText } from "./figure-text.ts";
 import { GITHUB_BILLING, NEW_BILLING_TOKEN, saveKey } from "./settings-keys.tsx";
@@ -196,6 +197,9 @@ function Report({
         plans={isMonth ? plans : 0}
         onPick={part === undefined ? setPart : undefined}
       />
+      {isMonth && bills.measures !== undefined && (
+        <CostMeasures measures={bills.measures} agents={agents} />
+      )}
       {isMonth && <Allowance bills={bills} />}
       {isMonth && bills.settings !== undefined && (
         <CostControls settings={bills.settings} hasCloudflare={bills.cloudflare !== undefined} />

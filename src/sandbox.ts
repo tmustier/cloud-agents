@@ -1,4 +1,6 @@
 import modelCall from "./model-call.py?raw";
+import { holdOf, idleMs, tick } from "./idle-clock";
+import type { IdleClock } from "./idle-clock";
 import { uploadArchive } from "./workspace-upload";
 import workspaceFiles from "./workspace-files.py?raw";
 import {
@@ -544,6 +546,7 @@ export type SandboxActivity = {
   shellUntil?: ShellDeadline;
   cpu: { at: number; used: number; oomKills?: number; newKill?: boolean } | undefined;
   instance: string;
+  idle?: IdleClock;
 };
 
 const isNear = (one: number | undefined, other: number | undefined): boolean =>
@@ -562,7 +565,9 @@ function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
     kept.cpu?.newKill === next.cpu?.newKill &&
     isNear(kept.workedAt, next.workedAt) &&
     isNear(kept.agentWorkedAt, next.agentWorkedAt) &&
-    isNear(kept.seenAt, next.seenAt)
+    isNear(kept.seenAt, next.seenAt) &&
+    kept.idle?.hold === next.idle?.hold &&
+    isNear(idleMs(kept.idle), idleMs(next.idle))
   );
 }
 
@@ -693,6 +698,7 @@ export class Sandbox {
   #shellUntil: ShellDeadline;
   #cpu: SandboxActivity["cpu"];
   #heldMemory: HeldMemory = {};
+  #idleClock: IdleClock | undefined;
   readonly #awake: () => Promise<void>;
   readonly #keepActivity: (activity: SandboxActivity) => void;
   #keptActivity: SandboxActivity | undefined;
@@ -750,6 +756,7 @@ export class Sandbox {
       this.#agentWorkedAt = activity.agentWorkedAt ?? activity.workedAt;
       this.#cpu = activity.cpu;
       this.#shellUntil = activity.shellUntil;
+      this.#idleClock = activity.idle;
     }
     this.#sleep = options.sleep ?? (() => USUAL_SLEEP);
     this.#record = options.record ?? (() => {});
@@ -1754,7 +1761,17 @@ fi`,
       this.#running,
       Date.now() - (this.#allocatedAt ?? startedAt),
     );
-    return allocationUsd === undefined ? { startedAt } : { startedAt, allocationUsd };
+    const idle = this.#idleClock && tick(this.#idleClock, Date.now(), this.#idleClock.hold);
+    const idleUsd = idle && this.#machine.allocation(this.#running, idleMs(idle));
+    return {
+      startedAt,
+      ...(allocationUsd !== undefined && { allocationUsd }),
+      ...(idle !== undefined &&
+        idleUsd !== undefined && {
+          idleUsd,
+          idleMs: { programs: idle.programs, busy: idle.busy },
+        }),
+    };
   }
 
   async checkMemory(): Promise<void> {
@@ -2475,6 +2492,7 @@ CHECK`);
         this.#startedAt = startedAt;
         this.#allocatedAt = Date.now();
         this.#oomKills = 0;
+        this.#idleClock = tick(undefined, Date.now(), "work");
         this.noteActivity();
         this.#writeWorkspaceSync(restoringPhase);
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
@@ -2726,6 +2744,7 @@ CHECK`);
       shellUntil: this.#shellUntil,
       cpu: this.#cpu,
       instance: this.#running,
+      ...(this.#idleClock !== undefined && { idle: this.#idleClock }),
     };
     if (this.#keptActivity === undefined || !isNearly(this.#keptActivity, activity)) {
       this.#keptActivity = activity;
@@ -2740,6 +2759,9 @@ CHECK`);
 
   #touchMachine(at: number): void {
     this.#workedAt = at;
+    if (this.#idleClock !== undefined) {
+      this.#idleClock = tick(this.#idleClock, at, "work");
+    }
     this.#rememberActivity();
     this.#profile.active(this.#inactivityMs);
   }
@@ -2765,10 +2787,18 @@ CHECK`);
     return Math.max(this.#workedAt + quiet * MINUTE_MS, this.#seenAt + used * MINUTE_MS);
   }
 
-  async rest(): Promise<number | undefined> {
+  /** `isTurn`: the agent is in a turn, so a sandbox held up by its programs is not idle. */
+  async rest(isTurn = false): Promise<number | undefined> {
     this.#heldBy = undefined;
     this.#heldMemory = {};
+    if (this.#idleClock !== undefined) {
+      this.#idleClock = tick(this.#idleClock, Date.now(), this.#idleClock.hold);
+    }
     const again = await this.#restOnce();
+    if (this.#idleClock !== undefined && this.#machine.running) {
+      this.#idleClock = { ...this.#idleClock, hold: holdOf(this.#heldBy, isTurn) };
+      this.#rememberActivity();
+    }
     if (
       again !== undefined &&
       this.#machine.renewAt !== undefined &&

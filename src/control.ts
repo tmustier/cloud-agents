@@ -193,12 +193,14 @@ import { sailboxAppId } from "./sailbox-api";
 import { daysOf } from "./bills";
 import type { Billed, Bills, CostProject, PlanPrice } from "./bills";
 import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
+import { costAlertOf, costKpis } from "./cost-alert";
+import type { CostKpis } from "./cost-alert";
 import type { ReadCloudflare } from "./cloudflare-resources";
 import { sourceName } from "./cost-sources";
 import type { CostSource, SourceHome } from "./cost-sources";
 import { lookFor, MissLedger, sentIn, sumOfMisses } from "./cache-misses";
 import { hitTask, hitText } from "./miss-task";
-import { USUAL_ALERTS, USUAL_CACHE_ALERTS, USUAL_SLEEP, USUAL_WARMTH } from "./cost-settings";
+import { alertsWithDefaults, USUAL_CACHE_ALERTS, USUAL_SLEEP, USUAL_WARMTH } from "./cost-settings";
 import { renewalsThatPay, turnsKind, warmRules } from "./keep-warm";
 import type { Rests } from "./keep-warm";
 import type { CostSettings } from "./cost-settings";
@@ -370,6 +372,8 @@ type KeptRests = { at: number; rests: Rests };
 const providerOf = ({ model }: { model: string }): string => model.split("/")[0] ?? "";
 // agent-default (not a user rule): 2026-12-26 — agents and jobs named to the agent that looks into a jump.
 const CLOUDFLARE_DEAREST = 5;
+// agent-default (not a user rule): 2027-01-02 — how long an alert that needs no agent may take to reach Slack.
+const SLACK_ALERT_MS = 30_000;
 // agent-default (not a user rule): 2026-12-26 — how long one question to Cloudflare's analytics may take.
 const CLOUDFLARE_TIMEOUT_MS = 20_000;
 
@@ -4048,6 +4052,7 @@ export class Control extends DurableObject<Env> {
       ...(since !== undefined && { since }),
       ...(pushesSince !== undefined && { pushesSince }),
       ...(cloudflare !== undefined && { cloudflare }),
+      ...(cloudflare !== undefined && shown === now && this.#measures()),
       ...(github !== undefined && { github }),
       keys: byKey.map(({ day, model, agentId, cost }) => ({ day, model, agentId, cost })),
       covered: costByDay(covered.map(apiPriced)),
@@ -4062,6 +4067,14 @@ export class Control extends DurableObject<Env> {
       settings: this.costSettings(),
       ...((isOld || spend?.isOld) && { isOld: true as const }),
     };
+  }
+
+  #measures(): { measures: CostKpis } | undefined {
+    const kept = this.ctx.storage.kv.get<CostKpis>("cloudflareKpis");
+    const budget = this.costSettings().alerts.month;
+    return kept?.pace.month === new Date().toISOString().slice(0, 7)
+      ? { measures: { ...kept, pace: { ...kept.pace, budget } } }
+      : undefined;
   }
 
   #costProjects(): Array<CostProject> {
@@ -4114,10 +4127,10 @@ export class Control extends DurableObject<Env> {
   costSettings(): CostSettings {
     const kept = this.ctx.storage.kv.get<Partial<CostSettings>>("costSettings");
     return {
-      alerts: USUAL_ALERTS,
       sleep: USUAL_SLEEP,
       warm: USUAL_WARMTH,
       ...kept,
+      alerts: alertsWithDefaults(kept?.alerts),
       cache: { ...USUAL_CACHE_ALERTS, ...kept?.cache },
     };
   }
@@ -4313,7 +4326,15 @@ export class Control extends DurableObject<Env> {
           this.#cloudflare.invalidate();
           return;
         }
-        await this.#tellCloudflareJump(Date.now());
+        // The Cost page waits for the reading, and the alert first copies what agents said.
+        this.ctx.waitUntil(
+          this.#tellCloudflareJump(Date.now()).catch((error: unknown) => {
+            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+            console.log(
+              JSON.stringify({ event: "cloudflare_alert_failed", error: formatError(error) }),
+            );
+          }),
+        );
       })
       .finally(() => {
         this.#readingCloudflare = undefined;
@@ -4328,30 +4349,77 @@ export class Control extends DurableObject<Env> {
     if (day !== yesterday || kv.get<string>("cloudflareToldDay") === day) {
       return;
     }
+    kv.put("cloudflareToldDay", day);
     const { alerts } = this.costSettings();
+    const owner = this.#owner();
+    const week = new Date(Date.parse(day) - 7 * 86_400_000).toISOString().slice(0, 10);
+    const activity = await exports.Sessions.getByName(owner)
+      .costActivity(owner, week, day)
+      .catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "cost_activity_unread", error: formatError(error) }));
+        return undefined;
+      });
+    const kpis = costKpis({
+      day,
+      costs: this.#cloudflare.dayCosts(week, day),
+      activity: activity ?? [],
+      pace: this.#cloudflare.pace(day),
+      storage: this.#cloudflare.storageGrowth(day),
+      alerts,
+    });
+    kv.put("cloudflareKpis", kpis);
     if (alerts.then === "nothing") {
       return;
     }
-    kv.put("cloudflareToldDay", day);
-    const jump = this.#cloudflare.jump(day, alerts);
+    const found = this.#cloudflare.jump(day, alerts);
     const toldDear = kv.get<string>("cloudflareToldDear");
     const isRepeat =
-      jump?.jumped === false &&
+      found?.jumped === false &&
       toldDear !== undefined &&
       Date.parse(day) - Date.parse(toldDear) < CLOUDFLARE_DEAR_AGAIN_MS;
-    if (jump === undefined || isRepeat) {
+    const jump = isRepeat ? undefined : found;
+    const names = this.#agentNames(owner);
+    const alert = costAlertOf({
+      kpis,
+      jump,
+      alerts: activity === undefined ? { ...alerts, perHour: Number.POSITIVE_INFINITY } : alerts,
+      paceTold: kv.get<string>("cloudflarePaceTold"),
+      nameOf: (id) => names.get(id) ?? `agent ${id}`,
+    });
+    if (alert === undefined) {
       return;
     }
-    if (!jump.jumped) {
+    if (jump?.jumped === false) {
       kv.put("cloudflareToldDear", day);
     }
-    const owner = this.#owner();
-    const names = this.#agentNames(owner);
+    if (alert.reasons.includes("pace")) {
+      kv.put("cloudflarePaceTold", kpis.pace.month);
+    }
+    const usage = `${this.#pageOrigin()}/cost`;
+    if (!alert.needsAgent) {
+      const text = `${alert.text} ${usage}`;
+      const delivery = await this.#messageInSlack(
+        { signal: AbortSignal.timeout(SLACK_ALERT_MS), active: () => true },
+        text,
+      );
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "cloudflare_idle",
+          owner,
+          told: delivery.kind === "delivered",
+          text,
+        }),
+      );
+      return;
+    }
     const task = investigationTask({
-      jump,
+      text: alert.text,
+      measures: alert.measures,
       day,
       account: this.env.ACCOUNT_ID,
-      usage: `${this.#pageOrigin()}/cost`,
+      usage,
       mayFix: alerts.then === "fix",
       dearest: this.#cloudflare.dearest(day, CLOUDFLARE_DEAREST).map(({ payer, cost }) => ({
         name: names.get(payer.agentId ?? "") ?? sourceName(payer.source ?? ""),
@@ -4363,7 +4431,7 @@ export class Control extends DurableObject<Env> {
       requestId: `cloudflare-jump:${day}`,
       name: `Cloudflare costs on ${day}`,
       task,
-      text: jump.text,
+      text: alert.text,
     });
   }
 

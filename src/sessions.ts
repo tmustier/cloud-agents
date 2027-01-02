@@ -489,6 +489,14 @@ export type ExportPage = {
   after: Array<SqlValue> | undefined;
 };
 
+export type IdleAgent = { agentId: string; usd: number; why: "programs" | "busy" };
+
+export type CostActivity = Array<{ day: string; agentHours: number; idle: Array<IdleAgent> }>;
+
+// agent-default (not a user rule): 2027-01-02 — how far back a sandbox's spell is looked for, so that its first day in
+// a window counts only what it cost that day.
+const IDLE_SPELL_REACH_MS = 3 * 86_400_000;
+
 export class SessionStore {
   readonly #sql: Sql;
   readonly decisions: DecisionStore;
@@ -740,6 +748,63 @@ export class SessionStore {
       )
       .toArray();
     return { months, rows };
+  }
+
+  /** Each day from `from` to `to` (UTC): the hours in which each agent did anything, summed, and what sandboxes cost
+   * while up with nothing running and no turn of their agent, by agent. */
+  costActivity(from: string, to: string): CostActivity {
+    const start = Date.parse(`${from}T00:00:00Z`);
+    const end = Date.parse(`${to}T00:00:00Z`) + 86_400_000;
+    const hours = this.#sql
+      .exec<{ day: string; hours: number }>(
+        `SELECT day, COUNT(*) AS hours FROM (
+           SELECT DISTINCT agent_id, at / 3600000 AS hour, date(at / 1000, 'unixepoch') AS day
+           FROM messages WHERE at >= ? AND at < ?
+         ) GROUP BY day ORDER BY day`,
+        start,
+        end,
+      )
+      .toArray();
+    // A spell of a sandbox that began before `from` counts from what it had cost by then.
+    const idle = this.#sql
+      .exec<{ day: string; agentId: string; usd: number; programs: number; busy: number }>(
+        `WITH daily AS (
+           SELECT agent_id AS agentId, json_extract(details, '$.startedAt') AS start,
+             date(at / 1000, 'unixepoch') AS day,
+             MAX(json_extract(details, '$.idleUsd')) AS amount,
+             MAX(json_extract(details, '$.idleMs.programs')) AS programs,
+             MAX(json_extract(details, '$.idleMs.busy')) AS busy
+           FROM sandbox_events
+           WHERE event IN ('usage', 'stopped') AND at >= ? AND at < ?
+             AND json_extract(details, '$.idleUsd') IS NOT NULL
+           GROUP BY agentId, start, day
+         ), increases AS (
+           SELECT agentId, day,
+             amount - COALESCE(MAX(amount) OVER earlier, 0) AS usd,
+             programs - COALESCE(MAX(programs) OVER earlier, 0) AS programs,
+             busy - COALESCE(MAX(busy) OVER earlier, 0) AS busy
+           FROM daily
+           WINDOW earlier AS (PARTITION BY agentId, start ORDER BY day
+             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+         )
+         SELECT day, agentId, SUM(usd) AS usd, SUM(programs) AS programs, SUM(busy) AS busy
+         FROM increases WHERE day >= ? AND usd > 0 GROUP BY day, agentId ORDER BY day, usd DESC`,
+        start - IDLE_SPELL_REACH_MS,
+        end,
+        from,
+      )
+      .toArray();
+    const idleByDay = Map.groupBy(idle, ({ day }) => day);
+    const days = new Set([...hours.map(({ day }) => day), ...idleByDay.keys()]);
+    return [...days].toSorted().map((day) => ({
+      day,
+      agentHours: hours.find((one) => one.day === day)?.hours ?? 0,
+      idle: (idleByDay.get(day) ?? []).map(({ agentId, usd, programs, busy }) => ({
+        agentId,
+        usd,
+        why: busy > programs ? "busy" : "programs",
+      })),
+    }));
   }
 
   addAppBatch({ visit, n, device, build, events }: AppBatch, release: string, now: number): void {

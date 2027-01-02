@@ -41,6 +41,21 @@ import {
   unmount,
 } from "./sandbox-fixture";
 
+const stoppedWith = async (isTurn: boolean) => {
+  const { sandbox, state, machine } = setUp();
+  machine.allocation = (_instance, ms) => ms / 1e6;
+  await sandbox.ready();
+  await vi.advanceTimersByTimeAsync(61_000);
+  state.left = "programs";
+  expect(await sandbox.rest(isTurn)).toBe(Date.now() + 4 * 60_000 - 1000);
+  await vi.advanceTimersByTimeAsync(2 * 60_000);
+  await sandbox.rest(isTurn);
+  await vi.advanceTimersByTimeAsync(2 * 60_000);
+  state.left = "";
+  expect(await sandbox.rest(isTurn)).toBeUndefined();
+  return state.events.findLast((event) => event.event === "sandbox_stopped");
+};
+
 describe("workspace backups", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -580,6 +595,14 @@ describe("workspace backups", () => {
     expect(state.running).toBe(false);
     expect(state.record?.r2Key).toBeDefined();
     expect(await sandbox.rest()).toBeUndefined();
+  });
+
+  it("counts as idle only the time its programs alone hold it up, outside its agent's turns", async () => {
+    const idle = await stoppedWith(false);
+    expect(idle).toMatchObject({ idleMs: { programs: 4 * 60_000, busy: 0 } });
+    expect(idle).toMatchObject({ idleUsd: 0.24 });
+    expect(idle?.allocationUsd).toBeGreaterThan(0.3);
+    expect(await stoppedWith(true)).toMatchObject({ idleMs: { programs: 0, busy: 0 }, idleUsd: 0 });
   });
 
   it("stops when its owner has sandboxes stop, also once they change that while it runs", async () => {

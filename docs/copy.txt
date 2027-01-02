@@ -232,6 +232,21 @@ Rate limited: …
 Rate limited: your ChatGPT plan… is used up for now.
 Your ChatGPT plan… doesn't include this model.
 
+## src/cost-alert.ts
+
+- An hour of agents' work: … over … agent-hours….
+- Idle sandboxes: …, most of it ….
+- No agent worked that day.
+- No sandbox was idle.
+- Storage: …… GB over … days, … … a month at list price.
+- This month: … billed so far, on course for … at the last week's pace (budget …).
+… …, kept up by …
+An hour of agents' work cost …, against … usually, over … agent-hours.
+background programs using the CPU
+Cloudflare cost … on … at list price.
+Idle sandboxes, up with no command or turn running, cost …: ….
+This month is on course for … billed, over your budget of … (… so far).
+
 ## src/gmail-sender.ts
 
 consent select_account
@@ -663,20 +678,31 @@ Test ideas
 The figures are from my Cost page, …/cost. src/cloudflare-costs.ts and src/github-costs.ts in cloud-agents show where they come from.
 Work out what we could change to pay less for …, and test each idea on what already happened: … …. Replay the recorded usage with the change, then show me what it would have cost and what would have got worse, such as a longer wait. Show me the comparison before you change anything.
 
+## web/cost-measures.tsx
+
+…… GB in … days
+An agent
+Daily figures are for …, at list price.
+Idle sandboxes
+No agent worked
+Per agent-hour
+Projected this month
+Storage growth
+
 ## web/cost-settings.tsx
 
 … after the last command, … after it while a program still waits there, and … after I last used one or wrote to its agent
 … sandbox_events in sessions_sql has the starts and stops, with how long each start took, and messages has when each command ran. Show me what each would have cost, how many more or fewer starts there would have been, and how long agents and I would have waited for them. Say which times you would pick. I set them myself, on my Cost page: …/cost.
+… times its usual
 … times its usual day
 After this many million tokens that day
-Alert when a service costs
+Alert when an hour of agents’ work costs
 And at least, in US dollars a day
 Below this share of hits, in %
 Cache hit alerts
 Cache warming
 Claude’s cache expires after an hour, and continuing a chat then costs up to 80 times as much. Warming re-reads idle chats every 55 minutes while that’s likely to save money.
 Do nothing
-Each day’s Cloudflare costs are checked once the day is over, at list price.
 Each provider’s daily hit rate is checked as your agents work. A low rate is looked into once, and again only if it recovers and drops.
 Find the best times to stop my agents’ idle sandboxes, by testing several on what already happened. Now it is ….
 Have an agent fix it
@@ -686,7 +712,10 @@ Keep idle chats cached
 Minutes after an agent’s last command
 Minutes after you used it or messaged its agent
 Minutes while a program is still running
-Or when all of Cloudflare costs, in US dollars a day
+Monthly budget, in US dollars
+Or a service costs
+Or all of Cloudflare costs, in US dollars a day
+Or idle sandboxes cost, in US dollars a day
 Stop after …
 Stopping sooner costs less. Files are kept, but running programs end and the next command waits for a restart.
 Test on past days

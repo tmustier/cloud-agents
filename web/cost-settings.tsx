@@ -182,10 +182,7 @@ export function CostControls({
   return (
     <Group title="Settings">
       {hasCloudflare && (
-        <Item
-          name="Alerts"
-          value={alerts.then === "nothing" ? "Off" : `${alerts.times}× usual, or $${alerts.day}`}
-        >
+        <Item name="Alerts" value={alerts.then === "nothing" ? "Off" : `$${alerts.month} a month`}>
           {(close): ReactNode => (
             <AlertsForm
               kept={alerts}
@@ -215,18 +212,36 @@ function AlertsForm({
 }) {
   const [after, setAfter] = useState(kept.then);
   const [times, setTimes] = useState(kept.times);
+  const [perHour, setPerHour] = useState(kept.perHour);
   const [typedLeast, setLeast] = useState(String(kept.least));
   const [typedDay, setDay] = useState(String(kept.day));
+  const [typedMonth, setMonth] = useState(String(kept.month));
+  const [typedIdle, setIdle] = useState(String(kept.idle));
   const least = amountOf(typedLeast);
   const day = amountOf(typedDay);
+  const month = amountOf(typedMonth);
+  const idle = amountOf(typedIdle);
   return (
     <SaveForm
-      isReady={least !== undefined && day !== undefined}
-      save={() => save({ then: after, times, least: least ?? kept.least, day: day ?? kept.day })}
+      isReady={
+        least !== undefined && day !== undefined && month !== undefined && idle !== undefined
+      }
+      save={() =>
+        save({
+          then: after,
+          times,
+          perHour,
+          least: least ?? kept.least,
+          day: day ?? kept.day,
+          month: month ?? kept.month,
+          idle: idle ?? kept.idle,
+        })
+      }
       onSaved={onSaved}
     >
       <p className="quiet">
-        Each day’s Cloudflare costs are checked once the day is over, at list price.
+        Each day’s Cloudflare costs are checked once the day is over. Daily amounts are at list
+        price; the monthly budget is what Cloudflare bills after your plan’s allowances.
       </p>
       <Pick
         label="When costs jump"
@@ -236,8 +251,23 @@ function AlertsForm({
       />
       {after !== "nothing" && (
         <>
+          <Amount label="Monthly budget, in US dollars" value={typedMonth} onChange={setMonth} />
           <Pick
-            label="Alert when a service costs"
+            label="Alert when an hour of agents’ work costs"
+            value={perHour}
+            options={withKept(TIMES, kept.perHour).map((value) => ({
+              value,
+              label: `${value} times its usual`,
+            }))}
+            onChange={(next) => setPerHour(Number(next))}
+          />
+          <Amount
+            label="Or idle sandboxes cost, in US dollars a day"
+            value={typedIdle}
+            onChange={setIdle}
+          />
+          <Pick
+            label="Or a service costs"
             value={times}
             options={withKept(TIMES, kept.times).map((value) => ({
               value,
@@ -251,7 +281,7 @@ function AlertsForm({
             onChange={setLeast}
           />
           <Amount
-            label="Or when all of Cloudflare costs, in US dollars a day"
+            label="Or all of Cloudflare costs, in US dollars a day"
             value={typedDay}
             onChange={setDay}
           />

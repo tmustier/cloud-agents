@@ -10,7 +10,7 @@ import { shownCells, wholeTexts } from "./session-export";
 import type { FetchTexts } from "./session-export";
 import { archiveKey, gzipLines } from "./session-archive";
 import { archiveBefore, SessionStore, trimBefore } from "./sessions";
-import type { SqlValue } from "./sessions";
+import type { CostActivity, SqlValue } from "./sessions";
 import { restsIn } from "./keep-warm";
 import type { Rests } from "./keep-warm";
 import type { UseWindow } from "./page-use";
@@ -121,6 +121,11 @@ export class Sessions extends DurableObject<Env> {
 
   e2bCosts(month: string) {
     return this.#store.e2bCosts(month);
+  }
+
+  async costActivity(owner: string, from: string, to: string): Promise<CostActivity> {
+    await this.copy(owner);
+    return this.#store.costActivity(from, to);
   }
 
   pageUse(window: UseWindow): string {

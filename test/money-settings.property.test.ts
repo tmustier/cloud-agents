@@ -31,6 +31,9 @@ const change = fc.record({
     times: amount.map((x) => x + 1),
     day: amount,
     least: amount,
+    month: amount,
+    perHour: amount.map((x) => x + 1),
+    idle: amount,
   }),
   invalid: fc.constantFrom(-1, "2", false, null, [], {}),
 });

@@ -763,3 +763,62 @@ describe("sandbox provider trial", () => {
     ]);
   });
 });
+
+it("counts the hours agents worked and what idle sandboxes cost each day", () => {
+  const sql = nodeSql();
+  const store = new SessionStore(sql);
+  const first = Date.parse("2027-01-01");
+  const hour = 3_600_000;
+  const say = (agent: string, entry: number, at: number) =>
+    sql.exec(
+      `INSERT INTO messages (agent_id, entry, seq, kind, at, role, text) VALUES (?, ?, 0, 'message', ?, 'user', 'x')`,
+      agent,
+      entry,
+      at,
+    );
+  say("a", 1, first + 10);
+  say("a", 2, first + 20);
+  say("a", 3, first + hour);
+  say("b", 1, first + 30);
+  say("b", 2, first + 86_400_000);
+  const usage = {
+    event: "sandbox_usage",
+    instance: "medium",
+    peakAnon: 0,
+    anon: 0,
+    file: 0,
+    oomKills: 0,
+    diskUsed: 0,
+  } as const;
+  // A spell from the day before counts only what it added on the 1st.
+  const startedAt = first - hour;
+  const idle = (usd: number, programs: number, busy = 0) => ({
+    startedAt,
+    allocationUsd: 10,
+    idleUsd: usd,
+    idleMs: { programs, busy },
+  });
+  store.addSandboxEvent("a", first - 10, { ...usage, ...idle(0.5, 1000) });
+  store.addSandboxEvent("a", first + 5 * hour, { ...usage, ...idle(2, 4000) });
+  store.addSandboxEvent("c", first + 6 * hour, {
+    event: "sandbox_stopped",
+    instance: "medium",
+    why: "idle",
+    startedAt: first,
+    allocationUsd: 1,
+    idleUsd: 0.25,
+    idleMs: { programs: 10, busy: 500 },
+  });
+  store.addSandboxEvent("d", first + 7 * hour, { ...usage, startedAt: first, allocationUsd: 3 });
+  expect(store.costActivity("2027-01-01", "2027-01-02")).toEqual([
+    {
+      day: "2027-01-01",
+      agentHours: 3,
+      idle: [
+        { agentId: "a", usd: 1.5, why: "programs" },
+        { agentId: "c", usd: 0.25, why: "busy" },
+      ],
+    },
+    { day: "2027-01-02", agentHours: 1, idle: [] },
+  ]);
+});

@@ -3046,7 +3046,7 @@ const planPrices = { anthropic: 200 };
 const costProjects = new Map();
 
 const costSettings = {
-  alerts: { then: "fix", times: 3, least: 3, day: 10 },
+  alerts: { then: "fix", times: 3, least: 3, day: 50, month: 400, perHour: 2, idle: 2 },
   sleep: { quiet: 1, programs: 5, used: 20 },
   cache: { then: "report", below: 95, least: 100 },
   warm: { isOn: true },
@@ -3099,6 +3099,22 @@ function bills(asked) {
     since: `${before}-26`,
     pushesSince: Date.now() - 3 * DAY_MS,
     cloudflare: { plan: 5, readAt: Date.now() - 6 * 60_000, rows: cloudflare },
+    ...(month === today.slice(0, 7) && {
+      measures: {
+        day: days.at(-2) ?? today,
+        total: 12.82,
+        pace: { month, spent: 41.2, projected: 312, budget: costSettings.alerts.month },
+        agentHours: 435,
+        perHour: 0.029,
+        usualPerHour: 0.052,
+        idleUsd: 0.75,
+        idle: [
+          { agentId: agents[0].id, usd: 0.32, why: "programs" },
+          { agentId: agents[1].id, usd: 0.3, why: "busy" },
+        ],
+        storage: { days: 7, gb: 212, monthly: 3.18 },
+      },
+    }),
     ...(settings.keys.some(({ provider }) => provider === "github-billing") && {
       github: { readAt: Date.now() - 6 * 60_000, included: 18, rows: github },
     }),

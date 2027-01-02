@@ -90,7 +90,13 @@ export function parseHardware(output: string) {
   return { ...(cpu !== undefined && { cpu }), ...(location !== undefined && { location }) };
 }
 
-type Allocation = { startedAt?: number; allocationUsd?: number };
+type Allocation = {
+  startedAt?: number;
+  allocationUsd?: number;
+  /** Of allocationUsd, what the time up with nothing running and no turn of its agent cost. */
+  idleUsd?: number;
+  idleMs?: { programs: number; busy: number };
+};
 
 type Attempt = { startedAt: number; instance: string; reason: WakeReason };
 export type StartStage =

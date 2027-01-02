@@ -1016,7 +1016,11 @@ export class Agent extends DurableObject<Env> {
     this.#runControl = new RunControl(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
       async () => {
-        const again = await this.sandbox.rest();
+        const isTurn = await this.#live().then(
+          ({ live }) => live?.run !== undefined,
+          () => false,
+        );
+        const again = await this.sandbox.rest(isTurn);
         if (!this.sandbox.running) {
           this.sync.trigger();
         }

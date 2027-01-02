@@ -1,4 +1,5 @@
 import type { CloudflareBill, CloudflareRow } from "./cloudflare-costs";
+import type { CostKpis } from "./cost-alert";
 import type { CostSettings } from "./cost-settings";
 import type { SourceHome } from "./cost-sources";
 import type { GitHubBill, GitHubRow } from "./github-costs";
@@ -17,6 +18,8 @@ export type Bills = {
   since?: string;
   pushesSince?: number;
   cloudflare?: CloudflareBill;
+  /** The last whole day of Cloudflare against how much agents worked, in the month shown. */
+  measures?: CostKpis;
   github?: GitHubBill;
   e2b?: Array<{ day: string; agentId: string; cost: number }>;
   e2bUnavailable?: true;

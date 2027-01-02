@@ -8,6 +8,9 @@ export type CostAlerts = {
   times: number;
   least: number;
   day: number;
+  month: number;
+  perHour: number;
+  idle: number;
 };
 
 export type CacheAlerts = {
@@ -32,7 +35,39 @@ export type CostSettings = {
 };
 
 // agent-default (not a user rule): 2026-12-30 — new installations default to report-only cost alerts.
-export const USUAL_ALERTS: CostAlerts = { then: "report", times: 3, least: 3, day: 10 };
+// agent-default (not a user rule): 2027-01-02 — a $50 day and a $400 month: on 1 January 2027 a normal day cost $12.82
+// at list price and the month was on course for about $310 billed. Twice the usual cost of an hour of agents' work,
+// and $2 a day of sandboxes kept up with nothing running, about 12% of 1 January's $6 of sandboxes.
+export const USUAL_ALERTS: CostAlerts = {
+  then: "report",
+  times: 3,
+  least: 3,
+  day: 50,
+  month: 400,
+  perHour: 2,
+  idle: 2,
+};
+// What every saved alert setting had before the month, the hour and idle sandboxes could be set.
+const OLD_ALERTS = { times: 3, least: 3, day: 10 };
+
+// Settings saved before 2 January 2027 have no month, hour or idle line, and their day line of $10 was the default of
+// then rather than a choice, as the page saved every part of the settings whenever one changed.
+export function alertsWithDefaults(kept: Partial<CostAlerts> | undefined): CostAlerts {
+  if (kept === undefined) {
+    return USUAL_ALERTS;
+  }
+  const isOld = kept.month === undefined;
+  const isOldDefault =
+    isOld &&
+    kept.times === OLD_ALERTS.times &&
+    kept.least === OLD_ALERTS.least &&
+    kept.day === OLD_ALERTS.day;
+  return {
+    ...USUAL_ALERTS,
+    ...kept,
+    ...(isOldDefault && { day: USUAL_ALERTS.day }),
+  };
+}
 // user-rule: 2027-01-01 — "it should be cache hit % being below a certain point", and "make it 95%"
 // agent-default (not a user rule): 2027-01-01 — from how many tokens on. Before 100 million the first requests of new chats, which no cache can have, weigh too much.
 export const USUAL_CACHE_ALERTS: CacheAlerts = { then: "report", below: 95, least: 100 };
@@ -51,9 +86,23 @@ export const isMinutes = (value: unknown): value is number =>
   isAmount(value, 1) &&
   !Number.isNaN(new Date(Date.now() + value * 60_000).getTime());
 
-function alertsOf({ then, times, least, day }: JsonObject): CostAlerts | undefined {
-  return isAfterJump(then) && isAmount(times, 1) && isAmount(least, 0) && isAmount(day, 0)
-    ? { then, times, least, day }
+function alertsOf({
+  then,
+  times,
+  least,
+  day,
+  month = USUAL_ALERTS.month,
+  perHour = USUAL_ALERTS.perHour,
+  idle = USUAL_ALERTS.idle,
+}: JsonObject): CostAlerts | undefined {
+  return isAfterJump(then) &&
+    isAmount(times, 1) &&
+    isAmount(least, 0) &&
+    isAmount(day, 0) &&
+    isAmount(month, 0) &&
+    isAmount(perHour, 1) &&
+    isAmount(idle, 0)
+    ? { then, times, least, day, month, perHour, idle }
     : undefined;
 }
 
