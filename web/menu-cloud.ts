@@ -531,6 +531,14 @@ export function letCloudOut(main: HTMLElement): number {
   return way;
 }
 
+/** The cloud and its dot go on to the button of a screen that took the place of its loading screen under them. */
+export function meetLoadedScreen(main: HTMLElement): void {
+  if (main.dataset["cloudOut"] !== undefined) {
+    findHome(main);
+    followCard(main);
+  }
+}
+
 export async function takeCloudBack(main: HTMLElement): Promise<void> {
   if (main.dataset["cloudOut"] === undefined) {
     return;

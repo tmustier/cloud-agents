@@ -72,6 +72,7 @@ import {
   useMenu,
 } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
+import { meetLoadedScreen } from "./menu-cloud.ts";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
   useBadge,
@@ -154,6 +155,21 @@ function LoadingView({ title, children }: { title: string; children?: ReactNode 
 }
 
 const PLACE_TITLES = { focus: "Focus", scheduled: "Scheduled", archive: "Archive" };
+
+function LoadedPlace({
+  main,
+  children,
+}: {
+  main: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
+  useLayoutEffect(() => {
+    if (main.current !== null) {
+      meetLoadedScreen(main.current);
+    }
+  }, [main]);
+  return children;
+}
 
 function LoadingPlace({
   place,
@@ -695,7 +711,7 @@ function Page() {
                 key={upper}
                 fallback={<LoadingPlace place={upper} needs={items.length} onMenu={onMenu} />}
               >
-                {placeShown()}
+                <LoadedPlace main={main}>{placeShown()}</LoadedPlace>
               </Suspense>
             </MediaShown>
           </div>

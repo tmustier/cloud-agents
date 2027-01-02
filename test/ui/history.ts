@@ -1,6 +1,7 @@
 import type { ChromePage } from "../chrome.ts";
 import { openInChrome } from "../chrome.ts";
 import { fc } from "../property.ts";
+import { watchDotFlights } from "./dot-flight.ts";
 import { SCREENS } from "./screens.ts";
 
 const dialogs = SCREENS.flatMap(({ name, path, open, shows, isInPage }) =>
@@ -250,13 +251,28 @@ export async function menuWhileLoading(url: string): Promise<string> {
       await page.pressAt(".place .bar button", 12);
       await until(`document.querySelector('main[data-menu="open"]') && ${loading}`);
       await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
-      await until(`location.pathname === '/' && !document.querySelector('main[data-menu]')`);
+      await until(`location.pathname === '/' && !document.querySelector('main[data-cloud-out]')`);
+      await page.run(`{
+        window.lostDots = (${watchDotFlights.toString()})(window);
+        history.pushState({ inside: true, from: '/' }, '', '/${place}');
+        dispatchEvent(new PopStateEvent('popstate'));
+      }`);
+      await until(`${loading}?.checkVisibility()`);
+      await page.pressAt(".place .bar button", 12);
+      await until(`document.querySelector('main[data-menu="open"]')`);
       await release();
+      await until(`document.querySelector('.place > section:not([data-loading-screen])')`);
+      await page.run(`document.querySelector('.place-shade').click()`);
+      await until(`!document.querySelector('main[data-cloud-out]')`);
+      const { value: lost } = await page.run(`[...window.lostDots]`);
+      if (!Array.isArray(lost) || lost.length > 0) {
+        throw new Error(JSON.stringify(lost));
+      }
     } catch (error) {
       throw new Error(`The menu while /${place} loads`, { cause: error });
     } finally {
       await page.close();
     }
   }
-  return `The menu opens and leads to Threads while ${places.map(({ place }) => place).join(", ")} load`;
+  return `The menu opens, leads to Threads and keeps its dot while ${places.map(({ place }) => place).join(", ")} load`;
 }
