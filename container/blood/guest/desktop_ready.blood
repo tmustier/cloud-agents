@@ -1,0 +1,244 @@
+namespace cloud_agent_guest
+
+priv const DESKTOP_STATE_DIR: str = "/run/desktop"
+priv const DESKTOP_LOGS_DIR: str = "/var/log/desktop"
+priv const DESKTOP_PROXY_BIN: str = "/usr/local/sbin/browser-proxy"
+priv const DESKTOP_PROXY_TS_CMD: str = "node /usr/local/sbin/browser-proxy.ts"
+priv const DESKTOP_PROXY_PORT: u16 = 7421u16
+priv const DESKTOP_CUA_CMD: str = "/opt/cua-driver/cua-driver serve --no-overlay"
+
+priv struct ProcStatInfo {
+    comm: str,
+    state: u8,
+}
+
+priv fn parse_proc_stat(raw: [u8]) -> Option<ProcStatInfo> {
+    let n: u64 = raw.len()
+    let open_p: Option<u64> = Option.None
+    let close_p: Option<u64> = Option.None
+    for i in 0u64..n {
+        if raw[i] == 40u8 && open_p is .None { open_p = Option.Some(i) }
+        if raw[i] == 41u8 { close_p = Option.Some(i) }
+    }
+    let .Some(lp) = open_p else { return .None }
+    let .Some(rp) = close_p else { return .None }
+    if rp <= lp || rp + 2u64 >= n { return .None }
+    let comm: str = std.text.from_utf8_lossy(raw[lp + 1u64..rp])
+    let state: u8 = raw[rp + 2u64]
+    .Some(ProcStatInfo { comm, state })
+}
+
+priv fn is_live_proc_state(state: u8) -> bool {
+    // Matches pgrep -r R,S,D,T,t
+    state == 82u8 || state == 83u8 || state == 68u8 || state == 84u8 || state == 116u8
+}
+
+priv fn cmdline_as_pgrep_f(raw: [u8]) -> str {
+    let end: u64 = raw.len()
+    while end > 0u64 && raw[end - 1u64] == 0u8 {
+        end -= 1u64
+    }
+    if end == 0u64 { return "" }
+    let buf: Vec<u8> = Vec.with_capacity(end)
+    for i in 0u64..end {
+        let b: u8 = raw[i]
+        buf.push(if b == 0u8 { 32u8 } else { b })
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+priv fn env_or_default(name: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => if v.len() > 0u64 { v } else { fallback.clone() },
+        .None => fallback.clone(),
+    }
+}
+
+priv struct DaemonScan {
+    dbus: bool,
+    labwc: bool,
+    cua: bool,
+    waymote: bool,
+    proxy_pids: Vec<i32>,
+}
+
+priv fn scan_desktop_daemons(
+    dbus_cmd: str,
+    cua_cmd: str,
+    check_proxy: bool,
+    proxy_cmd: str,
+) -> DaemonScan needs { std.sys.Fs, PosixSys } {
+    let out: DaemonScan = DaemonScan {
+        dbus: false,
+        labwc: false,
+        cua: false,
+        waymote: false,
+        proxy_pids: [],
+    }
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list("/proc")?
+    } catch {
+        std.sys.IoError { .. } => return out,
+    }
+    for i in 0u64..entries.len() {
+        let name: str = entries[i].name.clone()
+        let .Some(pid) = parse_positive_i32(name) else { continue }
+        let .Some(stat_raw) = read_proc_file("/proc/${name}/stat") else { continue }
+        let .Some(info) = parse_proc_stat(stat_raw.view_of()) else { continue }
+        if !is_live_proc_state(info.state) { continue }
+
+        if info.comm == "labwc" {
+            out.labwc = true
+        } else if info.comm == "waymote-gateway" {
+            out.waymote = true
+        }
+
+        let need_cmd: bool = !out.dbus || !out.cua || check_proxy
+        if need_cmd {
+            if read_proc_file("/proc/${name}/cmdline") is .Some(cmd_raw) {
+                let full: str = cmdline_as_pgrep_f(cmd_raw.view_of())
+                if full == dbus_cmd {
+                    out.dbus = true
+                } else if full == cua_cmd {
+                    out.cua = true
+                } else if check_proxy && full == proxy_cmd {
+                    out.proxy_pids.push(pid)
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn desktop_ready_locked(
+    state_dir: str,
+    logs_dir: str,
+    xdg_runtime_dir: str,
+    profile: str,
+    cdp_port: u16,
+    proxy_bin: str,
+    proxy_ts_cmd: str,
+    proxy_port: u16,
+    cua_cmd: str,
+) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.os.Libc, PosixSys } {
+    // Must not be mid-restart.
+    if (try posix_lstat("${state_dir}/restarting")) is .Ok(_) {
+        return false
+    }
+    let logs_ok: bool = match (try posix_stat(logs_dir)) {
+        .Ok(m) => is_dir(m.mode),
+        .Err(_) => false,
+    }
+    if !logs_ok { return false }
+
+    // D-Bus session socket must exist and be a Unix socket.
+    let dbus_sock: str = "${xdg_runtime_dir}/bus"
+    let dbus_sock_ok: bool = match (try posix_stat(dbus_sock)) {
+        .Ok(m) => is_sock(m.mode),
+        .Err(_) => false,
+    }
+    if !dbus_sock_ok { return false }
+
+    let routed: bool = (try posix_lstat("${state_dir}/routed")) is .Ok(_)
+    let proxy_cmd: str = if posix_access(proxy_bin, ACCESS_X_OK) {
+        proxy_bin.clone()
+    } else {
+        proxy_ts_cmd.clone()
+    }
+    let dbus_cmd: str = "dbus-daemon --session --nofork --address=unix:path=${dbus_sock}"
+
+    let scan: DaemonScan = scan_desktop_daemons(dbus_cmd, cua_cmd, routed, proxy_cmd)
+    if !scan.dbus || !scan.labwc || !scan.cua || !scan.waymote {
+        return false
+    }
+
+    if routed {
+        if scan.proxy_pids.len() != 1u64 { return false }
+        let proxy_pid: i32 = scan.proxy_pids[0]
+        // agent-default (not a user rule): 2026-12-26 — bound loopback probe to 100 ms matching desktop.
+        let resp: str = try {
+            loopback_http_get(proxy_port, "/ready", 100u64)?
+        } catch {
+            _ => return false,
+        }
+        if resp != "browser-proxy:${proxy_pid}" {
+            return false
+        }
+    }
+
+    if !desktop_chrome_is_ready(profile, cdp_port) {
+        return false
+    }
+    let cdp_ok: bool = (try loopback_http_get(cdp_port, "/json/version", 2000u64)) is .Ok(_)
+    if !cdp_ok { return false }
+
+    let token: Vec<u8> = try {
+        std.sys.Fs.read("${state_dir}/token")?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    if token.len() == 0u64 { return false }
+
+    let write_ok: bool = (try std.sys.Stdio.write_out(token.view_of())) is .Ok(_)
+    write_ok
+}
+
+pub fn run_desktop_ready_with(
+    args: Vec<str>,
+    state_dir: str,
+    logs_dir: str,
+    xdg_runtime_dir: str,
+    profile: str,
+    cdp_port: u16,
+    proxy_bin: str,
+    proxy_ts_cmd: str,
+    proxy_port: u16,
+    cua_cmd: str,
+) -> i32 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.os.Libc, PosixSys } {
+    // Any argument (such as --route-on or --route-off) requires the full desktop launcher.
+    if args.len() > 0u64 { return 1i32 }
+
+    let lock_fd: i32 = try {
+        posix_open_raw("${state_dir}/lock", std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)?
+    } catch {
+        std.os.Errno { .. } => return 1i32,
+    }
+    // Non-blocking shared lock fails immediately if a cold-start desktop or profile close holds LOCK_EX.
+    let locked: bool = (try posix_flock(lock_fd, std.os.LOCK_SH | std.os.LOCK_NB)) is .Ok(_)
+    if !locked {
+        let _ = try PosixSys.close_fd(lock_fd)
+        return 1i32
+    }
+    let ok: bool = desktop_ready_locked(
+        state_dir,
+        logs_dir,
+        xdg_runtime_dir,
+        profile,
+        cdp_port,
+        proxy_bin,
+        proxy_ts_cmd,
+        proxy_port,
+        cua_cmd,
+    )
+    let _ = try PosixSys.close_fd(lock_fd)
+    if ok { 0i32 } else { 1i32 }
+}
+
+pub fn run_desktop_ready(args: Vec<str>) -> i32 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.os.Libc, PosixSys } {
+    if args.len() > 0u64 { return 1i32 }
+    let home: str = env_or_default("HOME", "/root")
+    let xdg_runtime_dir: str = env_or_default("XDG_RUNTIME_DIR", "/run/desktop/xdg")
+    let profile: str = "${home}/.config/desktop-chrome"
+    run_desktop_ready_with(
+        args,
+        DESKTOP_STATE_DIR,
+        DESKTOP_LOGS_DIR,
+        xdg_runtime_dir,
+        profile,
+        CHROME_CDP_PORT,
+        DESKTOP_PROXY_BIN,
+        DESKTOP_PROXY_TS_CMD,
+        DESKTOP_PROXY_PORT,
+        DESKTOP_CUA_CMD,
+    )
+}

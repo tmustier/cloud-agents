@@ -1,0 +1,1087 @@
+namespace cloud_agent_guest
+
+// agent-default (not a user rule): 2026-12-29 — pick up scrolling, new tabs and form changes in the sandbox.
+priv const DF_REFRESH_NS: u64 = 200_000_000u64
+// agent-default (not a user rule): 2026-12-29 — forget stale boxes if Chrome stops answering.
+priv const DF_TIMEOUT_NS: u64 = 1_000_000_000u64
+priv const DF_DEFAULT_PORT: u16 = 9222u16
+priv const DF_EMPTY_LINE: str = "{\"type\":\"desktop-fields\",\"width\":1,\"height\":1,\"rects\":[]}"
+
+priv const DF_WS_OP_CONT: u8 = 0x0u8
+priv const DF_WS_OP_TEXT: u8 = 0x1u8
+priv const DF_WS_OP_BIN: u8 = 0x2u8
+priv const DF_WS_OP_CLOSE: u8 = 0x8u8
+priv const DF_WS_OP_PING: u8 = 0x9u8
+priv const DF_WS_OP_PONG: u8 = 0xau8
+priv const DF_WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+priv const DF_TOK_SIG: u64 = 1u64
+priv const DF_TOK_IO: u64 = 2u64
+
+// Chrome's Wayland output has scale 1. Page zoom changes devicePixelRatio and the inner dimensions in CSS pixels,
+// but not the outer window or the screen. For a smaller window Wayland hides its actual position: screenX/Y
+// can be where Chrome asked for the window rather than where the compositor put it.
+priv const DF_MEASURE_JS: str = "(() => {\n  if (document.hidden || !document.hasFocus() || screenX || screenY ||\n      screen.width !== outerWidth || screen.height !== outerHeight) return null;\n  const rects = [];\n  const text = new Set([\"text\", \"email\", \"password\", \"tel\", \"url\", \"number\", \"search\"]);\n  const scan = (root, x, y, clip) => {\n    for (const node of root.querySelectorAll(\"*\")) {\n      if (node.shadowRoot) scan(node.shadowRoot, x, y, clip);\n      const frame = node.localName === \"iframe\" || node.localName === \"frame\";\n      const field = node.localName === \"label\" ? node.control : node;\n      if (!field || (!frame && !(field.localName === \"input\" && text.has(field.type)) && field.localName !== \"textarea\" &&\n          !(field.hasAttribute(\"contenteditable\") && field.isContentEditable))) continue;\n      if (field.matches(\":disabled, [readonly]\") || field.inputMode === \"none\" ||\n          !node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||\n          (field !== node && !field.checkVisibility({ visibilityProperty: true }))) continue;\n      const box = node.getBoundingClientRect();\n      const left = Math.max(clip.left, x + box.left);\n      const top = Math.max(clip.top, y + box.top);\n      const right = Math.min(clip.right, x + box.right);\n      const bottom = Math.min(clip.bottom, y + box.bottom);\n      if (right <= left || bottom <= top) continue;\n      const hit = root.elementFromPoint((left + right) / 2 - x, (top + bottom) / 2 - y);\n      if (!node.contains(hit)) continue;\n      if (frame) {\n        if (node.contentDocument) scan(node.contentDocument, x + box.left + node.clientLeft, y + box.top + node.clientTop,\n          { left, top, right, bottom });\n      } else {\n        rects.push([screenX + left * devicePixelRatio, screenY + outerHeight + (top - innerHeight) * devicePixelRatio,\n          (right - left) * devicePixelRatio, (bottom - top) * devicePixelRatio]);\n      }\n    }\n  };\n  scan(document, 0, 0, { left: 0, top: 0, right: innerWidth, bottom: innerHeight });\n  return { width: screen.width, height: screen.height, rects };\n})()"
+
+priv enum DfWsEvent {
+    Text(str),
+    Binary(Vec<u8>),
+    Ping(Vec<u8>),
+    Pong(Vec<u8>),
+    Close,
+}
+
+priv enum DfWsErr {
+    BadUpgrade,
+    BadFrame,
+    InvalidUtf8,
+}
+
+priv enum ChunkedState {
+    Incomplete,
+    Complete(Vec<u8>),
+    Malformed,
+}
+
+priv struct DfWsState {
+    handshaked: bool,
+    expected_accept: str,
+    rx: Vec<u8>,
+    rx_pos: u64,
+    frag_kind: u8,
+    frag_buf: Vec<u8>,
+}
+
+priv fn DfWsState.new(expected_accept: str) -> DfWsState {
+    DfWsState {
+        handshaked: false,
+        expected_accept: expected_accept.clone(),
+        rx: [],
+        rx_pos: 0u64,
+        frag_kind: 0u8,
+        frag_buf: [],
+    }
+}
+
+priv struct PageSession {
+    id: str,
+    fd: i32,
+    ws: DfWsState,
+    last_req_id: u64,
+    context_id: i64,
+}
+
+priv fn df_rand_mask() -> [u8; 4] needs { std.sys.Random } {
+    let raw: Vec<u8> = try { std.sys.Random.bytes(4u64)? } catch { std.os.Errno { .. } => [0x12u8, 0x34u8, 0x56u8, 0x78u8] }
+    if raw.len() >= 4u64 { [raw[0], raw[1], raw[2], raw[3]] } else { [0x12u8, 0x34u8, 0x56u8, 0x78u8] }
+}
+
+priv fn df_rand_nonce() -> Vec<u8> needs { std.sys.Random } {
+    try { std.sys.Random.bytes(16u64)? } catch {
+        std.os.Errno { .. } => [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8],
+    }
+}
+
+priv fn df_hex_upper(nibble: u8) -> u8 {
+    if nibble < 10u8 { 48u8 + nibble } else { 55u8 + nibble }
+}
+
+priv fn df_is_uri_unreserved(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) ||
+    (b >= 97u8 && b <= 122u8) ||
+    (b >= 48u8 && b <= 57u8) ||
+    b == 45u8 || b == 95u8 || b == 46u8 ||
+    b == 33u8 || b == 126u8 || b == 42u8 ||
+    b == 39u8 || b == 40u8 || b == 41u8
+}
+
+priv fn df_encode_uri_component(s: str) -> str {
+    let bytes: [u8] = std.bytes.of_str(s).view_of()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len() * 3u64)
+    for i in 0u64..bytes.len() {
+        let b: u8 = bytes[i]
+        if df_is_uri_unreserved(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37u8)
+            out.push_byte(df_hex_upper((b >> 4u8) & 0x0fu8))
+            out.push_byte(df_hex_upper(b & 0x0fu8))
+        }
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+priv fn df_find_crlf(buf: [u8], from: u64) -> Option<u64> {
+    let n: u64 = buf.len()
+    if n < from + 2u64 { return .None }
+    let i: u64 = from
+    let end: u64 = n - 1u64
+    while i < end {
+        if buf[i] == 13u8 && buf[i + 1u64] == 10u8 {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn df_find_crlfcrlf(buf: [u8], from: u64) -> Option<u64> {
+    let n: u64 = buf.len()
+    if n < from + 4u64 { return .None }
+    let i: u64 = from
+    let end: u64 = n - 3u64
+    while i < end {
+        if buf[i] == 13u8 && buf[i + 1u64] == 10u8 && buf[i + 2u64] == 13u8 && buf[i + 3u64] == 10u8 {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn df_ws_build_handshake(host_header: str, path: str, nonce: [u8]) -> (Vec<u8>, str) {
+    let key: str = std.enc.base64_str(nonce, .Standard)
+    let accept_input: str = "${key}${DF_WS_GUID}"
+    let sha: [u8; 20] = std.crypto.sha1(std.bytes.of_str(accept_input).view_of())
+    let accept: str = std.enc.base64_str(sha, .Standard)
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    out.push_str("GET ")
+    out.push_str(path)
+    out.push_str(" HTTP/1.1\r\nHost: ")
+    out.push_str(host_header)
+    out.push_str("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ")
+    out.push_str(key)
+    out.push_str("\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    (std.bytes.Bytes.into_vec(move out), accept)
+}
+
+priv fn df_ws_encode_client_frame(mut out: Vec<u8>, opcode: u8, payload: [u8], mask: [u8; 4]) {
+    let n: u64 = payload.len()
+    out.push(0x80u8 | (opcode & 0x0fu8))
+    if n < 126u64 {
+        out.push(0x80u8 | n.to_u8())
+    } else if n < 65536u64 {
+        out.push(0x80u8 | 126u8)
+        out.push(((n >> 8u64) & 0xffu64).to_u8())
+        out.push((n & 0xffu64).to_u8())
+    } else {
+        out.push(0x80u8 | 127u8)
+        for shift in [56u64, 48u64, 40u64, 32u64, 24u64, 16u64, 8u64, 0u64] {
+            out.push(((n >> shift) & 0xffu64).to_u8())
+        }
+    }
+    out.push(mask[0])
+    out.push(mask[1])
+    out.push(mask[2])
+    out.push(mask[3])
+    let i: u64 = 0u64
+    while i < n {
+        out.push(payload[i] ^ mask[i & 3u64])
+        i += 1u64
+    }
+}
+
+priv fn df_compact_rx(mut st: DfWsState) {
+    let n: u64 = st.rx.len()
+    if st.rx_pos >= n {
+        st.rx.clear()
+        st.rx_pos = 0u64
+    } else if st.rx_pos > 4096u64 && st.rx_pos * 2u64 >= n {
+        let rem: u64 = n - st.rx_pos
+        st.rx.copy_within(0u64, st.rx_pos, rem)
+        st.rx.truncate(rem)
+        st.rx_pos = 0u64
+    }
+}
+
+priv fn df_check_upgrade_head(head: str, expected_accept: str) -> bool {
+    let lines: Vec<str> = head.split("\r\n")
+    if lines.len() == 0u64 { return false }
+    let status_line: str = lines[0].clone()
+    if !status_line.starts_with("HTTP/1.1 101") && !status_line.starts_with("HTTP/1.0 101") {
+        return false
+    }
+    let got_accept: bool = false
+    let got_upgrade: bool = false
+    for idx in 1u64..lines.len() {
+        let line: str = lines[idx].clone()
+        let colon: Option<u64> = try { Option.Some(line.find(":")?) } catch { std.NotFound {} => Option.None }
+        if colon is .Some(c) {
+            let name: str = std.text.ascii_lower_str(line[0u64..c].clone().trim())
+            let val: str = line[c + 1u64..line.len()].clone().trim()
+            if name == "sec-websocket-accept" {
+                if val == expected_accept { got_accept = true }
+            } else if name == "upgrade" {
+                if std.text.ascii_lower_str(val) == "websocket" { got_upgrade = true }
+            }
+        }
+    }
+    got_accept && got_upgrade
+}
+
+priv fn DfWsState.feed(mut st: DfWsState, data: [u8], mut events: Vec<DfWsEvent>) -> bool fails { DfWsErr } {
+    st.rx.push_bytes(data)
+    if !st.handshaked {
+        let end_opt: Option<u64> = df_find_crlfcrlf(st.rx.view_of(), st.rx_pos)
+        let .Some(end_idx) = end_opt else {
+            if st.rx.len() - st.rx_pos > 16384u64 { fail .BadUpgrade }
+            return false
+        }
+        let head_str: str = try {
+            std.text.from_utf8_slice(st.rx.view_of()[st.rx_pos..end_idx])?
+        } catch {
+            std.Malformed { .. } => fail .BadUpgrade,
+        }
+        if !df_check_upgrade_head(head_str, st.expected_accept) {
+            fail .BadUpgrade
+        }
+        st.rx_pos = end_idx + 4u64
+        st.handshaked = true
+    }
+
+    while true {
+        let avail: u64 = st.rx.len() - st.rx_pos
+        if avail < 2u64 { break }
+        let b0: u8 = st.rx[st.rx_pos]
+        let b1: u8 = st.rx[st.rx_pos + 1u64]
+        let fin: bool = (b0 & 0x80u8) != 0u8
+        let rsv: u8 = b0 & 0x70u8
+        let op: u8 = b0 & 0x0fu8
+        let masked: bool = (b1 & 0x80u8) != 0u8
+        let len7: u64 = (b1 & 0x7fu8).to_u64()
+        if rsv != 0u8 || masked { fail .BadFrame }
+
+        let hdr_len: u64 = 2u64
+        let payload_len: u64 = len7
+        if len7 == 126u64 {
+            if avail < 4u64 { break }
+            payload_len = (st.rx[st.rx_pos + 2u64].to_u64() << 8u64) | st.rx[st.rx_pos + 3u64].to_u64()
+            hdr_len = 4u64
+        } else if len7 == 127u64 {
+            if avail < 10u64 { break }
+            let v: u64 = 0u64
+            for k in 0u64..8u64 {
+                v = (v << 8u64) | st.rx[st.rx_pos + 2u64 + k].to_u64()
+            }
+            payload_len = v
+            hdr_len = 10u64
+        }
+        if payload_len > 16_777_216u64 { fail .BadFrame }
+        if avail < hdr_len + payload_len { break }
+
+        let start: u64 = st.rx_pos + hdr_len
+        let end: u64 = start + payload_len
+        let payload: Vec<u8> = st.rx.view_of()[start..end].to_vec()
+        st.rx_pos = end
+
+        if op == DF_WS_OP_PING {
+            if !fin || payload_len > 125u64 { fail .BadFrame }
+            events.push(.Ping(move payload))
+        } else if op == DF_WS_OP_PONG {
+            if !fin || payload_len > 125u64 { fail .BadFrame }
+            events.push(.Pong(move payload))
+        } else if op == DF_WS_OP_CLOSE {
+            if !fin || payload_len > 125u64 { fail .BadFrame }
+            events.push(.Close)
+            break
+        } else if op == DF_WS_OP_TEXT || op == DF_WS_OP_BIN {
+            if st.frag_kind != 0u8 { fail .BadFrame }
+            if fin {
+                if op == DF_WS_OP_TEXT {
+                    let s: str = try { std.text.from_utf8(payload)? } catch { std.Malformed { .. } => fail .InvalidUtf8 }
+                    events.push(.Text(s))
+                } else {
+                    events.push(.Binary(move payload))
+                }
+            } else {
+                st.frag_kind = op
+                st.frag_buf = move payload
+            }
+        } else if op == DF_WS_OP_CONT {
+            if st.frag_kind == 0u8 { fail .BadFrame }
+            st.frag_buf.push_bytes(payload.view_of())
+            if st.frag_buf.len() > 16_777_216u64 { fail .BadFrame }
+            if fin {
+                let kind: u8 = st.frag_kind
+                st.frag_kind = 0u8
+                let assembled: Vec<u8> = std.mem.replace(mut st.frag_buf, [])
+                if kind == DF_WS_OP_TEXT {
+                    let s: str = try { std.text.from_utf8(assembled)? } catch { std.Malformed { .. } => fail .InvalidUtf8 }
+                    events.push(.Text(s))
+                } else {
+                    events.push(.Binary(move assembled))
+                }
+            }
+        } else {
+            fail .BadFrame
+        }
+    }
+    df_compact_rx(mut st)
+    st.handshaked
+}
+
+priv fn df_drain_signals(sig_watcher: std.sys.SignalWatcher, mut stopped: bool) needs { std.sys.Signals } {
+    while true {
+        let sig: Option<std.sys.Signal> = try { std.sys.Signals.try_recv(sig_watcher)? } catch { std.sys.IoError { .. } => Option.None }
+        match sig {
+            .Some(std.sys.Signal.Term) | .Some(std.sys.Signal.Int) => {
+                stopped = true
+            },
+            .Some(_) => {},
+            .None => break,
+        }
+    }
+}
+
+priv fn df_sleep_until(
+    mut poller: std.sys.Poller,
+    sig_watcher: std.sys.SignalWatcher,
+    until_ns: u64,
+    mut stopped: bool,
+) needs { std.sys.Poll, std.sys.Signals, std.sys.Clock } {
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(8u64)
+    while !stopped {
+        let now: u64 = std.sys.Clock.now()
+        if now >= until_ns { break }
+        let rem: u64 = until_ns - now
+        events.clear()
+        let _ = try {
+            std.sys.Poll.wait(mut poller, mut events, Option.Some(rem))?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+        df_drain_signals(sig_watcher, mut stopped)
+    }
+}
+
+priv fn df_wait_fd(
+    mut poller: std.sys.Poller,
+    fd: i32,
+    interest: std.sys.Interest,
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> bool needs { std.sys.Poll, std.sys.Signals, std.sys.Clock } {
+    if stopped { return false }
+    let reg: Result<(), std.sys.IoError> = try std.sys.Poll.register(
+        mut poller,
+        fd,
+        std.sys.Token { raw: DF_TOK_IO },
+        interest,
+    )
+    if reg is .Err(_) { return false }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(8u64)
+    let ready: bool = false
+    while !stopped {
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline_ns { break }
+        let rem: u64 = deadline_ns - now
+        events.clear()
+        let _ = try {
+            std.sys.Poll.wait(mut poller, mut events, Option.Some(rem))?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+        for i in 0u64..events.len() {
+            let tok: u64 = events[i].token.raw
+            if tok == DF_TOK_SIG {
+                df_drain_signals(sig_watcher, mut stopped)
+            } else if tok == DF_TOK_IO {
+                ready = true
+            }
+        }
+        if ready || stopped { break }
+    }
+    let _ = try std.sys.Poll.deregister(mut poller, fd)
+    ready && !stopped
+}
+
+priv fn df_raw_send(raw: i32, bytes: [u8]) -> Result<u64, std.os.Errno> needs { std.os.Libc } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let res: Result<u64, std.os.Errno> = try std.os.send(fd, bytes)
+    let _ = std.os.into_raw(move fd)
+    res
+}
+
+priv fn df_raw_recv(raw: i32, mut buf: [u8]) -> Result<u64, std.os.Errno> needs { std.os.Libc } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let res: Result<u64, std.os.Errno> = try std.os.recv(fd, mut buf)
+    let _ = std.os.into_raw(move fd)
+    res
+}
+
+priv fn df_raw_connect_finish(raw: i32) -> Result<(), std.os.Errno> needs { std.os.Libc } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let res: Result<(), std.os.Errno> = try std.os.tcp_connect_finish(fd)
+    let _ = std.os.into_raw(move fd)
+    res
+}
+
+priv fn df_close_raw(raw: i32) needs { std.os.Libc } {
+    if raw >= 0i32 {
+        std.os.close_quiet(std.os.from_raw(raw))
+    }
+}
+
+priv fn df_connect(
+    mut poller: std.sys.Poller,
+    port: u16,
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> Option<i32> needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.os.Libc } {
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f000001u32), port)
+    let started: Result<std.os.TcpConnectStart, std.os.Errno> = try std.os.tcp_connect_start(addr)
+    match move started {
+        .Ok(.Connected { fd }) => .Some(std.os.into_raw(move fd)),
+        .Ok(.InProgress { fd }) => {
+            let raw: i32 = std.os.into_raw(move fd)
+            if !df_wait_fd(mut poller, raw, std.sys.Interest.of(.Writable), deadline_ns, sig_watcher, mut stopped) {
+                df_close_raw(raw)
+                return .None
+            }
+            if df_raw_connect_finish(raw) is .Ok(()) {
+                .Some(raw)
+            } else {
+                df_close_raw(raw)
+                .None
+            }
+        },
+        .Err(_) => .None,
+    }
+}
+
+priv fn df_send_all(
+    mut poller: std.sys.Poller,
+    raw: i32,
+    bytes: [u8],
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> bool needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.os.Libc } {
+    let sent: u64 = 0u64
+    let total: u64 = bytes.len()
+    while sent < total {
+        if stopped || std.sys.Clock.now() >= deadline_ns { return false }
+        match df_raw_send(raw, bytes[sent..total]) {
+            .Ok(n) => {
+                if n == 0u64 { return false }
+                sent += n
+            },
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                if code == std.os.EAGAIN {
+                    if !df_wait_fd(mut poller, raw, std.sys.Interest.of(.Writable), deadline_ns, sig_watcher, mut stopped) {
+                        return false
+                    }
+                    continue
+                }
+                return false
+            },
+        }
+    }
+    true
+}
+
+priv fn df_recv_some(
+    mut poller: std.sys.Poller,
+    raw: i32,
+    mut buf: [u8],
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> i64 needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.os.Libc } {
+    while true {
+        if stopped || std.sys.Clock.now() >= deadline_ns { return -1i64 }
+        match df_raw_recv(raw, mut buf) {
+            .Ok(n) => return n.to_i64(),
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                if code == std.os.EAGAIN {
+                    if !df_wait_fd(mut poller, raw, std.sys.Interest.of(.Readable), deadline_ns, sig_watcher, mut stopped) {
+                        return -1i64
+                    }
+                    continue
+                }
+                return -1i64
+            },
+        }
+    }
+    -1i64
+}
+
+priv fn df_parse_hex_u64(bytes: [u8]) -> Option<u64> {
+    let start: u64 = 0u64
+    let end: u64 = bytes.len()
+    while start < end && (bytes[start] == 32u8 || bytes[start] == 9u8) { start += 1u64 }
+    while end > start && (bytes[end - 1u64] == 32u8 || bytes[end - 1u64] == 9u8) { end -= 1u64 }
+    if start >= end { return .None }
+    let val: u64 = 0u64
+    let i: u64 = start
+    while i < end {
+        let b: u8 = bytes[i]
+        let d: u64 = if b >= 48u8 && b <= 57u8 {
+            (b - 48u8).to_u64()
+        } else if b >= 65u8 && b <= 70u8 {
+            (b - 55u8).to_u64()
+        } else if b >= 97u8 && b <= 102u8 {
+            (b - 87u8).to_u64()
+        } else {
+            return .None
+        }
+        if val > 0x0fff_ffff_ffff_ffffu64 { return .None }
+        val = (val << 4u64) | d
+        i += 1u64
+    }
+    .Some(val)
+}
+
+priv fn df_try_decode_chunked(buf: [u8], start: u64) -> ChunkedState {
+    let out: Vec<u8> = []
+    let pos: u64 = start
+    let n: u64 = buf.len()
+    while true {
+        let .Some(line_end) = df_find_crlf(buf, pos) else {
+            return .Incomplete
+        }
+        let size_end: u64 = line_end
+        for k in pos..line_end {
+            if buf[k] == 59u8 {
+                size_end = k
+                break
+            }
+        }
+        let .Some(chunk_len) = df_parse_hex_u64(buf[pos..size_end]) else {
+            return .Malformed
+        }
+        if chunk_len > 16_777_216u64 { return .Malformed }
+        pos = line_end + 2u64
+        if chunk_len == 0u64 {
+            while true {
+                let .Some(tr_end) = df_find_crlf(buf, pos) else {
+                    return .Incomplete
+                }
+                if tr_end == pos {
+                    return .Complete(move out)
+                }
+                pos = tr_end + 2u64
+            }
+        }
+        if pos + chunk_len + 2u64 > n {
+            return .Incomplete
+        }
+        if buf[pos + chunk_len] != 13u8 || buf[pos + chunk_len + 1u64] != 10u8 {
+            return .Malformed
+        }
+        out.push_bytes(buf[pos..pos + chunk_len])
+        if out.len() > 16_777_216u64 { return .Malformed }
+        pos = pos + chunk_len + 2u64
+    }
+    .Malformed
+}
+
+priv fn df_http_get_json_list(
+    mut poller: std.sys.Poller,
+    port: u16,
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> Option<Vec<u8>> needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.os.Libc } {
+    let .Some(raw) = df_connect(mut poller, port, deadline_ns, sig_watcher, mut stopped) else {
+        return .None
+    }
+    defer df_close_raw(raw)
+
+    let req: str = "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n"
+    if !df_send_all(mut poller, raw, std.bytes.of_str(req).view_of(), deadline_ns, sig_watcher, mut stopped) {
+        return .None
+    }
+
+    let rx: Vec<u8> = Vec.with_capacity(4096u64)
+    let tmp: Vec<u8> = Vec.filled(8192u64, 0u8)
+    let headers_parsed: bool = false
+    let body_start: u64 = 0u64
+    let is_chunked: bool = false
+    let content_len: Option<u64> = Option.None
+
+    while true {
+        let got: i64 = df_recv_some(mut poller, raw, mut tmp.view_of_mut(), deadline_ns, sig_watcher, mut stopped)
+        if got < 0i64 {
+            return .None
+        }
+        if got > 0i64 {
+            rx.push_bytes(tmp.view_of()[0u64..got.to_u64()])
+            if rx.len() > 16_777_216u64 { return .None }
+        }
+        if !headers_parsed {
+            if df_find_crlfcrlf(rx.view_of(), 0u64) is .Some(hdr_end) {
+                let head_str: str = try {
+                    std.text.from_utf8_slice(rx.view_of()[0u64..hdr_end])?
+                } catch {
+                    std.Malformed { .. } => return .None,
+                }
+                let lines: Vec<str> = head_str.split("\r\n")
+                if lines.len() == 0u64 { return .None }
+                let status: str = lines[0].clone()
+                if !status.starts_with("HTTP/1.1 200") && !status.starts_with("HTTP/1.0 200") {
+                    return .None
+                }
+                for idx in 1u64..lines.len() {
+                    let line: str = lines[idx].clone()
+                    let colon: Option<u64> = try { Option.Some(line.find(":")?) } catch { std.NotFound {} => Option.None }
+                    if colon is .Some(c) {
+                        let name: str = std.text.ascii_lower_str(line[0u64..c].clone().trim())
+                        let val: str = std.text.ascii_lower_str(line[c + 1u64..line.len()].clone().trim())
+                        if name == "transfer-encoding" {
+                            if val.contains("chunked") { is_chunked = true }
+                        } else if name == "content-length" {
+                            let parsed_len: Option<u64> = try { Option.Some(std.num.parse_u64(val)?) } catch { _ => Option.None }
+                            if parsed_len is .Some(cl) { content_len = Option.Some(cl) }
+                        }
+                    }
+                }
+                headers_parsed = true
+                body_start = hdr_end + 4u64
+            } else if got == 0i64 || rx.len() > 65536u64 {
+                return .None
+            }
+        }
+        if headers_parsed {
+            if is_chunked {
+                match df_try_decode_chunked(rx.view_of(), body_start) {
+                    .Complete(body) => return .Some(move body),
+                    .Malformed => return .None,
+                    .Incomplete => {
+                        if got == 0i64 { return .None }
+                    },
+                }
+            } else if content_len is .Some(cl) {
+                if rx.len() - body_start >= cl {
+                    let body: Vec<u8> = rx.view_of()[body_start..body_start + cl].to_vec()
+                    return .Some(move body)
+                }
+                if got == 0i64 { return .None }
+            } else if got == 0i64 {
+                let body: Vec<u8> = rx.view_of()[body_start..rx.len()].to_vec()
+                return .Some(move body)
+            }
+        }
+    }
+    .None
+}
+
+priv fn df_first_page_id(body: [u8]) -> Option<str> {
+    let root: std.json.Value = try { std.json.Value.parse_bytes(body)? } catch { _ => return .None }
+    let .List { items } = move root else { return .None }
+    for i in 0u64..items.len() {
+        let item: view std.json.Value = items[i]
+        let is_page: bool = match item.get_view("type") {
+            .Some(tv) => match tv.as_str_view() {
+                .Some(s) => s == "page",
+                .None => false,
+            },
+            .None => false,
+        }
+        if is_page {
+            if item.get_view("id") is .Some(iv) {
+                if iv.as_str() is .Some(id) {
+                    return .Some(id)
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn df_close_page(mut page_opt: Option<PageSession>) needs { std.os.Libc } {
+    if page_opt is .Some(p) {
+        df_close_raw(p.fd)
+        page_opt = Option.None
+    }
+}
+
+priv fn df_ws_send_frame(
+    mut poller: std.sys.Poller,
+    raw: i32,
+    opcode: u8,
+    payload: [u8],
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> bool needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let frame: Vec<u8> = Vec.with_capacity(payload.len() + 14u64)
+    let mask: [u8; 4] = df_rand_mask()
+    df_ws_encode_client_frame(mut frame, opcode, payload, mask)
+    df_send_all(mut poller, raw, frame.view_of(), deadline_ns, sig_watcher, mut stopped)
+}
+
+priv fn df_cdp_call(
+    mut poller: std.sys.Poller,
+    mut page: PageSession,
+    method: str,
+    params_json: str,
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> Option<std.json.Value> needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    page.last_req_id += 1u64
+    let req_id: u64 = page.last_req_id
+    let w: std.json.Writer = std.json.Writer.with_capacity(params_json.len() + 64u64)
+    w.begin_object()
+    w.field_u64("id", req_id)
+    w.field_str("method", method)
+    let raw_ok: bool = try {
+        w.field_raw("params", params_json)?
+        true
+    } catch {
+        _ => false,
+    }
+    if !raw_ok { return .None }
+    w.end_object()
+    let payload: str = w.finish()
+    if !df_ws_send_frame(mut poller, page.fd, DF_WS_OP_TEXT, std.bytes.of_str(payload).view_of(), deadline_ns, sig_watcher, mut stopped) {
+        return .None
+    }
+
+    let tmp: Vec<u8> = Vec.filled(16384u64, 0u8)
+    let events: Vec<DfWsEvent> = []
+    while true {
+        events.clear()
+        let feed_ok: bool = try {
+            let _ = page.ws.feed([], mut events)?
+            true
+        } catch {
+            _ => false,
+        }
+        if !feed_ok { return .None }
+        if events.len() == 0u64 {
+            let got: i64 = df_recv_some(mut poller, page.fd, mut tmp.view_of_mut(), deadline_ns, sig_watcher, mut stopped)
+            if got <= 0i64 { return .None }
+            let ok2: bool = try {
+                let _ = page.ws.feed(tmp.view_of()[0u64..got.to_u64()], mut events)?
+                true
+            } catch {
+                _ => false,
+            }
+            if !ok2 { return .None }
+        }
+        for i in 0u64..events.len() {
+            match events[i] {
+                .Ping(p) => {
+                    let _ = df_ws_send_frame(mut poller, page.fd, DF_WS_OP_PONG, p.view_of(), deadline_ns, sig_watcher, mut stopped)
+                },
+                .Pong(_) => {},
+                .Binary(_) => {},
+                .Close => return .None,
+                .Text(txt) => {
+                    let parsed: Option<std.json.Value> = try { Option.Some(std.json.Value.parse(txt)?) } catch { _ => Option.None }
+                    if parsed is .Some(ans) {
+                        let id_match: bool = match ans.get_view("id") {
+                            .Some(iv) => match iv.as_u64() {
+                                .Some(got_id) => got_id == req_id,
+                                .None => false,
+                            },
+                            .None => false,
+                        }
+                        if id_match {
+                            if ans.get_view("error") is .Some(ev) && !ev.is_null() {
+                                return .None
+                            }
+                            let .Object { keys, values } = move ans else { return .None }
+                            let n: u64 = std.num.min<u64>(keys.len(), values.len())
+                            for k in 0u64..n {
+                                if keys[k] == "result" {
+                                    return .Some(values[k].clone())
+                                }
+                            }
+                            return try { Option.Some(std.json.Value.parse("{}")?) } catch { _ => Option.None }
+                        }
+                    }
+                },
+            }
+        }
+    }
+    .None
+}
+
+priv fn df_open_page(
+    mut poller: std.sys.Poller,
+    port: u16,
+    id: str,
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> Option<PageSession> needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let .Some(raw) = df_connect(mut poller, port, deadline_ns, sig_watcher, mut stopped) else {
+        return .None
+    }
+    let encoded_id: str = df_encode_uri_component(id)
+    let path: str = "/devtools/page/${encoded_id}"
+    let host_header: str = "127.0.0.1:${port}"
+    let nonce: Vec<u8> = df_rand_nonce()
+    let (hs_bytes, accept): (Vec<u8>, str) = df_ws_build_handshake(host_header, path, nonce.view_of())
+
+    if !df_send_all(mut poller, raw, hs_bytes.view_of(), deadline_ns, sig_watcher, mut stopped) {
+        df_close_raw(raw)
+        return .None
+    }
+
+    let ws: DfWsState = DfWsState.new(accept)
+    let tmp: Vec<u8> = Vec.filled(8192u64, 0u8)
+    let events: Vec<DfWsEvent> = []
+    while !ws.handshaked {
+        let got: i64 = df_recv_some(mut poller, raw, mut tmp.view_of_mut(), deadline_ns, sig_watcher, mut stopped)
+        if got <= 0i64 {
+            df_close_raw(raw)
+            return .None
+        }
+        events.clear()
+        let ok: bool = try {
+            let _ = ws.feed(tmp.view_of()[0u64..got.to_u64()], mut events)?
+            true
+        } catch {
+            _ => false,
+        }
+        if !ok {
+            df_close_raw(raw)
+            return .None
+        }
+        for i in 0u64..events.len() {
+            match events[i] {
+                .Ping(p) => {
+                    let _ = df_ws_send_frame(mut poller, raw, DF_WS_OP_PONG, p.view_of(), deadline_ns, sig_watcher, mut stopped)
+                },
+                .Close => {
+                    df_close_raw(raw)
+                    return .None
+                },
+                _ => {},
+            }
+        }
+    }
+
+    let page: PageSession = PageSession {
+        id: id.clone(),
+        fd: raw,
+        ws: move ws,
+        last_req_id: 0u64,
+        context_id: 0i64,
+    }
+
+    let .Some(ft_res) = df_cdp_call(mut poller, mut page, "Page.getFrameTree", "{}", deadline_ns, sig_watcher, mut stopped) else {
+        df_close_raw(page.fd)
+        return .None
+    }
+    let frame_id_opt: Option<str> = match ft_res.get_view("frameTree") {
+        .Some(ft) => match ft.get_view("frame") {
+            .Some(fr) => match fr.get_view("id") {
+                .Some(idv) => idv.as_str(),
+                .None => Option.None,
+            },
+            .None => Option.None,
+        },
+        .None => Option.None,
+    }
+    let .Some(frame_id) = frame_id_opt else {
+        df_close_raw(page.fd)
+        return .None
+    }
+
+    let iw: std.json.Writer = std.json.Writer.with_capacity(128u64)
+    iw.begin_object()
+    iw.field_str("frameId", frame_id)
+    iw.field_str("worldName", "desktop-fields")
+    iw.end_object()
+    let .Some(iw_res) = df_cdp_call(mut poller, mut page, "Page.createIsolatedWorld", iw.finish(), deadline_ns, sig_watcher, mut stopped) else {
+        df_close_raw(page.fd)
+        return .None
+    }
+    let ctx_opt: Option<i64> = match iw_res.get_view("executionContextId") {
+        .Some(cv) => cv.as_i64(),
+        .None => Option.None,
+    }
+    let .Some(ctx_id) = ctx_opt else {
+        df_close_raw(page.fd)
+        return .None
+    }
+    page.context_id = ctx_id
+    .Some(move page)
+}
+
+priv fn df_measure_page(
+    mut poller: std.sys.Poller,
+    mut page: PageSession,
+    deadline_ns: u64,
+    sig_watcher: std.sys.SignalWatcher,
+    mut stopped: bool,
+) -> Option<str> needs { std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let pw: std.json.Writer = std.json.Writer.with_capacity(DF_MEASURE_JS.len() + 128u64)
+    pw.begin_object()
+    pw.field_str("expression", DF_MEASURE_JS)
+    pw.field_i64("contextId", page.context_id)
+    pw.field_bool("returnByValue", true)
+    pw.end_object()
+
+    let .Some(eval_res) = df_cdp_call(mut poller, mut page, "Runtime.evaluate", pw.finish(), deadline_ns, sig_watcher, mut stopped) else {
+        return .None
+    }
+    let inner_opt: Option<view std.json.Value> = eval_res.get_view("result")
+    let .Some(inner) = inner_opt else {
+        return .None
+    }
+    let val_opt: Option<view std.json.Value> = inner.get_view("value")
+    let .Some(val) = val_opt else {
+        return .Some(DF_EMPTY_LINE)
+    }
+    if val.is_null() {
+        return .Some(DF_EMPTY_LINE)
+    }
+    match val {
+        .Object { keys, values } => {
+            let out: std.json.Writer = std.json.Writer.with_capacity(256u64)
+            out.begin_object()
+            out.field_str("type", "desktop-fields")
+            let n: u64 = std.num.min<u64>(keys.len(), values.len())
+            for i in 0u64..n {
+                let k: str = keys[i].clone()
+                if k != "type" {
+                    out.key(k)
+                    out.value(values[i])
+                }
+            }
+            out.end_object()
+            .Some(out.finish())
+        },
+        _ => .Some(DF_EMPTY_LINE),
+    }
+}
+
+priv fn df_write_stdout_line(line: str) -> bool needs { PosixSys } {
+    let full: str = "${line}\n"
+    let bytes: [u8] = std.bytes.of_str(full).view_of()
+    let written: u64 = 0u64
+    let total: u64 = bytes.len()
+    while written < total {
+        match try PosixSys.write_fd(1i32, bytes[written..total]) {
+            .Ok(n) => {
+                if n <= 0i64 { return false }
+                written += n.to_u64()
+            },
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                return false
+            },
+        }
+    }
+    true
+}
+
+pub fn run_desktop_fields(args: Vec<str>) -> i32 needs {
+    std.sys.Env,
+    std.sys.Poll,
+    std.sys.Signals,
+    std.sys.Clock,
+    std.sys.Random,
+    std.sys.Process,
+    std.os.Libc,
+    PosixSys,
+} {
+    let _ = args
+    set_proc_comm("desktop-fields")
+    std.sys.Process.ignore_sigpipe()
+
+    let port: u16 = match std.sys.Env.var("DESKTOP_FIELDS_PORT") {
+        .Some(s) => {
+            let p: u64 = try { std.num.parse_u64(s)? } catch { _ => DF_DEFAULT_PORT.to_u64() }
+            if p > 0u64 && p <= 65535u64 { p.to_u16() } else { DF_DEFAULT_PORT }
+        },
+        .None => DF_DEFAULT_PORT,
+    }
+
+    let sig_watcher_res: Result<std.sys.SignalWatcher, std.sys.IoError> = try std.sys.Signals.open([.Term, .Int])
+    let .Ok(sig_watcher) = move sig_watcher_res else { return 1i32 }
+    defer { let _ = try std.sys.Signals.close(move sig_watcher) }
+
+    let poller_res: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    let .Ok(poller) = move poller_res else { return 1i32 }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+
+    if std.sys.Signals.poll_fd(sig_watcher) is .Some(sfd) {
+        let _ = try std.sys.Poll.register_fd(
+            mut poller,
+            sfd,
+            std.sys.Token { raw: DF_TOK_SIG },
+            std.sys.Interest.of(.Readable),
+        )
+    }
+
+    let previous: Option<str> = Option.None
+    let page: Option<PageSession> = Option.None
+    let stopped: bool = false
+
+    while !stopped {
+        df_drain_signals(sig_watcher, mut stopped)
+        if stopped { break }
+
+        let iter_start: u64 = std.sys.Clock.now()
+        let deadline_ns: u64 = iter_start + DF_TIMEOUT_NS
+        let line: str = DF_EMPTY_LINE
+
+        let list_body_opt: Option<Vec<u8>> = df_http_get_json_list(mut poller, port, deadline_ns, sig_watcher, mut stopped)
+        if stopped { break }
+
+        if list_body_opt is .Some(body) {
+            let id_opt: Option<str> = df_first_page_id(body.view_of())
+            let same_page: bool = match (id_opt, page) {
+                (.Some(id), .Some(p)) => id == p.id,
+                (.None, .None) => true,
+                _ => false,
+            }
+            if !same_page {
+                df_close_page(mut page)
+                if id_opt is .Some(id) {
+                    page = df_open_page(mut poller, port, id, deadline_ns, sig_watcher, mut stopped)
+                }
+            }
+            if !stopped {
+                let cur_page: Option<PageSession> = std.mem.replace(mut page, Option.None)
+                if cur_page is .Some(p_val) {
+                    let p: PageSession = move p_val
+                    let measured: Option<str> = df_measure_page(mut poller, mut p, deadline_ns, sig_watcher, mut stopped)
+                    match measured {
+                        .Some(m) => {
+                            line = m
+                            page = Option.Some(move p)
+                        },
+                        .None => {
+                            // A navigation destroys the isolated world. The desktop can also outlive Chrome.
+                            df_close_raw(p.fd)
+                        },
+                    }
+                }
+            }
+        } else {
+            df_close_page(mut page)
+        }
+
+        if stopped { break }
+
+        let changed: bool = match previous {
+            .Some(prev) => prev != line,
+            .None => true,
+        }
+        if changed {
+            if !df_write_stdout_line(line) {
+                break
+            }
+            previous = Option.Some(line)
+        }
+
+        let wake_at: u64 = std.sys.Clock.now() + DF_REFRESH_NS
+        df_sleep_until(mut poller, sig_watcher, wake_at, mut stopped)
+    }
+
+    df_close_page(mut page)
+    0i32
+}

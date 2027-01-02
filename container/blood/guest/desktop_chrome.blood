@@ -1,0 +1,305 @@
+namespace cloud_agent_guest
+
+pub const CHROME_CDP_PORT: u16 = 9222u16
+
+priv fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+}
+
+priv fn split_cmdline_tokens(raw: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let n: u64 = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        while i < n && (raw[i] == 0u8 || is_ascii_ws(raw[i])) {
+            i += 1u64
+        }
+        if i >= n { break }
+        let start: u64 = i
+        while i < n && raw[i] != 0u8 && !is_ascii_ws(raw[i]) {
+            i += 1u64
+        }
+        let tok: str = std.text.from_utf8_lossy(raw[start..i])
+        out.push(tok)
+    }
+    out
+}
+
+priv fn rpartition_dash(s: str) -> str {
+    let last: Option<u64> = Option.None
+    for i in 0u64..s.len() {
+        if s.byte(i) == 45u8 { last = Option.Some(i) }
+    }
+    match last {
+        .Some(idx) => s[idx + 1u64..s.len()].clone(),
+        .None => s.clone(),
+    }
+}
+
+priv fn port_hex4_upper(port: u16) -> str {
+    let hex_chars: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 65u8, 66u8, 67u8, 68u8, 69u8, 70u8]
+    let p: u64 = port.to_u64()
+    let buf: Vec<u8> = [
+        hex_chars[(p >> 12u64) & 0xfu64],
+        hex_chars[(p >> 8u64) & 0xfu64],
+        hex_chars[(p >> 4u64) & 0xfu64],
+        hex_chars[p & 0xfu64],
+    ]
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+priv fn chrome_owner(profile: str, port: u16) -> Option<(i32, i32)> needs { std.sys.Fs, PosixSys } {
+    // Linux Chrome's SingletonLock is a symlink to hostname-pid. A restored lock can name a reused PID.
+    let lock_path: str = "${profile}/SingletonLock"
+    let meta: FileMeta = try { posix_lstat(lock_path)? } catch { std.os.Errno { .. } => return .None }
+    if !is_symlink(meta.mode) { return .None }
+
+    let link_target: str = try { std.sys.Fs.read_link(lock_path)? } catch { std.sys.IoError { .. } => return .None }
+    let number: str = rpartition_dash(link_target)
+    let .Some(pid) = parse_positive_i32(number) else { return .None }
+
+    let handle: i32 = try { posix_pidfd_open(pid)? } catch { std.os.Errno { .. } => return .None }
+    let proc_dir: str = "/proc/${pid}"
+    let exe_target: str = try {
+        std.sys.Fs.read_link("${proc_dir}/exe")?
+    } catch {
+        std.sys.IoError { .. } => {
+            let _ = try PosixSys.close_fd(handle)
+            return .None
+        },
+    }
+    if path_basename(exe_target) != "chrome" {
+        let _ = try PosixSys.close_fd(handle)
+        return .None
+    }
+
+    // Chrome rewrites argv as one space-separated process title after startup.
+    let .Some(raw_cmd) = read_proc_file("${proc_dir}/cmdline") else {
+        let _ = try PosixSys.close_fd(handle)
+        return .None
+    }
+    let tokens: Vec<str> = split_cmdline_tokens(raw_cmd.view_of())
+    let want_profile: str = "--user-data-dir=${profile}"
+    let want_port: str = "--remote-debugging-port=${port}"
+    let has_profile: bool = false
+    let has_port: bool = false
+    for i in 0u64..tokens.len() {
+        let tok: str = tokens[i].clone()
+        if tok == want_profile { has_profile = true }
+        else if tok == want_port { has_port = true }
+        else if tok.starts_with("--type=") {
+            let _ = try PosixSys.close_fd(handle)
+            return .None
+        }
+    }
+    if !has_profile || !has_port {
+        let _ = try PosixSys.close_fd(handle)
+        return .None
+    }
+    .Some((pid, handle))
+}
+
+priv fn split_ascii_fields(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n: u64 = line.len()
+    let i: u64 = 0u64
+    while i < n {
+        while i < n && is_ascii_ws(line.byte(i)) { i += 1u64 }
+        if i >= n { break }
+        let start: u64 = i
+        while i < n && !is_ascii_ws(line.byte(i)) { i += 1u64 }
+        out.push(line[start..i].clone())
+    }
+    out
+}
+
+priv fn chrome_listening(pid: i32, port: u16) -> bool needs { std.sys.Fs, PosixSys } {
+    let .Some(raw_tcp) = read_proc_file("/proc/net/tcp") else { return false }
+    let text: str = std.text.from_utf8_lossy(raw_tcp.view_of())
+    let want_addr: str = "0100007F:${port_hex4_upper(port)}"
+    let targets: Vec<str> = []
+    let lines: Vec<str> = text.split("\n")
+    for i in 0u64..lines.len() {
+        let fields: Vec<str> = split_ascii_fields(lines[i].clone())
+        if fields.len() >= 10u64 && fields[1] == want_addr && fields[3] == "0A" {
+            targets.push("socket:[${fields[9]}]")
+        }
+    }
+    if targets.len() == 0u64 { return false }
+
+    let fd_dir: str = "/proc/${pid}/fd"
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(fd_dir)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    for i in 0u64..entries.len() {
+        let fd_link: Option<str> = try {
+            Option.Some(std.sys.Fs.read_link("${fd_dir}/${entries[i].name}")?)
+        } catch {
+            std.sys.IoError { .. } => Option.None,
+        }
+        if fd_link is .Some(actual) {
+            for j in 0u64..targets.len() {
+                if actual == targets[j] { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn ws_close_exchange(
+    sock: std.os.Fd,
+    port: u16,
+    ws_path: str,
+    key: str,
+    deadline_ns: u64,
+) -> bool needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
+    let handshake: str = "GET ${ws_path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n"
+    let send_ok: bool = (try std.sys.Net.send(sock, std.bytes.of_str(handshake).view_of())) is .Ok(_)
+    if !send_ok { return false }
+
+    let answer: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1024u64)
+    while find_crlfcrlf_bytes(answer.view_of(), 0u64) is .None {
+        let now_ns: u64 = std.sys.Clock.now()
+        if now_ns >= deadline_ns { return false }
+        let rem_ms: u64 = (deadline_ns - now_ns + 999_999u64) / 1_000_000u64
+        let wait_ms: i32 = if rem_ms > 2_147_483_647u64 { 2_147_483_647i32 } else { rem_ms.to_i32() }
+        let ready: i32 = try {
+            posix_poll_fd(sock.borrow().raw_fd(), std.os.POLLIN, wait_ms)?
+        } catch {
+            std.os.Errno { .. } => return false,
+        }
+        if ready <= 0i32 { return false }
+        let got: u64 = try {
+            std.sys.Net.recv_upto(sock, mut answer, 4096u64)?
+        } catch {
+            std.sys.IoError { .. } => return false,
+        }
+        if got == 0u64 { return false }
+        if answer.len() > 16384u64 { return false }
+    }
+
+    // Client frames are masked; a zero mask leaves the payload bytes unchanged.
+    let msg: str = "{\"id\":1,\"method\":\"Browser.close\"}"
+    let msg_bytes: [u8] = std.bytes.of_str(msg).view_of()
+    let frame: Vec<u8> = []
+    frame.push(0x81u8)
+    frame.push(0x80u8 | msg_bytes.len().to_u8())
+    frame.push(0u8)
+    frame.push(0u8)
+    frame.push(0u8)
+    frame.push(0u8)
+    frame.push_bytes(msg_bytes)
+
+    let frame_ok: bool = (try std.sys.Net.send(sock, frame.view_of())) is .Ok(_)
+    if !frame_ok { return false }
+
+    // Chrome drops Browser.close if the sender disconnects before Chrome reads it.
+    let reply_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    let now_ns: u64 = std.sys.Clock.now()
+    if now_ns < deadline_ns {
+        let rem_ms: u64 = (deadline_ns - now_ns + 999_999u64) / 1_000_000u64
+        let wait_ms: i32 = if rem_ms > 2_147_483_647u64 { 2_147_483_647i32 } else { rem_ms.to_i32() }
+        let ready: i32 = try {
+            posix_poll_fd(sock.borrow().raw_fd(), std.os.POLLIN, wait_ms)?
+        } catch {
+            std.os.Errno { .. } => 0i32,
+        }
+        if ready > 0i32 {
+            let _ = try std.sys.Net.recv_upto(sock, mut reply_buf, 4096u64)
+        }
+    }
+    true
+}
+
+priv fn chrome_ask_to_close(port: u16) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    // On SIGTERM Chrome quits without flushing its cookie store; Browser.close waits for it.
+    let body: str = try {
+        loopback_http_get(port, "/json/version", 5000u64)?
+    } catch {
+        _ => return false,
+    }
+    let root: std.json.Value = try {
+        std.json.decode<std.json.Value>(body)?
+    } catch {
+        _ => return false,
+    }
+    let .Some(ws_val) = root.get_view("webSocketDebuggerUrl") else { return false }
+    let .Some(ws_url) = ws_val.as_str() else { return false }
+
+    let port_str: str = "${port}"
+    let idx: u64 = try { ws_url.find(port_str)? } catch { std.NotFound {} => return false }
+    let ws_path: str = ws_url[idx + port_str.len()..ws_url.len()].clone()
+    if ws_path.len() == 0u64 { return false }
+
+    let nonce: Vec<u8> = try {
+        std.sys.Random.bytes(16u64)?
+    } catch {
+        std.os.Errno { .. } => return false,
+    }
+    let key: str = std.enc.base64_str(nonce.view_of(), .Standard)
+
+    let deadline_ns: u64 = std.sys.Clock.now() + 5_000_000_000u64
+    let ts: std.os.Timespec = std.os.Timespec { sec: 5i64, nsec: 0i64 }
+    let sock: std.os.Fd = try {
+        std.sys.Net.connect(std.sys.SocketAddr.localhost(port), Option.Some(ts))?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    let ok: bool = ws_close_exchange(sock, port, ws_path, key, deadline_ns)
+    let _ = try std.sys.Net.close(move sock)
+    ok
+}
+
+priv fn chrome_close_proc(pid: i32, handle: i32, port: u16) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc, PosixSys } {
+    if chrome_listening(pid, port) {
+        if chrome_ask_to_close(port) {
+            // agent-default (not a user rule): 2026-12-29 — leaves the callers' 15 s time for the harder way.
+            let waited: i32 = try {
+                posix_poll_fd(handle, std.os.POLLIN, 10_000i32)?
+            } catch {
+                std.os.Errno { .. } => 0i32,
+            }
+            if waited > 0i32 { return }
+        }
+    }
+    let _ = try posix_pidfd_send_signal(handle, std.os.SIGTERM)
+    let _ = try posix_poll_fd(handle, std.os.POLLIN, -1i32)
+}
+
+pub fn desktop_chrome_is_ready(profile: str, port: u16) -> bool needs { std.sys.Fs, PosixSys } {
+    let .Some((pid, handle)) = chrome_owner(profile, port) else { return false }
+    let ok: bool = chrome_listening(pid, port)
+    let _ = try PosixSys.close_fd(handle)
+    ok
+}
+
+pub fn run_desktop_chrome_with(action: str, profile: str, port: u16) -> i32 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc, PosixSys } {
+    if chrome_owner(profile, port) is .Some((pid, handle)) {
+        if action == "ready" {
+            let ok: bool = chrome_listening(pid, port)
+            let _ = try PosixSys.close_fd(handle)
+            return if ok { 0i32 } else { 1i32 }
+        }
+        if action == "close" {
+            chrome_close_proc(pid, handle, port)
+        } else if action == "status" {
+            let _ = try std.sys.Stdio.write_out(std.bytes.of_str("running\n").view_of())
+        }
+        let _ = try PosixSys.close_fd(handle)
+        return 0i32
+    }
+    if action == "status" {
+        let _ = try std.sys.Stdio.write_out(std.bytes.of_str("stopped\n").view_of())
+    }
+    if action == "ready" { 1i32 } else { 0i32 }
+}
+
+pub fn run_desktop_chrome(args: Vec<str>) -> i32 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc, PosixSys } {
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: desktop-chrome <ready|status|close> <profile>")
+        return 2i32
+    }
+    run_desktop_chrome_with(args[0].clone(), args[1].clone(), CHROME_CDP_PORT)
+}

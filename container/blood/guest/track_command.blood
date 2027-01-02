@@ -1,0 +1,466 @@
+namespace cloud_agent_guest
+
+// agent-default (not a user rule): 2026-12-23 — how much of a script's output its agent is sent.
+priv const TC_SCRIPT_OUTPUT_BYTES: u64 = 16_000u64
+// agent-default (not a user rule): 2026-12-31 — publish the tail and check cancellation at least five times a second.
+priv const TC_TICK_NS: u64 = 200_000_000u64
+
+priv const TC_TOK_PIPE: u64 = 1u64
+priv const TC_TOK_SIG: u64 = 2u64
+
+priv fn tc_path_exists(path: str) -> bool needs { PosixSys } {
+    (try posix_lstat(path)) is .Ok(_)
+}
+
+priv fn tc_dir_exists(path: str) -> bool needs { PosixSys } {
+    match try posix_stat(path) {
+        .Ok(meta) => is_dir(meta.mode),
+        .Err(_) => false,
+    }
+}
+
+priv fn tc_write_all_fd(fd: i32, bytes: [u8]) -> bool needs { PosixSys } {
+    let written: u64 = 0u64
+    let total: u64 = bytes.len()
+    while written < total {
+        match try PosixSys.write_fd(fd, bytes[written..total]) {
+            .Ok(n) => {
+                if n <= 0i64 { return false }
+                written += n.to_u64()
+            },
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                return false
+            },
+        }
+    }
+    true
+}
+
+priv fn tc_write_atomic(tmp_path: str, final_path: str, bytes: [u8]) needs { PosixSys, std.os.Libc } {
+    let fd: i32 = provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(tmp_path)? } catch { std.Malformed { .. } => return }
+        try {
+            PosixSys.open_ro(cpath, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 0o644u32)?
+        } catch {
+            std.os.Errno { .. } => return,
+        }
+    }
+    let ok: bool = tc_write_all_fd(fd, bytes)
+    let _ = try PosixSys.close_fd(fd)
+    if ok {
+        let _ = try std.os.Libc.rename(tmp_path, final_path)
+    }
+}
+
+priv fn tc_append_tail(mut tail: Vec<u8>, chunk: [u8]) {
+    let n: u64 = chunk.len()
+    if n == 0u64 { return }
+    if n >= TC_SCRIPT_OUTPUT_BYTES {
+        tail.clear()
+        tail.push_bytes(chunk[n - TC_SCRIPT_OUTPUT_BYTES..n])
+    } else if tail.len() + n > TC_SCRIPT_OUTPUT_BYTES {
+        let drop_n: u64 = tail.len() + n - TC_SCRIPT_OUTPUT_BYTES
+        let keep_n: u64 = tail.len() - drop_n
+        tail.copy_within(0u64, drop_n, keep_n)
+        tail.truncate(keep_n)
+        tail.push_bytes(chunk)
+    } else {
+        tail.push_bytes(chunk)
+    }
+}
+
+priv fn tc_bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn tc_parse_pid_name(name: str) -> Option<i32> {
+    let n: u64 = name.len()
+    if n == 0u64 { return .None }
+    for i in 0u64..n {
+        let b: u8 = name.byte(i)
+        if b < 48u8 || b > 57u8 { return .None }
+    }
+    let v: u64 = try { std.num.parse_u64(name)? } catch { _ => return .None }
+    if v == 0u64 || v > 2_147_483_647u64 { return .None }
+    .Some(v.to_i32())
+}
+
+priv fn tc_kill_session_and_group(child_pid: i32, my_pid: i32) needs { std.sys.ProcSys, std.sys.Fs, PosixSys } {
+    if child_pid > 0i32 {
+        let _ = std.sys.ProcSys.kill(0i32 - child_pid, std.sys.SIGKILL)
+        let _ = std.sys.ProcSys.kill(child_pid, std.sys.SIGKILL)
+    }
+    let my_sid: i32 = try { posix_getsid(0i32)? } catch { std.os.Errno { .. } => -1i32 }
+    if my_sid > 0i32 && my_sid == my_pid {
+        for _pass in 0u64..3u64 {
+            let killed: u64 = 0u64
+            let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list("/proc")? } catch { _ => [] }
+            for i in 0u64..entries.len() {
+                if tc_parse_pid_name(entries[i].name) is .Some(p) {
+                    if p != my_pid {
+                        let sid: i32 = try { posix_getsid(p)? } catch { std.os.Errno { .. } => -1i32 }
+                        if sid == my_sid {
+                            if std.sys.ProcSys.kill(p, std.sys.SIGKILL) == 0i32 {
+                                killed += 1u64
+                            }
+                        }
+                    }
+                }
+            }
+            if killed == 0u64 { break }
+        }
+    }
+    if child_pid > 0i32 {
+        let st: std.sys.SpawnStatus = std.sys.SpawnStatus { value: 0i32 }
+        while true {
+            match try std.sys.ProcSys.wait(child_pid, mut st, 0i32) {
+                .Ok(_) => break,
+                .Err(std.os.Errno { code }) => {
+                    if code == std.os.EINTR { continue }
+                    break
+                },
+            }
+        }
+    }
+}
+
+priv fn tc_poll_child(child_pid: i32) -> Option<std.sys.Exit> needs { std.sys.ProcSys } {
+    let st: std.sys.SpawnStatus = std.sys.SpawnStatus { value: 0i32 }
+    while true {
+        match try std.sys.ProcSys.wait(child_pid, mut st, std.sys.WNOHANG) {
+            .Ok(got) => {
+                if got == child_pid {
+                    return .Some(std.sys.wait_exit(st.value))
+                }
+                return .None
+            },
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                return .Some(.Unknown)
+            },
+        }
+    }
+    .None
+}
+
+priv fn tc_thread_mask() -> std.sys.SigSet needs { std.sys.ProcSys } {
+    let none: std.sys.SigSet = std.sys.SigSet { words: [0u64; 16] }
+    let now: std.sys.SigSet = std.sys.SigSet { words: [0u64; 16] }
+    let _ = std.sys.ProcSys.sigmask(std.sys.SIG_BLOCK, mut none, mut now)
+    now
+}
+
+priv fn tc_build_child_env() -> Vec<str> needs { std.sys.ProcSys } {
+    let raw: Vec<str> = std.sys.inherited_env()
+    let out: Vec<str> = Vec.with_capacity(raw.len())
+    for i in 0u64..raw.len() {
+        let entry: str = raw[i].clone()
+        if !entry.starts_with("SCHEDULED_SCRIPT=") {
+            out.push(entry)
+        }
+    }
+    out
+}
+
+priv fn tc_spawn_bash(script: str, pipe_write_fd: i32) -> Option<i32> needs { std.sys.ProcSys } {
+    let held: std.sys.WatchedSpawn = std.sys.WatchedSpawn.hold()
+    defer std.sys.WatchedSpawn.release(move held)
+
+    let actions: std.sys.SpawnActions = std.sys.SpawnActions { words: [0u64; 12] }
+    if std.sys.ProcSys.actions_init(mut actions) != 0i32 { return .None }
+    defer { let _ = std.sys.ProcSys.actions_destroy(mut actions) }
+
+    if std.sys.ProcSys.actions_dup(mut actions, pipe_write_fd, 1i32) != 0i32 { return .None }
+    if std.sys.ProcSys.actions_dup(mut actions, pipe_write_fd, 2i32) != 0i32 { return .None }
+
+    let attrs: std.sys.SpawnAttrs = std.sys.SpawnAttrs { words: [0u64; 48] }
+    if std.sys.ProcSys.attrs_init(mut attrs) != 0i32 { return .None }
+    defer { let _ = std.sys.ProcSys.attrs_destroy(mut attrs) }
+
+    let flags: i16 = std.sys.SPAWN_SETPGROUP | std.sys.SPAWN_SETSIGMASK | std.sys.SPAWN_SETSIGDEF
+    if std.sys.ProcSys.attrs_flags(mut attrs, flags) != 0i32 { return .None }
+    if std.sys.ProcSys.attrs_pgroup(mut attrs, 0i32) != 0i32 { return .None }
+
+    let mask: std.sys.SigSet = tc_thread_mask()
+    let term_bit: u64 = 1u64 << (std.os.SIGTERM - 1i32).to_u64()
+    let int_bit: u64 = 1u64 << (std.os.SIGINT - 1i32).to_u64()
+    let unblock_bits: u64 = held.unblock | term_bit | int_bit
+    mask.words[0] = mask.words[0] & (~unblock_bits)
+    if std.sys.ProcSys.attrs_sigmask(mut attrs, mut mask) != 0i32 { return .None }
+
+    let sigdef: std.sys.SigSet = std.sys.SigSet { words: [0u64; 16] }
+    let pipe_bit: u64 = 1u64 << (std.sys.SIGPIPE - 1i32).to_u64()
+    sigdef.words[0] = held.sigdef | pipe_bit | term_bit | int_bit
+    if std.sys.ProcSys.attrs_sigdefault(mut attrs, mut sigdef) != 0i32 { return .None }
+
+    let pid: std.sys.SpawnPid = std.sys.SpawnPid { value: 0i32 }
+    let argv: Vec<str> = ["bash", "-c", script.clone()]
+    let envp: Vec<str> = tc_build_child_env()
+    let rc: i32 = try {
+        std.sys.ProcSys.spawn_attrs(mut pid, "bash", Option.Some(actions), Option.Some(attrs), argv, envp)?
+    } catch {
+        std.os.Errno { code } => code,
+    }
+    if rc != 0i32 { return .None }
+    .Some(pid.value)
+}
+
+pub fn run_track_command(args: Vec<str>) -> i32 needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Clock,
+    std.sys.Poll,
+    std.sys.Signals,
+    std.sys.Process,
+    std.sys.ProcSys,
+    std.os.Libc,
+    PosixSys,
+} {
+    if args.len() < 2u64 {
+        return 1i32
+    }
+    let folder: str = args[0].clone()
+    let seconds: f64 = try { std.num.parse_f64(args[1])? } catch { _ => return 1i32 }
+    if !std.f64.is_finite(seconds) {
+        return 1i32
+    }
+
+    let .Some(script) = std.sys.Env.var("SCHEDULED_SCRIPT") else {
+        return 1i32
+    }
+
+    std.sys.Process.ignore_sigpipe()
+
+    let cmd_path: str = "${folder}/command"
+    let stop_path: str = "${folder}/stop"
+    let out_tmp: str = "${folder}/out.tmp"
+    let out_path: str = "${folder}/out"
+    let exit_tmp: str = "${folder}/exit.tmp"
+    let exit_path: str = "${folder}/exit"
+
+    // Kept inheritable (no O_CLOEXEC) so descendants hold the flock until the whole tree exits.
+    let lock_fd_raw: i32 = provide { std.mem.Arena } {
+        let cpath: std.ffi.CStr = try { std.ffi.CStr.from_str(cmd_path)? } catch { std.Malformed { .. } => return 1i32 }
+        try {
+            PosixSys.open_ro(cpath, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o644u32)?
+        } catch {
+            std.os.Errno { .. } => return 1i32,
+        }
+    }
+    defer { let _ = try PosixSys.close_fd(lock_fd_raw) }
+
+    while true {
+        match try std.os.Libc.flock(lock_fd_raw, std.os.LOCK_EX) {
+            .Ok(_) => break,
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                return 1i32
+            },
+        }
+    }
+
+    if !tc_dir_exists(folder) || tc_path_exists(stop_path) {
+        return 1i32
+    }
+
+    let sig_watcher_res: Result<std.sys.SignalWatcher, std.sys.IoError> = try std.sys.Signals.open([.Term, .Int])
+    let .Ok(sig_watcher) = move sig_watcher_res else { return 1i32 }
+    defer { let _ = try std.sys.Signals.close(move sig_watcher) }
+
+    let pipe_fds: std.sys.PipePair = std.sys.PipePair { read: -1i32, write: -1i32 }
+    let pipe_ok: bool = try {
+        let _ = std.sys.ProcSys.pipe2(mut pipe_fds, std.os.O_CLOEXEC)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    if !pipe_ok { return 1i32 }
+
+    let started_ns: u64 = std.sys.Clock.now()
+    let has_deadline: bool = seconds > 0.0
+    let deadline_ns: u64 = if has_deadline {
+        let delta_f: f64 = seconds * 1_000_000_000.0
+        if delta_f >= 9.0e18 {
+            started_ns + 9_000_000_000_000_000_000u64
+        } else if delta_f <= 0.0 {
+            started_ns
+        } else {
+            started_ns + delta_f.to_u64()
+        }
+    } else {
+        0u64
+    }
+
+    let child_pid_opt: Option<i32> = tc_spawn_bash(script, pipe_fds.write)
+    let _ = try PosixSys.close_fd(pipe_fds.write)
+    let .Some(child_pid) = child_pid_opt else {
+        let _ = try PosixSys.close_fd(pipe_fds.read)
+        return 1i32
+    }
+    defer { let _ = try PosixSys.close_fd(pipe_fds.read) }
+
+    let read_fd_tmp: std.os.Fd = std.os.from_raw(pipe_fds.read)
+    let _ = try std.os.set_nonblocking(read_fd_tmp)
+    let _ = std.os.into_raw(move read_fd_tmp)
+
+    let _ = tc_write_all_fd(1i32, std.bytes.of_str("ready\n").view_of())
+    let _ = try posix_dup2(2i32, 1i32)
+
+    let poller_res: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    let .Ok(poller) = move poller_res else {
+        tc_kill_session_and_group(child_pid, std.os.current_pid().to_i32())
+        return 1i32
+    }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+
+    let _ = try std.sys.Poll.register(
+        mut poller,
+        pipe_fds.read,
+        std.sys.Token { raw: TC_TOK_PIPE },
+        std.sys.Interest.of(.Readable),
+    )
+    if std.sys.Signals.poll_fd(sig_watcher) is .Some(sfd) {
+        let _ = try std.sys.Poll.register_fd(
+            mut poller,
+            sfd,
+            std.sys.Token { raw: TC_TOK_SIG },
+            std.sys.Interest.of(.Readable),
+        )
+    }
+
+    let tail: Vec<u8> = Vec.with_capacity(TC_SCRIPT_OUTPUT_BYTES + 4096u64)
+    let published: Vec<u8> = Vec.with_capacity(TC_SCRIPT_OUTPUT_BYTES)
+    let read_buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(8u64)
+
+    let pipe_open: bool = true
+    let publish_ns: u64 = started_ns
+    let child_exit: Option<std.sys.Exit> = Option.None
+    let stopped: bool = false
+    let got_sig: Option<std.sys.Signal> = Option.None
+    let final_now_ns: u64 = started_ns
+
+    while true {
+        let now_ns: u64 = std.sys.Clock.now()
+        final_now_ns = now_ns
+        if now_ns >= publish_ns {
+            if !tc_bytes_eq(tail.view_of(), published.view_of()) {
+                tc_write_atomic(out_tmp, out_path, tail.view_of())
+                published.clear()
+                published.push_bytes(tail.view_of())
+            }
+            publish_ns = now_ns + TC_TICK_NS
+        }
+        stopped = tc_path_exists(stop_path)
+        if child_exit is .None {
+            child_exit = tc_poll_child(child_pid)
+        }
+        let timed_out: bool = has_deadline && now_ns >= deadline_ns
+        if !(child_exit is .None) || stopped || timed_out || !(got_sig is .None) {
+            break
+        }
+
+        let target_ns: u64 = if has_deadline && deadline_ns < publish_ns {
+            deadline_ns
+        } else {
+            publish_ns
+        }
+        let wait_ns: u64 = if target_ns > now_ns { target_ns - now_ns } else { 0u64 }
+        if !pipe_open && wait_ns > 10_000_000u64 {
+            wait_ns = 10_000_000u64
+        }
+
+        events.clear()
+        let _ = try {
+            std.sys.Poll.wait(mut poller, mut events, Option.Some(wait_ns))?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+
+        for i in 0u64..events.len() {
+            let tok: u64 = events[i].token.raw
+            if tok == TC_TOK_PIPE && pipe_open {
+                for _reads in 0u64..4u64 {
+                    match try PosixSys.read_fd(pipe_fds.read, mut read_buf.view_of_mut()) {
+                        .Ok(n) => {
+                            if n <= 0i64 {
+                                pipe_open = false
+                                let _ = try std.sys.Poll.deregister(mut poller, pipe_fds.read)
+                                break
+                            }
+                            tc_append_tail(mut tail, read_buf.view_of()[0u64..n.to_u64()])
+                        },
+                        .Err(std.os.Errno { code }) => {
+                            if code == std.os.EINTR { continue }
+                            if code == std.os.EAGAIN { break }
+                            pipe_open = false
+                            let _ = try std.sys.Poll.deregister(mut poller, pipe_fds.read)
+                            break
+                        },
+                    }
+                }
+            } else if tok == TC_TOK_SIG {
+                while true {
+                    let s: Option<std.sys.Signal> = try { std.sys.Signals.try_recv(sig_watcher)? } catch { std.sys.IoError { .. } => Option.None }
+                    match s {
+                        .Some(sig) => { got_sig = Option.Some(sig) },
+                        .None => break,
+                    }
+                }
+            }
+        }
+    }
+
+    // A server left running can keep the pipe open and writing after bash exits.
+    if pipe_open {
+        let rfd: std.os.Fd = std.os.from_raw(pipe_fds.read)
+        let queued: u64 = try { std.os.bytes_readable(rfd)? } catch { std.os.Errno { .. } => 0u64 }
+        let _ = std.os.into_raw(move rfd)
+        let rem: u64 = queued
+        while rem > 0u64 {
+            let want: u64 = if rem > 65536u64 { 65536u64 } else { rem }
+            let drain_vec: Vec<u8> = Vec.filled(want, 0u8)
+            match try PosixSys.read_fd(pipe_fds.read, mut drain_vec.view_of_mut()) {
+                .Ok(n) => {
+                    if n <= 0i64 { break }
+                    let got_u: u64 = n.to_u64()
+                    tc_append_tail(mut tail, drain_vec.view_of()[0u64..got_u])
+                    rem = if got_u >= rem { 0u64 } else { rem - got_u }
+                },
+                .Err(std.os.Errno { code }) => {
+                    if code == std.os.EINTR { continue }
+                    break
+                },
+            }
+        }
+    }
+
+    tc_write_atomic(out_tmp, out_path, tail.view_of())
+
+    let status: i32 = match got_sig {
+        .Some(sig) => 128i32 + sig.number(),
+        .None => match child_exit {
+            .Some(.Code { code }) => code.to_i32(),
+            .Some(.Signal { number }) => 128i32 + number.to_i32(),
+            .Some(.Unknown) | .None => 124i32,
+        },
+    }
+    let elapsed_ns: u64 = if final_now_ns >= started_ns { final_now_ns - started_ns } else { 0u64 }
+    let duration_ms: u64 = (elapsed_ns + 500_000u64) / 1_000_000u64
+    let exit_line: str = "${status} ${duration_ms}\n"
+    tc_write_atomic(exit_tmp, exit_path, std.bytes.of_str(exit_line).view_of())
+
+    if stopped || child_exit is .None || !(got_sig is .None) {
+        tc_kill_session_and_group(child_pid, std.os.current_pid().to_i32())
+    }
+
+    match got_sig {
+        .Some(sig) => 128i32 + sig.number(),
+        .None => 0i32,
+    }
+}

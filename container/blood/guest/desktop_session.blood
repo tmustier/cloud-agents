@@ -1,0 +1,626 @@
+namespace cloud_agent_guest
+
+pub const SESSION_CLI: str = "/usr/local/bin/agent-browser"
+pub const SESSION_CDP_PORT: u16 = 9222u16
+pub const SESSION_LOG_PATH: str = "/var/log/desktop/sessions.log"
+
+priv struct SessionArgs {
+    forwarded: Vec<str>,
+    identity: Vec<str>,
+    command: Vec<str>,
+}
+
+priv struct SessionRecord {
+    pid: i32,
+    tabs: Vec<str>,
+}
+
+priv fn parse_session_args(args: Vec<str>) -> SessionArgs {
+    let forwarded: Vec<str> = []
+    let identity: Vec<str> = []
+    let command: Vec<str> = []
+    let i: u64 = 0u64
+    let n: u64 = args.len()
+    while i < n {
+        let arg: str = args[i].clone()
+        i += 1u64
+        if arg == "--" {
+            forwarded.push(arg)
+            while i < n {
+                forwarded.push(args[i].clone())
+                i += 1u64
+            }
+            break
+        }
+        if arg.starts_with("--session=") {
+            let val: str = arg[10u64..arg.len()].clone()
+            forwarded.push("--session")
+            forwarded.push(val.clone())
+            identity.push("--session")
+            identity.push(val)
+        } else if arg == "--session" || arg == "--namespace" || arg == "--config" {
+            let val: str = if i < n {
+                let v: str = args[i].clone()
+                i += 1u64
+                v
+            } else {
+                ""
+            }
+            forwarded.push(arg.clone())
+            forwarded.push(val.clone())
+            identity.push(arg)
+            identity.push(val)
+        } else {
+            forwarded.push(arg.clone())
+            command.push(arg)
+        }
+    }
+    SessionArgs { forwarded, identity, command }
+}
+
+priv fn vec_contains_str(xs: Vec<str>, target: str) -> bool {
+    for i in 0u64..xs.len() {
+        if xs[i] == target { return true }
+    }
+    false
+}
+
+priv fn path_with_suffix(base: str, ext: str) -> str {
+    let name_start: u64 = 0u64
+    for i in 0u64..base.len() {
+        if base.byte(i) == 47u8 { name_start = i + 1u64 }
+    }
+    let last_dot: Option<u64> = Option.None
+    for i in name_start..base.len() {
+        if base.byte(i) == 46u8 && i > name_start {
+            last_dot = Option.Some(i)
+        }
+    }
+    match last_dot {
+        .Some(dot) => "${base[0u64..dot]}${ext}",
+        .None => "${base}${ext}",
+    }
+}
+
+priv fn path_join(dir: str, name: str) -> str {
+    if dir.len() == 0u64 { return name.clone() }
+    if dir.byte(dir.len() - 1u64) == 47u8 {
+        "${dir}${name}"
+    } else {
+        "${dir}/${name}"
+    }
+}
+
+priv fn sort_strings(mut xs: Vec<str>) {
+    let n: u64 = xs.len()
+    let i: u64 = 1u64
+    while i < n {
+        let j: u64 = i
+        while j > 0u64 && xs[j] < xs[j - 1u64] {
+            xs.swap(j, j - 1u64)
+            j -= 1u64
+        }
+        i += 1u64
+    }
+}
+
+priv fn cdp_pages(port: u16) -> Map<str, bool> needs { std.sys.Net, std.sys.Clock, std.os.Libc } fails { HttpError } {
+    let body: str = loopback_http_get(port, "/json/list", 5000u64)?
+    let root: std.json.Value = try {
+        std.json.decode<std.json.Value>(body)?
+    } catch {
+        _ => fail .BadResponse("invalid /json/list json"),
+    }
+    let out: Map<str, bool> = Map.new<str, bool>()
+    let .List { items } = move root else { fail .BadResponse("expected json array") }
+    for i in 0u64..items.len() {
+        let item: view std.json.Value = items[i]
+        let ty: Option<str> = match item.get_view("type") {
+            .Some(v) => v.as_str(),
+            .None => .None,
+        }
+        let id: Option<str> = match item.get_view("id") {
+            .Some(v) => v.as_str(),
+            .None => .None,
+        }
+        if ty is .Some(t) && t == "page" {
+            if id is .Some(page_id) {
+                out.insert(page_id, true)
+            }
+        }
+    }
+    out
+}
+
+priv fn session_daemon(pidfile: str, cli: str) -> Option<i32> needs { std.sys.Fs, PosixSys } {
+    let text: str = try { std.sys.Fs.read_text(pidfile)? } catch { _ => return .None }
+    let trimmed: str = text.trim()
+    let .Some(pid) = parse_positive_i32(trimmed) else { return .None }
+    if same_file("/proc/${pid}/exe", cli) {
+        .Some(pid)
+    } else {
+        .None
+    }
+}
+
+priv fn read_record_file(path: str) -> Option<SessionRecord> needs { std.sys.Fs } {
+    let text: str = try { std.sys.Fs.read_text(path)? } catch { _ => return .None }
+    let root: std.json.Value = try { std.json.decode<std.json.Value>(text)? } catch { _ => return .None }
+    let .Some(pid_v) = root.get_view("pid") else { return .None }
+    let .Some(pid_i64) = pid_v.as_i64() else { return .None }
+    if pid_i64 <= 0i64 || pid_i64 >= 2_147_483_648i64 { return .None }
+    let tabs: Vec<str> = []
+    if root.get_view("tabs") is .Some(tv) {
+        if tv is .List { items } {
+            for i in 0u64..items.len() {
+                if items[i].as_str() is .Some(s) {
+                    tabs.push(s)
+                }
+            }
+        }
+    }
+    .Some(SessionRecord { pid: pid_i64.to_i32(), tabs })
+}
+
+priv fn read_target_id(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text: str = try { std.sys.Fs.read_text(path)? } catch { _ => return .None }
+    let root: std.json.Value = try { std.json.decode<std.json.Value>(text)? } catch { _ => return .None }
+    match root.get_view("targetId") {
+        .Some(v) => v.as_str(),
+        .None => .None,
+    }
+}
+
+priv fn write_record_atomic(record: str, pid: i32, owned: Map<str, bool>) needs { std.sys.Fs, PosixSys } {
+    let tabs: Vec<str> = []
+    for k in owned.keys_view() {
+        tabs.push(k.clone())
+    }
+    sort_strings(mut tabs)
+    let w: std.json.Writer = std.json.Writer.with_capacity(256u64)
+    w.begin_object()
+    w.key("pid")
+    w.i64(pid.to_i64())
+    w.key("tabs")
+    w.begin_array()
+    for i in 0u64..tabs.len() {
+        w.str(tabs[i])
+    }
+    w.end_array()
+    w.end_object()
+    let bytes: std.bytes.Bytes = w.finish_bytes()
+    let slice: [u8] = bytes.view_of()
+    let temp: str = path_with_suffix(record, ".desktop-tmp")
+    let fd: i32 = try {
+        posix_open_raw(
+            temp,
+            std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC,
+            0o666u32,
+        )?
+    } catch {
+        std.os.Errno { .. } => return,
+    }
+    let off: u64 = 0u64
+    let ok: bool = true
+    while off < slice.len() {
+        let written: Result<i64, std.os.Errno> = try PosixSys.write_fd(fd, slice[off..slice.len()])
+        match written {
+            .Ok(n) => {
+                if n <= 0i64 {
+                    ok = false
+                    break
+                }
+                off += n.to_u64()
+            },
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                ok = false
+                break
+            },
+        }
+    }
+    let _ = try PosixSys.close_fd(fd)
+    if ok {
+        let _ = try std.sys.Fs.rename(temp, record)
+    }
+}
+
+priv fn session_cleanup(
+    binding: str,
+    record: str,
+    owned: Map<str, bool>,
+    cdp_port: u16,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    // agent-browser 0.45.1 releases the pin on close, but keeps both the target and its binding.
+    let _ = try std.sys.Fs.remove(binding)
+    let has_owned: bool = false
+    for _ in owned.keys_view() {
+        has_owned = true
+        break
+    }
+    if has_owned {
+        let close_res: Result<(), HttpError> = try {
+            let live: Map<str, bool> = cdp_pages(cdp_port)?
+            for target in owned.keys_view() {
+                if live.get_view(target) is .Some(_) {
+                    let _ = loopback_http_get(cdp_port, "/json/close/${target}", 5000u64)?
+                }
+            }
+        }
+        if close_res is .Err(err) {
+            std.sys.Stdio.eprintln("Could not close desktop session tabs: ${format_http_error(err)}")
+        }
+    }
+    let _ = try std.sys.Fs.remove(record)
+}
+
+priv fn close_fds_except(keep_fd: i32) needs { std.sys.Fs, PosixSys } {
+    let low_ok: bool = if keep_fd > 3i32 {
+        posix_close_range(3u32, (keep_fd - 1i32).to_u32())
+    } else {
+        true
+    }
+    let high_ok: bool = posix_close_range((keep_fd + 1i32).to_u32(), 0xFFFF_FFFFu32)
+    if low_ok && high_ok { return }
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list("/proc/self/fd")?
+    } catch {
+        std.sys.IoError { .. } => return,
+    }
+    for i in 0u64..entries.len() {
+        if parse_positive_i32(entries[i].name) is .Some(n) {
+            if n >= 3i32 && n != keep_fd {
+                let _ = try PosixSys.close_fd(n)
+            }
+        }
+    }
+}
+
+priv fn session_watch(
+    pid: i32,
+    lock_fd: i32,
+    lock_path: str,
+    binding: str,
+    record: str,
+    cdp_port: u16,
+    sessions_log: str,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.sys.ProcSys, PosixSys } {
+    let fd_res: Result<i32, std.os.Errno> = try posix_pidfd_open(pid)
+    let pidfd: i32 = match fd_res {
+        .Ok(fd) => fd,
+        .Err(_) => {
+            let owned: Map<str, bool> = Map.new<str, bool>()
+            if read_record_file(record) is .Some(rec) {
+                for i in 0u64..rec.tabs.len() {
+                    owned.insert(rec.tabs[i].clone(), true)
+                }
+            }
+            session_cleanup(binding, record, owned, cdp_port)
+            return
+        },
+    }
+    let forked: Result<i32, std.os.Errno> = try PosixSys.fork_proc()
+    let child_pid: i32 = match forked {
+        .Ok(p) => p,
+        .Err(_) => {
+            let _ = try PosixSys.close_fd(pidfd)
+            return
+        },
+    }
+    if child_pid != 0i32 {
+        let _ = try PosixSys.close_fd(pidfd)
+        return
+    }
+
+    let _ = try PosixSys.setsid_proc()
+    let null_fd: i32 = try {
+        posix_open_raw("/dev/null", std.os.O_RDWR, 0u32)?
+    } catch {
+        std.os.Errno { .. } => -1i32,
+    }
+    let log_fd: i32 = try {
+        posix_open_raw(sessions_log, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_APPEND, 0o666u32)?
+    } catch {
+        std.os.Errno { .. } => null_fd,
+    }
+    if null_fd >= 0i32 {
+        let _ = try PosixSys.dup2_fd(null_fd, 0i32)
+    }
+    if log_fd >= 0i32 {
+        let _ = try PosixSys.dup2_fd(log_fd, 1i32)
+        let _ = try PosixSys.dup2_fd(log_fd, 2i32)
+    }
+    // flock locks the open file description, shared after fork. Reopen before waiting.
+    let _ = try PosixSys.close_fd(lock_fd)
+    close_fds_except(pidfd)
+
+    let _ = try posix_poll_fd(pidfd, std.os.POLLIN, -1i32)
+    let _ = try PosixSys.close_fd(pidfd)
+
+    let fresh_res: Result<i32, std.os.Errno> = try posix_open_raw(
+        lock_path,
+        std.os.O_WRONLY | std.os.O_CREAT | std.os.O_APPEND | std.os.O_CLOEXEC,
+        0o666u32,
+    )
+    if fresh_res is .Ok(fresh_fd) {
+        let _ = try posix_flock(fresh_fd, std.os.LOCK_EX)
+        if read_record_file(record) is .Some(current) {
+            if current.pid == pid {
+                let owned: Map<str, bool> = Map.new<str, bool>()
+                for i in 0u64..current.tabs.len() {
+                    owned.insert(current.tabs[i].clone(), true)
+                }
+                session_cleanup(binding, record, owned, cdp_port)
+            }
+        }
+        let _ = try PosixSys.close_fd(fresh_fd)
+    }
+    std.sys.ProcSys._exit(0i32)
+}
+
+priv fn exit_to_code(status: std.sys.Exit) -> i32 {
+    match status {
+        .Code { code } => code.to_i32(),
+        .Signal { number } => 128i32 + number.to_i32(),
+        .Unknown => 1i32,
+    }
+}
+
+priv fn spawn_and_wait(
+    cli: str,
+    args: Vec<str>,
+    stdout_mode: std.sys.Stream,
+) -> i32 needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command(cli)
+    for i in 0u64..args.len() {
+        cmd.args.push(args[i].clone())
+    }
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Inherit,
+        stdout: stdout_mode.clone(),
+        stderr: std.sys.Stream.Inherit,
+        own_group: false,
+        reset_sigpipe: false,
+    }
+    let child: std.sys.IoChild = std.sys.spawn_io(cmd, opts)?
+    let st: std.sys.Exit = child.wait()?
+    exit_to_code(st)
+}
+
+priv fn make_dir_all_mode(path: str, mode: u32) needs { std.sys.Fs, PosixSys } {
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
+    if exists { return }
+    let _ = try std.sys.Fs.make_dir_all(path)
+    let _ = try posix_chmod(path, mode)
+}
+
+priv fn session_run_locked(
+    parsed: SessionArgs,
+    base: str,
+    lock_fd: i32,
+    lock_path: str,
+    cli: str,
+    cdp_port: u16,
+    sessions_log: str,
+) -> i32 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc, std.sys.ProcSys, PosixSys } {
+    let pidfile: str = path_with_suffix(base, ".pid")
+    let binding: str = path_with_suffix(base, ".target")
+    let record: str = path_with_suffix(base, ".desktop")
+
+    let old: Option<SessionRecord> = read_record_file(record)
+    let pid: Option<i32> = session_daemon(pidfile, cli)
+    let owned: Map<str, bool> = Map.new<str, bool>()
+    if old is .Some(rec) {
+        for i in 0u64..rec.tabs.len() {
+            owned.insert(rec.tabs[i].clone(), true)
+        }
+    }
+    let stale: bool = match (pid, old) {
+        (.Some(p), .Some(rec)) => rec.pid != p,
+        _ => true,
+    }
+    if stale {
+        session_cleanup(binding, record, owned, cdp_port)
+        owned = Map.new<str, bool>()
+        old = .None
+    }
+
+    let before: Map<str, bool> = try {
+        cdp_pages(cdp_port)?
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("Could not list desktop session tabs: ${format_http_error(err)}")
+            return 1i32
+        },
+    }
+
+    // A fresh --pin-tab attach creates a blank tab before executing a tab switch or tab new.
+    if pid is .None && vec_contains_str(parsed.command, "tab") && !vec_contains_str(parsed.command, "--help") {
+        let list_args: Vec<str> = []
+        for i in 0u64..parsed.identity.len() {
+            list_args.push(parsed.identity[i].clone())
+        }
+        list_args.push("tab")
+        list_args.push("list")
+        let rc: i32 = try {
+            spawn_and_wait(cli, list_args, std.sys.Stream.Null)?
+        } catch {
+            err => {
+                std.sys.Stdio.eprintln("Could not run ${cli}: ${err}")
+                return 1i32
+            },
+        }
+        if rc != 0i32 { return rc }
+        if read_target_id(binding) is .Some(target) {
+            if !(before.get_view(target) is .Some(_)) {
+                owned.insert(target, true)
+            }
+        }
+    }
+
+    // On Wayland, Page.captureScreenshot can wait indefinitely for a background tab to paint.
+    if vec_contains_str(parsed.command, "screenshot") {
+        if read_target_id(binding) is .Some(target) {
+            if before.get_view(target) is .Some(_) {
+                let act_res: Result<str, HttpError> = try loopback_http_get(cdp_port, "/json/activate/${target}", 5000u64)
+                if act_res is .Err(err) {
+                    std.sys.Stdio.eprintln("Could not activate desktop session tab: ${format_http_error(err)}")
+                    return 1i32
+                }
+            }
+        }
+    }
+
+    let result_code: i32 = try {
+        spawn_and_wait(cli, parsed.forwarded, std.sys.Stream.Inherit)?
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("Could not run ${cli}: ${err}")
+            return 1i32
+        },
+    }
+
+    let after_pid: Option<i32> = session_daemon(pidfile, cli)
+    if read_target_id(binding) is .Some(target) {
+        if !(before.get_view(target) is .Some(_)) {
+            owned.insert(target, true)
+        }
+    }
+    match after_pid {
+        .None => session_cleanup(binding, record, owned, cdp_port),
+        .Some(p) => {
+            write_record_atomic(record, p, owned)
+            let need_watch: bool = match old {
+                .None => true,
+                .Some(rec) => p != rec.pid,
+            }
+            if need_watch {
+                session_watch(p, lock_fd, lock_path, binding, record, cdp_port, sessions_log)
+            }
+        },
+    }
+    result_code
+}
+
+pub fn run_desktop_session_with(
+    args: Vec<str>,
+    cli: str,
+    cdp_port: u16,
+    sessions_log: str,
+) -> i32 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc, std.sys.ProcSys, PosixSys } {
+    let parsed: SessionArgs = parse_session_args(args)
+    let info_cmd: std.sys.Command = std.sys.command(cli)
+    for i in 0u64..parsed.identity.len() {
+        info_cmd.args.push(parsed.identity[i].clone())
+    }
+    info_cmd.args.push("session")
+    info_cmd.args.push("info")
+    info_cmd.args.push("--json")
+
+    let info: std.sys.BytesOutput = try {
+        std.sys.run_bytes(info_cmd, std.sys.MAX_CAPTURE_BYTES)?
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("Could not inspect session: ${err}")
+            return 1i32
+        },
+    }
+    let info_code: i32 = exit_to_code(info.status)
+    if info_code != 0i32 {
+        if vec_contains_str(parsed.command, "--json") {
+            let _ = try std.sys.Stdio.write_out(info.stdout.view_of())
+            let _ = try std.sys.Stdio.write_err_bytes(info.stderr.view_of())
+        } else {
+            if info.stderr.len() > 0u64 {
+                let _ = try std.sys.Stdio.write_err_bytes(info.stderr.view_of())
+            } else {
+                let _ = try std.sys.Stdio.write_err_bytes(info.stdout.view_of())
+            }
+        }
+        return info_code
+    }
+
+    let info_str: str = try {
+        std.text.from_utf8(info.stdout)?
+    } catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("Invalid UTF-8 from session info")
+            return 1i32
+        },
+    }
+    let root: std.json.Value = try {
+        std.json.decode<std.json.Value>(info_str)?
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("Invalid JSON from session info")
+            return 1i32
+        },
+    }
+    let .Some(data) = root.get_view("data") else {
+        std.sys.Stdio.eprintln("Missing data in session info")
+        return 1i32
+    }
+    let session_name: str = match data.get_view("session") {
+        .Some(v) => match v.as_str() {
+            .Some(s) => s,
+            .None => return 1i32,
+        },
+        .None => return 1i32,
+    }
+    let socket_dir: str = match data.get_view("socketDir") {
+        .Some(v) => match v.as_str() {
+            .Some(s) => s,
+            .None => return 1i32,
+        },
+        .None => return 1i32,
+    }
+
+    if session_name == "default" {
+        let exec_argv: Vec<str> = [cli.clone()]
+        for i in 0u64..parsed.forwarded.len() {
+            exec_argv.push(parsed.forwarded[i].clone())
+        }
+        let raw_env: Vec<std.bytes.Bytes> = std.os.environ_bytes()
+        let envp: Vec<str> = Vec.with_capacity(raw_env.len())
+        for i in 0u64..raw_env.len() {
+            let line: str = try {
+                raw_env[i].to_str()?
+            } catch {
+                _ => std.text.from_utf8_lossy(raw_env[i].view_of()),
+            }
+            envp.push(line)
+        }
+        let _ = try std.sys.ProcSys.execve(cli, exec_argv, envp)
+        return 127i32
+    }
+
+    // agent-default (not a user rule): 2026-12-30 — distinct tabs in the same signed-in desktop Chrome.
+    let _ = try posix_setenv("AGENT_BROWSER_PIN_TAB", "1")
+    make_dir_all_mode(socket_dir, 0o700u32)
+    let base: str = path_join(socket_dir, session_name)
+    let lock_path: str = path_with_suffix(base, ".desktop-lock")
+    let lock_fd: i32 = try {
+        posix_open_raw(
+            lock_path,
+            std.os.O_WRONLY | std.os.O_CREAT | std.os.O_APPEND | std.os.O_CLOEXEC,
+            0o666u32,
+        )?
+    } catch {
+        std.os.Errno { code } => {
+            std.sys.Stdio.eprintln("Could not open session lock ${lock_path}: errno ${code}")
+            return 1i32
+        },
+    }
+    let lock_ok: bool = (try posix_flock(lock_fd, std.os.LOCK_EX)) is .Ok(_)
+    if !lock_ok {
+        let _ = try PosixSys.close_fd(lock_fd)
+        return 1i32
+    }
+    let rc: i32 = session_run_locked(parsed, base, lock_fd, lock_path, cli, cdp_port, sessions_log)
+    let _ = try PosixSys.close_fd(lock_fd)
+    rc
+}
+
+pub fn run_desktop_session(args: Vec<str>) -> i32 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc, std.sys.ProcSys, PosixSys } {
+    run_desktop_session_with(args, SESSION_CLI, SESSION_CDP_PORT, SESSION_LOG_PATH)
+}

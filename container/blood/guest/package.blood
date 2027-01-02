@@ -5,6 +5,10 @@ Package {
         Dep { name: "image", source: .Path { path: "../blood-repo/pkg/image" } }
     ]
     ffi: Ffi {
-        symbols: ["open", "read", "write", "close", "stat", "lstat", "lchown", "chmod", "access"]
+        symbols: [
+            "open", "read", "write", "close",
+            "stat", "lstat", "lchown", "chmod", "access",
+            "dup2", "getsid", "syscall", "fork", "setsid", "setenv"
+        ]
     }
 }

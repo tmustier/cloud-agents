@@ -1160,11 +1160,20 @@ export class Sandbox {
 
   async watchDesktopFields(socket: WebSocket, signal: AbortSignal): Promise<void> {
     try {
-      const proc = await this.#machine.exec(["node", "--input-type=module", "-e", fieldsScript], {
-        signal,
-        stderr: "ignore",
-        env: this.#shellEnv,
-      });
+      const proc = await this.#machine.exec(
+        [
+          "sh",
+          "-c",
+          'if [ -x /usr/local/bin/desktop-fields ]; then exec /usr/local/bin/desktop-fields; fi; exec node --input-type=module -e "$1"',
+          "desktop-fields",
+          fieldsScript,
+        ],
+        {
+          signal,
+          stderr: "ignore",
+          env: this.#shellEnv,
+        },
+      );
       if (proc.stdout === null) {
         proc.kill();
         throw new Error("Container exec did not expose stdout");
@@ -1287,7 +1296,7 @@ export class Sandbox {
         "sh",
         "-c",
         command
-          ? `mkdir -p /run/schedules && mkdir ${folder} && { ${AWAIT_READY}; setsid python3 -I -c '${trackCommand(folder, seconds)}' < /dev/null 2> /dev/null & } | read -r ready`
+          ? `mkdir -p /run/schedules && mkdir ${folder} && { ${AWAIT_READY}; if [ -x /usr/local/bin/track-command ]; then setsid /usr/local/bin/track-command ${folder} ${seconds} < /dev/null 2> /dev/null & else setsid python3 -I -c '${trackCommand(folder, seconds)}' < /dev/null 2> /dev/null & fi; } | read -r ready`
           : `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null 2> /dev/null & } | read -r ready`,
       ],
       { cwd: this.#folder(), env: { ...this.#shellEnv, SCHEDULED_SCRIPT: script } },

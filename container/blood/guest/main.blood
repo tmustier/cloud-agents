@@ -17,7 +17,14 @@ priv fn resolve_command() -> (str, Vec<str>) needs { std.sys.Env } {
         .Some(b) => try { basename_of(b.to_str()?) } catch { _ => "" },
         .None => "",
     }
-    if prog == "workspace-files" || prog == "read-image" {
+    if prog == "workspace-files"
+        || prog == "read-image"
+        || prog == "desktop-fields"
+        || prog == "track-command"
+        || prog == "desktop-session"
+        || prog == "desktop-chrome"
+        || prog == "desktop-ready"
+    {
         return (prog, move args)
     }
     if args.len() == 0u64 {
@@ -47,10 +54,30 @@ pub fn main() {
         provide { std.sys.Host, PosixSys } {
             run_read_image(rest)
         }
+    } else if sub == "desktop-fields" {
+        provide { std.sys.Host, std.os.Libc, PosixSys } {
+            run_desktop_fields(rest)
+        }
+    } else if sub == "track-command" {
+        provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, PosixSys } {
+            run_track_command(rest)
+        }
+    } else if sub == "desktop-chrome" {
+        provide { std.sys.Host, std.os.Libc, PosixSys } {
+            run_desktop_chrome(rest)
+        }
+    } else if sub == "desktop-session" {
+        provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, PosixSys } {
+            run_desktop_session(rest)
+        }
+    } else if sub == "desktop-ready" {
+        provide { std.sys.Host, std.os.Libc, PosixSys } {
+            run_desktop_ready(rest)
+        }
     } else {
         provide { std.sys.Host } {
             if sub.len() == 0u64 {
-                std.sys.Stdio.eprintln("usage: cloud-agent-guest <workspace-files|read-image> [args...]")
+                std.sys.Stdio.eprintln("usage: cloud-agent-guest <workspace-files|read-image|desktop-fields|track-command|desktop-session|desktop-chrome|desktop-ready> [args...]")
             } else {
                 std.sys.Stdio.eprintln("unknown subcommand: ${sub}")
             }

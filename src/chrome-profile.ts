@@ -171,7 +171,7 @@ export class SandboxProfile {
       const close = await this.#machine.exec([
         "sh",
         "-c",
-        `if [ -d /run/desktop ]; then exec timeout 15 flock /run/desktop/lock python3 -I -c "$1" close "$2"; fi`,
+        `if [ -d /run/desktop ]; then if [ -x /usr/local/sbin/desktop-chrome ]; then exec timeout 15 flock /run/desktop/lock /usr/local/sbin/desktop-chrome close "$2"; fi; exec timeout 15 flock /run/desktop/lock python3 -I -c "$1" close "$2"; fi`,
         "close-chrome",
         browser,
         DIRECTORY,

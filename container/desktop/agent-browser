@@ -9,6 +9,9 @@ for arg do
   esac
 done
 if [ -n "$session" ]; then
+  if [ -x "${0%/*}/desktop-session" ]; then
+    exec "${0%/*}/desktop-session" "$@"
+  fi
   exec /usr/bin/python3 -I "${0%/*}/desktop-session.py" "$@"
 fi
 exec /usr/local/bin/agent-browser "$@"

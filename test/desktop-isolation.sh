@@ -2,7 +2,11 @@
 # Runs in a fresh test agent, with its own desktop and Chrome profile. $1 names the part: startup, routes or shutdown.
 set -euo pipefail
 profile=$HOME/.config/desktop-chrome
-owner=(python3 -I /usr/local/sbin/desktop-chrome.py)
+if [ -x /usr/local/sbin/desktop-chrome ]; then
+  owner=(/usr/local/sbin/desktop-chrome)
+else
+  owner=(python3 -I /usr/local/sbin/desktop-chrome.py)
+fi
 other=$(mktemp -d)
 google-chrome-stable --headless --no-sandbox --no-first-run --user-data-dir="$other" --remote-debugging-port=0 about:blank </dev/null >"$other/browser.log" 2>&1 &
 headless=$!
@@ -37,8 +41,12 @@ SH
   printf '#!/bin/sh\nexit 1\n' >"$other/bin/npm"
   chmod +x "$other/bin/"*
   BASH_ENV= checks="$other/checks" PATH="$other/bin:$PATH" agent-browser get url >/dev/null
-  [[ $(wc -l < "$other/checks") == 1 ]]
-  grep -q 'desktop-chrome.py ready ' "$other/checks"
+  if [ -x /usr/local/sbin/desktop-ready ]; then
+    [[ ! -s "$other/checks" ]]
+  else
+    [[ $(wc -l < "$other/checks") == 1 ]]
+    grep -q 'desktop-chrome.py ready ' "$other/checks"
+  fi
   check
   [[ "$pid" == "$old" ]]
   mkdir "$other/stale"

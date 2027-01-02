@@ -8,6 +8,9 @@ LOGS=/var/log/desktop
 umask 077
 export HOME=${HOME:-/root} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/desktop/xdg} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+if [ $# -eq 0 ] && [ -x /usr/local/sbin/desktop-ready ]; then
+  /usr/local/sbin/desktop-ready && exit 0
+fi
 mkdir -p "$STATE" "$LOGS" "$XDG_RUNTIME_DIR"
 # Programs leave core dumps and other files in the folder they start in, which would otherwise be the agent's.
 cd "$LOGS"
@@ -33,7 +36,11 @@ run() {
 
 # Chrome opens no debugging port on its default profile.
 profile=$HOME/.config/desktop-chrome
-browser=(python3 -IS /usr/local/sbin/desktop-chrome.py)
+if [ -x /usr/local/sbin/desktop-chrome ]; then
+  browser=(/usr/local/sbin/desktop-chrome)
+else
+  browser=(python3 -IS /usr/local/sbin/desktop-chrome.py)
+fi
 
 chrome_ready() {
   "${browser[@]}" ready "$profile" && curl -fsS http://127.0.0.1:9222/json/version
