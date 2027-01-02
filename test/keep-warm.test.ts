@@ -183,10 +183,9 @@ function setUp(pays: number, provider = "anthropic") {
     tools: "",
     prompt: 1000,
   };
-  const chat = { last: asked, isBusy: false, isHit: true, renewals: 0 };
+  const chat = { last: asked, isHit: true, renewals: 0 };
   const warm = new KeepWarm({
     last: () => chat.last,
-    isBusy: async () => chat.isBusy,
     pays: async (renewals) => renewals < pays,
     renew: async () => {
       chat.renewals += 1;
@@ -220,17 +219,13 @@ it("renews five minutes before the hour is over, as often as it pays, then lets 
   expect(jobs.size).toBe(0);
 });
 
-it("waits for the latest answer, and while the agent is at work", async () => {
+it("waits for the latest answer", async () => {
   const { chat, warm, until } = setUp(1);
   await warm.arm();
   chat.last = { ...chat.last, at: NOW + 30 * MINUTE };
   await until(1);
   expect(chat.renewals).toBe(0);
   expect(jobs.get("keep-warm")).toBe(NOW + 85 * MINUTE);
-  chat.isBusy = true;
-  await until(1.45);
-  expect(chat.renewals).toBe(0);
-  chat.isBusy = false;
   await until(24);
   expect(chat.renewals).toBe(1);
 });

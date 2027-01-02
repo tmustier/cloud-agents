@@ -151,6 +151,12 @@ export function missedOf(
   return { times: 1, tokens, cost: Math.max(0, tokens * (paid - cached)) };
 }
 
+/** What a chat's cache belongs to. */
+export const modelKey = (
+  { provider, id }: Pick<Model<Api>, "provider" | "id">,
+  thinking: string | undefined,
+): string => `${provider}/${id} ${thinking ?? "off"}`;
+
 function sentOf(
   { provider, id }: Model<Api>,
   { messages }: Pick<TranscriptContext, "messages">,
@@ -168,7 +174,7 @@ function sentOf(
     session,
     at,
     provider,
-    model: `${provider}/${id} ${thinking ?? "off"}`,
+    model: modelKey({ provider, id }, thinking),
     start: messages.find(({ role }) => role !== "system")?.timestamp,
     pictures: leftOutIn(messages),
     instructions: digestOf(instructions),

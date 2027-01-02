@@ -296,7 +296,7 @@ import type { PlanLimits } from "./plan-limits";
 import { blockingCompaction, providerWithBriefSummaries } from "./brief-summaries";
 import { shareOf } from "./keep-warm";
 import { KeepWarm } from "./keep-warm-jobs";
-import { CacheMisses, RENEWAL } from "./miss-counter";
+import { CacheMisses, modelKey, RENEWAL } from "./miss-counter";
 import { StartingContexts } from "./starting-context";
 import type { StartingContext } from "./context-parts";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
@@ -1015,7 +1015,6 @@ export class Agent extends DurableObject<Env> {
     });
     this.keepWarm = new KeepWarm({
       last: () => this.#cacheMisses.last,
-      isBusy: async () => (await this.#live()).live?.run !== undefined,
       pays: (renewals) => this.#renewalPays(renewals),
       renew: () => this.#renewCache(),
     });
@@ -7785,7 +7784,10 @@ export class Agent extends DurableObject<Env> {
     }
     const { pi, model, thinking } = chat;
     const reasoning = thinking === "off" ? undefined : thinking;
-    if (!isCacheWarmingReplayable(model, { reasoning })) {
+    if (
+      modelKey(model, reasoning) !== this.#cacheMisses.last?.model ||
+      !isCacheWarmingReplayable(model, { reasoning })
+    ) {
       return false;
     }
     const [provider, conversation] = await Promise.all([
