@@ -16,6 +16,7 @@ import {
 import { answerRoom } from "./answer-room.ts";
 import { loadedBytes } from "./antigravity/conversation.ts";
 import { ANTIGRAVITY } from "./antigravity/sign-in.ts";
+import { rareToolsText } from "./rare-tools.ts";
 
 /** The connections an agent has, which of them don't work, and what they offer. */
 export type AgentConnections = {
@@ -37,11 +38,11 @@ const AGY_OTHER_BYTES = 2500;
 export function toolSearch(
   now: () => AgentConnections,
   again: () => Promise<AgentConnections>,
+  rare: ReadonlyArray<Pick<ToolRegistration, "name" | "description">> = [],
 ): Extension {
   const search: ToolRegistration = {
     name: TOOL_SEARCH_TOOL_NAME,
-    description:
-      'Finds the tools of your owner\'s connections, and others that you weren\'t given upfront, and loads them for your next call. Name the connection and what you want to do ("linear create issue"), or tools by their full names ("gmail__get_thread gmail__reply"), which loads exactly those. What is loaded is sent with every request from then on, so it loads the best matches and only names the rest.',
+    description: `Finds the tools of your owner's connections, and others that you weren't given upfront, and loads them for your next call. Name the connection and what you want to do ("linear create issue"), or tools by their full names ("gmail__get_thread gmail__reply"), which loads exactly those. What is loaded is sent with every request from then on, so it loads the best matches and only names the rest.${rareToolsText(rare)}`,
     parameters: {
       type: "object",
       properties: {
@@ -115,7 +116,7 @@ export function toolSearch(
         ...(chosen.length + already.size + near.length > 0
           ? []
           : [
-              `No tool matches. Tools can be found of ${[...new Set(all.flatMap(({ name, deferred }) => (deferred === true ? [connectionOf(name)] : [])))].join(", ") || "no connection"}; a search that names one looks among its tools.`,
+              `No tool matches. Tools can be found of ${[...new Set(all.flatMap(({ name, deferred }) => (deferred === true && name.includes("__") ? [connectionOf(name)] : [])))].join(", ") || "no connection"}; a search that names one looks among its tools.`,
             ]),
       ].join("\n\n");
       return {

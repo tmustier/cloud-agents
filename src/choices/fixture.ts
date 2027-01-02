@@ -1,3 +1,4 @@
+import type { ToolCase } from "./tools";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
 export const CASES = [
@@ -26,7 +27,7 @@ export function isLateCase(task: Case, repeat: Variant): task is LateCase {
 }
 export type Trial = {
   late?: true;
-  task: Case;
+  task: Case | ToolCase;
   variant: Variant;
   before: boolean;
   model: (typeof MODELS)[number];

@@ -96,6 +96,45 @@ export function toolTable(result: QueryResult, room: AnswerRoom): string {
   return all;
 }
 
+/** What the events of `sandbox_events` and `app_events` hold, told in the first answer that names the table. */
+export const TABLE_NOTES = {
+  sandbox_events: `sandbox_events: each agent's sandbox, kept for good since 28 December 2026. Cloudflare instance prefixes: compact 2 GiB, small 3, medium 4, big 6, large 8 (4 CPUs each), huge 16 (8 CPUs). Events and their details: started: reason, from, totalMs, restoreMs, memoryMib, diskMb, preferred (own and project), cpu (the processor's name) and, on Cloudflare, location (where the machine is). ready: networkMs the machine waited for its network, projectMs after the start. kb: kbMs to load the knowledge base on first use and kbBytes downloaded (0 when the machine had it; older versions logged these in ready). usage, at each backup: peakAnon (most bytes programs held), diskUsed, oomKills, moveTo and causes when too small; cpuFullSeconds and cpuHalfSeconds: how long commands kept every CPU busy, and over half of them, in spells of a minute or more. stopped: why, lost when it ended by itself, with Cloudflare's reason; missing for those before 29 December 2026, or when the agent's object restarted meanwhile. Group by agent_id and details.startedAt, taking max oomKills and max allocationUsd (memory and disk up to that sample or stop).`,
+  app_events: `app_events: what happened in the owner's page on their devices, each kept for 30 days since 30 December 2026, for finding out why the page misbehaved; the page_use tool (tool_search loads it) sums up from it how they use the page. It holds no text they wrote and no names. A visit is one opening of the page; path is its address; build is the page's script and release the Worker's. kind: opened (the device, how long loading took, the layout), brought back, put away, last visit was cut off (an app that was ended while in use), went and arrived (ms until the place was drawn), focused, left and wrote (keys, how many deleted, how many drawn slowly, the longest), room (the space the keyboard leaves: left is visualViewport.height, which iOS can misreport until the app ends once the device was turned: 0 or less, or all but the bar above the keys; pageHeight is what the page went by), turned (the device, on its side or back), page moved (iOS scrolled the page), odd (what looked wrong, with the whole layout), tapped (isUnheard when no press or navigation followed on a surface that expects one), swiped, held, clicked (a press without a touch), did (what took effect at the Worker), decided and took back (what is held for its undo), key (a shortcut's command), late lift (a tap that the page first took for a hold: ms the finger was down, how late the page heard), lost lift (a press or swipe whose end the page never heard: by what it knew instead; stillness is a swipe of which it heard nothing for two seconds, so the finger may also have rested), slow frames, slow press, busy, slow answer, answers (for each request path: how many, mean ms, longest ms), refused, unreachable, stream ended, error, unhandled, page broke. news in clicked, and in a finger's events that came late, lists the pointer, touch and mouse events before it: type, pointer type, ms from then by the event's own clock, ms it came late. Since 1 January 2027 control in tapped, clicked, held, swiped and wrote is the control's name by the page's source, such as focus-view/Card Archive, and by in went is what led there: tap, hold, swipe, click, key, back or page, for the page by itself. Before that, tapped has the time 400 ms after the lift and the path the tap led to. Start with kind = 'odd' and 'error', then read all of that visit around that time.`,
+} as const;
+
+export type NotedTable = keyof typeof TABLE_NOTES;
+
+const NOTED_TABLES: ReadonlyArray<NotedTable> = ["sandbox_events", "app_events"];
+
+/** The tables of `TABLE_NOTES` that `query` names. */
+export const notedTablesIn = (query: string): Array<NotedTable> =>
+  NOTED_TABLES.filter((table) => new RegExp(`\\b${table}\\b`, "i").test(query));
+
+/** What an answer adds about the tables that `query` names, and which have been told. */
+export type TableNotes = { text: string; shown: Array<string> };
+
+/** What an answer adds for the tables `query` names that `shown` lacks, and the tables shown after it. */
+export function tableNotes(query: string, shown: ReadonlyArray<string>): TableNotes {
+  const fresh = notedTablesIn(query).filter((table) => !shown.includes(table));
+  return {
+    text: fresh.map((table) => `\n\n${TABLE_NOTES[table]}`).join(""),
+    shown: [...shown, ...fresh],
+  };
+}
+
+/** How the tables read, for the tool. */
+export const SESSIONS_TABLES = `Times are Unix milliseconds (datetime(at / 1000, 'unixepoch')); costs are dollars at the providers' API prices, which a subscription doesn't charge. Tables:
+- agents(agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at, archived_at, cost, target, sandbox): target is sandbox or runner:<id>; sandbox is the latest running flag of that machine (1 or 0).
+- messages(agent_id, entry, seq, kind, at, role 'user'|'assistant'|'tool_result', source, author, model, text, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, stop_reason, error, tool_call_id, tool_name, is_error, duration_ms): a user message's source is user, agent, child_result, schedule, webhook or another; duration_ms is how long the model call or the tool took; kind pi.compaction is a summary that replaced what came before, with what writing it took since 31 December 2026.
+- tool_calls(agent_id, entry, call_id, name, arguments JSON, at): its result is the message with the same agent_id and tool_call_id = call_id.
+- feedback(agent_id, entry, call_id, at, kind 'snag'|'blocker'|'missing', surface, note, wanted, context, repo, target, revision, model, thinking, speed, context_tokens, context_window): what got in agents' way, in their words (papercuts, before 29 December 2026). entry is the tool result, revision the Worker build.
+- turns(agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds, model_calls, tool_results, cost): one per message an agent received, until the next.
+- sandbox_events(agent_id, at, event, instance, details JSON): each agent's machine: started, ready, kb, usage (peakAnon, diskUsed, oomKills), stopped.
+- app_events (a view; at, kind, path, details JSON, visit, device, build, release, received_at): what happened in the owner's page on their devices.
+The first answer that names sandbox_events or app_events says what their events and details hold.
+Indexes: messages by (agent_id, entry, seq), (agent_id, at), (at), (agent_id, tool_call_id), and user messages by at; tool_calls by (agent_id, entry, call_id) and (agent_id, call_id); turns by (agent_id, first_entry). agent_id LIKE 'abc%', with the first characters of an id in lowercase, uses them too. Other filters, such as tool_name = 'bash' or text LIKE '%word%', read every row, and a subquery read again for each row of the outer query reads them each time.
+Tool results over 4,000 characters are whole for 7 days, then keep their first 600 and last 400 characters around a note naming agent, entry and message; an answer fetches up to 200 of them whole from the transcripts, but LIKE, LENGTH and substr see only what is kept. Texts over 100,000 characters are cut. Messages and tool calls older than 28 days, or the oldest past 6 GB, move to the archive of older months, with every text whole (query it with archive); the other tables stay, and feedback keeps only reports whose result is still here. Transcripts keep every entry.`;
+
 /** How the tables read, for the tool and the CLI. */
 export const SESSIONS_SCHEMA = `Tables (times are Unix milliseconds; datetime(at / 1000, 'unixepoch') reads one):
 - agents(agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at, archived_at, cost, target, sandbox). target is sandbox or runner:<id>; sandbox is the latest reported running flag (1 or 0) for that environment, not a connection history.

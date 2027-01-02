@@ -21,15 +21,19 @@ import { lateFixture } from "./late";
 import type { Fixture, Reply, Trace, Trial } from "./fixture";
 import { gmail, mailCatalog, mailFixture } from "./mail";
 import { previewFixture } from "./preview";
-import { baseline } from "./surface";
+import { baseline, parseSurface } from "./surface";
 import type { ChoiceSurface } from "./surface";
 import { switchFixture } from "./switch";
+import after from "./tools-after.json";
+import before from "./tools-before.json";
+import { isToolCase, TOOL_CASES, toolFixture, toolRegistry } from "./tools";
+import type { ToolCase } from "./tools";
 
 export function parseTrial(raw: unknown): Trial | undefined {
   if (!isJsonObject(raw) || Object.keys(raw).length !== (raw["late"] === true ? 5 : 4)) {
     return undefined;
   }
-  const task = CASES.find((one) => one === raw["task"]);
+  const task = [...CASES, ...TOOL_CASES].find((one) => one === raw["task"]);
   const model = MODELS.find((one) => one === raw["model"]);
   const { before } = raw;
   const variant = VARIANTS.find((one) => one === raw["variant"]);
@@ -38,12 +42,15 @@ export function parseTrial(raw: unknown): Trial | undefined {
   }
   const trial = { task, model, before, variant };
   if (raw["late"] === true) {
-    return isLateCase(task, variant) ? { ...trial, late: true } : undefined;
+    return !isToolCase(task) && isLateCase(task, variant) ? { ...trial, late: true } : undefined;
   }
   return trial;
 }
 
 async function fixture({ task, variant, before, late }: Omit<Trial, "model">): Promise<Fixture> {
+  if (isToolCase(task)) {
+    return toolFixture(task);
+  }
   if (late) {
     if (!isLateCase(task, variant)) {
       throw new Error("Unknown late-job trial");
@@ -217,12 +224,28 @@ function trialRegistry(
   return registry;
 }
 
+const toolsBefore = parseSurface(before);
+// The tools of the release after this one, so that agents are tried with them before they are sent to every agent.
+const toolsAfter = parseSurface(after);
+
+function toolTrial(task: ToolCase, trial: Trial, results: Map<string, Reply>) {
+  const f = toolFixture(task);
+  return {
+    f,
+    registry: toolRegistry(trial.before ? toolsBefore : toolsAfter, trial.variant, f, results),
+  };
+}
+
 export async function runTrial(trial: Trial, live: ChoiceSurface, models: Models) {
-  const surface = trial.before ? baseline(live) : live;
-  const f = await fixture(trial);
   const results = new Map<string, Reply>();
   const storage = new MemoryStorage();
-  const registry = trialRegistry(surface, trial, f, results);
+  const { f, registry } = isToolCase(trial.task)
+    ? toolTrial(trial.task, trial, results)
+    : await (async () => {
+        const surface = trial.before ? baseline(live) : live;
+        const f = await fixture(trial);
+        return { f, registry: trialRegistry(surface, trial, f, results) };
+      })();
   const pi = await Harness.open(
     storage,
     { models, registry, settings: { steeringMode: "all" } },

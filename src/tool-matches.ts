@@ -161,7 +161,7 @@ export function withinBytes<T extends Tool>(
   return chosen;
 }
 
-export const lineOf = ({ name, description }: Tool): string => {
+export const lineOf = ({ name, description }: Pick<Tool, "name" | "description">): string => {
   const [first = ""] = description
     .trim()
     .replace(/\]\s+/, "] ")

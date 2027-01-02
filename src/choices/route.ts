@@ -4,6 +4,7 @@ import { modelProviders } from "../models";
 import { MODELS } from "./fixture";
 import { parseTrial, runTrial, trialInstructions } from "./run";
 import { hasReference } from "./surface";
+import { isToolCase } from "./tools";
 import type { ChoiceSurface } from "./surface";
 
 declare const WORKER_REVISION: string;
@@ -69,7 +70,7 @@ export async function choiceRequest(
     });
     models.setProvider(provider);
     const surface = await publicSurface();
-    if (trial.before && !hasReference(surface)) {
+    if (trial.before && !isToolCase(trial.task) && !hasReference(surface)) {
       return new Response("Historical reference changed", { status: 409 });
     }
     const result = await runTrial(trial, surface, models);
