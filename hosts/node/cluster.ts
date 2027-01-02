@@ -20,7 +20,7 @@ type Seen = { address: string; beat: number; at: number; isLeaving: boolean };
  * Who is there. Each server writes a sign of life to one log, and takes for silent whoever it saw none from for a
  * while, by its own clock. Being wrong about that costs a moment and no data: what an object stores decides who has it.
  */
-export async function servers(log: Log, self: Peer, ended: (why: Error) => void) {
+export async function servers(log: Log, self: Peer, ended: (why: Error) => void, reaches: (peer: Peer) => Promise<boolean>) {
   const seen = new Map<string, Seen>();
   const gone = new Set<string>();
   const suspects = new Set<string>();
@@ -90,6 +90,14 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void)
     }
   };
   await round();
+  // Those that ended before this one started are found out now, and not by their silence.
+  await Promise.all(
+    [...seen].map(async ([id, { address }]) => {
+      if (id !== self.id && !(await reaches({ id, address }))) {
+        suspects.add(id);
+      }
+    }),
+  );
   void (async () => {
     for (;;) {
       await rest(BEAT_MS);
@@ -115,6 +123,18 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void)
     },
     /** It didn't answer, which is sooner news than its silence. */
     suspect: (id: string) => void suspects.add(id),
+    /** Whether it is there, by asking it: for a decision that its signs of life are too old for. */
+    answers: async (peer: Peer) => {
+      const one = seen.get(peer.id);
+      if (peer.id === self.id || one === undefined || isSilent(peer.id, one)) {
+        return peer.id === self.id;
+      }
+      if (await reaches(peer)) {
+        return true;
+      }
+      suspects.add(peer.id);
+      return false;
+    },
     gone: (id: string) => inTurn(() => tell({ gone: id })),
     leave: () => {
       isLeaving = true;

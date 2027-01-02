@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as rest } from "node:timers/promises";
-import { callAt, keyOf } from "./calls.ts";
+import { callAt, keyOf, reaches } from "./calls.ts";
 import { directory, fallsTo, servers } from "./cluster.ts";
 import { diskBlobs, diskObjects, wakesIn } from "./disk.ts";
 import { loggedObjects, type Peer } from "./logged.ts";
@@ -60,10 +60,10 @@ export async function place(
     process.exit(75);
   };
   const logged = loggedObjects(join(folder, "objects"), log, self);
-  const all = await servers(log, self, ended);
+  const key = keyOf(state, env["STATE_SECRET"] ?? "", prefix);
+  const all = await servers(log, self, ended, (peer) => reaches(peer, key));
   const who = directory(log, self);
   const wakes = wakesIn(await logged.open(`wake/${self.id}`, ended));
-  const key = keyOf(state, env["STATE_SECRET"] ?? "", prefix);
   const others: Others = {
     self,
     askFor: async (of) => {
@@ -90,7 +90,7 @@ export async function place(
     took: who.took,
     freed: who.freed,
   };
-  const mayTake = async (holder: Peer) => holder.id === self.id || !(await all.isAlive(holder.id));
+  const mayTake = async (holder: Peer) => holder.id === self.id || !(await all.isAlive(holder.id)) || !(await all.answers(holder));
   const objects: Objects = { open: (name, lost) => logged.open(name, lost, mayTake), wakes, others };
 
   const adopting = new Set<string>();

@@ -94,6 +94,10 @@ handle = async (incoming, outgoing) => {
   const gone = new AbortController();
   outgoing.once("close", () => outgoing.writableFinished || gone.abort());
   try {
+    if (incoming.url === "/__host/alive" && isFromPeer(incoming)) {
+      outgoing.writeHead(204).end();
+      return;
+    }
     const response: Response =
       incoming.url === "/__host/call" && isFromPeer(incoming)
         ? await answerOf(async () => host.serve(decoded(await bodyOf(incoming))))

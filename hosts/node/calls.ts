@@ -61,6 +61,16 @@ export const decoded = (bytes: Uint8Array): Call => {
   return { ...call, args: call.args.map(fromWire) };
 };
 
+// agent-default (not a user rule): 2027-01-02
+const REACHED_WITHIN_MS = 2000;
+
+/** Whether `peer` answers at all. Asked before an object is taken from a server that gave a sign of life not long ago. */
+export const reaches = (peer: Peer, key: string): Promise<boolean> =>
+  plainFetch(`${peer.address}/__host/alive`, { headers: { [KEY]: key }, signal: AbortSignal.timeout(REACHED_WITHIN_MS) }).then(
+    (answer) => answer.status === 204,
+    () => false,
+  );
+
 /** Makes `call` on `peer`. */
 export async function callAt(peer: Peer, key: string, call: Call): Promise<Any> {
   const [first] = call.args;
