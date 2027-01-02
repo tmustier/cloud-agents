@@ -4,16 +4,13 @@ const MOST_WAIT_MS = 15_000;
 
 export const NO_CONNECTION = "Waiting for a connection";
 
-/** Hears why something is not on its way; undefined once it is again. */
 export type HearWaits = (why: string | undefined) => void;
 
 const named = (error: unknown, name: string): boolean =>
   error instanceof Error && error.name === name;
 
-/**
- * Whether a request may have arrived all the same, as when a phone puts the page to sleep before the answer: iOS then
- * ends the fetch with an AbortError that no signal of the page's gave.
- */
+// iOS ends a fetch with an AbortError of its own when it suspends the page before the answer, so such a request may
+// have arrived all the same.
 /** The Worker turned something away for a while, such as while GitHub's limit is used up: sending it again later can work. */
 export class ForNow extends Error {
   override name = "ForNow";
@@ -22,14 +19,12 @@ export class ForNow extends Error {
 export const isLost = (error: unknown): boolean =>
   error instanceof TypeError || named(error, "TimeoutError") || named(error, "AbortError");
 
-/** How long to wait before each next try. */
 export function* waitTimes(): Generator<number, never> {
   for (let wait = FIRST_WAIT_MS; ; wait = Math.min(wait * 2, MOST_WAIT_MS)) {
     yield wait;
   }
 }
 
-/** Until the page is visible and the connection may be back, or `signal` is aborted. */
 export async function nextChance(ms: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   await new Promise<void>((resolve) => {

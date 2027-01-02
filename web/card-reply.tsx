@@ -29,7 +29,6 @@ const CONTROLS =
 
 export type BeginReply = (id: string) => ReplyHandle;
 
-/** Sends to `agent` what was written on its card, as its chat would, which shows it on its way. */
 async function deliver(
   { id, asks = [] }: AgentRow,
   { text, files, brings, key, ready, written }: Sent,
@@ -81,7 +80,6 @@ async function deliver(
 
 export const hasBegunReply = (id: string): boolean => toSend(storedDraft(id)).text !== "";
 
-/** The line at the foot of a card that opens its message box. */
 export function ReplyLine({
   agent,
   answersInWords = false,
@@ -89,10 +87,8 @@ export function ReplyLine({
   onTalk,
 }: {
   agent: AgentRow;
-  /** Whether it is also where a question is answered in other words than its options. */
   answersInWords?: boolean;
   onOpen: () => void;
-  /** Opens it to dictate. */
   onTalk: () => void;
 }) {
   return (
@@ -120,7 +116,6 @@ export function ReplyLine({
   );
 }
 
-/** The message box of the agent's chat, on its card. */
 export function ReplyBox({
   agent,
   answers,
@@ -134,14 +129,10 @@ export function ReplyBox({
   agent: AgentRow;
   answers: LiveAnswers;
   beginReply: BeginReply;
-  /** Takes the card away as the message goes; without `isGone` it is back. */
   dismiss: (isGone?: boolean) => void;
-  /** Whether it is being written in, rather than only there for what was begun. */
   isReplying: boolean;
-  /** Set when it opens to dictate. */
   talkRef: RefObject<boolean>;
   onReply: () => void;
-  /** Told once nothing is written in it any more, and whether something else in it is in use, such as its `+`. */
   onRest: (isInUse: boolean) => void;
 }) {
   const actions = useRef<ComposerActions<MessageChip>>(null);
@@ -172,7 +163,7 @@ export function ReplyBox({
     const held = ({ target }: PointerEvent) => {
       isHeld = element.contains(elementOf(target));
     };
-    // A finger that scrolls the card to read it again makes no `pointerup`.
+    // A touch that scrolls the card ends with `pointercancel`, not `pointerup`.
     const pressed = ({ target }: PointerEvent) => {
       letGoOf();
       const at = elementOf(target);
@@ -187,7 +178,7 @@ export function ReplyBox({
       usedAt = isHeld ? performance.now() : usedAt;
       isHeld = false;
     };
-    // The tick above an iPhone's keyboard takes the focus away and tells the page of no press.
+    // The Done button above an iPhone's keyboard blurs the field without a press event.
     const left = ({ target }: FocusEvent) => {
       const text = elementOf(target);
       if (text?.matches("[role='textbox']") !== true) {
@@ -195,7 +186,7 @@ export function ReplyBox({
       }
       const isForButton = isHeld || performance.now() - usedAt < SHUT_MS;
       soon(() => {
-        // An app that is put away keeps what has its focus.
+        // iOS keeps the focus on a field while the app is in the background.
         if (document.activeElement !== text) {
           latest.current(isForButton || isSpokenTo());
         }

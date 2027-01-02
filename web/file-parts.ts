@@ -4,9 +4,8 @@ import { fetchForOwner } from "./owner.ts";
 export const PART = 500_000;
 // agent-default (not a user rule): 2026-12-30 — up to this size, all of a file is fetched while its beginning shows.
 const MOST_AHEAD = 20_000_000;
-/** How much comes with the first request for any file. */
 export const STARTED = 2 * PART;
-// agent-default (not a user rule): 2026-12-30 — how long it waits before it asks again for a part that didn't come.
+// agent-default (not a user rule): 2026-12-30 — how long before a part that didn't arrive is requested again.
 const AGAIN_MS = 2000;
 // agent-default (not a user rule): 2026-12-30 — how often it asks for one part, about half a minute's worth.
 const TRIES = 15;
@@ -14,13 +13,10 @@ const TRIES = 15;
 export type FileParts = {
   size: number;
   read: (begin: number, end: number, signal: AbortSignal) => Promise<Uint8Array>;
-  /** Fetches all of it unless it is large: one part after another, so that a page someone scrolls to needn't wait for them. */
   readAhead: (signal: AbortSignal) => Promise<void>;
-  /** How much of it is there, in bytes. */
   arrived: () => number;
 };
 
-/** Fetches the file at `url` in parts, each once. `start` brings its first `STARTED` bytes. */
 export function partsOf(url: string, size: number, start: Promise<Uint8Array>): FileParts {
   let arrived = 0;
   const beginning = start.then(
@@ -37,7 +33,6 @@ export function partsOf(url: string, size: number, start: Promise<Uint8Array>): 
   const fetchPart = async (index: number, signal: AbortSignal): Promise<Uint8Array> => {
     const from = index * PART;
     const to = Math.min(from + PART, size);
-    // Someone who left before it was there comes back to a file without it.
     const begun = to <= STARTED ? await beginning : undefined;
     if (begun !== undefined) {
       return begun.subarray(from, to);
@@ -56,7 +51,7 @@ export function partsOf(url: string, size: number, start: Promise<Uint8Array>): 
           }
         }
       } catch {
-        // The connection went, and may come back.
+        // The connection dropped; the next try may work.
       }
       signal.throwIfAborted();
       if (tries === TRIES) {

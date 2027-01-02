@@ -3,7 +3,6 @@ import { useListWrites } from "./list-writes.ts";
 import { heldKey, isActiveAction } from "./held-machine.ts";
 import { HOLD_MS, useHeld } from "./held.tsx";
 
-/** A press on the same watch or schedule in the chat and on Scheduled is one press, with one Undo. */
 export function useEndings(agent: string) {
   const writes = useListWrites();
   const { actions, press } = useHeld();

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-/** Its first lines, and all of it on a press. */
 export function Clipped({
   children,
   compact = false,

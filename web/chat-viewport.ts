@@ -1,12 +1,3 @@
-/**
- * Explicit scroll/viewport mode for a chat transcript:
- * - `following`: pinned to the live end (optionally framing an open question via `atAsk`)
- * - `holding`: pinned to the start of an answer that is longer than the screen, until the reader moves
- * - `reading`: detached from the end while reading earlier content (`showToEnd` controls the jump-to-end arrow)
- * - `jumping`: seeking a specific message `#m<target>` until it arrives
- *
- * Illegal combinations (`atEnd && away`, `atAsk && isJumping`) are unrepresentable.
- */
 export type ChatViewportMode =
   | { readonly kind: "following"; readonly atAsk: boolean }
   | { readonly kind: "holding"; readonly showToEnd: boolean }
@@ -16,7 +7,6 @@ export type ChatViewportMode =
 export const FOLLOWING_END: ChatViewportMode = { kind: "following", atAsk: false };
 export const FOLLOWING_ASK: ChatViewportMode = { kind: "following", atAsk: true };
 
-/** At the start of an answer, which `showToEnd` says goes on below. */
 export const holdViewport = (showToEnd: boolean): ChatViewportMode => ({
   kind: "holding",
   showToEnd,
@@ -38,7 +28,6 @@ export const isAtAskMode = (mode: ChatViewportMode): boolean =>
 
 export const isHoldingMode = (mode: ChatViewportMode): boolean => mode.kind === "holding";
 
-/** Whether the page places the chat by itself as it grows. */
 export const isPinnedMode = (mode: ChatViewportMode): boolean =>
   isFollowingMode(mode) || isHoldingMode(mode);
 
@@ -66,7 +55,6 @@ export function sameViewportMode(a: ChatViewportMode, b: ChatViewportMode): bool
   }
 }
 
-/** Transitions when the user scrolls the transcript. */
 export function onViewportScroll(
   mode: ChatViewportMode,
   input: {
@@ -84,7 +72,6 @@ export function onViewportScroll(
   return { kind: "reading", showToEnd: !input.showsQuestionButtons };
 }
 
-/** Transitions when the user interacts with the scroller (pointer/wheel/key), detaching ask-framing. */
 export function onViewportLeaveAsk(mode: ChatViewportMode, nearEnd: boolean): ChatViewportMode {
   if (mode.kind === "following" && mode.atAsk) {
     return nearEnd ? FOLLOWING_END : { kind: "reading", showToEnd: false };
@@ -92,7 +79,6 @@ export function onViewportLeaveAsk(mode: ChatViewportMode, nearEnd: boolean): Ch
   return mode;
 }
 
-/** Transitions when a leading question appears or disappears. Never overrides `jumping` or `reading`. */
 export function onViewportLeadingAsk(
   mode: ChatViewportMode,
   hasLeadingAsk: boolean,
@@ -106,7 +92,6 @@ export function onViewportLeadingAsk(
   return hasLeadingAsk ? FOLLOWING_ASK : FOLLOWING_END;
 }
 
-/** Transitions when ResizeObserver detects the viewport is back near the end. */
 export function onViewportResizeNearEnd(
   mode: ChatViewportMode,
   nearEnd: boolean,
@@ -117,12 +102,10 @@ export function onViewportResizeNearEnd(
   return mode;
 }
 
-/** Transitions when a `#m<target>` jump finishes (either landed on the row or missing). */
 export function onViewportJumpSettled(found: boolean): ChatViewportMode {
   return found ? { kind: "reading", showToEnd: false } : FOLLOWING_END;
 }
 
-/** Transitions when the user or chat detaches from the live end to read a specific position. */
 export function detachViewport(showToEnd = false): ChatViewportMode {
   return { kind: "reading", showToEnd };
 }

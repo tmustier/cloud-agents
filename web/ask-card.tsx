@@ -8,11 +8,9 @@ export type AskCardOf<Ask extends AgentAsk> = {
   agent: AgentRow;
   ask: Ask;
   onAnswered: () => Promise<void>;
-  /** Whether it goes once skipped, so that a line on the page offers to take that back. */
   leaves: boolean;
 };
 
-/** A completed form retires its question as soon as its answer is accepted, just like Skip. */
 export function useAnswered({ agent, ask, onAnswered }: AskCardOf<AgentAsk>) {
   const { answered } = useHeld();
   return () => {
@@ -21,7 +19,6 @@ export function useAnswered({ agent, ask, onAnswered }: AskCardOf<AgentAsk>) {
   };
 }
 
-/** A question that is no choice, but something its owner does on the card, or skips. */
 export function AskCard({
   agent,
   ask,
@@ -31,7 +28,6 @@ export function AskCard({
   children,
 }: AskCardOf<AgentAsk> & {
   label: string;
-  /** What is done there, with the button that skips it. */
   children: (skip: ReactNode) => ReactNode;
 }) {
   const { id, question, why } = ask;

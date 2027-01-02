@@ -29,7 +29,6 @@ const MAY: ReadonlyArray<{ access: Access; about: string }> = [
   { access: "open", about: "Agents read and change without asking." },
 ];
 
-/** What agents may do with a connection. */
 export function AccessPicker({
   value,
   saving,
@@ -78,7 +77,6 @@ function Form({
   submit: () => Promise<void>;
   label: string;
   isReady: boolean;
-  /** For what can't be closed at its row. */
   onClose?: () => void | Promise<void>;
   children: ReactNode;
 }) {
@@ -94,7 +92,6 @@ function Form({
   );
 }
 
-/** What to call another account at a service that has one already. */
 export function AccountForm({
   title,
   add,
@@ -165,7 +162,6 @@ const NO_APP: OwnApp = { id: "", secret: "" };
 const trimmed = ({ id, secret }: OwnApp): OwnApp => ({ id: id.trim(), secret: secret.trim() });
 const isWhole = (app: OwnApp) => Object.values(trimmed(app)).every((part) => part !== "");
 
-/** The steps to the owner's own sign-in to Gmail, which sends what they approve. */
 export function SenderForm({
   id,
   setup: { redirectUri, setup },
@@ -174,7 +170,6 @@ export function SenderForm({
   give,
   onClose,
 }: {
-  /** The connection to Gmail it sends for. */
   id: string;
   setup: SenderSetup;
   typed: OwnApp | undefined;
@@ -221,7 +216,6 @@ export function SenderForm({
   );
 }
 
-/** The steps to make an app of your own at a provider, whose id and secret go in here. */
 export function OwnAppForm({
   id,
   needed,
@@ -230,7 +224,6 @@ export function OwnAppForm({
   give,
   onClose,
 }: {
-  /** The connection it is for. */
   id: string;
   needed: NeededApp;
   typed: OwnApp | undefined;
@@ -310,7 +303,6 @@ export type NewServer = {
   access: Access;
 };
 
-/** A server that is not in the directory: where it is, how to sign in to it, and what agents may do there. */
 export function ServerForm({
   taken,
   add,

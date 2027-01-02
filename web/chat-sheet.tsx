@@ -21,10 +21,8 @@ import { Sheet } from "./sheet.tsx";
 import { TopicPage } from "./topics.tsx";
 import { hasTopics, topicsLine } from "./topics-line.ts";
 
-/** A line of the sheet: what is so, more about it, and what a press does to it. */
 export type SheetLine = { value: string; about?: string | undefined; run: () => void };
 
-/** What a phone shows for a chat's More: what it runs on, in the look of the card that starts an agent, and what it used. */
 export function ChatSheet({
   isOpen,
   onOpenChange,
@@ -47,28 +45,19 @@ export function ChatSheet({
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   name: string;
-  /** Undefined for someone who can't. */
   onRename: (() => void) | undefined;
-  /** Lines under the name. */
   about: ReactNode;
   pin: { pinned: boolean; toggle: () => void } | undefined;
   project: SheetLine | undefined;
   sharing: SheetLine | undefined;
-  /** Undefined for someone who can't change the model. */
   picks: Picks | undefined;
   modelNotice: ReactNode;
-  /** Undefined until they are known. */
   figures: FigureValues | undefined;
-  /** Undefined while it can't be done. */
   onCompact: (() => void) | undefined;
-  /** What is left of the subscription. */
   plan: ReactNode;
   topics: AgentRow["topics"];
-  /** Undefined for a reader who can't write here. */
   onTopic: ((topic: AgentTopic) => void) | undefined;
-  /** The agents it started. */
   started: SheetLine | undefined;
-  /** Ends the work of this agent and those below it. */
   stop: { label: string; run: () => void } | undefined;
 }) {
   const leaveFor = (run: () => void) => () => {

@@ -21,7 +21,6 @@ import {
   unsentOf,
 } from "./unsent.ts";
 
-/** `code` is what the comment is about: the line of a diff, or the words that `place` marks in a file the agent sent. */
 export type CommentChip = {
   kind: "comment";
   id: string;
@@ -33,26 +32,17 @@ export type CommentChip = {
     file: string;
     start: number;
     end: number;
-    /** Of a PDF, from 1; `start` and `end` are then letters of that page. */
     page?: number;
-    /** A spot on that page rather than letters: how far from its left and top, from 0 to 1. */
     spot?: { x: number; y: number };
   };
-  /** Its `code` is sent as a quote rather than as code. */
   isProse?: boolean;
 };
 
-/**
- * A chip in a message: an attached file, which the server has once it has `file`, an answer quoted whole, a file the agent has, a
- * comment on a line it changed, what was picked in a live page, whose `state` lets that page draw it again, or the
- * option of a question that the words after it are about.
- */
 export type MessageChip =
   | {
       kind: "file";
       id: string;
       label: string;
-      /** The content type it was picked with. */
       type?: string;
       file?: TimelineFile;
       voice?: boolean;
@@ -116,7 +106,6 @@ export const isMessage = (value: unknown): value is Message =>
 export const fileChipsOf = (message: Message): Array<FileChip> =>
   message.flatMap((part) => (typeof part !== "string" && part.kind === "file" ? [part] : []));
 
-/** The ids of those files of `message` that the server has. */
 export const uploadedIn = (message: Message): Array<string> =>
   fileChipsOf(message).flatMap(({ file }) => (file === undefined ? [] : [file.id]));
 
@@ -125,7 +114,6 @@ export const isPicture = ({ type, file }: FileChip): boolean =>
 
 const quoted = (text: string): string => text.replaceAll(/^/gm, "> ");
 
-/** What `part` is sent as when it is a paragraph of its own. */
 function blockOf(part: Message[number]): string | undefined {
   if (typeof part === "string") {
     return undefined;
@@ -153,7 +141,6 @@ function blockOf(part: Message[number]): string | undefined {
   }
 }
 
-/** What is sent: the words with quotes as Markdown and marks where files are, and the ids of the files. */
 export function toSend(message: Message): Written {
   const files: Array<string> = [];
   let voice = false;
@@ -212,7 +199,6 @@ export function toSend(message: Message): Written {
   return { text: voice && !text ? "Listen to the attached voice message." : text, files };
 }
 
-/** A message that was sent, to write on: its files stand as chips where its text has their marks. */
 export function toWrite({ text, files }: UnreadMessage): Message {
   const loose: Array<MessageChip> = [];
   const message: Array<string | MessageChip> = [text];
@@ -242,26 +228,19 @@ export const needsAudioModel = (message: Message, model: string | undefined): bo
 const flat = (messages: ReadonlyArray<Message>): Message =>
   messages.flatMap((message, index) => (index === 0 ? message : ["\n\n", ...message]));
 
-/** `written` before what the box holds `now`. */
 export const before = (written: Message, now: Message): Message =>
   flat([written, now].filter((message) => message.length > 0));
 
 type Pending = { message: Message; key: string };
 
-/**
- * A draft as this tab keeps it. The Worker has it too once `isSaved`, and it alone keeps it when the tab is gone; until
- * then the device does. `pending` holds messages on the way, `leaving` those from an older release.
- */
 type Kept = {
   message: Message;
   revision?: string;
   edit?: string;
   isSaved: boolean;
-  /** Edits the Worker was given without an answer: it may have any of them, and the next save takes their place. */
   unanswered?: ReadonlyArray<string>;
   leaving?: Message;
   pending?: ReadonlyArray<Pending>;
-  /** Interrupted sends shown before `message` until a receipt arrives or the person edits the box. */
   offered?: ReadonlyArray<Pending>;
 };
 
@@ -277,7 +256,7 @@ const MOST_UNANSWERED = 200;
 const SAVE_MS = 700;
 // agent-default (not a user rule): 2027-01-01 — how long typing rests before drafts are written to Web Storage.
 const WRITE_MS = 250;
-/** Browsers send no more than this with a request that outlives its page. */
+// Browsers limit a `keepalive` request, which outlives its page, to 64 KiB.
 const MOST_AFTER_PAGE = 60_000;
 
 export type DraftSyncPhase =
@@ -294,7 +273,6 @@ type DraftRuntime = {
   persistedName?: string | undefined;
   saving?: Promise<void>;
   stopSaving?: AbortController;
-  /** How many other copies the Worker had once the last one here was sent or cleared. */
   left?: number;
   holds: number;
   copies: number;
@@ -413,7 +391,6 @@ function writeDeferred(key: string, current: Kept | undefined, kept: Kept): void
   runtime.flushDue = setTimeout(() => flushDraft(key), WRITE_MS);
 }
 
-/** Writes any debounced storage edit for `key` synchronously. */
 export function flushDraft(key: string): void {
   const runtime = runtimes.get(key);
   if (runtime?.dirty !== true) {
@@ -466,7 +443,6 @@ function isDraftEdit(value: unknown, path: string): value is Kept {
   );
 }
 
-/** Takes in the drafts that earlier pages could not give the Worker, including independent edits from other tabs. */
 export function adoptUnsentDrafts(): void {
   for (const [key, kept] of unsentOf(UNSENT, isKeptDraft)) {
     const name = unsavedName(key, kept);
@@ -506,7 +482,6 @@ function countCopies(key: string, count: number) {
   }
 }
 
-/** The explicit sync phase for draft `key`. */
 export function draftSyncPhaseOf(key: string): DraftSyncPhase {
   const runtime = runtimes.get(key);
   if (runtime !== undefined && runtime.holds > 0) {
@@ -568,7 +543,6 @@ function saveCompetingDrafts(): void {
   }
 }
 
-/** Serialises this tab's saves. Acknowledging a prior edit advances the base, not the current text. */
 function save(key: string): Promise<void> {
   flushDraft(key);
   const runtime = runtimeOf(key);
@@ -642,7 +616,6 @@ function saveSoon(key: string): void {
   }
 }
 
-/** Keeps what the box for `key` holds: in this tab at once, on the Worker soon. */
 export function storeDraft(key: string, message: Message, defer = false): void {
   const kept = read(key);
   const leaving = isFlying(key) ? kept?.leaving : undefined;
@@ -688,7 +661,6 @@ export function storeDraft(key: string, message: Message, defer = false): void {
   saveSoon(key);
 }
 
-/** Says in the draft for `key`, and in what is sent from it, that the server has the file of the chip `id`. */
 export function placeFile(key: string, id: string, file: TimelineFile): void {
   const place = (message: Message): Message =>
     message.map((part) =>
@@ -708,11 +680,6 @@ export function placeFile(key: string, id: string, file: TimelineFile): void {
   }
 }
 
-/**
- * Keeps the Worker's draft for `key` as it is while a message from it is sent: the Worker forgets the draft when it
- * takes the message. A save on its way is given up, so that the message needn't wait for it on a poor connection; the
- * save after the message takes the place of whatever it left. Call what this resolves to when the send has ended.
- */
 export async function holdDraft(key: string): Promise<() => void> {
   flushDraft(key);
   const runtime = runtimeOf(key);
@@ -729,7 +696,6 @@ export async function holdDraft(key: string): Promise<() => void> {
   };
 }
 
-/** Whether a message on its way still needs a chip that undo also brought back to the editor. */
 export function isFileSending(key: string, id: string): boolean {
   const active = runtimes.get(key)?.flying;
   return (
@@ -742,14 +708,9 @@ export function isFileSending(key: string, id: string): boolean {
   );
 }
 
-/** This tab’s copy of a send, including files that arrived while it waited for its turn. */
 export const pendingMessage = (key: string, id: string): Message | undefined =>
   read(key)?.pending?.find((one) => one.key === id)?.message;
 
-/**
- * Keeps `message` in this tab while it is on its way, apart from the draft, so that it is neither lost with a
- * reload nor back in the box of one that only left the chat. Call what it returns when the send has ended.
- */
 export function keepWhileSent(key: string, message: Message, id: string): () => void {
   const runtime = runtimeOf(key);
   runtime.flying.add(id);
@@ -789,7 +750,6 @@ function offer(
   return { message: messageOf(next), retry: retryOf(next)?.key };
 }
 
-/** After a reload, offer interrupted sends still missing from the transcript or queue. */
 export function recoverDraft(key: string, received: ReadonlySet<string>) {
   const kept = read(key);
   if (kept === undefined || (!kept.pending && !kept.offered)) {
@@ -811,7 +771,6 @@ export function recoverDraft(key: string, received: ReadonlySet<string>) {
   );
 }
 
-/** Keeps a retry tied to its original send if the reply was lost. */
 export function offerRetry(key: string, message: Message, id: string, alreadyShown: boolean): void {
   const kept = read(key) ?? { message: [], isSaved: true };
   offer(key, kept, [{ key: id, message }, ...(kept.offered ?? [])], kept.pending ?? []);
@@ -820,20 +779,17 @@ export function offerRetry(key: string, message: Message, id: string, alreadySho
   }
 }
 
-/** The original send, while the box still holds just that retry. */
 export function retryDraft(key: string): Pending | undefined {
   const kept = read(key);
   return kept && retryOf(kept);
 }
 
-/** The draft as this tab has it, after anything that a page which is gone was still sending. */
 export function storedDraft(key: string): Message {
   const kept = read(key);
   const draft = kept === undefined ? [] : messageOf(kept);
   return isFlying(key) || kept?.leaving === undefined ? draft : before(kept.leaving, draft);
 }
 
-/** Has `take` called with each message that comes back to the box for `key`. */
 export function takeReturned(key: string, take: (message: Message) => void): () => void {
   const runtime = runtimeOf(key);
   runtime.box = { take };
@@ -845,13 +801,11 @@ export function takeReturned(key: string, take: (message: Message) => void): () 
   };
 }
 
-/** Puts a message that could not be sent back before the draft for `key`, and in its box if one is open. */
 export function returnToDraft(key: string, message: Message): void {
   storeDraft(key, before(message, storedDraft(key)));
   runtimes.get(key)?.box?.take(message);
 }
 
-/** An untouched box can take a saved version. Switching explicitly first saves the box it leaves. */
 export async function newerDraft(
   key: string,
   accepts: () => boolean = () => true,
@@ -888,7 +842,6 @@ export async function newerDraft(
     ) {
       return undefined;
     }
-    // What another copy holds after a message went would look like that message, not sent.
     const isLeftOver =
       !next && revision === "" && runtime.left !== undefined && remote.count <= runtime.left;
     const take = !isLeftOver && accepts();
@@ -915,7 +868,6 @@ export const awaitingWriter = (): boolean =>
   [...tabNames()].some((name) => name.startsWith("waiting/"));
 let resumed: string | undefined;
 
-/** What the Worker could not be given stays in this tab, for that writer's next sign-in. */
 export function forgetSavedDrafts(owner?: string, leavesDevice = true): void {
   flushDrafts();
   resumed = undefined;
@@ -946,7 +898,6 @@ export function resumeDrafts(owner?: string): void {
   }
 }
 
-/** Gives the Worker every draft it lacks, at once. */
 export function saveDrafts(): void {
   flushDrafts();
   saveCompetingDrafts();
@@ -957,7 +908,6 @@ export function saveDrafts(): void {
   }
 }
 
-/** Takes in the drafts an earlier release kept on the device for good, and takes them off it. */
 export function adoptOldDrafts(): void {
   for (const name of namesIn(localStorage)) {
     const [kind, key] = name.split("/");
@@ -969,7 +919,7 @@ export function adoptOldDrafts(): void {
           storeDraft(key, kind === "leaving" ? before(old, kept) : before(kept, old));
         }
       } catch {
-        // What can't be read was no draft.
+        // Unreadable JSON is no draft.
       }
       localStorage.removeItem(name);
     }

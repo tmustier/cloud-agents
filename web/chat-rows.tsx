@@ -106,22 +106,15 @@ export const ChatRow = memo(function ChatRow({
 }: {
   row: Shown | Turn;
   agent: string;
-  /** Whose messages need no name. */
   reader: string | undefined;
   onQuote: ((text: string) => void) | undefined;
-  /** Undefined for a reader who can't write here. */
   onChange?: ((answered: Answered) => void) | undefined;
   going: boolean;
   whole: Whole;
-  /** The row a link to this chat names. */
   target: string | undefined;
-  /** What a message the agent has not taken yet waits for. */
   waits?: string;
-  /** The branches that the chat's last answer shows the way of. */
   landings?: ReadonlyArray<AgentLanding>;
-  /** Of an answer that a question belongs to: what stands above the question, or below it. */
   part?: AnswerPart | undefined;
-  /** Loads skipped earlier steps inside a cut-off turn fold. */
   earlierSteps?: (() => void) | undefined;
   earlierPending?: boolean;
 }) {
@@ -262,7 +255,6 @@ const Waits = ({ children }: { children: string | undefined }) =>
 const noteOf = (from: string | undefined, waits: string | undefined): string | undefined =>
   from === undefined || waits === undefined ? (from ?? waits) : `${from} · ${waits}`;
 
-/** What others wrote to the agent, once its line is open. */
 const Others = ({ text, children }: { text: string; children?: ReactNode }) => (
   <div className="turn others">
     <Answer text={text} writing={false} />
@@ -270,7 +262,6 @@ const Others = ({ text, children }: { text: string; children?: ReactNode }) => (
   </div>
 );
 
-/** What another agent wrote to this one. */
 function FromAgent({
   agent,
   from,
@@ -331,7 +322,6 @@ function Reactions({ reactions }: { reactions: ReadonlyArray<string> }) {
   );
 }
 
-/** Red once the run ended with it; the agent goes on by itself otherwise. */
 function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going: boolean }) {
   const { from, to, times } = row;
   const isOver = row.passed || !going;
@@ -359,7 +349,6 @@ function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going:
   );
 }
 
-/** What stands instead of "Working…" while the agent waits to ask its model again. */
 export function Retrying({
   retry,
 }: {
@@ -393,7 +382,6 @@ function workedFor(turn: Turn): string {
 
 const two = (value: number) => String(value).padStart(2, "0");
 
-/** `ms` as on a stopwatch, such as 6:42. */
 export function stopwatch(ms: number): string {
   const seconds = Math.floor(ms / 1000);
   const minutes = Math.floor(seconds / 60);
@@ -458,7 +446,6 @@ export const SupersededViewsContext = createContext<ReadonlyMap<string, string>>
 
 type AnswerPart = "lead" | "rest";
 
-/** What the questions of a chat showed. */
 export const AskedContext = createContext<AskedNow>(NONE_ASKED);
 
 function AnsweredThumb({
@@ -552,7 +539,6 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
   );
 }
 
-/** Every agent with those it started, by id. */
 export function nodesOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentNode> {
   const nodes = new Map<string, AgentNode>();
   const keep = (node: AgentNode) => {
@@ -582,7 +568,6 @@ function agentsByRequestId(agents: ReadonlyArray<AgentRow>): Map<string, AgentRo
   return map;
 }
 
-/** The agents a step started, behind one line when there are several. */
 function StartedAgents({
   parent,
   started,
@@ -610,10 +595,8 @@ function StartedAgents({
   );
 }
 
-/** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each, or to their page. */
 export function Below({ agent, started }: { agent: string; started: ReadonlyArray<AgentNode> }) {
   const now = useNow();
-  // As in the list: those that need their owner first, then those at work.
   const children = started.toSorted(childOrder);
   const all = children.flatMap(familyOf);
   const sign = <StartedSigns nodes={children} now={now} />;
@@ -636,7 +619,6 @@ export function Below({ agent, started }: { agent: string; started: ReadonlyArra
   );
 }
 
-/** A line for each agent: its mark, as in the list unless it `isAlone` among what the chat says, its name, what it last did and when. */
 function AgentLines({
   lines,
   isAlone = false,
@@ -695,14 +677,11 @@ export function Said({
   id?: string;
   agent?: string;
   linked?: boolean;
-  /** On its way to the agent. */
   isLeaving?: boolean;
   text: string;
-  /** What it brought, which `text` has marks for. */
   files?: ReadonlyArray<TimelineFile>;
   note?: ReactNode;
   at?: number | undefined;
-  /** The emojis the agent answered it with. */
   reactions?: ReadonlyArray<string> | undefined;
   children?: ReactNode;
 }) {
@@ -763,10 +742,8 @@ function LinkButton({ agent, id }: { agent: string; id: string }) {
   );
 }
 
-/** `text` on one line, without the signs of its Markdown. */
 export const plainWords = (text: string) => text.replaceAll(/[\s#*`>|]+/g, " ").trim();
 
-/** `text` in turns of what its author quoted and what they wrote. */
 export function quotesOf(text: string): Array<{ quoted: boolean; words: string }> {
   const parts: Array<{ quoted: boolean; words: string }> = [];
   for (const line of text.split("\n")) {
@@ -817,7 +794,6 @@ function Clock({ at }: { at: number }) {
   );
 }
 
-/** A message on its way to the agent. */
 export function Leaving({ agent, one }: { agent: string; one: Sending }) {
   const uploads = useUploads();
   const { text, brings = NO_FILES, key, waits } = one;
@@ -845,7 +821,6 @@ export function Leaving({ agent, one }: { agent: string; one: Sending }) {
   );
 }
 
-/** Words with the pictures and files that stand between them. */
 function MarkedWords({
   agent,
   pieces,
@@ -889,7 +864,6 @@ function MarkedWords({
   });
 }
 
-/** The files and pictures a message came with. */
 function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "message" }> }) {
   const pictures = Array.from({ length: row.images }, (_, index) =>
     shotOf(agent, { entry: row.entry, index }),
@@ -902,19 +876,13 @@ function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "mes
   );
 }
 
-/**
- * Where the files in `agent`'s conversation are read: on this device when they were picked here, and otherwise by way
- * of the agent when it is another member's.
- */
 function useFileUrl(agent: string | undefined): (file: TimelineFile) => string {
   const shared = useSharedAgent(agent);
   return (file) => attachmentUrl(file, shared);
 }
 
-/** Whether the current chat is a shared agent (undefined when not provided, falling back to AgentsContext). */
 export const SharedAgentContext = createContext<boolean | undefined>(undefined);
 
-/** `agent` when it is another member's, through whom its files are read. */
 function useSharedAgent(agent: string | undefined): string | undefined {
   const provided = useContext(SharedAgentContext);
   const agents = useContext(AgentsContext);
@@ -1073,10 +1041,8 @@ const PROOF: Record<ProofKind, string> = {
   leftOpen: "Left open",
 };
 
-/** What only backs the result up, and stays behind a line until someone wants it. */
 const BACKING: ReadonlySet<ProofKind> = new Set(["checked", "notChecked"]);
 
-/** An answer that hands back work: its result, what its owner may want to change or go on with, then the rest behind lines. */
 export function HandBackAnswer({
   text,
   writing,
@@ -1227,14 +1193,12 @@ function StepsRow({
 const LONG_COMMAND_MS = 5000;
 const LONG_SILENCE_MS = 60_000;
 
-/** How long a command has been running, as a clock that shows it goes on. */
 function Elapsed({ call }: { call: Call }) {
   const now = useNow();
   const ms = call.startedAt === undefined ? 0 : now - call.startedAt;
   return ms < LONG_COMMAND_MS ? null : <time>{stopwatch(ms)}</time>;
 }
 
-/** Tells a command that prints nothing for long from a page that hangs. */
 function Silence({ call }: { call: Call }) {
   const { output, startedAt, printedAt } = call;
   const now = useNow();

@@ -5,7 +5,6 @@ import type { Directory } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
-/** Shown before you look for one. */
 // agent-default (not a user rule): 2026-12-27
 const FIRST: ReadonlyArray<string> = [
   "gmail",
@@ -24,7 +23,7 @@ const FIRST: ReadonlyArray<string> = [
 
 const IS_IPHONE = /iPhone|iPad/.test(navigator.userAgent);
 
-/** Apps that open in place of their own sign-in page on an iPhone, which a page can't prevent. */
+// On an iPhone these apps open in place of their sign-in page, which a web page can't prevent.
 const TAKEN_BY_AN_APP = new Map([
   [
     "superhuman",
@@ -32,8 +31,7 @@ const TAKEN_BY_AN_APP = new Map([
   ],
 ]);
 
-/** In the logos' addresses, so that a browser that keeps the old ones for a day asks for the new. */
-const LOGOS = 2;
+const LOGOS_VERSION = 2;
 
 export function ServiceIcon({ id }: { id: string }) {
   const [isMissing, setMissing] = useState(false);
@@ -44,7 +42,7 @@ export function ServiceIcon({ id }: { id: string }) {
   ) : (
     <img
       className="logo"
-      src={`/connector-icons/${id}.png?${LOGOS}`}
+      src={`/connector-icons/${id}.png?${LOGOS_VERSION}`}
       alt=""
       loading="lazy"
       onError={() => setMissing(true)}
@@ -57,7 +55,6 @@ const has = (words: ReadonlyArray<string>, ...texts: ReadonlyArray<string>): boo
   return words.every((word) => text.includes(word));
 };
 
-/** Every service that can be connected, to look through or search. */
 export function ServiceDirectory({
   directory,
   connected,
@@ -65,10 +62,8 @@ export function ServiceDirectory({
   form,
 }: {
   directory: Directory;
-  /** The ids of those connected already, which take another account under Manage. */
   connected: ReadonlySet<string>;
   connect: (id: string) => Promise<void>;
-  /** What one of them asks for before it is connected. */
   form: (id: string) => ReactNode;
 }) {
   const [query, setQuery] = useState("");

@@ -28,7 +28,6 @@ const EMPTY = {
   runner: "This agent works on one of your own machines, so the files it changes stay there.",
 };
 
-/** Read once `isWanted`, and then again whenever `when` changes. */
 export function useChanges(id: string, when: string, isWanted: boolean) {
   const question = answers.changesOf(id);
   const {
@@ -49,7 +48,6 @@ function filesOf(changes: AgentChanges | undefined): Array<ChangedFile> {
     : [];
 }
 
-/** Lines added and removed, and whether any of it is in a repository. */
 export function changedLines(changes: AgentChanges | undefined) {
   const files = filesOf(changes);
   return {
@@ -66,7 +64,6 @@ export function changedCount(changes: AgentChanges | undefined): number {
   return filesOf(changes).length + (changes !== undefined && "more" in changes ? changes.more : 0);
 }
 
-/** What the agent sent, and what it changed. */
 export function Changes({
   agent,
   shared,
@@ -74,10 +71,8 @@ export function Changes({
   onComment,
 }: {
   agent: string;
-  /** Another member's agent, through whom its files are read. */
   shared: string | undefined;
   read: ReturnType<typeof useChanges>;
-  /** Told which file, seen from the agent's folder, and which of its lines. */
   onComment: ((path: string, comment: LineComment) => void) | undefined;
 }) {
   const { changes, problem, pending, refresh, drafts } = read;
@@ -146,7 +141,6 @@ export function Changes({
   );
 }
 
-/** What the agent sent, the newest first: its pictures, then a line for each other file. */
 function SentFiles({
   agent,
   files,

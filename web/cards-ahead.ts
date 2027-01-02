@@ -51,13 +51,11 @@ const madeFiles = (made: Made | undefined): Array<TimelineFile> => [
   ...(made?.files ?? []),
 ];
 
-/** What a question shows, the agent's pick first, as that one is in the middle. */
 function shownBy(ask: AgentAsk): Array<ShownFile> {
   const pick = ask.options.find(({ label }) => label === ask.pick)?.shows;
   return [...(pick === undefined ? [] : [pick]), ...filesIn(askedOf(ask))];
 }
 
-/** The addresses of a card's pictures and of the stills of its recordings, in the order they are seen. */
 export function picturesOn({ agent, kind }: Item): Array<string> {
   const brief = briefNow(agent.id);
   const questions = kind === "questions" ? (agent.asks ?? []) : [];
@@ -80,15 +78,12 @@ export function picturesOn({ agent, kind }: Item): Array<string> {
   return [...new Set(pictures)];
 }
 
-/** The thumbnail addresses of a card's pictures (and video stills) that Focus displays. */
 export const thumbsOn = (item: Item): Array<string> =>
   picturesOn(item).map((url) => thumbUrl(url, "thumb"));
 
-/** Whether something in view loads or plays, which then has the connection to itself. */
 const isBusy = (): boolean =>
   seenComing() > 0 || [...document.querySelectorAll("video")].some(({ paused }) => !paused);
 
-/** Calls `tell` when something in view starts or stops loading or playing. */
 function hearBusy(tell: () => void): () => void {
   const left = new AbortController();
   for (const type of ["play", "pause", "ended"]) {
@@ -101,7 +96,6 @@ function hearBusy(tell: () => void): () => void {
   };
 }
 
-/** Resolves once nothing in view has loaded or played for a moment, or `signal` aborts. */
 function quiet(signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -160,7 +154,6 @@ hearMediaClaim((src) => {
 
 onForget(abortAhead);
 
-/** Ends the picture read ahead, unless it is one of `pictures`: then a card that shows it now has a moment to take it over. */
 export function handOver(pictures: ReadonlyArray<string>): void {
   if (aheadState.phase === "idle") {
     return;
@@ -198,7 +191,6 @@ function finishAhead(stop: AbortController): void {
   }
 }
 
-/** Reads `pictures` one at a time while nothing in view needs the connection. `signal` ends it after the one underway. */
 export async function readAhead(
   pictures: ReadonlyArray<string>,
   signal: AbortSignal,
@@ -224,7 +216,6 @@ export async function readAhead(
   }
 }
 
-/** Reads what the cards say, and the chat of the current one. */
 export async function readCards(
   cards: ReadonlyArray<Item>,
   inFocus: boolean,
@@ -245,7 +236,6 @@ export async function readCards(
   );
 }
 
-/** Has what the card `at` in Focus and those after it say ready before they are looked at, and the pictures of the next. */
 export function useCardsAhead(
   items: ReadonlyArray<Item>,
   place: Place | undefined,

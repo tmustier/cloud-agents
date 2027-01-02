@@ -5,12 +5,10 @@ import type { Place } from "./places.ts";
 
 const refresh = new Map<Place, () => void>();
 
-/** Shows the latest rows before a finger uncovers them or a shortcut reads them. */
 export function reveal(place: Place): void {
   refresh.get(place)?.();
 }
 
-/** Skips commits while covered, keeping the latest props for reveal(). */
 export function deferCovered<Props extends object>(
   place: Place,
   Screen: ComponentType<Props>,

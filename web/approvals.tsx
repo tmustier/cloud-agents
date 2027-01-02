@@ -41,7 +41,6 @@ const EXIT_MS = 200;
 const SHORT_BODY = 400;
 const SHORT_LINES = 8;
 
-/** What was to change, by call, when it could not be sent: its card comes back with the words in it. */
 const unsentChanges = new Map<string, string>();
 const unsentLetters = new Map<string, Letter>();
 
@@ -52,7 +51,6 @@ onDeparture(() => {
 
 type LeavingApproval = { key: string; said: string; about: string };
 
-/** Calls that wait for a yes; with `agents`, each says who asks. */
 export function ApprovalCards({
   approvals: { waiting, problem },
   agents,
@@ -125,7 +123,8 @@ const GROWN_MS = 2 * GROW.duration;
 
 const isKeyboardUp = () => document.documentElement.style.getPropertyValue("--page-height") !== "";
 
-/** Waits for `motion`, but not past `ms` or the page going out of sight: a browser that draws nothing ends no motion. */
+// Browsers don't finish animations while the page is hidden, so this also stops after `ms` or once the page is
+// hidden.
 async function whileDrawn(motion: Promise<unknown>, ms: number): Promise<void> {
   const over = new AbortController();
   const undrawn = new Promise<void>((resolve) => {
@@ -146,7 +145,6 @@ async function whileDrawn(motion: Promise<unknown>, ms: number): Promise<void> {
 // agent-default (not a user rule): 2026-12-30 — longer than a keyboard takes to leave.
 const KEYBOARD_MS = 500;
 
-/** The page takes its whole height back once a phone's keyboard has gone, and what is in it its place. */
 async function keyboardGone(): Promise<void> {
   for (const until = Date.now() + KEYBOARD_MS; isKeyboardUp() && Date.now() < until;) {
     await new Promise((resolve) => {
@@ -157,7 +155,6 @@ async function keyboardGone(): Promise<void> {
 
 const gap = (by: number) => `${Math.max(0, by)}px`;
 
-/** Moves a card between its place among the others, `small`, and the whole screen, in which it lies already. */
 function grow(card: HTMLElement, small: DOMRect, isOpening: boolean) {
   if (prefersReducedMotion()) {
     return;
@@ -209,16 +206,14 @@ const DOUBLE_MS = 300;
 // agent-default (not a user rule): 2026-12-30 — how long after a card has gone a tap may have begun before that.
 const GONE_MS = 500;
 
-/**
- * Has a tap press what it lands on while a card goes. iOS would give it to a field of the card, or to nothing when the
- * card goes under the finger. The second press of a double one, on a button that is going, presses nothing.
- */
+// While a card animates away, iOS gives a tap to a field of the card, or to nothing when the card leaves from under
+// the finger, so the tap is dispatched here. The second press of a double tap on a button that is going away does
+// nothing.
 function pressWhileGoing(): () => void {
   const from = performance.now();
   const over = new AbortController();
   const heard = { capture: true, signal: over.signal };
   const isDouble = (at: number) => at - from < DOUBLE_MS;
-  /** Whether the press that the browser makes of what was pressed last is one too many. */
   let isSpent = false;
   let began: { at: number; x: number; y: number } | undefined;
   window.addEventListener(
@@ -275,7 +270,6 @@ function pressWhileGoing(): () => void {
   return () => setTimeout(() => over.abort(), GONE_MS);
 }
 
-/** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
 function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => void) {
   const card = useRef<HTMLElement>(null);
   const opening = useRef<ReturnType<typeof grow>>(undefined);
@@ -286,7 +280,6 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
       return;
     }
     const small = current.getBoundingClientRect();
-    // What is around the card stays where it is.
     shell.current?.style.setProperty("min-block-size", `${current.offsetHeight}px`);
     current.setAttribute("popover", "manual");
     current.showPopover();
@@ -343,7 +336,6 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     shell.current?.style.removeProperty("min-block-size");
     flushSync(() => setFull(false));
     if (small !== undefined && !prefersReducedMotion()) {
-      // An edit gives the card other buttons, and with them another height.
       const moved = small.top - current.getBoundingClientRect().top;
       const timing = { duration: 200, easing: GROW.easing, fill: "backwards" } as const;
       current.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], timing);
@@ -361,7 +353,6 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
   return { card, isFull, fill, shrink };
 }
 
-/** What an agent would do, drawn as what it is, with the buttons that let it or don't. */
 export function ApprovalCard({
   approval,
   asker,
@@ -371,7 +362,6 @@ export function ApprovalCard({
   approval: Approval;
   asker: AgentRow | undefined;
   isFirst: boolean;
-  /** Whether the card goes once it is pressed, so that a line on the page offers to take the press back. */
   leaves?: boolean;
 }) {
   const { title, why, fields, body, quoted, says, warning, url } = askView(
@@ -396,7 +386,6 @@ export function ApprovalCard({
   const [change, setChange] = useState(() => unsentChanges.get(key) ?? "");
   const wanted = change.trim();
   const editable = editableMail(approval.arguments, approval.draft);
-  /** The email as its owner made it, once they changed something. */
   const [written, setWritten] = useState(() => unsentLetters.get(key));
   const latest = useRef(written);
   const write = (letter: Letter | undefined) => {
@@ -438,7 +427,6 @@ export function ApprovalCard({
     approval.draft,
     isTextWritten ? (written.text.html ?? written.text.body) : undefined,
   );
-  /** It goes out through the owner's own sign-in to Gmail, as from an email app. */
   const isOwnSend = approval.draft?.["isOwnSend"] === true;
   const yes = isOwnSend ? "Send" : written === undefined ? "Approve" : "Approve edits";
   const isFixed = losesFiles(approval.arguments, approval.draft);

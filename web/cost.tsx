@@ -8,7 +8,6 @@ import type { Known } from "./question.ts";
 import { UsageBills } from "./usage-bills.tsx";
 import { useBills } from "./use-bills.ts";
 
-/** What the owner is charged. */
 export function Cost({
   list,
 }: {

@@ -32,7 +32,6 @@ export function archivePlan(
   };
 }
 
-/** Computes archive plans for many targets in a single O(N) pass over `agents`. */
 export function archivePlans(
   agents: ReadonlyArray<AgentRow>,
   targets: ReadonlyArray<AgentRow>,

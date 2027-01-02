@@ -11,7 +11,6 @@ type SignInAsk = AgentAsk & { connect: AskedSignIn };
 
 export const asksSignIn = (ask: AgentAsk): ask is SignInAsk => ask.connect !== undefined;
 
-/** An app's ID, which is long, by its beginning and the last of its first part. */
 const shortId = (id: string): string => {
   const [first = id] = id.split(".");
   return first.length > 14 ? `${first.slice(0, 6)}…${first.slice(-4)}` : first;
@@ -20,7 +19,6 @@ const shortId = (id: string): string => {
 const providerOf = (serviceId: string): string | undefined =>
   /^(?:gmail|google)/.test(serviceId) ? "Google" : undefined;
 
-/** A sign-in that an agent asks its owner to do. The question closes by itself once the service sent them back. */
 export function ConnectCard(props: AskCardOf<SignInAsk>) {
   const { agent, ask } = props;
   const { connector, purpose, client, service = connector, serviceId = connector } = ask.connect;

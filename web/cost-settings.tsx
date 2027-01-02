@@ -28,7 +28,6 @@ const TIMES = [2, 3, 5, 10];
 const minutesText = (minutes: number): string =>
   minutes === 1 ? "1 minute" : `${minutes} minutes`;
 
-/** `offered` with `kept`, which may have been set elsewhere. */
 const withKept = (offered: ReadonlyArray<number>, kept: number): Array<number> =>
   [...new Set([...offered, kept])].toSorted((a, b) => a - b);
 
@@ -89,7 +88,6 @@ async function saveSettings(next: Partial<CostSettings>): Promise<void> {
   keepCostSettings(next);
 }
 
-/** Who looks into a provider whose cache hits fall below a rate. */
 export function HitAlerts({ kept }: { kept: CacheAlerts }) {
   return (
     <Group label="Cache hit alerts">
@@ -150,7 +148,6 @@ function HitAlertsForm({
   );
 }
 
-/** Whether resting agents' chats stay in Claude's cache, and why that pays. */
 export function WarmthSetting({ isOn }: { isOn: boolean }) {
   const action = useAction();
   return (
@@ -175,7 +172,6 @@ export function WarmthSetting({ isOn }: { isOn: boolean }) {
   );
 }
 
-/** What happens by itself about costs: who looks into a jump, and when idle sandboxes stop. */
 export function CostControls({
   settings: { alerts, sleep },
   hasCloudflare,
@@ -268,7 +264,6 @@ function AlertsForm({
 const timesText = ({ quiet, programs, used }: SandboxSleep): string =>
   `${minutesText(quiet)} after the last command, ${minutesText(programs)} after it while a program still waits there, and ${minutesText(used)} after I last used one or wrote to its agent`;
 
-/** The task to find out what other times would have done, `next` when that is chosen and not what holds now. */
 function backTest(kept: SandboxSleep, next: SandboxSleep): string {
   const isChanged =
     kept.quiet !== next.quiet || kept.programs !== next.programs || kept.used !== next.used;

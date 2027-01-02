@@ -27,10 +27,6 @@ function prefixesOf(agents: ReadonlyArray<Pick<AgentRow, "id">>): Map<string, st
   return map;
 }
 
-/**
- * The agent `text` names: a whole agent id, or the first eight characters of exactly one known agent's. A whole id of
- * an agent the page doesn't list, such as an archived one, is still that agent.
- */
 export function agentIdOf(
   text: string,
   agents: ReadonlyArray<Pick<AgentRow, "id">>,
@@ -44,6 +40,5 @@ export function agentIdOf(
   return prefixesOf(agents).get(text) ?? undefined;
 }
 
-/** Whether an address is a file on an agent's own machine, which nobody else can open. */
 export const isOnMachine = (address: string): boolean =>
   /^(?:file:|\/(?:cloud|workspace|tmp|root|home)\/)/.test(address);

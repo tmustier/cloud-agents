@@ -2,10 +2,8 @@ import type { ComponentProps } from "react";
 import { extensionOf } from "./file-text.ts";
 import { go } from "./hooks.ts";
 
-/** Where a file of `agent`'s conversation shows. */
 export const filePath = (agent: string, file: string): string => `/a/${agent}/file/${file}`;
 
-/** Has the reader for a PDF on its way before the file is there. */
 const prepare = (name: string | undefined) => {
   if (name !== undefined && extensionOf(name) === "pdf") {
     void import("./pdf-view.tsx");
@@ -13,7 +11,6 @@ const prepare = (name: string | undefined) => {
   }
 };
 
-/** Opens a file in the page; with its `name`, what reads it can load at once. */
 export function FileLink({
   agent,
   file,

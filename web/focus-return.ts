@@ -3,12 +3,10 @@ import { HABITS } from "./habits/enabled.ts";
 
 export const AWAY_MS = HABITS.openedAgainMs;
 
-/** Tracks whether the document is hidden and since when, independent of list polling. */
 export type VisibilityAwayState =
   | { readonly phase: "visible" }
   | { readonly phase: "hidden"; readonly hiddenAt: number };
 
-/** Whether an initial load or long return to "/" is still armed to open Focus automatically. */
 export type FocusReturnState =
   | { readonly phase: "armed"; readonly readAt: number }
   | { readonly phase: "settled" };

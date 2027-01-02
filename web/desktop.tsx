@@ -37,7 +37,6 @@ function said(state: DesktopState): string | undefined {
   }
 }
 
-/** The agent's own desktop, to watch or to use. */
 export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const session = useRef<DesktopSession>(undefined);
@@ -87,7 +86,7 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
     try {
       localStorage.setItem(TOUCH_MODE_KEY, next);
     } catch {
-      // Ignore storage errors.
+      // localStorage throws when it is full or blocked.
     }
   };
 

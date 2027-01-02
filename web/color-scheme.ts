@@ -3,7 +3,6 @@ import { useEffect, useSyncExternalStore } from "react";
 export type ColorScheme = "light" | "dark";
 export type Appearance = ColorScheme | "system";
 
-/** `index.html` reads it too, before the page is first drawn. */
 const KEY = "appearance";
 const darkDevice = window.matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();
@@ -33,7 +32,6 @@ function apply(): void {
   } else {
     root.dataset["colorScheme"] = appearance;
   }
-  // What the browser and the phone draw around the page.
   for (const meta of document.querySelectorAll<HTMLMetaElement>("meta[data-scheme]")) {
     const scheme = meta.dataset["scheme"];
     meta.media =
@@ -60,7 +58,6 @@ export function setAppearance(appearance: Appearance): void {
   apply();
 }
 
-/** Draws the page in the colours chosen on this device, here and in its other tabs. */
 export function followAppearance(): void {
   apply();
   darkDevice.addEventListener("change", apply);
@@ -79,7 +76,6 @@ export function followAppearance(): void {
   );
 }
 
-/** By day the phone's bars are paper, and dusk while the sky is at the top of the page: on Focus and over the menu. */
 export function useSkyAtTop(isAtTop: boolean): void {
   useEffect(() => {
     isSkyAtTop = isAtTop;
@@ -94,5 +90,4 @@ function subscribe(listener: () => void): () => void {
 
 export const useAppearance = (): Appearance => useSyncExternalStore(subscribe, appearanceNow);
 
-/** The colours the page is drawn in, for what CSS doesn't reach. */
 export const useColorScheme = (): ColorScheme => useSyncExternalStore(subscribe, colorSchemeNow);

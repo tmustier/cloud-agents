@@ -13,10 +13,8 @@ import { AGENT_PATH, agentIdOf, ID_IN_TEXT, isOnMachine } from "./agent-ids.ts";
 
 const InLink = createContext(false);
 
-/** Every agent, for rows that show another agent's name and state. */
 export const AgentsContext = createContext<ReadonlyArray<AgentRow>>([]);
 
-/** Stable across status updates, so they reach the chips but not every answer and code span. */
 export const AgentIdsContext = createContext<ReadonlyArray<Pick<AgentRow, "id">> | undefined>(
   undefined,
 );
@@ -35,7 +33,6 @@ function agentOfLink({ target }: Pick<MarkdownLinkProps, "target">): string | un
 
 const agentsByIdCache = new WeakMap<ReadonlyArray<AgentRow>, Map<string, AgentRow>>();
 
-/** O(1) lookup table for `agents`, cached per array identity. */
 export function agentsById(agents: ReadonlyArray<AgentRow>): Map<string, AgentRow> {
   const cached = agentsByIdCache.get(agents);
   if (cached !== undefined) {
@@ -77,7 +74,6 @@ function InlineCode(props: MarkdownInlineCodeProps) {
   return id === undefined ? <DefaultCode {...props} /> : <AgentChip id={id} written={props.code} />;
 }
 
-/** What an answer's Markdown draws differently: pictures as links, and agents by name, which open them. */
 export const answerComponents: Partial<MarkdownComponents> = {
   ...imageLinks,
   link: Link,
@@ -114,7 +110,6 @@ function withMentions<Props extends MarkdownContentProps>(Component: ComponentTy
   };
 }
 
-/** In a chat answer, ids in prose link to agents. Markdown has already separated code and links from prose. */
 export const chatComponents: Partial<MarkdownComponents> = {
   ...answerComponents,
   paragraph: withMentions(markdownComponents.paragraph),

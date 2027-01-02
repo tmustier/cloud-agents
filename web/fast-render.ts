@@ -61,7 +61,6 @@ function hasNodeProcess(value: typeof globalThis): value is NodeGlobal {
   return "process" in value;
 }
 
-/** Synchronously initializes from local disk when running under Node/Vitest (SSR & tests). */
 function tryInitSyncNode(): FastRenderExports | undefined {
   if (instance !== undefined) {
     return instance;
@@ -90,7 +89,6 @@ function tryInitSyncNode(): FastRenderExports | undefined {
   return undefined;
 }
 
-/** Preloads and compiles `fast_render.wasm` once in the browser. */
 export function preloadFastRender(): Promise<void> {
   if (instance !== undefined) {
     return Promise.resolve();
@@ -224,7 +222,6 @@ export function renderMarkdownHtml(
   };
 }
 
-/** Returns the UTF-16 string offset where settled blocks end for streaming incremental rendering. */
 export function findSettledMarkdownSplit(text: string): number {
   const wasm = instance ?? tryInitSyncNode();
   if (wasm === undefined || text.length < 32) {

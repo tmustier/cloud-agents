@@ -3,12 +3,9 @@ import { actOf } from "./juggling.ts";
 import type { Act, Frame } from "./juggling.ts";
 import { ownerSignal } from "./owner.ts";
 
-/**
- * All that the clouds do by themselves happens at the same moments, and nothing in between: iOS's compositor works
- * for as long as any animation exists, however small, and rests only when there is none
- * (`docs/battery/README.md`). So the clouds at work juggle, those that wait breathe, and all blink, wave and
- * drift together, and then keep still.
- */
+// iOS's compositor keeps working while any animation exists, however small, and rests only when there is none
+// (`docs/battery/README.md`). So all the clouds juggle, breathe, blink, wave and drift at the same moments, and then
+// keep still.
 
 // agent-default (not a user rule): 2026-12-31 — Thomas picked "Hold for 7 seconds" of 4, 7 and 12.
 const HOLD_MS = 7000;
@@ -47,7 +44,6 @@ let turn = 0;
 let rests = true;
 let restsSince = 0;
 
-/** `--loops` is paused on what lies under another screen or is being measured. */
 const shows = (cloud: Element) =>
   cloud.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
   getComputedStyle(cloud).getPropertyValue("--loops").trim() !== "paused";
@@ -66,10 +62,6 @@ function isInSight(part: Element): boolean {
 const anyOf = <Kind>(all: ReadonlyArray<Kind>): Kind | undefined =>
   all[Math.floor(Math.random() * all.length)];
 
-/**
- * Has a cloud at work lower its balls, juggle, catch and show them. Returns what moves, which is over once it holds
- * them again.
- */
 export function juggle(cloud: Element, delay = 0): Array<Animation> {
   if (prefersReducedMotion()) {
     return [];
@@ -92,7 +84,6 @@ export function juggle(cloud: Element, delay = 0): Array<Animation> {
     [sky === null ? null : cloud.querySelector(".eyes"), act.eyes],
   ];
   stopJuggling(cloud);
-  // Moves nothing: it ends when the cloud shows its balls, on the clock of the others, whatever their speed.
   const untilShown = cloud.animate(null, { duration: delay + (act.shows / 12) * roundMs });
   const parts = [
     ...moved.flatMap(([part, way]) =>
@@ -122,17 +113,14 @@ export function juggle(cloud: Element, delay = 0): Array<Animation> {
 
 function never(): void {}
 
-/** Whether it has its balls in the air. */
 export const isJuggling = (cloud: Element): boolean => juggling.has(cloud);
 
-/** Has it go on as many times as fast. */
 export function juggleAt(cloud: Element, rate: number): void {
   for (const part of juggling.get(cloud) ?? []) {
     part.updatePlaybackRate(rate);
   }
 }
 
-/** Ends what it does where it is, for one whose balls go elsewhere. */
 export function stopJuggling(cloud: Element): void {
   const parts = juggling.get(cloud);
   juggling.delete(cloud);
@@ -158,10 +146,6 @@ function drift(flyer: HTMLElement, duration: number): Animation {
   );
 }
 
-/**
- * All clouds in sight do what they do, and rest once the last of it is over. It reads the page first and changes it
- * afterwards, as each read after a change has the browser lay the page out again.
- */
 function act(): void {
   clearTimeout(timer);
   turn += 1;
@@ -179,8 +163,7 @@ function act(): void {
   }
   const moving = clouds.flatMap((cloud) =>
     cloud.matches('.busy[data-face="busy"]')
-      ? // One that was just tapped juggles already.
-        (juggling.get(cloud) ?? juggle(cloud, Math.random() * APART_MS))
+      ? (juggling.get(cloud) ?? juggle(cloud, Math.random() * APART_MS))
       : [],
   );
   moving.push(...others.flatMap((cloud) => cloud.getAnimations({ subtree: true })));
@@ -216,7 +199,6 @@ function rest(): void {
   timer = setTimeout(blinkAndAct, HOLD_MS / 2);
 }
 
-/** One of them blinks half way, so that they don't stare. */
 function blinkAndAct(): void {
   if (!document.hidden && !prefersReducedMotion()) {
     anyOf([...document.querySelectorAll(".blink")].filter(isInSight))?.animate(BLINK, BLINK_MS);
@@ -224,7 +206,6 @@ function blinkAndAct(): void {
   timer = setTimeout(act, HOLD_MS / 2);
 }
 
-/** Lets a cloud at work that only now shows begin without waiting for the others' time. */
 export function cloudShows(): void {
   if (rests && performance.now() - restsSince > AGAIN_MS) {
     clearTimeout(timer);
@@ -243,7 +224,6 @@ function look(): void {
   }
 }
 
-/** Starts the clouds' doings, which stop while the page is put away. */
 export function startClouds(): void {
   document.addEventListener("visibilitychange", look, { signal: ownerSignal });
   ownerSignal.addEventListener("abort", () => clearTimeout(timer), { once: true });

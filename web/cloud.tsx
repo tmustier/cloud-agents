@@ -21,7 +21,6 @@ function SmallFluff() {
   return <path className="fluff" d={SMALL_FLUFF} strokeWidth={SMALL_EDGE} />;
 }
 
-/** Eyes for a cloud as small as a letter: larger, to be seen at that size. */
 function SmallEyes() {
   return (
     <g fill="var(--cloud-eyes)">
@@ -35,7 +34,7 @@ function SmallEyes() {
   );
 }
 
-/** A layer of a cloud. WebKit can move the wrapper without redrawing the shapes inside. */
+// WebKit can move this wrapper without redrawing the shapes inside it.
 function Layer({ of, children }: { of?: string; children: ReactNode }) {
   return (
     <span className={of}>
@@ -44,13 +43,8 @@ function Layer({ of, children }: { of?: string; children: ReactNode }) {
   );
 }
 
-/** How a cloud at work looks: at its balls, happy to be played with, or after those it dropped. */
 export type BusyFace = "busy" | "glad" | "startled";
 
-/**
- * The cloud for an agent at work, as small as a letter or in the sky of Focus: it holds its three balls up, and
- * `cloud-acts.ts` has it juggle them now and then, in the sky with eyes that follow them.
- */
 export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
   return (
     <span ref={seenWhileInSight} className="small-cloud busy" data-face={face} aria-hidden="true">
@@ -81,7 +75,6 @@ function Paws() {
   );
 }
 
-/** What an agent shows of itself when it isn't busy with its task: it waves for its owner, is down, has good news, squeezes itself smaller, holds its breath or sleeps. */
 export type Pose = "asks" | "failed" | "news" | "compacting" | "retrying" | "waiting";
 
 const FACES: Record<Exclude<Pose, "asks">, string> = {
@@ -91,7 +84,6 @@ const FACES: Record<Exclude<Pose, "asks">, string> = {
   retrying: "M33 49h12M55 49h12",
   waiting: "M32 47q7 9 14 0M54 47q7 9 14 0",
 };
-/** The edge of its puffs together. */
 const OUTLINE =
   "M45.3 25.3A14 14 0 0 1 71.0 33.2A13 13 0 0 1 78.0 58.0A13 13 0 0 1 55.3 70.3A13 13 0 0 1 30.0 65.8A13 13 0 0 1 24.3 40.5A13.5 13.5 0 0 1 45.3 25.3Z";
 
@@ -127,7 +119,6 @@ export function PosingCloud({ pose }: { pose: Pose }) {
   );
 }
 
-/** The cloud while the page has lost its line to the agent: it gets shocks from a bolt on either side. */
 export function ReconnectingCloud() {
   return (
     <span ref={seenWhileInSight} className="small-cloud" aria-hidden="true">
@@ -145,7 +136,6 @@ export function ReconnectingCloud() {
   );
 }
 
-/** The cloud while something loads or is searched for: it bobs, and looks about. */
 export function LookingCloud() {
   return (
     <span ref={seenWhileInSight} className="small-cloud" aria-hidden="true">
@@ -191,10 +181,8 @@ function OpenEyes() {
   );
 }
 
-/** Closes the gap between its two lowest puffs, which over paws would look like one between legs. */
 const LAP = "M54.5 69m-5.5 0a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0Z";
 
-/** The same cloud in layers, for one that pulls: eyes that it squeezes shut are where its open ones are. */
 export function StrainingCloud() {
   return (
     <>
@@ -218,7 +206,6 @@ export function StrainingCloud() {
   );
 }
 
-/** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. */
 export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
   const face =
     mood === "open" ? (
@@ -253,7 +240,6 @@ export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
   );
 }
 
-/** Where the text cursor is, when it is somewhere on screen. */
 function caret(): { x: number; y: number } | undefined {
   const selection = document.getSelection();
   if (selection === null || selection.rangeCount === 0) {
@@ -263,7 +249,7 @@ function caret(): { x: number; y: number } | undefined {
   if (height > 0) {
     return { x: left, y: top };
   }
-  // Browsers give no place for a cursor on an empty line: it is at the start of one.
+  // Browsers return no rectangle for a caret on an empty line, which is at the start of one.
   const box = document.activeElement?.closest("[contenteditable]")?.getBoundingClientRect();
   return box && { x: box.left, y: box.bottom };
 }
@@ -277,7 +263,6 @@ const THROW_MS = 560;
 const THROWN = 0.7;
 const THROWN_PX = 24;
 
-/** Moves an element up or down from where it is now, also in the middle of such a move. */
 function slide(
   element: Element,
   from: number,
@@ -299,7 +284,6 @@ function slide(
   );
 }
 
-/** Lets the card before the cloud glide when lines come to the message box or go, and throw the cloud a little. */
 function useThrow(cloud: RefObject<HTMLElement | null>): void {
   const isStill = useReducedMotion();
   useEffect(() => {
@@ -324,7 +308,7 @@ function useThrow(cloud: RefObject<HTMLElement | null>): void {
         return;
       }
       if (place.offsetHeight < room.clientHeight) {
-        // A card drawn lower counts as something to scroll to, which would flash a scrollbar.
+        // The browser counts a card drawn lower as overflow to scroll to, which would flash a scrollbar.
         room.animate({ overflow: ["hidden", "hidden"] }, RISE_MS);
       }
       slide(place, moved, [{ transform: "none" }], RISE_MS);
@@ -343,16 +327,11 @@ function useThrow(cloud: RefObject<HTMLElement | null>): void {
     const resized = new ResizeObserver(follow);
     resized.observe(room);
     resized.observe(box);
-    // The card gets more lines once what it offers has loaded.
     resized.observe(place);
     return () => resized.disconnect();
   }, [cloud, isStill]);
 }
 
-/**
- * The cloud, looking over the edge of the card it stands before. It leans, moves and looks towards what is typed and
- * the mouse; with `isOff`, it hops up, glad.
- */
 export function PeekingCloud({ isOff }: { isOff: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useThrow(ref);
@@ -436,7 +415,6 @@ export function PeekingCloud({ isOff }: { isOff: boolean }) {
 const GLAD_MS = 1200;
 // agent-default (not a user rule): 2026-12-29 — how long it shows that nothing needs its owner any more; `sunny` in page.css lasts as long.
 const SUNNY_MS = 2800;
-/** The cloud at the end of the list: asleep while no agent works. */
 export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
   const [wasAsleep, setWasAsleep] = useState(isAsleep);
   const [justWoke, setJustWoke] = useState(false);
@@ -473,7 +451,6 @@ export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
   );
 }
 
-/** The cloud to play with while something loads: it looks at what points at the page, hops when poked, and squishes when held. */
 function PokedCloud() {
   const ref = useRef<HTMLButtonElement>(null);
   const isStill = useReducedMotion();
@@ -534,7 +511,6 @@ function PokedCloud() {
   );
 }
 
-/** Stands in for a chat until it is read: whose it is and where it stands, as the list knows it, under the cloud. */
 export function ChatCover({ name, line }: { name: string | undefined; line?: string | undefined }) {
   return (
     <div className="cover" role="status">
@@ -546,7 +522,6 @@ export function ChatCover({ name, line }: { name: string | undefined; line?: str
   );
 }
 
-/** Whether to show that nothing needs its owner any more: from when `asking` falls to none, once the list `isInSight`. */
 export function useAllClear(asking: number | undefined, isInSight: boolean): boolean {
   const [was, setWas] = useState(asking);
   const [isClear, setClear] = useState(false);
@@ -565,7 +540,6 @@ export function useAllClear(asking: number | undefined, isInSight: boolean): boo
   return shows;
 }
 
-/** The cloud that comes up from the foot of the list for a moment, glad. */
 export function SunnyCloud() {
   return (
     <div className="sunny" aria-hidden="true">
@@ -574,7 +548,6 @@ export function SunnyCloud() {
   );
 }
 
-/** Lets the cloud that stood in for the app while it loaded float off, once `isReady`. */
 export function useOpening(isReady: boolean): void {
   useEffect(() => {
     const opening = document.querySelector<HTMLElement>("#opening");

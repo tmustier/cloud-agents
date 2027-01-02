@@ -16,11 +16,6 @@ const laterOf = (until: LaterUntil): Omit<NonNullable<AgentRow["later"]>, "at"> 
 const laterRow = (later: AgentRow["later"]): Pick<AgentRow, "later" | "pinned"> =>
   later?.pin === true ? { later, pinned: true } : { later };
 
-/**
- * `agents` with those that are being archived, and all they started, among the archived ones already, and those being
- * put off as if they were. Archiving ends what would wake them for good, so it is only asked for once it can't be taken
- * back.
- */
 export function useWithoutAway(
   agents: ReadonlyArray<AgentRow> | undefined,
 ): ReadonlyArray<AgentRow> | undefined {
@@ -35,7 +30,6 @@ export function useWithoutAway(
       if (action.target.kind === "archive") {
         going.push(...action.target.ids);
       } else if (action.target.kind === "later") {
-        // Nothing cuts it short yet.
         later.set(action.target.agentId, {
           at: Number.POSITIVE_INFINITY,
           ...laterOf(action.target.until),
@@ -80,7 +74,6 @@ export function useWithoutAway(
   }, [agents, actions]);
 }
 
-/** Archives agents in one press, with a moment to take it back. */
 export function useArchive() {
   const { press } = useHeld();
   const writes = useListWrites();
@@ -103,7 +96,6 @@ export function useArchive() {
   );
 }
 
-/** Puts an agent off, with a moment to take it back. */
 export function usePutOff() {
   const { press } = useHeld();
   const writes = useListWrites();
@@ -128,7 +120,6 @@ export function usePutOff() {
   );
 }
 
-/** Brings back what was archived or put off, also when that press is still held and would else go through later. */
 export function useBringBack(agents: ReadonlyArray<AgentRow>) {
   const { actions, undo, sendNow } = useHeld();
   const writes = useListWrites();
