@@ -38,6 +38,18 @@ export type Example = {
 };
 
 const click = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).click()`;
+/**
+ * With the keyboard down: opened while the message box is written in, a list's search field takes the keyboard over,
+ * which the cases that write in it look at.
+ */
+const clickUnwritten = (selector: string) =>
+  `(async () => {
+    document.activeElement?.blur();
+    while (document.querySelector("[data-written]") !== null) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    ${click(selector)};
+  })()`;
 const phone: Array<Screen> = [
   {
     name: "Menu",
@@ -78,13 +90,13 @@ const more: Array<Screen> = [
   {
     name: "Model picker",
     path: "/new",
-    open: click('.setup button[aria-label="Model"]'),
+    open: clickUnwritten('.setup button[aria-label="Model"]'),
     shows: ".picker",
   },
   {
     name: "Project picker",
     path: "/new",
-    open: click(".setup button:has(.gist)"),
+    open: clickUnwritten(".setup button:has(.gist)"),
     shows: ".picker",
   },
 ];
