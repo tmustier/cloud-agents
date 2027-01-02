@@ -993,6 +993,8 @@ Archive: threads you’ve archived
 Close search
 Cost: what you’re charged
 Focus: what needs you, one at a time
+List results from the bottom
+List results from the top
 Models: providers, limits and usage
 New agent
 New agent in …

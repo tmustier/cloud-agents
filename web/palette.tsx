@@ -41,6 +41,10 @@ import type { Command } from "./suggestions.tsx";
 // agent-default (not a user rule): 2026-12-26 — agents offered before anything is typed.
 const RECENT = 5;
 
+// agent-default (not a user rule): 2027-01-02 — a prototype: with the field at the foot of a phone's screen, the best match is listed nearest it. An action in Search lists from the top instead, and the device keeps that.
+const FROM_TOP = "search-from-top";
+const ORDER = "results-order";
+
 let paletteIsOpen = false;
 let setPaletteOpen: ((open: boolean) => void) | undefined;
 let returnFocusTo: HTMLElement | null = null;
@@ -381,6 +385,8 @@ function OpenPalette({
   const [text, setText] = useState("");
   const query = text.trim();
   const narrow = useNarrow();
+  const [fromTop, setFromTop] = useState(() => localStorage.getItem(FROM_TOP) !== null);
+  const upwards = narrow && !fromTop;
   const now = useMinute();
   const offers = useOffers();
   const {
@@ -394,14 +400,38 @@ function OpenPalette({
   const words = corrected ?? query;
   const compiled = useMemo(() => (words === "" ? [] : compileWords(words)), [words]);
   const indexedOffers = useMemo(() => offers.map(indexCommand), [offers]);
+  const order = useMemo(
+    () =>
+      narrow
+        ? [
+            indexCommand({
+              name: ORDER,
+              label: fromTop ? "List results from the bottom" : "List results from the top",
+              run: () => {
+                if (fromTop) {
+                  localStorage.removeItem(FROM_TOP);
+                } else {
+                  localStorage.setItem(FROM_TOP, "1");
+                }
+                setFromTop(!fromTop);
+                document
+                  .querySelector<HTMLElement>(".palette input")
+                  ?.focus({ preventScroll: true });
+              },
+            }),
+          ]
+        : [],
+    [narrow, fromTop],
+  );
   const actions = useMemo(() => {
     const offered = new Set(offers.map(({ label }) => label));
     const pool =
       query === ""
-        ? [...indexedOffers, ...ALWAYS_INDEXED]
+        ? [...indexedOffers, ...ALWAYS_INDEXED, ...order]
         : [
             ...indexedOffers,
             ...ALWAYS_INDEXED,
+            ...order,
             ...SETTINGS_INDEXED,
             ...newInEach(agents).filter(({ command: { label } }) => !offered.has(label)),
           ];
@@ -415,7 +445,7 @@ function OpenPalette({
       }
     }
     return result;
-  }, [agents, offers, indexedOffers, query, narrow, compiled]);
+  }, [agents, offers, indexedOffers, order, query, narrow, compiled]);
   const recent = useMemo(() => recentOf(agents, selected), [agents, selected]);
   const named = useMemo(() => {
     if (query === "") {
@@ -557,7 +587,9 @@ function OpenPalette({
     if (event.nativeEvent.isComposing) {
       return;
     }
-    if (event.key === "ArrowDown") {
+    const towardsNext = upwards ? "ArrowUp" : "ArrowDown";
+    const towardsPrevious = upwards ? "ArrowDown" : "ArrowUp";
+    if (event.key === towardsNext) {
       event.preventDefault();
       if (count === 0) {
         return;
@@ -567,7 +599,7 @@ function OpenPalette({
       scrollOptionIntoView(next);
       return;
     }
-    if (event.key === "ArrowUp") {
+    if (event.key === towardsPrevious) {
       event.preventDefault();
       if (count === 0) {
         return;
@@ -620,7 +652,9 @@ function OpenPalette({
           go(selectedEntry.path);
         }
       } else {
-        closeSearch();
+        if (selectedEntry.action.name !== ORDER) {
+          closeSearch();
+        }
         selectedEntry.action.run();
       }
     }
@@ -699,6 +733,7 @@ function OpenPalette({
           aria-modal="true"
           aria-label="Search"
           className="palette palette-popup"
+          data-upwards={upwards ? "" : undefined}
           onKeyDown={(event) => {
             if (event.key !== "Tab") {
               return;
@@ -910,7 +945,9 @@ const ActionResult = memo(function ActionResult({
       }}
       onClick={(event) => {
         event.preventDefault();
-        closeSearch();
+        if (action.name !== ORDER) {
+          closeSearch();
+        }
         action.run();
       }}
     >

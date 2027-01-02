@@ -9551,19 +9551,62 @@ button.number {
     block-size: var(--page-height, 100dvh);
     max-block-size: none;
     max-inline-size: none;
+    grid-template-rows: minmax(0, 1fr) auto;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
     border: 0;
     border-radius: 0;
     box-shadow: none;
   }
 
+  .palette > form {
+    grid-row: 2;
+    gap: 8px;
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+    border-block-end: 0;
+  }
+
+  :root[style*="--page-height"] .palette > form {
+    padding-block-end: 8px;
+  }
+
+  .palette > form > span {
+    box-sizing: border-box;
+    block-size: 48px;
+    padding-inline: 14px;
+    border: 0.5px solid var(--glass-edge);
+    border-radius: var(--round-field);
+    background: var(--fill);
+  }
+
+  .palette > form > [data-icon-button] {
+    flex: none;
+    inline-size: 48px;
+    block-size: 48px;
+    border: 0.5px solid var(--glass-edge);
+    border-radius: var(--round-full);
+    background: var(--fill);
+  }
+
+  .palette-results {
+    grid-row: 1;
+  }
+
+  .palette[data-upwards] :is(.palette-results, .palette-list, .found) {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+
+  .palette[data-upwards] :is(.palette-results, .palette-list) > * {
+    flex: none;
+  }
+
+  .palette[data-upwards] .found > .quiet {
+    order: 1;
+  }
+
   /* What shows around the keyboard is no list that a finger could move. */
   .palette-backdrop {
     background: var(--semantic-color-background-canvas);
-  }
-
-  .palette [role="listbox"] {
-    padding-block-end: calc(8px + env(safe-area-inset-bottom));
   }
 
   .chat {
