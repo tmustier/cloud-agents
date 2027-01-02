@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { scheduler } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { afterAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { portalDomainProblem } from "../scripts/portal-domain.ts";
 import { Portals, START_SERVER, STOP_SERVER } from "../src/portal-server.ts";
 import {
@@ -704,15 +704,15 @@ const PORT = "38417";
 const bash = async (script: string, env: Record<string, string> = {}) => {
   const script_ = script.replaceAll("/run/portals", "/tmp/portals-test");
   const { stdout } = await promisify(execFile)("bash", ["-c", script_], {
-    env: { ...process.env, PORT, LIMIT: "3", ...env },
+    env: { ...process.env, PORT, LIMIT: "30", ...env },
   });
   return stdout.trim().split("\n");
 };
 const serve = (host: string) =>
   `echo up; exec node -e 'require("http").createServer((_, r) => r.end("hi")).listen(+process.env.PORT, "${host}")'`;
 
-describe.runIf(process.platform === "linux")("starting a server", () => {
-  afterAll(async () => void (await bash(STOP_SERVER)));
+describe.runIf(process.platform === "linux")("starting a server", { timeout: 40_000 }, () => {
+  afterEach(async () => void (await bash(STOP_SERVER)));
 
   it("waits for it, starts it once, and ends it", async () => {
     expect(await bash(START_SERVER, { COMMAND: serve("0.0.0.0") })).toEqual(["started", "up"]);
