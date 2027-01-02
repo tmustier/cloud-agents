@@ -6604,7 +6604,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }
         slide().currentTime = 40_000;
         const begun = new Promise((resolve) => {
-          new MutationObserver(() => {
+          new MutationObserver((_, seen) => {
+            seen.disconnect();
             const own = document.querySelector(".place [data-menu-button]");
             const [dot, from] = [".menu-dot", ".place [data-menu-button] > :is(i, .dot)"].map((one) => {
               const { left, width } = document.querySelector(one).getBoundingClientRect();
@@ -6677,6 +6678,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       await page.run(`document.querySelector(".place-shade").click()`);
       await until(`document.querySelector("main").dataset.cloudOut === undefined`);
+      // At full speed the menu can get there before a late Back or frame does: https://github.com/tmustier/cloud-agents/issues/14
+      // `paceAnimations` would hide that Chrome turns the screen back a frame before the dot.
+      const { value: slowed } = await page.run(`(() => {
+        const slow = (rules) =>
+          [...rules].reduce((count, rule) => {
+            const inside = rule.cssRules === undefined ? 0 : slow(rule.cssRules);
+            const moves = rule.style?.getPropertyValue("transition") ?? "";
+            const slowed = moves.replaceAll(/240ms|0?[.]24s/g, "1200ms");
+            if (slowed === moves) {
+              return count + inside;
+            }
+            rule.style.setProperty("transition", slowed);
+            return count + inside + 1;
+          }, 0);
+        return [...document.styleSheets].reduce((count, sheet) => count + slow(sheet.cssRules), 0);
+      })()`);
+      expect(slowed, "rules that move the menu").toBeGreaterThan(0);
       const { value: turned } = await page.run(`(async () => {
         const main = document.querySelector("main");
         const frame = () => new Promise(requestAnimationFrame);
@@ -6695,7 +6713,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           });
           press.click();
           await turns;
-          for (const from = performance.now(); performance.now() - from < 60;);
+          for (const from = performance.now(); performance.now() - from < 300;);
           await frame();
           const { dot, screen } = way();
           return { hasTurned: Math.abs(before.screen - screen) > 5, apart: Math.abs(dot - screen) };
@@ -6740,7 +6758,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const screen = () => document.querySelector("main > .place:not([data-under])") ?? document.querySelector("main > .list");
         const press = () => screen().querySelector("[data-menu-button]").click();
         const close = () => document.querySelector(".place-shade").click();
-        const isStill = () => main.dataset.cloudOut === undefined || (main.dataset.menu === "open" && menu.getAnimations().length === 0);
+        const isStill = () => main.dataset.cloudOut === undefined || (main.dataset.menu === "open" && document.querySelector(".menu-dot").getAnimations().length === 0);
         const goes = async (act, ...then) => {
           document.querySelector(".list .to-focus").click();
           await until(() => main.dataset.place === "focus" && document.querySelector(".place [data-menu-button]") !== null);
@@ -6751,7 +6769,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
             close();
             await until(() => dotOut() < 80);
           } else {
-            await until(() => dotOut() > 15);
+            await until(() => dotOut() > 50);
           }
           const [takes, ...turns] = then;
           takes();
