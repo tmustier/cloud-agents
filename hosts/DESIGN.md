@@ -17,8 +17,8 @@ In the order in which they win when two of them clash (this order is an agent's 
 5. **One small machine or many servers, with the same code.** The design has no ceiling of its own.
 6. **It works with Pi Roam**: Pi Roam shows and steers cloud agents, and one plugin serves both.
 
-Not aims, as read so far: a general replacement for Cloudflare that other apps could run on; one setup that serves
-customers who are strangers to each other. Both are open questions to Thomas.
+Thomas's answers on 2 January 2027: one setup is "One owner or team", and the host layer gives "What cloud-agents
+needs". Of both he asked whether they rule out serving many customers later. They don't: see "Room for many customers".
 
 ## What went wrong in the spike
 
@@ -96,6 +96,19 @@ The core keeps Cloudflare's names, as the `agents` SDK it builds on has them. Wh
 answers at once, keys and values, wake-ups, open connections, calls to another object by name, work after an answer,
 files, and the web app's files. That list becomes a type the core is compiled against, so that it can't come to rely
 on more without a host being asked for it.
+
+## Room for many customers
+
+Serving customers who are strangers to each other would then be many setups on shared servers and one store, each
+setup with processes of its own, so that the operating system keeps them apart and not our code. Three things keep
+that open, and cost little now:
+
+- **Every name in the store begins with the setup's name.** Adding it later would mean moving every log.
+- **Which servers may hold an agent is a rule that can be set.** Today's is "any of them".
+- **A server process serves one setup**, and shares nothing with another but the store.
+
+Strangers inside one process would be a ninth promise and a change to the core, on Cloudflare as well: it has one
+main owner for each setup (`OWNER`) and single objects by fixed names, such as `control` and `directory`.
 
 ## Known limits
 
