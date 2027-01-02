@@ -5075,17 +5075,38 @@ describe("the Worker and its page, without containers and with a stand-in model"
       WAIT,
     );
     const id = String(child);
-    await worker.api("POST", `/agents/${id}/messages`, { text: "Queued meanwhile" });
     await worker.api("POST", `/agents/${id}/retry`);
     await says(id, "assistant", "You said: ");
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ status: "idle" });
     }, WAIT);
-    await says(id, "user", "Queued meanwhile");
-    await says(parent, "message (child_result:Held up)", "You said: Queued meanwhile");
+    await says(parent, "message (child_result:Held up)", "Child task");
     const heard = JSON.stringify(await rows(`/agents/${parent}/transcript`));
     expect(heard).not.toContain("abort");
     await expect(worker.api("POST", `/agents/${id}/retry`)).rejects.toThrow("nothing to try again");
+  });
+
+  it("waits once until a limit resets, unless its owner writes or picks another model", async () => {
+    const held = async (task: string) => {
+      const id = await start(`${task}\n/refuse {"times":1,"status":429,"after":7200}`);
+      await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("retry"), WAIT);
+      const retry = (await listing(id))?.["retry"];
+      const at = isJsonObject(retry) ? Number(retry["at"]) : Number.NaN;
+      expect(at - Date.now()).toBeGreaterThan(7_100_000);
+      expect(at - Date.now()).toBeLessThan(7_270_000);
+      return id;
+    };
+    const [written, switched] = await Promise.all([held("Written to"), held("Switched")]);
+    await worker.api("POST", `/agents/${written}/messages`, { text: "Carry on" });
+    await says(written, "assistant", "You said: Carry on");
+    await worker.api("POST", `/agents/${switched}/settings`, {
+      model: "anthropic/claude-opus-5-5",
+    });
+    await says(switched, "assistant", "You said: Switched");
+    await vi.waitFor(async () => {
+      expect(await listing(written)).toMatchObject({ status: "idle" });
+      expect(await listing(switched)).toMatchObject({ status: "idle" });
+    }, WAIT);
   });
 
   const openPage = async (

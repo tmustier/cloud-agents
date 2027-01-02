@@ -133,7 +133,7 @@ write its steps down in another way, a turn without a token whose only text star
 
 | What                                                | What happens                                                                                                                                        |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A limit (429)                                       | "Rate limited", with when it resets. `ModelRetries` waits up to 6 hours; until the reset its tries don't reach the machine, which sleeps meanwhile. |
+| A limit (429)                                       | "Rate limited", with when it resets. `ModelRetries` waits once, until then, if that is within 6 hours; the machine sleeps meanwhile.                |
 | Overloaded (503)                                    | Tried again for up to 6 hours, as with other models                                                                                                 |
 | Another 5xx, a 404 after an answer, no connection   | Tried again up to 5 times; `agy` is asked to go on from there                                                                                       |
 | Nobody signed in (401)                              | The run ends and says so; the next one starts the bridge with the sign-in fetched anew                                                              |
@@ -142,7 +142,8 @@ write its steps down in another way, a turn without a token whose only text star
 | Not available in this location (`unavailable`)      | The run ends `unheard`, and a try again sends the prompt to a new session                                                                           |
 | Anything else, such as a safety filter              | The run ends with what `agy` said                                                                                                                   |
 
-A new message, another model and **Try again** always ask the CLI, as the limit may have been raised meanwhile.
+A message of a person, another model and **Try now** end the wait and ask the CLI at once, as the limit may have been
+raised meanwhile.
 
 `stuck` is also a session whose last two turns each broke off before a word of an answer ("stream reading error:
 unexpected EOF"): T3 Code saw sessions of 1.6.6 and 1.6.7 that never answered again after that.

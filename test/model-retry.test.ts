@@ -56,17 +56,30 @@ describe("when a model is asked again", () => {
     expect(retries.policy(0)).toMatchObject({ enabled: true, baseDelayMs: 2000 });
   });
 
-  it("comes back when the provider says, at most five minutes later, and not all at once", () => {
+  it("comes back once, when the provider says, and not all at the same moment", () => {
     retries.heard({ headers: { "retry-after": "40" } }, 0);
     expect(refuse(1)).toMatchObject({ baseDelayMs: 40_000, maxAgentDelayMs: 40_000 });
     retries.heard({ headers: { "retry-after": "40" } }, 0);
     retries.answered("1", LIMITED, 0, 1);
     expect(retries.policy(0).baseDelayMs).toBe(48_000);
     retries.heard({ headers: { "retry-after": "9000" } }, 0);
-    expect(refuse(1)).toMatchObject({ enabled: true, baseDelayMs: 5 * MINUTE });
+    expect(refuse(1)).toMatchObject({ enabled: true, baseDelayMs: 150 * MINUTE });
+    retries.heard({ headers: { "retry-after": "9000" } }, 0);
+    retries.answered("1", LIMITED, 0, 1);
+    expect(retries.policy(0).baseDelayMs).toBe(151 * MINUTE);
     retries.heard({ headers: {} }, 0);
     retries.answered("2", LIMITED, 0, 0);
     expect(retries.policy(0).baseDelayMs).toBe(2000);
+  });
+
+  it("knows a wait for a reset from one whose end nobody named", () => {
+    refuse(1);
+    expect(retries.waitsForReset).toBe(false);
+    retries.heard({ headers: { "retry-after": "9000" } }, 0);
+    refuse(1);
+    expect(retries.waitsForReset).toBe(true);
+    retries.answered("1", ANSWERED, 0);
+    expect(retries.waitsForReset).toBe(false);
   });
 
   it("holds out for hours, counted from the first refusal of the same request", () => {

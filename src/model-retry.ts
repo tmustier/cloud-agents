@@ -9,12 +9,14 @@ import { isJsonObject } from "./parse.ts";
 const RETRIES = 5;
 // agent-default (not a user rule): 2026-12-08 — the first wait, which doubles each time.
 const FIRST_WAIT_MS = 2000;
-// agent-default (not a user rule): 2026-12-26 — also when the provider names a later time, so that a changed model is soon used.
+// agent-default (not a user rule): 2026-12-26 — when the provider doesn't say how long; else the wait ends when it says.
 const LONGEST_WAIT_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-26 — outlasts Claude's five-hour limit; one that lasts longer needs its owner.
 export const HOLD_OUT_MS = 6 * 3_600_000;
 // agent-default (not a user rule): 2026-12-26 — agents refused at the same moment don't all come back at the same one.
 const SPREAD = 0.2;
+// agent-default (not a user rule): 2027-01-02 — how long after a limit's reset the last of them comes back.
+const LONGEST_SPREAD_MS = 60_000;
 
 const RATE_LIMITED = /(?<![a-z0-9])429(?![a-z0-9])|rate.?limit|too many requests/i;
 const OVERLOADED = /(?<![a-z0-9])529(?![a-z0-9])|overloaded/i;
@@ -76,15 +78,16 @@ export function transitionModelRetry(
       : { since: event.now, times: 0 };
 
   if (event.error !== undefined && isRefusal(event.error)) {
-    const asked =
-      event.retryAt === undefined ? FIRST_WAIT_MS * 2 ** known.times : event.retryAt - event.now;
-    const wait = Math.min(Math.max(asked, FIRST_WAIT_MS), LONGEST_WAIT_MS);
+    const wait =
+      event.retryAt === undefined
+        ? Math.min(FIRST_WAIT_MS * 2 ** known.times, LONGEST_WAIT_MS)
+        : Math.max(event.retryAt - event.now, FIRST_WAIT_MS);
     return {
       kind: "holdingOut",
       task: event.task,
       since: known.since,
       times: known.times + 1,
-      waitMs: Math.round(wait * (1 + event.random * SPREAD)),
+      waitMs: Math.round(wait + event.random * Math.min(wait * SPREAD, LONGEST_SPREAD_MS)),
       ...(event.retryAt !== undefined && { until: event.retryAt }),
     };
   }
@@ -213,6 +216,12 @@ export class ModelRetries {
     if (next !== prev || this.#kv.get(LEGACY_REFUSALS_KEY) !== undefined) {
       writeModelRetryState(this.#kv, next);
     }
+  }
+
+  /** Whether the wait, if there is one, lasts until a time the provider named, which can be hours away. */
+  get waitsForReset(): boolean {
+    const state = readModelRetryState(this.#kv);
+    return state.kind === "holdingOut" && state.until !== undefined;
   }
 
   policy(now: number): RetryPolicy {

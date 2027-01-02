@@ -22,7 +22,13 @@ import { isRowUnread, treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
-import { didOf, expandedCall, gist, isGoing } from "../clients/pi-roam/shared/chat-model.ts";
+import {
+  didOf,
+  expandedCall,
+  gist,
+  isGoing,
+  withoutTimeLeft,
+} from "../clients/pi-roam/shared/chat-model.ts";
 import type {
   Call,
   Made,
@@ -330,7 +336,7 @@ function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going:
   return (
     <p className={`aside ${row.passed ? "" : going ? "retrying" : "failed"}`}>
       <span>
-        {row.text}
+        {isOver ? row.text : withoutTimeLeft(row.text)}
         {times > 1 && (
           <span className="tries">
             Tried {times} times
@@ -349,6 +355,9 @@ function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going:
   );
 }
 
+// agent-default (not a user rule): 2027-01-02 — from how long a wait on its end is a time of day instead of a countdown.
+const LONG_WAIT_MS = 10 * 60_000;
+
 export function Retrying({
   retry,
 }: {
@@ -361,7 +370,15 @@ export function Retrying({
       <MarkSign mark="retrying" />
       <span>
         {retry?.why !== undefined && `${retry.why} `}
-        {left < 1000 ? "Trying again…" : `Trying again in ${spanWords(left)}`}
+        {left < 1000 ? (
+          "Trying again…"
+        ) : left < LONG_WAIT_MS ? (
+          `Trying again in ${spanWords(left)}`
+        ) : (
+          <>
+            Trying again at <Clock at={retry?.at ?? 0} />
+          </>
+        )}
       </span>
     </p>
   );

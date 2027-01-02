@@ -77,11 +77,7 @@ export type AntigravityHost = {
   turnEnded?: () => void;
   contextWindow?: (model: string, size: number) => void;
   noted?: (note: AntigravityNote) => void;
-  limit?: { get: () => ReachedLimit | undefined; put: (limit: ReachedLimit) => void };
 };
-
-/** A limit that refused the request `of`, which needn't reach the CLI again before it resets. */
-export type ReachedLimit = { request: string; of: string; resetsAt: number };
 
 export type RequestUsage = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cost"> & {
   reasoning?: number;
@@ -446,10 +442,6 @@ async function takeTogether(
   return [...taken.values()].filter((one) => one.type === "call" || !isOwnAccount(one, names));
 }
 
-function requestOf(model: Model<string>, { messages }: TranscriptContext): string {
-  return [model.id, messages.length, messages.at(-1)?.timestamp].join(" ");
-}
-
 async function refuse(
   of: string,
   resetsAt: number | undefined,
@@ -597,11 +589,6 @@ async function answer(
   if (getCurrentTools(context.messages).length === 0) {
     throw new Final("The Antigravity CLI only answers in an agent's own conversation.");
   }
-  const request = requestOf(model, context);
-  const limit = host.limit?.get();
-  if (limit?.request === request && limit.resetsAt > Date.now()) {
-    return refuse(limit.of, limit.resetsAt, model, options);
-  }
   const refusal = await host.refusal();
   if (refusal !== undefined) {
     throw new Final(
@@ -725,11 +712,7 @@ async function answer(
       throw new Final(NOT_SIGNED_IN);
     }
     if (why?.kind === "limit") {
-      const { of, resetsAt } = why;
-      if (resetsAt !== undefined) {
-        host.limit?.put({ request, of, resetsAt });
-      }
-      return refuse(of, resetsAt, model, options);
+      return refuse(why.of, why.resetsAt, model, options);
     }
     if (why?.kind === "passing") {
       throw new Error(why.why);

@@ -448,7 +448,7 @@ import type { PlanModels } from "./antigravity/models";
 import { NO_PROVIDERS, ownProvidersFrom, withOwn } from "./own-providers";
 import type { OwnProviders } from "./own-providers";
 import { antigravityProvider, givenToCli, providerWithoutSteps } from "./antigravity/provider";
-import type { AntigravityNote, ReachedLimit } from "./antigravity/provider";
+import type { AntigravityNote } from "./antigravity/provider";
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
@@ -474,7 +474,6 @@ const toolSays = (text: string, isError = false) => ({
 
 // agent-default (not a user rule): 2026-12-28 — how old what the Antigravity CLI said of its plan may get in a conversation.
 const AGY_LIMITS_MS = 5 * 60_000;
-const AGY_LIMIT = "agyLimit";
 // agent-default (not a user rule): 2026-12-26 — how long judging a run may take before the next look starts it again.
 const JUDGE_MS = 60_000;
 // agent-default (not a user rule): 2026-12-26 — how long the watchdog's model may take before the next look asks again.
@@ -2196,10 +2195,6 @@ export class Agent extends DurableObject<Env> {
       turnEnded: () => this.ctx.waitUntil(this.#askAgyLimits()),
       dataOf: (image) => imageData(image, images),
       noted: (note) => this.#keepAgyNote(note),
-      limit: {
-        get: () => kv.get<ReachedLimit>(AGY_LIMIT),
-        put: (limit) => kv.put(AGY_LIMIT, limit),
-      },
     });
   }
 
@@ -5838,6 +5833,9 @@ export class Agent extends DurableObject<Env> {
       this.#runControl.applyStorage({ kind: "commitAdmission" });
     });
     if (isUser) {
+      if (this.#retries.waitsForReset) {
+        this.#endWait();
+      }
       this.sandbox.noteInteraction();
       await this.#controlFor(owner)
         .noteAsked(owner, this.#selfId(), openAsksOf(kv))
@@ -5949,6 +5947,7 @@ export class Agent extends DurableObject<Env> {
     }, BACKGROUND_CONTEXT);
     if (change.model !== undefined) {
       await this.#recordModel(change.model);
+      this.#endWait();
     }
     if (this.ctx.storage.kv.get<boolean>("piSession") === true) {
       await this.#keepChoice();
@@ -6189,9 +6188,25 @@ export class Agent extends DurableObject<Env> {
     return this.#settleInOrder(() => this.#askAgain());
   }
 
+  /** Ends a wait for the model early, which can last until a limit resets hours later. */
+  #endWait(): void {
+    this.ctx.waitUntil(
+      this.#settleInOrder(async () => {
+        const live = await (
+          await this.harness.pi()
+        ).snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+        if (live?.generation?.retry !== undefined) {
+          await this.#askAgain();
+        }
+      }).catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "wait_not_ended", error: formatError(error) }));
+      }),
+    );
+  }
+
   async #askAgain(): Promise<boolean> {
     const pi = await this.harness.pi();
-    this.ctx.storage.kv.delete(AGY_LIMIT);
     this.#runControl.enter({ kind: "retrying" });
     let failed = false;
     try {

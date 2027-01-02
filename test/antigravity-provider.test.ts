@@ -26,11 +26,7 @@ import type { BridgeOption } from "../src/antigravity/bridge-client.ts";
 import { historyText } from "../src/antigravity/conversation.ts";
 import { planModels } from "../src/antigravity/models.ts";
 import { antigravityProvider, providerWithoutSteps, Stretch } from "../src/antigravity/provider.ts";
-import type {
-  AntigravityHost,
-  AntigravityNote,
-  ReachedLimit,
-} from "../src/antigravity/provider.ts";
+import type { AntigravityHost, AntigravityNote } from "../src/antigravity/provider.ts";
 import { ANTIGRAVITY } from "../src/antigravity/sign-in.ts";
 import { stepTool, withSteps } from "../src/antigravity/steps.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -73,7 +69,6 @@ async function agent(
   let offered: ReadonlyArray<BridgeOption> = [];
   let signIns = 0;
   let failure: number | undefined;
-  let limit: ReachedLimit | undefined;
   const answered: Array<{ status: number; headers: Record<string, string> }> = [];
 
   const client = () => {
@@ -156,12 +151,6 @@ async function agent(
     },
     noted: (note) => {
       notes.push(note);
-    },
-    limit: {
-      get: () => limit,
-      put: (reached) => {
-        limit = reached;
-      },
     },
   });
   models.setProvider({
@@ -347,10 +336,6 @@ async function agent(
     },
     offered: () => offered,
     answered,
-    limit: () => limit,
-    resetLimit: () => {
-      limit = limit && { ...limit, resetsAt: 0 };
-    },
     signIns: () => signIns,
     openTurn: () => open,
     bridge: () => running,
@@ -1095,9 +1080,9 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect((await seen()).at(-1)).toBe("You said: Check our security scans");
   });
 
-  it("waits for a limit to reset without asking the CLI again, then has it go on", async () => {
+  it("says when a limit resets, and has the CLI go on once it has", async () => {
     const dir = folder();
-    const { submit, say, seen, prompts, tryAgain, answered, limit, resetLimit } = await agent(dir);
+    const { say, seen, prompts, tryAgain, answered } = await agent(dir);
     writeFileSync(
       join(dir, "refused.json"),
       JSON.stringify(spentUntil(Date.now() + 2.8 * 3_600_000)),
@@ -1105,19 +1090,10 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect((await say("Water the plants")).status).toBe("unanswered");
     const why =
       "error: Rate limited: your Antigravity limit for Gemini models is used up for now. It resets in about 3 hours.";
-    expect(await seen()).toEqual([why, why, why, why]);
-    expect(prompts()).toHaveLength(1);
-    expect(answered).toHaveLength(4);
-    expect(Number(answered[3]?.headers["retry-after"])).toBeGreaterThan(10_000);
-
-    // Something new is worth asking for, as the limit may have been raised meanwhile.
-    const before = limit()?.request;
-    await (await submit("And the roses")).wait(BACKGROUND_CONTEXT);
-    expect(prompts()).toHaveLength(2);
-    expect(limit()?.request).not.toBe(before);
+    expect(new Set(await seen())).toEqual(new Set([why]));
+    expect(Number(answered[0]?.headers["retry-after"])).toBeGreaterThan(10_000);
 
     rmSync(join(dir, "refused.json"));
-    resetLimit();
     expect((await tryAgain()).status).toBe("done");
     expect(prompts().at(-1)).toEqual([
       "Your last turn failed before it was done. Go on from there.",

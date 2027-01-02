@@ -9,7 +9,7 @@ A person can ask “Is it done?”, “Did I read it?” and “Does it need me?
 | Worker state | What the person can encounter | What can change it |
 | --- | --- | --- |
 | Idle | No run. There may be an answer, an explicit question, a future event or no previous work. | An accepted message, retry where applicable or wake. |
-| Running | “Working” and sometimes the current step. A provider delay shows “Held up” with a countdown and **Try now** (which cuts the wait short without dropping queued inputs). Live compaction shows a compacting indicator. | Taking a steer, finishing, failure, Stop, Try now or waiting on a tool. |
+| Running | “Working” and sometimes the current step. A provider delay shows “Held up” with a countdown and **Try now** (which cuts the wait short without dropping queued inputs). When the provider says when its limit resets, the agent waits once until then and shows the time of day instead; a message from a person or another model ends the wait as **Try now** does. Live compaction shows a compacting indicator. | Taking a steer, finishing, failure, Stop, Try now or waiting on a tool. |
 | Waiting for approval | A proposed tool call is parked; the page treats this as busy. | A decision, expiration (24 h) or interruption of that tool. Another request can remain. |
 | Failed | The reason and, where available, **Try again**. A read failure remains a failed run even if no longer in Needs you. | Retry or a later prompt. |
 | Stopped | A deliberate stop of the agent as a whole. An earlier finished answer can remain, including a question that had already been asked. | New work can reactivate it. Ending a single run with the square can instead leave the agent idle. |
