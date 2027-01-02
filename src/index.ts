@@ -238,7 +238,11 @@ function threadsOf(
     mine: async () => control.listAgents(owner, false),
     projects: async () => control.projects(),
     ask: (context, picked) =>
-      askSorter(context, picked, async (provider) => control.credential(owner, provider)),
+      askSorter(context, picked, {
+        providers: async (only) => control.ownProviders(owner, only),
+        credential: async (provider) => control.credential(owner, provider),
+        offered: () => modelsOf(control, owner),
+      }),
     lastAnswer: async (id) => exports.Agent.getByName(id).lastAnswer(),
     start: async ({ requestId, task, name, project, files, said }) => {
       const into = project === undefined ? undefined : await control.project(project);

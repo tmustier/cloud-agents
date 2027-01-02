@@ -3,7 +3,8 @@ import { head } from "./clip.ts";
 import { isKind, isVerdict, KINDS } from "./decisions.ts";
 import type { DecisionLabel, DecisionToRead } from "./decisions.ts";
 
-// agent-default (not a user rule): 2027-01-02 — the models that sort what is said into threads read these too.
+// agent-default (not a user rule): 2027-01-02 — no thread, and so no picked model, goes with this reading. In a trial of
+// sorting messages into threads smaller models than these were wrong more often.
 export const READERS = ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.3-astra"];
 // agent-default (not a user rule): 2027-01-02 — a line of answer for each of 40 decisions fits many times over, and
 // a slow model has time to read them.

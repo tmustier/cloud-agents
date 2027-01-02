@@ -211,7 +211,12 @@ export async function answerProviders(request: Request): Promise<Response> {
   }
   if (`https://${at}` === `${GATEWAY}/chat/completions`) {
     const messages = Array.isArray(body["messages"]) ? body["messages"].filter(isJsonObject) : [];
-    const { text } = nextTurn(messages);
+    const told = JSON.stringify(messages[0]?.["content"] ?? "");
+    const text = told.includes("You are the front door to someone's threads")
+      ? '{"parts":[{"begins":[],"to":"ask","about":[]}]}'
+      : told.includes("You answer someone's question about their threads")
+        ? JSON.stringify({ answer: `Answered by ${String(body["model"])}`, threads: [] })
+        : nextTurn(messages).text;
     const chunk = { id: "offline", object: "chat.completion.chunk", model: body["model"] };
     return stream([
       { ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: text } }] },

@@ -5144,6 +5144,18 @@ await tools.bash({ command: "touch never.txt" });`),
       model: "custom-house/house/model-1",
     });
 
+    const said = await worker.api("POST", "/said", {
+      key: crypto.randomUUID(),
+      text: "is anything waiting for me?",
+      model: "custom-house/house/model-1",
+    });
+    expect(said.json).toEqual([
+      expect.objectContaining({
+        state: "answered",
+        answer: { text: "Answered by house/model-1", about: [] },
+      }),
+    ]);
+
     await worker.api("DELETE", "/providers/custom-house");
     expect(await offered("custom-house")).toEqual([]);
     expect(await rows("/credentials")).not.toContainEqual(

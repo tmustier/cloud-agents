@@ -4851,7 +4851,10 @@ export class Control extends DurableObject<Env> {
     const answer = await askModels(
       readerContext(items),
       READERS,
-      async (provider) => this.credential(owner, provider),
+      {
+        providers: async (only) => this.ownProviders(owner, only),
+        credential: async (provider) => this.credential(owner, provider),
+      },
       READ_LIMITS,
     );
     return answer === undefined
