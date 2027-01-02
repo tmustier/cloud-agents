@@ -16,7 +16,7 @@ import { useFlight } from "./flight.ts";
 import { tickDrag, ticksWhileHeld } from "./haptics.ts";
 import type { HeldTicks } from "./haptics.ts";
 import { AddToHomeScreen } from "./home-screen.tsx";
-import { go, MODELS_PATH, showInstead } from "./hooks.ts";
+import { go, MODELS_PATH, showInstead, usePath } from "./hooks.ts";
 import {
   ArchivePlaceIcon,
   ClockIcon,
@@ -118,7 +118,7 @@ function PlaceLink({
 }
 
 export function PlaceLinks({ counts }: { counts: MenuCounts }) {
-  const here = location.pathname;
+  const here = usePath();
   return (
     <nav className="place-links" aria-label="Places">
       {LINKS.map(
@@ -139,7 +139,7 @@ export function PlaceLinks({ counts }: { counts: MenuCounts }) {
 }
 
 export function AppLinks() {
-  const here = location.pathname;
+  const here = usePath();
   return (
     <nav className="app-links" aria-label="App">
       {OTHERS.map((link) => (

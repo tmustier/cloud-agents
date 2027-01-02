@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { askAbout } from "./ask-in-new.ts";
-import { go } from "./hooks.ts";
+import { go, usePath } from "./hooks.ts";
 import { AlertIcon, WeakSignalIcon } from "./icons.tsx";
 import type { Problem } from "./problem.ts";
 import { signInAgain } from "./shell.ts";
@@ -41,7 +41,7 @@ export function Notice({ problem, retry }: { problem: Problem | undefined; retry
 
 function AskWhy({ problem }: { problem: Problem }) {
   const [seen] = useState(() => new Date());
-  return location.pathname === "/new" ? null : (
+  return usePath() === "/new" ? null : (
     <button
       type="button"
       title="Ask an agent about this error"

@@ -351,6 +351,14 @@ export function useStillHere(): () => boolean {
 
 export { MODELS_PATH } from "../src/page-route.ts";
 
+export function usePath(): string {
+  return useSyncExternalStore(onMove, () => location.pathname);
+}
+
+export function useAt(address: string): boolean {
+  return useSyncExternalStore(onMove, () => location.pathname + location.search === address);
+}
+
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);

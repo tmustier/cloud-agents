@@ -64,7 +64,7 @@ import { callOf } from "./call-key.ts";
 import { useHeld } from "./held.tsx";
 import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
-import { go, isNarrow, newIn, useNarrow, useReducedMotion } from "./hooks.ts";
+import { go, isNarrow, newIn, useAt, useNarrow, useReducedMotion } from "./hooks.ts";
 import { PulledCloud, TuggingCloud } from "./pulled-cloud.tsx";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
@@ -351,7 +351,7 @@ function List({
   useChatsAhead(isInSight ? agents : undefined, selected, swipes.scroller);
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
-  const alreadyHere = location.pathname + location.search === start;
+  const alreadyHere = useAt(start);
   const pressNew = () => {
     const box = document.querySelector<HTMLElement>(
       '.chat[aria-label="New agent"] [role="textbox"]',
