@@ -144,13 +144,26 @@ main > .place {
   text-align: center;
 }
 
+.place-switch {
+  anchor-name: --place-switch;
+}
+
 .find {
-  inset-inline-end: 84px;
-  display: grid;
-  place-items: center;
-  inline-size: 56px;
-  color: inherit;
+  inset-inline: 196px 84px;
+  inset-inline-start: calc(anchor(--place-switch right, 188px) + 8px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 18px;
+  color: var(--quiet);
+  font: inherit;
   transition: var(--press);
+}
+
+.find svg {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
 }
 
 .find:active {

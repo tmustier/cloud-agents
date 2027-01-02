@@ -474,8 +474,9 @@ function List({
       {!swipes.narrow && isAllClear && <SunnyCloud />}
       {swipes.narrow && <PlaceSwitch place="threads" needs={counts.focus} />}
       {swipes.narrow && (
-        <button type="button" className="find" aria-label="Search" onClick={openSearch}>
+        <button type="button" className="find" onClick={openSearch}>
           <SearchIcon />
+          Search
         </button>
       )}
       {swipes.narrow && swipes.context.swiped === undefined && (
