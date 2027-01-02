@@ -19,6 +19,7 @@ import {
   offeredIn,
   planModels,
   printedModels,
+  sharedPlan,
   withContextWindow,
 } from "../src/antigravity/models.ts";
 import { usageOf } from "../src/antigravity/provider.ts";
@@ -297,6 +298,18 @@ const listed = (steps: Array<JsonObject>) =>
 
 const titled = (title: string, input: JsonObject) =>
   shownStep(step({ title, kind: "other", input })).arguments["title"];
+
+it("keeps the models all agents share when one that knows none learns a context window", () => {
+  const offered = { models: [{ id: "gemini", name: "Gemini" }] };
+  expect(withContextWindow(sharedPlan(offered, ""), "gemini", 500)).toEqual({
+    models: [{ id: "gemini", name: "Gemini", contextWindow: 500 }],
+    contextWindow: 500,
+  });
+  expect(sharedPlan({ models: [], contextWindow: 500 }, "gemini  Gemini\n")).toEqual({
+    contextWindow: 500,
+    models: [{ id: "gemini", name: "Gemini" }],
+  });
+});
 
 describe("the conversation, for the CLI", () => {
   it("stands where the CLI's last message says", () => {

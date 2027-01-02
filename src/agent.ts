@@ -2182,7 +2182,11 @@ export class Agent extends DurableObject<Env> {
         const plan = withContextWindow(previous, model, size);
         if (plan !== previous) {
           kv.put("antigravityPlan", plan);
-          this.ctx.waitUntil(this.#control().then((control) => control.setAntigravityPlan(plan)));
+          this.ctx.waitUntil(
+            this.#control().then((control) =>
+              control.setAntigravityPlan(plan, { model, contextWindow: size }),
+            ),
+          );
         }
       },
       refusal: async () => {

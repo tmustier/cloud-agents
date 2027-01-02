@@ -226,7 +226,7 @@ import {
   SignInTickets,
   usesAntigravity,
 } from "./antigravity/sign-in";
-import { printedModels } from "./antigravity/models";
+import { sharedPlan, withContextWindow } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { earlierSizes, legacySize, rememberedSize, rememberSize } from "./sandbox-size";
@@ -1287,16 +1287,24 @@ export class Control extends DurableObject<Env> {
   }
 
   antigravityPlan(owner: string): PlanModels | undefined {
-    const { kv } = this.ctx.storage;
-    return this.secret(owner, ANTIGRAVITY) === undefined
-      ? undefined
-      : (kv.get<PlanModels>("antigravityPlan") ?? {
-          models: printedModels(kv.get<string>("antigravityModels") ?? ""),
-        });
+    return this.secret(owner, ANTIGRAVITY) === undefined ? undefined : this.#antigravityPlan();
   }
 
-  setAntigravityPlan(plan: PlanModels): void {
-    this.ctx.storage.kv.put("antigravityPlan", plan);
+  #antigravityPlan(): PlanModels {
+    const { kv } = this.ctx.storage;
+    return sharedPlan(
+      kv.get<PlanModels>("antigravityPlan"),
+      kv.get<string>("antigravityModels") ?? "",
+    );
+  }
+
+  setAntigravityPlan(plan: PlanModels, seen?: { model: string; contextWindow: number }): void {
+    this.ctx.storage.kv.put(
+      "antigravityPlan",
+      seen === undefined
+        ? plan
+        : withContextWindow(this.#antigravityPlan(), seen.model, seen.contextWindow),
+    );
   }
 
   #customProviders(): Array<CustomProvider> {

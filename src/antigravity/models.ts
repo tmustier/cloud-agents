@@ -145,6 +145,13 @@ export function withContextWindow(plan: PlanModels, modelId: string, size: numbe
   return { ...plan, models, contextWindow };
 }
 
+/** The plan all agents share: its models are those the sign-in printed until a session has offered its own. */
+export function sharedPlan(stored: PlanModels | undefined, printed: string): PlanModels {
+  return stored !== undefined && stored.models.length > 0
+    ? stored
+    : { ...stored, models: printedModels(printed) };
+}
+
 export function planModels(
   { models, efforts, contextWindow }: PlanModels,
   chosen?: string,

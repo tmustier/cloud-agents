@@ -45,7 +45,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .node-version
-          cache: npm
+          # The cache of a job that installs nothing would be saved empty, for every workflow with this lockfile.
+          cache: ${{ matrix.context == 'container' && 'npm' || '' }}
       - if: matrix.context == 'container'
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
