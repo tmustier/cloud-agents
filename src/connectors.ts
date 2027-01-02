@@ -62,6 +62,7 @@ export type {
   Gate,
   McpTool,
 } from "./connector-policy";
+import { wholeForScripts } from "./script-calls.ts";
 
 type StaticClient = { client_id: string; client_secret: string; scope: string };
 
@@ -652,7 +653,7 @@ export function connectorExtensions(
       const schema = parseJsonObject(tool.inputSchemaJson);
       const saysWhy = takesReason(tool);
       return [
-        {
+        wholeForScripts({
           name: toolName(tool),
           description:
             `[${connector.id}${tool.gate === "approve" ? ", needs owner approval" : ""}] ${tool.description}`.slice(
@@ -672,7 +673,7 @@ export function connectorExtensions(
             const { reason, rest } = saysWhy ? reasonIn(args) : { rest: args };
             return call(tool, rest, api, context, reason);
           },
-        },
+        }),
       ];
     }),
   }));

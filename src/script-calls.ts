@@ -1,5 +1,12 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import { parseStreamingJson } from "@earendil-works/pi-ai/utils/json-parse";
-import type { JsonObject, LiveState } from "@earendil-works/pi-durable";
+import type {
+  JsonObject,
+  LiveState,
+  ToolExecutionResult,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { bytesOf, headBytes, SCRIPT_ROOM } from "./answer-room.ts";
 import { shortened } from "./clip.ts";
 import { isJsonObject } from "./parse.ts";
 import type { ScriptCall } from "./timeline.ts";
@@ -9,6 +16,39 @@ export const CODEMODE = "codemode";
 
 // agent-default (not a user rule): 2027-01-02 — pi-durable keeps as much of the arguments of a script's finished calls.
 const MOST_ARGUMENT = 200;
+
+function wholeText(text: string): string {
+  const kept = headBytes(text, SCRIPT_ROOM.bytes);
+  return kept === text
+    ? text
+    : `${kept}\n\n[... ${bytesOf(text) - bytesOf(kept)} bytes omitted ...]`;
+}
+
+/** As pi-durable gives an answer to a script: one text as a string, one picture as itself, and more as a list. */
+function wholeOutput(output: NonNullable<ToolExecutionResult["output"]>): JsonValue {
+  const items = output.map((item): JsonObject =>
+    item.type === "text"
+      ? { type: item.type, text: wholeText(item.text) }
+      : { type: item.type, data: item.data, mimeType: item.mimeType },
+  );
+  const [only = { type: "text", text: "" }] = items;
+  return items.length > 1 ? items : (only["text"] ?? only);
+}
+
+/**
+ * The tool, whose answers a script gets whole. Pi shows a model the first 50 KB of an answer, and gives a script the
+ * same unless the tool says what it has for programs.
+ */
+export const wholeForScripts = (tool: ToolRegistration): ToolRegistration => ({
+  ...tool,
+  structuredOutputSchema: { anyOf: [{ type: "string" }, { type: "array" }, { type: "object" }] },
+  execute: async (args, api, context) => {
+    const result = await tool.execute(args, api, context);
+    return "output" in result && result.output !== undefined && result.isError !== true
+      ? { ...result, structuredOutput: wholeOutput(result.output) }
+      : result;
+  },
+});
 
 const ENDED = { ok: "done", error: "failed", cancelled: "stopped" } as const;
 

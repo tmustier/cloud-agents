@@ -68,12 +68,14 @@ const CELL_SIZES = [2000, 500, 150];
 const NOTE_ROOM: AnswerRoom = { bytes: 400, lines: 1 };
 
 export function toolTable(result: QueryResult, room: AnswerRoom): string {
-  const all = asTable(result, CELL_SIZES[0]);
+  // A script, which has room for any number of lines, gets cells whole.
+  const sizes = room.lines === Infinity ? [Infinity, ...CELL_SIZES] : CELL_SIZES;
+  const all = asTable(result, sizes[0]);
   if (fitsIn(all, room)) {
     return all;
   }
   const total = `${result.rows.length}${result.truncated ? "+" : ""}`;
-  for (const [index, maxCell] of CELL_SIZES.entries()) {
+  for (const [index, maxCell] of sizes.entries()) {
     const lines = linesOf(result, maxCell);
     const cut =
       index === 0 ? "" : ` Cells are cut to ${maxCell} characters; substr() reads the rest.`;
@@ -85,7 +87,7 @@ export function toolTable(result: QueryResult, room: AnswerRoom): string {
     if (fit >= 2) {
       return `${lines.slice(0, fit).join("\n")}\n(Rows 1–${fit - 1} of ${total}; the rest would not fit in one answer. Page with LIMIT and OFFSET, or select fewer columns, shorter substr() or aggregates.${cut})`;
     }
-    if (index === CELL_SIZES.length - 1) {
+    if (index === sizes.length - 1) {
       return `${headBytes(lines[0] ?? "", room.bytes - NOTE_ROOM.bytes)}\n(Not one of ${total} rows fits in one answer, even with cells cut to ${maxCell} characters; select fewer columns.)`;
     }
   }

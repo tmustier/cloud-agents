@@ -21,7 +21,7 @@ import { codemode } from "../src/features/codemode.ts";
 import { featureExtensions } from "../src/features/feature.ts";
 import type { FeatureHost } from "../src/features/feature.ts";
 import { parseJsonObject } from "../src/parse.ts";
-import { keptCallsIn, liveCallsOf, withScriptCalls } from "../src/script-calls.ts";
+import { wholeForScripts, keptCallsIn, liveCallsOf, withScriptCalls } from "../src/script-calls.ts";
 import { applyTimelineEvent, IDLE } from "../src/timeline.ts";
 import type { LiveTool, ScriptCall } from "../src/timeline.ts";
 import { liveAppends, toTimelineEntries } from "../src/timeline-view.ts";
@@ -100,6 +100,31 @@ const said = async (provider: string) => {
 };
 
 describe("a script of an agent", () => {
+  it("gets answers whole that a model is shown the start of", async () => {
+    const long = "line\n".repeat(40_000);
+    const reader = wholeForScripts(
+      tool("reader", async () => ({ output: [{ type: "text", text: long }] })),
+    );
+    const refuses = wholeForScripts(
+      tool("refuses", async () => ({ output: [{ type: "text", text: "no" }], isError: true })),
+    );
+    const { pi, root, faux, results } = await agent([reader, refuses]);
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("reader", {})], { stopReason: "toolUse" }),
+      scripted(
+        "const all = await tools.reader({}); return [all.length, await tools.refuses({}).catch((e) => e.message)]",
+      ),
+      fauxAssistantMessage("Done"),
+    ]);
+    await (await root.submit({ type: "input", content: "Go" }, ctx)).wait(ctx);
+    const [shown, script] = (await results()).map(({ content }) => textOf(content));
+    await pi.close(ctx);
+    expect(shown?.length).toBeLessThan(60_000);
+    expect(script).toContain(`[${long.length},"`);
+    expect(script).toContain("no");
+    expect(script).not.toContain("truncated");
+  });
+
   it("goes on after a restart where it was, without making its finished calls again", async () => {
     const folder = mkdtempSync(join(tmpdir(), "codemode-"));
     const open = () => openNodeSqliteStorage(join(folder, "session.sqlite"));

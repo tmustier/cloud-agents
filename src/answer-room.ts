@@ -8,6 +8,9 @@ export type AnswerRoom = { bytes: number; lines: number };
 const AGY_ROOM: AnswerRoom = { bytes: 9000, lines: 2000 };
 const PI_ROOM: AnswerRoom = { bytes: 48_000, lines: 1900 };
 
+// agent-default (not a user rule): 2027-01-02 — what a script gets of an answer, as pi-durable gives it of a command's.
+export const SCRIPT_ROOM: AnswerRoom = { bytes: 1024 * 1024, lines: Infinity };
+
 export const answerRoom = (provider: string | undefined): AnswerRoom =>
   provider === ANTIGRAVITY ? AGY_ROOM : PI_ROOM;
 
@@ -64,9 +67,13 @@ export function partsThatFit(
 }
 
 type ReadsAgent<C> = {
+  readonly caller: "model" | "tools";
   agent(context: C): Promise<{ readonly model?: { readonly provider: string } }>;
 };
 
 export async function roomFor<C>(api: ReadsAgent<C>, context: C): Promise<AnswerRoom> {
+  if (api.caller === "tools") {
+    return SCRIPT_ROOM;
+  }
   return answerRoom((await api.agent(context)).model?.provider);
 }

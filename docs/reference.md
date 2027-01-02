@@ -117,7 +117,7 @@ An agent that creates a secret on a website keeps it with `keep_secret`, without
 
 ### Scripts that call tools
 
-Agents have Pi's code mode as the `codemode` tool: a JavaScript script that calls their other tools, connectors included, loops over results and returns only what matters, so that the rest stays out of the model's context. In a thread it is one step with its calls inside. A call that needs approval waits for it there too, a restart goes on with the finished calls' results, and a stop ends the script with the calls that still run. Tools that show something in the thread or ask the owner are left to the model.
+Agents have Pi's code mode as the `codemode` tool: a JavaScript script that calls their other tools, connectors included, loops over results and returns only what matters, so that the rest stays out of the model's context. In a thread it is one step with its calls inside. Scripts get up to 1 MB of a command's output or a connector's answer, where a model is shown 50 KB. A call that needs approval waits for it there too, a restart goes on with the finished calls' results, and a stop ends the script with the calls that still run. Tools that show something in the thread or ask the owner are left to the model.
 
 Scripts run in QuickJS on the agent's own thread (`src/features/codemode.ts`), without network or files of their own, so there is no second Worker to deploy. While a script computes, its agent does nothing else: one that only loops is ended after about two seconds. Work that Cloudflare itself cuts off, after about 30 seconds in something like `JSON.parse` over and over, is ended when it was cut off twice at the same place. Antigravity models have no code mode, as Google's CLI runs their tools.
 

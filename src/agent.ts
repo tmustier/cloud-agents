@@ -277,7 +277,7 @@ import { checkerOf } from "./last-exchange";
 import { retiredTasks } from "./retired-tasks";
 import { worksAhead } from "./work-ahead";
 import { voiceSectionText } from "./speech-protocol";
-import { keptArgument, withScriptCalls } from "./script-calls.ts";
+import { keptArgument, wholeForScripts, withScriptCalls } from "./script-calls.ts";
 import { withCleanTexts } from "./typed-results.ts";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
@@ -1787,7 +1787,7 @@ export class Agent extends DurableObject<Env> {
                 target.kind,
                 env.TIME_ZONE,
                 trial ? undefined : this.sandbox.capabilities,
-              ),
+              ).map((tool) => (READS_AGENTS.has(tool.name) ? wholeForScripts(tool) : tool)),
               ...(isServiceRepo(record?.repo, env.SERVICE_REPO)
                 ? [this.#testCopyTool(agentId)]
                 : []),
@@ -9030,6 +9030,7 @@ const MODE_PARAMETERS = {
   },
 };
 
+const READS_AGENTS = new Set(["agents_list", "agent_transcript", "sessions_sql"]);
 const FILE_ONLY_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit"]);
 
 function startingAfter<Tool extends ToolRegistration>(
