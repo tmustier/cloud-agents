@@ -1708,12 +1708,15 @@ Connection tools
 First message
 First request
 How the platform works
+How you decide
+List of tools
 Not estimated
 Note to the Antigravity CLI
 note to the CLI
 Persistent mode
 Platform instructions
 Repository and setup
+Standing instructions
 Starting context
 The Antigravity CLI’s share is the total minus the other parts.
 The total is the provider’s count of the first request.

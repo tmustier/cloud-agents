@@ -20,6 +20,9 @@ const KIND_NAMES: Record<PartKind, string> = {
 const PART_NAMES = new Map([
   ["preamble", "How the platform works"],
   ["working-ahead", "Working ahead"],
+  ["owner-instructions", "Standing instructions"],
+  ["how-your-owner-decides", "How you decide"],
+  ["list of tools", "List of tools"],
   ["persistent_mode", "Persistent mode"],
   ["senders", "Who writes in this chat"],
   ["voice", "Voice"],
@@ -73,7 +76,7 @@ export function StartingContextFigures({ start }: { start: StartingContext }) {
                         })
                       }
                     >
-                      {KIND_NAMES[kind]} ({parts.length})
+                      {KIND_NAMES[kind]} ({parts.filter(({ chars }) => chars > 0).length})
                     </button>
                   ) : (
                     KIND_NAMES[kind]

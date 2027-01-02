@@ -103,7 +103,13 @@ it("counts what the Antigravity CLI is given: a note, and the tools under the na
     "mcp_cloud_agent_start",
     "mcp_cloud_gmail__send",
     "mcp_cloud_call_tool",
+    "list of tools",
   ]);
+  const start = parts.find(({ name }) => name === "mcp_cloud_agent_start");
+  expect(start?.tokens).toBe(Math.ceil((start?.chars ?? 0) / 3.6) + 59);
+  expect(parts.find(({ name }) => name === "list of tools")?.tokens).toBe(229);
+  const preamble = parts.find(({ name }) => name === "preamble");
+  expect(preamble?.tokens).toBe(Math.ceil((preamble?.chars ?? 0) / 4.34));
 });
 
 it("takes a request for the first only while nothing was answered", () => {
