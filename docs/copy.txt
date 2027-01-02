@@ -385,36 +385,6 @@ No threads yet. Start one with +.
 Not sent
 waiting, continues automatically
 
-## web/agent-list.tsx
-
-…, tries again at …
-…. Drag it onto a project to start one there.
-Archive all
-Back from Later
-Loading your threads…
-model unavailable, retrying automatically
-New from …
-New thread
-New thread in …
-No threads yet. Start one with +.
-Not sent
-waiting, continues automatically
-
-## web/agent-list.tsx
-
-…, tries again at …
-…. Drag it onto a project to start one there.
-Archive all
-Back from Later
-Loading your threads…
-model unavailable, retrying automatically
-New from …
-New thread
-New thread in …
-No threads yet. Start one with +.
-Not sent
-waiting, continues automatically
-
 ## web/agent-mentions.tsx
 
 A file on the agent’s own machine
