@@ -6756,6 +6756,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
           let apart = 0;
           let between = 0;
           const look = () => {
+            const home = screen().querySelector("[data-cloud-home]");
+            if (main.dataset.cloudOut === "over" && home.checkVisibility({ visibilityProperty: true })) {
+              throw new Error("Threads shows a second cloud while the menu cloud is out");
+            }
             const out = (screen().getBoundingClientRect().left / menu.offsetWidth) * 100;
             apart = Math.max(apart, Math.abs(out - dotOut()));
             between += out > 1 && out < 99 ? 1 : 0;
@@ -6784,6 +6788,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           backAsItOpens: await goes("opens", back),
           backAsItCloses: await goes("closes", back),
           rowAsItOpens: await goes("opens", row),
+          switchAsItOpens: await goes("opens", () => document.querySelector('.place .place-switch a[href="/"]').click()),
           backAndCloses: await goes("opens", back, close),
           rowAndOpens: await goes("opens", row, press),
         };
@@ -6796,6 +6801,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         backAsItOpens: goesOn,
         backAsItCloses: goesOn,
         rowAsItOpens: goesOn,
+        switchAsItOpens: goesOn,
         backAndCloses: goesOn,
         rowAndOpens: goesOn,
       });

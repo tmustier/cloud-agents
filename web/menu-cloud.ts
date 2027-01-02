@@ -207,7 +207,7 @@ type HomeLayout = {
 function measureDot(
   main: HTMLElement,
   screen: HTMLElement | null,
-  screenRect?: DOMRect,
+  screenRect: DOMRect | undefined,
 ): DotLayout {
   const dot = dotOf(main);
   if (dot === null) {
@@ -224,10 +224,9 @@ function measureDot(
         }
       : undefined;
   const fromElement = screen?.querySelector("[data-menu-button] > :is(i, .dot)") ?? null;
-  if (screen === null || fromElement === null) {
+  if (screen === null || screenRect === undefined || fromElement === null) {
     return { dot, ...(to !== undefined && { to }) };
   }
-  const rect = screenRect ?? screen.getBoundingClientRect();
   const fromRect = fromElement.getBoundingClientRect();
   if (fromRect.width === 0) {
     return { dot, ...(to !== undefined && { to }) };
@@ -238,8 +237,8 @@ function measureDot(
     ...(to !== undefined && { to }),
     from: {
       element: fromElement,
-      x: screen.offsetLeft + (fromRect.left - rect.left) + fromRect.width / 2,
-      y: screen.offsetTop + (fromRect.top - rect.top) + fromRect.width / 2,
+      x: screen.offsetLeft + (fromRect.left - screenRect.left) + fromRect.width / 2,
+      y: screen.offsetTop + (fromRect.top - screenRect.top) + fromRect.width / 2,
       size: fromRect.width - 2 * ring,
       ring,
     },
@@ -505,7 +504,7 @@ export function letCloudOut(main: HTMLElement): number {
     return 0;
   }
   if (main.dataset["cloudOut"] !== undefined) {
-    applyDot(main, measureDot(main, screenOf(main)), true);
+    findHome(main);
     return moveTogether(main);
   }
   nextGeneration(main);
