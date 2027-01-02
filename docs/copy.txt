@@ -1,0 +1,1798 @@
+Every string of the page, its notifications, Slack and Pi that a person may read, by file.
+`npm run copy` writes it; `npm run check` fails while it is out of date, so that each change to copy shows here.
+Words on screen in AGENTS.md says how copy reads: plain, idiomatic English, where software, devices and services
+don't hear, tell, want, wait, give up or go silent.
+
+## clients/pi-roam/cloud-coding/messages.ts
+
+… approvals waiting
+… den Plan angepasst
+… den Stand der Dinge genannt
+… ended without an answer
+… endete ohne Antwort
+… Freigaben offen
+… ist fertig
+… its plan
+… its schedules
+… nicht mehr beobachten
+… seine Zeitpläne geändert
+… where things stand
+1 approval waiting
+1 Freigabe offen
+A new agent
+Alerted you
+Alles darin wird mitgelöscht, auch was du nicht siehst. Das lässt sich nicht rückgängig machen.
+Alles zeigen
+Asked you
+Bearbeitet gerade:
+Can't reach the cloud, so its list may be out of date.
+Choose a folder…
+Choose a repository…
+Cleared its topics
+Connecting again…
+Denkt nach…
+Der Agent hat mit … reagiert
+Desktop aufwecken
+Desktop wird gestartet…
+Die Cloud ist nicht erreichbar, ihre Liste kann veraltet sein.
+Diese Frage wird auf der Seite der Cloud-Agenten beantwortet.
+Diese Sitzung hat keinen Cloud-Desktop.
+Dieser Browser kann ihn nicht zeigen. Nimm ein aktuelles Chrome, Edge oder Safari.
+Dort öffnen
+Earlier conversation, summarized
+Ein neuer Agent
+ein Werkzeug
+eine Änderung
+eine Datei
+einen Agenten
+einen Befehl
+Früheres Gespräch, zusammengefasst
+Führt aus:
+Hält Wache
+Has a schedule
+Hat den Agenten gestartet:
+Hat dich benachrichtigt
+Hat dich gefragt
+Hat dir geschickt:
+Hat einen Zeitplan
+Hat einen Zeitplan beendet
+Hat geplant:
+Hat seine Fragen zurückgenommen
+Hat seine Themen geleert
+Hat seine Zeitpläne gelesen
+Held up
+Hier halten und „Einfügen“ wählen
+Hold here, then choose Paste
+It goes with everything in it, including what you can't see. This can't be undone.
+Keeps watch
+Keine Ausgabe
+Nächstes Mal: …
+Needs you
+Neuer Kontext
+Neuer Versuch: …
+New context
+Nicht live, neuer Versuch: …
+Nicht mehr offen
+Nichts archiviert.
+No output
+Not live, trying again: …
+Not open any more
+Nothing archived.
+Open it there
+Open its session
+Ordner wählen…
+Pi did not answer.
+Pi hat nicht geantwortet.
+Put off
+Puts this reply in the message box
+Read its schedules
+Repository wählen…
+Restores and opens it
+Schreibt diese Antwort ins Nachrichtenfeld
+Sendet diese Antwort
+Sends this reply
+Sent you
+Show all
+Show less
+Sitzung öffnen
+Stand der Dinge, … …
+Started the agent
+Starting the desktop…
+Stellt es wieder her und öffnet es
+Stop the schedule: …
+Stop watching …
+Stopped a schedule
+The agent reacted with …
+This browser can't show it. Use a current Chrome, Edge or Safari.
+This one is answered on the cloud agents page.
+This session has no cloud desktop.
+Trying again: …
+Verbindung wird wiederhergestellt…
+Vorschlag des Agenten
+Waiting for you
+Wake desktop
+Wakes the agent only if this script prints something or fails:
+Wartet auf dich
+Wartet auf Neues
+Watching for news
+Weckt den Agenten nur, wenn dieses Skript etwas ausgibt oder fehlschlägt:
+Weniger zeigen
+Where it runs
+Where it stands, … …
+Wird beendet: …
+Withdrew its questions
+Wo es läuft
+Zeitplan beenden: …
+
+## clients/pi-roam/cloud/messages.ts
+
+Agenten ausführen
+Anmeldung der cloud-agents-CLI verwenden
+API token
+Approval for a cloud agent
+Chat öffnen
+Cloud agents
+Configured for …
+Deine Antwort
+Diese E-Mail senden?
+Eingerichtet für …
+Entwurf öffnen
+Etwas anderes…
+Frage eines Cloud-Agenten
+Freigabe für einen Cloud-Agenten
+Mit dieser Änderung zurückgeben
+Noch mit keinem cloud-agents-Worker verbunden.
+Not connected to a cloud-agents Worker yet.
+Oder sag, was sich ändern soll
+Open the chat
+Open the draft
+Or say what to change
+Pi can’t show this draft.
+Pi kann diesen Entwurf nicht anzeigen.
+Question from a cloud agent
+Run agents
+Send back with this change
+Send this email?
+Something else…
+Use the cloud-agents CLI's sign-in
+Vorschlag des Agenten
+Waiting for your approval
+Wartet auf deine Freigabe
+Worker address
+Your answer
+
+## src/ask-view.ts
+
+app for … (…)
+Attachment IDs
+Files that Gmail doesn’t name here
+Forward this email?
+Forwarded attachment IDs
+Forwarded attachments
+Forwarded from
+Forwarded message:
+Forwarded plain text
+Google’s Gmail connection sends each link as a longer google.com/url link, which may first show a “Redirect Notice”. This card shows where the links lead.
+Original Cc
+Originally to
+Plain text alternative
+Send this email?
+Send this message?
+Send this reply?
+Start an agent on …?
+The email changed after your approval. This is the new version.
+The service
+The text of this draft can’t be shown here. Read it in your drafts before you approve.
+Unnamed file
+
+## src/gmail-sender.ts
+
+consent select_account
+Google didn’t grant permission to send email. Sign in again and tick the box that allows it.
+Google didn’t return a refresh token. Sign in again.
+Google didn’t return the account’s email address.
+Google returned …
+openid email …
+The draft changed after the approval.
+The draft isn’t in the account that sends what is approved.
+This approval was already used.
+
+## src/gmail-senders.ts
+
+connect_account signs in again, or your owner does it from ask_owner's `connect`, or in Settings, under Connections, Gmail.
+Google did not end a sign-in
+Google didn’t return a sign-in code.
+Manage drafts and send the emails you approve, not open your other mail
+The Gmail sign-in for sending has expired. …
+There is no sign-in to send with. …
+This connection is to …, and the sign-in was as …. Sign in as ….
+This sign-in link has expired. Start again.
+What you approve now goes out from ….
+Your Send button is on
+Your Send button isn’t set up
+
+## src/notification-words.ts
+
+An agent has something for you. Sign in to see it.
+Notifications are on
+You’ll get a notification here when an agent asks you something, fails or needs your approval.
+
+## src/portals.ts
+
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Portal</title>
+<meta http-equiv="refresh" content="2">
+command is required: what starts the server.
+Open in a new tab
+Open the portal
+path must start with /.
+port must be a number from 1 to 65535.
+Sent from another site.
+Sign in to this portal again.
+Sign in to this portal first.
+There is no portal here.
+This account no longer has access to this portal.
+This link has expired.
+This session is no longer active.
+
+## src/sign-in-page.ts
+
+<!doctype html><html lang="en" data-look="…"…><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>…</title><style>…</style></head><body>…<main>…<h1>…</h1><p>…</p>…</main><script>…</script>…</body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>…</title><style>…</style></head><body><main>…<h1>…</h1><p>…</p><div class="card"><div id="token-box" hidden><button type="button" id="confirm-btn" class="primary">Sign in to cloud-agents</button><div style="text-align:center;margin-top:10px"><button type="button" id="switch-code" class="plain">Enter an 8-character code instead</button></div></div><form id="code-form" method="post" action="/auth/session"><label><span>Pairing code</span><input id="code-input" name="backupCode" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" maxlength="9" required></label><button type="submit" id="submit-btn" class="primary" style="margin-top:12px">Sign in</button></form><p id="err" class="error" role="alert">…</p><p class="hint">Run <code>node cli/cloud-agents.ts pair</code> on your computer to get a code.</p></div></main><script>…</script></body></html>
+<a href="…">Back to Settings</a>
+<i class="unfolded"></i><div class="close"><i class="ripple" aria-hidden="true"></i><i class="ring" aria-hidden="true"></i><svg class="arrow" viewBox="0 0 84 84" aria-hidden="true"><path d="M82 78C46 76 22 52 10 10M4 30L10 8L29 19"/></svg><p>Tap … to go back<span class="again"> and try again</span></p></div>
+<p class="tab">You can close this tab.</p>
+<svg class="cloud" viewBox="15 19 71 60" aria-hidden="true">…<path class="fluff" d="…" stroke-width="…"/>…</svg>
+<svg class="cross" viewBox="0 0 28 28" role="img" aria-label="✕"><circle cx="14" cy="14" r="12.5"/><path d="M9.5 9.5l9 9M18.5 9.5l-9 9"/></svg>
+Confirm once to sign this browser in… for 30 days.
+Each link works once, for 30 minutes. If you were already connected, you still are. If not, sign in again from the app.
+Enter a one-time pairing code to sign this browser in….
+Pair this device
+Sign in to cloud-agents
+This sign-in link no longer works
+
+## src/slack.ts
+
+… · open it to add the secret, as a reply here would show it to the agent
+… · open it to sign in
+… · reply in this message's thread to answer it
+· <…|Open it>
+(empty response)
+*Cut short here.* Read the full text on the page before you approve.
+<…|Open it>
+A Slack character does not fit in the chunk
+Asked by …
+Asked by … people
+expected a Slack user ID
+
+## web/agent-list.tsx
+
+…, tries again at …
+…. Drag it onto a project to start one there.
+.chat[aria-label="New agent"] [role="textbox"]
+Archive all
+Back from Later
+Loading your agents…
+model unavailable, retrying automatically
+New agent
+New agent in …
+New from …
+No agents yet. Start one with +.
+Not sent
+waiting, continues automatically
+
+## web/agent-mentions.tsx
+
+A file on the agent’s own machine
+
+## web/agent-usage.tsx
+
+…, … Actions minutes
+Agents it started
+Agents it started, at API prices
+At API prices
+Cached, all requests
+From cache
+Latest request
+Tokens and cost
+
+## web/answered.ts
+
+Saved as …
+
+## web/answers.ts
+
+This couldn’t be loaded.
+
+## web/api.ts
+
+Add a GitHub login in Settings first.
+That project no longer exists. Choose another project.
+The server returned …
+The server sent an empty stream
+The upload was cut off
+Your owner hasn't stored a GitHub login yet.
+
+## web/approval-details.tsx
+
+Approval expired
+Approval withdrawn
+Approved by …
+Declined by …
+Edited and approved by …
+Set aside when … sent a message
+
+## web/approvals.tsx
+
+Approve edits
+Approved with your edits
+Asked by
+Back to the small card
+Discard edits
+Full screen
+Note from Gmail
+Note from your email service
+Open the draft
+Or say what to change
+Plain text alternative
+Send back
+Send back with this change
+Show all
+Show less
+To change it, open the draft, as editing here would lose its files. … then shows you the new version first.
+What to change: …
+
+## web/archive-view.tsx
+
+Nothing archived matches “…”.
+Nothing is archived yet.
+Search the archive
+
+## web/archive.ts
+
+Stop it and its … agents
+Stop it and its agent
+Stop this agent
+
+## web/ask-in-new.ts
+
+It was on …… at ….
+What does this error mean, and what caused it? If it is a fault of cloud-agents, fix it.
+
+## web/away.ts
+
+Hidden until there’s news
+Pinned for later
+Stopped and archived
+
+## web/cache-warming.tsx
+
+… came back
+Cache warming
+Nothing was warmed ….
+Warmed for
+Warming cost … and saved …, at API prices.
+Warming time is set daily, based on how many agents resumed in time over the last four weeks.
+
+## web/card-reply.tsx
+
+Dictate a reply to …
+Reply to …
+Reply, or answer in your own words…
+Your reply to … wasn’t sent: … It’s back on its card.
+
+## web/changes.tsx
+
+… more changed … not shown.
+No change to its text.
+No files yet. Files the agent changes or sends you appear here.
+Not a text file.
+Outside a repository
+This agent works on one of your own machines, so the files it changes stay there.
+This diff is too long to show here.
+
+## web/chat-rows.tsx
+
+, then went on
+… … UI guide
+Asked you
+Asking you
+Change the answer to: …
+Chose for you
+Completed a step
+Copy a link to this message
+Copy answer
+Cut off before it was finished
+Left open
+Made a plan
+New context
+Not checked
+Quote answer
+Reply to… …
+Show all
+Show earlier steps
+Show less
+Still running. Nothing new printed for ….
+Still running. Nothing printed yet.
+The agent reacted with …
+Trying again in …
+Trying again…
+Worked for …
+
+## web/chat-sheet.tsx
+
+at API prices
+At the top of Threads
+Keep at the top of Threads
+Project, sharing and model
+
+## web/chat.tsx
+
+…’s agent, shared with the workspace to… …
+Add to project
+After approval…
+All agents
+All agents, … with news
+An agent on a runner has no cloud desktop.
+An agent on a runner has no sandbox. Open a terminal on that machine.
+Back to …:
+Chrome profile
+Close desktop
+Close files
+Close terminal
+Compact the conversation
+Compacting the conversation…
+Couldn’t compact the conversation: …
+Finding the linked message
+Hide the files
+Mark as unread
+Message …’s agent · Uses their sign-ins and budget
+Message this agent
+Move back to Threads
+Move to another project
+New agent in …
+New agent in no project
+No project
+Only the owner can open a terminal here.
+Only the owner can open this desktop.
+Open a terminal
+prompt. It works with their sign-ins and at their cost.
+Queued until the owner decides
+Queued until you approve or decline
+Rename agent
+Restore this agent to open a terminal.
+Restore this agent to use its desktop.
+Saving model settings…
+Scroll to the end
+Send to restore
+Sending to the running agent
+Show earlier messages
+Show earlier steps
+Show its agents
+Show the desktop
+Show the files
+Showing the saved chat
+Started by …
+Started this chat
+That message isn’t available.
+the owner’s
+The run ended:… …
+Tokens and cost
+Try again
+Try now
+Waiting for … to decide
+Waiting for the next message
+Waits, schedules and agents
+Write a message
+Your message to … wasn’t sent: … It’s back in that chat’s message box.
+
+## web/clipped.tsx
+
+Show all
+Show less
+
+## web/connect-card.tsx
+
+… didn’t return a sign-in page.
+Its secret
+Sign in to …
+Stored securely, not shown here
+
+## web/connect-model-card.tsx
+
+ChatGPT Plus/Pro
+Claude Pro/Max or API key
+Connect a model
+Connect a model under Models
+From the makers of Pi
+Google AI plan
+Google Antigravity
+Grok/X or API key
+More providers
+No model connected yet.
+Open Models
+OpenCode Go
+OpenCode Go subscription
+OpenRouter, OpenAI API, custom gateways
+Sign in to a model provider or add an API key to start your first agent.
+
+## web/connection.ts
+
+Waiting for a connection
+
+## web/connector-directory.tsx
+
+Nothing by that name. Add it as an MCP server instead.
+Search services
+Show all …
+
+## web/connector-forms.tsx
+
+… needs an app of your own, made once for each … account.
+Agent access
+Agents can’t change anything.
+Agents read and change without asking.
+Agents read freely and ask before they change something.
+API key
+Asks first
+Client ID
+Client secret
+cloud-agents can then manage drafts and send, but not read your other mail. If Google says the app isn’t verified, press “Advanced” and continue: it’s your own app.
+Copy this address. … …
+Couldn’t copy. Select the address above and copy it manually.
+For an account that a company manages, see… …’s guide .
+Full access
+Google doesn’t allow this for an app made with the steps above, which is for one account only.
+How to sign in to it
+Name for the other … account
+On Google’s page, pick “Web application”, leave the switch for AI agents off, add the address under “Authorized redirect URIs” and press “Create”. Open Google’s page
+Open …’s page and sign in with that account. Press “Add URI” under “Authorized redirect URIs”, paste the address, agree to the policy and press “Continue”. Open …’s page
+Our handbook and holidays
+Paste the client ID and secret it shows.
+Paste the ID and secret it shows.
+Read only
+Sign in
+Sign in to …
+Sign in to Google
+There is a connection of that name.
+Use lower-case letters, digits and hyphens, a letter first.
+Use the app of my other account instead
+What agents can use it for
+You do this once per Gmail account. Google gives you an ID and a secret to enter here.
+
+## web/cost-ask.tsx
+
+Ask an agent
+Ask an agent about … …
+Ask an agent about this
+Cut it
+Cut what we pay for …: … …. Make the changes that only remove waste, and check afterwards that the cost fell. Bring me the ones with a trade-off, with what each would save in a month.
+Find out what made … cost … …. Break it down until you reach the agent, job, database or commit behind it. Tell me the cause, what it comes to in a month, and what would fix it.
+our cloud and API use
+Test ideas
+The figures are from my Cost page, …/cost. src/cloudflare-costs.ts and src/github-costs.ts in cloud-agents show where they come from.
+Work out what we could change to pay less for …, and test each idea on what already happened: … …. Replay the recorded usage with the change, then show me what it would have cost and what would have got worse, such as a longer wait. Show me the comparison before you change anything.
+
+## web/cost-settings.tsx
+
+… after the last command, … after it while a program still waits there, and … after I last used one or wrote to its agent
+… sandbox_events in sessions_sql has the starts and stops, with how long each start took, and messages has when each command ran. Show me what each would have cost, how many more or fewer starts there would have been, and how long agents and I would have waited for them. Say which times you would pick. I set them myself, on my Cost page: …/cost.
+… times its usual day
+After this many million tokens that day
+Alert when a service costs
+And at least, in US dollars a day
+Below this share of hits, in %
+Cache hit alerts
+Cache warming
+Claude’s cache expires after an hour, and continuing a chat then costs up to 80 times as much. Warming re-reads idle chats every 55 minutes while that’s likely to save money.
+Do nothing
+Each day’s Cloudflare costs are checked once the day is over, at list price.
+Each provider’s daily hit rate is checked as your agents work. A low rate is looked into once, and again only if it recovers and drops.
+Find the best times to stop my agents’ idle sandboxes, by testing several on what already happened. Now it is ….
+Have an agent fix it
+Have an agent only report
+Idle sandboxes
+Keep idle chats cached
+Minutes after an agent’s last command
+Minutes after you used it or messaged its agent
+Minutes while a program is still running
+Or when all of Cloudflare costs, in US dollars a day
+Stop after …
+Stopping sooner costs less. Files are kept, but running programs end and the next command waits for a restart.
+Test on past days
+Test on what already happened what it would do to stop my agents’ idle sandboxes …. Now it is ….
+When a provider’s cache hits are low
+When costs jump
+
+## web/cost.tsx
+
+All agents
+
+## web/decision.tsx
+
+…, full size
+Back to the question
+Next option
+No picture for this option
+Previous option
+Try it
+What was shown: …
+
+## web/desktop.tsx
+
+Chrome profile
+Connecting again…
+Desktop keys
+Direct tap on
+Down arrow
+Left arrow
+Right arrow
+Starting the desktop…
+Switch to direct tap
+Switch to trackpad mode
+The agent's desktop
+This browser can't show it. Use a current Chrome, Edge or Safari.
+Trackpad on
+Trying again: …
+Up arrow
+Wake desktop
+
+## web/diff.tsx
+
+Add to message
+Comment on …line …
+Comment on this line
+The file changed. Your comment is about: …
+
+## web/draft.ts
+
+Couldn’t save this draft. Try switching again when it’s saved.
+Listen to the attached voice message.
+The message is sent instead.
+
+## web/fast-render.ts
+
+fast_render.wasm exports are incomplete
+fast_render.wasm HTTP …
+
+## web/figures.tsx
+
+At API prices
+By model and tool
+Last request cached
+
+## web/file-chip.tsx
+
+Not uploaded
+
+## web/file-comments.tsx
+
+. … … or select words to comment.
+Add to message
+Go to message
+This spot on page …
+Your comment
+
+## web/file-parts.ts
+
+Part of a file didn’t load
+
+## web/file-view.tsx
+
+Copy all
+Only the beginning is shown. Save the file to read the rest.
+Only the beginning is shown. Save the file to see the rest.
+Open or save…
+Share or save
+The file is ready. Press Share again.
+This file is empty.
+This is the excerpt the agent showed.
+This sheet is empty.
+
+## web/fill-card.tsx
+
+…: given for one use as …
+· from the agent, please check
+Fill in
+For ….… … Use the desktop instead
+Hidden fields are typed in once and deleted after 15 minutes. The agent can’t see them.
+
+## web/focus-view.tsx
+
+All clear
+Got it
+Hide … until later
+Latest in the thread
+New agent
+Next card
+No agent is working
+Pause it
+Previous card
+Reply to …
+Reply with your pick
+Run it now
+See threads
+Shown just now
+Skip it
+Stopped with an error
+Try again
+
+## web/held.tsx
+
+useHeld needs HeldPresses around it
+
+## web/hold-new.tsx
+
+Choose for me
+New agent in
+No project
+
+## web/home-screen.tsx
+
+Add to home screen
+Install as an app
+Not there? You may be in another app’s browser: open in Safari.
+Open the browser’s menu, then press Add to Home screen or Install.
+Press Share by the address or in the browser’s menu. Scroll down and press Add to Home Screen.
+
+## web/hooks.ts
+
+Another action is still in progress.
+Last updated …
+Missing the opening chat snapshot
+Showing the saved list
+Slow connection.
+The chat resumed from a different entry
+The connection was out of date
+The server stopped responding
+You’re offline.
+
+## web/just-sent-view.tsx
+
+A new thread
+Move message
+Moving to ……
+New thread
+No matching threads.
+Search threads
+Start a thread with this
+Where should it go?
+
+## web/kept.ts
+
+invalid JSON
+Warm stream replaced
+
+## web/keys.tsx
+
+Hide until later
+Keyboard shortcuts
+Mark as unread
+New agent
+Next agent in the list
+Open Focus
+Pick the first answer, 2 the second, and so on
+Pin or unpin
+Previous agent
+Send all answers, when there are several questions
+Shortcuts work when you aren’t typing.
+Show or hide files
+Show or hide shortcuts
+Write a message (Esc to leave the box)
+
+## web/later-dialog.tsx
+
+… is still working
+…… and archive
+End … and archive
+Hide until there’s news
+Keep it pinned
+Pick a time
+Pin for later
+Stop all …
+Stop it
+Until a set time
+When there’s news
+Work is still in progress in “…”
+
+## web/later.ts
+
+Next week
+This evening
+This morning
+
+## web/letter-editor.tsx
+
+Add Cc or Bcc
+Cancel link
+Edit the link for
+Link address
+Link text
+Link text (optional)
+No subject
+Paste or type a link
+Show all
+Show all or edit
+
+## web/line-comment.ts
+
+, which has changed since
+
+## web/list-writes.ts
+
+useListWrites needs ListWrites around it
+
+## web/live-call.ts
+
+Agent unavailable
+Couldn’t confirm delivery of “…”: …
+
+## web/live-page.tsx
+
+This page tried to navigate elsewhere and was stopped.
+
+## web/main.tsx
+
+All agents
+New agent
+Signed out
+Starting agent…
+
+## web/map-view.tsx
+
+Close full-screen map
+Close place details
+Could not find your location.
+Details for …
+Filter places
+Getting there
+Google Maps
+Jump to latest
+Location is unavailable in this browser.
+Location permission denied.
+Location timed out.
+Next place
+Older version · Updated below
+On map
+Open … in Google Maps
+Open full-screen map
+Previous place
+Sent your selection to the agent.
+Updated below
+View photo of …
+
+## web/menu.tsx
+
+Close menu
+Menu, … for you
+
+## web/message-box.tsx
+
+… didn’t upload. Remove it, or add it again.
+Couldn’t insert recording.
+Drop to attach
+Hold to queue
+No command selected. Press Send to send this as text.
+Open draft
+Queue after this run
+Send now (hold or … to queue)
+Switch drafts
+Switch to GPT-6.3 Astra to send this recording, or remove it to send just the text.
+
+## web/model-families.ts
+
+OpenCode Go
+
+## web/model-picker.tsx
+
+Connect a model under Models
+Extra high
+No match in ….
+No model connected
+No model matches.
+No model providers connected yet.
+Older models (…)
+Search all providers
+Search models
+Thinking level
+Uses more quota
+Whose models
+Your picks
+
+## web/models-page.tsx
+
+All agents
+Loading your models…
+
+## web/new-agent.tsx
+
+Choose a project or No project before starting.
+Connect a model provider under Models first.
+Describe a task
+is connected but can't run commands: …
+is offline right now.
+New agent
+Project, sandbox and model
+Starting agent…
+The … are still loading. Try again in a moment.
+The models are still loading. Try again in a moment.
+Your task wasn’t sent: … It’s back in New agent.
+
+## web/next-steps.tsx
+
+Next steps
+
+## web/not-sent.tsx
+
+Not sent
+Try again
+
+## web/notice.tsx
+
+Ask an agent about this error
+Ask why
+Sign in
+Try again
+
+## web/notifications.tsx
+
+Get a notification on this device when an agent asks you something, fails or needs your approval.
+Not now
+Notifications are blocked for this page. Allow them in the browser's or the phone's settings, then come back.
+Notifications are off
+On an iPhone or iPad, notifications only work in the app added to your Home Screen. Press Add to Home Screen above, then turn on notifications in the app.
+This browser doesn’t support notifications.
+This device
+Turn off
+Turn on
+You get a notification on this device when an agent asks you something, fails or needs your approval.
+
+## web/open-file.ts
+
+It couldn’t be read here.
+It’s too large to show here.
+This file couldn’t be loaded.
+This file isn’t here anymore.
+
+## web/open-microphone.ts
+
+No microphone was found.
+Your browser didn’t let this page use the microphone. Press the microphone to be asked again, or allow it for this site in your browser’s settings.
+
+## web/outbox-store.ts
+
+Browser storage failed
+No storage
+The storage is in use
+
+## web/outbox.ts
+
+… is no longer on this device. Add it again.
+… Trying again…
+A message wasn’t sent: … It is back in ….
+New agent
+Sent from another tab
+Taken back
+The server didn’t return the sender.
+Waiting until you sign in
+Your task wasn’t sent: … It’s saved in Threads.
+
+## web/owner.ts
+
+Checking who is signed in.
+Couldn't confirm who is signed in.
+The server refused this request. Try again.
+You're signed out.
+
+## web/palette.tsx
+
+.list a[data-agent]
+.palette input
+Archive: threads you’ve archived
+Close search
+Cost: what you’re charged
+Focus: what needs you, one at a time
+Models: providers, limits and usage
+New agent
+New agent in …
+Next agent in the list
+Nothing found.
+Nothing has “…”. These have “…”.
+Previous agent in the list
+Said in
+Scheduled: upcoming and recurring jobs
+Search agents, actions and what was said
+Show keyboard shortcuts
+Started by …
+Started by agents
+
+## web/pdf-code.ts
+
+Couldn’t load the PDF viewer
+It couldn’t be read here.
+It needs a password, which you can type in another app.
+
+## web/pdf-view.tsx
+
+, … from the left and … from the top
+This page couldn’t be drawn.
+Your comment: …
+
+## web/pictures.tsx
+
+Press again to share
+
+## web/plan-limits.tsx
+
+As of
+Couldn’t read usage
+This chat
+This month
+This week
+Tokens and cost
+Usage from … ago
+
+## web/plan.tsx
+
+All steps done
+
+## web/portal.tsx
+
+Copy address
+No portal is open at this address. Check the link or ask the agent to open it.
+Only the owner can open this portal.
+Open in a new tab
+
+## web/problem.ts
+
+Can’t reach the server.
+The connection was cut off before the server responded.
+The server didn’t respond in time.
+You’re offline.
+
+## web/profile-dialog.tsx
+
+Chrome profile
+Chrome profiles are turned off on this deployment. Set PROFILE_KEY to 32 random hex bytes to enable them.
+New profile
+New profile name
+No Chrome profile
+Restores saved Chrome sign-ins when this sandbox starts. Anything in the sandbox can use them. If two sandboxes use the same profile at once, the last save wins.
+Stop the sandbox before switching
+The sandbox is running. Stop it first to switch Chrome profiles (saves workspace and current profile).
+
+## web/profile-picker.tsx
+
+3 to 32 letters, digits or hyphens, e.g. claude
+Chrome profile
+Find a Chrome profile
+New Chrome profile
+New profile…
+No Chrome profile
+No matching Chrome profile.
+Profile name
+
+## web/project-move.tsx
+
+It will be private there.
+Move to a project
+New project
+No project
+Project name
+The new project’s name
+The workspace will be able to prompt it there.
+The workspace will be able to read it there.
+
+## web/project-picker.tsx
+
+A project groups agents, with or without a repository. You can share it, rename it and add a repository in Settings.
+Choose for me
+New project
+New project…
+No project
+Project name
+Search projects and repositories
+
+## web/pull-motion.ts
+
+The pull has no ….
+
+## web/pull-to-talk.tsx
+
+.list a[data-agent="…"] .sign
+Connect a model provider under Models first.
+Couldn’t transcribe what you said: … The recording is in New agent.
+No speech detected, so no agent was started.
+No speech detected.
+The microphone is ready. Pull the + again to talk.
+The models are still loading. Try again in a moment.
+The pull has nowhere to show.
+Your task wasn’t sent: … What you said is in New agent.
+
+## web/pulled-cloud.tsx
+
+.head h2 button
+
+## web/questions.tsx
+
+Answer in your own words
+Change your answer to: …
+Choose and add a comment
+Choose this
+Choose without a comment
+In your own words
+Look at: …
+More about: …
+Previous question
+Send all
+Send the answers
+Skip all
+Skip the question
+Skip the questions
+Something else…
+Use the agent’s picks
+What happens next: …
+Your answer to: …
+Your answers so far
+
+## web/read-aloud.tsx
+
+Read answer aloud
+Speech unavailable.
+Stop reading
+
+## web/record.ts
+
+Microphone disconnected. Try again.
+No audio recorded. Try again.
+Recording failed. Try again.
+This browser can’t record audio here.
+
+## web/recording.tsx
+
+…, full screen
+Exit full screen
+Place in …
+
+## web/repository-picker.tsx
+
+All repositories
+Choose repositories
+No repository
+No repository matches.
+Search repositories
+
+## web/said-here.ts
+
+Signed out
+
+## web/said-store.ts
+
+Browser storage failed
+No storage
+
+## web/sandbox-choice.ts
+
+… Choose another sandbox.
+… need Cloudflare.
+Add a Sailbox API key in Settings → Platform keys.
+Add an E2B API key in Settings → Platform keys.
+Antigravity models
+Antigravity models need a Cloudflare sandbox. Choose another model or a sandbox.
+Chrome profiles
+Runners can’t start in a repository. Choose No project or a sandbox.
+
+## web/sandbox-picker.tsx
+
+Add … API key in Platform keys.
+an E2B
+Both install headless Chrome and agent-browser on first use. Skill files and instructions are built in. Some document tools need installation or Cloudflare.
+Choose Cloudflare for an interactive desktop, saved Chrome profiles, previews, routing through paired runners or Antigravity.
+Default folder
+Default for new agents
+E2B and Sailbox proxy HTTP and HTTPS without direct internet access. Both support GitHub, domain lists, request and environment secrets, your knowledge base, files, shell, Pi, terminal, memory pause and R2 backups.
+Full sandbox with network access
+Leave blank to use ….
+Manage platform keys
+Not working
+Path on the runner machine. Leave blank to use its default folder.
+Runners work directly on your paired machine with its local files, without a GitHub clone or Chrome profile.
+Sandbox for this agent
+Sandbox or runner
+Use default
+Use folder
+Use my default
+Where this agent runs
+Working folder
+You can’t change this agent’s sandbox after it starts.
+You can’t change where this agent runs after it starts.
+
+## web/save-file.ts
+
+iOS won’t save this kind of file from here.
+This file couldn’t be loaded.
+
+## web/scheduled-view.tsx
+
+Ask an agent to do something every day or at a set time.
+Move back to Threads
+Next in …
+Nothing more today
+Nothing scheduled
+Open thread
+Stop watching
+
+## web/scheduled.ts
+
+Agent checks
+Checking again now
+Checks again …
+Did not run …
+Due now
+Every day
+Nothing new
+On failure
+Running a script since …
+Running now
+Saved for later
+Saved for later, until there’s news
+Skipped, agent was busy
+Throughout the day
+
+## web/secret-card.tsx
+
+Get it from …
+
+## web/secret-fields.tsx
+
+Added to requests to the hosts you name. Agents can’t read it.
+Agents can read it, print it and send it anywhere.
+API key
+Ask me each time
+Card number
+Environment variable
+Name on the card
+Payment card
+Security code
+Text for web forms
+Typed into payment forms. Agents can’t read it.
+Typed into web forms. Agents can’t read it.
+
+## web/secret-form.tsx
+
+As in Basic authentication
+For agents in
+For agents in all repositories.
+Paste it here
+Replaces the one from ….
+Use letters, digits and _, not starting with a digit.
+User name
+
+## web/sections.ts
+
+Just sent
+Needs you
+No project
+Shared with you
+
+## web/set-up-by-agent.tsx
+
+Connect … for my agents.
+Connect a model provider under Models first.
+Do it myself
+Google wants an app of my own for that account first. Make it for me: connect_account (connector …, for …) says how, and keep_secret keeps its secret, so I copy nothing. I sign in to Google when you show me your desktop.
+Have an agent set it up
+Once it is connected, check that you can read something there and tell me.
+Set up my Send button for the connection …, so that the emails I approve go out through my own sign-in.
+Tell me once it is set up.
+
+## web/settings-appearance.tsx
+
+Only on this device. System follows the device’s own setting.
+
+## web/settings-connections.tsx
+
+… API key
+… didn’t return a sign-in link
+… is connected. New agents can use it.
+· … ask first
+Add another account
+Add app
+Add key
+Add MCP server
+Agents can’t use it yet: ….
+API key
+Emails you approve are now sent from …, with their links unchanged.
+Emails you approve are sent from …, with their links unchanged.
+Google rewrites the links in emails that agents send. With your own Send button, the ones you approve keep their links.
+it has no API key
+New connection
+Pick the other address there, then come back here.
+Remove the Send button
+Set up the Send button
+Sign in
+Sign in again
+Sign in to the other account
+Try again
+
+## web/settings-details.tsx
+
+Add address
+Agents use these to fill in forms.
+Apartment or unit
+Email address
+Make default
+Phone number, with country code
+State or region
+ZIP or postcode
+
+## web/settings-keys.tsx
+
+Add key
+Add token
+Cloudflare alerts
+Cloudflare costs
+Cloudflare deploys
+Cloudflare errors
+E2B API key
+GitHub billing
+GitHub token
+Lets agents deploy your Workers and test copies.
+Lets agents message you in Slack.
+Lets agents read why your Workers fail.
+Lets Cloudflare wake an agent when a Worker fails.
+Lets your Slack replies reach agents.
+Make a key on GitHub
+Make a token on GitHub
+New GitHub token
+New value
+Open the E2B dashboard
+Platform keys
+Runs sandboxes on E2B.
+Runs sandboxes on Sailbox.
+Sailbox API key
+Shows what Cloudflare costs under Cost.
+Shows what GitHub charges under Cost.
+Slack bot token
+Slack signing secret
+That name is already in use. Check Models, Connections or Platform keys.
+The first start for each sandbox size can take longer while cloud-agents builds a private template for your team.
+Token added ….
+Use letters, digits, dots and hyphens.
+Used by cloud-agents itself. Agents can’t read them.
+
+## web/settings-models.tsx
+
+… or API key
+A key is paid by use, apart from your subscription.
+Add custom provider
+Add key
+Add provider
+Anthropic Messages
+API key
+Asking the provider…
+Copy the code
+From the makers of Pi
+Key added
+Models (blank to ask the provider)
+New provider
+Nothing by that name. Add it as a custom provider instead.
+OpenAI Chat Completions
+OpenAI Responses
+Our gateway
+Remove key
+Remove provider
+Replace key
+Search providers
+Sign in
+Sign in again
+Sign in there and enter this code:
+Sign out
+Signed in
+The last page won’t load. Copy its address and paste it below.
+Try again
+Use a code instead
+Use a link instead
+Use an API key
+
+## web/settings-parts.ts
+
+Chrome profiles
+Platform keys
+Your details
+
+## web/settings-profiles.tsx
+
+3 to 32 letters, digits or hyphens, e.g. claude
+Anything in a sandbox with a profile can use its sign-ins. If two sandboxes use the same profile at once, the last save wins.
+Chrome profiles
+Chrome profiles are turned off on this deployment. Set PROFILE_KEY to 32 random hex bytes to enable them.
+Deletes saved cookies and sign-ins for this profile.
+New profile
+Saves cookies and site data every two minutes and when the sandbox stops.
+Sign in once on an agent’s desktop, then reuse those sign-ins with other agents. Anything in a sandbox with a profile can use them.
+
+## web/settings-projects.tsx
+
+… will move to No project. Everyone keeps the access they have now.
+Applies the next time its agents start. Larger sandboxes cost more on Cloudflare, even when idle.
+Everyone can also message and stop them.
+Everyone can read its agents, their files and changes.
+It has no agents.
+Loading agents…
+New project
+Only you.
+Remove project
+Sandbox size
+Show them
+Starting an agent in a repository makes a project for it.
+This applies to new agents only.
+This changes access to … in the project.
+Who can see the agents in …
+Workspace default
+
+## web/settings-recording.tsx
+
+Helps your agents fix and improve the app. Records taps, pages you open, slowdowns and errors on all your devices, never what you type. Deleted after 30 days.
+Record app activity
+Saving recording choice…
+
+## web/settings-secrets.tsx
+
+Add secret
+Added to requests…. Agents can’t read it.
+Asks first
+Billing address …
+Billing address: ….
+For agents in…
+New secret
+New value
+No billing address: add one under Your details.
+Replace card
+with Basic authentication as …
+
+## web/settings-voice.tsx
+
+Pause before sending
+Play a sample
+
+## web/settings-workspace.tsx
+
+Add member
+Also add it to this page’s Access policy in Cloudflare.
+Change it for one agent in its menu.
+Everyone in the workspace can ask new agents to read their owner’s other agents and run commands with the owner’s sign-ins, connections and secrets, at the owner’s cost.
+ID, which can’t change later
+No email on file
+Only the member who started it.
+Sign-in email
+That isn’t an email address.
+There is a member with that ID.
+Up to 32 lower-case letters, digits, dots and hyphens.
+Who can open new agents
+You’ll lose admin access. Another admin can restore it.
+
+## web/settings.tsx
+
+All agents
+Loading your settings…
+Signed in as …
+
+## web/sharing.tsx
+
+Let the workspace prompt
+Share with the workspace
+Shared: workspace can prompt
+Shared: workspace can read
+The agents it started are shared the same way.
+Who can open this agent
+
+## web/signed-in.tsx
+
+… is connected
+…. Open Connections
+By you, on the card
+On the agent’s desktop
+When you remove it in Connections
+Your Send button is on
+
+## web/slippy-map.tsx
+
+Expand map
+Fit all
+Fit all places
+Full screen map
+My location
+Show my location
+View details for …
+Your location
+Zoom in
+Zoom out
+
+## web/spoken.ts
+
+Recording interrupted. You can save what you said in New agent.
+
+## web/standing.tsx
+
+…, … woke the agent
+Full instructions
+Instructions and script
+Last run
+Next run
+Not run yet
+Overdue. Press Run now to start it again.
+Run now
+Running now
+Wakes the agent only if this script prints something or fails:
+
+## web/started-view.tsx
+
+None at the moment.
+None of them matches “…”.
+Search these agents
+
+## web/started.ts
+
+Needs you
+
+## web/starting.ts
+
+Unnamed agent
+
+## web/suggestions.tsx
+
+No matching files
+Opening the agent's machine…
+
+## web/swipe-results.ts
+
+.palette input:focus
+
+## web/terminal/ghostty.ts
+
+The terminal's code is incomplete
+
+## web/terminal/shell-link.ts
+
+The machine didn't start.
+
+## web/terminal/shell-view.tsx
+
+Control C
+Couldn’t connect. Trying again…
+Down arrow
+It was opened somewhere else.
+Left arrow
+Right arrow
+Start another
+Starting the shell…
+Terminal keys
+This shell has ended.
+Try again
+Up arrow
+Use it here
+
+## web/topics-line.ts
+
+All done
+Needs you
+
+## web/topics.tsx
+
+As of …
+Reply about …
+
+## web/tracks.tsx
+
+Not pushed yet
+Work progress
+
+## web/turn-to-write.ts
+
+Turn your iPhone upright to write
+
+## web/uploads.ts
+
+… didn’t upload. Remove it, or add it again.
+…: The upload was stopped.
+The upload ended.
+The upload was stopped.
+
+## web/usage-bills.tsx
+
+… of it is fixed.
+A push’s builds and GitHub Actions count for the agent that pushed …. …
+Add key
+Add price
+Cloudflare is not included. In Settings → Platform keys → Add key, choose Cloudflare costs and enter an Account Analytics Read token.
+Cloudflare is the whole account, by day in UTC.…
+Counted since ….
+E2B usage couldn’t be read and isn’t included.
+Estimate, excluding what your plans include. … …
+Fixed plans
+GitHub Actions and storage
+GitHub Actions used … of the … your plan includes.
+GitHub billing key
+GitHub needs a key that can read your plan. The link fills in the form: press Generate token, then paste the token here.
+Google AI
+It starts again with your next billing month.
+Its models would have cost … without your subscriptions.
+Key saved
+Last checked ….
+Make a key on GitHub
+No agent
+OpenCode Go
+Sailbox estimates reflect CPU, memory and disk used, not reserved. Usage can take a few minutes to appear.…
+Sailbox usage couldn’t be read and isn’t included.
+Sailbox usage couldn’t be updated. The total includes the last reading.
+Show every project
+Show every service
+Some figures could not be read, so the total may be too low: …
+The … of GitHub Actions your plan includes … used up. …
+US dollars a month
+Workers plan
+
+## web/usage-cover.tsx
+
+Adding up … days…
+Adding up ……
+API price
+
+## web/usage-days.tsx
+
+By day
+
+## web/usage-misses.tsx
+
+… read from cache … tokens were sent before but had to be read again,… … at API prices. Recorded since ….
+Antigravity CLI restarted
+API price
+Cache expired in a pause
+Cache hits
+Cause of misses
+Chat compacted
+Instructions changed
+Model or thinking changed
+Old pictures left out
+Tools changed
+
+## web/usage-model.ts
+
+Agents in no project
+Durable Objects
+Other containers
+Sailbox sandboxes (estimate)
+Test copies' containers
+Unknown project
+Workers Builds
+
+## web/usage-models.tsx
+
+… at API prices. … …
+… read from cache.
+API price
+in the last … days
+Recorded since ….
+Show every project
+Used by your agents
+Your subscriptions cover it.
+
+## web/usage-projects.tsx
+
+All of its cost counts there, past months too.
+API price
+API price is what the models would have cost without your subscriptions. It isn’t billed.
+Change project
+Choose project
+Not by an agent
+Not in a project
+Project for …
+Show all …
+
+## web/usage-table.tsx
+
+… … … it started
+API price
+Show all … agents
+Unknown agent
+
+## web/voice-call.ts
+
+Codex is listening
+Codex speaking
+Delivery to the agent could not be confirmed. Check the chat.
+Delivery unconfirmed
+Mic muted
+Mic on
+Microphone disconnected. Start a new call.
+No microphone available
+No reply from Codex yet
+No voice offer
+Requesting microphone
+Sending to agent
+The call just connected. The caller is waiting for a brief hello to check the sound.
+The request reached the agent. Its reply will come back into this call.
+The request was empty. Ask the user to repeat it.
+Voice call failed
+Voice calls need a browser with microphone and WebRTC support.
+Voice channel failed
+Voice connection failed
+Voice didn’t connect. Try a different network or start a new call.
+Waiting for agent
+Waiting for Codex
+
+## web/voice.tsx
+
+Agent unavailable
+Call audio is blocked.
+Connecting voice…
+Dictate message
+Enable sound
+Hang up
+Microphone level
+Mute microphone
+No mic sound
+No speech detected. Try again.
+Preparing audio…
+Preparing speech…
+Record voice message
+Save recording
+Start voice call
+Start voice mode (hold for Codex Live)
+Stop speaking
+Talk to Codex Live, which hands tasks to the agent
+Tap for live voice · hold for Codex Live
+Tap to stop speaking
+Try voice again
+Unmute microphone
+Voice audio is blocked.
+Voice error
+Voice messages can be up to 8 min 40 sec (25 MB). Save this recording and attach a shorter clip.
+Voice paused
+Waiting for microphone…
+You’re speaking
+
+## web/voice/speech-session.ts
+
+Audio disconnected. Start a new call.
+Could not connect to the voice server.
+Could not open the microphone.
+Could not send message.
+Live voice needs a browser with microphone support.
+Microphone disconnected. Start a new call.
+Voice connection closed.
+Voice server error.
+
+## web/waits.tsx
+
+a script since …
+Close the portal: …
+Last run: …, …
+Next run:
+Set for
+Stop the command: …
+Stop the schedule: …
+Stop waiting until …
+The agent continues when it ends. Time limit:
+Waiting for
+Waiting for … of
+Waiting until
+Wakes the agent only if this script prints something or fails:
+
+## web/work-views.tsx
+
+Open the desktop
+Show all … lines
+Show less
+The desktop
+Updated below
+What changed in …
+
+## web/workspace.ts
+
+Everyone can also message it and stop it.
+Everyone can read it, its files and changes.
+Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.
+Only you.
+Workspace can prompt
+Workspace can read

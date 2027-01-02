@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { NOTIFICATIONS_ON, SIGNED_OUT_PUSH } from "./notification-words.ts";
 import { formatSandboxReport } from "./sandbox-report";
 import type { ReportWindow } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
@@ -410,14 +411,6 @@ export type SpawnAgentResult = {
   record: AgentRecord;
   created: boolean;
   usesSandboxSettings: boolean;
-};
-
-/** All that a device hears once its sign-in has ended. */
-const SIGNED_OUT_PUSH = {
-  title: "Agents",
-  body: "An agent has something for you. Sign in to see it.",
-  url: "/",
-  tag: "signed-out",
 };
 
 // agent-default (not a user rule): 2026-12-26 — how long a push service gets to answer.
@@ -3037,8 +3030,7 @@ export class Control extends DurableObject<Env> {
       return { kind: "delivered" };
     }
     const first = await this.#pushTo([{ ...device, until: until ?? null }], {
-      title: "Notifications are on",
-      body: "You’ll get a notification here when an agent asks you something, fails or needs your approval.",
+      ...NOTIFICATIONS_ON,
       url: "/",
       needing: this.#needing(),
     });
@@ -3119,7 +3111,6 @@ export class Control extends DurableObject<Env> {
     return countNeeding(Array.from(rows.values()), Date.now());
   }
 
-  /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
   async #pushTo(
     devices: ReadonlyArray<PushDevice & { until: number | null }>,
     message: { title: string; body: string; url: string; tag?: string; needing: number },

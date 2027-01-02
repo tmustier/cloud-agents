@@ -20,6 +20,12 @@ Durable Pi agents on Cloudflare Workers, Durable Objects and Containers (`cf 1.0
 
 Menus, buttons, headings and notes use proper, idiomatic English. Thomas has asked for it three times: also "“what gmail says” is not proper language" and "just call it cache warming jesus". What he means is labels that describe a thing in a roundabout way where a usual name exists: “All of what it is told” is “Instructions”, “What it used” is “Usage”, “Take it back” is “Unsend”. The name that other apps use for the same thing is mostly the right one, and the same thing has one name on every screen, in Slack and in Pi.
 
+<!-- user-rule: 2027-01-02 — "please can we write normal copy - not “this device is told when” for notifications", "copy that personifies inanimate objects or software and replace it with normal things" -->
+
+Software, devices and services don't hear, tell, want, wait, give up or go silent in copy. Say what happens, in the words other apps use: “This device is told when…” is “You’ll get a notification here when…”, “Nothing was heard” is “No speech detected”, “The server went silent” is “The server stopped responding”, “Google gave no code” is “Google didn’t return a code”, “It waits in Threads” is “It’s saved in Threads”. People and agents can still ask, answer and wait.
+
+`docs/copy.txt` holds every string of the page, its notifications, Slack and Pi that a person may read, by file. `npm run check` fails while it is out of date and lists the lines that changed; read them as a person would, then `npm run copy` writes it. A file with new copy outside those it reads goes in `SOURCES` of `scripts/copy.ts`.
+
 ## Comments
 
 Delete narration, banners, commented-out code, and prose explaining our own code. Keep comments only for:
@@ -67,6 +73,7 @@ npm run test:e2e    # deploys to a test Worker it keeps for the next run, and ru
 npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run test:e2e:delete # deletes the test copy the live tests kept in this checkout
 npm run fmt         # formats code with oxfmt via Vite+
+npm run copy        # writes docs/copy.txt, every string a person may read, after a change to copy
 ```
 
 In a cloud sandbox, run what takes minutes, such as `test:e2e`, with `wake: true` in the bash tool and end your turn once nothing else is left to do. The machine stays up for it, and one message brings the exit code, the duration and the end of the output. A program left behind with `&` has neither: its machine may stop under it, and nobody tells you.
