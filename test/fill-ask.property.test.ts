@@ -107,7 +107,7 @@ it("keeps the row of an agent on the device with whatever question it may ask", 
         return;
       }
       const row = { ...AGENT, asks };
-      expect(cachedAgents(JSON.parse(JSON.stringify([row])))).toEqual([row]);
+      expect(cachedAgents(structuredClone([row]))).toEqual([row]);
     }),
   );
 });
