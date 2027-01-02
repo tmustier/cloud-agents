@@ -1,5 +1,4 @@
 import { BLINK, BLINK_MS } from "./cloud-acts.ts";
-import { spotOf } from "./flight.ts";
 import { prefersReducedMotion } from "./held.tsx";
 import { endSlide } from "./hooks.ts";
 import { hasJustBegun } from "./just-begun.ts";
@@ -18,6 +17,41 @@ const NEAR_PX = 90;
 const FOOT = "50% 82%";
 
 const cloudGeneration = new WeakMap<HTMLElement, number>();
+const hiddenOf = new WeakMap<HTMLElement, { cloud?: Element; dot?: Element }>();
+const cardObserverOf = new WeakMap<HTMLElement, ResizeObserver>();
+
+function stopCardObserver(main: HTMLElement): void {
+  cardObserverOf.get(main)?.disconnect();
+  cardObserverOf.delete(main);
+}
+
+function setHidden(main: HTMLElement, kind: "cloud" | "dot", next: Element | undefined): void {
+  let pair = hiddenOf.get(main);
+  const previous = pair?.[kind];
+  if (previous === next) {
+    return;
+  }
+  previous?.removeAttribute("data-cloud-hidden");
+  if (next !== undefined) {
+    pair ??= {};
+    hiddenOf.set(main, pair);
+    pair[kind] = next;
+    next.setAttribute("data-cloud-hidden", "");
+  } else if (pair !== undefined) {
+    delete pair[kind];
+  }
+}
+
+function clearHidden(main: HTMLElement): void {
+  setHidden(main, "cloud", undefined);
+  setHidden(main, "dot", undefined);
+}
+
+function setPropIfChanged(element: HTMLElement, name: string, value: string): void {
+  if (element.style.getPropertyValue(name) !== value) {
+    element.style.setProperty(name, value);
+  }
+}
 
 const nextGeneration = (main: HTMLElement): number => {
   const next = (cloudGeneration.get(main) ?? 0) + 1;
@@ -60,6 +94,61 @@ const transitionOf = (element: HTMLElement, property: string): CSSTransition | u
 const isOfKeyframes = (effect: AnimationEffect | null): effect is KeyframeEffect =>
   effect !== null && "getKeyframes" in effect;
 
+const menuWayOf = (main: HTMLElement): CSSTransition | undefined => {
+  const dot = dotOf(main);
+  const cloud = cloudOf(main);
+  return (
+    (dot === null ? undefined : transitionOf(dot, MENU_OUT)) ??
+    (cloud === null
+      ? undefined
+      : (transitionOf(cloud, "--cloud-way") ?? transitionOf(cloud, "translate")))
+  );
+};
+
+const startShareOf = (main: HTMLElement, way: CSSTransition): number | undefined => {
+  const effect = way.effect;
+  if (isOfKeyframes(effect)) {
+    const first = effect.getKeyframes()[0];
+    const value = first?.[MENU_OUT] ?? first?.["--cloud-way"];
+    if (value !== undefined) {
+      return Number(value);
+    }
+  }
+  return main.dataset["menu"] !== undefined ? 0 : 1;
+};
+
+const countOf = (main: HTMLElement) =>
+  main.querySelector<HTMLElement>(":scope > .place-menu .count[data-asks]");
+
+const COUNT_OPEN: Array<Keyframe> = [
+  { scale: "0" },
+  { scale: "0", offset: 0.84 },
+  { scale: "1.06", offset: 0.95 },
+  { scale: "1" },
+];
+const COUNT_CLOSE: Array<Keyframe> = [
+  { scale: "1" },
+  { scale: "1.06", offset: 0.05 },
+  { scale: "0", offset: 0.16 },
+  { scale: "0" },
+];
+
+function animateCount(main: HTMLElement, isOpening: boolean, duration = 240): void {
+  const count = countOf(main);
+  if (
+    count === null ||
+    main.dataset["menuPeek"] !== undefined ||
+    main.dataset["menuCut"] !== undefined ||
+    prefersReducedMotion() ||
+    duration <= 0
+  ) {
+    return;
+  }
+  count.animate(isOpening ? COUNT_OPEN : COUNT_CLOSE, {
+    duration,
+    easing: "ease-out",
+  });
+}
 export function goOnWithMenu(main: HTMLElement): void {
   const screen = screenOf(main);
   const menu = main.querySelector<HTMLElement>(":scope > .place-menu");
@@ -67,12 +156,11 @@ export function goOnWithMenu(main: HTMLElement): void {
   if (screen === null || menu === null) {
     return;
   }
-  const way = transitionOf(menu, MENU_OUT);
-  const effect = way?.effect ?? null;
-  const from = isOfKeyframes(effect) ? effect.getKeyframes()[0]?.[MENU_OUT] : undefined;
+  const way = menuWayOf(main);
+  const from = way === undefined ? undefined : startShareOf(main, way);
   screen.style.transition = "none";
   if (from !== undefined) {
-    screen.style.translate = `${Number(from) * menu.offsetWidth}px 0`;
+    screen.style.translate = `${from * menu.offsetWidth}px 0`;
   }
   void getComputedStyle(screen).translate;
   screen.style.removeProperty("transition");
@@ -87,78 +175,189 @@ export function goOnWithMenu(main: HTMLElement): void {
   }
 }
 
-function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
+type DotLayout = {
+  readonly dot: HTMLElement | null;
+  readonly to?: { readonly x: number; readonly y: number; readonly size: number };
+  readonly from?: {
+    readonly element: Element;
+    readonly x: number;
+    readonly y: number;
+    readonly size: number;
+    readonly ring: number;
+  };
+};
+
+type HomeLayout = {
+  readonly cloud: HTMLElement | null;
+  readonly dot: DotLayout;
+  readonly home?: {
+    readonly element: Element;
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly behind?: {
+      readonly cardX: number;
+      readonly cardY: number;
+      readonly lookX: string;
+      readonly lookY: string;
+    };
+  };
+};
+
+function measureDot(
+  main: HTMLElement,
+  screen: HTMLElement | null,
+  screenRect?: DOMRect,
+): DotLayout {
   const dot = dotOf(main);
   if (dot === null) {
-    delete main.dataset["dotOut"];
-    return;
+    return { dot: null };
   }
   const count = main.querySelector<HTMLElement>(":scope > .place-menu .count[data-asks]");
   const menu = count?.closest<HTMLElement>(".place-menu");
-  if (count && menu) {
-    const toX = menu.offsetLeft + count.offsetLeft + count.offsetWidth / 2;
-    const toY = menu.offsetTop - menu.scrollTop + count.offsetTop + count.offsetHeight / 2;
-    dot.style.setProperty("--dot-to-x", `${toX}px`);
-    dot.style.setProperty("--dot-to-y", `${toY}px`);
-    dot.style.setProperty("--dot-to-size", String(count.offsetHeight));
+  const to =
+    count && menu
+      ? {
+          x: menu.offsetLeft + count.offsetLeft + count.offsetWidth / 2,
+          y: menu.offsetTop - menu.scrollTop + count.offsetTop + count.offsetHeight / 2,
+          size: count.offsetHeight,
+        }
+      : undefined;
+  const fromElement = screen?.querySelector("[data-menu-button] > :is(i, .dot)") ?? null;
+  if (screen === null || fromElement === null) {
+    return { dot, ...(to !== undefined && { to }) };
   }
-  const from = screen?.querySelector("[data-menu-button] > :is(i, .dot)");
-  const spot = from ? spotOf(from) : undefined;
-  if (screen === null || !from || spot === undefined || spot.width === 0) {
-    delete main.dataset["dotOut"];
-    return;
+  const rect = screenRect ?? screen.getBoundingClientRect();
+  const fromRect = fromElement.getBoundingClientRect();
+  if (fromRect.width === 0) {
+    return { dot, ...(to !== undefined && { to }) };
   }
-  main.dataset["dotOut"] = "";
-  const ring = Number.parseFloat(getComputedStyle(from).borderTopWidth) || 0;
-  dot.style.setProperty("--dot-from-x", `${screen.offsetLeft + spot.x + spot.width / 2}px`);
-  dot.style.setProperty("--dot-from-y", `${screen.offsetTop + spot.y + spot.width / 2}px`);
-  dot.style.setProperty("--dot-from-size", String(spot.width - 2 * ring));
-  dot.style.setProperty("--dot-ring", `${ring}px`);
+  const ring = Number.parseFloat(getComputedStyle(fromElement).borderTopWidth) || 0;
+  return {
+    dot,
+    ...(to !== undefined && { to }),
+    from: {
+      element: fromElement,
+      x: screen.offsetLeft + (fromRect.left - rect.left) + fromRect.width / 2,
+      y: screen.offsetTop + (fromRect.top - rect.top) + fromRect.width / 2,
+      size: fromRect.width - 2 * ring,
+      ring,
+    },
+  };
 }
 
-function findHome(main: HTMLElement): void {
+function applyDot(main: HTMLElement, layout: DotLayout, isCloudOut: boolean): void {
+  const { dot, to, from } = layout;
+  if (dot === null) {
+    delete main.dataset["dotOut"];
+    setHidden(main, "dot", undefined);
+    return;
+  }
+  if (to !== undefined) {
+    setPropIfChanged(dot, "--dot-to-x", `${to.x}px`);
+    setPropIfChanged(dot, "--dot-to-y", `${to.y}px`);
+    setPropIfChanged(dot, "--dot-to-size", String(to.size));
+  }
+  if (from === undefined) {
+    delete main.dataset["dotOut"];
+    setHidden(main, "dot", undefined);
+    return;
+  }
+  if (main.dataset["dotOut"] !== "") {
+    main.dataset["dotOut"] = "";
+  }
+  setHidden(main, "dot", isCloudOut ? from.element : undefined);
+  setPropIfChanged(dot, "--dot-from-x", `${from.x}px`);
+  setPropIfChanged(dot, "--dot-from-y", `${from.y}px`);
+  setPropIfChanged(dot, "--dot-from-size", String(from.size));
+  setPropIfChanged(dot, "--dot-ring", `${from.ring}px`);
+}
+
+function measureHome(main: HTMLElement): HomeLayout {
   const cloud = cloudOf(main);
   const screen = screenOf(main);
-  placeDot(main, screen);
-  const home = screen?.querySelector("[data-cloud-home]");
-  const spot = home ? spotOf(home) : undefined;
-  if (cloud === null || screen === null || spot === undefined || spot.width === 0) {
+  const screenRect = screen?.getBoundingClientRect();
+  const dot = measureDot(main, screen, screenRect);
+  const homeElement = screen?.querySelector("[data-cloud-home]") ?? null;
+  if (cloud === null || screen === null || screenRect === undefined || homeElement === null) {
+    return { cloud, dot };
+  }
+  const homeRect = homeElement.getBoundingClientRect();
+  if (homeRect.width === 0) {
+    return { cloud, dot };
+  }
+  const { offsetLeft, offsetTop } = screen;
+  const x = offsetLeft + (homeRect.left - screenRect.left);
+  const y = offsetTop + (homeRect.top - screenRect.top);
+  const card =
+    homeElement.getAttribute("data-cloud-home") === "behind"
+      ? screen.querySelector<HTMLElement>(".focus-card:not([inert])")
+      : null;
+  if (card === null) {
+    return { cloud, dot, home: { element: homeElement, x, y, width: homeRect.width } };
+  }
+  const looks = getComputedStyle(homeElement);
+  const at = card.getBoundingClientRect();
+  return {
+    cloud,
+    dot,
+    home: {
+      element: homeElement,
+      x,
+      y,
+      width: homeRect.width,
+      behind: {
+        cardX: offsetLeft + at.left - screenRect.left,
+        cardY: offsetTop + at.top - screenRect.top,
+        lookX: looks.getPropertyValue("--look-x") || "0",
+        lookY: looks.getPropertyValue("--look-y") || "0",
+      },
+    },
+  };
+}
+
+function applyHome(main: HTMLElement, layout: HomeLayout): void {
+  const { cloud, dot, home } = layout;
+  if (cloud === null || home === undefined) {
     if (main.dataset["cloudOut"] !== "under") {
       main.dataset["cloudOut"] = "under";
     }
+    setHidden(main, "cloud", undefined);
+    applyDot(main, dot, true);
     return;
   }
-  const { offsetLeft, offsetTop } = screen;
   if (main.dataset["cloudOut"] !== "over") {
     main.dataset["cloudOut"] = "over";
   }
-  cloud.style.setProperty("--home-x", `${offsetLeft + spot.x}px`);
-  cloud.style.setProperty("--home-y", `${offsetTop + spot.y}px`);
-  cloud.style.setProperty("--home-width", String(spot.width));
-  const card =
-    home?.getAttribute("data-cloud-home") === "behind"
-      ? screen.querySelector<HTMLElement>(".focus-card:not([inert])")
-      : null;
-  const isBehind = card !== null && home !== undefined && home !== null;
-  cloud.toggleAttribute("data-behind", isBehind);
-  if (isBehind) {
-    const looks = getComputedStyle(home);
-    const on = screen.getBoundingClientRect();
-    const at = card.getBoundingClientRect();
-    const cardX = offsetLeft + at.left - on.left;
-    const cardY = offsetTop + at.top - on.top;
-    cloud.style.setProperty("--card-x", `${cardX}px`);
-    cloud.style.setProperty("--card-y", `${cardY}px`);
-    cloud.style.setProperty("--home-look-x", looks.getPropertyValue("--look-x") || "0");
-    cloud.style.setProperty("--home-look-y", looks.getPropertyValue("--look-y") || "0");
+  setHidden(main, "cloud", home.element);
+  applyDot(main, dot, true);
+  setPropIfChanged(cloud, "--home-x", `${home.x}px`);
+  setPropIfChanged(cloud, "--home-y", `${home.y}px`);
+  setPropIfChanged(cloud, "--home-width", String(home.width));
+  const isBehind = home.behind !== undefined;
+  if (cloud.hasAttribute("data-behind") !== isBehind) {
+    cloud.toggleAttribute("data-behind", isBehind);
+  }
+  if (home.behind !== undefined) {
+    setPropIfChanged(cloud, "--card-x", `${home.behind.cardX}px`);
+    setPropIfChanged(cloud, "--card-y", `${home.behind.cardY}px`);
+    setPropIfChanged(cloud, "--home-look-x", home.behind.lookX);
+    setPropIfChanged(cloud, "--home-look-y", home.behind.lookY);
   } else {
     for (const name of ["--card-x", "--card-y", "--home-look-x", "--home-look-y"]) {
-      cloud.style.removeProperty(name);
+      if (cloud.style.getPropertyValue(name) !== "") {
+        cloud.style.removeProperty(name);
+      }
     }
   }
 }
 
+function findHome(main: HTMLElement): void {
+  applyHome(main, measureHome(main));
+}
+
 function followCard(main: HTMLElement): void {
+  stopCardObserver(main);
   const generation = cloudGeneration.get(main);
   const isOnItsWay = () =>
     cloudGeneration.get(main) === generation &&
@@ -176,6 +375,7 @@ function followCard(main: HTMLElement): void {
         findHome(main);
       }
     });
+    cardObserverOf.set(main, laidOut);
     laidOut.observe(screen);
     requestAnimationFrame(follow);
   };
@@ -185,19 +385,21 @@ function followCard(main: HTMLElement): void {
 const framesOf = (scales: ReadonlyArray<string>, origin?: string): Array<Keyframe> =>
   scales.map((scale) => ({ scale, ...(origin !== undefined && { transformOrigin: origin }) }));
 
-export function puffUp(main: HTMLElement): void {
+export function puffUp(main: HTMLElement, wayMs?: number): void {
   const cloud = cloudOf(main);
   const drawing = cloud?.querySelector("svg");
   if (cloud === null || drawing === null || drawing === undefined || prefersReducedMotion()) {
     return;
   }
-  const way = Math.max(
-    0,
-    ...cloud.getAnimations().map(({ effect, currentTime }) => {
-      const ends = effect?.getComputedTiming().endTime;
-      return typeof ends === "number" ? ends - Number(currentTime ?? 0) : 0;
-    }),
-  );
+  const way =
+    wayMs ??
+    Math.max(
+      0,
+      ...cloud.getAnimations().map(({ effect, currentTime }) => {
+        const ends = effect?.getComputedTiming().endTime;
+        return typeof ends === "number" ? ends - Number(currentTime ?? 0) : 0;
+      }),
+    );
   cloud.dataset["puffed"] = "";
   drawing.animate(framesOf(PUFF, FOOT), {
     duration: PUFF_MS,
@@ -242,39 +444,49 @@ export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined)
 // such as the dot's, only after the next frame it draws, which on a busy phone can be half the way later. What the
 // compositor has yet to start can also begin a frame after the custom properties, such as when the page gets its
 // height back meanwhile. Reversing mid-way would keep that lead.
-function moveTogether(main: HTMLElement): void {
+function moveTogether(main: HTMLElement): number {
   const screen = screenOf(main);
-  takeAsLong(screen, main.querySelector<HTMLElement>(":scope > .place-menu"));
-  const moves = [
-    screen,
-    cloudOf(main),
-    dotOf(main),
-    main.querySelector<HTMLElement>(":scope > .place-menu"),
-  ].flatMap((one) => one?.getAnimations() ?? []);
+  const cloud = cloudOf(main);
+  const dot = dotOf(main);
+  const screenMoves = screen?.getAnimations() ?? [];
+  const cloudMoves = cloud?.getAnimations() ?? [];
+  const dotMoves = dot?.getAnimations() ?? [];
+  const menuMoves = main.querySelector<HTMLElement>(":scope > .place-menu")?.getAnimations() ?? [];
+  const way = dotMoves.find(
+    (move): move is CSSTransition =>
+      "transitionProperty" in move && move.transitionProperty === MENU_OUT,
+  );
+  const duration = way?.effect?.getComputedTiming().duration;
+  if (typeof duration === "number") {
+    const move = screenMoves.find(
+      (one): one is CSSTransition =>
+        "transitionProperty" in one && one.transitionProperty === "translate",
+    );
+    if (move?.effect?.getComputedTiming().duration !== duration) {
+      move?.effect?.updateTiming({ duration });
+    }
+  }
+  const moves = [...screenMoves, ...cloudMoves, ...dotMoves, ...menuMoves];
   const waiting = moves.filter(({ pending }) => pending);
   const begun = moves.find(hasJustBegun);
   if (begun !== undefined) {
     startWith(begun, waiting);
-    return;
+  } else {
+    const lead = screenMoves.find(({ pending }) => pending);
+    lead?.ready.then(
+      () => startWith(lead, waiting),
+      // Turned or taken by a finger before it began, which has the others begin anew too.
+      () => undefined,
+    );
   }
-  const lead = screen?.getAnimations().find(({ pending }) => pending);
-  lead?.ready.then(
-    () => startWith(lead, waiting),
-    () => undefined,
+  return Math.max(
+    0,
+    ...cloudMoves.map(({ effect, currentTime }) => {
+      const ends = effect?.getComputedTiming().endTime;
+      return typeof ends === "number" ? ends - Number(currentTime ?? 0) : 0;
+    }),
   );
 }
-
-// Chrome shortens a reversed transition by how far the element itself had come, which for such a screen differs from
-// the menu's.
-function takeAsLong(screen: HTMLElement | null, menu: HTMLElement | null): void {
-  const move = screen === null ? undefined : transitionOf(screen, "translate");
-  const way = menu === null ? undefined : transitionOf(menu, MENU_OUT);
-  const duration = way?.effect?.getComputedTiming().duration;
-  if (typeof duration === "number" && move?.effect?.getComputedTiming().duration !== duration) {
-    move?.effect?.updateTiming({ duration });
-  }
-}
-
 function startWith({ startTime }: Animation, moves: ReadonlyArray<Animation>): void {
   if (typeof startTime !== "number") {
     return;
@@ -287,34 +499,38 @@ function startWith({ startTime }: Animation, moves: ReadonlyArray<Animation>): v
   }
 }
 
-export function letCloudOut(main: HTMLElement): void {
+export function letCloudOut(main: HTMLElement): number {
   const cloud = cloudOf(main);
   if (cloud === null) {
-    return;
+    return 0;
   }
   if (main.dataset["cloudOut"] !== undefined) {
-    placeDot(main, screenOf(main));
-    moveTogether(main);
-    return;
+    applyDot(main, measureDot(main, screenOf(main)), true);
+    return moveTogether(main);
   }
   nextGeneration(main);
-  const dot = dotOf(main);
+  const layout = measureHome(main);
+  const dot = layout.dot.dot;
   const both = [cloud, dot].filter((one) => one !== null);
   cloud.style.transitionDuration = "0s";
   dot?.style.setProperty("transition", "none");
   for (const one of both) {
     one.style.setProperty("--menu-out", "0");
   }
-  findHome(main);
+  applyHome(main, layout);
   for (const one of both) {
     // Reading the style makes the browser start the transition from here.
     void getComputedStyle(one).translate;
+  }
+  for (const one of both) {
     one.style.removeProperty("--menu-out");
     one.style.removeProperty("transition");
     one.style.removeProperty("transition-duration");
   }
-  moveTogether(main);
+  const way = moveTogether(main);
+  animateCount(main, true, way || 240);
   followCard(main);
+  return way;
 }
 
 export async function takeCloudBack(main: HTMLElement): Promise<void> {
@@ -323,7 +539,9 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   }
   const generation = nextGeneration(main);
   findHome(main);
-  moveTogether(main);
+  const way = moveTogether(main);
+  animateCount(main, false, way || 240);
+  followCard(main);
   followCard(main);
   const moves = [cloudOf(main), dotOf(main), screenOf(main)]
     .flatMap((one) => one?.getAnimations() ?? [])
@@ -335,6 +553,8 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
     main.dataset["menuPeek"] === undefined
   ) {
     delete main.dataset["cloudOut"];
+    stopCardObserver(main);
+    clearHidden(main);
     const cloud = cloudOf(main);
     const home = screenOf(main)?.querySelector("[data-cloud-home]");
     if (cloud?.dataset["puffed"] !== undefined) {
@@ -348,6 +568,8 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
 
 export function putCloudBack(main: HTMLElement): void {
   nextGeneration(main);
+  stopCardObserver(main);
   delete main.dataset["cloudOut"];
+  clearHidden(main);
   delete cloudOf(main)?.dataset["puffed"];
 }

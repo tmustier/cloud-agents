@@ -331,7 +331,7 @@ export function openSearch(): void {
   document.querySelector<HTMLElement>(".palette input")?.focus({ preventScroll: true });
 }
 
-export function Palette({
+export const Palette = memo(function Palette({
   agents,
   selected,
 }: {
@@ -363,7 +363,7 @@ export function Palette({
       {isOpen && createPortal(<OpenPalette agents={agents} selected={selected} />, document.body)}
     </>
   );
-}
+});
 
 type VisibleEntry =
   | { readonly kind: "agent"; readonly id: string; readonly path: string; readonly other: Other }

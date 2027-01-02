@@ -16,7 +16,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Chat, loadChat, screen } from "./chat-screen.tsx";
 import { createRoot } from "react-dom/client";
 import { AgentList, useSections } from "./agent-list.tsx";
@@ -59,6 +59,7 @@ import { MediaShown } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
+import type { MenuCounts } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
   useBadge,
@@ -79,6 +80,7 @@ import { useOpened } from "./opened.ts";
 import { projectsIn } from "./sections.ts";
 import { pageAt } from "../src/page-route.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
+import type { Place } from "./places.ts";
 import { dropDeviceAnswers, noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
 import { answers, askAhead } from "./answers.ts";
 import { keepShell } from "./shell.ts";
@@ -209,6 +211,7 @@ function useOpensOnFocus(
 }
 
 const NOTHING: ReadonlySet<string> = new Set();
+const EMPTY_AGENTS: ReadonlyArray<NonNullable<ReturnType<typeof useAgents>["agents"]>[number]> = [];
 
 function StartingView({ id, task }: { id: string; task: string | undefined }) {
   const waits = useStartWaits(id);
@@ -250,6 +253,88 @@ function StartingView({ id, task }: { id: string; task: string | undefined }) {
         </div>
       )}
     </LoadingView>
+  );
+}
+
+function MenuShell({
+  main,
+  isOn,
+  isNarrow,
+  isInside,
+  isOver,
+  under,
+  needs,
+  counts,
+  toggleRef,
+  children,
+}: {
+  main: RefObject<HTMLElement | null>;
+  isOn: boolean;
+  isNarrow: boolean;
+  isInside: boolean;
+  isOver: boolean;
+  under: Place;
+  needs: number;
+  counts: MenuCounts;
+  toggleRef: RefObject<() => void>;
+  children: ReactNode;
+}) {
+  const menu = useMenu(main, isOn, under);
+  useLayoutEffect(() => {
+    toggleRef.current = menu.toggle;
+  }, [toggleRef, menu.toggle]);
+  useSkyAtTop(isNarrow && (menu.isOpen || (under === "focus" && !isOver)));
+  const hasLinks = !isNarrow || menu.isOpen;
+  useEffect(() => {
+    if (!hasLinks) {
+      return undefined;
+    }
+    const preload = () => {
+      Promise.all([
+        loadFocus(),
+        loadScheduled(),
+        loadArchive(),
+        loadModels(),
+        loadCost(),
+        loadSettings(),
+      ]).catch(() => {});
+    };
+    // On a phone, let the menu slide and cloud settle before parsing lazy route bundles.
+    if (isNarrow) {
+      const timer = setTimeout(preload, 500);
+      return () => clearTimeout(timer);
+    }
+    const frame = requestAnimationFrame(preload);
+    return () => cancelAnimationFrame(frame);
+  }, [hasLinks, isNarrow]);
+  const menuState = useMemo(
+    () => ({ isOpen: menu.isOpen, picker: menu.picker }),
+    [menu.isOpen, menu.picker],
+  );
+  const { close } = menu;
+  const closeMenu = useCallback(() => close(), [close]);
+  return (
+    <MenuContext value={menuState}>
+      <main
+        ref={main}
+        data-inside={isInside ? "" : undefined}
+        data-over={isOver ? "" : undefined}
+        data-place={under}
+        data-menu={menu.isOpen ? "open" : undefined}
+        data-menu-cut={menu.isAtOnce ? "" : undefined}
+        // A jump to a heading also scrolls what hides its overflow, and nobody could scroll that back.
+        onScroll={({ currentTarget }) => currentTarget.scrollTo({ behavior: "instant", top: 0 })}
+      >
+        {isNarrow && (
+          <>
+            <MenuCloud needs={needs} onPress={menu.toggle} />
+            <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
+          </>
+        )}
+        {children}
+        {isNarrow && <PlaceShade isOpen={menu.isOpen} onClose={closeMenu} />}
+      </main>
+    </MenuContext>
   );
 }
 
@@ -460,25 +545,8 @@ function Page() {
         : undefined,
     route.fresh ? newKey : route.path,
   );
-  const menu = useMenu(main, narrow && !isOver, under);
-  useSkyAtTop(narrow && (menu.isOpen || (under === "focus" && !isOver)));
-  const hasLinks = !narrow || menu.isOpen;
-  useEffect(() => {
-    if (!hasLinks) {
-      return undefined;
-    }
-    const frame = requestAnimationFrame(() => {
-      Promise.all([
-        loadFocus(),
-        loadScheduled(),
-        loadArchive(),
-        loadModels(),
-        loadCost(),
-        loadSettings(),
-      ]).catch(() => {});
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [hasLinks]);
+  const toggleMenuRef = useRef<() => void>(() => {});
+  const onMenu = useCallback(() => toggleMenuRef.current(), []);
   const working = useMemo(
     () =>
       sections
@@ -494,10 +562,6 @@ function Page() {
   );
   const mood: Mood =
     items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
-  const menuState = useMemo(
-    () => ({ isOpen: menu.isOpen, picker: menu.picker }),
-    [menu.isOpen, menu.picker],
-  );
   const placeShown = () => {
     switch (under) {
       case "threads":
@@ -506,7 +570,7 @@ function Page() {
         return (
           <FocusView
             items={items}
-            agents={agents ?? []}
+            agents={agents ?? EMPTY_AGENTS}
             working={working}
             projects={projects}
             models={models}
@@ -518,139 +582,126 @@ function Page() {
             dismiss={dismiss}
             beginReply={beginReply}
             refresh={refresh}
-            onMenu={menu.toggle}
+            onMenu={onMenu}
           />
         );
       case "scheduled":
         return (
-          <ScheduledView
-            agents={agents}
-            needs={items.length}
-            isShown={!isOver}
-            onMenu={menu.toggle}
-          />
+          <ScheduledView agents={agents} needs={items.length} isShown={!isOver} onMenu={onMenu} />
         );
       case "archive":
         return (
           <ArchiveView
-            agents={agents ?? []}
+            agents={agents ?? EMPTY_AGENTS}
             needs={items.length}
             isShown={!isOver}
-            onMenu={menu.toggle}
+            onMenu={onMenu}
           />
         );
     }
   };
   const page = (
     <MenuMoodContext value={mood}>
-      <MenuContext value={menuState}>
-        <main
-          ref={main}
-          data-inside={isInside ? "" : undefined}
-          data-over={isOver ? "" : undefined}
-          data-place={under}
-          data-menu={menu.isOpen ? "open" : undefined}
-          data-menu-cut={menu.isAtOnce ? "" : undefined}
-          // Jumping to a heading also scrolls an ancestor with hidden overflow, which the user can't scroll back.
-          onScroll={({ currentTarget }) => currentTarget.scrollTo({ behavior: "instant", top: 0 })}
-        >
-          <Palette agents={agents ?? []} selected={route.id} />
-          <LaterDialog agents={agents ?? []} />
-          {narrow && (
-            <>
-              <MenuCloud needs={items.length} onPress={menu.toggle} />
-              <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
-            </>
-          )}
-          {(keepList || under === "threads") && (
-            <AgentList
-              agents={agents}
+      <MenuShell
+        main={main}
+        isOn={narrow && !isOver}
+        isNarrow={narrow}
+        isInside={isInside}
+        isOver={isOver}
+        under={under}
+        needs={items.length}
+        counts={counts}
+        toggleRef={toggleMenuRef}
+      >
+        <Palette agents={agents ?? EMPTY_AGENTS} selected={route.id} />
+        <LaterDialog agents={agents ?? EMPTY_AGENTS} />
+        {(keepList || under === "threads") && (
+          <AgentList
+            agents={agents}
+            approvals={approvals}
+            models={models}
+            problem={problem}
+            selected={route.id}
+            opened={opened}
+            isInSight={!narrow || !isInside}
+            counts={counts}
+            current={sections}
+            now={now}
+            onMenu={onMenu}
+            refresh={refresh}
+          />
+        )}
+        {under !== "threads" && (
+          <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
+            <MediaShown value={!isOver}>
+              {/* React keeps the previous screen of a Suspense boundary, hidden with its open dialog, while the next one loads. */}
+              <Suspense
+                key={under}
+                fallback={<LoadingView title={title} isSky={under === "focus"} />}
+              >
+                {placeShown()}
+              </Suspense>
+            </MediaShown>
+          </div>
+        )}
+        {route.id !== undefined && isStarting(route.id) ? (
+          <StartingView id={route.id} task={name} />
+        ) : route.id !== undefined ? (
+          <Suspense
+            key="chat"
+            fallback={
+              <LoadingView title={name ?? "Agent"}>
+                <div className="rows">
+                  <ChatCover name={name} />
+                </div>
+              </LoadingView>
+            }
+          >
+            <Chat
+              key={route.id}
+              id={route.id}
+              agents={agents ?? []}
+              listPending={agents === undefined && problem === undefined}
+              rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
               approvals={approvals}
               models={models}
-              problem={problem}
-              selected={route.id}
-              opened={opened}
-              isInSight={!narrow || !isInside}
-              counts={counts}
-              current={sections}
-              now={now}
-              onMenu={menu.toggle}
+              showChanges={route.changes}
+              showDesktop={route.desktop}
+              showTerminal={route.terminal}
+              showStarted={route.started}
+              portal={route.portal}
+              file={route.file}
               refresh={refresh}
+              markRead={markRead}
+              onReply={beginReply}
+              onLiveBusy={onLiveBusy}
             />
-          )}
-          {under !== "threads" && (
-            <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
-              <MediaShown value={!isOver}>
-                {/* React keeps the previous screen of a Suspense boundary, hidden with its open dialog, while the next one loads. */}
-                <Suspense
-                  key={under}
-                  fallback={<LoadingView title={title} isSky={under === "focus"} />}
-                >
-                  {placeShown()}
-                </Suspense>
-              </MediaShown>
-            </div>
-          )}
-          {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}
-          {route.id !== undefined && isStarting(route.id) ? (
-            <StartingView id={route.id} task={name} />
-          ) : route.id !== undefined ? (
-            <Suspense
-              key="chat"
-              fallback={
-                <LoadingView title={name ?? "Agent"}>
-                  <div className="rows">
-                    <ChatCover name={name} />
-                  </div>
-                </LoadingView>
-              }
-            >
-              <Chat
-                key={route.id}
-                id={route.id}
-                agents={agents ?? []}
-                listPending={agents === undefined && problem === undefined}
-                rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
-                approvals={approvals}
-                models={models}
-                showChanges={route.changes}
-                showDesktop={route.desktop}
-                showTerminal={route.terminal}
-                showStarted={route.started}
-                portal={route.portal}
-                file={route.file}
-                refresh={refresh}
-                markRead={markRead}
-                onReply={beginReply}
-                onLiveBusy={onLiveBusy}
-              />
-            </Suspense>
-          ) : route.models ? (
-            <Suspense key="models" fallback={<LoadingView title="Models" />}>
-              <ModelsPage list={{ value: agents, problem }} />
-            </Suspense>
-          ) : route.cost ? (
-            <Suspense key="cost" fallback={<LoadingView title="Cost" />}>
-              <Cost list={{ value: agents, problem }} />
-            </Suspense>
-          ) : route.settings ? (
-            <Suspense key="settings" fallback={<LoadingView title="Settings" />}>
-              <Settings part={route.settingsPart} agents={agents} />
-            </Suspense>
-          ) : route.fresh || (!narrow && under === "threads") ? (
-            <Suspense key="new" fallback={<LoadingView title="New agent" />}>
-              <NewAgent
-                key={newKey}
-                models={models}
-                agents={agents ?? []}
-                checkedStarts={listVersion > 0 && agents !== undefined}
-                project={route.project}
-                onStarted={refresh}
-              />
-            </Suspense>
-          ) : null}
-        </main>
-      </MenuContext>
+          </Suspense>
+        ) : route.models ? (
+          <Suspense key="models" fallback={<LoadingView title="Models" />}>
+            <ModelsPage list={{ value: agents, problem }} />
+          </Suspense>
+        ) : route.cost ? (
+          <Suspense key="cost" fallback={<LoadingView title="Cost" />}>
+            <Cost list={{ value: agents, problem }} />
+          </Suspense>
+        ) : route.settings ? (
+          <Suspense key="settings" fallback={<LoadingView title="Settings" />}>
+            <Settings part={route.settingsPart} agents={agents} />
+          </Suspense>
+        ) : route.fresh || (!narrow && under === "threads") ? (
+          <Suspense key="new" fallback={<LoadingView title="New agent" />}>
+            <NewAgent
+              key={newKey}
+              models={models}
+              agents={agents ?? []}
+              checkedStarts={listVersion > 0 && agents !== undefined}
+              project={route.project}
+              onStarted={refresh}
+            />
+          </Suspense>
+        ) : null}
+      </MenuShell>
     </MenuMoodContext>
   );
   return <ListWrites value={writes}>{page}</ListWrites>;

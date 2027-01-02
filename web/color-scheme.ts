@@ -24,28 +24,44 @@ let isOpening =
   document.getElementById("opening") !== null &&
   window.matchMedia("(display-mode: standalone)").matches;
 
+let lastAppearance: Appearance | undefined;
+let lastScheme: ColorScheme | undefined;
+
 function apply(): void {
   const appearance = appearanceNow();
+  const schemeNow = appearance === "system" ? (darkDevice.matches ? "dark" : "light") : appearance;
   const root = document.documentElement;
   if (appearance === "system") {
-    delete root.dataset["colorScheme"];
-  } else {
+    if (root.dataset["colorScheme"] !== undefined) {
+      delete root.dataset["colorScheme"];
+    }
+  } else if (root.dataset["colorScheme"] !== appearance) {
     root.dataset["colorScheme"] = appearance;
   }
   for (const meta of document.querySelectorAll<HTMLMetaElement>("meta[data-scheme]")) {
     const scheme = meta.dataset["scheme"];
-    meta.media =
+    const nextMedia =
       appearance === "system"
         ? `(prefers-color-scheme: ${scheme})`
         : appearance === scheme
           ? "all"
           : "not all";
+    if (meta.media !== nextMedia) {
+      meta.media = nextMedia;
+    }
     if (scheme === "light") {
-      meta.content = isSkyAtTop || isOpening ? DUSK : PAPER;
+      const nextContent = isSkyAtTop || isOpening ? DUSK : PAPER;
+      if (meta.content !== nextContent) {
+        meta.content = nextContent;
+      }
     }
   }
-  for (const listener of listeners) {
-    listener();
+  if (appearance !== lastAppearance || schemeNow !== lastScheme) {
+    lastAppearance = appearance;
+    lastScheme = schemeNow;
+    for (const listener of listeners) {
+      listener();
+    }
   }
 }
 

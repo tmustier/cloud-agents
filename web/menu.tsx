@@ -304,8 +304,16 @@ export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => vo
   );
 }
 
-export function PlaceShade({ onClose }: { onClose: () => void }) {
-  return <button type="button" className="place-shade" aria-label="Close menu" onClick={onClose} />;
+export function PlaceShade({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      className="place-shade"
+      aria-label="Close menu"
+      inert={!isOpen}
+      onClick={onClose}
+    />
+  );
 }
 
 // agent-default (not a user rule): 2026-12-30 — how long the menu button or an open swipe is held before picking starts.
@@ -587,9 +595,9 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       if (!isBeside) {
         catchScreen(main.current);
       }
-      letCloudOut(main.current);
+      const way = letCloudOut(main.current);
       if (!before.isOpen) {
-        puffUp(main.current);
+        puffUp(main.current, way);
       }
     } else {
       if (isOn) {
@@ -627,19 +635,26 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     };
     let width = 1;
     let menu: HTMLElement | null = null;
+    let count: HTMLElement | null = null;
     let cloud: HTMLElement | null = null;
+    let look: HTMLElement | null = null;
     let dot: HTMLElement | null = null;
     let sliding: HTMLElement | undefined;
+    let peekingRow: HTMLElement | null = null;
     const endPeek = () => {
       delete element.dataset["menuPeek"];
+      delete peekingRow?.dataset["menuPeek"];
+      peekingRow = null;
       sliding?.style.removeProperty("transition");
       sliding?.style.removeProperty("translate");
       sliding = undefined;
-      for (const one of [menu, cloud, dot]) {
+      for (const one of [count, cloud, look, dot]) {
         one?.style.removeProperty("--menu-out");
       }
       menu = null;
+      count = null;
       cloud = null;
+      look = null;
       dot = null;
     };
     const pick = (swipe: Swipe, y: number) => {
@@ -716,7 +731,9 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         if (element.dataset["menuPeek"] === undefined) {
           menu = element.querySelector<HTMLElement>(":scope > .place-menu");
           width = menu?.offsetWidth ?? 1;
+          count = menu?.querySelector<HTMLElement>(".count[data-asks]") ?? null;
           cloud = element.querySelector<HTMLElement>(":scope > .menu-cloud");
+          look = cloud?.querySelector<HTMLElement>(".look") ?? null;
           dot = element.querySelector<HTMLElement>(":scope > .menu-dot");
           catchScreen(element);
           if (!swipe.isPicking) {
@@ -726,14 +743,19 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
               swipe.screen.offsetLeft;
           }
           element.dataset["menuPeek"] = "";
+          peekingRow = swipe.target.closest<HTMLElement>(".row");
+          if (peekingRow !== null) {
+            peekingRow.dataset["menuPeek"] = "";
+          }
           letCloudOut(element);
           sliding = swipe.screen;
           sliding.style.transition = "none";
         }
         swipe.out = Math.min(Math.max(swipe.from + by, 0), width);
         swipe.screen.style.translate = `${swipe.out}px 0`;
-        for (const one of [menu, cloud, dot]) {
-          one?.style.setProperty("--menu-out", String(swipe.out / width));
+        const share = String(swipe.out / width);
+        for (const one of [count, cloud, look, dot]) {
+          one?.style.setProperty("--menu-out", share);
         }
         if (swipe.wasOpen) {
           return;

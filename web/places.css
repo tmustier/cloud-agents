@@ -3,7 +3,7 @@
 /* How far the screen has moved aside for the menu: 0 when it covers it, 1 when the menu is open. */
 @property --menu-out {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
 }
 
@@ -1506,9 +1506,7 @@ main > .place {
   }
 
   /* What shows beside a screen that keeps clear of a camera looks like that screen, but for the menu under it. */
-  main:not([data-menu], [data-menu-peek], [data-cloud-out]):has(
-      > .place:not([data-under]) > .focus
-    ) {
+  main[data-place="focus"]:not([data-over], [data-menu], [data-menu-peek], [data-cloud-out]) {
     background: linear-gradient(var(--dusk) 20%, var(--horizon) 105%);
   }
 
@@ -1539,27 +1537,41 @@ main > .place {
    * finger it goes to where the menu rests, 0 or 1, in the time the screen takes. Their transitions are all here, so that
    * none can run against a finger.
    */
-  main > :is(.place-menu, .menu-cloud, .menu-dot) {
+  main > .place-menu {
+    transition: none;
+  }
+
+  main > :is(.menu-cloud, .menu-dot),
+  main > .place-menu .count[data-asks] {
     --menu-out: 0;
     transition: none;
   }
 
   main > .menu-cloud .look {
+    --menu-out: 0;
     transition: none;
   }
 
-  main[data-menu] > :is(.place-menu, .menu-cloud, .menu-dot) {
+  main[data-menu] > :is(.menu-cloud, .menu-dot),
+  main[data-menu] > .place-menu .count[data-asks],
+  main[data-menu] > .menu-cloud .look {
     --menu-out: 1;
   }
 
   main:not([data-menu-peek], [data-menu-cut]) {
     > .place-menu {
-      transition:
-        --menu-out 240ms var(--slide-ease, ease-out),
-        visibility 240ms;
+      transition: visibility 240ms;
     }
 
     > .menu-cloud {
+      transition:
+        translate 240ms var(--slide-ease, ease-out),
+        scale 240ms var(--slide-ease, ease-out),
+        pointer-events 0s var(--pressed-after, 0s) allow-discrete;
+    }
+
+    /* On Focus the hero cloud may appear mid-slide as a keyboard closes, so --cloud-way tracks the slide from the start. */
+    &[data-place="focus"] > .menu-cloud {
       transition:
         translate 240ms var(--slide-ease, ease-out),
         scale 240ms var(--slide-ease, ease-out),
@@ -1666,6 +1678,8 @@ main > .place {
 
   /* agent-default (not a user rule): 2026-12-31 — its eyes go after the screen that leaves and are back as it is there, and turn to the entry a finger is on. */
   .menu-cloud .look {
+    --home: calc(1 - var(--menu-out));
+
     translate: calc(
         (
             sin(var(--menu-out) * 180deg) * 3 + var(--look-x, 0) * 3.4 + var(--home-look-x, 0) * 8 *
@@ -1686,8 +1700,7 @@ main > .place {
     z-index: 0;
   }
 
-  main[data-cloud-out="over"] > :is(.list, .place) [data-cloud-home],
-  main[data-cloud-out][data-dot-out] > :is(.list, .place) [data-menu-button] > :is(i, .dot) {
+  [data-cloud-hidden] {
     visibility: hidden;
   }
 
@@ -1748,6 +1761,14 @@ main > .place {
 
   /* agent-default (not a user rule): 2027-01-01 — what waits in Focus pops as the screen that moves aside uncovers it. */
   .place-menu .count[data-asks] {
+    scale: 0;
+  }
+
+  main[data-menu] > .place-menu .count[data-asks] {
+    scale: 1;
+  }
+
+  main[data-menu-peek] > .place-menu .count[data-asks] {
     --left: calc(clamp(0, (var(--menu-out) - 0.84) / 0.16, 1) - 1);
 
     scale: calc(1 + var(--left) * var(--left) * (2.7 * var(--left) + 1.7));
@@ -1828,9 +1849,17 @@ main > .place {
     inset: 0 0 0 auto;
     display: block;
     inline-size: calc(100% - var(--menu) - env(safe-area-inset-left));
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  main[data-menu] > .place-shade {
+    visibility: visible;
+    pointer-events: auto;
   }
 
   main > .list {
+    overflow: clip;
     background: var(--semantic-color-background-canvas);
   }
 
@@ -1854,9 +1883,13 @@ main > .place {
     touch-action: pan-y;
   }
 
-  main:is([data-menu], [data-menu-peek]) > .place,
+  main:is([data-menu], [data-menu-peek]) > .place {
+    overflow: clip;
+    border-radius: var(--round-card);
+    box-shadow: 0 0 32px rgb(0 0 0 / 0.25);
+  }
+
   main:is([data-menu], [data-menu-peek]):not([data-inside]) > .list {
-    overflow: hidden;
     border-radius: var(--round-card);
     box-shadow: 0 0 32px rgb(0 0 0 / 0.25);
   }
@@ -1872,7 +1905,7 @@ main > .place {
   }
 
   /* iOS keeps a row pressed for as long as the finger is down, which moves the screen by now. */
-  main[data-menu-peek] .row > a:active {
+  .row[data-menu-peek] > a:active {
     background: var(--semantic-color-background-canvas);
   }
 
@@ -2089,7 +2122,7 @@ main > .place {
   }
 
   /* Dusk goes on beside the clock of an open iPhone Duo. */
-  main:has(> .place:not([data-under]) > .focus) {
+  main[data-place="focus"]:not([data-over]) {
     background: linear-gradient(var(--dusk) 20%, var(--horizon) 105%) right /
       env(safe-area-inset-right) 100% no-repeat;
   }

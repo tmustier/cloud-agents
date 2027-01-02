@@ -8,7 +8,7 @@ import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { NotificationsIcon } from "@earendil-works/elanor-icons-react/notifications";
 import { ScheduleIcon } from "@earendil-works/elanor-icons-react/schedule";
 import { StopCircleIcon } from "@earendil-works/elanor-icons-react/stop-circle";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
@@ -72,7 +72,11 @@ export function useAskArchive() {
   );
 }
 
-export function LaterDialog({ agents }: { agents: ReadonlyArray<AgentRow> }) {
+export const LaterDialog = memo(function LaterDialog({
+  agents,
+}: {
+  agents: ReadonlyArray<AgentRow>;
+}) {
   useClosedByBack(close);
   const now = useSyncExternalStore(
     (listener) => {
@@ -93,7 +97,7 @@ export function LaterDialog({ agents }: { agents: ReadonlyArray<AgentRow> }) {
     ),
     document.body,
   );
-}
+});
 
 function Sheet({
   title,

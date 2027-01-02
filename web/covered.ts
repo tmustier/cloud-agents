@@ -1,4 +1,4 @@
-import { Component, createElement } from "react";
+import { Component, createElement, memo } from "react";
 import type { ComponentType } from "react";
 import { flushSync } from "react-dom";
 import type { Place } from "./places.ts";
@@ -14,6 +14,7 @@ export function deferCovered<Props extends object>(
   Screen: ComponentType<Props>,
   skip: (before: Props, next: Props) => boolean,
 ) {
+  const MemoScreen = memo(Screen);
   return class Deferred extends Component<Props> {
     private drawn = this.props;
 
@@ -38,7 +39,7 @@ export function deferCovered<Props extends object>(
     }
 
     override render() {
-      return createElement(Screen, this.props);
+      return createElement(MemoScreen, this.props);
     }
   };
 }
