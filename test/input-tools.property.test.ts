@@ -154,6 +154,7 @@ async function setup() {
       return ok(undefined);
     },
     appendFile: async () => ok(undefined),
+    createDir: async () => ok(undefined),
     exec: async () => ok({ exitCode: 0 }),
   };
   Object.assign(agent.sandbox, {
@@ -169,6 +170,7 @@ async function setup() {
     desktopPicture: async () => new Uint8Array([1]),
   });
   Object.assign(agent, { transcript: none });
+  Object.assign(agent.harness, { session: () => ({ entries: async () => ({ items: [] }) }) });
   const { options } = fake<{ options: PiHarnessOptions }>(agent.harness);
   const ready = new Error("tools installed");
   await rejects(
