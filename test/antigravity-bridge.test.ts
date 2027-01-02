@@ -575,8 +575,9 @@ describe("the Antigravity bridge", () => {
 
   it("counts each request of a steered turn once, as agy 1.6.7 gives a steering prompt a total of its own", async () => {
     const dir = folder();
-    const { turn, untilEnd } = await bridge(dir, { STAND_IN_STEER: "first" });
+    const { turn, until, untilEnd } = await bridge(dir, { STAND_IN_STEER: "first" });
     await turn("one", [{ request: { input: 12_000, output: 300, thought: 250 } }, { hold: true }]);
+    await until((event) => event["type"] === "usage");
     await turn("two", [
       { request: { input: 2700, cached: 9800, output: 260, thought: 220 } },
       { request: { input: 2300, cached: 10_500, output: 400 } },
