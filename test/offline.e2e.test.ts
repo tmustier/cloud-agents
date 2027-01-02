@@ -8385,6 +8385,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const mobile = await openPage(`/a/${other}`, { width: 390, height: 844 });
     await mobile.during(async () => {
       await mobile.until(`document.querySelectorAll(".chat .option").length > 0`);
+      await mobile.page.run(holdWrite(`/agents/${other}/messages`));
       await mobile.press(".chat .option");
       await mobile.until(`document.querySelector(".chat .held") !== null`);
       await mobile.press('.chat button[aria-label^="All agents"]');
@@ -8392,6 +8393,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await mobile.until(
         `document.querySelector('[data-section="working"] a[data-agent="${other}"]') !== null && document.querySelector('[data-section="needsYou"] a[data-agent="${other}"]') === null`,
       );
+      await mobile.until(`typeof window.resumeWrite === "function"`);
+      await mobile.page.run("window.resumeWrite()");
       await says(other, "user", "Go on?\n→ Yes");
     });
 
