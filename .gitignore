@@ -1,5 +1,6 @@
 node_modules
 .wrangler/
+.shots/
 .cloudflare/
 container/pi-env
 container/chrome-version
@@ -15,4 +16,3 @@ container/skills/
 .test-copy-*.env
 .revyl/
 .cloud-agents-downloads/
-web/fast-render/target/
