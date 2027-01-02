@@ -2,7 +2,7 @@
 
 ## Summary
 
-“New agent” is a task box and a settings card, not yet a conversation. `+` in the list starts here; `+` inside the message box attaches files. Place, model, sandbox or runner, working folder and Chrome profile are choices for the eventual start, not separate drafts.
+“New agent” is a task box with its settings, not yet a conversation: a card of them on a wide screen, chips above the box on a phone. `+` in the list starts here; `+` inside the message box attaches files. Place, model, sandbox or runner, working folder and Chrome profile are choices for the eventual start, not separate drafts.
 
 ## The simple case
 
@@ -14,13 +14,15 @@ Type a task. Open Project, press “New project”, enter “Garden” and press
 
 On a phone the list opens first; from 860 px the right side of `/` is already “New agent”. `+` opens `/new`. A picked project filter, a dragged `+` dropped on a project pill, or a project shortcut opens `/new?project=<id>` (or `/new?project=none` for an explicit “No project”, overriding the remembered place). The same “Describe a task” draft is shared across all of these addresses.
 
-The cloud of the app’s icon peeks over the top of the settings card. Its eyes follow the text cursor and mouse, and it hops with glad eyes while an agent starts. It gives way to a notice above the card, stays still with reduced motion, and is hidden from screen readers.
+On a wide screen the cloud of the app’s icon peeks over the top of the settings card; on a phone it sits whole in the room above the chips, and is hidden when less than 160 px of it remain. Its eyes follow the text cursor and mouse, and it hops with glad eyes while an agent starts. It gives way to a notice above the card, stays still with reduced motion, and is hidden from screen readers.
 
-The settings card offers:
+On a phone the settings are chips in one row directly above the message box, in reach while the keyboard is up: the project and the model by name, the model with its thinking level (“Claude Opus 5.6 Low”), and an icon each for the sandbox or runner, the working folder and the Chrome profile when they apply. A long name is shortened; the project keeps up to 45% of the row. Each chip opens its list as a sheet with a search field. When the keyboard is up it stays up and the sheet’s search field has the cursor; on a phone on its side the sheet opens without the keyboard. The project’s list has the repository under each name. Closing a sheet returns the cursor and the keyboard to the task.
+
+The settings offer:
 
 - **Project (`ProjectPicker`)**: **Choose for me** (the default when no last place is remembered), **No project**, existing projects ordered by most recent use (with repository notes), and **Repositories** not already represented by a project. Search matches every space-separated word against name and note, ignoring case. “New project” creates a project inline (with no repository until added in Settings) and selects it; the project is saved even if no task is started.
   - Choosing **Choose for me** sends the message through multi-item triage (`api.say`): the Worker splits what was written into parts, routes each to an existing thread or a new thread, and answers questions about open threads inline. Results appear under **Just sent** at the top of [the list](../list/list.md) for up to 10 minutes, with a “Change” picker to reroute or take back any part. While on “Choose for me”, the working folder and Chrome profile lines are hidden (and the Sandbox line is hidden unless paired runners exist).
-- **Model, thinking and speed (`ModelPicker`)**: shows “Your picks” at the top and, when more than one provider is enabled, a provider directory below with plan usage indicators and folded “Older models”. When a model has more than one thinking level or speed, segmented controls appear directly in the card. Switching models fits the previous thinking level and speed to the nearest supported option.
+- **Model, thinking and speed (`ModelPicker`)**: shows “Your picks” at the top and, when more than one provider is enabled, a provider directory below with plan usage indicators and folded “Older models”. When a model has more than one thinking level or speed, segmented controls appear directly in the card on a wide screen and at the foot of the model’s sheet on a phone, where picking one leaves the sheet open. Switching models fits the previous thinking level and speed to the nearest supported option.
 - **Sandbox or runner (`SandboxPicker`)**: shown whenever not on “Choose for me”, or whenever paired runners exist. Offers **Use my default** (or **Automatic** during an active timed sandbox trial that assigns Cloudflare, E2B and Sailbox equally), **Cloudflare** (full sandbox with direct internet, desktop, Chrome profiles, previews, runner routing and Antigravity), **E2B** and **Sailbox** (proxied HTTP/HTTPS with built-in skills and memory pause; disabled when their API key is missing in Settings → Platform keys, or when a Chrome profile or Antigravity model is chosen), and active unrevoked **Runners** (online ones first, with online/offline status, hostname and default folder). Picking a sandbox or runner switches off “Choose for me” to “No project”. Picking a runner clears any Chrome profile and switches a repository-backed project to “No project”; an offline runner shows a quiet notice.
 - **Working folder (`RunnerFolderPicker`)**: shown when a paired runner is selected (and not on “Choose for me”). Optionally overrides the runner’s default working folder.
 - **Chrome profile (`ProfilePicker`)**: shown when not on “Choose for me”, not targeting a runner, and at least one saved Chrome profile exists. Offers “No Chrome profile”, saved profiles, and inline “New profile” creation (3 to 32 letters, digits or hyphens).
@@ -114,7 +116,7 @@ Source: `web/new-agent.tsx`, `web/starting.ts`, `web/start-agent.ts`, `web/proje
 
 **Slack, the command line and Pi.** Other starting interfaces expose options the card omits (such as branch or domain allowlists); their agents still appear in this list.
 
-**Phone and desktop.** The phone keyboard may open before the composer mounts. Wide screens keep the list available beside New agent.
+**Phone and desktop.** A phone has the settings as chips above the message box, a wide screen as a card. The phone keyboard may open before the composer mounts. Wide screens keep the list available beside New agent.
 
 **Keyboard and assistive technology.** The start heading announces changes politely. `Alt+Shift+Enter` in an owned chat with no project opens the explicit no-project form.
 

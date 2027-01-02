@@ -6,7 +6,7 @@ Search combines navigation, actions and things said in conversations. It is not 
 
 ## The simple case
 
-Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in the list” on a wide screen. The palette closes and the next rendered row opens. A collapsed child is not a stop along the way. On a phone, use Search at the top of the list or in the menu to look up a name instead.
+Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in the list” on a wide screen. The palette closes and the next rendered row opens. A collapsed child is not a stop along the way. On a phone, use Search at the foot of the list or in the menu to look up a name instead.
 
 ## The interaction, event by event
 
@@ -16,7 +16,7 @@ With nothing typed, “Recent” shows up to five non-archived threads other tha
 
 Typing adds each part of Settings (`Settings: Connections`, `Settings: Sandbox`, `Settings: Appearance`, and the rest) and projects with active owned agents (`New agent in …`). Each agent occurs once, in the first of these sections that has it. “Threads” has those whose name has every word, the owner’s own before children, newest first. “Actions” matches label and internal command name. “Said in” has other threads in which it was said, with a highlighted excerpt that opens at that message, then those that only match by task, activity, project or repository. “Started by agents” has the same for children, each with the agent that started it. A shared agent cannot match on its owner’s private project label; the shared row has no project field.
 
-Results render in batches of 20 as the list scrolls; pressing End or wrapping up from the first item mounts all remaining rows. On a phone Search covers the whole screen, and a finger that swipes the results puts the keyboard away.
+Results render in batches of 20 as the list scrolls; pressing End or wrapping up from the first item mounts all remaining rows. On a phone Search covers the whole screen, with its field at the foot, right above the keyboard, and a round close button beside it. The results are above the field with the best match nearest it, growing upwards; the action “List results from the top” lists them downwards instead, a short list still resting on the field, and “List results from the bottom” turns that back. The device keeps the choice. A finger that swipes the results puts the keyboard away, and the field then stands at the foot of the screen.
 
 ### Ending at once
 
