@@ -162,20 +162,35 @@ const fileReaders: Plugin = {
 };
 
 const TOUCH_ICON = /href="(\/web\/touch-icon\.\w+\.png)"/;
+const MANIFEST = "manifest.webmanifest";
+const inPage = (file: string) =>
+  `data:image/png;base64,${readFileSync(join(import.meta.dirname, file), "base64")}`;
+const manifest = () =>
+  readFileSync(join(import.meta.dirname, "web/public", MANIFEST), "utf8").replaceAll(
+    /"\/icon\.png[^"]*"/g,
+    JSON.stringify(inPage("web/public/icon.png")),
+  );
 
 /**
- * Puts the home-screen icon in the page itself. The sheet that adds a page to the home screen of iOS 27 can fail to load
- * an icon from an address, however it is served, and then shows a letter: https://github.com/reloru/Patchbay/pull/105
+ * Puts the home-screen icons in the page and its manifest themselves. iOS 27 asks for an icon at an address without the
+ * page's cookies, so a sign-in in front of the page, such as Cloudflare Access, refuses it and iOS shows a letter.
  */
-const touchIcon: Plugin = {
-  name: "touch-icon",
+const homeScreenIcons: Plugin = {
+  name: "home-screen-icons",
   transformIndexHtml: {
     order: "pre",
-    handler: (html) =>
-      html.replace(TOUCH_ICON, (_, file: string) => {
-        const icon = readFileSync(join(import.meta.dirname, file), "base64");
-        return `href="data:image/png;base64,${icon}"`;
-      }),
+    handler: (html) => html.replace(TOUCH_ICON, (_, file: string) => `href="${inPage(file)}"`),
+  },
+  generateBundle() {
+    if (this.environment.name === "client") {
+      this.emitFile({ type: "asset", fileName: MANIFEST, source: manifest() });
+    }
+  },
+  configureServer(server) {
+    server.middlewares.use(`/${MANIFEST}`, (_request, response) => {
+      response.setHeader("Content-Type", "application/manifest+json");
+      response.end(manifest());
+    });
   },
 };
 
@@ -294,7 +309,7 @@ export default defineConfig((run) => ({
     },
     controlNames,
     fileReaders,
-    touchIcon,
+    homeScreenIcons,
     namedFiles,
     installedPage,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),

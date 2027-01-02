@@ -8290,7 +8290,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has the home-screen icon in the page itself, where the page lets it be drawn", async () => {
+  it("has the home-screen icons in the page and its manifest, as iOS asks for others without the page's sign-in", async () => {
     const { page, until, during } = await openPage("/");
     await during(async () => {
       await until(`document.querySelector('link[rel="apple-touch-icon"]') !== null`);
@@ -8298,9 +8298,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const icon = new Image();
         icon.src = document.querySelector('link[rel="apple-touch-icon"]').href;
         await icon.decode();
-        return icon.src.slice(0, 22) + " " + icon.naturalWidth;
+        const manifest = document.querySelector('link[rel="manifest"]').href;
+        const { icons } = await (await fetch(manifest)).json();
+        const sizes = await Promise.all(
+          icons.map(async ({ src }) => {
+            const drawn = new Image();
+            drawn.src = src;
+            await drawn.decode();
+            return src.slice(0, 22) + " " + drawn.naturalWidth;
+          }),
+        );
+        return [icon.src.slice(0, 22) + " " + icon.naturalWidth, ...sizes];
       })()`);
-      expect(value).toBe("data:image/png;base64, 180");
+      expect(value).toEqual(["data:image/png;base64, 180", "data:image/png;base64, 512"]);
     });
   });
 

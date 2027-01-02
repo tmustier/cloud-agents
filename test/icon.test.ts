@@ -7,10 +7,16 @@ const read = (file: string) => readFileSync(join(import.meta.dirname, "..", file
 const mark = createHash("sha256").update(read("web/public/icon.png")).digest("hex").slice(0, 8);
 
 it("gives the app's icon an address of its own for each picture, as browsers keep an icon by its address", () => {
-  const named = read("web/public/manifest.webmanifest")
-    .toString()
-    .match(/\/icon\.png[^"]*/g);
-  expect(new Set(named)).toEqual(new Set([`/icon.png?v=${mark}`]));
+  for (const file of ["index.html", "web/public/manifest.webmanifest"]) {
+    const named = read(file)
+      .toString()
+      .match(/\/icon\.png[^"]*/g);
+    expect(new Set(named)).toEqual(new Set([`/icon.png?v=${mark}`]));
+  }
+});
+
+it("offers the tab's icon as a PNG, as Safari's share sheet on iOS 27 shows none for an SVG", () => {
+  expect(read("index.html").toString()).not.toMatch(/<link[^>]*rel="icon"[^>]*svg/);
 });
 
 it("has a small icon for an iPhone's home screen, named after the picture it was made from", () => {
