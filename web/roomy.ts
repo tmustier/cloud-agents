@@ -22,7 +22,7 @@ export function useRoomy(
     const shrank = size < previousSize.current;
     previousSize.current = size;
     const element = field.current;
-    if (element !== null && element.hasAttribute("data-roomy") && (size === 0 || shrank)) {
+    if (element !== null && (size === 0 || shrank || !element.hasAttribute("data-roomy"))) {
       fit(element);
     }
   }, [field, message]);

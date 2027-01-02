@@ -12238,12 +12238,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     })()`;
     await during(async () => {
       await until(setsUp);
-      await page.run(`${BOX}.focus()`);
+      await page.run(
+        `(window.laidOutTwice = 0, addEventListener("error", ({ message }) => { if (message.startsWith("ResizeObserver loop")) laidOutTwice++; }), ${BOX}.focus())`,
+      );
       await page.type("A short task");
       await until(isBeside);
       await page.type(" that goes on for longer than one line has room for");
       await until(isAbove);
       await until(isWhole);
+      expect((await page.run("laidOutTwice")).value).toBe(0);
       await page.type(" and on".repeat(100));
       await until(isWhole);
       await page.run(`(document.execCommand("selectAll"), document.execCommand("delete"))`);
