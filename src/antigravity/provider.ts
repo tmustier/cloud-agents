@@ -47,6 +47,7 @@ import {
   STEP_TOOL,
 } from "./conversation";
 import type { ShownCall, Standing } from "./conversation";
+import { explained, limitText } from "./failure";
 import type { BridgeMachine } from "./machine";
 import { DEFAULT_CHOICE } from "./models";
 import { ANTIGRAVITY, ANTIGRAVITY_SIGN_IN } from "./sign-in";
@@ -75,7 +76,11 @@ export type AntigravityHost = {
   turnEnded?: () => void;
   contextWindow?: (model: string, size: number) => void;
   noted?: (note: AntigravityNote) => void;
+  limit?: { get: () => ReachedLimit | undefined; put: (limit: ReachedLimit) => void };
 };
+
+/** A limit that refused the request `of`, which needn't reach the CLI again before it resets. */
+export type ReachedLimit = { request: string; of: string; resetsAt: number };
 
 export type RequestUsage = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cost"> & {
   reasoning?: number;
@@ -418,10 +423,26 @@ async function takeTogether(
   return [...taken.values()].filter((one) => one.type === "call" || !isOwnAccount(one, names));
 }
 
-function whyEnded({ stop, error, code }: EndEvent): string {
-  if (code === AUTH_REQUIRED) {
-    return NOT_SIGNED_IN;
-  }
+function requestOf(model: Model<string>, { messages }: TranscriptContext): string {
+  return [model.id, messages.length, messages.at(-1)?.timestamp].join(" ");
+}
+
+async function refuse(
+  of: string,
+  resetsAt: number | undefined,
+  model: Model<string>,
+  options: SimpleStreamOptions | undefined,
+): Promise<never> {
+  const now = Date.now();
+  const left = resetsAt === undefined ? undefined : Math.max(0, Math.ceil((resetsAt - now) / 1000));
+  await options?.onResponse?.(
+    { status: 429, headers: left === undefined ? {} : { "retry-after": String(left) } },
+    model,
+  );
+  throw new Error(limitText(of, resetsAt, now));
+}
+
+function whyEnded({ stop, error }: EndEvent): string {
   if (stop === "refused") {
     return "The model declined to answer this.";
   }
@@ -485,6 +506,13 @@ async function post(
 
   const goOn = (after: string, why: string) =>
     send(`on-${bridge.epoch}-${after}`, [{ type: "text", text: `${why} Go on from there.` }]);
+  // A session made anew is told what was said before, without the messages that wait for their answer.
+  const startOver = async (after: string) => {
+    const again = await Promise.all(asked.map((message) => promptOf(message, host.dataOf)));
+    const text =
+      "Your session was started anew while you worked: check what state your work is in, and go on from there.";
+    return send(`over-${bridge.epoch}-${after}`, [{ type: "text", text }, ...again.flat()]);
+  };
 
   await host.bring?.(asked.map(wordsOf).join("\n"));
   let first = here?.seq;
@@ -519,7 +547,10 @@ async function post(
     if (over === undefined) {
       break;
     }
-    last = await goOn(String(over.seq), "Your last turn failed before it was done.");
+    last =
+      over.type === "end" && over.failure?.stuck === true
+        ? await startOver(String(over.seq))
+        : await goOn(String(over.seq), "Your last turn failed before it was done.");
     ({ turn } = last);
   }
   let seq = first;
@@ -530,7 +561,7 @@ async function post(
       }
     }
   }
-  return { turn, seq, goOn, names: new Set(common.tools.map(({ name }) => name)) };
+  return { turn, seq, goOn, startOver, names: new Set(common.tools.map(({ name }) => name)) };
 }
 
 async function answer(
@@ -542,6 +573,11 @@ async function answer(
 ): Promise<void> {
   if (getCurrentTools(context.messages).length === 0) {
     throw new Final("The Antigravity CLI only answers in an agent's own conversation.");
+  }
+  const request = requestOf(model, context);
+  const limit = host.limit?.get();
+  if (limit?.request === request && limit.resetsAt > Date.now()) {
+    return refuse(limit.of, limit.resetsAt, model, options);
   }
   const refusal = await host.refusal();
   if (refusal !== undefined) {
@@ -650,12 +686,32 @@ async function answer(
       ({ turn } = await posted.goOn(String(event.seq), why));
       continue;
     }
-    stretch.apply(told.message);
-    if (event.code === AUTH_REQUIRED) {
-      host.machine.signInAgain();
+    if (!isResumed && event.failure?.stuck === true) {
+      isResumed = true;
+      ({ turn } = await posted.startOver(String(event.seq)));
+      continue;
     }
+    stretch.apply(told.message);
     host.machine.failed(event.seq);
-    throw new Final(whyEnded(event));
+    const why =
+      event.failure === undefined
+        ? undefined
+        : explained(event.failure, model.id === DEFAULT_CHOICE ? undefined : model.id);
+    if (event.code === AUTH_REQUIRED || why?.kind === "signed-out") {
+      host.machine.signInAgain();
+      throw new Final(NOT_SIGNED_IN);
+    }
+    if (why?.kind === "limit") {
+      const { of, resetsAt } = why;
+      if (resetsAt !== undefined) {
+        host.limit?.put({ request, of, resetsAt });
+      }
+      return refuse(of, resetsAt, model, options);
+    }
+    if (why?.kind === "passing") {
+      throw new Error(why.why);
+    }
+    throw new Final(why?.why ?? whyEnded(event));
   }
 }
 

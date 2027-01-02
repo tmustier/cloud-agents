@@ -26,7 +26,11 @@ import type { BridgeOption } from "../src/antigravity/bridge-client.ts";
 import { historyText } from "../src/antigravity/conversation.ts";
 import { planModels } from "../src/antigravity/models.ts";
 import { antigravityProvider, providerWithoutSteps } from "../src/antigravity/provider.ts";
-import type { AntigravityHost, AntigravityNote } from "../src/antigravity/provider.ts";
+import type {
+  AntigravityHost,
+  AntigravityNote,
+  ReachedLimit,
+} from "../src/antigravity/provider.ts";
 import { ANTIGRAVITY } from "../src/antigravity/sign-in.ts";
 import { stepTool, withSteps } from "../src/antigravity/steps.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -69,6 +73,8 @@ async function agent(
   let offered: ReadonlyArray<BridgeOption> = [];
   let signIns = 0;
   let failure: number | undefined;
+  let limit: ReachedLimit | undefined;
+  const answered: Array<{ status: number; headers: Record<string, string> }> = [];
 
   const client = () => {
     const to = running;
@@ -107,53 +113,67 @@ async function agent(
   const faux = fauxProvider({ provider: "faux", models: [{ id: "faux" }] });
   const models = createModels();
   models.setProvider(providerWithoutSteps(faux.provider));
-  models.setProvider(
-    antigravityProvider({
-      machine: {
-        bridge: async () => {
-          if (
-            running === undefined ||
-            running.child.exitCode !== null ||
-            running.child.signalCode !== null ||
-            running.child.killed
-          ) {
-            await startBridge();
-          }
-          return client();
-        },
-        opened: (turn) => {
-          open = turn;
-        },
-        ended: () => {
-          open = undefined;
-        },
-        stopTurn,
-        signInAgain: () => {
-          signIns++;
-          running?.child.kill();
-        },
-        failed: (seq) => {
-          failure = seq;
-        },
-        get failure() {
-          return failure;
-        },
+  const provider = antigravityProvider({
+    machine: {
+      bridge: async () => {
+        if (
+          running === undefined ||
+          running.child.exitCode !== null ||
+          running.child.signalCode !== null ||
+          running.child.killed
+        ) {
+          await startBridge();
+        }
+        return client();
       },
-      models: () => planModels({ models: [{ id: "deep", name: "Deep" }] }),
-      offered: (options) => {
-        offered = options;
+      opened: (turn) => {
+        open = turn;
       },
-      refusal: async () => refusal,
-      notice: () => notices.shift(),
-      ...images,
-      contextWindow: (model, size) => {
-        windows.set(model, size);
+      ended: () => {
+        open = undefined;
       },
-      noted: (note) => {
-        notes.push(note);
+      stopTurn,
+      signInAgain: () => {
+        signIns++;
+        running?.child.kill();
       },
-    }),
-  );
+      failed: (seq) => {
+        failure = seq;
+      },
+      get failure() {
+        return failure;
+      },
+    },
+    models: () => planModels({ models: [{ id: "deep", name: "Deep" }] }),
+    offered: (options) => {
+      offered = options;
+    },
+    refusal: async () => refusal,
+    notice: () => notices.shift(),
+    ...images,
+    contextWindow: (model, size) => {
+      windows.set(model, size);
+    },
+    noted: (note) => {
+      notes.push(note);
+    },
+    limit: {
+      get: () => limit,
+      put: (reached) => {
+        limit = reached;
+      },
+    },
+  });
+  models.setProvider({
+    ...provider,
+    streamSimple: (model, context, options) =>
+      provider.streamSimple(model, context, {
+        ...options,
+        onResponse: (response) => {
+          answered.push(response);
+        },
+      }),
+  });
   const steps = {
     bridge: (of: string) => (of === String(epoch) ? client() : undefined),
     stopTurn,
@@ -316,6 +336,11 @@ async function agent(
       epoch = 1;
     },
     offered: () => offered,
+    answered,
+    limit: () => limit,
+    resetLimit: () => {
+      limit = limit && { ...limit, resetsAt: 0 };
+    },
     signIns: () => signIns,
     openTurn: () => open,
     bridge: () => running,
@@ -356,6 +381,25 @@ const shell = (id: string, command: string, output?: string) => ({
   },
 });
 const call = (name: string, text: string) => ({ mcp: { name, arguments: { text } } });
+
+const google = (
+  code: number,
+  status: string,
+  message: string,
+  details: Array<JsonObject> = [],
+) => ({
+  shown: message,
+  cause: `${status} (code ${code}): ${message}`,
+  http: code,
+  body: { error: { code, status, message, details } },
+});
+const spentUntil = (at: number) =>
+  google(429, "RESOURCE_EXHAUSTED", "Individual quota reached. Resets in 2h49m10s.", [
+    {
+      reason: "QUOTA_EXHAUSTED",
+      metadata: { model: "gemini-4-neon-high", quotaResetTimeStamp: new Date(at).toISOString() },
+    },
+  ]);
 
 describe("the Antigravity CLI as an agent's model", () => {
   it("keeps a generated next user turn out of the answer and the next CLI session", async () => {
@@ -962,12 +1006,15 @@ describe("the Antigravity CLI as an agent's model", () => {
   it("fails the run on a location refusal banner instead of marking it done, and resends on retry", async () => {
     const dir = folder();
     const { say, seen, prompts, tryAgain } = await agent(dir);
-    writeFileSync(join(dir, "location-blocked"), "");
+    writeFileSync(
+      join(dir, "refused.json"),
+      JSON.stringify({ shown: "This feature is not available in your location.", http: 400 }),
+    );
     expect((await say("Check our security scans")).status).toBe("unanswered");
     expect(await seen()).toEqual([
       "error: The Antigravity CLI ended its turn: This feature is not available in your location.",
     ]);
-    rmSync(join(dir, "location-blocked"));
+    rmSync(join(dir, "refused.json"));
     expect((await tryAgain()).status).toBe("done");
     expect(prompts().map((prompt) => prompt.at(-1))).toEqual([
       "Check our security scans",
@@ -975,5 +1022,86 @@ describe("the Antigravity CLI as an agent's model", () => {
     ]);
     expect(received(dir, "session/new")).toHaveLength(2);
     expect((await seen()).at(-1)).toBe("You said: Check our security scans");
+  });
+
+  it("waits for a limit to reset without asking the CLI again, then has it go on", async () => {
+    const dir = folder();
+    const { submit, say, seen, prompts, tryAgain, answered, limit, resetLimit } = await agent(dir);
+    writeFileSync(
+      join(dir, "refused.json"),
+      JSON.stringify(spentUntil(Date.now() + 2.8 * 3_600_000)),
+    );
+    expect((await say("Water the plants")).status).toBe("unanswered");
+    const why =
+      "error: Rate limited: your Antigravity limit for Gemini models is used up for now. It resets in about 3 hours.";
+    expect(await seen()).toEqual([why, why, why, why]);
+    expect(prompts()).toHaveLength(1);
+    expect(answered).toHaveLength(4);
+    expect(Number(answered[3]?.headers["retry-after"])).toBeGreaterThan(10_000);
+
+    // Something new is worth asking for, as the limit may have been raised meanwhile.
+    const before = limit()?.request;
+    await (await submit("And the roses")).wait(BACKGROUND_CONTEXT);
+    expect(prompts()).toHaveLength(2);
+    expect(limit()?.request).not.toBe(before);
+
+    rmSync(join(dir, "refused.json"));
+    resetLimit();
+    expect((await tryAgain()).status).toBe("done");
+    expect(prompts().at(-1)).toEqual([
+      "Your last turn failed before it was done. Go on from there.",
+    ]);
+  });
+
+  it("asks again after a lost connection, and goes on where the CLI was", async () => {
+    const { say, seen, prompts } = await agent();
+    const shown = "There was a network issue connecting to the server, please try again.";
+    const ended = await say([
+      shell("t1", "npm test", "passed"),
+      { error: { shown, cause: 'request failed: Post "https://example.com": EOF' } },
+    ]);
+    expect(ended.status).toBe("done");
+    expect(prompts()).toHaveLength(2);
+    expect((await seen()).slice(-2)).toEqual([
+      "error: Connection lost between the Antigravity CLI and Google.",
+      "You said: Your last turn failed before it was done. Go on from there.",
+    ]);
+  });
+
+  it("starts a session anew that Google refuses for what it has saved, with the message it was to answer", async () => {
+    const dir = folder();
+    const { say, seen, prompts } = await agent(dir);
+    await say("Hello");
+    const stuck = {
+      shown:
+        "generating and executing: resolving message[47] media: mediaresolve: request inline media budget exceeded",
+    };
+    const script = JSON.stringify([{ error: stuck }]);
+    const ended = await say(script);
+    expect(ended.status).toBe("unanswered");
+    expect(received(dir, "session/new")).toHaveLength(2);
+    const [earlier, , again] = prompts().at(-1) ?? [];
+    expect(earlier).toContain("Hello");
+    expect(again).toBe(script);
+    expect((await seen()).at(-1)).toMatch(/^error: The Antigravity CLI ended its turn: resolving/);
+    expect((await say("Still there?")).status).toBe("done");
+  });
+
+  it("says what its owner has to do about their Google account", async () => {
+    const { say, seen, signIns } = await agent();
+    const link = "https://accounts.google.com/v3/signin/continue?plt=x";
+    await say([
+      {
+        error: google(403, "PERMISSION_DENIED", "Verify your account to continue.", [
+          { reason: "VALIDATION_REQUIRED", metadata: { validation_url: link } },
+        ]),
+      },
+    ]);
+    expect((await seen()).at(-1)).toBe(
+      `error: Google asks you to verify your account before you can go on using Antigravity. Do so at ${link}, then send your message again.`,
+    );
+    await say([{ error: google(401, "UNAUTHENTICATED", "Invalid credentials.") }]);
+    expect((await seen()).at(-1)).toMatch(/^error: Not signed in to Antigravity/);
+    expect(signIns()).toBe(1);
   });
 });

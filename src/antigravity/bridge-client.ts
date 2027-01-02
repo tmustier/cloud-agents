@@ -1,5 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "../parse";
+import { turnFailureIn } from "./failure";
+import type { TurnFailure } from "./failure";
 
 export const BRIDGE_PORT = 7431;
 
@@ -60,6 +62,7 @@ export type EndEvent = Placed & {
   stop: "end" | "cancelled" | "refused" | "length" | "error";
   error?: string;
   code?: number;
+  failure?: TurnFailure;
   interrupted: boolean;
   usage?: { [field: string]: number };
   checked?: UsageCheck;
@@ -253,6 +256,7 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
       const usage = usageIn(value["usage"]);
       const checked = checkIn(value["checked"]);
       const error = stringIn(value["error"]);
+      const failure = turnFailureIn(value["failure"]);
       const used = typeof value["used"] === "number" ? value["used"] : undefined;
       const size = typeof value["size"] === "number" ? value["size"] : undefined;
       return {
@@ -262,6 +266,7 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
         interrupted: value["interrupted"] === true,
         ...(error !== undefined && { error }),
         ...(typeof value["code"] === "number" && { code: value["code"] }),
+        ...(failure !== undefined && { failure }),
         ...(usage !== undefined && { usage }),
         ...(checked !== undefined && { checked }),
         ...(used !== undefined && { used }),

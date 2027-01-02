@@ -161,6 +161,22 @@ Wartet auf deine Freigabe
 Worker address
 Your answer
 
+## src/antigravity/failure.ts
+
+Antigravity limit
+Antigravity limit for Claude and GPT models
+Antigravity limit for Gemini models
+Connection lost between the Antigravity CLI and Google.
+Do so at …
+Google asks you to verify your account before you can go on using Antigravity. …, then send your message again.
+It resets in about ….
+Model overloaded at Google: …
+Open Antigravity on your computer to do so
+Rate limited: ……
+Server error at Google (…): …
+The Antigravity CLI ended its turn: …
+your … is used up for now.
+
 ## src/ask-view.ts
 
 app for … (…)
@@ -185,6 +201,14 @@ The email changed after your approval. This is the new version.
 The service
 The text of this draft can’t be shown here. Read it in your drafts before you approve.
 Unnamed file
+
+## src/chatgpt-limits.ts
+
+… It resets in about ….
+ChatGPT takes no more requests for now.
+Rate limited: …
+Rate limited: your ChatGPT plan… is used up for now.
+Your ChatGPT plan… doesn't include this model.
 
 ## src/gmail-sender.ts
 

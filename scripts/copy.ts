@@ -18,6 +18,8 @@ const SOURCES = [
   "src/gmail-senders.ts",
   "src/gmail-sender.ts",
   "src/ask-view.ts",
+  "src/chatgpt-limits.ts",
+  "src/antigravity/failure.ts",
 ];
 
 const NOT_COPY =

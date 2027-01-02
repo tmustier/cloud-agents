@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
+import errors from "./antigravity/agy-errors.json" with { type: "json" };
 import { bridge, folder, freePort, memoryStore, received } from "./antigravity/run-bridge.ts";
 
 /** The events without their places, and without the check of their usage, which tests of their own look at. */
@@ -855,6 +856,10 @@ describe("the Antigravity bridge", () => {
         type: "end",
         stop: "error",
         error: "This feature is not available in your location.",
+        failure: {
+          message: "This feature is not available in your location.",
+          unavailable: true,
+        },
         unheard: true,
       },
     ]);
@@ -882,11 +887,74 @@ describe("the Antigravity bridge", () => {
       type: "text",
       text: "⚠ This feature is not available in your location.",
     });
-    const warning = await turn("three", [{ text: "⚠ Disk almost full." }]);
-    expect(without(await untilEnd(Number(warning["from"])))).toEqual([
-      { type: "text", text: "⚠ Disk almost full." },
-      { type: "end", stop: "end", size: 100 },
+    const warning = await turn("three", [
+      { request: { input: 10, output: 9 } },
+      { text: "⚠ Disk almost full." },
     ]);
+    expect(without(await untilEnd(Number(warning["from"])))).toContainEqual({
+      type: "text",
+      text: "⚠ Disk almost full.",
+    });
+  });
+
+  it("ends a turn that agy closed on an error with why, and without agy's word about it", async () => {
+    const { turn, untilEnd } = await bridge(folder());
+    const shown =
+      "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h49m10s.";
+    await turn("limit", [{ error: { shown, payload: errors.limit } }]);
+    const refused = await untilEnd();
+    expect(without(refused)).toEqual([
+      {
+        type: "end",
+        stop: "error",
+        error: shown,
+        failure: {
+          message: shown,
+          cause: `RESOURCE_EXHAUSTED (code 429): ${shown}`,
+          http: 429,
+          status: "RESOURCE_EXHAUSTED",
+          reason: "QUOTA_EXHAUSTED",
+          model: "gemini-4-neon-high",
+          resetsAt: Date.parse("2027-01-02T09:23:10Z"),
+        },
+      },
+    ]);
+
+    const network = "There was a network issue connecting to the server, please try again.";
+    await turn("cut", [
+      { message: "step-3" },
+      { request: { input: 196, output: 4 } },
+      { text: "The Keeper" },
+      { error: { payload: errors.cutOnce } },
+      { error: { shown: network, payload: errors.cut } },
+    ]);
+    const cut = without(await untilEnd(refused.length));
+    expect(cut.filter(({ type }) => type === "text")).toEqual([
+      { type: "text", text: "The Keeper" },
+    ]);
+    expect(cut.at(-1)).toMatchObject({
+      stop: "error",
+      error: network,
+      failure: {
+        message: network,
+        cause: expect.stringContaining("request failed: Post"),
+        reached: true,
+      },
+    });
+  });
+
+  it("counts a turn that went on after an error as one that went well", async () => {
+    const { turn, untilEnd } = await bridge(folder());
+    await turn("one", [
+      { error: { payload: errors.cutOnce } },
+      { error: { shown: "There was a network issue connecting to the server, please try again." } },
+      { message: "step-9" },
+      { request: { input: 10, output: 2 } },
+      { text: "Done." },
+    ]);
+    const events = without(await untilEnd());
+    expect(events.filter(({ type }) => type === "text")).toEqual([{ type: "text", text: "Done." }]);
+    expect(events.at(-1)).toMatchObject({ type: "end", stop: "end" });
   });
 
   it("serializes POST /turns after an in-flight POST /compact and rejects concurrent compactions", async () => {

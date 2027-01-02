@@ -84,7 +84,7 @@ function errorOf(body: string) {
   }
 }
 
-function roughly(seconds: number): string {
+export function roughly(seconds: number): string {
   const [size, unit] =
     seconds < 5400 ? [60, "minute"] : seconds < 129_600 ? [3600, "hour"] : [86_400, "day"];
   const count = Math.max(1, Math.round(seconds / Number(size)));

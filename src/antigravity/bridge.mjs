@@ -1020,20 +1020,156 @@ function checkedUsage(run) {
   }
 }
 
-const LOCATION_UNAVAILABLE = "⚠ This feature is not available in your location.";
-const LOCATION_UNAVAILABLE_BARE = LOCATION_UNAVAILABLE.slice(0, -1);
+// agy 1.6.7 writes an error down as a step of this type, shows it as a message of its own that starts with this sign,
+// and answers the prompt with `end_turn` all the same, so only the step tells it from an answer.
+const ERROR_STEP = 17;
+const NOTICE = "⚠";
 
-function couldBeLocationBanner(start) {
-  return (
-    LOCATION_UNAVAILABLE.startsWith(start) ||
-    start.trimEnd() === LOCATION_UNAVAILABLE ||
-    start.trimEnd() === LOCATION_UNAVAILABLE_BARE
+const textIn = (fields, field) => {
+  const bytes = bytesIn(fields, field);
+  return bytes === undefined ? undefined : Buffer.from(bytes).toString("utf8");
+};
+
+function jsonIn(text) {
+  try {
+    const value = JSON.parse(text ?? "");
+    return isObject(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const UNITS_MS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 };
+
+/** A duration as Go writes it, "2h49m10.45s", in milliseconds. */
+function durationIn(text) {
+  const parts = [...String(text ?? "").matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)];
+  return parts.length === 0
+    ? undefined
+    : parts.reduce((sum, [, count, unit]) => sum + Number(count) * UNITS_MS[unit], 0);
+}
+
+function resetOf(details, message) {
+  const metadata = details.map((detail) => detail.metadata).filter(isObject);
+  const at = metadata.map((one) => Date.parse(one.quotaResetTimeStamp)).find(Number.isFinite);
+  if (at !== undefined) {
+    return at;
+  }
+  const delay =
+    metadata.map((one) => durationIn(one.quotaResetDelay)).find(Number.isFinite) ??
+    details.map((detail) => durationIn(detail.retryDelay)).find(Number.isFinite) ??
+    durationIn(/\bResets in ((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)/.exec(message)?.[1]);
+  return delay === undefined ? undefined : Date.now() + delay;
+}
+
+// What Google refuses in a saved conversation, and then refuses with every later prompt of that session. From T3 Code
+// (github.com/pingdotgg/t3code, MIT, `AntigravityTurnOutcome.ts`).
+const STUCK = [
+  /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/,
+  /\bmediaresolve: request inline media budget exceeded\b/,
+  /\bUnable to process input: the file or media data is empty, corrupted, or malformed\./,
+  /\bINVALID_MEDIA\b/,
+];
+const UNAVAILABLE = /\bnot available in your location\b/;
+
+function withConsequences(failure, all) {
+  return {
+    ...failure,
+    ...(STUCK.some((pattern) => pattern.test(all)) && { stuck: true }),
+    ...(UNAVAILABLE.test(all) && { unavailable: true }),
+  };
+}
+
+/** An error step: what agy shows of it, and what Google's API answered, if it did. */
+function storedError(payload) {
+  const step = bytesIn(fieldsOf(payload), 24);
+  const error = step === undefined ? undefined : bytesIn(fieldsOf(step), 3);
+  if (error === undefined) {
+    return undefined;
+  }
+  const fields = fieldsOf(error);
+  const shown = textIn(fields, 1);
+  const cause = textIn(fields, 2);
+  const message = shown || cause || "No reason was given.";
+  const answered = textIn(fields, 5);
+  const body = jsonIn(answered)?.error;
+  const details =
+    isObject(body) && Array.isArray(body.details) ? body.details.filter(isObject) : [];
+  const reason = details.map((detail) => detail.reason).find((one) => typeof one === "string");
+  const metadata = details.map((detail) => detail.metadata).find(isObject) ?? {};
+  const http = numberIn(fields, 7);
+  const resetsAt = resetOf(details, message);
+  return withConsequences(
+    {
+      message,
+      ...(cause && cause !== message && { cause: cause.slice(0, 1000) }),
+      ...(http >= 400 && { http }),
+      ...(typeof body?.status === "string" && { status: body.status }),
+      ...(reason !== undefined && { reason }),
+      ...(typeof metadata.model === "string" && { model: metadata.model }),
+      ...(typeof metadata.validation_url === "string" && { verifyAt: metadata.validation_url }),
+      ...(resetsAt !== undefined && { resetsAt }),
+    },
+    [message, cause, answered].join("\n"),
   );
 }
 
-function isLocationBanner(text) {
-  const trimmed = text.trim();
-  return trimmed === LOCATION_UNAVAILABLE || trimmed === LOCATION_UNAVAILABLE_BARE;
+/** The errors agy wrote down since the turn began, and whether it ended on one. Undefined when it wrote nothing down. */
+function errorsOf(run) {
+  const path = join(CONVERSATIONS, `${run.session}.db`);
+  if (run.session === null || !existsSync(path)) {
+    return undefined;
+  }
+  try {
+    const database = new DatabaseSync(path, { readOnly: true });
+    try {
+      const last = database
+        .prepare("SELECT idx, step_type FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1")
+        .get(run.stepsBefore);
+      if (last === undefined) {
+        return undefined;
+      }
+      const errors = database
+        .prepare("SELECT idx, step_payload FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx")
+        .all(run.stepsBefore, ERROR_STEP)
+        .flatMap(({ idx, step_payload: payload }) => {
+          const error = ArrayBuffer.isView(payload) ? storedError(payload) : undefined;
+          return [{ idx, error: error ?? { message: "No reason was given." } }];
+        });
+      return {
+        errors: errors.map(({ error }) => error),
+        final: errors.find(({ idx }) => idx === last.idx)?.error,
+      };
+    } finally {
+      database.close();
+    }
+  } catch (error) {
+    log(`the errors of turn ${run.turn} could not be read: ${messageOf(error)}`);
+    return undefined;
+  }
+}
+
+const isNotice = (text) => text.trimStart().startsWith(NOTICE);
+const wordsOfNotice = (text) => text.trim().slice(NOTICE.length).trim();
+
+/** Why a turn failed that agy ended as it ends one that went well. */
+function failureOf(run) {
+  if (run.cancelled || run.sent === 0 || (run.last.stop !== "end" && run.last.stop !== "refused")) {
+    return undefined;
+  }
+  const stored = errorsOf(run);
+  if (stored !== undefined) {
+    return stored.final && { ...stored.final, ...(run.counted !== null && { reached: true }) };
+  }
+  // Should a later agy write its steps down in another way: no answer of a model comes without a token.
+  const outputTokens = run.promptUsage?.outputTokens ?? run.counted?.outputTokens ?? 0;
+  const text = run.possibleSilence ?? "";
+  if (run.hasActivity || outputTokens > 0 || !isNotice(text)) {
+    return undefined;
+  }
+  const message = wordsOfNotice(text);
+  const resetsAt = resetOf([], message);
+  return withConsequences({ message, ...(resetsAt !== undefined && { resetsAt }) }, message);
 }
 
 function startTurn(turn, request) {
@@ -1049,6 +1185,8 @@ function startTurn(turn, request) {
     rebuildSession: undefined,
     cancelled: false,
     last: { stop: "end" },
+    /** Why the turn failed, if agy says so only in its steps. */
+    failure: undefined,
     reported: null,
     requests: [],
     counted: null,
@@ -1138,7 +1276,8 @@ function addPrompt(run, blocksFor) {
       if (run.open > 0) {
         return;
       }
-      const left = commandsLeft(run);
+      run.failure = failureOf(run);
+      const left = run.failure === undefined ? commandsLeft(run) : [];
       if (left.length > 0) {
         waitFor(run, left);
       } else {
@@ -1174,8 +1313,8 @@ function waitFor(run, commands) {
   addPrompt(run, () => [{ type: "text", text }]);
 }
 
-// agy can keep generating its next user prompt as assistant text after NO_REPLY, even across ACP chunks,
-// and reports regional eligibility blocks as a lone "⚠ This feature is not available in your location." text chunk.
+// agy can keep generating its next user prompt as assistant text after NO_REPLY, even across ACP chunks, and says what
+// went wrong as if the model said it. Either is held back until the message ends.
 function say(run, chunk, message) {
   if (message !== run.message) {
     endMessage(run);
@@ -1184,11 +1323,7 @@ function say(run, chunk, message) {
   if (run.possibleSilence !== undefined) {
     run.possibleSilence += chunk;
     const start = run.possibleSilence.trimStart();
-    if (
-      "NO_REPLY".startsWith(start) ||
-      start.startsWith("NO_REPLY") ||
-      (!run.hasActivity && couldBeLocationBanner(start))
-    ) {
+    if ("NO_REPLY".startsWith(start) || start.startsWith("NO_REPLY") || isNotice(start)) {
       return;
     }
     chunk = run.possibleSilence;
@@ -1212,10 +1347,25 @@ function endMessage(run) {
   }
 }
 
+/** Whether a message is agy's word about an error and not the model's. */
+function isOfAgy(run, text) {
+  const words = wordsOfNotice(text);
+  return (
+    run.failure !== undefined ||
+    errorsOf(run)?.errors.some(
+      ({ message, cause }) => words.startsWith(message) || (cause && words.startsWith(cause)),
+    ) === true
+  );
+}
+
 function finishText(run) {
   const text = run.possibleSilence;
   run.possibleSilence = "";
   if (!text) {
+    return;
+  }
+  if (isNotice(text) && isOfAgy(run, text)) {
+    log(`turn ${run.turn}: agy said ${text.trim().slice(0, 300)}`);
     return;
   }
   run.hasActivity = true;
@@ -1236,22 +1386,15 @@ function beginStep(run) {
 }
 
 function finish(run) {
-  const outputTokens = run.promptUsage?.outputTokens ?? run.counted?.outputTokens ?? 0;
-  if (
-    !run.cancelled &&
-    run.last.stop === "end" &&
-    !run.hasActivity &&
-    outputTokens === 0 &&
-    run.possibleSilence !== undefined &&
-    isLocationBanner(run.possibleSilence)
-  ) {
-    run.possibleSilence = "";
-    run.rebuildSession = "agy said this feature is not available in its location";
-    run.last = {
-      stop: "error",
-      error: "This feature is not available in your location.",
-      unheard: true,
-    };
+  const { failure } = run;
+  if (failure !== undefined) {
+    const { message, unavailable, stuck } = failure;
+    run.last = { stop: "error", error: message, ...(unavailable && { unheard: true }) };
+    if (unavailable) {
+      run.rebuildSession = "agy said this feature is not available in its location";
+    } else if (stuck) {
+      run.rebuildSession = "Google refused what the session had saved";
+    }
   }
   if (run.hasSaid) {
     endMessage(run);
@@ -1296,6 +1439,7 @@ function finish(run) {
     stop: run.cancelled ? "cancelled" : stop,
     ...(error !== undefined && { error }),
     ...(code !== undefined && { code }),
+    ...(failure !== undefined && { failure }),
     ...(stop === "error" && (run.sent === 0 || unheard === true) && { unheard: true }),
     ...(total && { usage: total }),
     ...(checked !== undefined && { checked }),

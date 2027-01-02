@@ -90,7 +90,7 @@ environment on to `agy`, `HTTPS_PROXY` included. `BRIDGE_EPOCH` names this start
     same `agy` with new instructions or tools (`changed`), which makes it read all of the conversation anew, with
     `why`; `told`, changes told in front of the prompt instead, `bytes` long. `where` is the heading or tag of the part
     of the instructions that changed first. The first session of a conversation has none.
-  - `end` `{ stop, error?, code?, interrupted?, usage?, used?, size? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
+  - `end` `{ stop, error?, code?, failure?, interrupted?, usage?, used?, size? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
     is the message and `code` the ACP error code when `agy` answered an error: nobody signed in is
     `{ stop: "error", error: "Authentication required", code: -32000 }`. `usage` has the turn totals of `inputTokens`,
     `outputTokens`, `totalTokens`, `thoughtTokens`, `cachedReadTokens` and `cachedWriteTokens`: the sum of its
@@ -115,9 +115,34 @@ If `agy` continues a `NO_REPLY` with a generated `user` turn (`<USER_REQUEST>` a
 the bridge saves that output in `quarantined.jsonl` beside the logs, emits just `NO_REPLY` and starts a new
 ACP session from Pi's history next time. The extra text is not a message from that sender.
 
-If `agy` ends a zero-output turn whose only text is `⚠ This feature is not available in your location.`,
-the bridge suppresses the banner text, resets the ACP session, and ends the turn as an `unheard` error so
-the run fails instead of looking Done and a retry sends the original prompt anew.
+### How a turn fails
+
+ACP says nothing of most failures: `agy` 1.6.7 answers `session/prompt` with `end_turn`, and says what went wrong in a
+message of its own that starts with `⚠`, as if the model had said it. What it writes down tells the two apart. A turn
+that failed ends on a step of type 17 in the conversation's database, whose field 24.3 has what it shows (1), the cause
+(2), the body Google's API answered (5) and the HTTP status (7, or 2 without one). Tries that `agy` made again by itself
+(a lost connection: 8 in two minutes) are such steps too, without field 1. T3 Code found this
+([`AntigravityTurnOutcome.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/provider/acp/AntigravityTurnOutcome.ts),
+MIT); `test/antigravity/agy-errors.json` has three steps as recorded.
+
+So the bridge holds a message that starts with `⚠` back until it ends, leaves it out if it is `agy`'s own, and ends the
+turn with `stop: "error"` and `failure` `{ message, cause?, http?, status?, reason?, model?, resetsAt?, verifyAt?,
+stuck?, unavailable?, reached? }`. `reached` says that the model had answered in the turn before. Should a later `agy`
+write its steps down in another way, a turn without a token whose only text starts with `⚠` still counts as failed.
+`failure.ts` in the Worker says what becomes of each:
+
+| What                                                | What happens                                                                                                                                        |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A limit (429)                                       | "Rate limited", with when it resets. `ModelRetries` waits up to 6 hours; until the reset its tries don't reach the machine, which sleeps meanwhile. |
+| Overloaded (503)                                    | Tried again for up to 6 hours, as with other models                                                                                                 |
+| Another 5xx, a 404 after an answer, no connection   | Tried again up to 5 times; `agy` is asked to go on from there                                                                                       |
+| Nobody signed in (401)                              | The run ends and says so; the next one starts the bridge with the sign-in fetched anew                                                              |
+| An account to verify                                | The run ends with Google's link                                                                                                                     |
+| Saved media or thoughts that Google refuses (`stuck`) | A new session, once in a request, told the conversation as text and the message again, since the old one would fail each time                     |
+| Not available in this location (`unavailable`)      | The run ends `unheard`, and a try again sends the prompt to a new session                                                                           |
+| Anything else, such as a safety filter              | The run ends with what `agy` said                                                                                                                   |
+
+A new message, another model and **Try again** always ask the CLI, as the limit may have been raised meanwhile.
 
 Toward `agy`: `agy acp --dangerously-skip-permissions --log-file …` (the documented flag for a sandbox) and nothing
 else. ACP version 1 over stdio, no client file system or terminal (it uses its own tools), permission requests
@@ -195,8 +220,9 @@ watchdog does that), `agy` is told so and asked to go on, once in a request. A r
 had ended is told with the next prompt. That is the normal way for one that took more than 30 minutes, as the machine
 sleeps by then.
 
-**Errors.** A lost connection is an `error` whose text makes Pi ask again, which only replays. An error `agy` ended its
-turn with is given as `aborted`, which Pi does not ask again after: it would read the same end of the same turn.
+**Errors.** A lost connection to the bridge is an `error` whose text makes Pi ask again, which only replays. An error
+`agy` ended its turn with is an `error` too when it passes ("How a turn fails" above), and then the next request asks
+`agy` to go on; any other is given as `aborted`, which Pi does not ask again after.
 
 **Stopping.** A stop of the agent cancels `agy`'s turn at once (`stopWith`). The agent also cancels a turn that is still
 open when its run is over for any other reason, from its regular reconcile.
@@ -296,7 +322,5 @@ goes when the agent's backups do.
 - `/compact` is one request (a step of type 23, with a try of the same response id beside it), and the request after
   it reads everything anew.
 - `agy models` lists a model once for each effort; a session has one entry for a model, and effort apart.
-
-## Not known yet
-
-- What a turn does that runs into the plan's limit.
+- A prompt refused for the plan's limit is answered in 0.4 s with `end_turn` and no usage. The session keeps the prompt:
+  asked after the limit, or by a Claude model meanwhile, it knows it. Claude models have a limit of their own.

@@ -53,7 +53,7 @@ function memoryOf(sessionId) {
   mkdirSync(join(databaseOf(sessionId), ".."), { recursive: true });
   const memory = new DatabaseSync(databaseOf(sessionId));
   memory.exec(
-    "PRAGMA journal_mode = wal; CREATE TABLE IF NOT EXISTS heard (text TEXT); CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, metadata BLOB)",
+    "PRAGMA journal_mode = wal; CREATE TABLE IF NOT EXISTS heard (text TEXT); CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, metadata BLOB, step_payload BLOB)",
   );
   return memory;
 }
@@ -101,6 +101,23 @@ function writeStep(sessionId, { type = 15, usage, tries = [] }) {
   memoryOf(sessionId)
     .prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)")
     .run(type, metadata.length === 0 ? null : Uint8Array.from(metadata));
+}
+
+/** Writes an error down as agy 1.6.7 does: what it shows, the cause, the HTTP status and the body Google answered. */
+function writeError(sessionId, { shown, cause, http = 2, body, payload }) {
+  const error = [
+    ...(shown === undefined ? [] : field(1, shown)),
+    ...field(2, cause ?? shown ?? ""),
+    ...(body === undefined ? [] : field(5, JSON.stringify(body, null, 2))),
+    ...field(7, http),
+  ];
+  memoryOf(sessionId)
+    .prepare("INSERT INTO steps (step_type, step_payload) VALUES (17, ?)")
+    .run(
+      payload === undefined
+        ? Uint8Array.from([...field(1, 17), ...field(4, 3), ...field(24, field(3, error))])
+        : Buffer.from(payload, "base64"),
+    );
 }
 
 const runningTotal = (total, { input = 0, cached = 0, write = 0, output = 0, thought = 0 }) => ({
@@ -290,6 +307,14 @@ const STEPS = {
       });
     }
   },
+  // An error as agy 1.6.7 has it: the tries it made again only in its database, the last one also as a message.
+  error: (run, error) => {
+    writeError(run.sessionId, error);
+    if (error.shown !== undefined) {
+      STEPS.message(run, `error-${nextRequest++}`);
+      STEPS.text(run, `\n⚠ ${error.shown}\n`);
+    }
+  },
   stop: (run, reason) => {
     run.stop = reason;
   },
@@ -355,8 +380,8 @@ function prompt(id, params) {
     send({ id, error: { code: -32_000, message: "Authentication required" } });
     return;
   }
-  const steps = existsSync(join(DIR, "location-blocked"))
-    ? [{ text: "\n⚠ This feature is not available in your location.\n" }]
+  const steps = existsSync(join(DIR, "refused.json"))
+    ? [{ error: JSON.parse(readFileSync(join(DIR, "refused.json"), "utf8")) }]
     : stepsOf(params.prompt);
   const texts = params.prompt.map((block) => block.text ?? block.type).join(" ");
   memoryOf(params.sessionId).prepare("INSERT INTO heard VALUES (?)").run(texts);
