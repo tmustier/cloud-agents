@@ -39,12 +39,7 @@ const toolsOf = (extensions: ReturnType<typeof featureExtensions>) =>
 describe("what a deployment's agents can do", () => {
   it("comes from its list, each feature an extension of its own name", () => {
     const extensions = featureExtensions(FEATURES, hosts().hostFor);
-    expect(extensions.map(({ name }) => name)).toEqual([
-      "feedback",
-      "audio",
-      "page-use",
-      "track-record",
-    ]);
+    expect(extensions.map(({ name }) => name)).toEqual(["feedback", "audio", "page-use"]);
     expect(toolsOf(extensions)).toEqual(["feedback", "read_audio", "page_use"]);
   });
 
