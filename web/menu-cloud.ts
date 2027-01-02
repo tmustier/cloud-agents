@@ -4,7 +4,7 @@ import { prefersReducedMotion } from "./held.tsx";
 import { endSlide } from "./hooks.ts";
 import { hasJustBegun } from "./just-begun.ts";
 
-const SLIDE_ID = "menu-slide";
+const MENU_OUT = "--menu-out";
 // agent-default (not a user rule): 2026-12-31 — Thomas picked "Puffs up" of four ways for the cloud to go to the menu. How far it swells past its size and settles there, how it tucks itself in again, and how soon before it is there the swell begins, are those of the mock-up he picked it in.
 const PUFF = ["1 1", "1.17 1.12", "0.96 1.03", "1.03 0.99", "1 1"];
 const PUFF_MS = 460;
@@ -37,70 +37,61 @@ const screenOf = (main: HTMLElement) =>
   main.querySelector<HTMLElement>(":scope > .place:not([data-under])") ??
   main.querySelector<HTMLElement>(":scope > .list");
 
-/** Stops any cross-place menu slide that is still running on `.list` or `.place`. */
-export function cancelScreenSlide(main: HTMLElement): void {
-  for (const screen of main.querySelectorAll<HTMLElement>(":scope > .place, :scope > .list")) {
-    for (const animation of screen.getAnimations()) {
-      if (animation.id === SLIDE_ID) {
-        animation.cancel();
-      }
-    }
-  }
-}
-
 /** Ends the way in of a screen that still slides, for the menu or a finger to move it on from there. */
 export function catchScreen(main: HTMLElement): void {
   const screen = screenOf(main);
   const isEntering = document.documentElement.dataset["nav"] !== undefined;
-  const isSwitched = screen?.getAnimations().some(({ id }) => id === SLIDE_ID) === true;
-  const left = isSwitched
-    ? screen.getBoundingClientRect().left - main.getBoundingClientRect().left
-    : 0;
-  cancelScreenSlide(main);
   endSlide();
-  if (screen === null || !(isEntering || isSwitched)) {
+  if (screen === null || !isEntering) {
     return;
   }
   // Chrome begins no transition from a property that an animation held until then, so the screen is seen without one first.
   screen.style.transition = "none";
-  screen.style.translate = `${left}px 0`;
+  screen.style.translate = "0px 0";
   void getComputedStyle(screen).translate;
   screen.style.removeProperty("transition");
   screen.style.removeProperty("translate");
 }
 
-/** Has a screen that takes the place of another beside the open menu be there at once, rather than slide across the menu. */
-export function setBeside(main: HTMLElement): void {
+const transitionOf = (element: HTMLElement, property: string): CSSTransition | undefined =>
+  element
+    .getAnimations()
+    .filter((move): move is CSSTransition => "transitionProperty" in move)
+    .find((move) => move.transitionProperty === property);
+
+const isOfKeyframes = (effect: AnimationEffect | null): effect is KeyframeEffect =>
+  effect !== null && "getKeyframes" in effect;
+
+/**
+ * Has a screen that takes the place of another beside the menu be where that one was, and go on with the menu from there:
+ * at its edge once it is open, and part of the way while it still opens or closes.
+ */
+export function goOnWithMenu(main: HTMLElement): void {
   const screen = screenOf(main);
-  if (screen === null) {
+  const menu = main.querySelector<HTMLElement>(":scope > .place-menu");
+  endSlide();
+  if (screen === null || menu === null) {
     return;
   }
+  const way = transitionOf(menu, MENU_OUT);
+  const effect = way?.effect ?? null;
+  const from = isOfKeyframes(effect) ? effect.getKeyframes()[0]?.[MENU_OUT] : undefined;
   screen.style.transition = "none";
+  if (from !== undefined) {
+    screen.style.translate = `${Number(from) * menu.offsetWidth}px 0`;
+  }
   void getComputedStyle(screen).translate;
   screen.style.removeProperty("transition");
-}
-
-/** Slides the newly shown screen back when a menu switch crosses Threads, from where a finger let go or the open menu's edge. */
-export function slideScreenIn(
-  main: HTMLElement,
-  from = Math.min(window.innerWidth * 0.78, 320),
-): void {
-  if (prefersReducedMotion()) {
-    return;
+  screen.style.removeProperty("translate");
+  const move = transitionOf(screen, "translate");
+  if (way !== undefined && move !== undefined) {
+    // Chrome can take some frames to begin the motion of a screen that it just drew for the first time.
+    way.ready.then(
+      () => startWith(way, [move]),
+      // Turned or taken by a finger before it began, which has the screen begin anew too.
+      () => undefined,
+    );
   }
-  const screen = screenOf(main);
-  if (screen === null) {
-    return;
-  }
-  cancelScreenSlide(main);
-  const easing = getComputedStyle(main).getPropertyValue("--slide-ease").trim() || "ease-out";
-  screen.animate([{ translate: `${from}px 0` }, { translate: "0px 0" }], {
-    id: SLIDE_ID,
-    duration: 240,
-    easing,
-    // Chrome can begin an animation just after the frame it draws, which would show the screen in its place for that one.
-    fill: "backwards",
-  });
 }
 
 /**
@@ -277,6 +268,7 @@ export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined)
  */
 function moveTogether(main: HTMLElement): void {
   const screen = screenOf(main);
+  takeAsLong(screen, main.querySelector<HTMLElement>(":scope > .place-menu"));
   const moves = [
     screen,
     cloudOf(main),
@@ -295,6 +287,19 @@ function moveTogether(main: HTMLElement): void {
     // Turned or taken by a finger before it began, which has the others begin anew too.
     () => undefined,
   );
+}
+
+/**
+ * Has a screen that came on the menu's way take as long as the menu. Chrome shortens a turn by how far the element itself
+ * had come, which for such a screen is another way than the menu's.
+ */
+function takeAsLong(screen: HTMLElement | null, menu: HTMLElement | null): void {
+  const move = screen === null ? undefined : transitionOf(screen, "translate");
+  const way = menu === null ? undefined : transitionOf(menu, MENU_OUT);
+  const duration = way?.effect?.getComputedTiming().duration;
+  if (typeof duration === "number" && move?.effect?.getComputedTiming().duration !== duration) {
+    move?.effect?.updateTiming({ duration });
+  }
 }
 
 function startWith({ startTime }: Animation, moves: ReadonlyArray<Animation>): void {

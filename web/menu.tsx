@@ -32,14 +32,12 @@ import { openSearch } from "./palette.tsx";
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import {
-  cancelScreenSlide,
   catchScreen,
+  goOnWithMenu,
   letCloudOut,
   lookAt,
   puffUp,
   putCloudBack,
-  setBeside,
-  slideScreenIn,
   takeCloudBack,
 } from "./menu-cloud.ts";
 import { followPress, isNear } from "./press.ts";
@@ -599,40 +597,33 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     [isOn, main, mark, close],
   );
   const previous = useRef({ isOpen, place });
-  const pickedAt = useRef<number>(undefined);
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = { isOpen, place };
-    const slidesFrom = pickedAt.current;
-    pickedAt.current = undefined;
     if (main.current === null) {
       return;
     }
+    const isOut = before.isOpen || main.current.dataset["cloudOut"] !== undefined;
+    const isBeside = isOn && isOut && before.place !== place;
+    if (isBeside) {
+      goOnWithMenu(main.current);
+    }
     if (isOpen) {
-      catchScreen(main.current);
+      if (!isBeside) {
+        catchScreen(main.current);
+      }
       letCloudOut(main.current);
       if (!before.isOpen) {
         puffUp(main.current);
-      } else if (before.place !== place) {
-        setBeside(main.current);
       }
     } else {
-      if (wants.isAtOnce) {
-        cancelScreenSlide(main.current);
-      } else if (
-        (before.isOpen || slidesFrom !== undefined) &&
-        before.place !== place &&
-        (before.place === "threads" || place === "threads")
-      ) {
-        slideScreenIn(main.current, slidesFrom);
-      }
       if (isOn) {
         void takeCloudBack(main.current);
       } else {
         putCloudBack(main.current);
       }
     }
-  }, [main, isOn, isOpen, place, wants.isAtOnce]);
+  }, [main, isOn, isOpen, place]);
   useEffect(() => {
     const element = main.current;
     if (element === null || !isOn || picker === undefined) {
@@ -795,10 +786,6 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           swipe.isPicking && opens && point !== undefined && (swipe.hasSlid || rested >= HOLD_MS);
         endPeek();
         if (picks) {
-          const item = menuItemAt(element, point.y);
-          if (item !== undefined && item.getAttribute("aria-current") === null) {
-            pickedAt.current = swipe.out;
-          }
           if (picker.finishAt(point.y)) {
             tickDrag(swipe.target);
             void takeCloudBack(element);
@@ -816,7 +803,6 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       stop();
       clearHold();
       picker.clear();
-      cancelScreenSlide(element);
       endPeek();
     };
   }, [main, isOn, picker]);

@@ -6198,7 +6198,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const { value: again } = await page.run(`(async () => {
         document.querySelector('.place-menu a[href="/"]').click();
         const list = document.querySelector("main > .list");
-        const slide = () => list.getAnimations().find(({ id }) => id === "menu-slide");
+        const slide = () => list.getAnimations().find(({ transitionProperty }) => transitionProperty === "translate");
         while (slide() === undefined) {
           await new Promise(requestAnimationFrame);
         }
@@ -6291,6 +6291,85 @@ describe("the Worker and its page, without containers and with a stand-in model"
         closes: together,
         opens: together,
       });
+
+      await until(settled);
+      await page.run(`document.querySelector(".place-shade").click()`);
+      await until(`document.querySelector("main").dataset.cloudOut === undefined`);
+      const { value: taken } = await page.run(`(async () => {
+        const main = document.querySelector("main");
+        const frame = () => new Promise(requestAnimationFrame);
+        const until = async (is) => {
+          while (!is()) {
+            await frame();
+          }
+        };
+        const menu = document.querySelector(".place-menu");
+        const dotOut = () => Number(getComputedStyle(document.querySelector(".menu-dot")).getPropertyValue("--menu-out")) * 100;
+        const screen = () => document.querySelector("main > .place:not([data-under])") ?? document.querySelector("main > .list");
+        const press = () => screen().querySelector("[data-menu-button]").click();
+        const close = () => document.querySelector(".place-shade").click();
+        const isStill = () => main.dataset.cloudOut === undefined || (main.dataset.menu === "open" && menu.getAnimations().length === 0);
+        const goes = async (act, ...then) => {
+          document.querySelector(".list .to-focus").click();
+          await until(() => main.dataset.place === "focus" && document.querySelector(".place [data-menu-button]") !== null);
+          await until(() => document.documentElement.dataset.nav === undefined && isStill());
+          press();
+          if (act === "closes") {
+            await until(() => dotOut() > 99 && isStill());
+            close();
+            await until(() => dotOut() < 80);
+          } else {
+            await until(() => dotOut() > 15);
+          }
+          const [takes, ...turns] = then;
+          takes();
+          await until(() => main.dataset.place === "threads");
+          let apart = 0;
+          let between = 0;
+          const look = () => {
+            const out = (screen().getBoundingClientRect().left / menu.offsetWidth) * 100;
+            apart = Math.max(apart, Math.abs(out - dotOut()));
+            between += out > 1 && out < 99 ? 1 : 0;
+          };
+          for (const turn of [...turns, undefined]) {
+            for (let n = 0; n < 4; n++) {
+              look();
+              await frame();
+            }
+            turn?.();
+            await frame();
+          }
+          while (!isStill()) {
+            look();
+            await frame();
+          }
+          if (main.dataset.menu === "open") {
+            close();
+          }
+          await until(() => main.dataset.cloudOut === undefined);
+          return { apart: Math.round(apart), isOnItsWay: between > 0 };
+        };
+        const back = () => history.back();
+        const row = () => document.querySelector('.place-menu a[href="/"]').click();
+        return {
+          backAsItOpens: await goes("opens", back),
+          backAsItCloses: await goes("closes", back),
+          rowAsItOpens: await goes("opens", row),
+          backAndCloses: await goes("opens", back, close),
+          rowAndOpens: await goes("opens", row, press),
+        };
+      })()`);
+      const goesOn = { apart: expect.closeTo(0, -0.7), isOnItsWay: true };
+      expect(
+        taken,
+        "% of the way, as Threads takes the place of Focus while the menu moves",
+      ).toEqual({
+        backAsItOpens: goesOn,
+        backAsItCloses: goesOn,
+        rowAsItOpens: goesOn,
+        backAndCloses: goesOn,
+        rowAndOpens: goesOn,
+      });
     });
   });
 
@@ -6326,13 +6405,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector('.focus [data-menu-button]') !== null`);
       await tapWithSwitch(".focus [data-menu-button]");
       await until(`document.querySelector("main").dataset.menu === "open"`);
+      await until(`document.querySelector(".place-menu").getAnimations().length === 0`);
 
       expect(
         await page.run(`(async () => {
           document.querySelector('.place-menu a[href="/"]').click();
           await Promise.resolve();
           const list = document.querySelector("main > .list");
-          const slide = list.getAnimations().find(({ id }) => id === "menu-slide");
+          const slide = list.getAnimations().find(({ transitionProperty }) => transitionProperty === "translate");
           // As when Chrome begins it after the frame that it draws.
           slide.startTime = document.timeline.currentTime + 1000;
           const { left } = list.getBoundingClientRect();
