@@ -24,8 +24,9 @@ const { name, hosts, header, basicUser } = SECRET_ASK_PARAMETERS.properties;
 
 export const KEEP_SECRET_TOOL = {
   name: KEEP_SECRET,
+  deferred: true,
   description:
-    "Have the platform take a secret off the page open in your sandbox's Chrome and keep it for your owner, such as an API key or an OAuth client's secret that a website shows once. You never see it: it doesn't pass through your output, and the page shows dots in its place. Fill in everything first, but leave the button that makes the secret to this call: name it in `press`, or reading the page afterwards would put the secret in your transcript. Keep it under a `name`, as one of your owner's secrets, or as the `app` of a connection. A name that is there already gets the new value, and is used as before.",
+    "Keep a secret that the page open in your sandbox's Chrome shows, such as a new API key, for your owner without seeing it. The platform takes it off the page, such as a key or an OAuth client's secret that a website shows once: it doesn't pass through your output, and the page shows dots in its place. Fill in everything first, but leave the button that makes the secret to this call: name it in `press`, or reading the page afterwards would put the secret in your transcript. Keep it under a `name`, as one of your owner's secrets, or as the `app` of a connection. A name that is there already gets the new value, and is used as before.",
   parameters: {
     type: "object",
     required: ["site", "label", "reason"],

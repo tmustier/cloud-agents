@@ -75,6 +75,7 @@ export function readAudio(
 ): ToolRegistration {
   return {
     name: "read_audio",
+    deferred: true,
     description:
       "Listen to a WAV, MP3, M4A, WebM or Ogg file on your machine using openai-codex/gpt-6.3-astra. For an uploaded fileId, save it with read_file_ref first.",
     parameters: { type: "object", required: ["path"], properties: { path: { type: "string" } } },

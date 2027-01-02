@@ -22,6 +22,7 @@ import { isJsonObject } from "./parse.ts";
 export type LoadedToolsHost = {
   pi: () => Promise<Harness>;
   keepsAll: (provider: string) => boolean;
+  compacted?: (conversation: ConversationId) => void;
   takenOut: {
     get: (conversation: ConversationId) => ReadonlyArray<string>;
     put: (conversation: ConversationId, names: ReadonlyArray<string>) => void;
@@ -71,6 +72,7 @@ export function takenOutText(names: ReadonlyArray<string>): string | undefined {
 
 export function unusedToolsExtension(host: LoadedToolsHost): Extension {
   const takeOut = async (conversationId: ConversationId, firstKept: number, context: Context) => {
+    host.compacted?.(conversationId);
     const pi = await host.pi();
     const conversation = await pi.conversation(conversationId, context);
     if (conversation === undefined) {

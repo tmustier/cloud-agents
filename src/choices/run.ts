@@ -24,7 +24,6 @@ import { previewFixture } from "./preview";
 import { baseline, parseSurface } from "./surface";
 import type { ChoiceSurface } from "./surface";
 import { switchFixture } from "./switch";
-import after from "./tools-after.json";
 import before from "./tools-before.json";
 import { isToolCase, TOOL_CASES, toolFixture, toolRegistry } from "./tools";
 import type { ToolCase } from "./tools";
@@ -225,13 +224,12 @@ function trialRegistry(
 }
 
 const toolsBefore = parseSurface(before);
-const toolsAfter = parseSurface(after);
 
-function toolTrial(task: ToolCase, trial: Trial, results: Map<string, Reply>) {
+function toolTrial(task: ToolCase, trial: Trial, live: ChoiceSurface, results: Map<string, Reply>) {
   const f = toolFixture(task);
   return {
     f,
-    registry: toolRegistry(trial.before ? toolsBefore : toolsAfter, trial.variant, f, results),
+    registry: toolRegistry(trial.before ? toolsBefore : live, trial.variant, f, results),
   };
 }
 
@@ -239,7 +237,7 @@ export async function runTrial(trial: Trial, live: ChoiceSurface, models: Models
   const results = new Map<string, Reply>();
   const storage = new MemoryStorage();
   const { f, registry } = isToolCase(trial.task)
-    ? toolTrial(trial.task, trial, results)
+    ? toolTrial(trial.task, trial, live, results)
     : await (async () => {
         const surface = trial.before ? baseline(live) : live;
         const f = await fixture(trial);

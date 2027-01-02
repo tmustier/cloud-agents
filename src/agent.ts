@@ -197,6 +197,7 @@ import { notSignedIn } from "./connection-problems";
 import type { ConnectionProblem } from "./connection-problems";
 import { addedConnectorsText, agentCatalog, gate, mailSend } from "./connector-policy";
 import { toolSearch } from "./find-tools";
+import { loadOnCall, rareTools } from "./rare-tools";
 import { unusedToolsExtension } from "./loaded-tools";
 import { claudeArtifactsExtension, radiusArtifactsExtension } from "./artifact-tools";
 import type { ClaudeArtifactSessionRecord } from "./artifact-tools";
@@ -323,7 +324,13 @@ import {
 import { exportLines, LOADER } from "./session-export";
 import { isAccessConfigured } from "./pairing";
 import { missingMethod, queryDuringRollout } from "./session-queries";
-import { toolTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
+import {
+  toolTable,
+  MAX_ROWS,
+  parseQueryResult,
+  SESSIONS_TABLES,
+  tableNotes,
+} from "./session-query";
 import { roomAfter, roomFor } from "./answer-room";
 import { transcriptPage } from "./transcript-page";
 import type { TranscriptLine } from "./transcript-page";
@@ -1337,20 +1344,25 @@ export class Agent extends DurableObject<Env> {
         this.#connectAgain = async () => {
           found = await connectAgain();
         };
-        this.registry.install(
-          toolSearch(
-            () => found,
-            async () => {
-              await this.#connectAgain?.();
-              return found;
-            },
-          ),
-        );
+        const installSearch = () =>
+          this.registry.install(
+            toolSearch(
+              () => found,
+              async () => {
+                await this.#connectAgain?.();
+                return found;
+              },
+              rareTools(this.registry.snapshot()),
+            ),
+          );
+        installSearch();
+        this.registry.install(loadOnCall());
         this.registry.install(
           unusedToolsExtension({
             pi: () => this.harness.pi(),
             // The Antigravity CLI received what a search loaded once and keeps it in its own memory past a compaction.
             keepsAll: (provider) => provider === ANTIGRAVITY,
+            compacted: (id) => this.ctx.storage.kv.delete(`tableNotes:${id}`),
             takenOut: {
               get: (id) =>
                 this.ctx.storage.kv.get<ReadonlyArray<string>>(`toolsTakenOut:${id}`) ?? [],
@@ -1738,6 +1750,7 @@ export class Agent extends DurableObject<Env> {
         )) {
           this.registry.install(extension);
         }
+        installSearch();
         const selected = async (sessionId: string) => {
           const pi = await this.harness.pi();
           const root = await pi.snapshot(ProviderDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
@@ -3411,6 +3424,7 @@ export class Agent extends DurableObject<Env> {
   #typeSecretTool(self: string): ToolRegistration {
     return {
       name: TYPE_SECRET,
+      deferred: true,
       description:
         "Have the platform type one of your typed secrets, or what your owner gave you for one use from ask_owner's `fill`, into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
       parameters: {
@@ -3493,7 +3507,8 @@ export class Agent extends DurableObject<Env> {
   #connectAccountTool(self: string): ToolRegistration {
     return {
       name: "connect_account",
-      description: `Sign in to a service for your owner, so that agents reach it or the emails they approve go out through it: opens the service's sign-in in a new tab of your sandbox's Chrome, through your owner's own app where the service wants one. Without such an app it says how to make it. You go on in the page: the account, what it asks, Allow. ${WHO_ALLOWS} The access lasts until they remove it in Settings. The sign-in itself stays with the platform, and you never see it. Once it worked a message tells you, and your owner sees the account and what was allowed. When the service wants their password or passkey, they can take over in the desktop, or sign in on their own device from the card that \`connect\` in ask_owner gives them.`,
+      deferred: true,
+      description: `Sign in to a service for your owner, so that agents reach it or the emails they approve go out through it. It opens the service's sign-in in a new tab of your sandbox's Chrome, through your owner's own app where the service wants one. Without such an app it says how to make it. You go on in the page: the account, what it asks, Allow. ${WHO_ALLOWS} The access lasts until they remove it in Settings. The sign-in itself stays with the platform, and you never see it. Once it worked a message tells you, and your owner sees the account and what was allowed. When the service wants their password or passkey, they can take over in the desktop, or sign in on their own device from the card that \`connect\` in ask_owner gives them.`,
       parameters: {
         type: "object",
         required: ["connector", "for"],
@@ -3705,6 +3720,16 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
+  /** What sessions_sql adds about the tables a query names, once in a conversation until it is summarized. */
+  #tableNotes(query: string, conversationId: ConversationId): string {
+    const key = `tableNotes:${conversationId}`;
+    const { text, shown } = tableNotes(query, this.ctx.storage.kv.get<Array<string>>(key) ?? []);
+    if (text !== "") {
+      this.ctx.storage.kv.put(key, shown);
+    }
+    return text;
+  }
+
   #networkTool(self: string): ToolRegistration {
     return {
       name: "network_route",
@@ -3745,14 +3770,23 @@ export class Agent extends DurableObject<Env> {
         this.#featureHost(name, { id: "choice", owner: "river" }, "sandbox"),
       ).flatMap((extension) => extension.tools ?? []),
     ];
+    const rare = tools.filter(({ deferred }) => deferred === true);
+    const [search] =
+      toolSearch(
+        () => ({ connectors: [], problems: [], tools: [] }),
+        async () => ({ connectors: [], problems: [], tools: [] }),
+        rare,
+      ).tools ?? [];
     return {
       preamble: buildPreamble("river", { kind: "sandbox" }, SANDBOX_CWD),
       skills: skillsText(skills),
-      tools: tools.map(({ name, description, parameters }) => ({
+      tools: tools.map(({ name, description, parameters, deferred }) => ({
         name,
         description,
         parameters: structuredClone(parameters),
+        ...(deferred === true && { deferred }),
       })),
+      search: search?.description ?? "",
     };
   }
 
@@ -3769,8 +3803,9 @@ export class Agent extends DurableObject<Env> {
     return [
       {
         name: "owner_details",
+        deferred: true,
         description:
-          "Your owner's addresses, with the default one and the billing address of each card, their phone number in each form a website may want, and their email address. For filling in forms, such as a booking or a delivery.",
+          "Your owner's addresses, phone number and email address, for filling in forms such as a booking or a delivery. It gives the default address and each card's billing address, and the phone number in each form a website may want.",
         parameters: { type: "object", properties: {} },
         replay: "safe",
         execute: async () => ({
@@ -3780,7 +3815,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree without waking other agents: yourself, those above you, those you started, and all that work, need your owner or will be woken. Your own family comes in full (id, status, model, sandbox, what its tokens would cost at API prices, which a subscription doesn't charge, what wakes it, whose move it is, task); every other agent in one line (id, status, name, whose move it is). Finished ones are only counted, and archived ones left out. The first line says how much is left of each model subscription.",
+          "List your owner's cloud agents as a parent/child tree, without waking them: yourself, those above you, those you started, and all that work, need your owner or will be woken. Your own family comes in full (id, status, model, sandbox, its tokens' cost at API prices, what wakes it, whose move it is, task), others in a line each (id, status, name, whose move it is). Finished ones are counted and archived ones left out. The first line says what is left of each model subscription.",
         parameters: {
           type: "object",
           properties: {
@@ -3866,6 +3901,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "sandbox_trial",
+        deferred: true,
         description:
           "Read or change your owner's temporary sandbox experiment. While active, eligible new agents draw Cloudflare, E2B or Sailbox equally. Explicit choices win, Cloudflare-only tasks stay on Cloudflare and existing agents keep their machines. Both remote provider keys are needed. sandbox_report with scope trial compares results.",
         parameters: {
@@ -3901,7 +3937,7 @@ export class Agent extends DurableObject<Env> {
       sandboxReportTool(async (window) => (await this.#control()).sandboxReport(window)),
       {
         name: "sessions_sql",
-        description: `Query a copy of every transcript of your owner's agents, archived ones included, with SQLite SQL: when things happened, how long turns, model calls and tools took, what they cost, what was said. Read-only, up to ${MAX_ROWS} rows; aggregate in SQL rather than reading many rows. The first query after agents worked copies what they said since, which can take a while. ${SESSIONS_SCHEMA}`,
+        description: `Query a copy of every transcript of your owner's agents, archived ones included, with SQLite SQL: when things happened, how long turns, model calls and tools took, what they cost, what was said. Read-only, up to ${MAX_ROWS} rows; aggregate in SQL rather than reading many rows. The first query after agents worked copies what they said since, which can take a while. ${SESSIONS_TABLES}`,
         parameters: {
           type: "object",
           properties: {
@@ -3942,23 +3978,27 @@ export class Agent extends DurableObject<Env> {
             isJsonObject(rawArgs) && typeof rawArgs["archive"] === "string"
               ? rawArgs["archive"]
               : undefined;
+          const notes = this.#tableNotes(query, api.conversationId);
           if (archive !== undefined) {
             try {
               return {
                 output: [
                   {
                     type: "text",
-                    text: await this.#queryArchive(
+                    text: `${await this.#queryArchive(
                       query,
                       archive,
                       context,
-                      await roomFor(api, context),
-                    ),
+                      roomAfter(notes, await roomFor(api, context)),
+                    )}${notes}`,
                   },
                 ],
               };
             } catch (error) {
-              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+              return {
+                output: [{ type: "text", text: `${formatError(error)}${notes}` }],
+                isError: true,
+              };
             }
           }
           try {
@@ -3981,70 +4021,63 @@ export class Agent extends DurableObject<Env> {
               notCopied.length === 0
                 ? ""
                 : `\n(Could not copy the newest entries of ${notCopied.length} agents: ${notCopied.join(", ")})`;
-            const after = `${read}${unfetched}${note}`;
+            const after = `${read}${unfetched}${note}${notes}`;
             const text = toolTable(result, roomAfter(after, await roomFor(api, context)));
             return { output: [{ type: "text", text: `${text}${after}` }] };
           } catch (error) {
-            return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            return {
+              output: [{ type: "text", text: `${formatError(error)}${notes}` }],
+              isError: true,
+            };
           }
         },
       },
       {
         name: "agent_start",
         description:
-          "Start a child cloud agent on a task. Returns straight away by default and delivers the child's reply back as a message when it finishes. Pass wait=true to park until the child finishes and get its answer as this tool's result.",
+          "Start a child cloud agent on a task. It returns at once, and the child's reply arrives as a message when it finishes; wait=true parks until then and returns the answer.",
         parameters: {
           type: "object",
           required: ["task"],
           properties: {
-            task: { type: "string", description: "Clear task brief for the child agent." },
-            name: { type: "string", description: "Short human-readable name for the child agent." },
-            model: {
-              type: "string",
-              description: "Optional provider/model override (defaults to your own model).",
-            },
+            task: { type: "string", description: "The child's brief." },
+            name: { type: "string", description: "A short name for it." },
+            model: { type: "string", description: "provider/model. Default: yours." },
             ...MODE_PARAMETERS,
-            wait: {
-              type: "boolean",
-              description: "If true, park until the child finishes and return its answer directly.",
-            },
+            wait: { type: "boolean", description: "Park until the child finishes." },
             allowedDomains: {
               type: "array",
               items: { type: "string" },
               description:
-                "Optional sandbox egress domain allowlist (e.g. ['github.com', '*.npmjs.org']; empty array blocks all internet). Cannot widen your own allowlist.",
+                "Domains its sandbox may reach, such as github.com or *.npmjs.org; [] blocks the internet. It can't widen your own.",
             },
             target: {
               type: "string",
               description:
-                "Execution target: 'sandbox' (managed Linux machine) or 'runner:<id>' (one of your owner's paired runners). Antigravity models require a sandbox.",
+                "sandbox (a Linux machine, the default) or runner:<id>, one of your owner's paired runners. Antigravity models need a sandbox.",
             },
             sandboxProvider: {
               type: "string",
               enum: ["cloudflare", "e2b", "sailbox"],
               description:
-                "Sandbox provider for this child. All include headless Chrome and agent-browser. E2B and Sailbox have proxied HTTP(S), delegated credentials, GitHub, knowledge base, built-in skill files and memory pause; no direct internet, desktop, previews, network routing or Antigravity. Some document tools need installing. Omit to use the owner's default when eligible.",
+                "Default: your owner's. All have headless Chrome and agent-browser. E2B and Sailbox proxy HTTP(S), with credentials, GitHub, the knowledge base and skill files, and pause in memory, but have no direct internet, desktop, previews, network routing or Antigravity; some document tools need installing.",
             },
             sandboxSize: {
               type: "string",
               enum: [...SANDBOX_SIZES],
               description:
-                "Memory of the child's sandbox. Omit for its project's size, or one that grows with what its commands need. 8gb has 4 CPUs and 16gb has 8, for large builds such as Rust.",
+                "Its memory. Default: its project's, or one that grows with what its commands need. 8gb has 4 CPUs and 16gb 8, for large builds such as Rust.",
             },
             repo: {
               type: "string",
               description:
-                "A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins, which also gets that repository's secrets. Without it a child has an empty folder and only the secrets every agent gets. Sandbox only.",
+                "owner/name or owner/name@branch: cloned and set up before the child begins, with that repository's secrets. Without it the child starts in an empty folder. Sandbox only.",
             },
             profile: {
               type: "string",
-              description:
-                "Optional saved Chrome profile name to attach to the child's sandbox, restoring its cookies and site data. Sandbox only.",
+              description: "A saved Chrome profile, with its cookies and site data. Sandbox only.",
             },
-            cwd: {
-              type: "string",
-              description: "Optional working directory (primarily for runner:<id> targets).",
-            },
+            cwd: { type: "string", description: "Its working directory, mainly on a runner." },
           },
         },
         replay: "safe",
@@ -4238,6 +4271,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_settings",
+        deferred: true,
         description:
           "Change the model, the effort or the speed of one of your owner's cloud agents, yourself included, from its next model request on. It doesn't wake the agent.",
         parameters: {
@@ -4274,7 +4308,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agent_send",
         description:
-          "Send a message to another cloud agent. Returns immediately by default and delivers its reply back as a message when it settles, unless it has nothing to say; pass wait=true to park until it answers.",
+          "Send a message to another cloud agent. It returns at once, and the reply arrives as a message when it settles, unless it has nothing to say; wait=true parks until it answers.",
         parameters: {
           type: "object",
           required: ["id", "text"],
@@ -4284,11 +4318,11 @@ export class Agent extends DurableObject<Env> {
             steer: {
               type: "boolean",
               description:
-                "Defaults to true: join a running agent after its current tool round. False queues the request until the run ends. Requests answered together share one asynchronous reply.",
+                "Default true: join a running agent after its current tool round. false waits until its run ends. Requests answered together share one reply.",
             },
             wait: {
               type: "boolean",
-              description: "If true, park until this message settles and return its answer.",
+              description: "Park until it answers.",
             },
           },
         },
@@ -4366,7 +4400,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "github_watch",
         description:
-          "Be woken by GitHub instead of polling it. An issue or pull request: when a check fails and when all have finished, on reviews and comments, and when it is merged or closed. A commit: when a check fails and, last, when all have finished, or when none has started after about 10 minutes. End your turn after starting a watch; the news arrives as a message. Watches last until then, or until you are stopped or archived. The first one in a repository adds a webhook to it, which goes with the last.",
+          "Be woken by GitHub instead of polling it. An issue or pull request: when a check fails and when all have finished, on reviews and comments, and when it is merged or closed. A commit: when a check fails and, last, when all have finished, or when none has started after about 10 minutes. The news arrives as a message. Watches last until then, or until you are stopped or archived. The first in a repository adds a webhook to it, which goes with the last.",
         parameters: {
           type: "object",
           required: ["action"],
@@ -4406,6 +4440,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "runner_watch",
+        deferred: true,
         description:
           "Wake once when a paired runner can run commands, instead of polling on a schedule. A message arrives when it is connected, its helper has answered and it has stayed for half a minute, or straight away if that is so already. The watch ends then, or when stopped or archived.",
         parameters: {
@@ -4476,8 +4511,9 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "worker_watch",
+        deferred: true,
         description:
-          "Be woken when a Cloudflare Worker of your owner's fails: on an exception, a 5xx answer or a logged error, once when Cloudflare first sees that failure and again if it returns after a pause. End your turn after starting a watch; the failure arrives as a message, with the error and where in the code it was. It lasts until you, or your owner, stop it, or until you are stopped or archived. Only Workers that have Issues turned on at Cloudflare report failures, and you can't see whether one has, so mention that to your owner.",
+          "Be woken when a Cloudflare Worker of your owner's fails. That is on an exception, a 5xx answer or a logged error, once when Cloudflare first sees that failure and again if it returns after a pause. The failure arrives as a message, with the error and where in the code it was. It lasts until you, or your owner, stop it, or until you are stopped or archived. Only Workers that have Issues turned on at Cloudflare report failures, and you can't see whether one has, so mention that to your owner.",
         parameters: {
           type: "object",
           required: ["action"],
@@ -4518,7 +4554,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "ask_owner",
-        description: `Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. ${ASK_WHAT_COSTS} Give what it is about as \`shows\`: a screenshot, a page to try, or a drawing you make for it when there is nothing to photograph. They swipe through the options, each with its picture, and choose there; it stays with the answer afterwards, and needs no send_file of its own. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.`,
+        description: `Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. ${ASK_WHAT_COSTS} It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, without repeating the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.`,
         parameters: {
           type: "object",
           required: ["questions"],
@@ -4537,17 +4573,17 @@ export class Agent extends DurableObject<Env> {
                   why: {
                     type: "string",
                     description:
-                      "What they need to know to decide, and why you would pick what you would, in a sentence or two. With `about` on the options, only what those leave out. At most 300 characters.",
+                      "What they need to know to decide, and why you would pick what you would, in a sentence or two; with `about` on the options, only what those leave out. At most 300 characters.",
                   },
                   shows: {
                     type: "string",
                     description:
-                      "One picture (png, jpg, webp, gif) or page (html) that the whole question is about: its path, or the fileId of one you sent. Where the options look different, give each its own instead.",
+                      "A picture (png, jpg, webp, gif) or page (html) of what the whole question is about, by path or fileId, such as a screenshot or a drawing you make; it needs no send_file. Where the options look different, give each its own instead.",
                   },
                   options: {
                     type: "array",
                     description:
-                      "2 to 5 answers to pick from; leave out for a question that only words can answer. They can always answer in their own words.",
+                      "2 to 5 answers to pick from, or none for a question that only words can answer. They can always answer in their own words.",
                     items: {
                       type: "object",
                       required: ["label"],
@@ -4556,12 +4592,12 @@ export class Agent extends DurableObject<Env> {
                         about: {
                           type: "string",
                           description:
-                            "What it is like and what speaks for it, in a few words: read on a phone under its picture. At most 160 characters.",
+                            "What it is like and what speaks for it, read on a phone under its picture. At most 160 characters.",
                         },
                         against: {
                           type: "string",
                           description:
-                            "What it costs or risks besides the work it takes, in a few words: shown as a line of its own, so that the trade-off is seen at once. Leave it out when nothing does. At most 160 characters.",
+                            "What it costs or risks besides the work it takes, on a line of its own. Leave it out when nothing does. At most 160 characters.",
                         },
                         effect: {
                           type: "string",
@@ -4570,7 +4606,7 @@ export class Agent extends DurableObject<Env> {
                         shows: {
                           type: "string",
                           description:
-                            "What this option looks like: the path of a picture (png, jpg, webp, gif) or page (html), or the fileId of one you sent. Frame them alike and show one option in each, as on the owner's phone. An option that leaves things as they are can show how they are now. Several options can name the same page, which then draws the one `pi.onShow((label) => …)` tells it. A page opens over the whole screen, about 400px wide, to be tried.",
+                            "A picture or page of this option, by path or fileId, framed like the others'; one that leaves things as they are can show them now. Several options can name one page, which `pi.onShow((label) => …)` tells what to draw. A page opens full screen, about 400px wide, to be tried.",
                         },
                       },
                     },
@@ -4635,7 +4671,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "plan",
         description:
-          "Show your owner the steps of the work in hand, and tick them off as you go. The first call gives the steps; after that `done` alone will do, together with the next step's first call. Give `steps` again when the plan changes. They see it while you work, and it goes away with the work.",
+          "Show your owner the steps of the work in hand, and tick them off as you go: first `steps`, then `done` alone, alongside the next step's first call, and `steps` again when the plan changes. It goes away with the work.",
         parameters: {
           type: "object",
           properties: {
@@ -4647,8 +4683,7 @@ export class Agent extends DurableObject<Env> {
             },
             done: {
               type: "integer",
-              description:
-                "How many steps are done, from the first. The one after them is in hand.",
+              description: "How many steps are done; the next one is in hand.",
             },
           },
         },
@@ -4667,7 +4702,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "where_it_stands",
         description:
-          "Keep the line at the top of this conversation up to date, which opens to a list of its topics and where each stands. For a conversation that holds several things your owner may come back to, such as restaurants, a hotel and a hairdresser for one trip; it shows from two topics on. Each call replaces the whole list, so repeat what still holds. Without topics it tells you what your owner sees now.",
+          "Keep the line at the top of this conversation up to date: it shows from two topics on and opens to where each stands. For a conversation with several things your owner may come back to, such as the restaurants, hotel and hairdresser of one trip. Each call replaces the whole list; without topics it says what they see now.",
         parameters: {
           type: "object",
           properties: {
@@ -4688,7 +4723,7 @@ export class Agent extends DurableObject<Env> {
                     type: "string",
                     enum: ["yours", "open", "later", "done"],
                     description:
-                      "yours: it waits for them. open: being worked on or watched, or not settled. later: they put it off. done: settled.",
+                      "yours: it waits for them. open: in hand, watched or not settled. later: they put it off. done: settled.",
                   },
                   note: {
                     type: "string",
@@ -4716,6 +4751,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "alert_owner",
+        deferred: true,
         description: `Notify your owner on their signed-in devices, falling back to Slack. A Slack reply reaches you. For what they asked to be told or reminded of, what cannot wait until they next look, and what you cannot go on without. ${WHEN_TO_ALERT} Calls that need their approval tell them by themselves.`,
         parameters: {
           type: "object",
@@ -4754,7 +4790,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "worker_failures",
         description:
-          "Read what Cloudflare has recorded about failures of your owner's Workers; it changes nothing. With worker: its different failures, with ids, how often and when each was last seen. With failure: the latest times that one happened, each with the version id of the Worker, the error, stack trace and logs. When Cloudflare deploys from GitHub, the summary of its check on the commit names the new version id. A failure shows up about 20 seconds after it happens; details are kept for seven days.",
+          "Read what Cloudflare recorded about failures of your owner's Workers. With worker: its different failures, with ids, how often and when each was last seen. With failure: its latest occurrences, each with the Worker's version id, the error, stack trace and logs. When Cloudflare deploys from GitHub, the summary of its check on the commit names the new version id. A failure shows up about 20 seconds after it happens and is kept for seven days.",
         parameters: {
           type: "object",
           properties: {
@@ -4787,6 +4823,7 @@ export class Agent extends DurableObject<Env> {
         : [
             {
               name: "site_visits",
+              deferred: true as const,
               description:
                 "Read how your owner's knowledge base sites were used: which pages or tools, how often, when last, and whether they answered. For seeing whether a page that failed has worked since a fix. It leaves out who came and what they searched for.",
               parameters: {
@@ -4825,7 +4862,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "schedule",
         description: inSandbox
-          ? "Schedule a message once or repeatedly. With `script`, bash runs in the sandbox first. Its output or a failure wakes you. A job that prints nothing can finish without a model turn. A script can remember which news it reported in a workspace file. Schedules end when cancelled, or when this agent is stopped or archived."
+          ? "Schedule a message once or repeatedly. With `script`, bash runs in the sandbox first, and its output or a failure wakes you; a run that prints nothing ends without a model turn, and a workspace file can remember what it reported. Schedules end when cancelled, or when this agent is stopped or archived."
           : "Schedule a message once or repeatedly. It wakes you on this runner, without running a script. Schedules end when cancelled, or when this agent is stopped or archived.",
         parameters: {
           type: "object",
@@ -4835,7 +4872,7 @@ export class Agent extends DurableObject<Env> {
             name: {
               type: "string",
               description:
-                'For a job your owner would want to know of: what they would call it, such as "Read replies to letters". At most 40 characters. Leave it out for a check on work of your own, such as a test that runs, which their list then folds away.',
+                'For a job your owner would want to know of, what they would call it, such as "Read replies to letters": at most 40 characters. Leave it out for a check on your own work, such as a test run, which their list folds away.',
             },
             message: {
               type: "string",
@@ -4846,11 +4883,11 @@ export class Agent extends DurableObject<Env> {
               script: {
                 type: "string",
                 description:
-                  "Bash, run in your workspace with git and gh signed in. Try it with the bash tool first. Keep the files it needs in your workspace. A non-zero exit code is a failure.",
+                  "Bash, run in your workspace with git and gh signed in; try it with bash first and keep its files in the workspace. A non-zero exit code is a failure.",
               },
               script_minutes: {
                 type: "integer",
-                description: "The script is ended after this long. Default 10.",
+                description: "Its time limit. Default 10.",
               },
             }),
             every_minutes: { type: "integer", description: "Repeat this often." },
@@ -4900,8 +4937,9 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_stop",
+        deferred: true,
         description:
-          "Stop another cloud agent (aborts its run and stops its sandbox if it has one). Pass tree=true to stop it and every descendant it started.",
+          "Stop another cloud agent: end its run and stop its sandbox. tree=true stops every agent below it too.",
         parameters: {
           type: "object",
           required: ["id"],
@@ -4945,6 +4983,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_archive",
+        deferred: true,
         description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; its sandbox files are eligible for deletion after a week in the archive, and those of an agent that another started three days after it last worked, archived or not. This keeps its conversation and does not delete files on a paired runner. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
         parameters: {
           type: "object",
@@ -5015,41 +5054,40 @@ export class Agent extends DurableObject<Env> {
       {
         name: "send_file",
         description:
-          "Upload a local file (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Your owner sees it in this conversation, a picture as a picture, a recording as one to play and an .html file as a live page inside the conversation. What a question is about goes with the question instead (`shows` in ask_owner), so that they see it where they decide. Such a page is one file with its styles, scripts and data in it (pictures as data: URIs): it reaches no network, storage or other page. Make it for a phone about 360px wide first; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer there; they add to it and send it themselves, and you get it as their message, so write text that makes sense alone. An empty text takes it out. `pi.onRestore((state) => …)` gives you back the last state when the page loads again, or undefined when they removed the answer; `pi.onSent(() => …)` says it went; `pi.onShow((label) => …)` tells a page that a question shows which option is looked at. For the conversation's own look in light and dark, use the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these variables exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome before you send it. To show a change they can see, send how it is now with `before`, the same thing from before your change, and say in `note` what the two show: they appear next to each other under that line. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
+          "Upload a local file (`path`) or inline UTF-8 text (`content`), returning a durable fileId. Your owner sees it in this conversation: a picture as a picture, a recording to play, an .html file as a live page. A page is one file with its styles, scripts and data in it (pictures as data: URIs) and reaches no network, storage or other page. Make it for a phone about 360px wide; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer, for them to add to and send, so it must make sense alone; an empty text takes it out. `pi.onRestore((state) => …)` gives the last state back when the page loads again, or undefined once they removed the answer; `pi.onSent(() => …)` says it went; `pi.onShow((label) => …)` says which option of a question is looked at. The conversation's light and dark look is in the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome first.",
         parameters: {
           type: "object",
           properties: {
             path: {
               type: "string",
-              description: "Local path to upload (mutually exclusive with content).",
+              description: "A file on your machine, or give content.",
             },
             content: {
               type: "string",
-              description: "Inline UTF-8 text content to upload (mutually exclusive with path).",
+              description: "Text to upload, or give path.",
             },
             name: {
               type: "string",
-              description:
-                "Filename for the artifact (defaults to basename of path or artifact.txt).",
+              description: "Its file name. Default: the path's, or artifact.txt.",
             },
             contentType: {
               type: "string",
               description:
-                "MIME type (default: by the file's extension, else text/plain; charset=utf-8 or application/octet-stream).",
+                "MIME type. Default: by its extension, else text or application/octet-stream.",
             },
             toAgent: {
               type: "string",
-              description: "Optional recipient agent id to wake with this fileId.",
+              description: "An agent to wake with the fileId.",
             },
             note: {
               type: "string",
               description:
-                'Optional short description of the file. With `before`, one line that names what the two show, such as "New agent, after one has started".',
+                'A short description. With `before`, one line that names what the two show, such as "New agent, after one has started".',
             },
             before: {
               type: "string",
               description:
-                "Path of the same thing from before your change, when `path` shows it afterwards: both pictures (png, jpg, webp, gif), or both recordings (mp4, webm) when the change is in how something moves or in several steps. Frame the two alike: the same page, state, data and window size, cropped to the part that changed when the whole is large (`agent-browser screenshot <selector> <path>`). Take the one from before first, or afterwards from the code as it was (`git stash`, or `git worktree add <folder> <commit>` and run that copy). Record with `agent-browser record start <path>.mp4`, then `record stop`; it needs ffmpeg (`apt-get update && apt-get install -y ffmpeg`). One call for each view worth seeing.",
+                "The same view from before your change, when `path` shows it after, shown side by side: two pictures (png, jpg, webp, gif), or two recordings (mp4, webm) when it moves or takes steps. Frame them alike (page, state, data, window size), cropped to what changed when the whole is large (`agent-browser screenshot <selector> <path>`). Take it first, or later from the old code (`git stash`, `git worktree add <folder> <commit>`). Record with `agent-browser record start <path>.mp4`, then `record stop`; it needs ffmpeg (`apt-get install -y ffmpeg`). One call for each view worth seeing.",
             },
           },
         },
@@ -5182,8 +5220,9 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "ui",
+        deferred: true,
         description:
-          "Render a native interactive view inside the conversation, or inspect its schema first. Omit `data` to read the schema and mobile guide for `kind`. Pass `data` to validate, mirror any photo URLs, and render it. Reuse `id` to update an earlier view in place.",
+          "Show a map, your desktop or a file of your workspace as a native view in the conversation. Omit `data` to read the schema and mobile guide for `kind`. Pass `data` to validate, mirror any photo URLs, and render it. Reuse `id` to update an earlier view in place.",
         parameters: {
           type: "object",
           required: ["kind"],
@@ -8762,12 +8801,12 @@ const MODE_PARAMETERS = {
     type: "string",
     enum: [...LEVELS, "persistent"],
     description:
-      "How hard it thinks. persistent, for GPT-6.3 Astra alone, keeps going until the goal is reached and verified. Default: medium.",
+      "How hard it thinks. Default: medium. persistent, for GPT-6.3 Astra alone, keeps going until the goal is reached and verified.",
   },
   speed: {
     type: "string",
     enum: ["standard", "fast", "ultrafast"],
-    description: "Faster costs more of the subscription, and only some models have it.",
+    description: "Faster costs more of the subscription; only some models have it.",
   },
 };
 

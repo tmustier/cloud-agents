@@ -13,11 +13,16 @@ export type ConnectAsk = {
 export const CONNECT_ASK_PARAMETERS = {
   type: "object",
   description:
-    "For a sign-in that needs your owner, such as when the service wants their password or passkey, or ended one they had: they get a card with one button that leads to the service's sign-in, on any device. A message tells you once it worked. Goes without options, pick, shows and secret.",
+    "For a sign-in that needs your owner, such as with their password or passkey, or one the service ended: they get a card with one button to the service's sign-in, on any device, and a message tells you once it worked. Without options, pick, shows and secret.",
   required: ["connector", "for"],
   properties: {
     connector: { type: "string", description: "The connection, such as gmail." },
-    for: { type: "string", enum: [...PURPOSES], description: "As for connect_account." },
+    for: {
+      type: "string",
+      enum: [...PURPOSES],
+      description:
+        "agents: the connection agents use. send: the Send button of emails they approve.",
+    },
   },
 } as const;
 

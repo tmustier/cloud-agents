@@ -42,8 +42,9 @@ export function sandboxReportTool(
   const time = { anyOf: [{ type: "string" }, { type: "integer" }] };
   return {
     name: "sandbox_report",
+    deferred: true,
     description:
-      "Compare your owner's Cloudflare, E2B and Sailbox agents: active turn hours, metered USD and cost per active agent-hour, start and wake times, failures, unfinished attempts and foreground test durations. Read-only. Times are ISO timestamps with a time zone or Unix milliseconds; use whole minutes for Sailbox. Costs can lag, and E2B reports when a machine pauses or stops. Trial agents are grouped by original assignment, including the cost of a switch to Cloudflare.",
+      "Compare the costs and speeds of your owner's Cloudflare, E2B and Sailbox agents. It reads active turn hours, metered USD and cost per active agent-hour, start and wake times, failures, unfinished attempts and foreground test durations. Times are ISO timestamps with a time zone or Unix milliseconds; use whole minutes for Sailbox. Costs can lag, and E2B reports when a machine pauses or stops. Trial agents are grouped by original assignment, including the cost of a switch to Cloudflare.",
     parameters: {
       type: "object",
       required: ["from"],

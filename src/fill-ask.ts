@@ -20,13 +20,12 @@ const MOST = { fields: 6, label: 60, value: 300 };
 export const FILL_ASK_PARAMETERS = {
   type: "object",
   description:
-    "For a page in your sandbox's Chrome that wants what only your owner has, such as a password or the code they were sent: they get a card with a field for each, where their password manager works, and nothing is saved for later. Give the page as `shows`, a screenshot cropped to the form, so that they see it on the card. What they enter in a text comes to you in their answer. A password or a code doesn't: the answer names it, such as once:password, and type_secret types it into the field with the cursor, once, on `site` alone and within 15 minutes. They may answer hours later, when your machine has stopped and the page is gone: open it again first. A schedule whose script runs every 3 minutes keeps the page open meanwhile. Goes without options, pick, secret and connect.",
+    "For a page in your sandbox's Chrome that wants what only your owner has, such as a password or a code they were sent: they fill in a card with a field for each, where their password manager works, and nothing is kept. Give a screenshot cropped to the form as `shows`. A text comes to you in their answer; a password or code doesn't: the answer names it, such as once:password, for type_secret to type into the field with the cursor, once, on `site`, within 15 minutes. If they answer late and the page is gone, open it again first; a schedule whose script runs every 3 minutes keeps it open. Without options, pick, secret and connect.",
   required: ["site", "fields"],
   properties: {
     site: {
       type: "string",
-      description:
-        "The site of the page, as its address shows it, such as accounts.google.com. Your owner sees it.",
+      description: "The page's site, as its address shows it, such as accounts.google.com.",
     },
     fields: {
       type: "array",
@@ -40,12 +39,12 @@ export const FILL_ASK_PARAMETERS = {
             type: "string",
             enum: [...FILL_KINDS],
             description:
-              "password: also for anything else that you are not to see. code: one they get by text message, email or from an app. text: you get what they enter.",
+              "password: also anything else you are not to see. code: one sent by text message, email or an app. text: you get what they enter.",
           },
           value: {
             type: "string",
             description:
-              "Of a text, what you would put there, for your owner to check instead of typing it, such as their user name or the letters you read in the page's picture.",
+              "Of a text, what you would put there, for your owner to check, such as their user name or the letters in the page's picture.",
           },
         },
       },

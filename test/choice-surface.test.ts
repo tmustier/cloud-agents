@@ -39,7 +39,11 @@ it("offers only public declarations, even on an agent with private state", () =>
   expect(objects.Control.getByName).not.toHaveBeenCalled();
   expect(structuredClone(shown)).toStrictEqual(shown);
   for (const tool of shown.tools) {
-    expect(Object.keys(tool).sort()).toEqual(["description", "name", "parameters"]);
+    expect(
+      Object.keys(tool)
+        .filter((key) => key !== "deferred")
+        .sort(),
+    ).toEqual(["description", "name", "parameters"]);
     expect(["antigravity", "tool_search", "portal"]).not.toContain(tool.name);
   }
 });

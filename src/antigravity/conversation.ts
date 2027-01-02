@@ -292,14 +292,14 @@ function schemasWithin(tools: ReadonlyArray<Tool>, bytes: number): string {
   ].join("\n");
 }
 
-function toolSearchAddon(
+function loadedAddon(
   result: ToolResultMessage,
   tools: ReadonlyArray<Tool>,
   text: string,
 ): string | undefined {
   const details: unknown = result.details;
   const loaded: unknown = isJsonObject(details) ? details["loaded"] : undefined;
-  if (result.toolName !== "tool_search" || !Array.isArray(loaded)) {
+  if (!Array.isArray(loaded)) {
     return undefined;
   }
   const found = tools.filter(({ name }) => loaded.includes(name));
@@ -310,7 +310,7 @@ function toolSearchAddon(
 
 export function answerText(result: ToolResultMessage, tools: ReadonlyArray<Tool>): string {
   const text = resultText(result);
-  const addon = toolSearchAddon(result, tools, text);
+  const addon = loadedAddon(result, tools, text);
   return addon === undefined ? text : `${text}\n${addon}`;
 }
 
@@ -339,7 +339,7 @@ export async function answerContent(
       return { type: "image", data: await dataOf(part), mimeType: part.mimeType };
     }),
   );
-  const addon = toolSearchAddon(result, tools, resultText(result));
+  const addon = loadedAddon(result, tools, resultText(result));
   if (addon !== undefined) {
     blocks.push({ type: "text", text: addon });
   }

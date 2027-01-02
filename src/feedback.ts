@@ -24,7 +24,7 @@ export function feedbackTool(target: "sandbox" | "runner") {
   return defineTool({
     name: "feedback",
     description:
-      "Report what got in your way, once for each distinct thing in a task: in tools, websites, repositories, your instructions or the platform you run on. An agent sorts the reports each day and has the causes fixed. Nobody replies, so what your owner needs to know now goes in your answer too. Report what you met yourself, not guesses, status or work you were asked to do. Leave out secrets and private or customer content.",
+      "Report what got in your way, once for each distinct thing in a task: in tools, websites, repositories, your instructions or the platform you run on. An agent sorts the reports each day and has the causes fixed; nobody replies. Report what you met yourself, not guesses, status or work you were asked to do. Leave out secrets and private or customer content.",
     // agent-default (not a user rule): 2026-12-26 — field lengths from Vibes.
     parameters: obj({
       kind: oneOf(["snag", "blocker", "missing"], {

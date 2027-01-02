@@ -43,7 +43,7 @@ export function pageUseTool(read: (window: UseWindow) => Promise<string>): ToolR
   return {
     name: "page_use",
     description:
-      "How your owner uses the cloud-agents web page: where their time goes, the ways they take between screens and which they only pass through, what each thing they get done takes in seconds, presses and scrolls, what they press and swipe most, and where presses lead nowhere. For improving the page where it counts for them, and for comparing before and after a change. A control is named by its file in web/, its component and its words in the source, such as focus-view/Card Archive; `node scripts/control-names.ts` in the cloud-agents repository lists them all with their lines, so also those never pressed. Kept for 30 days while its owner records the page (Settings), and never what they wrote. The events themselves are app_events in sessions_sql.",
+      "How your owner uses the cloud-agents web page, for improving it where it counts for them and comparing before and after a change. It says where their time goes, the ways they take between screens and which they only pass through, what each thing they get done takes in seconds, presses and scrolls, what they press and swipe most, and where presses lead nowhere. A control is named by its file in web/, its component and its words in the source, such as focus-view/Card Archive; `node scripts/control-names.ts` in the cloud-agents repository lists them all with their lines, so also those never pressed. Kept for 30 days while its owner records the page (Settings), and never what they wrote. The events themselves are app_events in sessions_sql.",
     deferred: true,
     parameters: {
       type: "object",

@@ -12,7 +12,7 @@ export type SecretAsk = {
 export const SECRET_ASK_PARAMETERS = {
   type: "object",
   description:
-    "For a secret you need: its owner gets a form in place of options, filled in with what you give here, and adds only the value, which you never see. They can change the rest first. Once it is saved, the answer says so. Goes without options, pick and shows. Giving the name of a secret that is there already replaces it, such as one that ran out.",
+    "For a secret you need: your owner gets a form filled in with what you give here and adds only the value, which you never see; the answer says once it is saved. The name of one there already replaces it. Without options, pick and shows.",
   required: ["name", "kind"],
   properties: {
     name: { type: "string", description: "Like an environment variable, such as STRIPE_KEY." },
@@ -20,7 +20,7 @@ export const SECRET_ASK_PARAMETERS = {
       type: "string",
       enum: ["request", "env", "card", "text"],
       description:
-        "request: added to HTTPS requests to `hosts` outside your sandbox, so you can use it but not read it. env: the value itself in your sandbox's environment, for a tool that must hold it. card: a payment card, for type_secret. text: one line of text for web forms, for type_secret.",
+        "request: added to HTTPS requests to `hosts` outside your sandbox, so you use it but can't read it. env: the value itself in your sandbox's environment, for a tool that must hold it. card: a payment card, and text: one line for web forms, both typed by type_secret.",
     },
     hosts: {
       type: "array",
@@ -40,7 +40,7 @@ export const SECRET_ASK_PARAMETERS = {
     link: {
       type: "string",
       description:
-        "The https address of the page where your owner makes or finds the value, which the form links to. Say in `why` what to choose there.",
+        "The https page where your owner makes or finds the value; say in `why` what to choose there.",
     },
   },
 } as const;
