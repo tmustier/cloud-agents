@@ -4,7 +4,7 @@ import { isKept } from "./kept.ts";
 import { isUnsent, namesIn } from "./unsent.ts";
 
 const LASTING =
-  /^(?:last-choice|appearance|beside|cloud-agents\.voice-prefs|cloud-agents\.desktop-touch-mode|notifications-declined|keyboard\/(?:\d+x\d+|real)|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
+  /^(?:last-choice|appearance|beside|cloud-agents\.voice-prefs|cloud-agents\.desktop-touch-mode|notifications-declined|search-from-top|keyboard\/(?:\d+x\d+|real)|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
 
 export function markOf(text: string): string {
   let mark = 0x81_1c_9d_c5;
