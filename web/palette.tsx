@@ -20,6 +20,7 @@ import { parentOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { compileWords, hasCompiledWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
 import { CommandIcon } from "./command-icon.tsx";
+import { HABITS } from "./habits/enabled.ts";
 import { go, MODELS_PATH, newIn, useClosedByBack, useNarrow } from "./hooks.ts";
 import { SearchIcon } from "./icons.tsx";
 import { note } from "./note.ts";
@@ -41,10 +42,6 @@ import type { Command } from "./suggestions.tsx";
 
 // agent-default (not a user rule): 2026-12-26 — agents offered before anything is typed.
 const RECENT = 5;
-
-// agent-default (not a user rule): 2027-01-02 — a prototype: with the field at the foot of a phone's screen, the best match is listed nearest it. An action in Search lists from the top instead, and the device keeps that.
-const FROM_TOP = "search-from-top";
-const ORDER = "order";
 
 const TOUCH_ONLY = window.matchMedia("(hover: none)");
 
@@ -94,15 +91,20 @@ export function useListNeeded(inView: boolean): boolean {
   return mounted || inView;
 }
 
+const currentIn = (rows: ReadonlyArray<HTMLAnchorElement>): number =>
+  rows.findIndex((row) => row.getAttribute("aria-current") === "page");
+
 function rowsNow() {
   mountList?.();
   reveal("threads");
   const rows = [...document.querySelectorAll<HTMLAnchorElement>(".list a[data-agent]")];
-  return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
+  return { rows, isTurned: document.querySelector(".list[data-from-foot]") !== null };
 }
 
 export function pathAfter(family: ReadonlyArray<string> = []): string {
-  const { rows, at } = rowsNow();
+  const { rows: inSight, isTurned } = rowsNow();
+  const rows = isTurned ? inSight.toReversed() : inSight;
+  const at = currentIn(rows);
   const stays = (row: HTMLAnchorElement) => !family.includes(row.dataset["agent"] ?? "");
   const next =
     at === -1 ? rows[0] : (rows.slice(at + 1).find(stays) ?? rows.slice(0, at).findLast(stays));
@@ -110,8 +112,9 @@ export function pathAfter(family: ReadonlyArray<string> = []): string {
 }
 
 function step(by: 1 | -1): void {
-  const { rows, at } = rowsNow();
-  const row = rows[at === -1 ? (by === 1 ? 0 : rows.length - 1) : at + by];
+  const { rows, isTurned } = rowsNow();
+  const at = currentIn(rows);
+  const row = rows[at === -1 ? ((by === 1) === isTurned ? rows.length - 1 : 0) : at + by];
   row?.click();
   row?.scrollIntoView({ block: "nearest" });
 }
@@ -400,8 +403,7 @@ function OpenPalette({
   const [text, setText] = useState("");
   const query = text.trim();
   const narrow = useNarrow();
-  const [fromTop, setFromTop] = useState(() => localStorage.getItem(FROM_TOP) !== null);
-  const upwards = narrow && !fromTop;
+  const upwards = narrow && HABITS.newestAtFoot;
   const now = useMinute();
   const offers = useOffers();
   const {
@@ -415,38 +417,14 @@ function OpenPalette({
   const words = corrected ?? query;
   const compiled = useMemo(() => (words === "" ? [] : compileWords(words)), [words]);
   const indexedOffers = useMemo(() => offers.map(indexCommand), [offers]);
-  const order = useMemo(
-    () =>
-      narrow
-        ? [
-            indexCommand({
-              name: ORDER,
-              label: fromTop ? "List results from the bottom" : "List results from the top",
-              run: () => {
-                if (fromTop) {
-                  localStorage.removeItem(FROM_TOP);
-                } else {
-                  localStorage.setItem(FROM_TOP, "1");
-                }
-                setFromTop(!fromTop);
-                document
-                  .querySelector<HTMLElement>(".palette input")
-                  ?.focus({ preventScroll: true });
-              },
-            }),
-          ]
-        : [],
-    [narrow, fromTop],
-  );
   const actions = useMemo(() => {
     const offered = new Set(offers.map(({ label }) => label));
     const pool =
       query === ""
-        ? [...indexedOffers, ...ALWAYS_INDEXED, ...order]
+        ? [...indexedOffers, ...ALWAYS_INDEXED]
         : [
             ...indexedOffers,
             ...ALWAYS_INDEXED,
-            ...order,
             ...SETTINGS_INDEXED,
             ...newInEach(agents).filter(({ command: { label } }) => !offered.has(label)),
           ];
@@ -461,7 +439,7 @@ function OpenPalette({
       }
     }
     return result;
-  }, [agents, offers, indexedOffers, order, query, narrow, compiled]);
+  }, [agents, offers, indexedOffers, query, narrow, compiled]);
   const recent = useMemo(() => recentOf(agents, selected), [agents, selected]);
   const named = useMemo(() => {
     if (query === "") {
@@ -668,9 +646,7 @@ function OpenPalette({
           go(selectedEntry.path);
         }
       } else {
-        if (selectedEntry.action.name !== ORDER) {
-          closeSearch();
-        }
+        closeSearch();
         selectedEntry.action.run();
       }
     }
@@ -962,9 +938,7 @@ const ActionResult = memo(function ActionResult({
       }}
       onClick={(event) => {
         event.preventDefault();
-        if (action.name !== ORDER) {
-          closeSearch();
-        }
+        closeSearch();
         action.run();
       }}
     >

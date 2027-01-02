@@ -305,6 +305,8 @@ const showLog = (data: JsonObject) =>
 const codeLine = (words: string) =>
   `[...document.querySelectorAll(".file-text > [data-line]")].find((one) => one.textContent.trim() === ${JSON.stringify(words)})`;
 
+const rowOf = (id: string) => `document.querySelector('.list a[data-agent="${id}"]')`;
+
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   let build: string;
@@ -5774,7 +5776,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${cloud}.dataset.tada === undefined`);
       await until(juggles);
       await page.resize({ width: 402, height: 60 });
-      await until(`${cloud}.getBoundingClientRect().top > innerHeight`);
+      await until(
+        `${cloud}.getBoundingClientRect().bottom <= document.querySelector(".list > .scroll").getBoundingClientRect().top`,
+      );
       await until(`${moves}.length === 0`);
       const { value: stayed } = await page.run(
         `new Promise((done) => {
@@ -9404,7 +9408,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector("main").dataset.peek === undefined`);
       await remotely(second, "Before key");
       await page.run(
-        `document.activeElement.blur(); window.dispatchEvent(new KeyboardEvent("keydown", {key:"j"}))`,
+        `document.activeElement.blur(); window.dispatchEvent(new KeyboardEvent("keydown", {key:"k"}))`,
       );
       await until(`location.pathname === "/a/${next}"`);
     });
@@ -14336,6 +14340,65 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await swipe();
       await phone.until(`location.pathname === "/" && document.querySelector("main > .agent") === null
         && document.querySelector("main").dataset.peek === undefined`);
+    });
+  });
+
+  it("lists Threads from the foot on a phone and keeps the reader's place as rows come, go and unfold", async () => {
+    const ids: Array<string> = [];
+    for (let index = 0; index < 14; index += 1) {
+      ids.push(await start(`From the foot ${index}`));
+    }
+    const last = ids.at(-1) ?? "";
+    const middle = ids[6] ?? "";
+    for (const id of ids) {
+      await vi.waitFor(
+        async () => expect(await listing(id)).toMatchObject({ needsYou: "question" }),
+        WAIT,
+      );
+    }
+    const { page, press, until, during } = await openThreads({ width: 402, height: 600 });
+    await during(async () => {
+      const list = `document.querySelector(".list > .scroll")`;
+      const isAtFoot = `Math.abs(${list}.scrollHeight - ${list}.clientHeight - ${list}.scrollTop) <= 1`;
+      const top = async (id: string) =>
+        Number((await page.run(`Math.round(${rowOf(id)}.getBoundingClientRect().top)`)).value);
+      const isStill = `document.querySelector(".list [data-gliding], .list [data-flip-ghost]") === null`;
+      await until(`${rowOf(last)} !== null && ${rowOf(ids[0] ?? "")} !== null`);
+      expect((await page.run(`[${list}.scrollTop > 100, ${isAtFoot}]`)).value).toEqual([
+        true,
+        true,
+      ]);
+      expect(await top(last)).toBeGreaterThan(await top(ids.at(-2) ?? ""));
+
+      await worker.api("POST", `/agents/${middle}/pin`, { pinned: true });
+      await until(`${rowOf(middle)}.closest('[data-section="pinned"]') !== null && ${isStill}`);
+      expect((await page.run(isAtFoot)).value).toBe(true);
+      expect(await top(middle)).toBeGreaterThan(await top(last));
+
+      await page.run(`${list}.scrollTo({ top: ${list}.scrollTop - 200, behavior: "instant" })`);
+      await setTimeout(200);
+      const held = ids[9] ?? "";
+      const before = await top(held);
+      await worker.api("POST", `/agents/${middle}/pin`, { pinned: false });
+      await until(`${rowOf(middle)}.closest('[data-section="needsYou"]') !== null && ${isStill}`);
+      expect(Math.abs((await top(held)) - before)).toBeLessThanOrEqual(1);
+
+      await page.run(`${list}.scrollTo({ top: ${list}.scrollHeight, behavior: "instant" })`);
+      await setTimeout(200);
+      const folded = `document.querySelector('.group[data-section="needsYou"] h2 button[aria-expanded="false"]')`;
+      await press('.group[data-section="needsYou"] h2 button');
+      await until(`${folded} !== null && ${isStill}`);
+      expect((await page.run(isAtFoot)).value).toBe(true);
+      await press('.group[data-section="needsYou"] h2 button');
+      await until(`${folded} === null && ${rowOf(last)} !== null && ${isStill}`);
+      expect((await page.run(isAtFoot)).value).toBe(true);
+      expect(
+        (
+          await page.run(
+            `Math.round(document.querySelector('.group[data-section="needsYou"] .head').getBoundingClientRect().top - ${list}.getBoundingClientRect().top)`,
+          )
+        ).value,
+      ).toBe(0);
     });
   });
 

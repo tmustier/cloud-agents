@@ -1,3 +1,4 @@
+import { footOf, isAtFoot } from "./foot.ts";
 import { Component } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { Mark } from "../clients/pi-roam/shared/agent-groups.ts";
@@ -335,20 +336,33 @@ export function computeScrollCompensation(
   scrollTop: number,
   prevItems: ReadonlyMap<string, MeasuredItem>,
   nextItems: ReadonlyMap<string, MeasuredItem>,
+  turned?: { readonly scrollerBottom: number; readonly foot: number; readonly atFoot: boolean },
 ): number {
-  if (scrollTop <= 4) {
+  if (turned?.atFoot === true) {
+    return turned.foot - scrollTop;
+  }
+  if (turned === undefined && scrollTop <= 4) {
     return 0;
   }
   let anchor: { readonly prev: MeasuredItem; readonly next: MeasuredItem } | undefined;
   for (const [id, prev] of prevItems) {
-    if (prev.viewportTop < scrollerTop - 8) {
+    if (
+      turned === undefined
+        ? prev.viewportTop < scrollerTop - 8
+        : prev.viewportTop > turned.scrollerBottom - 8
+    ) {
       continue;
     }
     const next = nextItems.get(id);
     if (next === undefined || prev.section !== next.section) {
       continue;
     }
-    if (anchor === undefined || prev.viewportTop < anchor.prev.viewportTop) {
+    if (
+      anchor === undefined ||
+      (turned === undefined
+        ? prev.viewportTop < anchor.prev.viewportTop
+        : prev.viewportTop > anchor.prev.viewportTop)
+    ) {
       anchor = { prev, next };
     }
   }
@@ -361,6 +375,7 @@ export function computeRowMotion(
   sectionChanged: boolean,
   prevSection?: SectionName,
   nextSection?: SectionName,
+  isTurned = false,
   maxTravel = MAX_TRAVEL_PX,
 ): RowMotion {
   if (prevRelTop === undefined) {
@@ -372,7 +387,8 @@ export function computeRowMotion(
       prevSection !== undefined &&
       nextSection !== undefined &&
       SECTION_RANK[nextSection] > SECTION_RANK[prevSection];
-    return { kind: "enter", fromY: movedUp ? 20 : movedDown ? -20 : -6 };
+    const fromY = movedUp ? 20 : movedDown ? -20 : -6;
+    return { kind: "enter", fromY: isTurned ? -fromY : fromY };
   }
   const dy = prevRelTop - nextRelTop;
   if (Math.abs(dy) < 1) {
@@ -399,7 +415,9 @@ type Snapshot =
       readonly kind: "layout";
       readonly width: number;
       readonly scrollerTop: number;
+      readonly scrollerBottom: number;
       readonly scrollTop: number;
+      readonly atFoot: boolean;
       readonly items: ReadonlyMap<string, MeasuredItem>;
       readonly ghosts: ReadonlyArray<GhostSpec>;
     };
@@ -412,6 +430,7 @@ export type FlipScopeProps = {
   readonly filterKey: string;
   readonly selected: string | undefined;
   readonly reducedMotion: boolean;
+  readonly isTurned: boolean;
   readonly layoutVersion: number;
   readonly children: ReactNode;
 };
@@ -465,6 +484,15 @@ function isSwipingRow(element: HTMLElement): boolean {
 }
 
 const VIEW_BUFFER_PX = 650;
+
+const isHead = (element: HTMLElement): boolean => element.classList.contains("head");
+
+// A heading that sticks to the top of the list is measured where it would be without that.
+const topOf = (element: HTMLElement, rect = element.getBoundingClientRect()): number =>
+  isHead(element) ? (element.parentElement?.getBoundingClientRect().top ?? rect.top) : rect.top;
+
+const isStuck = (element: HTMLElement): boolean =>
+  isHead(element) && element.getBoundingClientRect().top - topOf(element) > 1;
 
 function visibleRange(
   elements: ReadonlyArray<HTMLElement>,
@@ -619,10 +647,11 @@ export class FlipScope extends Component<FlipScopeProps> {
     );
     const minY = scrollerRect.top - VIEW_BUFFER_PX;
     const maxY = scrollerRect.bottom + VIEW_BUFFER_PX;
-    const [startIdx, endIdx] = visibleRange(allElements, minY, maxY);
+    const inFlow = allElements.filter((element) => !isHead(element));
+    const [startIdx, endIdx] = visibleRange(inFlow, minY, maxY);
     const measuredSet = new Set<HTMLElement>();
     for (let i = startIdx; i < endIdx; i += 1) {
-      const el = allElements[i];
+      const el = inFlow[i];
       if (el !== undefined) {
         measuredSet.add(el);
       }
@@ -639,9 +668,10 @@ export class FlipScope extends Component<FlipScopeProps> {
         continue;
       }
       const rect = element.getBoundingClientRect();
-      const relTop = rect.top - scrollerRect.top + scrollTop - scroller.clientTop;
+      const top = topOf(element, rect);
+      const relTop = top - scrollerRect.top + scrollTop - scroller.clientTop;
       const section = asSection(element.dataset["flipSection"]);
-      items.set(id, { id, relTop, viewportTop: rect.top, section });
+      items.set(id, { id, relTop, viewportTop: top, section });
 
       if (this.props.reducedMotion || ghosts.length >= MAX_GHOSTS) {
         continue;
@@ -687,7 +717,9 @@ export class FlipScope extends Component<FlipScopeProps> {
       kind: "layout",
       width,
       scrollerTop: scrollerRect.top,
+      scrollerBottom: scrollerRect.bottom,
       scrollTop,
+      atFoot: isAtFoot(scroller),
       items,
       ghosts,
     };
@@ -723,14 +755,15 @@ export class FlipScope extends Component<FlipScopeProps> {
       (element) => !element.hasAttribute("data-flip-ghost"),
     );
     const scrollerRectBefore = scroller.getBoundingClientRect();
+    const inFlow = allNextElements.filter((element) => !isHead(element));
     const [nextStart, nextEnd] = visibleRange(
-      allNextElements,
+      inFlow,
       scrollerRectBefore.top - VIEW_BUFFER_PX,
       scrollerRectBefore.bottom + VIEW_BUFFER_PX,
     );
     const elements = new Map<string, HTMLElement>();
     for (let i = nextStart; i < nextEnd; i += 1) {
-      const element = allNextElements[i];
+      const element = inFlow[i];
       const id = element?.dataset["flipId"];
       if (element !== undefined && id !== undefined) {
         elements.set(id, element);
@@ -807,11 +840,11 @@ export class FlipScope extends Component<FlipScopeProps> {
     const scrollTop = scroller.scrollTop;
     const nextItems = new Map<string, MeasuredItem>();
     for (const [id, element] of elements) {
-      const rect = element.getBoundingClientRect();
+      const top = topOf(element);
       nextItems.set(id, {
         id,
-        relTop: rect.top - scrollerRect.top + scrollTop - scroller.clientTop,
-        viewportTop: rect.top,
+        relTop: top - scrollerRect.top + scrollTop - scroller.clientTop,
+        viewportTop: top,
         section: asSection(element.dataset["flipSection"]),
       });
     }
@@ -821,6 +854,13 @@ export class FlipScope extends Component<FlipScopeProps> {
       snapshot.scrollTop,
       snapshot.items,
       nextItems,
+      this.props.isTurned
+        ? {
+            scrollerBottom: snapshot.scrollerBottom,
+            foot: footOf(scroller),
+            atFoot: snapshot.atFoot,
+          }
+        : undefined,
     );
     if (Math.abs(compensation) >= 1) {
       scroller.scrollTop = snapshot.scrollTop + compensation;
@@ -912,7 +952,7 @@ export class FlipScope extends Component<FlipScopeProps> {
       if (next === undefined) {
         continue;
       }
-      if (id.startsWith("agent:") && isSwipingRow(element)) {
+      if (isStuck(element) || (id.startsWith("agent:") && isSwipingRow(element))) {
         continue;
       }
       const prev = snapshot.items.get(id);
@@ -930,6 +970,7 @@ export class FlipScope extends Component<FlipScopeProps> {
         sectionChanged,
         prevMeta?.section,
         nextMeta?.section,
+        this.props.isTurned,
       );
       if (motion.kind === "none") {
         continue;

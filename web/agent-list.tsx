@@ -1,3 +1,5 @@
+import { useFoot } from "./foot.ts";
+import { HABITS } from "./habits/enabled.ts";
 import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
@@ -222,11 +224,13 @@ function keepRowsInView(notice: HTMLDivElement | null) {
   }
   const resize = new ResizeObserver(() => {
     scroll.style.scrollPaddingBlockStart = `${notice.offsetHeight}px`;
+    scroll.style.setProperty("--notice", `${notice.offsetHeight}px`);
   });
   resize.observe(notice);
   return () => {
     resize.disconnect();
     scroll.style.scrollPaddingBlockStart = "";
+    scroll.style.removeProperty("--notice");
   };
 }
 
@@ -260,6 +264,9 @@ function List({
   const mouse = useSyncExternalStore(listenMouse, () => fine.matches);
   const reducedMotion = useReducedMotion();
   const swipes = useRowSwipes(incomingAgents ?? []);
+  const isTurned = swipes.narrow && HABITS.newestAtFoot;
+  const threads = useRef<HTMLDivElement>(null);
+  useFoot(swipes.scroller, threads, isTurned);
   const isSwiping = swipes.context.swiped !== undefined && !swipes.context.swiped.isOpen;
   const { agents, approvals, opened } = useDeferredListData(
     incomingAgents,
@@ -317,6 +324,19 @@ function List({
       return inIt.nodes.length + inIt.resting.length === 0 ? [] : [{ ...section, ...inIt }];
     });
   }, [sections, project]);
+  const laidOut = useMemo(
+    () =>
+      isTurned
+        ? shown
+            .map((section) => ({
+              ...section,
+              nodes: section.nodes.toReversed(),
+              resting: section.resting.toReversed(),
+            }))
+            .toReversed()
+        : shown,
+    [shown, isTurned],
+  );
   const { meta, sectionCounts } = useMemo(() => {
     const nextMeta = new Map<string, AgentMeta>();
     const counts = new Map<SectionName, number>();
@@ -379,8 +399,14 @@ function List({
   const filters = (
     <Projects projects={projects} picked={project} hasAll={swipes.narrow} onPick={setPicked} />
   );
+  const above = (
+    <>
+      <NotificationsOffer />
+      {saying !== undefined && <Answers saying={saying} agents={agents ?? []} refresh={refresh} />}
+    </>
+  );
   return (
-    <section className="list" aria-label="Threads">
+    <section className="list" aria-label="Threads" data-from-foot={isTurned ? "" : undefined}>
       <header className="bar">
         <h1 className="sr-only">Threads</h1>
         <CloudButton needs={counts.focus} isShown={isInSight} hops={isAllClear} onPress={onMenu} />
@@ -410,62 +436,64 @@ function List({
             <Notice problem={problem ?? approvals.problem} />
           </div>
         )}
-        <NotificationsOffer />
-        {agents === undefined && problem === undefined && (
-          <div className="list-cover" role="status" aria-label="Loading your threads…">
-            {COVER_ROWS.map((width) => (
-              <div key={width}>
-                <span className="ghost" style={{ inlineSize: `${width}%` }} />
-                <span className="ghost" style={{ inlineSize: `${width + 24}%` }} />
-              </div>
+        <div ref={threads} className="threads">
+          {!isTurned && above}
+          {agents === undefined && problem === undefined && (
+            <div className="list-cover" role="status" aria-label="Loading your threads…">
+              {COVER_ROWS.map((width) => (
+                <div key={width}>
+                  <span className="ghost" style={{ inlineSize: `${width}%` }} />
+                  <span className="ghost" style={{ inlineSize: `${width + 24}%` }} />
+                </div>
+              ))}
+            </div>
+          )}
+          {agents?.length === 0 &&
+            (models?.models.length === 0 ? (
+              <ConnectModelCard compact={!swipes.narrow} />
+            ) : (
+              <p className="quiet pad">No threads yet. Start one with +.</p>
             ))}
-          </div>
-        )}
-        {saying !== undefined && (
-          <Answers saying={saying} agents={agents ?? []} refresh={refresh} />
-        )}
-        {agents?.length === 0 &&
-          (models?.models.length === 0 ? (
-            <ConnectModelCard compact={!swipes.narrow} />
-          ) : (
-            <p className="quiet pad">No threads yet. Start one with +.</p>
-          ))}
-        <FlipScope
-          isInSight={isInSight}
-          scroller={swipes.scroller}
-          meta={meta}
-          sectionCounts={sectionCounts}
-          filterKey={filterKey}
-          selected={selected === undefined ? undefined : rowIdOf(selected)}
-          reducedMotion={reducedMotion}
-          layoutVersion={layoutVersion}
-        >
-          <MouseContext value={!swipes.narrow || mouse}>
-            <CallsContext value={calls}>
-              <WordsContext value={words}>
-                <SwipedContext value={swipes.context}>
-                  {shown.map(({ name, heading, nodes, resting }) => (
-                    <Group
-                      key={name}
-                      id={name}
-                      heading={heading}
-                      saying={saying}
-                      agents={agents ?? []}
-                      nodes={nodes}
-                      resting={resting}
-                      selected={selected}
-                      now={now}
-                      folded={folds.has(name)}
-                      onToggle={() => toggleFold(name)}
-                      onLayoutChange={bumpLayout}
-                      refresh={refresh}
-                    />
-                  ))}
-                </SwipedContext>
-              </WordsContext>
-            </CallsContext>
-          </MouseContext>
-        </FlipScope>
+          <FlipScope
+            isInSight={isInSight}
+            scroller={swipes.scroller}
+            meta={meta}
+            sectionCounts={sectionCounts}
+            filterKey={filterKey}
+            selected={selected === undefined ? undefined : rowIdOf(selected)}
+            reducedMotion={reducedMotion}
+            isTurned={isTurned}
+            layoutVersion={layoutVersion}
+          >
+            <MouseContext value={!swipes.narrow || mouse}>
+              <CallsContext value={calls}>
+                <WordsContext value={words}>
+                  <SwipedContext value={swipes.context}>
+                    {laidOut.map(({ name, heading, nodes, resting }) => (
+                      <Group
+                        key={name}
+                        id={name}
+                        heading={heading}
+                        saying={saying}
+                        agents={agents ?? []}
+                        nodes={nodes}
+                        resting={resting}
+                        isTurned={isTurned}
+                        selected={selected}
+                        now={now}
+                        folded={folds.has(name)}
+                        onToggle={() => toggleFold(name)}
+                        onLayoutChange={bumpLayout}
+                        refresh={refresh}
+                      />
+                    ))}
+                  </SwipedContext>
+                </WordsContext>
+              </CallsContext>
+            </MouseContext>
+          </FlipScope>
+          {isTurned && above}
+        </div>
         {!swipes.narrow && isAnyWorking !== undefined && !isAllClear && (
           <NappingCloud isAsleep={!isAnyWorking} />
         )}
@@ -900,6 +928,7 @@ function Group({
   agents,
   nodes,
   resting,
+  isTurned,
   selected,
   now,
   folded,
@@ -913,6 +942,7 @@ function Group({
   agents: ReadonlyArray<AgentRow>;
   nodes: ReadonlyArray<AgentNode>;
   resting: ReadonlyArray<AgentNode>;
+  isTurned: boolean;
   selected: string | undefined;
   now: number;
   folded: boolean;
@@ -921,13 +951,28 @@ function Group({
   refresh: () => Promise<void>;
 }) {
   const Listed = id === "done" ? RowsByDay : Rows;
-  const last = nodes.at(-1);
+  const quiet = useExpansion(`resting/${markOf(id)}`, selected, resting.flatMap(familyOf));
+  const over = isTurned ? (quiet.shows ? resting.at(-1) : undefined) : nodes.at(-1);
+  const under = over && dayOf(lastNews(over), new Date(now));
   const writes = useListWrites();
   const orderPins = useCallback(
-    (order: ReadonlyArray<string>) => writes.orderPins(order),
-    [writes],
+    (order: ReadonlyArray<string>) => writes.orderPins(isTurned ? order.toReversed() : order),
+    [writes, isTurned],
   );
   const pins = useRowOrder(nodes, id === "pinned" && !folded, orderPins);
+  const inactive = resting.length > 0 && (
+    <Resting
+      id={id}
+      nodes={resting}
+      under={isTurned ? undefined : under}
+      shows={quiet.shows}
+      toggle={quiet.toggle}
+      selected={selected}
+      now={now}
+      onLayoutChange={onLayoutChange}
+      refresh={refresh}
+    />
+  );
   return (
     <div className="group" data-section={id}>
       <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
@@ -953,6 +998,7 @@ function Group({
         )}
         {id === "done" && <Sweep agents={agents} nodes={[...nodes, ...resting]} />}
       </div>
+      {!folded && isTurned && inactive}
       {!folded &&
         (id === "pinned" ? (
           <Rows
@@ -968,6 +1014,7 @@ function Group({
           <Listed
             section={id}
             nodes={nodes}
+            {...(isTurned && { under })}
             selected={selected}
             now={now}
             onLayoutChange={onLayoutChange}
@@ -975,17 +1022,7 @@ function Group({
           />
         ))}
       {!folded && <Notice problem={pins.problem} />}
-      {!folded && resting.length > 0 && (
-        <Resting
-          id={id}
-          nodes={resting}
-          under={last && dayOf(lastNews(last), new Date(now))}
-          selected={selected}
-          now={now}
-          onLayoutChange={onLayoutChange}
-          refresh={refresh}
-        />
-      )}
+      {!folded && !isTurned && inactive}
     </div>
   );
 }
@@ -1045,6 +1082,8 @@ function Resting({
   id,
   nodes,
   under,
+  shows,
+  toggle,
   selected,
   now,
   onLayoutChange,
@@ -1053,13 +1092,13 @@ function Resting({
   id: SectionName;
   nodes: ReadonlyArray<AgentNode>;
   under: string | undefined;
+  shows: boolean;
+  toggle: () => void;
   selected: string | undefined;
   now: number;
   onLayoutChange: () => void;
   refresh: () => Promise<void>;
 }) {
-  const key = `resting/${markOf(id)}`;
-  const { shows, toggle } = useExpansion(key, selected, nodes.flatMap(familyOf));
   return (
     <>
       <div className="resting" data-flip-id={`resting:${id}`} data-flip-section={id}>

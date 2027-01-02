@@ -20,6 +20,10 @@ export function haul(list: HTMLElement): Haul {
   const most = list.clientHeight / 2;
   const gathers = (PX_PER_S * GATHERS_MS) / 2000;
   const steady = ((most - gathers) / PX_PER_S) * 1000;
+  const stood = list.querySelector<HTMLElement>(".threads")?.offsetHeight;
+  if (stood !== undefined) {
+    list.style.setProperty("--stood", `${stood}px`);
+  }
   list.style.marginBlockEnd = `${-most}px`;
   const animation = list.animate(
     [
@@ -42,6 +46,7 @@ export function haul(list: HTMLElement): Haul {
     stop: () => {
       animation.cancel();
       list.style.marginBlockEnd = "";
+      list.style.removeProperty("--stood");
     },
   };
 }

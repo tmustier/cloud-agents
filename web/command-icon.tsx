@@ -8,7 +8,6 @@ import { MarkChatUnreadIcon } from "@earendil-works/elanor-icons-react/mark-chat
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { SkipNextIcon } from "@earendil-works/elanor-icons-react/skip-next";
 import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
-import { SwapVertIcon } from "@earendil-works/elanor-icons-react/swap-vert";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { UndoIcon } from "@earendil-works/elanor-icons-react/undo";
 import type { ReactNode } from "react";
@@ -54,7 +53,6 @@ const ICONS = new Map<string, ReactNode>(
     new: <NewIcon />,
     next: <ArrowDownwardIcon />,
     open: <ChatIcon />,
-    order: <SwapVertIcon />,
     pin: <KeepIcon />,
     previous: <ArrowUpwardIcon />,
     profile: <ProfilesIcon />,

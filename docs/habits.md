@@ -29,6 +29,7 @@ What the page does one way for one person, where another may want it otherwise, 
 | | |
 | --- | --- |
 | `opensOnFocus` | whether the page, opened on Threads while something waits, goes on to Focus |
+| `newestAtFoot` | whether a phone lists the newest thread at the foot of Threads and of Search, and the rest above it |
 | `openedAgainMs` | how long out of sight counts as opening it again |
 | `lookedAwayMs` | how long they look away before what came meanwhile is sorted in as new |
 | `undoMs`, `undoYesMs` | how long an answer or an archive, and a yes to an approval, can be taken back |

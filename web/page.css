@@ -979,6 +979,32 @@ p.under {
   }
 }
 
+.threads {
+  display: contents;
+}
+
+.list[data-from-foot] .threads {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-block-size: var(--stood, 100%);
+}
+
+.list[data-from-foot] .threads > * {
+  flex: none;
+}
+
+/* A heading above rows that are read upwards would be out of sight for most of them. */
+.list[data-from-foot] > .scroll .group .head {
+  position: sticky;
+  inset-block-start: var(--notice, 0);
+  background: var(--semantic-color-background-canvas);
+}
+
+.list[data-from-foot] .head {
+  z-index: 2;
+}
+
 .list-cover > div {
   display: grid;
   gap: 10px;

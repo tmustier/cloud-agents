@@ -16,6 +16,10 @@ The list has no visible title; “Agents” is there for screen readers. A phone
 
 Projects appear as a sideways strip — staying in place on a phone as the list scrolls — whenever there are at least two choices, including “No project” where applicable. They come from the owner’s families in the list, newest request to the head first. Hovering or picking freezes their order, and picking a project glides it to the start of the strip. Pick again to clear; on a phone “All” stays in front of the strip and does the same. The list and `+` follow that choice; Search and the other places do not.
 
+### From the foot
+
+On a phone the list reads upwards: the newest thread of each section is its lowest row, and the sections stand in turn, so Pinned is at the foot by the thumb, Needs you above it, and Shared with you at the top. It opens at its foot, a short list rests there, and as long as the reader is there it stays there, whatever comes or goes. Higher up, the lowest row in sight holds still instead. A section’s heading is still above its rows and stays at the top of the screen while they pass; opening a section makes it grow upwards from where it stood. In Done the newest day is lowest, and the inactive ones are above the others. What the page asks above the list otherwise, such as the offer of notifications, is below it. The agents a row has started stay under it in their usual order. A wide screen reads downwards. The habit `newestAtFoot` ([habits](../../habits.md)) has a phone do so too.
+
 ### The cloud
 
 On a wide screen the cloud of the app’s icon sits at the end of the list, awake while any of the owner’s agents works and asleep otherwise; it hops as one starts. When the last thing that needed the owner is settled, a glad cloud rises from the foot of the list briefly. A phone has only the cloud in the bar, which hops instead. After an answer given in a chat, it waits until the list is back in sight.
@@ -38,7 +42,7 @@ A row opens its chat (warming the chat stream on pointer down or hover). Reading
 
 | Section in order | What qualifies |
 | --- | --- |
-| Just sent | Appears for up to 10 minutes after sending with “Choose for me”. Lists each thread that received a part, with its words and a “Change” picker to reroute a part to another thread, a new thread, or take it back. Any questions asked about threads show as answer cards above the list, each with links to the relevant threads and “Start a thread with this”. |
+| Just sent | Appears for up to 10 minutes after sending with “Choose for me”. Lists each thread that received a part, with its words and a “Change” picker to reroute a part to another thread, a new thread, or take it back. Any questions asked about threads show as answer cards above the list (below it on a phone), each with links to the relevant threads and “Start a thread with this”. |
 | Pinned | Any member pinned, unless put off with Later. |
 | Needs you | A question, approval, failure needing attention, or a missed schedule. Has a “Focus” button beside the heading. |
 | Ready | Something unread or a timed return from Later, unless a stronger mark wins. |
@@ -70,7 +74,7 @@ stateDiagram-v2
     Chat --> Chat: change agent
 ```
 
-Source: `web/agent-list.tsx`, `web/sections.ts`, `web/opened.ts`, `web/list-writes.ts`, `web/list-motion.ts`, `web/just-sent.ts`, `web/just-sent-view.tsx`, `web/pulled-cloud.tsx`, `web/startle.ts`, `web/tug.ts`, `web/haul.ts`, `web/sling.ts`, `web/fling.ts`, `web/poof.ts`, `web/drawn.ts`, `web/hooks.ts`, `web/main.tsx`, `web/news.ts`, `web/page.css`, `clients/pi-roam/shared/later.ts`, `clients/pi-roam/shared/agent-groups.ts`, `clients/pi-roam/shared/schedule-label.ts`, `test/sections.test.ts`.
+Source: `web/agent-list.tsx`, `web/foot.ts`, `web/sections.ts`, `web/opened.ts`, `web/list-writes.ts`, `web/list-motion.ts`, `web/just-sent.ts`, `web/just-sent-view.tsx`, `web/pulled-cloud.tsx`, `web/startle.ts`, `web/tug.ts`, `web/haul.ts`, `web/sling.ts`, `web/fling.ts`, `web/poof.ts`, `web/drawn.ts`, `web/hooks.ts`, `web/main.tsx`, `web/news.ts`, `web/page.css`, `clients/pi-roam/shared/later.ts`, `clients/pi-roam/shared/agent-groups.ts`, `clients/pi-roam/shared/schedule-label.ts`, `test/sections.test.ts`.
 
 ## Variants
 
@@ -80,7 +84,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/opened.ts`, `web/list-writ
 | The agent’s state | Status places the family | The head can move even when a child alone changes. |
 | Whose agent | Owned or shared | Shared has a separate section and fewer actions. |
 | Kind of agent | Parent or child, project or none | The head determines the project filter. |
-| Keys held | Tab focuses links and buttons | `J` and `K` step through rendered rows outside fields. |
+| Keys held | Tab focuses links and buttons | `J` and `K` step down and up through rendered rows outside fields. After Archive or Later the next thread is the one that counts less: below on a wide screen, above on a phone. |
 
 ## Cancel and interrupt
 

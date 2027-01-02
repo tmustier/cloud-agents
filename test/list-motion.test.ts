@@ -246,6 +246,22 @@ describe("computeScrollCompensation", () => {
     expect(computeScrollCompensation(60, 100, prev, next)).toBe(80);
     expect(computeRowMotion(200 + 80, 280, false, "done", "done")).toEqual({ kind: "none" });
   });
+
+  it("stays at the foot of a list read from there, and holds the lowest stable row in sight higher up", () => {
+    const prev = new Map([
+      measured("agent:above", 40, 100, "done"),
+      measured("agent:anchor", 200, 260, "done"),
+      measured("agent:hidden", 700, 760, "done"),
+    ]);
+    const next = new Map([
+      measured("agent:above", 40, 100, "done"),
+      measured("agent:anchor", 260, 320, "done"),
+      measured("agent:hidden", 720, 780, "done"),
+    ]);
+    const turned = { scrollerBottom: 660, foot: 900 };
+    expect(computeScrollCompensation(60, 840, prev, next, { ...turned, atFoot: true })).toBe(60);
+    expect(computeScrollCompensation(60, 0, prev, next, { ...turned, atFoot: false })).toBe(60);
+  });
 });
 
 describe("computeRowMotion", () => {
