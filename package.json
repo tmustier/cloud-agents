@@ -27,6 +27,7 @@
     "test:properties": "node scripts/check-run.ts 'PROPERTY_SECONDS=${PROPERTY_SECONDS:-20} vp test run'",
     "test:state": "npm run check:specs && node scripts/check-run.ts 'vp test run test/sandbox test/terminal test/session-queries test/runner-bridge test/approval-delivery test/approval-lifecycle test/approval-phase test/approval-alert test/connector-call test/connector-refresh test/slack-card-store test/dom/approval-signout test/sharing test/schedule test/job-lifecycle test/c3-state-machines test/speech-startup test/remote-lease test/c5-state-machines test/c7-state-machines test/dom/c7-dom-cleanup test/c8-state-machines test/dom/c8-suggestions test/c9-state-machines test/dom/c9-web-fixes test/voice-state-machines test/dom/c11-gestures-motion test/c12-state-machines test/dom/desktop-session test/slack-bridge test/replies test/watchdog test/timeline test/drafts test/turn-outcome test/run-control test/ask-set'",
     "page:cost": "node scripts/page-cost.mjs",
+    "server:cost": "node scripts/server-cost.mjs",
     "test:offline": "node scripts/check-run.ts 'node scripts/test-offline.mjs'",
     "speed:page": "node scripts/page-speed.ts",
     "test:ui": "node scripts/check-run.ts 'node scripts/test-ui.mjs'",
