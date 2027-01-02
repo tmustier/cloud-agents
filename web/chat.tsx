@@ -2476,6 +2476,11 @@ export function Chat({
                 fallback={
                   <section className="shell-page" aria-label="Terminal">
                     <PanelHead title="Terminal" />
+                    <div className="terminal-place">
+                      <div className="terminal-note" role="status">
+                        <Loading says="Starting the shell…" />
+                      </div>
+                    </div>
                   </section>
                 }
               >

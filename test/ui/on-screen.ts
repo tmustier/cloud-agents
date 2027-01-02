@@ -51,7 +51,9 @@ export function wrongScreen(document: Document, window: Window): string | null {
         ? "portal"
         : page.view === "agents"
           ? "started-page"
-          : page.view;
+          : page.view === "terminal"
+            ? "shell-page"
+            : page.view;
   if (panel !== undefined) {
     return has(`main > .agent > .beside-slot .${panel}`);
   }

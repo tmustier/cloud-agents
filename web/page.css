@@ -240,6 +240,33 @@ main {
   min-inline-size: 0;
 }
 
+/* As dark as most terminals are, whatever the rest of the page is, as programs pick their colours for that. */
+.shell-page {
+  --surface: #14151a;
+
+  color-scheme: dark;
+  background: var(--surface);
+  color: var(--semantic-color-text-primary);
+}
+
+.terminal-place {
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.terminal-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+}
+
 main > :not(.list) {
   display: none;
 }
