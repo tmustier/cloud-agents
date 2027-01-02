@@ -1336,7 +1336,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         redirect: "manual",
       });
     };
-    expect(await (await signIn("unticked")).text()).toContain("tick that box");
+    expect(await (await signIn("unticked")).text()).toContain("tick the box that allows it");
     await gmailIs({ sender: null });
     const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
     await settings.during(async () => {
