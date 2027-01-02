@@ -63,11 +63,26 @@ const KIND_OF_FOCUSED = `function () {
   return this.matches("input, textarea") || this.isContentEditable ? "field" : "other";
 }`;
 
-// Set on each field, as a page's security policy can block a style element. Chrome keeps what a field holds in its session
+// Some payment fields write their own style attribute again as they format a number or lose the cursor, or put another
+// field in place of the first, which a sheet outlasts. It is made this way as a page's security policy can block a style
+// element. In a frame of another site all fields are masked: it holds a payment form, and what an agent filled in itself is
+// in its snapshot. Chrome keeps what a field holds in its session
 // files, to restore tabs, unless the field has autocomplete off.
-const HIDE_FILLED = `globalThis.changedFields().filter((field) => {
+const KEEP_MASKED = `function (field, isAlone) {
+  const root = field.getRootNode();
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(
+    (isAlone ? "input, textarea, [contenteditable], " : "") +
+      "[data-typed-secret] { -webkit-text-security: disc !important; }",
+  );
+  root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+  field.setAttribute("data-typed-secret", "");
   field.style.setProperty("-webkit-text-security", "disc", "important");
   field.setAttribute("autocomplete", "off");
+}`;
+
+const hideFilledIn = (isAlone) => `globalThis.changedFields().filter((field) => {
+  (${KEEP_MASKED})(field, ${isAlone});
   return getComputedStyle(field).webkitTextSecurity !== "disc";
 }).length`;
 
@@ -76,9 +91,8 @@ const CLEAR_FILLED = `globalThis.changedFields().forEach((field) => {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 })`;
 
-const MASK_FIELD = `function () {
-  this.style.setProperty("-webkit-text-security", "disc", "important");
-  this.setAttribute("autocomplete", "off");
+const MASK_FIELD = `function (isAlone) {
+  (${KEEP_MASKED})(this, isAlone);
   return getComputedStyle(this).webkitTextSecurity === "disc";
 }`;
 
@@ -107,7 +121,7 @@ async function cardNumberFields(chrome, frames) {
 async function hideFilled(chrome, frames) {
   let isHidden = true;
   for (const frame of frames) {
-    const shown = await evaluate(chrome, frame, HIDE_FILLED).then(
+    const shown = await evaluate(chrome, frame, hideFilledIn(frame.isAlone)).then(
       ({ value }) => value,
       () => 0,
     );
@@ -196,6 +210,9 @@ await inChrome(async (chrome, { site, wholeCard, ticket, check, expectedFrameHos
   const page = await pageOf(chrome, site);
   const frames = await framesOf(chrome, page.sessionId);
   const on = hostOf(page.url);
+  for (const frame of frames) {
+    frame.isAlone = hostOf(frame.url) !== on;
+  }
   if (wholeCard) {
     const fields = await cardNumberFields(chrome, frames);
     const primaryHost = hostOf(fields[0].frame.url);
@@ -235,12 +252,15 @@ await inChrome(async (chrome, { site, wholeCard, ticket, check, expectedFrameHos
       `The focused field frame (${fieldHost}) does not match the approved host (${allowedHost}), so nothing was typed.`,
     );
   }
-  if (!(await ask(chrome, field.frame, field.objectId, MASK_FIELD))) {
+  if (!(await ask(chrome, field.frame, field.objectId, MASK_FIELD, field.frame.isAlone))) {
     throw new Refusal(
       "This page would show the value on screen, so nothing was typed. Ask your owner to fill it in in the desktop.",
     );
   }
+  await evaluate(chrome, field.frame, REMEMBER_FIELDS);
   const { text } = await redeemed(ticket);
   await chrome.send("Input.insertText", { text }, page.sessionId);
+  await setTimeout(SETTLE_MS);
+  await hideFilled(chrome, [field.frame]);
   return `Typed into the field with the cursor on ${on}. It shows as dots.`;
 });

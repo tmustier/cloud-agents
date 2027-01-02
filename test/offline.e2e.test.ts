@@ -1781,6 +1781,77 @@ describe("the Worker and its page, without containers and with a stand-in model"
     service.close();
   });
 
+  it("keeps a typed secret as dots in a payment field that writes its style anew and then makes way for another", async () => {
+    const number = "4111111111111111";
+    const service = createWebServer((asked, answer) => {
+      const url = new URL(asked.url ?? "/", `http://${asked.headers.host}`);
+      if (url.pathname.startsWith("/typed/")) {
+        answer.end(JSON.stringify({ text: number }));
+        return;
+      }
+      answer.setHeader("content-type", "text/html");
+      answer.end(
+        url.hostname === "pay.localhost"
+          ? `<body style="margin:0"><input style="width:280px;height:40px"><script>
+              const style = "width:280px;height:40px;color:green";
+              const field = document.querySelector("input");
+              field.addEventListener("input", () => {
+                field.value = field.value.replaceAll(/(.{4})(?=.)/g, "$1 ");
+                field.style.cssText = style;
+              });
+              field.addEventListener("blur", () => {
+                const next = document.createElement("input");
+                next.value = field.value;
+                next.style.cssText = style;
+                field.replaceWith(next);
+                next.id = "next";
+              });
+              setInterval(() => {
+                const shown = document.querySelector("input");
+                parent.postMessage([shown.id, shown.value.length, getComputedStyle(shown).webkitTextSecurity].join(" "), "*");
+              }, 20);
+            </script>`
+          : `<body style="margin:0"><iframe src="http://pay.localhost:${url.port}/" style="border:0;width:300px;height:60px"></iframe>
+            <button onclick="this.focus()">Next</button>
+            <script>addEventListener("message", ({ data }) => { window.told = data; });</script>`,
+      );
+    });
+    await new Promise<void>((resolve) => {
+      service.listen(0, "127.0.0.1", resolve);
+    });
+    const address = service.address();
+    const port = typeof address === "object" ? address?.port : undefined;
+    const library = scriptNamed("sandbox-chrome.mjs")
+      .replace("http://127.0.0.1:9222", await chromeAddress())
+      .replace("https://environment.cloud-agents.internal", `http://127.0.0.1:${port}`);
+    const script = scriptNamed("type-secret.mjs").replace(
+      '"./sandbox-chrome.mjs"',
+      JSON.stringify(`data:text/javascript,${encodeURIComponent(library)}`),
+    );
+    const page = await openInChrome(`http://shop.localhost:${port}/`, { width: 600, height: 400 });
+    const tells = (what: string) =>
+      vi.waitUntil(async () => (await page.run("window.told")).value === what, WAIT);
+    await tells(" 0 none");
+    await page.pressAt("iframe", 20);
+    const run = spawn(process.execPath, ["--input-type=module", "-e", script]);
+    run.stdin.end(
+      JSON.stringify({
+        site: "shop.localhost",
+        wholeCard: false,
+        ticket: "t",
+        expectedFrameHost: "pay.localhost",
+      }),
+    );
+    const [said, problem] = await Promise.all([text(run.stdout), text(run.stderr)]);
+    expect(said + problem).toBe(
+      "Typed into the field with the cursor on shop.localhost. It shows as dots.\n",
+    );
+    await tells(" 19 disc");
+    await page.pressAt("button", 5);
+    await tells("next 19 disc");
+    service.close();
+  });
+
   it("takes Back or Send as the email opens, never Send as it closes", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     const id = await gmailCall("send_message", {

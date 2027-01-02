@@ -141,10 +141,15 @@ export async function evaluate(chrome, frame, expression) {
   return result;
 }
 
-export async function ask(chrome, frame, objectId, functionDeclaration) {
+export async function ask(chrome, frame, objectId, functionDeclaration, argument) {
   const { result } = await chrome.send(
     "Runtime.callFunctionOn",
-    { objectId, functionDeclaration, returnByValue: true },
+    {
+      objectId,
+      functionDeclaration,
+      arguments: [{ value: argument }],
+      returnByValue: true,
+    },
     frame.sessionId,
   );
   return result.value;
