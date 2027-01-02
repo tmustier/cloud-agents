@@ -126,6 +126,28 @@ describe("judging a run", () => {
     expect(verdictWith({ replies: ["Yes, I'll release it"] })?.replies).toEqual([]);
   });
 
+  it("asks whether a short answer is only a note on the way, of an agent that goes on by itself", async () => {
+    const asked: Array<string> = [];
+    const verdict = async (answer: string, goesOn: boolean, needsAnswer = false) =>
+      await judge(
+        async (context) => {
+          asked.push(context.systemPrompt ?? "");
+          return said(JSON.stringify({ needsAnswer, status: "Tests run", midway: true }));
+        },
+        { ...EXCHANGE, answer, goesOn },
+      );
+    expect((await verdict("S3 is still running.", true)).isMidway).toBe(true);
+    expect((await verdict("S3 is still running. Merge?", true, true)).isMidway).toBeUndefined();
+    await verdict("S3 is still running.", false);
+    await verdict("What I changed. ".repeat(100), true);
+    expect(asked.map((prompt) => prompt.includes('"midway": boolean'))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
   it("keeps the status on one short line", () => {
     const verdict = parseVerdict(JSON.stringify({ needsAnswer: true, status: "a ".repeat(200) }));
     expect(verdict?.line?.length).toBeLessThanOrEqual(120);

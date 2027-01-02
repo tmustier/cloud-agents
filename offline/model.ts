@@ -37,7 +37,7 @@ export async function answerModel(request: Request): Promise<Response> {
     observed(body["messages"]) ??
     named(body["messages"]) ??
     refreshed(body["messages"]) ??
-    judged(body["messages"]) ??
+    judged(body["messages"], JSON.stringify(body["system"] ?? "")) ??
     suggested(body["messages"]) ??
     sorted(body["messages"]) ??
     told(body) ??
@@ -151,15 +151,16 @@ function refreshed(messages: ReadonlyArray<unknown>): Turn | undefined {
 }
 
 /**
- * What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open.
+ * What a model says of an ended run: that an answer with a question mark at its end asks, that an open one stays open, and
+ * that one about what is still running is a note on the way.
  */
-function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
+function judged(messages: ReadonlyArray<unknown>, system: string): Turn | undefined {
   const [asked = ""] = messages.flatMap(blocks).map(textOf);
   const answer = /<answer>\n([\s\S]*)\n<\/answer>/.exec(asked)?.[1];
   const needsAnswer = answer?.endsWith("?") === true;
   if (
     answer === undefined ||
-    (!needsAnswer && !asked.includes("<open_question>") && !/building/i.test(answer))
+    (!needsAnswer && !asked.includes("<open_question>") && !/building|still running/i.test(answer))
   ) {
     return undefined;
   }
@@ -172,6 +173,7 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
       needsAnswer,
       yesNo: needsAnswer,
       stillOpen: true,
+      ...(system.includes("midway: ") && { midway: answer.includes("still running") }),
     }),
   };
 }

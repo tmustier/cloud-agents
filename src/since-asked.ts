@@ -103,11 +103,12 @@ function answerIn(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | undefi
 /**
  * Reads a conversation from its newest entry back to the last message from a person, and a few messages further when
  * nothing since then can be seen. A helper's work is asked for by another agent, so there that agent's message counts
- * too.
+ * too. What it said after `newsThrough` is no news, and so not the answer.
  */
 export async function sinceAsked(
   newestFirst: AsyncIterable<TimelineEntry>,
   isHelper: boolean,
+  newsThrough = Number.POSITIVE_INFINITY,
 ): Promise<SinceAsked> {
   const spoken: Array<TimelineEntry> = [];
   const sent = new Sends();
@@ -117,7 +118,7 @@ export async function sinceAsked(
   for await (const entry of newestFirst) {
     const isAsk = isPerson(entry) || (isHelper && entry.source === "agent");
     if (asked === undefined) {
-      if (entry.role === "user" || isRunsEnd(entry)) {
+      if (entry.role === "user" || (isRunsEnd(entry) && entry.id <= newsThrough)) {
         spoken.unshift(entry);
       }
       sent.add(entry);

@@ -285,7 +285,7 @@ export function writeReport(
            WHEN ? > COALESCE(pending_approvals, 0) THEN ?
            WHEN ? AND (said_through IS NOT ? OR COALESCE(needs_answer, 0) = 0 AND status IS NOT 'failed') THEN ?
            ELSE 0 END) AS needs_at,
-         CASE WHEN ? AND said_through IS NOT ? THEN ? ELSE said_at END AS said_at,
+         CASE WHEN ? AND (said_through IS NOT ? OR owed IS NOT 1 OR quiet_since IS NOT NULL) THEN ? ELSE said_at END AS said_at,
          ? AS said_through, ? AS quiet_since, ? AS owed, ? AS needs_answer, ? AS replies, ? AS asks, ? AS topics, ? AS plan,
          ? AS retry,
          CASE WHEN ? THEN NULL ELSE archived_at END AS archived_at

@@ -12,8 +12,8 @@ import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
 import { isBack, isPutOff, returnAt } from "../clients/pi-roam/shared/later.ts";
 import { needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
 import { awaitedBy } from "../clients/pi-roam/shared/awaited.ts";
+import { isOwnWork } from "../clients/pi-roam/shared/schedule-label.ts";
 import { moveOf } from "../clients/pi-roam/shared/whose-move.ts";
-import { isOwnWork } from "./scheduled.ts";
 
 /**
  * The list's sections in their order: by whose move it is, as `whose-move.ts` has it, and what stands apart from that.

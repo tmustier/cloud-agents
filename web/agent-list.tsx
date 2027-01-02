@@ -37,7 +37,12 @@ import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
 import { isBack } from "../clients/pi-roam/shared/later.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import { missedIn, needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
-import { receiptOf, runWords, toldRun } from "../clients/pi-roam/shared/schedule-label.ts";
+import {
+  isOwnWork,
+  receiptOf,
+  runWords,
+  toldRun,
+} from "../clients/pi-roam/shared/schedule-label.ts";
 import { askLine, askView } from "../src/ask-view.ts";
 import { useListWrites } from "./list-writes.ts";
 import type { Models } from "./api.ts";
@@ -71,7 +76,7 @@ import { NotificationsOffer } from "./notifications.tsx";
 import { AppLinks, CloudButton, MenuMoodContext, PlaceLinks } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
-import { isOwnWork, lookWords } from "./scheduled.ts";
+import { lookWords } from "./scheduled.ts";
 import { glidesUnderFinger } from "./row-glide.ts";
 import { RowLine } from "./row-line.tsx";
 import type { RowGlide } from "./row-glide.ts";

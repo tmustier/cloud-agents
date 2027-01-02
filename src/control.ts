@@ -36,7 +36,10 @@ import type { DurableObjectCapability, WSMessage } from "agents/lifecycle";
 import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
 import { listOrder } from "../clients/pi-roam/shared/list-update.ts";
 import { matching } from "../clients/pi-roam/shared/agent-groups.ts";
+import { awaitedBy } from "../clients/pi-roam/shared/awaited.ts";
 import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
+import { isOwnWork } from "../clients/pi-roam/shared/schedule-label.ts";
+import { isRunnerWatch } from "../clients/pi-roam/shared/watch-label.ts";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
@@ -5250,12 +5253,29 @@ export class Control extends DurableObject<Env> {
       .filter(({ watches, schedules = [] }) => watches.length + schedules.length > 0)
       .sort((a, b) => b.createdAt - a.createdAt)
       .map(({ name }) => name);
-    return { members, ends: archiveEnds(family), waiting };
+    return { family, members, ends: archiveEnds(family), waiting };
   }
 
   /** Whether a watch, a schedule or an agent below it that is at work may still wake `id`. */
   mayWake(owner: string, id: string): boolean {
     return this.archivePlan(owner, id).waiting.length > 0 || this.isWorkBelow(owner, id);
+  }
+
+  /**
+   * Whether `id` is in the middle of work that will wake it by itself: its command, a look at it soon, GitHub, or an
+   * agent below it. A runner isn't such a wait, as it may be its owner who has to bring that back.
+   */
+  goesOn(owner: string, id: string): boolean {
+    const { family, members } = this.archivePlan(owner, id);
+    const now = { updatedAt: Date.now() };
+    return (
+      members.some((member) => member.id !== id && member.busy) ||
+      family.some(
+        ({ watches, schedules = [] }) =>
+          awaitedBy({ watches }).watches.some((url) => !isRunnerWatch(url)) ||
+          schedules.some((row) => isOwnWork(now, row)),
+      )
+    );
   }
 
   /** Whether an agent that `id` started, or one of theirs, is at work. */

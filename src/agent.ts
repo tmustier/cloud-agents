@@ -769,7 +769,7 @@ Plan: for work of three steps or more, call plan with its steps before you begin
 
 Several topics: when this conversation holds more than one thing your owner may come back to, what they put off included, keep where_it_stands up to date. They read it to pick up where they left off, instead of asking you.
 
-Nothing to say: ending a turn just to wait with ${NO_REPLY} leaves the last answer in place, without a new unread mark. When GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, ${NO_REPLY} is all that your last message says. A line of status before it, such as what you still wait for, is dropped: they see that you were woken and what you wait for, and are not called back to a conversation without news. What they do need to know goes without ${NO_REPLY}. A question you asked before stays open for them.
+Nothing to say: ending a turn just to wait with ${NO_REPLY} leaves the last answer in place, without a new unread mark. When GitHub, a schedule, a Worker, the watchdog or another agent wakes you and there is nothing your owner needs to know or do, ${NO_REPLY} is all that your last message says. A line of status before it, such as what you still wait for, is dropped: they see that you were woken and what you wait for, and are not called back to a conversation without news. What they do need to know goes without ${NO_REPLY}. A question you asked before stays open for them.
 
 Reactions: when all you say is one emoji, such as 👍, this conversation shows it on the message it answers, like a reaction in a chat app, instead of an answer below it. That works between steps, where it tells whoever wrote that you took in their message, and as the end of a turn, where it leaves no unread mark and alerts nobody. It fits a message that needs no words back, such as an update; from the emoji alone nobody can tell whether work is done.
 
@@ -1867,12 +1867,8 @@ export class Agent extends DurableObject<Env> {
           context,
         );
         const clearViews = () => {
-          this.#viewsGeneration++;
           this.#lastSaid.clear();
-          this.#sinceAsked.clear();
-          if (this.ctx.storage.kv.get(SINCE_ASKED_KEY) !== undefined) {
-            this.ctx.storage.kv.delete(SINCE_ASKED_KEY);
-          }
+          this.#clearSinceAsked();
         };
         let lastFailure: number | undefined;
         const rememberFailure = (
@@ -7208,6 +7204,14 @@ export class Agent extends DurableObject<Env> {
     return this.#sinceAsked.get();
   }
 
+  #clearSinceAsked(): void {
+    this.#viewsGeneration++;
+    this.#sinceAsked.clear();
+    if (this.ctx.storage.kv.get(SINCE_ASKED_KEY) !== undefined) {
+      this.ctx.storage.kv.delete(SINCE_ASKED_KEY);
+    }
+  }
+
   readonly #sinceAsked = new EntryView(async () => {
     const cached = this.ctx.storage.kv.get<CachedSinceAsked>(SINCE_ASKED_KEY);
     if (cached !== undefined && cached.revision === REVISION) {
@@ -7215,9 +7219,11 @@ export class Agent extends DurableObject<Env> {
     }
     const record = this.ctx.storage.kv.get<AgentRecord>("record");
     const isHelper = record?.parentId !== undefined;
+    const outcome = settledOutcomeOf(this.#turn());
+    const newsThrough = outcome?.isMidway === true && outcome.owed ? outcome.quietSince : undefined;
     const coldGeneration = this.#viewsGeneration;
     const cold = await this.#withColdStorage(({ entries }) =>
-      sinceAsked(toTimelineEntryStream(this.#entriesBackFrom(entries)), isHelper),
+      sinceAsked(toTimelineEntryStream(this.#entriesBackFrom(entries)), isHelper, newsThrough),
     );
     if (cold.ok) {
       if (coldGeneration === this.#viewsGeneration && this.#submissions === undefined) {
@@ -7226,7 +7232,11 @@ export class Agent extends DurableObject<Env> {
       return cold.value;
     }
     const warmGeneration = this.#viewsGeneration;
-    const value = await sinceAsked(toTimelineEntryStream(this.#entriesBack()), isHelper);
+    const value = await sinceAsked(
+      toTimelineEntryStream(this.#entriesBack()),
+      isHelper,
+      newsThrough,
+    );
     if (warmGeneration === this.#viewsGeneration) {
       this.#writeSinceAskedCache(value);
     }
@@ -8099,7 +8109,7 @@ export class Agent extends DurableObject<Env> {
     ) {
       return;
     }
-    const { carry } = startTurn.phase;
+    const { carry, goesOn } = startTurn.phase;
     const { answer } = await this.#lastSaid.get();
     const initialAsks = openAsksOf(kv);
     const hadAsksAtEnd = initialAsks.length > 0;
@@ -8122,7 +8132,7 @@ export class Agent extends DurableObject<Env> {
           };
     };
     const commitVerdict = async (
-      verdict: Omit<Verdict, "title" | "isStillOpen">,
+      verdict: Omit<Verdict, "title" | "isStillOpen" | "isMidway">,
       title: string | undefined,
       isStillOpen: boolean | undefined,
       recoveredRun: ActiveRun | undefined,
@@ -8155,6 +8165,35 @@ export class Agent extends DurableObject<Env> {
       await this.#report(record);
       this.#startSuggesting(record);
     };
+    const commitQuiet = async (
+      said: string,
+      more: Pick<
+        Extract<TurnEvent, { kind: "quietSettled" }>,
+        "refreshedLine" | "isMidway" | "isStillOpen"
+      >,
+      title?: string,
+    ) => {
+      if ((await this.#state()).busy) {
+        return;
+      }
+      const { changed } = this.#applyTurn({
+        kind: "quietSettled",
+        runAt: run.at,
+        endedThrough: ended.through,
+        answer: said,
+        ...more,
+        currentAsks: openAsksOf(kv),
+      });
+      if (changed) {
+        if (more.isMidway === true) {
+          this.#clearSinceAsked();
+        }
+        await this.#takeTitle(title);
+        await this.#report(record);
+        this.#suggestHeld(record);
+      }
+    };
+    const asksSince = (at: number) => openAsksOf(kv).some((ask) => ask.at >= at);
     if (answer !== undefined && this.#quietIn(answer, run) !== undefined) {
       const undone =
         answer.text === NO_REPLY && !hadAsksAtEnd && carry?.unjudged === undefined
@@ -8181,7 +8220,7 @@ export class Agent extends DurableObject<Env> {
         if (prior !== undefined) {
           const open = hadAsksAtEnd ? undefined : this.#turn().openQuestion;
           const complete = await completeFor(prior.message);
-          const { title, isStillOpen, ...judged } = await judge(complete, {
+          const { title, isStillOpen, isMidway, ...judged } = await judge(complete, {
             first: isUnnamed(record) ? record.task : undefined,
             asked:
               carry?.unjudged === undefined
@@ -8190,12 +8229,25 @@ export class Agent extends DurableObject<Env> {
             answer: prior.text,
             open,
             truncated: prior.message.stopReason === "length",
+            goesOn,
           });
           let line = judged.line;
           if (answer.text === NO_REPLY && run.source === "webhook" && line !== undefined) {
             line = await refreshLine(complete, line, run.text);
           }
           const unjudged = carry?.unjudged;
+          if (isMidway === true && !asksSince(unjudged?.at ?? 0)) {
+            await commitQuiet(
+              answer.text,
+              {
+                isMidway,
+                ...(line !== undefined && { refreshedLine: line }),
+                ...(isStillOpen !== undefined && { isStillOpen }),
+              },
+              title,
+            );
+            return;
+          }
           const recoveredRun: ActiveRun | undefined =
             unjudged === undefined
               ? undefined
@@ -8230,31 +8282,38 @@ export class Agent extends DurableObject<Env> {
           run.text,
         );
       }
-      if ((await this.#state()).busy) {
-        return;
-      }
-      const { changed } = this.#applyTurn({
-        kind: "quietSettled",
-        runAt: run.at,
-        endedThrough: ended.through,
-        answer: answer.text,
-        ...(refreshedLine !== undefined && { refreshedLine }),
-        currentAsks: openAsksOf(kv),
-      });
-      if (changed) {
-        await this.#report(record);
-        this.#suggestHeld(record);
-      }
+      await commitQuiet(answer.text, { ...(refreshedLine !== undefined && { refreshedLine }) });
       return;
     }
     const open = hadAsksAtEnd ? undefined : this.#turn().openQuestion;
-    const { title, isStillOpen, ...judged } = await judge(await completeFor(answer?.message), {
-      first: isUnnamed(record) ? record.task : undefined,
-      asked: askedOf(run.text, run.source),
-      answer: answer?.text ?? "",
-      open,
-      truncated: answer?.message.stopReason === "length",
-    });
+    const { title, isStillOpen, isMidway, ...judged } = await judge(
+      await completeFor(answer?.message),
+      {
+        first: isUnnamed(record) ? record.task : undefined,
+        asked: askedOf(run.text, run.source),
+        answer: answer?.text ?? "",
+        open,
+        truncated: answer?.message.stopReason === "length",
+        goesOn,
+      },
+    );
+    if (
+      answer !== undefined &&
+      isMidway === true &&
+      carry?.unjudged === undefined &&
+      !asksSince(run.at)
+    ) {
+      await commitQuiet(
+        answer.text,
+        {
+          isMidway,
+          ...(judged.line !== undefined && { refreshedLine: judged.line }),
+          ...(isStillOpen !== undefined && { isStillOpen }),
+        },
+        title,
+      );
+      return;
+    }
     await commitVerdict(judged, title, isStillOpen, undefined, answer?.text ?? "", run.at);
   }
 
@@ -8270,7 +8329,8 @@ export class Agent extends DurableObject<Env> {
   }
 
   #suggestHeld(record: AgentRecord): void {
-    if (settledOutcomeOf(this.#turn())?.repliesHeld === true) {
+    const outcome = settledOutcomeOf(this.#turn());
+    if (outcome?.repliesHeld === true && outcome.isMidway !== true) {
       this.#startSuggesting(record);
     }
   }
@@ -8295,10 +8355,28 @@ export class Agent extends DurableObject<Env> {
     if (record === undefined || activeRunOf(this.#turn()) !== undefined) {
       return;
     }
+    await this.#tellIfOver(record);
     this.#suggestHeld(record);
     if (record.parentId !== undefined) {
       await exports.Agent.getByName(record.parentId).helperRested();
     }
+  }
+
+  /** A helper can end without a word, which wakes nobody: what was said while it worked is then the last there is. */
+  async #tellIfOver(record: AgentRecord): Promise<void> {
+    const through = settledOutcomeOf(this.#turn())?.through;
+    const control = this.#controlFor(record.owner);
+    if (
+      settledOutcomeOf(this.#turn())?.isMidway !== true ||
+      (await control.goesOn(record.owner, record.id)) ||
+      settledOutcomeOf(this.#turn())?.through !== through ||
+      !this.#applyTurn({ kind: "waitEnded" }).changed
+    ) {
+      return;
+    }
+    this.#clearSinceAsked();
+    await this.#report(record);
+    await control.markSeen(record.owner, record.id, 0);
   }
 
   /** Has the agent's own model write what its owner may want to send next, where the answer to them leaves that open. */
@@ -8374,6 +8452,14 @@ export class Agent extends DurableObject<Env> {
     const carry = "carry" in phase ? phase.carry : undefined;
     const isNews = carry?.unjudged === undefined && saidInRun(said, run, carry?.before?.outcome);
     const quiet = isNews ? undefined : this.#quietIn(answer, run);
+    const mayBeMidway =
+      run.owed || carry?.unjudged?.owed === true || carry?.before?.outcome.isMidway === true;
+    const goesOn =
+      end === "answered" &&
+      mayBeMidway &&
+      (await this.#controlFor(record.owner)
+        .goesOn(record.owner, record.id)
+        .catch(() => false));
     const { effects } = this.ctx.storage.transactionSync(() => {
       if (end === "aborted") {
         applyAskSet(this.ctx.storage.kv, { kind: "aborted" });
@@ -8383,6 +8469,7 @@ export class Agent extends DurableObject<Env> {
         end,
         through,
         ...(quiet !== undefined && { quiet }),
+        goesOn,
         isChild: record.parentId !== undefined,
         now: Date.now(),
       });

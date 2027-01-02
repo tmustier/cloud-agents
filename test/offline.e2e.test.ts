@@ -3202,6 +3202,87 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(last?.["text"]).toBe(report);
   });
 
+  it("keeps a note on the way out of Focus while the work goes on, and shows it when that ends without another word", async () => {
+    const wait = { action: "add", in_minutes: 30, message: "Look again" };
+    const id = await start(`/schedule ${JSON.stringify(wait)}`);
+    await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
+    const report = await agent(id);
+    const notes = async (note: string, more: string = `/reply ${JSON.stringify(note)}`) => {
+      await fromGitHub(id, `The checks ended\n${more}`);
+      await vi.waitFor(async () => {
+        const now = await agent(id);
+        expect(now).toMatchObject({ status: "idle", activity: note });
+        expect(Number(now?.["saidThrough"])).toBeGreaterThan(Number(report?.["saidThrough"]));
+      }, WAIT);
+      return await agent(id);
+    };
+
+    const first = "Postgres passes 288 of 290. S3 is still running.";
+    expect(await notes(first)).toMatchObject({ unread: true, saidAt: report?.["saidAt"] });
+    const focus = await openPage("/focus");
+    await focus.during(async () => {
+      await focus.shows("It returned");
+      expect(
+        (await focus.page.run("document.querySelector('.focus-card').innerText")).value,
+      ).not.toContain(first);
+    });
+
+    const through = Number((await agent(id))?.["saidThrough"]);
+    await worker.api("POST", `/agents/${id}/seen`, { through });
+    const second = "S3 passes as well. The disk is still running.";
+    const read = await notes(second);
+    expect(read?.["unread"]).toBeUndefined();
+    expect(read?.["saidAt"]).toBe(report?.["saidAt"]);
+    const { page, shows, during } = await openPage("/focus");
+    await during(async () => {
+      await shows("All clear");
+      expect((await page.run("document.querySelector('.focus-card')")).value).toBeNull();
+    });
+
+    await fromGitHub(id, 'Nothing is left\n/schedule {"action":"stop"}\n/quiet');
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ unread: true, activity: second }),
+      WAIT,
+    );
+    expect(Number((await agent(id))?.["saidAt"])).toBeGreaterThan(Number(report?.["saidAt"]));
+    const over = await openPage("/focus");
+    await over.during(() => over.shows(second));
+  });
+
+  it("shows a note on the way once the helper it was about has ended without a word", async () => {
+    const parent = await start('/agent_start {"task":"Say cheese"}');
+    const helper = await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"],
+      WAIT,
+    );
+    await says(parent, "assistant", "finished operation task:");
+    await vi.waitFor(
+      async () => expect(await agent(parent)).toMatchObject({ status: "idle", unread: true }),
+      WAIT,
+    );
+    const through = Number((await agent(parent))?.["saidThrough"]);
+    await worker.api("POST", `/agents/${parent}/seen`, { through });
+
+    const note = "The helper is still running.";
+    const text = `${mail("helper@example.com")}\n/quiet`;
+    await fromGitHub(
+      parent,
+      `/agent_send ${JSON.stringify({ id: helper, text })}\n/reply ${JSON.stringify(note)}`,
+    );
+    const key = await approval(String(helper));
+    await vi.waitFor(async () => {
+      const now = await agent(parent);
+      expect(now).toMatchObject({ status: "idle", activity: note });
+      expect(now?.["unread"]).toBeUndefined();
+    }, WAIT);
+    await decline(key, "not today");
+    await says(String(helper), "assistant", "NO_REPLY");
+    await vi.waitFor(
+      async () => expect(await agent(parent)).toMatchObject({ unread: true, activity: note }),
+      WAIT,
+    );
+  });
+
   it("keeps an answer as news when news that was queued behind it leaves nothing to add", async () => {
     const newsBehind = async (id: string) => {
       const waiting = await approval(id);

@@ -159,6 +159,27 @@ export function isOwnCheck(
 	);
 }
 
+// agent-default (not a user rule): 2026-12-28 — an unnamed job that runs this often, and for less than a day so far, is an agent's own check.
+const OFTEN_MINUTES = 60;
+// agent-default (not a user rule): 2026-12-29 — how soon a thread that looks again by itself is still at work, not scheduled; its owner agreed to an hour.
+const SOON_MS = 3_600_000;
+
+/** Whether a job is an agent looking in on work it is in the middle of, so that its thread is still at work. */
+export function isOwnWork(
+	{ updatedAt }: { readonly updatedAt: number },
+	{ name, time, runs, nextAt, isPaused, isCommand }: ScheduleRow,
+): boolean {
+	if (isCommand === true) return true;
+	if ("once" in time) return nextAt - updatedAt <= SOON_MS;
+	return (
+		name === undefined &&
+		isPaused !== true &&
+		"everyMinutes" in time &&
+		time.everyMinutes < OFTEN_MINUTES &&
+		(runs?.all ?? 0) * time.everyMinutes < DAY_MINUTES
+	);
+}
+
 /** Whether a run that was due has not come to anything: no result was kept, long after it should have one. */
 export function isMissed(row: ScheduleRow, now: number): boolean {
 	return now >= missedAt(row);

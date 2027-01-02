@@ -13,7 +13,7 @@ import {
   transitionTurn,
   writeTurnState,
 } from "../src/turn-outcome.ts";
-import type { TurnState } from "../src/turn-outcome.ts";
+import type { TurnEvent, TurnState } from "../src/turn-outcome.ts";
 import { fc } from "./property.ts";
 
 function memoryKv() {
@@ -638,4 +638,131 @@ it("holds suggested replies while helpers work, across quiet wakes, until some a
     expect(settledOutcomeOf(said)?.repliesHeld).toBeUndefined();
   }
   expect(settledOutcomeOf(endedFrom(held, 30, 12, true))).toBeUndefined();
+});
+
+const after = (state: TurnState, events: ReadonlyArray<TurnEvent>): TurnState =>
+  events.reduce((now, event) => transitionTurn(now, event).state, state);
+
+const isOwed = (state: TurnState): boolean => reportProjectionOf(state).owed === true;
+
+type Said = "report" | "note" | "nothing";
+
+it("has a note on the way change nothing that is unread until nothing wakes the agent any more, and then is news", async () => {
+  await fc.assert(
+    fc.property(
+      fc.array(
+        fc.record({
+          said: fc.constantFrom<Said>("report", "note", "nothing"),
+          goesOn: fc.boolean(),
+          byOwner: fc.boolean(),
+        }),
+        { minLength: 1, maxLength: 8 },
+      ),
+      fc.boolean(),
+      (runs, endsUnheard) => {
+        let state: TurnState = INITIAL_TURN_STATE;
+        let at = 0;
+        let isNoteHeld = false;
+        let unread: number | undefined;
+        for (const { said, goesOn, byOwner } of runs) {
+          at += 10;
+          if (byOwner) {
+            unread = undefined;
+            isNoteHeld = false;
+          }
+          state = after(state, [
+            { kind: "runStarted", text: "", owed: true, byOwner, at },
+            {
+              kind: "runEnded",
+              end: "answered",
+              through: at,
+              ...(said === "nothing" && { quiet: NO_REPLY }),
+              goesOn,
+              isChild: false,
+              now: at + 1,
+            },
+          ]);
+          if (said !== "nothing" && goesOn) {
+            expect(reportProjectionOf(state)).toEqual({});
+          }
+          const isNote = said === "note" && goesOn;
+          const ended = { runAt: at, endedThrough: at, currentAsks: [] };
+          state = after(state, [
+            said === "nothing" || isNote
+              ? { kind: "quietSettled", ...ended, answer: said, isMidway: isNote }
+              : {
+                  kind: "verdictApplied",
+                  ...ended,
+                  verdict: { needsAnswer: false, replies: [] },
+                  targetText: "Done",
+                  priorAt: at,
+                  hadAsksAtEnd: false,
+                  isChild: false,
+                  now: at + 2,
+                },
+          ]);
+          isNoteHeld = said === "report" || said === "note" ? isNote : isNoteHeld;
+          if (said !== "nothing" && !isNote) {
+            unread = at;
+          } else if (isNoteHeld && !goesOn) {
+            isNoteHeld = false;
+            unread = at;
+          }
+          const { outcome } = reportProjectionOf(state);
+          expect(isOwed(state)).toBe(unread !== undefined);
+          expect(outcome?.isMidway === true).toBe(isNoteHeld);
+          if (unread !== undefined) {
+            expect(outcome?.quietSince ?? outcome?.through).toBe(unread);
+          }
+        }
+        if (endsUnheard) {
+          const over = transitionTurn(state, { kind: "waitEnded" }).state;
+          if (isNoteHeld) {
+            expect(reportProjectionOf(over)).toMatchObject({ owed: true, ended: { through: at } });
+            expect(settledOutcomeOf(over)?.quietSince).toBeUndefined();
+            expect(settledOutcomeOf(over)?.isMidway).toBeUndefined();
+          } else {
+            expect(over).toBe(state);
+          }
+        }
+      },
+    ),
+  );
+});
+
+it("keeps an open question and its alert through a note on the way, unless the note settles it", () => {
+  const asks = after(endedFrom(INITIAL_TURN_STATE, 10, 5, true), [
+    {
+      kind: "verdictApplied",
+      runAt: 10,
+      endedThrough: 5,
+      verdict: { needsAnswer: true, replies: ["Yes", "No"], line: "Asks whether to merge" },
+      targetText: "Shall I merge?",
+      priorAt: 10,
+      hadAsksAtEnd: false,
+      currentAsks: [],
+      isChild: false,
+      now: 12,
+    },
+  ]);
+  const alert = scheduledAlertOf(asks);
+  expect(alert).toBeDefined();
+  const woken = after(asks, [
+    { kind: "runStarted", text: "", owed: true, byOwner: false, at: 20 },
+    { kind: "runEnded", end: "answered", through: 9, goesOn: true, isChild: false, now: 21 },
+  ]);
+  const note = (isStillOpen: boolean) =>
+    transitionTurn(woken, {
+      kind: "quietSettled",
+      runAt: 20,
+      endedThrough: 9,
+      answer: "Tests are still running",
+      isMidway: true,
+      isStillOpen,
+      currentAsks: [],
+    }).state;
+  expect(settledOutcomeOf(note(true))).toMatchObject({ needsAnswer: true, replies: ["Yes", "No"] });
+  expect(scheduledAlertOf(note(true))?.at).toBe(alert?.at);
+  expect(settledOutcomeOf(note(false))).toMatchObject({ needsAnswer: false, replies: [] });
+  expect(note(false).openQuestion).toBeUndefined();
 });

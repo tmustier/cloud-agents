@@ -5,6 +5,7 @@ import {
   clockOf,
   isMissed,
   isOwnCheck as isHelperCheck,
+  isOwnWork,
   runningScript,
 } from "../clients/pi-roam/shared/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
@@ -35,30 +36,6 @@ export type Part = {
 };
 
 const DAY_MINUTES = 24 * 60;
-// agent-default (not a user rule): 2026-12-28 — an unnamed job that runs this often, and for less than a day so far, is an agent's own check.
-const OFTEN_MINUTES = 60;
-// agent-default (not a user rule): 2026-12-29 — how soon a thread that looks again by itself is still at work, not scheduled; its owner agreed to an hour.
-const SOON_MS = 3_600_000;
-
-/** Whether a job is an agent looking in on work it is in the middle of, so that its thread is still at work. */
-export function isOwnWork(
-  { updatedAt }: Pick<AgentRow, "updatedAt">,
-  { name, time, runs, nextAt, isPaused, isCommand }: ScheduleRow,
-): boolean {
-  if (isCommand === true) {
-    return true;
-  }
-  if ("once" in time) {
-    return nextAt - updatedAt <= SOON_MS;
-  }
-  return (
-    name === undefined &&
-    isPaused !== true &&
-    "everyMinutes" in time &&
-    time.everyMinutes < OFTEN_MINUTES &&
-    (runs?.all ?? 0) * time.everyMinutes < DAY_MINUTES
-  );
-}
 
 function entriesOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Entry> {
   const entries: Array<Entry> = [];

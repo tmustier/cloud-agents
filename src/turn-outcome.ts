@@ -43,6 +43,11 @@ export type SettledOutcome = Ended & {
   /** What the owner may write next is still to be suggested, once the agents below this one are done. */
   readonly repliesHeld?: true;
   readonly quietSince?: number;
+  /**
+   * It only said how far work is that the agent goes on with by itself. What is unread stays as it was before, and this
+   * becomes news if the work ends without another word.
+   */
+  readonly isMidway?: true;
 };
 
 export type CarriedOutcome = {
@@ -69,6 +74,8 @@ export type TurnPhase =
       readonly ended: Ended;
       /** Its answer, when that is nothing to read. */
       readonly quiet?: string;
+      /** Something will wake it by itself to go on with its work. */
+      readonly goesOn?: true;
       readonly carry?: Carry;
       readonly selfArchive: boolean;
     }
@@ -123,6 +130,7 @@ export type TurnEvent =
       readonly through: number;
       /** The answer, when that is nothing to read. */
       readonly quiet?: string;
+      readonly goesOn?: boolean;
       readonly isChild: boolean;
       readonly now: number;
     }
@@ -130,7 +138,7 @@ export type TurnEvent =
       readonly kind: "verdictApplied";
       readonly runAt: number;
       readonly endedThrough: number;
-      readonly verdict: Omit<Verdict, "title" | "isStillOpen">;
+      readonly verdict: Omit<Verdict, "title" | "isStillOpen" | "isMidway">;
       readonly isStillOpen?: boolean;
       readonly recoveredRun?: ActiveRun;
       readonly targetText: string;
@@ -147,8 +155,13 @@ export type TurnEvent =
       readonly endedThrough: number;
       readonly answer: string;
       readonly refreshedLine?: string;
+      /** It said how far its work is, and nothing else. */
+      readonly isMidway?: boolean;
+      readonly isStillOpen?: boolean;
       readonly currentAsks: ReadonlyArray<Ask>;
     }
+  /** Nothing is left that would wake it to go on. */
+  | { readonly kind: "waitEnded" }
   | {
       readonly kind: "alertDelivered";
       readonly through: number;
@@ -214,9 +227,21 @@ function outcomeOfQuiet(
     needsAnswer: quiet.needsAnswer,
     replies: quiet.replies,
     ...(before?.repliesHeld === true && { repliesHeld: true }),
+    ...(before?.isMidway === true && { isMidway: true }),
     ...(quiet.unsure !== undefined && { unsure: quiet.unsure }),
     ...(quiet.quietSince !== undefined && { quietSince: quiet.quietSince }),
     ...(quiet.line !== undefined && { line: quiet.line }),
+  };
+}
+
+/** What was said midway, now that nothing more follows by itself: news, whether or not it was read on the way. */
+function nowDue(outcome: SettledOutcome): SettledOutcome {
+  const { isMidway: _midway, quietSince: _quietSince, unsure, ...rest } = outcome;
+  return {
+    ...rest,
+    needsAnswer: rest.needsAnswer && unsure !== true,
+    owed: true,
+    ...(rest.replies.length === 0 && { repliesHeld: true }),
   };
 }
 
@@ -381,6 +406,7 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
           run: phase.run,
           ended,
           ...(event.quiet !== undefined && { quiet: event.quiet }),
+          ...(event.goesOn === true && { goesOn: true }),
           ...(phase.carry !== undefined && { carry: phase.carry }),
           selfArchive: phase.selfArchive,
         };
@@ -433,7 +459,7 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
         return { state, effects: NO_EFFECTS };
       }
       const asks = event.currentAsks;
-      const final: Omit<Verdict, "title" | "isStillOpen"> =
+      const final: Omit<Verdict, "title" | "isStillOpen" | "isMidway"> =
         asks.length > 0
           ? {
               ...event.verdict,
@@ -505,11 +531,18 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
         return { state, effects: NO_EFFECTS };
       }
       const before = phase.carry?.before;
-      const outcome: SettledOutcome = {
+      const isClosed = event.isStillOpen === false && event.currentAsks.length === 0;
+      const settled: SettledOutcome = {
         ...outcomeOfQuiet(phase.ended, before?.outcome, event.answer),
         ...(event.refreshedLine !== undefined && { line: event.refreshedLine }),
+        ...(isClosed && { needsAnswer: false, replies: [] }),
+        ...(event.isMidway === true && { isMidway: true }),
       };
-      const alert = before?.alert ?? { kind: "none" };
+      const outcome =
+        settled.isMidway === true && phase.goesOn !== true
+          ? { ...nowDue(settled), at: phase.ended.at }
+          : settled;
+      const alert: AlertState = isClosed ? { kind: "none" } : (before?.alert ?? { kind: "none" });
       const nextPhase: TurnPhase = {
         kind: "settled",
         outcome,
@@ -519,6 +552,17 @@ export function transitionTurn(state: TurnState, event: TurnEvent): TurnTransiti
           alert.kind !== "scheduled" &&
           !asksOwnerOf(outcome, event.currentAsks),
       };
+      return {
+        state: withQuestion(nextPhase, isClosed ? undefined : state.openQuestion),
+        effects: NO_EFFECTS,
+      };
+    }
+
+    case "waitEnded": {
+      if (phase.kind !== "settled" || phase.outcome.isMidway !== true) {
+        return { state, effects: NO_EFFECTS };
+      }
+      const nextPhase: TurnPhase = { ...phase, outcome: nowDue(phase.outcome) };
       return { state: withQuestion(nextPhase, state.openQuestion), effects: NO_EFFECTS };
     }
 
@@ -617,7 +661,12 @@ export function reportProjectionOf(state: TurnState): ReportProjection {
     case "running":
       return {};
     case "judging": {
-      const { ended, run, quiet, carry } = state.phase;
+      const { ended, run, quiet, carry, goesOn } = state.phase;
+      const isUnjudged = quiet === undefined || carry?.unjudged !== undefined;
+      const isOver = goesOn !== true && carry?.before?.outcome.isMidway === true;
+      if (isOver || (goesOn === true && isUnjudged)) {
+        return {};
+      }
       if (quiet === undefined) {
         return { ended, owed: run.owed };
       }

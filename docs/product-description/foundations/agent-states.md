@@ -25,6 +25,7 @@ The Worker separately knows what the current run was asked to do, the last compl
 | Event | Unread | Needs you |
 | --- | --- | --- |
 | Pending approval | Not an ordinary unread answer | Approval, even if the person has seen the card. |
+| At rest in the middle of its work, with only a note on how far it is | As it was before the note. Yes once nothing wakes it any more and it said nothing else | As it was before the note. |
 | Running, no approval | No new settled answer from this run | An open explicit question (`ask_owner`) can still need the owner. |
 | At rest, answer newer than the read cursor and owed to the owner | Yes | Only a question, a failure or another concrete reason. An uncertain interpretation can give a provisional flag. |
 | Mark as unread | The read cursor is reset. | Can bring back the interpretation of that answer. It does not create a new approval or ask. |

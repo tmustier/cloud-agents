@@ -308,6 +308,24 @@ function createHarness() {
     observe("QuietSettled", [carried]);
   };
 
+  const closeWithNote = () => {
+    const cur = read();
+    if (cur.phase.kind !== "judging" || judgeGen !== runGen) {
+      return;
+    }
+    now += 50;
+    apply({
+      kind: "quietSettled",
+      runAt: cur.phase.run.at,
+      endedThrough: cur.phase.ended.through,
+      answer: "Tests are still running",
+      isMidway: true,
+      isStillOpen: false,
+      currentAsks: [],
+    });
+    observe("NoteClosesQuestion");
+  };
+
   const skipAllAsks = () => {
     const cur = read();
     if (
@@ -376,6 +394,7 @@ function createHarness() {
     endAborted,
     applyVerdict,
     settleQuiet,
+    closeWithNote,
     skipAllAsks,
     deliverAlert,
     staleVerdict,
@@ -454,6 +473,7 @@ it("conforms to TurnOutcome.tla under generated interleavings", async () => {
       ),
     }),
     fc.constant({ kind: "quiet" as const }),
+    fc.constant({ kind: "closingNote" as const }),
     fc.constant({ kind: "skipAsks" as const }),
     fc.record({ kind: fc.constant("deliver"), ok: fc.boolean() }),
     fc.constant({ kind: "stale" as const }),
@@ -499,6 +519,9 @@ it("conforms to TurnOutcome.tla under generated interleavings", async () => {
             break;
           case "quiet":
             h.settleQuiet();
+            break;
+          case "closingNote":
+            h.closeWithNote();
             break;
           case "skipAsks":
             h.skipAllAsks();

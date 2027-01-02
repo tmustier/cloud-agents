@@ -155,6 +155,20 @@ QuietSettled(carried) ==
         /\ directAlerted' = FALSE
         /\ UNCHANGED <<runGen, openQuestion>>
 
+\* A note on the way is as quiet, but can show that the inferred question no longer matters, which ends it and its alert.
+NoteClosesQuestion ==
+  /\ phase = "judging" /\ judgeGen = runGen
+  /\ phase' = "settled"
+  /\ judgeGen' = 0
+  /\ hasCarry' = FALSE
+  /\ hasRetryRun' = FALSE
+  /\ openQuestion' = FALSE
+  /\ alert' = "none"
+  /\ selfArchive' = FALSE
+  /\ selfArchivePending' = selfArchive
+  /\ directAlerted' = FALSE
+  /\ UNCHANGED <<runGen>>
+
 \* Skipping the last explicit ask clears openQuestion and cancels a pending alert.
 AsksSkippedAll ==
   /\ phase = "settled" /\ (alert = "scheduled" \/ openQuestion)
@@ -190,6 +204,7 @@ Next ==
        VerdictApplied(verdict)
   \/ \E carried \in {"none", "asks", "scheduled", "sent", "sent_asks"} :
        QuietSettled(carried)
+  \/ NoteClosesQuestion
   \/ AsksSkippedAll
   \/ \E delivered \in BOOLEAN : AlertAttempted(delivered)
   \/ StaleVerdict

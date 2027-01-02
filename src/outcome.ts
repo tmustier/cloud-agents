@@ -88,6 +88,8 @@ export type Verdict = Pick<Outcome, "line" | "needsAnswer" | "unsure" | "replies
   title?: string;
   /** Whether the question that was open before the run still is. */
   isStillOpen?: boolean;
+  /** Whether it only says how far work is that the agent goes on with by itself. */
+  isMidway?: boolean;
 };
 
 type ModelName = { provider: string; id: string };
@@ -174,6 +176,13 @@ needsAnswer: true if the agent asks its owner something, offers a next step that
 yesNo: true if the answer puts one question to its owner that a bare "Yes" or "No" settles, also when it goes on to say what it would pick or what a yes and a no lead to. False for a choice between things, for several questions and for a report.
 stillOpen: only when you get an open_question, which the agent asked its owner earlier and they have not answered. False if the answer shows that it no longer matters or that the agent went on without it; otherwise true. needsAnswer is about the answer alone.`;
 
+// agent-default (not a user rule): 2027-01-02 — of 100 answers given while work went on, those longer than this were nearly all reports with something to read, some of which a small model took for a note on the way.
+const MAX_NOTE = 700;
+
+/** Added for a short answer of an agent that something will wake by itself. */
+const JUDGE_MIDWAY = `
+midway: whether the answer is only a note on the way, which its owner can skip because the agent goes on by itself and will write again. True if all it says is how far the work is: what runs, what it waits for, what it restarted, what it came across or mended on the way. False if it holds anything its owner would miss without it: the account of a change, a decision or research that is finished, even when its release or a last check still runs; something that is live, sent or booked; an answer to a question of theirs; something to look at or to do. An answer with parts such as "Chose for you", "Checked" or "Left open" is such an account. If unsure, false.`;
+
 /** Whether an agent still has the name it was started with, which nobody chose. */
 export const isUnnamed = ({ name, task }: Pick<AgentRecord, "name" | "task">): boolean =>
   name === automaticName(task);
@@ -201,6 +210,7 @@ export function judgeContext(
   asked: string | undefined,
   answer: string,
   open?: OpenQuestion,
+  goesOn = false,
 ): Context {
   const text = [
     ...(first === undefined ? [] : [firstMessage(first)]),
@@ -213,7 +223,10 @@ export function judgeContext(
       : [`<open_question>\n${quoted(open.line)}\n</open_question>`]),
   ].join("\n\n");
   return {
-    systemPrompt: JUDGE,
+    systemPrompt: goesOn
+      ? JUDGE.replace('"stillOpen": boolean}', '"stillOpen": boolean, "midway": boolean}') +
+        JUDGE_MIDWAY
+      : JUDGE,
     messages: [{ role: "user", content: text, timestamp: Date.now() }],
   };
 }
@@ -272,6 +285,9 @@ export function parseVerdict(text: string): Verdict | undefined {
   }
   if (typeof value["stillOpen"] === "boolean") {
     verdict.isStillOpen = value["stillOpen"];
+  }
+  if (value["midway"] === true && !verdict.needsAnswer) {
+    verdict.isMidway = true;
   }
   return verdict;
 }
@@ -492,12 +508,14 @@ export async function judge(
     answer,
     open,
     truncated,
+    goesOn,
   }: {
     first?: string | undefined;
     asked: string | undefined;
     answer: string;
     open?: OpenQuestion | undefined;
     truncated?: boolean | undefined;
+    goesOn?: boolean | undefined;
   },
 ): Promise<Verdict> {
   if (truncated === true) {
@@ -513,8 +531,11 @@ export async function judge(
   if (complete === undefined) {
     return unsureVerdict(answer);
   }
+  const mayBeNote = goesOn === true && answer.length <= MAX_NOTE;
   try {
-    const verdict = parseVerdict(textOf(await complete(judgeContext(first, asked, answer, open))));
+    const verdict = parseVerdict(
+      textOf(await complete(judgeContext(first, asked, answer, open, mayBeNote))),
+    );
     return verdict ?? unsureVerdict(answer);
   } catch {
     return unsureVerdict(answer);
