@@ -1,0 +1,10 @@
+// Looks for the Harrises in the county archive: every register, the pages it has, and who is on them, with a pause between two requests.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"; import { setTimeout as rest } from "node:timers/promises"; import { join } from 'node:path';
+const OUT = "/workspace/registers"; mkdirSync(OUT, { recursive: true }); const ARCHIVE = "https://archive.example.org/api/v2"; const began = Date.now();
+const note = (words) => writeFileSync(join(OUT, "search.log"), `${((Date.now() - began) / 1000).toFixed(1)}s ${words}\n`, { flag: "a" });
+const wanted = new Set(readFileSync(join(OUT, 'names.txt'), "utf8").split("\n"));
+
+async function pagesOf(parish) { const all = {}; for (const year of [1806, 1809, 1811, 1814].filter((one) => one > parish.from && !parish.lost.includes(one))) { const answer = await fetch(`${ARCHIVE}/parishes/${parish.id}/baptisms?year=${year}`, { headers: { accept: "application/json" } }); if (!answer.ok) { note(`${parish.name} ${year}: ${answer.status}`); continue; } const { pages } = await answer.json(); all[year] = pages.map(({ number, people }) => ({ number, people: people.filter(({ surname }) => wanted.has(surname)).map(({ forename, surname, father }) => `${forename} ${surname}, of ${father ?? "a father not named"}`) })); await rest(1500); } return all; }
+class Register { #pages = new Map(); constructor(parish) { this.parish = parish; } async read() { for (const [year, pages] of Object.entries(await pagesOf(this.parish))) this.#pages.set(Number(year), pages); return this; } get found() { return [...this.#pages].flatMap(([year, pages]) => pages.flatMap(({ number, people }) => people.map((who) => ({ year, number, who })))); } }
+const parishes = [{ id: "st-cuthbert", name: "St Cuthbert, Wells", from: 1790, lost: [] }, { id: "wookey", name: "Wookey", from: 1808, lost: [1811] }];
+for (const parish of parishes) { const { found } = await new Register(parish).read(); note(`${parish.name}: ${found.length === 0 ? "nobody" : found.map(({ who, year }) => `${who} (${year})`).join("; ")}`); writeFileSync(join(OUT, `${parish.id}.json`), JSON.stringify(found, null, 2)); }

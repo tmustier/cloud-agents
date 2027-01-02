@@ -2705,6 +2705,15 @@ for (const [id, file] of [
       body: "import csv\n\n# Everyone found, by parish\nwith open('found.csv') as file:\n    for row in csv.DictReader(file):\n        print(row['parish'], row['born'])\n",
     },
   ],
+  ["sent-search", { type: "text/plain", name: "search.mjs", body: previewFile("search.mjs.txt") }],
+  [
+    "sent-patch",
+    {
+      type: "text/plain",
+      name: "alerts.patch",
+      body: `diff --git a/src/alerts.ts b/src/alerts.ts\nindex 3c1f2a8..9b7d410 100644\n--- a/src/alerts.ts\n+++ b/src/alerts.ts\n${PATCH}\n`,
+    },
+  ],
   [
     "shown-changes",
     shownFile("src/alerts.ts", {
@@ -2748,6 +2757,8 @@ const SENT = [
   ["sent-zip", "Records.zip", "application/zip", 600, 30],
   ["sent-readings", "readings.json", "application/json", 300, 60],
   ["sent-script", "count.py", "text/plain", 300, 70],
+  ["sent-search", "search.mjs", "text/plain", 3000, 75],
+  ["sent-patch", "alerts.patch", "text/plain", 800, 80],
   ["sent-found", "Everyone found so far.csv", "text/csv", 9000, 90],
 ].map(([id, name, contentType, size, ago]) => ({
   id,
