@@ -164,7 +164,7 @@ import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
 import { REVISION } from "./revision";
-import { readTimelineCursor } from "./timeline-view";
+import { readEntryIds, readStepDetail, readTimelineCursor } from "./timeline-view";
 
 export { Agent } from "./agent";
 export { Control } from "./control";
@@ -2596,14 +2596,25 @@ async function answerApi(
         const cursor = readTimelineCursor(url.searchParams);
         const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
         return new Response(
-          await agent.timelineStream(url.searchParams.get("deltas") === "1", cursor, sessionId),
+          await agent.timelineStream(
+            url.searchParams.get("deltas") === "1",
+            cursor,
+            sessionId,
+            readStepDetail(url.searchParams),
+          ),
           {
             headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
           },
         );
       }
       if (request.method === "GET" && action === "snapshot") {
-        return json(await agent.timelineSnapshot(readTimelineCursor(url.searchParams)));
+        const { searchParams } = url;
+        return json(
+          await agent.timelineSnapshot(
+            readTimelineCursor(searchParams),
+            readStepDetail(searchParams),
+          ),
+        );
       }
       if (request.method === "GET" && action === "since-asked") {
         return json(await agent.sinceAsked());
@@ -2696,12 +2707,18 @@ async function answerApi(
         return json({ ...changes, sent } satisfies AgentFiles);
       }
       if (request.method === "GET" && action === "entries") {
+        if (parts[3] === undefined && url.searchParams.has("ids")) {
+          const ids = readEntryIds(url.searchParams);
+          return ids === undefined
+            ? json({ error: "ids takes up to 100 entry ids with commas between them" }, 400)
+            : json(await agent.timelineEntries(ids));
+        }
         const number = countOf(parts[3] ?? url.searchParams.get("through") ?? undefined);
         if (number === undefined) {
           return json({ error: "an entry id is required" }, 400);
         }
         if (parts[3] === undefined) {
-          return json(await agent.timelinePage(number));
+          return json(await agent.timelinePage(number, readStepDetail(url.searchParams)));
         }
         if (parts[4] === "images") {
           const image = countOf(parts[5]);

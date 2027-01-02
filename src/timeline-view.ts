@@ -11,12 +11,20 @@ import type {
   JsonObject,
   LiveState,
 } from "@earendil-works/pi-durable";
-import { writtenBy } from "../clients/pi-roam/shared/chat-model.ts";
+import {
+  isDeclined,
+  isStopped,
+  READ_RESULTS,
+  READS_ARGUMENTS,
+  writtenBy,
+} from "../clients/pi-roam/shared/chat-model.ts";
 import { checkerOf } from "./last-exchange";
 import type { SelectedModel } from "./models";
 import { isJsonObject } from "./parse";
 import { picturesOf, withoutSender } from "./pi-session/input";
 import { explainRunFailure, withoutFileList } from "./protocol";
+import { stepFacts } from "./step-facts.ts";
+import type { StepCall } from "./step-facts.ts";
 import { IDLE } from "./timeline";
 import type {
   LiveTool,
@@ -32,6 +40,14 @@ import type {
 
 // agent-default (not a user rule): 2026-12-21 — longest text or tool argument sent before its middle is left out.
 const MAX_TEXT = 8000;
+// agent-default (not a user rule): 2027-01-02 — longest thought, argument or result sent along with a step’s line.
+const BRIEF_TEXT = 300;
+
+/** How much of each step a timeline has: a line's worth, its beginning and end, or everything. */
+export type StepDetail = "brief" | "clipped" | "whole";
+
+export const readStepDetail = (params: URLSearchParams): StepDetail =>
+  params.get("steps") === "brief" ? "brief" : "clipped";
 
 type SourceEntry = Pick<EntryRecord, "kind" | "model" | "data"> & { readonly id: number };
 type SourceView = Pick<ConversationView, "docs"> & {
@@ -40,6 +56,17 @@ type SourceView = Pick<ConversationView, "docs"> & {
 };
 
 export type TimelineCursor = { from: EntryId; revision: string };
+
+// agent-default (not a user rule): 2027-01-02 — entries read in one request; a page of a chat has 50.
+const MOST_IDS = 100;
+
+export function readEntryIds(params: URLSearchParams): Array<number> | undefined {
+  const named = new Set((params.get("ids") ?? "").split(","));
+  const ids = [...named].flatMap((text) =>
+    /^[1-9]\d*$/.test(text) && isEntryId(Number(text)) ? [Number(text)] : [],
+  );
+  return ids.length === named.size && ids.length <= MOST_IDS ? ids : undefined;
+}
 
 function isEntryId(id: number): id is EntryId {
   return Number.isSafeInteger(id) && id > 0;
@@ -85,8 +112,6 @@ type Content = ReadonlyArray<
 
 type Clip = (text: string) => string;
 
-const whole: Clip = (text) => text;
-
 function shorten(text: string): string {
   if (text.length <= MAX_TEXT) {
     return text;
@@ -97,8 +122,73 @@ function shorten(text: string): string {
   return `${first}\n… ${text.length - first.length - last.length} characters left out …\n${last}`;
 }
 
-export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry | undefined {
-  const clip = full ? whole : shorten;
+type Calls = ReadonlyMap<string, StepCall>;
+
+function callsIn(entries: ReadonlyArray<SourceEntry>): Calls {
+  const calls = new Map<string, StepCall>();
+  for (const { model } of entries) {
+    for (const message of model ?? []) {
+      if (message.role !== "assistant") {
+        continue;
+      }
+      for (const part of message.content) {
+        if (part.type === "toolCall") {
+          calls.set(part.id, {
+            name: part.name,
+            arguments: isJsonObject(part.arguments) ? part.arguments : {},
+          });
+        }
+      }
+    }
+  }
+  return calls;
+}
+
+type ResultPart = Extract<TimelinePart, { type: "tool_result" }>;
+
+function resultPart(part: ResultPart, detail: StepDetail, call: StepCall | undefined): ResultPart {
+  const { name, text, patch, isError } = part;
+  if (detail === "whole") {
+    return part;
+  }
+  if (detail === "clipped") {
+    return shortenedResult(part);
+  }
+  const facts = stepFacts(call, name, part);
+  if (READ_RESULTS.has(name) || (isError && isDeclined(text))) {
+    return { ...shortenedResult(part), facts };
+  }
+  const isShort = text.length <= BRIEF_TEXT && (patch?.length ?? 0) <= BRIEF_TEXT;
+  return isShort
+    ? { ...part, facts }
+    : {
+        ...part,
+        text: isError && isStopped(text) ? tail(text, BRIEF_TEXT) : "",
+        ...(patch !== undefined && { patch: "" }),
+        brief: true,
+        facts,
+      };
+}
+
+function shortenedResult(part: ResultPart): ResultPart {
+  const text = shorten(part.text);
+  const patch = part.patch === undefined ? undefined : shorten(part.patch);
+  return {
+    ...part,
+    text,
+    ...(text !== part.text && { clipped: true }),
+    ...(patch !== undefined && { patch }),
+    ...(patch !== part.patch && { patchClipped: true }),
+  };
+}
+
+const NO_CALLS: Calls = new Map();
+
+export function toTimelineEntry(
+  entry: SourceEntry,
+  detail: StepDetail = "clipped",
+  calls = NO_CALLS,
+): TimelineEntry | undefined {
   const result: TimelineEntry = { id: entry.id, role: "user", parts: [] };
   if (
     entry.kind === "cloud.stopped" &&
@@ -138,28 +228,28 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       if (message.stopReason === "aborted") {
         result.cut = true;
       }
-      result.parts.push(...contentParts(message.content, clip));
+      result.parts.push(...contentParts(message.content, detail));
     } else if (message.role === "toolResult") {
       result.role = "tool";
       result.at = message.timestamp;
       const text = plainText(message.content);
-      const part: Extract<TimelinePart, { type: "tool_result" }> = {
-        type: "tool_result",
-        callId: message.toolCallId,
-        name: message.toolName,
-        text: clip(text),
-        isError: message.isError,
-      };
-      if (part.text !== text) {
-        part.clipped = true;
-      }
       const details: unknown = message.details;
-      if (isJsonObject(details) && typeof details["patch"] === "string") {
-        part.patch = clip(details["patch"]);
-        if (part.patch !== details["patch"]) {
-          part.patchClipped = true;
-        }
-      }
+      const patch =
+        isJsonObject(details) && typeof details["patch"] === "string"
+          ? details["patch"]
+          : undefined;
+      const part = resultPart(
+        {
+          type: "tool_result",
+          callId: message.toolCallId,
+          name: message.toolName,
+          text,
+          isError: message.isError,
+          ...(patch !== undefined && { patch }),
+        },
+        detail,
+        calls.get(message.toolCallId),
+      );
       if (message.durationMs !== undefined) {
         part.durationMs = message.durationMs;
       }
@@ -217,12 +307,24 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
   return result;
 }
 
-export function toTimelineEntries(entries: ReadonlyArray<SourceEntry>): Array<TimelineEntry> {
-  return entries.flatMap((entry) => toTimelineEntry(entry) ?? []);
+/** `around` has the calls whose results are among `entries`, when those don't. */
+export function toTimelineEntries(
+  entries: ReadonlyArray<SourceEntry>,
+  detail: StepDetail = "clipped",
+  around = entries,
+): Array<TimelineEntry> {
+  const calls = detail === "brief" ? callsIn(around) : NO_CALLS;
+  return entries.flatMap((entry) => toTimelineEntry(entry, detail, calls) ?? []);
 }
 
-export function toTimelinePage(entries: ReadonlyArray<SourceEntry>, size: number): TimelinePage {
-  const page: TimelinePage = { entries: toTimelineEntries(entries.slice(0, size).reverse()) };
+export function toTimelinePage(
+  entries: ReadonlyArray<SourceEntry>,
+  size: number,
+  detail: StepDetail = "clipped",
+): TimelinePage {
+  const page: TimelinePage = {
+    entries: toTimelineEntries(entries.slice(0, size).reverse(), detail, entries),
+  };
   const next = entries[size];
   if (next !== undefined) {
     page.earlier = next.id;
@@ -238,7 +340,7 @@ function toTimelineLive(
   const result: TimelineLive = {
     ...IDLE,
     busy: live?.run !== undefined,
-    partial: contentParts(live?.generation?.message?.content ?? [], shorten),
+    partial: contentParts(live?.generation?.message?.content ?? [], "clipped"),
     tools: (live?.tools ?? []).map(toLiveTool),
     queued,
     compacting: (live?.compactions ?? []).length > 0,
@@ -356,9 +458,11 @@ export class TimelineFeed {
   #live: TimelineLive = IDLE;
   #inbox: InboxState | undefined;
   readonly #argumentDeltas: boolean;
+  readonly #detail: StepDetail;
 
-  constructor(argumentDeltas = false) {
+  constructor(argumentDeltas = false, detail: StepDetail = "clipped") {
     this.#argumentDeltas = argumentDeltas;
+    this.#detail = detail;
   }
 
   #readLive(view: SourceView): TimelineLive {
@@ -379,7 +483,7 @@ export class TimelineFeed {
     this.#live = this.#readLive(view);
     const event: Extract<TimelineEvent, { type: "snapshot" }> = {
       type: "snapshot",
-      entries: toTimelineEntries(view.entries),
+      entries: toTimelineEntries(view.entries, this.#detail),
       live: this.#live,
     };
     if (after !== undefined && view.before === after) {
@@ -397,7 +501,11 @@ export class TimelineFeed {
     const newest = newestId(view);
     const entries =
       newest > this.#newest
-        ? toTimelineEntries(view.entries.filter((entry) => entry.id > this.#newest))
+        ? toTimelineEntries(
+            view.entries.filter((entry) => entry.id > this.#newest),
+            this.#detail,
+            view.entries,
+          )
         : [];
     this.#newest = newest;
     const live = this.#readLive(view);
@@ -510,16 +618,17 @@ function userParts(
 ): Array<TimelinePart> {
   return typeof content === "string"
     ? [{ type: "text", text: content }]
-    : contentParts(content, whole);
+    : contentParts(content, "whole");
 }
 
-function contentParts(content: Content, clip: Clip): Array<TimelinePart> {
+function contentParts(content: Content, detail: StepDetail): Array<TimelinePart> {
   return content.map((part): TimelinePart => {
     if (part.type === "text") {
       return { type: "text", text: part.text };
     }
     if (part.type === "thinking") {
-      return { type: "thinking", text: part.thinking };
+      const text = detail === "brief" ? head(part.thinking, BRIEF_TEXT) : part.thinking;
+      return { type: "thinking", text, ...(text !== part.thinking && { brief: true }) };
     }
     if (part.type === "image") {
       return { type: "image", mimeType: part.mimeType };
@@ -530,10 +639,15 @@ function contentParts(content: Content, clip: Clip): Array<TimelinePart> {
       name: part.name,
       arguments: {},
     };
+    if (detail === "whole") {
+      call.arguments = clipArguments(part.arguments, (text) => text);
+      return call;
+    }
+    const isBrief = detail === "brief" && !READS_ARGUMENTS.has(part.name);
     call.arguments = clipArguments(part.arguments, (text) => {
-      const short = clip(text);
+      const short = isBrief ? head(text, BRIEF_TEXT) : shorten(text);
       if (short !== text) {
-        call.clipped = true;
+        call[isBrief ? "brief" : "clipped"] = true;
       }
       return short;
     });

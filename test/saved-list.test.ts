@@ -358,9 +358,9 @@ it("resumes from the complete committed tail, not from a trimmed phone copy or a
   expect(
     next.claimWarmStream("all", { ...active, entries: [...active.entries, { ...two, id: 3 }] }),
   ).toBeUndefined();
-  expect(calls[0]).toBe("/api/agents/all/stream?deltas=1&after=2&revision=r%2B2");
+  expect(calls[0]).toBe("/api/agents/all/stream?deltas=1&steps=brief&after=2&revision=r%2B2");
   const refreshing = next.fetchAhead("all", 2);
-  expect(calls.at(-1)).toBe("/api/agents/all/snapshot?after=2&revision=r%2B2");
+  expect(calls.at(-1)).toBe("/api/agents/all/snapshot?steps=brief&after=2&revision=r%2B2");
   next.keep(
     "all",
     next.chatFrom({ ...active, entries: [...active.entries, { ...two, id: 3 }] }),

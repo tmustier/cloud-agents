@@ -6,6 +6,7 @@ import {
 	type Known,
 	type LiveTool,
 	type QueuedMessage,
+	type StepFacts,
 	type Timeline,
 	type TimelineEntry,
 	type TimelineFile,
@@ -26,6 +27,21 @@ const ABORTED = /\[error\] Tool \S+ was aborted\s*(?:<\/harness>)?\s*$/;
 const DECLINED =
 	/^Your owner (?:wrote to you instead of deciding on this|refused this|did not approve this)(?:, so it was not run\. They said: ([\s\S]+))?/;
 
+/** Whether a failed call's result says at its end that the agent was stopped, or that its owner didn't approve it. */
+export const isStopped = (text: string): boolean => ABORTED.test(text);
+export const isDeclined = (text: string): boolean => DECLINED.test(text);
+
+/** Tools whose results the chat shows something from, and those whose arguments it does, so neither can be left out. */
+export const READ_RESULTS: ReadonlySet<string> = new Set([
+	"send_file",
+	"ui",
+	"show_map",
+	"show_change",
+	"ask_owner",
+	"agent_start",
+]);
+export const READS_ARGUMENTS: ReadonlySet<string> = new Set(["send_file"]);
+
 export type Call = {
 	readonly kind: "call";
 	readonly key: string;
@@ -40,6 +56,9 @@ export type Call = {
 	readonly startedAt?: number | undefined;
 	readonly printedAt?: number | undefined;
 	readonly clippedIn: readonly number[];
+	/** Entries that have more of its arguments and result than came with the chat. */
+	readonly briefIn?: readonly number[] | undefined;
+	readonly facts?: StepFacts | undefined;
 	readonly pictures?: readonly Picture[] | undefined;
 };
 
@@ -78,7 +97,14 @@ export type Row =
 			/** The agents it went to, when it answers them and no person. */
 			readonly to?: readonly Recipient[];
 	  }
-	| { readonly kind: "thought"; readonly key: string; readonly text: string; readonly writing: boolean }
+	| {
+			readonly kind: "thought";
+			readonly key: string;
+			readonly text: string;
+			readonly writing: boolean;
+			/** The entry and its part that have more of it than came with the chat. */
+			readonly briefIn?: { readonly entry: number; readonly part: number };
+	  }
 	| { readonly kind: "image"; readonly key: string; readonly entry: number; readonly index: number }
 	| {
 			/** The model failed, `times` in a row for the same reason. */
@@ -403,7 +429,7 @@ function committedRows(
 		entry.parts.forEach((part, index) => {
 			const key = `${entry.id}-${index}`;
 			if (part.type === "tool_result") {
-				if (!paired.has(key)) rows.push(callRow(key, part, {}, { result: part, entry }, undefined, []));
+				if (!paired.has(key)) rows.push(callRow(key, part, {}, { result: part, entry }, undefined, [], []));
 				const words = part.isError ? DECLINED.exec(part.text)?.[1] : undefined;
 				if (words === undefined) return;
 				rows.push({
@@ -420,7 +446,8 @@ function committedRows(
 			}
 			if (part.type === "tool_call") {
 				const clipped = part.clipped === true ? [entry.id] : [];
-				rows.push(callRow(key, part, part.arguments, results.get(key), undefined, clipped));
+				const brief = part.brief === true ? [entry.id] : [];
+				rows.push(callRow(key, part, part.arguments, results.get(key), undefined, clipped, brief));
 				return;
 			}
 			if (part.type === "image") {
@@ -431,7 +458,8 @@ function committedRows(
 			const row = spokenRow(key, part, false);
 			if (row === undefined || reacts(rows, row)) return;
 			if (row.kind !== "answer") {
-				rows.push(row);
+				const isBrief = part.type === "thinking" && part.brief === true;
+				rows.push(isBrief && row.kind === "thought" ? { ...row, briefIn: { entry: entry.id, part: index } } : row);
 				return;
 			}
 			const isFirst = entry.parts.findIndex((one) => one.type === "text" && one.text.trim() !== "") === index;
@@ -465,7 +493,7 @@ function withLive(rows: Row[], waiting: ReadonlyMap<string, string>, live: Timel
 		for (const [index, row] of rows.entries()) {
 			if (row.kind !== "call" || waiting.get(row.callId) !== row.key) continue;
 			const tool = tools.get(row.callId);
-			if (tool) rows[index] = callRow(row.key, row, row.arguments, undefined, tool, row.clippedIn);
+			if (tool) rows[index] = callRow(row.key, row, row.arguments, undefined, tool, row.clippedIn, row.briefIn ?? []);
 		}
 	}
 	live.partial.forEach((part, index) => {
@@ -822,7 +850,7 @@ export function didOf(steps: readonly Step[]): Did {
 	for (const step of steps) {
 		if (step.kind !== "call") continue;
 		did[DID.get(step.name) ?? "used"]++;
-		if (step.status === "failed") did.failed++;
+		if (step.status === "failed" && step.facts?.failure !== "no matches") did.failed++;
 	}
 	return did;
 }
@@ -903,6 +931,7 @@ function callRow(
 	done: { readonly result: Result; readonly entry: TimelineEntry } | undefined,
 	live: LiveTool | undefined,
 	clipped: readonly number[],
+	brief: readonly number[],
 ): Call {
 	const { callId, name } = call;
 	if (done === undefined) {
@@ -918,20 +947,19 @@ function callRow(
 			startedAt: live?.startedAt,
 			printedAt: live?.printedAt,
 			clippedIn: clipped,
+			...(brief.length > 0 && { briefIn: brief }),
 		};
 	}
 	const { result, entry } = done;
 	const status = !result.isError
 		? "done"
-		: ABORTED.test(result.text)
+		: isStopped(result.text)
 			? "stopped"
-			: DECLINED.test(result.text)
+			: isDeclined(result.text)
 				? "declined"
 				: "failed";
-	const argumentsShown = result.patch === undefined;
-	const outputShown = argumentsShown || status === "failed";
-	const clippedIn = argumentsShown ? [...clipped] : [];
-	if (result.patchClipped || (outputShown && result.clipped)) clippedIn.push(entry.id);
+	const clippedIn = clippedOf(clipped, result, entry.id, status);
+	const briefIn = result.brief === true ? [...brief, entry.id] : brief;
 	return {
 		kind: "call",
 		key,
@@ -944,8 +972,39 @@ function callRow(
 		patch: result.patch,
 		durationMs: result.durationMs,
 		clippedIn,
+		...(briefIn.length > 0 && { briefIn }),
+		...(result.facts !== undefined && { facts: result.facts }),
 		pictures: result.images?.map((index) => ({ entry: entry.id, index })),
 	};
+}
+
+/** The entries with more of what the call shows: a file's changes stand for its arguments and output. */
+function clippedOf(clipped: readonly number[], result: Result, entry: number, status: Call["status"]): number[] {
+	const argumentsShown = result.patch === undefined;
+	const outputShown = argumentsShown || status === "failed";
+	const isClipped = result.patchClipped || (outputShown && result.clipped);
+	return [...(argumentsShown ? clipped : []), ...(isClipped ? [entry] : [])];
+}
+
+/** A call with what `details` have of it that didn't come with the chat. What they lack stays in `briefIn`. */
+export function detailedCall(call: Call, details: ReadonlyMap<number, TimelineEntry>): Call {
+	const { briefIn = [], ...rest } = call;
+	let shown: Call = rest;
+	let clipped = call.clippedIn;
+	for (const id of briefIn) {
+		for (const part of details.get(id)?.parts ?? []) {
+			if (part.type === "tool_call" && part.callId === call.callId) {
+				shown = { ...shown, arguments: part.arguments };
+				if (part.clipped && call.patch === undefined) clipped = [...clipped, id];
+			}
+			if (part.type === "tool_result" && part.callId === call.callId) {
+				shown = { ...shown, output: part.text, patch: part.patch };
+				clipped = clippedOf(clipped, part, id, call.status);
+			}
+		}
+	}
+	const missing = briefIn.filter((id) => !details.has(id));
+	return { ...shown, clippedIn: clipped, ...(missing.length > 0 && { briefIn: missing }) };
 }
 
 /** Fills only committed parts of this call. Live output and newly clipped results still come from the current row. */

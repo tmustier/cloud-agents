@@ -289,8 +289,8 @@ describe("timeline entries", () => {
     const [finished, sibling] = rowsOf(short, IDLE);
     expect(sibling).toMatchObject({ clippedIn: [] });
     expect(finished).toMatchObject({ clippedIn: [1, 2] });
-    const args = toTimelineEntry(calls, true);
-    const output = toTimelineEntry(results, true);
+    const args = toTimelineEntry(calls, "whole");
+    const output = toTimelineEntry(results, "whole");
     if (!args || !output || finished?.kind !== "call") {
       throw new Error("Missing call");
     }
@@ -333,7 +333,7 @@ describe("timeline entries", () => {
     expect(part?.type === "tool_result" && part.patch).toBe("--- a\n+++ b");
     expect(part?.type === "tool_result" && part.text.length < 9000).toBe(true);
 
-    const full = toTimelineEntry(toolResult(4, long), true);
+    const full = toTimelineEntry(toolResult(4, long), "whole");
     expect(full?.clipped).toBeUndefined();
     expect(full?.parts[0]).toMatchObject({ text: long });
   });

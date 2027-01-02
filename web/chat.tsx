@@ -190,6 +190,7 @@ import { lastPlace } from "./places.ts";
 import { PinnedPlan } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
+import { StepDetails, StepDetailsContext } from "./step-details.ts";
 import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ProfileDialog } from "./profile-dialog.tsx";
@@ -1002,10 +1003,7 @@ export function Chat({
     return () => resized.disconnect();
   }, [setViewport, toEnd]);
 
-  const whole = useCallback(
-    (entries: ReadonlyArray<number>) => Promise.all(entries.map((entry) => api.entry(id, entry))),
-    [id],
-  );
+  const stepDetails = useMemo(() => new StepDetails(id), [id]);
   const loadKeepingScroll = (work: () => Promise<void>) => {
     const element = scroller.current;
     const fromEnd = element === null ? 0 : element.scrollHeight - element.scrollTop;
@@ -1782,7 +1780,6 @@ export function Chat({
                           onQuote={undefined}
                           onChange={undefined}
                           going={false}
-                          whole={whole}
                           target={undefined}
                         />
                       ) : (
@@ -1794,7 +1791,6 @@ export function Chat({
                             onQuote={undefined}
                             onChange={undefined}
                             going={false}
-                            whole={whole}
                             target={undefined}
                           />
                         </Clipped>
@@ -1843,7 +1839,6 @@ export function Chat({
                           onQuote={undefined}
                           onChange={undefined}
                           going={false}
-                          whole={whole}
                           target={undefined}
                         />
                       ) : (
@@ -1855,7 +1850,6 @@ export function Chat({
                             onQuote={undefined}
                             onChange={undefined}
                             going={false}
-                            whole={whole}
                             target={undefined}
                           />
                         </Clipped>
@@ -1885,73 +1879,74 @@ export function Chat({
                 <ChatCover name={agent?.name} line={move && moveLine(move)} />
               ))}
             <Sizing value={hasOpened ? undefined : views.hold}>
-              <LiveAnswersContext value={access === "view" ? undefined : answers}>
-                <SharedAgentContext value={agent?.access !== undefined}>
-                  <AgentsContext value={agents}>
-                    <AgentIdsContext value={ids}>
-                      <AskedContext value={askedContext}>
-                        <NodesContext value={nodes}>
-                          <LiveDesktopContext value={liveDesktop}>
-                            <SupersededViewsContext value={supersededViews}>
-                              {shownRows.map((row, index) => {
-                                const promotedGap =
-                                  row.kind === "turn" && row.key.startsWith("turn-")
-                                    ? gapByAfter.get(Number(row.key.slice(5)))
-                                    : undefined;
-                                const stepLoader =
-                                  index === 0 &&
-                                  hasTopStepGap &&
-                                  row.kind === "turn" &&
-                                  known?.earlier !== undefined
-                                    ? () =>
-                                        known.earlier !== undefined &&
-                                        loadEarlierSteps(known.earlier)
-                                    : promotedGap !== undefined
-                                      ? () => loadEarlierSteps(promotedGap.through, promotedGap)
+              <StepDetailsContext value={stepDetails}>
+                <LiveAnswersContext value={access === "view" ? undefined : answers}>
+                  <SharedAgentContext value={agent?.access !== undefined}>
+                    <AgentsContext value={agents}>
+                      <AgentIdsContext value={ids}>
+                        <AskedContext value={askedContext}>
+                          <NodesContext value={nodes}>
+                            <LiveDesktopContext value={liveDesktop}>
+                              <SupersededViewsContext value={supersededViews}>
+                                {shownRows.map((row, index) => {
+                                  const promotedGap =
+                                    row.kind === "turn" && row.key.startsWith("turn-")
+                                      ? gapByAfter.get(Number(row.key.slice(5)))
                                       : undefined;
-                                const trailingGap =
-                                  row.kind === "message" && shownRows[index + 1]?.kind !== "turn"
-                                    ? gapByAfter.get(row.entry)
-                                    : undefined;
-                                return (
-                                  <Fragment key={row.key}>
-                                    <ChatRow
-                                      row={row}
-                                      agent={id}
-                                      reader={reader}
-                                      onQuote={access === "view" ? undefined : quote}
-                                      onChange={access === "view" ? undefined : change}
-                                      going={busy && index === newestRow}
-                                      whole={whole}
-                                      target={target}
-                                      part={row === leading ? "lead" : undefined}
-                                      earlierSteps={stepLoader}
-                                      earlierPending={action.pending}
-                                      {...(index === newestRow && !busy && { landings: tracked })}
-                                    />
-                                    {trailingGap !== undefined && (
-                                      <button
-                                        type="button"
-                                        className="plain earlier-steps"
-                                        disabled={action.pending}
-                                        onClick={() =>
-                                          loadEarlierSteps(trailingGap.through, trailingGap)
-                                        }
-                                      >
-                                        Show earlier steps
-                                      </button>
-                                    )}
-                                  </Fragment>
-                                );
-                              })}
-                            </SupersededViewsContext>
-                          </LiveDesktopContext>
-                        </NodesContext>
-                      </AskedContext>
-                    </AgentIdsContext>
-                  </AgentsContext>
-                </SharedAgentContext>
-              </LiveAnswersContext>
+                                  const stepLoader =
+                                    index === 0 &&
+                                    hasTopStepGap &&
+                                    row.kind === "turn" &&
+                                    known?.earlier !== undefined
+                                      ? () =>
+                                          known.earlier !== undefined &&
+                                          loadEarlierSteps(known.earlier)
+                                      : promotedGap !== undefined
+                                        ? () => loadEarlierSteps(promotedGap.through, promotedGap)
+                                        : undefined;
+                                  const trailingGap =
+                                    row.kind === "message" && shownRows[index + 1]?.kind !== "turn"
+                                      ? gapByAfter.get(row.entry)
+                                      : undefined;
+                                  return (
+                                    <Fragment key={row.key}>
+                                      <ChatRow
+                                        row={row}
+                                        agent={id}
+                                        reader={reader}
+                                        onQuote={access === "view" ? undefined : quote}
+                                        onChange={access === "view" ? undefined : change}
+                                        going={busy && index === newestRow}
+                                        target={target}
+                                        part={row === leading ? "lead" : undefined}
+                                        earlierSteps={stepLoader}
+                                        earlierPending={action.pending}
+                                        {...(index === newestRow && !busy && { landings: tracked })}
+                                      />
+                                      {trailingGap !== undefined && (
+                                        <button
+                                          type="button"
+                                          className="plain earlier-steps"
+                                          disabled={action.pending}
+                                          onClick={() =>
+                                            loadEarlierSteps(trailingGap.through, trailingGap)
+                                          }
+                                        >
+                                          Show earlier steps
+                                        </button>
+                                      )}
+                                    </Fragment>
+                                  );
+                                })}
+                              </SupersededViewsContext>
+                            </LiveDesktopContext>
+                          </NodesContext>
+                        </AskedContext>
+                      </AgentIdsContext>
+                    </AgentsContext>
+                  </SharedAgentContext>
+                </LiveAnswersContext>
+              </StepDetailsContext>
               <ApprovalCards approvals={asked} />
               {agent !== undefined && !archived && (
                 <Questions
@@ -1976,7 +1971,6 @@ export function Chat({
                   reader={reader}
                   onQuote={quote}
                   going={false}
-                  whole={whole}
                   target={undefined}
                   part="rest"
                   {...(!busy && { landings: tracked })}
@@ -2001,7 +1995,6 @@ export function Chat({
                       reader={reader}
                       onQuote={undefined}
                       going={false}
-                      whole={whole}
                       target={undefined}
                     />
                   ))}
@@ -2017,7 +2010,6 @@ export function Chat({
                     reader={reader}
                     onQuote={undefined}
                     going={false}
-                    whole={whole}
                     target={undefined}
                     waits={
                       !busy

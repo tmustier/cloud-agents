@@ -16,9 +16,33 @@ export type TimelineFile = {
   height?: number;
 };
 
+/** Something a step provably did, such as `pushed` `main`; a failed check has the tone `error`. */
+export type StepOutcome = {
+  verb: string;
+  data: Array<{ text: string; href?: string }>;
+  tone: "success" | "warning" | "text" | "error";
+};
+
+/** What one line says of a finished step whose result was left out (`?steps=brief`). */
+export type StepFacts = {
+  /** Characters of the result that the model received. */
+  size: number;
+  outcomes?: Array<StepOutcome>;
+  /** Why it failed, such as `exit 2` or the last line of its error. */
+  failure?: string;
+  /** Lines that an edit added and removed. */
+  diff?: { added: number; removed: number };
+  /** Lines of a file that was written. */
+  lines?: number;
+};
+
+/**
+ * With `?steps=brief`, a part whose `brief` is true has only the beginning of its text or arguments, or none of its
+ * result; `GET /agents/:id/entries?ids=` has more of it.
+ */
 export type TimelinePart =
   | { type: "text"; text: string }
-  | { type: "thinking"; text: string }
+  | { type: "thinking"; text: string; brief?: boolean }
   | { type: "image"; mimeType: string }
   | {
       type: "tool_call";
@@ -28,6 +52,7 @@ export type TimelinePart =
       arguments: { [key: string]: string };
       /** One or more arguments were shortened. */
       clipped?: boolean;
+      brief?: boolean;
     }
   | {
       type: "tool_result";
@@ -38,6 +63,8 @@ export type TimelinePart =
       /** The result text and patch can be shortened independently. */
       clipped?: boolean;
       patchClipped?: boolean;
+      brief?: boolean;
+      facts?: StepFacts;
       /** Unified patch of a file edit. */
       patch?: string;
       durationMs?: number;

@@ -65,6 +65,12 @@ export const SCREENS: ReadonlyArray<Screen> = [
     path: "/a/trains#m4-0",
     shows: "#m4-0[data-linked]",
   },
+  {
+    name: "Chat with its steps shown",
+    path: "/a/pull",
+    open: press("Worked for"),
+    shows: ".step-fold",
+  },
   { name: "Chat with a long history", path: "/a/long", shows: "#m600-0" },
   {
     name: "Chat with an older message link",

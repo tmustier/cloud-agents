@@ -35,6 +35,7 @@ beforeEach(() => {
       fetch: (request: Request) => Response.json({ path: new URL(request.url).pathname }),
       wait: (op: string, timeout: number) => ({ op, timeout }),
       timelinePage: (entry: number) => ({ entry }),
+      timelineEntries: (ids: ReadonlyArray<number>) => ids,
       timelineEntry: (entry: number) => ({ entry }),
       entryImage: (entry: number, image: number) => Response.json({ entry, image }),
     }),
@@ -114,6 +115,29 @@ it("an undecodable operation or job name is a bad address, not a Worker failure"
         const id = `${encodeURIComponent(word)}${broken}`;
         for (const path of [`${agent}/wait/${id}`, `/jobs/${id}`, `/jobs/one/${id}`]) {
           expect((await api("GET", path)).status, path).toBe(400);
+        }
+      },
+    ),
+  );
+});
+
+it("a request for several entries names each once, and is refused whole for one bad id", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.oneof(queryNumber, fc.integer({ min: 1, max: 150 }).map(String)), {
+        maxLength: 110,
+      }),
+      async (values) => {
+        const named = new Set(values.length === 0 ? [""] : values.join(",").split(","));
+        const isRight =
+          named.size <= 100 &&
+          [...named].every((one) => /^[1-9]\d*$/.test(one) && Number.isSafeInteger(Number(one)));
+        const params = new URLSearchParams({ ids: values.join(",") });
+        const response = await api("GET", `${agent}/entries?${params}`);
+        if (isRight) {
+          expect(await response.json()).toEqual([...named].map(Number));
+        } else {
+          expect(response.status).toBe(400);
         }
       },
     ),

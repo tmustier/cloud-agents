@@ -71,7 +71,7 @@ it("timeline cuts leave both ends intact and mark only the shortened preview", a
       const text = "a".repeat(3999) + special + "x".repeat(extra) + special + "b".repeat(3999);
       const source = result(text);
       const preview = toTimelineEntry(source);
-      const full = toTimelineEntry(source, true);
+      const full = toTimelineEntry(source, "whole");
       expect(full?.parts[0]).toMatchObject({ text });
       expect(full?.clipped).toBeUndefined();
       const part = preview?.parts[0];

@@ -402,7 +402,7 @@ import {
   toTimelineEntry,
   toTimelinePage,
 } from "./timeline-view";
-import type { TimelineCursor, UnreadMessage } from "./timeline-view";
+import type { StepDetail, TimelineCursor, UnreadMessage } from "./timeline-view";
 import { REVISION } from "./revision";
 import type {
   LiveTool,
@@ -7307,6 +7307,7 @@ export class Agent extends DurableObject<Env> {
 
   async timelineSnapshot(
     cursor?: TimelineCursor,
+    detail?: StepDetail,
   ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
     const cold = await this.#withColdStorage(async ({ storage, live, entries }) => {
       const [agent, inbox, window] = await Promise.all([
@@ -7328,7 +7329,7 @@ export class Agent extends DurableObject<Env> {
         window.before === undefined
           ? { entries: window.entries, docs }
           : { entries: window.entries, before: window.before, docs };
-      const event = new TimelineFeed().snapshot(view, window.after);
+      const event = new TimelineFeed(false, detail).snapshot(view, window.after);
       const context = await this.#earlierContext(event.entries, event.earlier, entries);
       return { ...event, ...context, revision: REVISION, live: event.live };
     });
@@ -7342,7 +7343,7 @@ export class Agent extends DurableObject<Env> {
       cursor,
     );
     try {
-      return await this.#snapshot(new TimelineFeed().snapshot(watch.value, after));
+      return await this.#snapshot(new TimelineFeed(false, detail).snapshot(watch.value, after));
     } finally {
       await watch.stop();
     }
@@ -7395,6 +7396,7 @@ export class Agent extends DurableObject<Env> {
     argumentDeltas = false,
     cursor?: TimelineCursor,
     sessionId?: string,
+    detail?: StepDetail,
   ): Promise<ReadableStream<Uint8Array>> {
     const { watch, after } = await watchTimeline(
       this.harness.session(),
@@ -7405,7 +7407,7 @@ export class Agent extends DurableObject<Env> {
     const { readable, writable } = new IdentityTransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
-    const feed = new TimelineFeed(argumentDeltas);
+    const feed = new TimelineFeed(argumentDeltas, detail);
     let sent = Promise.resolve();
     let lastSessionCheck = Date.now();
     const ensureSession = async (): Promise<boolean> => {
@@ -7488,14 +7490,14 @@ export class Agent extends DurableObject<Env> {
     return { ...live, tools };
   }
 
-  async timelinePage(through: number): Promise<TimelinePage> {
+  async timelinePage(through: number, detail?: StepDetail): Promise<TimelinePage> {
     const cold = await this.#withColdStorage(async ({ entries }) => {
       const { items } = await entries(
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no EntryId parser; ids are the numbers TimelineEntry carries.
         { maxEntryId: through as EntryId },
         TIMELINE_PAGE + 1,
       );
-      const page = toTimelinePage(items, TIMELINE_PAGE);
+      const page = toTimelinePage(items, TIMELINE_PAGE, detail);
       return { ...page, ...(await this.#earlierContext(page.entries, page.earlier, entries)) };
     });
     if (cold.ok) {
@@ -7506,7 +7508,7 @@ export class Agent extends DurableObject<Env> {
       { maxEntryId: through as EntryId },
       TIMELINE_PAGE + 1,
     );
-    const page = toTimelinePage(items, TIMELINE_PAGE);
+    const page = toTimelinePage(items, TIMELINE_PAGE, detail);
     return { ...page, ...(await this.#earlierContext(page.entries, page.earlier)) };
   }
 
@@ -7526,6 +7528,22 @@ export class Agent extends DurableObject<Env> {
       : undefined;
   }
 
+  async timelineEntries(ids: ReadonlyArray<number>): Promise<Array<TimelineEntry>> {
+    const cold = await this.#withColdStorage(async ({ storage }) => {
+      const stored = await Promise.all(
+        ids.map((id) =>
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+          storage.entry(ROOT_CONVERSATION_ID, id as EntryId, BACKGROUND_CONTEXT),
+        ),
+      );
+      return stored.flatMap((one) => one?.entry ?? []);
+    });
+    const entries = cold.ok
+      ? cold.value
+      : (await Promise.all(ids.map((id) => this.#entry(id)))).flatMap((one) => one ?? []);
+    return toTimelineEntries(entries);
+  }
+
   async timelineEntry(id: number): Promise<TimelineEntry | undefined> {
     const cold = await this.#withColdStorage(async ({ storage }) => {
       if (!Number.isSafeInteger(id) || id < 1) {
@@ -7533,13 +7551,13 @@ export class Agent extends DurableObject<Env> {
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
       const stored = await storage.entry(ROOT_CONVERSATION_ID, id as EntryId, BACKGROUND_CONTEXT);
-      return stored === undefined ? undefined : toTimelineEntry(stored.entry, true);
+      return stored === undefined ? undefined : toTimelineEntry(stored.entry, "whole");
     });
     if (cold.ok) {
       return cold.value;
     }
     const entry = await this.#entry(id);
-    return entry === undefined ? undefined : toTimelineEntry(entry, true);
+    return entry === undefined ? undefined : toTimelineEntry(entry, "whole");
   }
 
   async entryImage(id: number, index: number): Promise<Response> {

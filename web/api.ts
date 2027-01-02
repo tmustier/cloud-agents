@@ -446,10 +446,10 @@ export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${po
 export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
-function resumeQuery(timeline: Timeline | undefined, separator: "?" | "&") {
+function resumeQuery(timeline: Timeline | undefined) {
   const after = timeline?.entries.at(-1)?.id;
   return timeline?.revision && after !== undefined
-    ? `${separator}after=${after}&revision=${encodeURIComponent(timeline.revision)}`
+    ? `&after=${after}&revision=${encodeURIComponent(timeline.revision)}`
     : "";
 }
 
@@ -524,7 +524,7 @@ export const api = {
     signal?: AbortSignal,
     timeline?: Timeline,
   ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> => {
-    const response = await call(`/agents/${id}/snapshot${resumeQuery(timeline, "?")}`, {
+    const response = await call(`/agents/${id}/snapshot?steps=brief${resumeQuery(timeline)}`, {
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
         : AbortSignal.timeout(TIMEOUT_MS),
@@ -537,18 +537,23 @@ export const api = {
     signal: AbortSignal,
     timeline?: Timeline,
   ): Promise<ReadableStream<Uint8Array>> => {
-    const { body } = await call(`/agents/${id}/stream?deltas=1${resumeQuery(timeline, "&")}`, {
-      signal,
-    });
+    const { body } = await call(
+      `/agents/${id}/stream?deltas=1&steps=brief${resumeQuery(timeline)}`,
+      {
+        signal,
+      },
+    );
     if (body === null) {
       throw new Error("The server sent an empty stream");
     }
     return body;
   },
   earlier: (id: string, through: number) =>
-    read<TimelinePage>(`/agents/${id}/entries?through=${through}`),
+    read<TimelinePage>(`/agents/${id}/entries?through=${through}&steps=brief`),
   decisions: (id: string, entry: number) =>
     read<Array<ApprovalOutcome>>(`/agents/${id}/entries/${entry}/approvals`),
+  entries: (id: string, entries: ReadonlyArray<number>) =>
+    read<Array<TimelineEntry>>(`/agents/${id}/entries?ids=${entries.join(",")}`),
   entry: (id: string, entry: number) => read<TimelineEntry>(`/agents/${id}/entries/${entry}`),
   files: async (id: string): Promise<Array<string>> => {
     return answerOf<Array<string>>(await call(`/agents/${id}/files`));

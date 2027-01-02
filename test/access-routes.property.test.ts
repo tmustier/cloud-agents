@@ -235,6 +235,7 @@ function sharedAgent() {
       changes: () => ({}),
       usage: () => ({}),
       timelinePage: () => ({}),
+      timelineEntries: () => [],
       timelineEntry: () => ({}),
       entryImage: () => new Response(null),
       resultTaskId: () => "task",

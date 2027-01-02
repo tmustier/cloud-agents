@@ -6617,10 +6617,254 @@ img[data-awaited] {
   padding-inline-start: 12px;
 }
 
-.thought {
+/* A trace: a line for each step, its bullet on the rail that holds together what was done between two things said. */
+.trace {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.step-fold > summary {
+  align-items: flex-start;
+  padding-block: 4px;
+  font-size: var(--text-label);
+  line-height: 20px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.step-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.step-fold > summary > :not(.words) {
+  flex: none;
+}
+
+.step-fold .bullet {
+  display: grid;
+  inline-size: 14px;
+  block-size: 20px;
+  place-items: center;
+  color: var(--semantic-color-text-positive);
+}
+
+.step-fold .bullet > svg {
+  inline-size: 12px;
+  block-size: 12px;
+  stroke-width: 2.5;
+  transition: rotate var(--semantic-transition-movement-indicator);
+}
+
+.step-fold[open] > summary > .bullet > svg {
+  rotate: 90deg;
+}
+
+.step-fold:is([data-kind="thought"], [data-state="stopped"], [data-state="going"])
+  > summary
+  > .bullet {
   color: var(--quiet);
+}
+
+.step-fold[data-state="warned"] > summary > .bullet {
+  color: var(--semantic-color-text-warning);
+}
+
+.step-fold[data-state="failed"] > summary > .bullet {
+  color: var(--semantic-color-text-negative);
+}
+
+/* What there is no room for goes to a second row, which is cut off, rather than leave the first letters of a command. */
+.step-fold > summary > .words {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: baseline;
+  gap: 0 1ch;
+  block-size: 20px;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.step-fold[data-kind="thought"] > summary > .words {
+  display: block;
+  font-style: italic;
+  text-overflow: ellipsis;
+}
+
+.step-fold .words > * {
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step-fold .words > :is(.command, .place, .outcome ~ .doing) {
+  flex: 1 1 12ch;
+  max-inline-size: max-content;
+  min-inline-size: 0;
+}
+
+.step-fold .outcome {
+  font-weight: var(--strong);
+}
+
+.step-fold .outcome ~ .doing {
+  color: var(--quiet);
+}
+
+.step-fold .place {
+  display: flex;
+}
+
+.step-fold .place > .folder {
+  flex: 0 1000 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step-fold .place > b {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step-fold > summary > .words:has(> .places),
+.step-fold[open] > summary > .words {
+  block-size: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.step-fold .words > .places {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0 1ch;
+  min-inline-size: 0;
+}
+
+.step-fold .places > * {
+  min-inline-size: 0;
+}
+
+.step-fold[open] > summary > .words > .command {
+  display: none;
+}
+
+.step-fold[open] > summary > .words > .place {
+  display: block;
+}
+
+.aside .outcome a {
+  color: inherit;
+}
+
+.connector {
+  color: var(--quiet);
+  font-weight: 400;
+}
+
+.outcome[data-tone="success"] {
+  color: var(--semantic-color-text-positive);
+}
+
+.outcome[data-tone="warning"] {
+  color: var(--semantic-color-text-warning);
+}
+
+.outcome[data-tone="error"] {
+  color: var(--semantic-color-text-negative);
+}
+
+.changed :is(ins, del) {
+  font: var(--text-label) / 20px var(--mono);
+  text-decoration: none;
+}
+
+.changed ins {
+  color: var(--semantic-color-text-positive);
+}
+
+.changed del {
+  color: var(--semantic-color-text-negative);
+}
+
+.step-fold > summary > .note {
+  display: flex;
+  gap: 8px;
+  max-inline-size: 40%;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step-fold > summary > .note.failed {
+  display: block;
+  color: var(--semantic-color-text-negative);
+}
+
+.size[data-size="large"] {
+  color: var(--semantic-color-text-warning);
+}
+
+.size[data-size="huge"] {
+  color: var(--semantic-color-text-negative);
+}
+
+.step-fold > .inside {
+  gap: 8px;
+  padding-block: 2px 10px;
+  padding-inline-start: 22px;
+  font-size: var(--text-label);
+}
+
+.step-fold .file-text[data-look="lines"] {
+  padding-block: 8px;
+}
+
+.code.file-text:not([data-numbered]) > [data-line] {
+  padding-inline-start: calc(12px + var(--hang));
+}
+
+.code.file-text:not([data-numbered]) > [data-line]::before {
+  content: none;
+}
+
+.arguments {
+  display: grid;
+  gap: 2px 12px;
+  grid-template-columns: auto 1fr;
+  margin: 0;
+}
+
+.arguments > div {
+  display: contents;
+}
+
+.arguments dt {
+  color: var(--quiet);
+}
+
+.arguments dd {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reported {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.thought {
+  --answer-text: var(--text-dense);
+  --answer-title: var(--text-dense);
+  --semantic-color-text-primary: var(--quiet);
 }
 
 .argument,

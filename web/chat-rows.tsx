@@ -1,4 +1,3 @@
-import { BusyCloud } from "./cloud.tsx";
 import { withSpokenQuote } from "../src/spoken-quote.ts";
 import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
@@ -22,41 +21,28 @@ import { isRowUnread, treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
-import {
-  didOf,
-  expandedCall,
-  gist,
-  isGoing,
-  withoutTimeLeft,
-} from "../clients/pi-roam/shared/chat-model.ts";
+import { didOf, withoutTimeLeft } from "../clients/pi-roam/shared/chat-model.ts";
 import type {
-  Call,
   Made,
   Picture,
   Row,
   Shown,
   StartedAgent,
-  Step,
   Turn,
 } from "../clients/pi-roam/shared/chat-model.ts";
 import { watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
-import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
+import type { TimelineFile } from "../src/timeline.ts";
 import { answeredIn, isSavedSecret } from "../src/answered.ts";
 import type { Answered } from "../src/answered.ts";
-import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { agentsById, AgentsContext } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
 import { imageUrl, livePageUrl } from "./api.ts";
-import { Diff } from "./diff.tsx";
-import { usePresence } from "./held.tsx";
-import { useRetained } from "./retained.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { go, useAction, useCoarsePointer, useNow } from "./hooks.ts";
-import { Notice } from "./notice.tsx";
+import { go, useCoarsePointer, useNow } from "./hooks.ts";
 import { countText } from "./figure-text.ts";
 import { Fold } from "./fold.tsx";
 import { handBackOf, leadOf } from "../clients/pi-roam/shared/hand-back.ts";
@@ -71,6 +57,9 @@ import { NONE_ASKED, shownFor } from "./shown.ts";
 import type { AskedNow } from "./shown.ts";
 import { VisibleImage, open, Pictures, PictureStrip } from "./pictures.tsx";
 import { Recording } from "./recording.tsx";
+import { spanWords } from "./span.ts";
+import { didWords, Landed, StepsRow, Trace } from "./steps.tsx";
+import { traceOf } from "./trace.ts";
 
 const DesktopShown = lazy(() =>
   import("./work-views.tsx").then((m) => ({ default: m.DesktopShown })),
@@ -98,8 +87,6 @@ const NONE: ReadonlyArray<AgentLanding> = [];
 const NO_REACTIONS: ReadonlyArray<string> = [];
 const NO_FILES: ReadonlyArray<TimelineFile> = [];
 
-type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
-
 export const ChatRow = memo(function ChatRow({
   row,
   agent,
@@ -107,7 +94,6 @@ export const ChatRow = memo(function ChatRow({
   onQuote,
   onChange,
   going,
-  whole,
   target,
   waits,
   landings = NONE,
@@ -121,7 +107,6 @@ export const ChatRow = memo(function ChatRow({
   onQuote: ((text: string) => void) | undefined;
   onChange?: ((answered: Answered) => void) | undefined;
   going: boolean;
-  whole: Whole;
   target: string | undefined;
   waits?: string;
   landings?: ReadonlyArray<AgentLanding>;
@@ -187,7 +172,7 @@ export const ChatRow = memo(function ChatRow({
         />
       );
     case "steps":
-      return <StepsRow agent={agent} steps={row.steps} going={going} whole={whole} />;
+      return <StepsRow agent={agent} steps={row.steps} going={going} />;
     case "report":
       return (
         <Fold
@@ -223,7 +208,10 @@ export const ChatRow = memo(function ChatRow({
       return <MadeRow agent={agent} made={row} />;
     case "turn":
       return (
-        <Fold title={workedFor(row)} target={row.rows.find(({ key }) => key === target)?.key}>
+        <Fold
+          title={<WorkedFor turn={row} />}
+          target={row.rows.find(({ key }) => key === target)?.key}
+        >
           <div className="turn">
             {earlierSteps !== undefined && (
               <button
@@ -235,23 +223,22 @@ export const ChatRow = memo(function ChatRow({
                 Show earlier steps
               </button>
             )}
-            {row.rows.length === 1 && row.rows[0]?.kind === "steps"
-              ? row.rows[0].steps.map((step) => (
-                  <StepRow agent={agent} key={step.key} step={step} whole={whole} />
-                ))
-              : row.rows.map((inner) => (
-                  <ChatRow
-                    key={inner.key}
-                    row={inner}
-                    agent={agent}
-                    reader={reader}
-                    onQuote={onQuote}
-                    onChange={onChange}
-                    going={false}
-                    whole={whole}
-                    target={target}
-                  />
-                ))}
+            {row.rows.map((inner) =>
+              inner.kind === "steps" ? (
+                <Trace key={inner.key} agent={agent} lines={traceOf(inner.steps)} readsAhead />
+              ) : (
+                <ChatRow
+                  key={inner.key}
+                  row={inner}
+                  agent={agent}
+                  reader={reader}
+                  onQuote={onQuote}
+                  onChange={onChange}
+                  going={false}
+                  target={target}
+                />
+              ),
+            )}
           </div>
         </Fold>
       );
@@ -389,41 +376,23 @@ export function Retrying({
   );
 }
 
-function workedFor(turn: Turn): string {
-  const steps = turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : []));
+function WorkedFor({ turn }: { turn: Turn }) {
+  const steps = useMemo(
+    () => turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : [])),
+    [turn.rows],
+  );
   const { failed } = didOf(steps);
-  const title =
-    turn.ms === undefined || turn.ms < 1000 ? didWords(steps) : `Worked for ${spanWords(turn.ms)}`;
   const isSentBack = turn.rows.some((row) => row.kind === "event" && row.within === true);
-  return [
-    title,
-    ...(failed > 0 ? [`${failed} failed`] : []),
-    ...(isSentBack ? ["sent back once"] : []),
-  ].join(" · ");
-}
-
-const two = (value: number) => String(value).padStart(2, "0");
-
-export function stopwatch(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(seconds / 60);
-  return minutes < 60
-    ? `${minutes}:${two(seconds % 60)}`
-    : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(seconds % 60)}`;
-}
-
-export function spanWords(ms: number): string {
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) {
-    return seconds === 1 ? "1 second" : `${seconds} seconds`;
-  }
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) {
-    return minutes === 1 ? "1 minute" : `${minutes} minutes`;
-  }
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return `${hours === 1 ? "1 hour" : `${hours} hours`}${rest === 0 ? "" : ` ${rest} min`}`;
+  return (
+    <>
+      {turn.ms === undefined || turn.ms < 1000
+        ? didWords(steps)
+        : `Worked for ${spanWords(turn.ms)}`}
+      <Landed steps={steps} />
+      {failed > 0 && ` · ${failed} failed`}
+      {isSentBack && " · sent back once"}
+    </>
+  );
 }
 
 function Event({
@@ -1095,243 +1064,5 @@ export function HandBackAnswer({
         )}
       </div>
     </div>
-  );
-}
-
-function plural(count: number, one: string, many: string): Array<string> {
-  return count === 0 ? [] : [count === 1 ? one : `${many.replace("#", String(count))}`];
-}
-
-function didWords(steps: ReadonlyArray<Step>): string {
-  const { ran, read, edited, used } = didOf(steps);
-  const said = [
-    ...plural(ran, "ran a command", "ran # commands"),
-    ...plural(read, "read a file", "read # files"),
-    ...plural(edited, "made an edit", "made # edits"),
-    ...plural(used, "used a tool", "used # tools"),
-  ].join(", ");
-  return said === "" ? "Thought" : said.charAt(0).toUpperCase() + said.slice(1);
-}
-
-const TAIL_EXIT_MS = 180;
-
-function StepsRow({
-  agent,
-  steps,
-  going,
-  whole,
-}: {
-  agent: string;
-  steps: ReadonlyArray<Step>;
-  going: boolean;
-  whole: Whole;
-}) {
-  const last = steps.at(-1);
-  const running =
-    steps.find((step) => step.kind === "call" && step.status === "running") ??
-    steps.find((step) => step.kind === "call" && step.status === "parked") ??
-    steps.find((step) => step.kind === "call" && isGoing(step));
-  const tailText =
-    running?.kind === "call" && running.output !== ""
-      ? running.output.trimEnd().split("\n").slice(-6).join("\n")
-      : "";
-  const hasTail = tailText !== "";
-  const tailPresence = usePresence(hasTail, TAIL_EXIT_MS);
-  const shownTail = useRetained(hasTail ? tailText : undefined, tailPresence.mounted);
-  if (steps.length === 1 && last !== undefined && !going && !tailPresence.mounted) {
-    return <StepRow agent={agent} step={last} whole={whole} />;
-  }
-  const now = running ?? (last?.kind === "thought" ? last : undefined);
-  const { failed } = didOf(steps);
-  return (
-    <>
-      <Fold
-        sign={
-          going &&
-          now !== undefined &&
-          (running?.kind !== "call" || running.status !== "parked") ? (
-            <BusyCloud />
-          ) : undefined
-        }
-        title={
-          going && now !== undefined ? (
-            now.kind === "call" ? (
-              <CallWords call={now} />
-            ) : (
-              "Thinking…"
-            )
-          ) : (
-            didWords(steps)
-          )
-        }
-        note={
-          going
-            ? running?.kind === "call" &&
-              (running.status === "parked" ? (
-                callNote(running)
-              ) : (
-                <Elapsed key={running.key} call={running} />
-              ))
-            : failed > 0 && <span className="failed">{failed} failed</span>
-        }
-      >
-        {steps.map((step) => (
-          <StepRow agent={agent} key={step.key} step={step} whole={whole} />
-        ))}
-      </Fold>
-      {tailPresence.mounted && (
-        <div className="reveal tail-wrap" data-open={tailPresence.shown ? "" : undefined}>
-          <div className="reveal-inner">
-            <pre className="code tail">{shownTail}</pre>
-          </div>
-        </div>
-      )}
-      {going && running?.kind === "call" && running.name === "bash" && (
-        <Silence key={running.key} call={running} />
-      )}
-    </>
-  );
-}
-
-// agent-default (not a user rule): 2026-12-27 — a shorter command shows no time, and a shorter silence is not remarked on.
-const LONG_COMMAND_MS = 5000;
-const LONG_SILENCE_MS = 60_000;
-
-function Elapsed({ call }: { call: Call }) {
-  const now = useNow();
-  const ms = call.startedAt === undefined ? 0 : now - call.startedAt;
-  return ms < LONG_COMMAND_MS ? null : <time>{stopwatch(ms)}</time>;
-}
-
-function Silence({ call }: { call: Call }) {
-  const { output, startedAt, printedAt } = call;
-  const now = useNow();
-  const [seen, setSeen] = useState({ output, at: printedAt });
-  if (seen.output !== output) {
-    setSeen({ output, at: now });
-  }
-  const since = output === "" ? startedAt : seen.at;
-  if (since === undefined || now - since < LONG_SILENCE_MS) {
-    return null;
-  }
-  return (
-    <p className="aside">
-      {output === ""
-        ? "Still running. Nothing printed yet."
-        : `Still running. Nothing new printed for ${spanWords(now - since)}.`}
-    </p>
-  );
-}
-
-function StepRow({ agent, step, whole }: { agent: string; step: Step; whole: Whole }) {
-  return step.kind === "call" ? (
-    <CallRow agent={agent} key={step.callId} call={step} whole={whole} />
-  ) : (
-    <Fold title={step.writing ? "Thinking…" : "Thought"}>
-      <p className="thought">{step.text}</p>
-    </Fold>
-  );
-}
-
-const VERBS = new Map([
-  ["bash", ["Running", "Ran"]],
-  ["read", ["Reading", "Read"]],
-  ["edit", ["Editing", "Edited"]],
-  ["write", ["Writing", "Wrote"]],
-]);
-
-function CallWords({ call }: { call: Call }) {
-  if (call.name === "ask_owner") {
-    return <b>{isGoing(call) ? "Asking you" : "Asked you"}</b>;
-  }
-  if (call.name === "plan") {
-    return <b>{call.arguments["steps"] === undefined ? "Completed a step" : "Made a plan"}</b>;
-  }
-  if (call.name === "ui") {
-    const kind = call.arguments["kind"] ?? "view";
-    const isGuide = call.arguments["data"] === undefined;
-    return (
-      <b>
-        {isGuide
-          ? `${isGoing(call) ? "Reading" : "Read"} ${kind} UI guide`
-          : `${isGoing(call) ? "Showing" : "Showed"} ${kind}`}
-      </b>
-    );
-  }
-  if (call.name === "antigravity") {
-    return <b>{call.arguments["title"] || "Antigravity"}</b>;
-  }
-  const doing = call.name === "bash" ? call.arguments["doing"] : undefined;
-  if (doing !== undefined && doing !== "") {
-    return <b>{doing}</b>;
-  }
-  return (
-    <>
-      <b>{VERBS.get(call.name)?.[isGoing(call) ? 0 : 1] ?? call.name}</b>{" "}
-      <span className="argument">{gist(call.arguments)}</span>
-    </>
-  );
-}
-
-function callNote(call: Call): ReactNode {
-  if (call.status === "failed") {
-    return <span className="failed">failed</span>;
-  }
-  if (call.status === "stopped") {
-    return <span className="quiet">stopped</span>;
-  }
-  if (call.status === "declined") {
-    return <span className="quiet">not approved</span>;
-  }
-  if (call.status === "parked") {
-    return <span className="quiet">waiting</span>;
-  }
-  return call.durationMs !== undefined && call.durationMs >= 1000 ? (
-    <span className="quiet">{(call.durationMs / 1000).toFixed(1)} s</span>
-  ) : null;
-}
-
-function CallRow({ agent, call, whole }: { agent: string; call: Call; whole: Whole }) {
-  const { pending, problem, run } = useAction();
-  const [full, setFull] = useState<Array<TimelineEntry>>([]);
-  const shown = expandedCall(call, full);
-  const toggle = async () => {
-    if (shown.clippedIn.length === 0) {
-      setFull([]);
-    } else {
-      const more = await whole(shown.clippedIn);
-      setFull([...full, ...more]);
-    }
-  };
-  return (
-    <Fold title={<CallWords call={call} />} note={callNote(call)}>
-      {call.resultEntry !== undefined && (
-        <ApprovalDetails
-          key={`${agent}:${call.resultEntry}`}
-          agent={agent}
-          entry={call.resultEntry}
-          tool={call.name}
-        />
-      )}
-      {shown.patch === undefined ? (
-        Object.entries(shown.arguments).map(([name, value]) => (
-          <div key={name}>
-            <span className="quiet">{name}</span>
-            <pre className="code">{value}</pre>
-          </div>
-        ))
-      ) : (
-        <Diff patch={shown.patch} />
-      )}
-      {shown.output !== "" && (shown.patch === undefined || call.status === "failed") && (
-        <pre className="code output">{shown.output}</pre>
-      )}
-      {call.clippedIn.length > 0 && (
-        <button type="button" className="plain" disabled={pending} onClick={() => void run(toggle)}>
-          {shown.clippedIn.length > 0 ? "Show all" : "Show less"}
-        </button>
-      )}
-      <Notice problem={problem} />
-    </Fold>
   );
 }

@@ -495,26 +495,58 @@ This diff is too long to show here.
 ## web/chat-rows.tsx
 
 , then went on
-… … UI guide
-Asked you
-Asking you
+· sent back once
 Change the answer to: …
 Chose for you
-Completed a step
 Copy a link to this message
 Copy answer
 Cut off before it was finished
 Left open
-Made a plan
 New context
 Not checked
 Quote answer
 Reply to… …
-Show all
 Show earlier steps
-Show less
-Still running. Nothing new printed for ….
-Still running. Nothing printed yet.
+The agent reacted with …
+Trying again in …
+Trying again…
+Worked for …
+
+## web/chat-rows.tsx
+
+, then went on
+· sent back once
+Change the answer to: …
+Chose for you
+Copy a link to this message
+Copy answer
+Cut off before it was finished
+Left open
+New context
+Not checked
+Quote answer
+Reply to… …
+Show earlier steps
+The agent reacted with …
+Trying again in …
+Trying again…
+Worked for …
+
+## web/chat-rows.tsx
+
+, then went on
+· sent back once
+Change the answer to: …
+Chose for you
+Copy a link to this message
+Copy answer
+Cut off before it was finished
+Left open
+New context
+Not checked
+Quote answer
+Reply to… …
+Show earlier steps
 The agent reacted with …
 Trying again in …
 Trying again…
@@ -1727,6 +1759,46 @@ Your instructions
 ## web/starting.ts
 
 Unnamed agent
+
+## web/step-words.tsx
+
+… … UI guide
+Asked you
+Asking you
+Completed a step
+Listed agents
+Listing agents
+Looked for tools
+Looking for tools
+Made a plan
+Messaged an agent
+Messaging an agent
+Opened a file
+Opening a file
+Read a transcript
+Reading a transcript
+Searched transcripts
+Searching transcripts
+Sending an alert
+Sending feedback
+Sent an alert
+Sent feedback
+Stopped an agent
+Stopping an agent
+Updated GitHub watches
+Updated schedules
+Updated topics
+Updating GitHub watches
+Updating schedules
+Updating topics
+
+## web/steps.tsx
+
+Show all
+Show less
+Still running. Nothing new printed for ….
+Still running. Nothing printed yet.
+Try again
 
 ## web/suggestions.tsx
 

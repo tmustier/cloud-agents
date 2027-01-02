@@ -56,6 +56,16 @@ import { SLACK_SECRET, slackMention } from "./slack-event.ts";
 import { parseQueryResult } from "../src/session-query.ts";
 import { assertConforms } from "./conform.ts";
 
+const objectsIn = (json: unknown, name: string): Array<JsonObject> => {
+  const list = isJsonObject(json) ? json[name] : undefined;
+  return Array.isArray(list) ? list.filter(isJsonObject) : [];
+};
+
+const resultIn = (snapshot: unknown): JsonObject | undefined =>
+  objectsIn(snapshot, "entries")
+    .flatMap((entry) => objectsIn(entry, "parts"))
+    .find((part) => part["type"] === "tool_result");
+
 const ROOT = join(import.meta.dirname, "..");
 /** Opens an address as someone who is not signed in. */
 const look = async (address: string) => await fetch(address, { redirect: "manual" });
@@ -7772,12 +7782,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
     const history = await openPage(`/a/${id}`, { width: 402, height: 780 });
     await history.during(async () => {
-      await history.until(`document.querySelectorAll(".chat details.fold").length >= 2`);
+      await history.until(`document.querySelectorAll(".chat details.fold").length >= 1`);
       expect(
         (await history.page.run(`document.body.innerText.includes("Approved by you")`)).value,
       ).toBe(false);
       await history.until(`(() => {
-        for (const fold of document.querySelectorAll(".chat details.fold:not([open])")) fold.open = true;
+        for (const fold of document.querySelectorAll(".chat details:is(.fold, .step-fold):not([open])")) fold.open = true;
         return document.body.innerText.includes("Approved by you") && document.body.innerText.includes("Declined by you");
       })()`);
       await history.until(
@@ -7789,7 +7799,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (PICTURES !== undefined) {
         await history.page.run(`(async () => {
           await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime < Infinity).map(a=>a.finished.catch(()=>{})));
-          const call=[...document.querySelectorAll(".chat .fold > summary")].find(node=>node.textContent.includes("superhuman__send_email"));
+          const call=[...document.querySelectorAll(".chat .step-fold > summary")].find(node=>node.textContent.includes("send email"));
           call.scrollIntoView({block:"center", behavior:"instant"});
           await new Promise(done => requestAnimationFrame(()=>requestAnimationFrame(done)));
         })()`);
@@ -9581,13 +9591,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       const { page, until } = await openPage(`/a/${id}`);
       await until(
-        `/^Waiting for the tide\\s+0:(0[5-9]|[1-5]\\d)$/.test(document.querySelector(".fold > summary:has(.busy)")?.innerText.trim() ?? "")`,
+        `(() => { const step = document.querySelector(".step-fold > summary:has(.busy)"); return step?.querySelector(".doing")?.innerText === "Waiting for the tide" && /^0:(0[5-9]|[1-5]\\d)$/.test(step.querySelector("time")?.innerText ?? ""); })()`,
       );
       await until(`document.querySelector(".tail")?.innerText === "begun"`);
       expect((await listing(id))?.["activity"]).toBe("Waiting for the tide");
       writeFileSync(join(cwd, "over"), "");
-      await until(`document.querySelector(".fold > summary .busy") === null`);
+      await until(`document.querySelector(".step-fold .busy") === null`);
       await page.close();
+    });
+  });
+
+  it("sends a line for each step, and the rest once somebody is about to open it", async () => {
+    await onRunner("steps", async (cwd) => {
+      const id = await start(
+        '/bash {"command":"seq 20000; echo the end","doing":"Counting a long way"}',
+        { target: "runner:steps", cwd },
+      );
+      await says(id, "assistant", "the end");
+      const path = `/agents/${id}`;
+      const { json: brief } = await worker.api("GET", `${path}/snapshot?steps=brief`);
+      const { json: full } = await worker.api("GET", `${path}/snapshot`);
+      expect(resultIn(brief)).toMatchObject({
+        text: "",
+        brief: true,
+        facts: { size: expect.any(Number) },
+      });
+      expect(resultIn(full)?.["text"]).toContain("the end");
+      expect(JSON.stringify(brief).length).toBeLessThan(JSON.stringify(full).length - 7000);
+
+      const chat = await openPage(`/a/${id}`, { width: 402, height: 780 });
+      await chat.during(async () => {
+        const step = `document.querySelector(".step-fold")`;
+        await chat.until(`document.querySelector(".fold > summary") !== null`);
+        await chat.press(".fold > summary");
+        await chat.until(`${step}?.innerText.includes("Counting a long way") === true`);
+        await chat.press(".step-fold > summary");
+        await chat.until(
+          `${step}.querySelector(".output")?.textContent.includes("the end") === true`,
+        );
+      });
     });
   });
 

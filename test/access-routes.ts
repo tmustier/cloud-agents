@@ -182,6 +182,7 @@ export const routes: ReadonlyArray<Route> = [
     "/agents/one/changes",
     "/agents/one/usage",
     "/agents/one/entries?through=1",
+    "/agents/one/entries?ids=1,2",
     "/agents/one/entries/1",
     "/agents/one/entries/1/images/0",
     "/agents/one/entries/1/approvals",

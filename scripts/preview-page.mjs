@@ -35,6 +35,7 @@ import { sinceAsked } from "../src/since-asked.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
+import { briefly, stepsOfWork } from "./preview-steps.mjs";
 
 const root = join(import.meta.dirname, "..");
 const withViews = (asks) =>
@@ -2226,6 +2227,17 @@ How well each model read the registers:
       { ...answered(6, REPORT, updatedAt), context: 477_300 },
     ];
   }
+  if (id === "pull") {
+    return [
+      said(1, task, start),
+      ...stepsOfWork(2, start),
+      answered(
+        8,
+        "The app opens in **0.9 s** instead of 2.4 s on a slow phone. Charts and the radar map now load when somebody opens them, which took 840 KB off the first load.\n\nIt is in pull request 41, with all 95 tests passing.",
+        updatedAt,
+      ),
+    ];
+  }
   if (id === "century") {
     const started = READERS.filter((one) => one.parentId === id).slice(0, 14);
     return [
@@ -2278,8 +2290,9 @@ How well each model read the registers:
         updatedAt - MINUTE,
         { source: "child_result" },
       ),
+      ...stepsOfWork(6, updatedAt - 9 * MINUTE),
       {
-        id: 6,
+        id: 12,
         role: "assistant",
         parts: [
           {
@@ -2502,7 +2515,7 @@ function add(one, make) {
   const entry = make((entries.at(-1)?.id ?? 0) + 1);
   entries.push(entry);
   one.updatedAt = Date.now();
-  tell(one.id, { type: "update", entries: [entry], live: live(one.id) });
+  tell(one.id, { type: "update", entries: briefly([entry]), live: live(one.id) });
 }
 
 const replies = new Map();
@@ -3230,6 +3243,10 @@ const READS = {
   files: () => ["README.md", "src/alerts.ts", "src/alerts.test.ts"],
   entries: (one, _body, query) => {
     const all = entriesOf(one);
+    const ids = query?.get("ids")?.split(",").map(Number);
+    if (ids !== undefined) {
+      return all.filter((entry) => ids.includes(entry.id));
+    }
     const through = Number(query?.get("through"));
     const older = Number.isFinite(through) ? all.filter((entry) => entry.id <= through) : all;
     const size = 50;
@@ -3238,7 +3255,7 @@ const READS = {
     const before = older.slice(0, start);
     const earlier = before.at(-1)?.id;
     return {
-      entries,
+      entries: briefly(entries),
       ...(earlier !== undefined && {
         earlier,
         ...earlierContextOf(before, entries[0], one.parentId !== undefined),
@@ -3408,7 +3425,7 @@ const WRITES = {
 function snapshotOf(one) {
   const all = entriesOf(one);
   if (one.id === "long" || all.length <= 50) {
-    return { type: "snapshot", entries: all, live: live(one.id) };
+    return { type: "snapshot", entries: briefly(all), live: live(one.id) };
   }
   const start = all.length - 50;
   const entries = all.slice(start);
@@ -3416,7 +3433,7 @@ function snapshotOf(one) {
   const earlier = before.at(-1)?.id;
   return {
     type: "snapshot",
-    entries,
+    entries: briefly(entries),
     ...(earlier !== undefined && {
       earlier,
       ...earlierContextOf(before, entries[0], one.parentId !== undefined),

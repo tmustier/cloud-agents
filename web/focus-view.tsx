@@ -1006,14 +1006,12 @@ function Asked({ agent, asked }: { agent: AgentRow; asked: Brief["asked"] }) {
           reader={undefined}
           onQuote={undefined}
           going={false}
-          whole={NOTHING_WHOLE}
           target={undefined}
         />
       </Clipped>
     </div>
   );
 }
-const NOTHING_WHOLE = () => Promise.resolve([]);
 
 const isPage = ({ contentType }: Made["files"][number]) => isLivePage(contentType);
 
