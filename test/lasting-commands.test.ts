@@ -83,7 +83,12 @@ describe.runIf(process.platform === "linux")("lasting shell commands", () => {
         };
       },
     });
-    const isBack = vi.fn(async () => true);
+    let cuts = 0;
+    const isBack = vi.fn(async () => {
+      cuts += 1;
+      await writeFile(join(root, `cut-${cuts}`), "");
+      return true;
+    });
     const kill = vi.fn(async () => {});
     const env = new LastingEnv(
       { connection: lossy, cwd: root, id: "test" },
@@ -93,8 +98,10 @@ describe.runIf(process.platform === "linux")("lasting shell commands", () => {
       isBack,
     );
     let output = "";
-    const script =
-      'for i in $(seq 1 6); do echo "é $i" | tee -a cut-off-runs; sleep .15; done; exit 3';
+    const script = `
+      say() { for i do echo "é $i" | tee -a cut-off-runs; done; }
+      until_cut() { until [ -e "cut-$1" ]; do sleep .02; done; }
+      say 1 2; until_cut 1; say 3 4; until_cut 2; say 5 6; exit 3`;
     const result = await env.exec(
       script,
       {
