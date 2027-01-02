@@ -5483,11 +5483,14 @@ export class Agent extends DurableObject<Env> {
     if (parentId !== undefined || (await this.ctx.storage.get("record")) !== undefined) {
       return;
     }
-    const text = await exports.Sessions.getByName(owner)
-      .trackRecord()
-      .catch(() => undefined);
-    if (text !== undefined) {
-      this.ctx.storage.kv.put(TRACK_RECORD, text);
+    try {
+      const text = await exports.Sessions.getByName(owner).trackRecord();
+      if (text !== undefined) {
+        this.ctx.storage.kv.put(TRACK_RECORD, text);
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "track_record_failed", error: formatError(error) }));
     }
   }
 
