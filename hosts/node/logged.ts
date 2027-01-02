@@ -10,14 +10,24 @@ import type { Database, Log, ObjectStore } from "./ports.ts";
 
 // agent-default (not a user rule): 2027-01-01
 const REBASE_BYTES = 4 * 2 ** 20;
-const HEAD = 24;
+const HEAD = 32;
+
+/** A server. The later one started, the higher its rank: the number under which it claimed the log that all open first. */
+type Writer = { id: Buffer; rank: number };
 
 /** An entry: who wrote it, where in the write-ahead log its bytes belong, and those bytes. */
-const entryOf = (writer: Buffer, offset: number, bytes: Uint8Array): Uint8Array => {
+const entryOf = (writer: Writer, offset: number, bytes: Uint8Array): Uint8Array => {
   const head = Buffer.alloc(HEAD);
-  writer.copy(head);
+  writer.id.copy(head);
   head.writeDoubleBE(offset, 16);
+  head.writeDoubleBE(writer.rank, 24);
   return Buffer.concat([head, zstdCompressSync(bytes)]);
+};
+
+const baseOf = ({ rank }: Writer, file: Uint8Array): Uint8Array => {
+  const head = Buffer.alloc(8);
+  head.writeDoubleBE(rank);
+  return Buffer.concat([head, zstdCompressSync(file)]);
 };
 
 /**
@@ -26,7 +36,7 @@ const entryOf = (writer: Buffer, offset: number, bytes: Uint8Array): Uint8Array 
  */
 export function loggedObjects(folder: string, log: Log, lost: (why: Error) => void): Promise<ObjectStore> {
   rmSync(folder, { recursive: true, force: true });
-  const writer = randomBytes(16);
+  const writer: Writer = { id: randomBytes(16), rank: 0 };
   const opened = new Map<string, Database>();
   return objectsIn((name) =>
     gate.exit(async () => {
@@ -36,7 +46,9 @@ export function loggedObjects(folder: string, log: Log, lost: (why: Error) => vo
       for (let wait = opened.get(name)?.confirmed(); wait !== undefined; wait = opened.get(name)?.confirmed()) {
         await wait;
       }
-      const made = shipped(path, name, log, writer, await restore(path, name, log, writer), lost);
+      const from = await restore(path, name, log, writer, lost);
+      writer.rank ||= from;
+      const made = shipped(path, name, log, writer, from, lost);
       opened.set(name, made);
       return made;
     }),
@@ -55,10 +67,16 @@ const retried = async <T>(work: () => Promise<T>): Promise<T> => {
 };
 
 /** Claims the log, so that its owner until now can't write to it any more, and builds the database it holds. */
-async function restore(path: string, name: string, log: Log, writer: Buffer): Promise<number> {
+async function restore(path: string, name: string, log: Log, writer: Writer, lost: (why: Error) => void): Promise<number> {
   for (;;) {
     const { base, entries } = await retried(() => log.read(name));
     const at = (entries.at(-1)?.at ?? base?.at ?? 0) + 1;
+    const ranks = [base && Buffer.from(base.bytes).readDoubleBE(0), ...entries.map(({ entry }) => Buffer.from(entry).readDoubleBE(24))];
+    if (writer.rank > 0 && ranks.some((rank) => rank !== undefined && rank > writer.rank)) {
+      // One that was replaced may still be asked for an object it never had, and must not take that from its successor.
+      lost(new Error(`A newer server has ${name}`));
+      await new Promise(() => {});
+    }
     if (!(await retried(() => log.append(name, at, entryOf(writer, -1, new Uint8Array()))))) {
       continue;
     }
@@ -72,7 +90,7 @@ async function restore(path: string, name: string, log: Log, writer: Buffer): Pr
       db.exec("PRAGMA journal_mode = WAL");
       db.close();
     } else {
-      writeFileSync(path, zstdDecompressSync(base.bytes));
+      writeFileSync(path, zstdDecompressSync(base.bytes.subarray(8)));
     }
     const fold = () => {
       const db = new DatabaseSync(path);
@@ -100,7 +118,7 @@ async function restore(path: string, name: string, log: Log, writer: Buffer): Pr
   }
 }
 
-function shipped(path: string, name: string, log: Log, writer: Buffer, from: number, lost: (why: Error) => void): Database {
+function shipped(path: string, name: string, log: Log, writer: Writer, from: number, lost: (why: Error) => void): Database {
   const db = fileDatabase(path, "PRAGMA wal_autocheckpoint = 0; PRAGMA cache_spill = OFF; PRAGMA synchronous = OFF;");
   const wal = `${path}-wal`;
   let at = from;
@@ -140,7 +158,7 @@ function shipped(path: string, name: string, log: Log, writer: Buffer, from: num
         const one = batch[first]!;
         if ("base" in one) {
           const upTo = at;
-          void retried(() => log.rebase(name, upTo, zstdCompressSync(one.base)));
+          void retried(() => log.rebase(name, upTo, baseOf(writer, one.base)));
           first++;
           continue;
         }
