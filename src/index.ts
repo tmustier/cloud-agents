@@ -1160,6 +1160,30 @@ async function answerApi(
         return json({ ok: true });
       }
     }
+    if (parts[0] === "how-you-decide" && parts.length === 1) {
+      if (request.method === "GET") {
+        return json(await control.howOwnerDecides(owner));
+      }
+      if (request.method === "PUT") {
+        const { text, weekly } = await readJsonObject(request);
+        if (
+          (text === undefined && weekly === undefined) ||
+          (text !== undefined && typeof text !== "string") ||
+          (weekly !== undefined && typeof weekly !== "boolean")
+        ) {
+          return json({ error: "text or weekly is required: the text, or whether it is on" }, 400);
+        }
+        if (text !== undefined && text.length > MAX_INSTRUCTIONS) {
+          return json({ error: `at most ${MAX_INSTRUCTIONS} characters` }, 413);
+        }
+        return json(
+          await control.setHowOwnerDecides(owner, {
+            ...(text !== undefined && { text }),
+            ...(weekly !== undefined && { weekly }),
+          }),
+        );
+      }
+    }
     if (parts[0] === "credentials") {
       if (request.method === "GET" && parts.length === 1) {
         return json(await control.credentialInfo(owner));

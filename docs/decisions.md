@@ -2,7 +2,7 @@
 
 An agent that asks a question it could have answered costs its owner a look at their phone and itself the wait. One
 that decides what its owner cared about costs a correction. Which is which differs by person and by kind of decision,
-so cloud-agents keeps count, and shows each new agent how its owner has decided before.
+so cloud-agents keeps a record of each, and a text about how the owner decides, which new agents read.
 
 ## The record
 
@@ -32,31 +32,37 @@ say into threads. A choice nobody wrote about within two days is taken to have s
 SELECT kind, way, verdict, COUNT(*) FROM decisions WHERE verdict IS NOT NULL GROUP BY 1, 2, 3
 ```
 
-## What agents are shown
+## What agents read
 
-The feature `track-record` ([features.md](features.md)), which is not yet in the standard list, gives an agent that
-its owner started, as it starts, the counts of the four weeks before, in its instructions:
+Counts of that table say how often an owner pushes back, and not why. So what agents read is a text
+(`src/how-owner-decides.ts`): observations of how the owner decides, each with their own words quoted, such as
 
 ```
-How your owner decided in the four weeks before you started, counted from the transcripts of all their agents, by what
-the decision was about. Asked: questions that came with a recommended option, as taken as it was / changed / came back
-as a question. Cards: calls on an approval card, as approved as shown / changed or sent back. Alone: what agents
-decided without asking and said so afterwards, as how many / how many of those your owner objected to. The table
-`decisions` of sessions_sql has each one, with their words.
-- Releasing or deploying: asked 10 / 0 / 1; alone 90 / 1
-- Contact with other people, and anything public: asked 13 / 9 / 2; cards 45 / 17; alone 27 / 1
+- **Finish it.** "you should merge and do things to conclusion", "we should release by default".
 ```
 
-These are counts, and what to make of them is the agent's to judge. While decisions older than a day still wait for
-their reading, such as just after the record is first filled, an agent is shown none. They stay as they were when it started, so that
-its instructions don't change under it. An agent that another agent started gets none: its reader is that agent. A
-deployment that leaves `track-record` out of its list still keeps the record.
+Each agent gets it as it starts, in a section of its own after the owner's instructions, under a line that says what
+it is: observations that the owner approved, and not rules. It stays as it was then, so that an agent's instructions
+don't change under it. While there is no text, agents read nothing.
+
+The owner reads and rewrites the text in Settings, under How you decide. An agent changes it with the tool
+`how_owner_decides`, one edit at a time: text to add, to replace or to remove. Such a call waits on an approval card
+that shows exactly those edits, and is saved once the owner approves; they can answer with what to change instead. An
+edit whose old text is no longer there fails, so a card made before the owner rewrote the text changes nothing.
+
+Once a week, while the owner leaves that on, an agent is started to bring the text up to date. It reads what the
+owner wrote to their agents that week and the decisions above, earlier proposals for the text among them, and
+proposes edits or says that there are none. Its brief is `weeklyTask` in the same file. The first such agent starts a
+week after the text was first kept. To draft a first text, ask any agent for one: it has the same tool.
+
+A deployment that leaves `how-owner-decides` out of its features ([features.md](features.md)) has no such tool; the
+record and a text its owner wrote are kept all the same.
 
 ## What it can't tell
 
 - Silence is counted as letting a choice stand, though the owner may not have read it.
 - A model's reading of the owner's words is a reading. On 60 written answers to questions, a model and a person
-  agreed for 51 on whether the recommendation stood, and for 41 on which of the three verdicts it was. The counts of
-  options pressed are exact.
+  agreed for 51 on whether the recommendation stood, and for 41 on which of the three verdicts it was. Which option
+  was pressed is exact.
 - Agents ask about what they are unsure of, so the share of recommendations taken among questions is not the share
   that would be taken among everything.

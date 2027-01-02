@@ -34,6 +34,7 @@ import type {
   RepositoryOption,
 } from "../src/protocol.ts";
 import type { Details, ShownDetails } from "../src/details.ts";
+import type { HowOwnerDecides } from "../src/how-owner-decides.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
 import type { Given } from "../src/fill-ask.ts";
 import type { Sharing } from "../src/sharing.ts";
@@ -833,6 +834,9 @@ export const api = {
   ) => write<Connector>(`/connectors/${encodeURIComponent(id)}`, of, TIMEOUT_MS, "PUT"),
   details: () => read<ShownDetails>("/details"),
   setDetails: (of: Partial<Details>) => write<ShownDetails>("/details", of, TIMEOUT_MS, "PUT"),
+  howYouDecide: () => read<HowOwnerDecides>("/how-you-decide"),
+  setHowYouDecide: (of: Partial<Pick<HowOwnerDecides, "text" | "weekly">>) =>
+    write<HowOwnerDecides>("/how-you-decide", of, TIMEOUT_MS, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   setSecret: (
     name: string,

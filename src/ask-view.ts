@@ -1,6 +1,8 @@
 import { HEAD, plain, words } from "../clients/pi-roam/shared/letter.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { reasonIn } from "./call-reason.ts";
+import { editsIn, HOW_OWNER_DECIDES } from "./how-owner-decides.ts";
+import type { Edit } from "./how-owner-decides.ts";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
 import { siteOf } from "./typed-secrets.ts";
 
@@ -143,9 +145,30 @@ export function askView(tool: string, said: JsonObject, draft?: JsonObject): Ask
   return reason === undefined ? view : { ...view, why: reason };
 }
 
+/** Each change to the text about how the owner decides, as it would be made. */
+export function editsText(edits: ReadonlyArray<Edit>): string {
+  return edits
+    .map(({ old, new: added }) =>
+      old === undefined
+        ? `Add:\n${added ?? ""}`
+        : added === undefined
+          ? `Remove:\n${old.trim()}`
+          : `Replace:\n${old.trim()}\n\nWith:\n${added}`,
+    )
+    .join("\n\n");
+}
+
 function viewOfCall(tool: string, args: JsonObject, draft?: JsonObject): AskView {
   if (tool === "keep_secret") {
     return keeping(args);
+  }
+  if (tool === HOW_OWNER_DECIDES) {
+    const edits = editsIn(args);
+    return {
+      title: "Change what agents read about how you decide?",
+      fields: [],
+      ...(Array.isArray(edits) && { body: editsText(edits) }),
+    };
   }
   if (tool === "agent_start" && typeof args["target"] === "string") {
     const fields: Array<{ name: string; value: string }> = [

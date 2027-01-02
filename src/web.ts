@@ -14,7 +14,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:list|models|limits|usage-report|bills|search(?:\/said)?|repositories|projects(?:\/${NAMED}\/agents)?|profiles|runners|sandbox-provider|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|since-asked|changes|files|usage|profile|entries(?:\/\d+(?:\/(?:images\/\d+|approvals))?)?))?)$`,
+      String.raw`^\/(?:list|models|limits|usage-report|bills|search(?:\/said)?|repositories|projects(?:\/${NAMED}\/agents)?|profiles|runners|sandbox-provider|details|how-you-decide|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|since-asked|changes|files|usage|profile|entries(?:\/\d+(?:\/(?:images\/\d+|approvals))?)?))?)$`,
     ),
   ],
   [
@@ -26,7 +26,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "PUT",
     new RegExp(
-      String.raw`^\/(?:workspace|app-events|details|sandbox-provider|cost-settings|cost-projects|pin-order|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|files\/${UPLOAD}\/parts\/\d{1,5}|${AGENT}\/profile)$`,
+      String.raw`^\/(?:workspace|app-events|details|how-you-decide|sandbox-provider|cost-settings|cost-projects|pin-order|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|files\/${UPLOAD}\/parts\/\d{1,5}|${AGENT}\/profile)$`,
     ),
   ],
   [

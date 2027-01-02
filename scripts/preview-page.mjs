@@ -3412,6 +3412,15 @@ const settings = {
     },
   ],
   accounts: [{ email: "ada@example.com", isDefault: true }],
+  decides: {
+    text: [
+      '- **Fix the class, not the case.** After a bug: "find them all, properly and thoroughly root cause, and address together", "solve the general case here / shift left".',
+      '- **Finish it.** "you should merge and do things to conclusion", "we should release by default".',
+      '- **Show it.** "wherever they can show pics/video they should".',
+    ].join("\n"),
+    weekly: true,
+    changedAt: now - 2 * DAY,
+  },
   details: {
     phone: PHONE,
     addresses: [
@@ -3667,6 +3676,16 @@ function settingsAnswer(method, kind, id, body, query) {
     }
     Object.assign(row, { state: "ready", tools: 30, offered: 30, approval: 18 });
     return { state: "ready" };
+  }
+  if (kind === "how-you-decide") {
+    if (method === "PUT") {
+      const { text, weekly } = body;
+      Object.assign(settings.decides, {
+        ...(weekly !== undefined && { weekly }),
+        ...(text !== undefined && { text: text.trim(), changedAt: now }),
+      });
+    }
+    return settings.decides;
   }
   if (kind === "details") {
     if (method === "PUT") {

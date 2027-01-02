@@ -338,7 +338,7 @@ export function projectEnv({ repo, branch, author }: Project) {
 }
 
 const PLATFORM_TAG =
-  /<(?=\/?(?:agents_md|project|persistent_mode|added-connectors|skills|secrets|owner-instructions|shared|personal|senders?|mention|voice)[\s/>])/gi;
+  /<(?=\/?(?:agents_md|project|persistent_mode|added-connectors|skills|secrets|owner-instructions|how-your-owner-decides|shared|personal|senders?|mention|voice)[\s/>])/gi;
 const quoted = (text: string) => text.replaceAll(PLATFORM_TAG, "&lt;");
 
 export function projectText(

@@ -6,7 +6,6 @@ import {
   REPLY_WINDOW_MS,
   replyTo,
   SILENCE_MS,
-  trackRecord,
 } from "../src/decisions.ts";
 import { labelsIn, readerContext } from "../src/decision-reader.ts";
 import type { DecisionToRead } from "../src/decisions.ts";
@@ -379,28 +378,6 @@ describe("the record of decisions", () => {
     );
     expect(store.decisions.unread(10)).toEqual([]);
     expect(store.decisions.oldestUnread()).toBeUndefined();
-  });
-});
-
-describe("what a new agent is told of earlier decisions", () => {
-  it("counts each kind by how it reached the owner", () => {
-    const { store, add } = storeOf([
-      said(1, 10, "", { call: "c1", questions: [release] }),
-      asked(2, 11, "c1"),
-      wrote(3, 20, "Release the new page?\n→ Release it"),
-      said(4, 30, "Done.\n\n**Chose for you:**\n- Released it."),
-    ]);
-    add([said(5, 40, "Again.\n\n**Chose for you:**\n- Released the fix.")]);
-    store.decisions.label(
-      store.decisions.unread(10).map(({ id }) => ({ id, kind: "release" })),
-      "test/model",
-    );
-    const text = trackRecord(store.decisions.tally(0));
-    expect(text?.split("\n").slice(1)).toEqual([
-      "- Releasing or deploying: asked 1 / 0 / 0; alone 1 / 0",
-    ]);
-    expect(trackRecord(store.decisions.tally(50))).toBeUndefined();
-    expect(trackRecord([])).toBeUndefined();
   });
 });
 

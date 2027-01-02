@@ -249,6 +249,11 @@ import {
   withStoredImages,
 } from "./images";
 import type { ChunkKey } from "./images";
+import {
+  HOW_OWNER_DECIDES,
+  SECTION as HOW_DECIDES_SECTION,
+  sectionText,
+} from "./how-owner-decides";
 import { instructionSections, instructionsText } from "./instructions";
 import { CONNECT_ASK_PARAMETERS } from "./connect-ask";
 import { isPurpose, KEEP_SECRET, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
@@ -515,7 +520,7 @@ async function* toTimelineEntryStream(rows: AsyncIterable<EntryRecord>) {
 }
 
 const SINCE_ASKED_KEY = "sinceAsked";
-const TRACK_RECORD = "trackRecord";
+const HOW_DECIDES = "howOwnerDecides";
 
 type CachedSinceAsked = {
   revision: string;
@@ -1534,6 +1539,10 @@ export class Agent extends DurableObject<Env> {
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
               }
+              // agent-rule (not a user rule): 2027-01-03 — of the ways to keep the text about how he decides he picked "This text, I approve edits".
+              if (tool === HOW_OWNER_DECIDES && args["edits"] !== undefined) {
+                return true;
+              }
               // agent-rule (not a user rule): 2026-12-30 — owner asked "why not all of them?" on the vibes gap list including delete confirmation.
               if (tool === "claude_artifact" && args["action"] === "delete") {
                 return true;
@@ -1650,6 +1659,7 @@ export class Agent extends DurableObject<Env> {
               section("owner-instructions", () =>
                 instructionsText(this.ctx.storage.kv.get<string>("instructions")),
               ),
+              section(HOW_DECIDES_SECTION, () => this.ctx.storage.kv.get<string>(HOW_DECIDES)),
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
               ),
@@ -2760,7 +2770,13 @@ export class Agent extends DurableObject<Env> {
       target,
       file: (path, context) => this.#fileAt(path, context),
       pageUse: (window) => exports.Sessions.getByName(agent.owner).pageUse(window),
-      trackRecord: () => this.ctx.storage.kv.get<string>(TRACK_RECORD),
+      howOwnerDecides: {
+        read: async () => (await this.#controlFor(agent.owner).howOwnerDecides(agent.owner)).text,
+        edit: async (edits) => {
+          const saved = await this.#controlFor(agent.owner).editHowOwnerDecides(agent.owner, edits);
+          return "error" in saved ? new Error(saved.error) : saved.text;
+        },
+      },
       kept: {
         get: (own) => this.ctx.storage.kv.get<JsonValue>(key(own)),
         put: (own, value) => this.ctx.storage.kv.put(key(own), value),
@@ -5437,7 +5453,6 @@ export class Agent extends DurableObject<Env> {
     replyTo?: ReplyTarget,
     first: FirstMessage = {},
   ): Promise<{ operationId: string }> {
-    await this.#takeTrackRecord(record);
     await this.#takeInstructions(record.owner, parseAgentTarget(record.target).kind);
     const existing = await this.ctx.storage.get<AgentRecord>("record");
     const activeRecord = existing ?? record;
@@ -5504,7 +5519,6 @@ export class Agent extends DurableObject<Env> {
     usesSandboxSettings: boolean,
     sandboxSize?: SandboxSize,
   ): Promise<void> {
-    await this.#takeTrackRecord(record);
     await this.#takeInstructions(record.owner, "sandbox");
     const { kv } = this.ctx.storage;
     if (!kv.get("record")) {
@@ -5526,28 +5540,18 @@ export class Agent extends DurableObject<Env> {
     this.#takeProject(project);
   }
 
-  async #takeTrackRecord({ owner, parentId }: AgentRecord): Promise<void> {
-    if (parentId !== undefined || (await this.ctx.storage.get("record")) !== undefined) {
-      return;
-    }
-    try {
-      const text = await exports.Sessions.getByName(owner).trackRecord();
-      if (text !== undefined) {
-        this.ctx.storage.kv.put(TRACK_RECORD, text);
-      }
-    } catch (error) {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "track_record_failed", error: formatError(error) }));
-    }
-  }
-
   async #takeInstructions(owner: string, target: AgentTarget["kind"]): Promise<void> {
     if ((await this.ctx.storage.get("record")) !== undefined) {
       return;
     }
-    const text = instructionSections(await this.#controlFor(owner).instructions(owner), target);
+    const instructions = await this.#controlFor(owner).instructions(owner);
+    const text = instructionSections(instructions, target);
     if (text !== undefined) {
       this.ctx.storage.kv.put("instructions", text);
+    }
+    const decides = sectionText(instructions.decides);
+    if (decides !== undefined) {
+      this.ctx.storage.kv.put(HOW_DECIDES, decides);
     }
   }
 

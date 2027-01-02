@@ -165,6 +165,7 @@ Your answer
 
 app for … (…)
 Attachment IDs
+Change what agents read about how you decide?
 Files that Gmail doesn’t name here
 Forward this email?
 Forwarded attachment IDs
@@ -1325,6 +1326,17 @@ Sign in again
 Sign in to the other account
 Try again
 
+## web/settings-decides.tsx
+
+An agent reads what you wrote and decided that week. Each edit needs your approval.
+How you decide
+New agents read this beside your instructions.
+New agents read this beside your instructions. To start, ask an agent to draft it from your conversations.
+Nothing yet
+Observations, with your own words quoted
+Suggest edits every week
+What agents read
+
 ## web/settings-details.tsx
 
 Add address
@@ -1410,6 +1422,7 @@ Use an API key
 ## web/settings-parts.ts
 
 Chrome profiles
+How you decide
 Platform keys
 Your details
 

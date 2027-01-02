@@ -126,6 +126,9 @@ export const AgainIcon = icon(<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5L19.5 8.5M1
 export const SignOutIcon = icon(
   <path d="M14 4.5H7.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H14M10.5 12H20M16.5 8.5L20 12l-3.5 3.5" />,
 );
+export const DecidesIcon = icon(
+  <path d="M12 20.5v-7l-6.5-8m6.5 8 6.5-8M5.5 10V5.5H10m8.5 4.5V5.5H14" />,
+);
 export const DetailsIcon = icon(
   <>
     <rect x="3.5" y="5" width="17" height="14" rx="2.5" />

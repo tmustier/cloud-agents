@@ -120,6 +120,7 @@ export const answers = {
   directory: kept("directory", api.directory),
   secrets: kept("secrets", api.allSecrets),
   details: kept("details", api.details),
+  decides: kept("how-you-decide", api.howYouDecide),
   projects: kept("projects", api.projects),
   profiles: kept("profiles", api.profiles),
   sandbox: kept("sandbox", api.sandboxProvider),

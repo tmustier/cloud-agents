@@ -186,7 +186,7 @@ Copy `.env.example` to `.env` and fill in the required fields. One primary `clou
 - **GitHub usage.** Create a fine-grained token with only "Plan: Read" and store it as `github-billing`.
 - **Optional knowledge base.** A [scheduled job](#scheduled-jobs) with `"knowledgeBase": "<file>"` publishes a squashfs image (`container-jobs/pack-kb`) to the `cloud-agents-kb` R2 bucket. Set `KNOWLEDGE_BASE=off` if you do not use one.
 - **Optional site visits.** Set `VISITS_D1_ID` only if you have a bespoke D1 `events` database for `site_visits`; otherwise leave it unset and the tool is omitted.
-- **Standing instructions.** Set `SHARED_INSTRUCTIONS_URL` for workspace-wide guidance, or push personal instructions with `cloud-agents instructions push <file>`.
+- **Standing instructions.** Set `SHARED_INSTRUCTIONS_URL` for workspace-wide guidance, or push personal instructions with `cloud-agents instructions push <file>`. A third text, how the owner decides, is theirs to read and edit in Settings, and agents propose edits to it for their approval ([decisions.md](decisions.md)).
 - **Email alerts** on out-of-memory sandboxes and Worker errors: `scripts/alerts.sh <email>...`.
 
 Store platform keys on the page under **Settings → Platform keys**, or with `cloud-agents creds key <name>`.

@@ -14,6 +14,7 @@ import {
   BackIcon,
   BellIcon,
   ConnectionsIcon,
+  DecidesIcon,
   DetailsIcon,
   KeyIcon,
   MembersIcon,
@@ -34,6 +35,7 @@ import { isSettled } from "./question.ts";
 import type { Answered } from "./question.ts";
 import { AppearanceSettings } from "./settings-appearance.tsx";
 import { Connections } from "./settings-connections.tsx";
+import { HowYouDecide } from "./settings-decides.tsx";
 import { YourDetails } from "./settings-details.tsx";
 import { GITHUB, PlatformKeys, platformKeys } from "./settings-keys.tsx";
 import { SandboxSettings } from "./sandbox-picker.tsx";
@@ -50,6 +52,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
   connections: ConnectionsIcon,
   secrets: KeyIcon,
   details: DetailsIcon,
+  decides: DecidesIcon,
   projects: ProjectsIcon,
   profiles: ProfilesIcon,
   sandbox: SandboxIcon,
@@ -61,7 +64,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
 };
 
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
-  ["connections", "secrets", "details"],
+  ["connections", "secrets", "details", "decides"],
   ["projects", "sandbox", "profiles", "members"],
   ["appearance", "notifications", "voice", "platform"],
 ];
@@ -71,6 +74,7 @@ const COVER_ROWS: Record<SettingsPart, number> = {
   connections: 6,
   secrets: 4,
   details: 4,
+  decides: 2,
   projects: 4,
   sandbox: 2,
   profiles: 2,
@@ -182,6 +186,7 @@ export function Settings({
   const directory = useAnswer(answers.directory);
   const secrets = useAnswer(answers.secrets);
   const details = useAnswer(answers.details);
+  const decides = useAnswer(answers.decides);
   const projects = useAnswer(answers.projects);
   const sandbox = useAnswer(answers.sandbox);
   const profiles = useAnswer(answers.profiles);
@@ -194,6 +199,7 @@ export function Settings({
     directory,
     secrets,
     details,
+    decides,
     projects,
     profiles,
     sandbox,
@@ -245,6 +251,8 @@ export function Settings({
         return <Secrets secrets={inPart(secrets)} addresses={details.value?.addresses} />;
       case "details":
         return <YourDetails details={inPart(details)} />;
+      case "decides":
+        return <HowYouDecide decides={inPart(decides)} />;
       case "projects":
         return <Projects projects={inPart(projects)} agents={agents} />;
       case "sandbox":
@@ -273,6 +281,7 @@ export function Settings({
     connections: [connectors, directory, credentials],
     secrets: [secrets],
     details: [details],
+    decides: [decides],
     projects: [projects],
     sandbox: [sandbox],
     profiles: [profiles],

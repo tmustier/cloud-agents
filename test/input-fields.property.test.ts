@@ -29,6 +29,7 @@ function corrupted(value: unknown) {
     "PUT /app-events": { on: value },
     "PUT /credentials/one": { type: "oauth", access: "a", refresh: "r", expires: value },
     "PUT /details": { addresses: value },
+    "PUT /how-you-decide": { text: value },
     "PUT /secrets/KEY": { value },
     "PUT /connectors/gmail": { access: value },
     "PUT /cost-settings": { sleep: { quiet: 1, programs: 2, used: value } },

@@ -3,6 +3,8 @@ import type { AgentTarget } from "./runner-protocol";
 export type Instructions = {
   shared?: string;
   personal?: string;
+  /** How the owner decides, as agents observed it and the owner approved (`src/how-owner-decides.ts`). */
+  decides?: string;
 };
 
 // agent-default (not a user rule): 2026-12-22

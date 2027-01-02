@@ -2,6 +2,7 @@ export const SETTINGS_PARTS = {
   connections: "Connections",
   secrets: "Secrets",
   details: "Your details",
+  decides: "How you decide",
   projects: "Projects",
   sandbox: "Sandbox",
   profiles: "Chrome profiles",

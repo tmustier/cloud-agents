@@ -1,7 +1,6 @@
 import { DurableObject, exports } from "cloudflare:workers";
 import type { AppBatch } from "./app-events";
 import { controlNameForOwner } from "./auth";
-import { RECORD_MS, trackRecord } from "./decisions";
 import { objectName } from "./object-name";
 import { formatError } from "./parse";
 import { withAgentIdRanges } from "./agent-id-prefix";
@@ -59,9 +58,6 @@ const APPROVALS_EVERY_MS = 10 * 60 * 1000;
 const READ_AT_ONCE = 40;
 const READS = 3;
 const READ_AFTER_MS = 60 * 60 * 1000;
-// agent-default (not a user rule): 2027-01-02 — while decisions older than a day wait to be read, the counts are of
-// a part and new agents are shown none.
-const UNREAD_MS = 24 * 60 * 60 * 1000;
 // agent-default (not a user rule): 2027-01-02 — after a reading that failed or said nothing, the next one waits.
 const READ_AGAIN_MS = 60 * 60 * 1000;
 
@@ -222,14 +218,6 @@ export class Sessions extends DurableObject<Env> {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "sessions_archive_failed", error: formatError(error) }));
     });
-  }
-
-  trackRecord(): string | undefined {
-    const now = Date.now();
-    const unread = this.#store.decisions.oldestUnread();
-    return unread !== undefined && unread < now - UNREAD_MS
-      ? undefined
-      : trackRecord(this.#store.decisions.tally(now - RECORD_MS));
   }
 
   async #takeDecisions(owner: string): Promise<void> {

@@ -11277,8 +11277,20 @@ fieldset.does {
 }
 
 /* A smaller text makes a phone zoom in on the field. */
-.fields input {
+.fields :is(input, textarea) {
   font-size: var(--text-body);
+}
+
+.fields textarea {
+  display: block;
+  field-sizing: content;
+  inline-size: 100%;
+  max-block-size: 12lh;
+  padding: 10px 12px;
+  border: var(--line);
+  border-radius: var(--round-field);
+  background-color: var(--semantic-color-background-canvas);
+  resize: none;
 }
 
 :is(.settings, .usage, .question .fields) :is(input:not([type="range"], [type="radio"]), select),

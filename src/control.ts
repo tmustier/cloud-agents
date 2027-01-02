@@ -23,6 +23,8 @@ import type { SandboxProvider, SandboxProviderSettings } from "./sandbox-provide
 import type { ChromeProfile } from "./chrome-profile";
 import { profileKey } from "./chrome-profile";
 import { archiveSize, profileArchive, profilesEnabled, PROFILES_DISABLED } from "./profile-archive";
+import { USUALLY_WEEKLY, weeklyTask, WEEK_MS, withEdits } from "./how-owner-decides";
+import type { Edit, HowOwnerDecides } from "./how-owner-decides";
 import { fetchInstructions } from "./instructions";
 import type { Instructions } from "./instructions";
 import { DurableObject, exports } from "cloudflare:workers";
@@ -1094,12 +1096,88 @@ export class Control extends DurableObject<Env> {
     )) {
       if (
         source === "personal" ||
+        source === "decides" ||
         (source === "shared" && this.env.SHARED_INSTRUCTIONS_URL !== "")
       ) {
         kept[source] = text;
       }
     }
     return kept;
+  }
+
+  howOwnerDecides(owner: string): HowOwnerDecides {
+    const [row] = this.ctx.storage.sql
+      .exec<{ text: string; updated_at: number }>(
+        "SELECT text, updated_at FROM instructions WHERE owner = ? AND source = 'decides'",
+        owner,
+      )
+      .toArray();
+    return {
+      text: row?.text ?? "",
+      weekly: this.ctx.storage.kv.get<boolean>("decidesWeekly") ?? USUALLY_WEEKLY,
+      ...(row !== undefined && { changedAt: row.updated_at }),
+    };
+  }
+
+  setHowOwnerDecides(
+    owner: string,
+    { text, weekly }: Partial<Pick<HowOwnerDecides, "text" | "weekly">>,
+  ): HowOwnerDecides {
+    const { kv } = this.ctx.storage;
+    if (weekly !== undefined) {
+      kv.put("decidesWeekly", weekly);
+    }
+    if (text !== undefined && text.trim() !== this.howOwnerDecides(owner).text) {
+      this.putInstructions(owner, "decides", text.trim());
+      if (text.trim() !== "" && kv.get<number>("decidesProposedAt") === undefined) {
+        kv.put("decidesProposedAt", Date.now());
+      }
+    }
+    return this.howOwnerDecides(owner);
+  }
+
+  editHowOwnerDecides(
+    owner: string,
+    edits: ReadonlyArray<Edit>,
+  ): { text: string } | { error: string } {
+    const text = withEdits(this.howOwnerDecides(owner).text, edits);
+    return text instanceof Error
+      ? { error: text.message }
+      : { text: this.setHowOwnerDecides(owner, { text }).text };
+  }
+
+  async #proposeHowOwnerDecides(owner: string, now: number): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const since = kv.get<number>("decidesProposedAt");
+    if (since === undefined || now - since < WEEK_MS) {
+      return;
+    }
+    const { text, weekly } = this.howOwnerDecides(owner);
+    if (!weekly || text === "") {
+      return;
+    }
+    kv.put("decidesProposedAt", now);
+    try {
+      const { record } = this.spawnAgent({
+        owner,
+        requester: owner,
+        requestId: `how-owner-decides:${new Date(now).toISOString().slice(0, 10)}`,
+        name: "How you decide: this week's edits",
+        task: weeklyTask(since),
+        model: DEFAULT_MODEL,
+      });
+      await startAgent(record);
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "how_owner_decides_proposed", owner, agentId: record.id }),
+      );
+    } catch (error: unknown) {
+      kv.put("decidesProposedAt", since);
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(
+        JSON.stringify({ event: "how_owner_decides_unproposed", error: formatError(error) }),
+      );
+    }
   }
 
   credentialInfo(owner: string): Array<CredentialSummary> {
@@ -3875,6 +3953,7 @@ export class Control extends DurableObject<Env> {
     if (Date.now() >= this.#nextCostCheck) {
       this.ctx.waitUntil(this.#checkCosts());
     }
+    this.ctx.waitUntil(this.#proposeHowOwnerDecides(owner, Date.now()));
     this.keepPlanLimits(owner, {
       ...(report.limits !== undefined && { anthropic: report.limits }),
       ...report.plans,

@@ -76,6 +76,7 @@ export const OPENED: ReadonlyArray<Written> = [
   settings("phone", "Phone"),
   settings("email", "Email"),
   settings("address", "Add address"),
+  settings("how you decide", "What agents read"),
   settings("new project", "New project"),
   settings("project", "weather-app"),
   settings("new profile", "New profile"),

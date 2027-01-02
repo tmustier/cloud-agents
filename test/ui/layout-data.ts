@@ -175,6 +175,12 @@ function fill(path: string, value: unknown, one: Example) {
       address["name"] = word;
     }
   }
+  if (path === "how-you-decide") {
+    if (count === 0) {
+      return { text: "", weekly: true };
+    }
+    value["text"] = `- **${word}.** "${word}"`;
+  }
   if (path === "models") {
     for (const option of rows(value["models"])) {
       option["name"] = word;

@@ -3830,6 +3830,84 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/details")).json).toEqual({ addresses: [] });
   });
 
+  it("keeps a text about how its owner decides, which new agents read and an agent changes only with their yes", async () => {
+    const path = "/how-you-decide";
+    expect((await worker.api("GET", path)).json).toEqual({ text: "", weekly: true });
+    const before = await start("/told What agents observed");
+    await says(before, "assistant", "Told: nothing");
+    const first = '- **Finish it.** "we should release by default"';
+    expect((await worker.api("PUT", path, { text: `${first}\n` })).json).toMatchObject({
+      text: first,
+      weekly: true,
+    });
+    const told = await start("/told - **Finish it.**");
+    await says(told, "assistant", `Told: ${first}`);
+    await worker.api("POST", `/agents/${told}/messages`, { text: "/told What agents observed" });
+    await says(told, "assistant", "Told: What agents observed of how your owner decides");
+    try {
+      const { page, until, during } = await openPage("/settings/decides", {
+        width: 390,
+        height: 844,
+      });
+      await during(async () => {
+        const row = `document.querySelector('[role="group"][aria-label="What agents read"]')`;
+        await until(
+          `(() => { const head = ${row}?.querySelector('.item-head'); if (head?.ariaExpanded === 'false') head.click(); return head?.ariaExpanded === 'true'; })()`,
+        );
+        await until(
+          `(() => { const box = ${row}.querySelector('textarea'); box?.focus(); box?.setSelectionRange(0, 0); return box !== null && document.activeElement === box; })()`,
+        );
+        await page.type("Mine. ");
+        await until(
+          `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); if (save?.disabled !== false) return false; save.click(); return true; })()`,
+        );
+        await until(`${row}.querySelector('.item-head').ariaExpanded === 'false'`);
+        await until(
+          `(() => { const weekly = document.querySelector('[data-part=decides] [role=switch]'); if (weekly?.ariaChecked !== 'true') return false; weekly.click(); return true; })()`,
+        );
+        await until(
+          `document.querySelector('[data-part=decides] [role=switch]').ariaChecked === 'false'`,
+        );
+      });
+      expect((await worker.api("GET", path)).json).toMatchObject({
+        text: `Mine. ${first}`,
+        weekly: false,
+      });
+      await worker.api("PUT", path, { text: first, weekly: true });
+      const added = '- **Show it.** "wherever they can show pics/video they should"';
+      const edits = JSON.stringify({ edits: [{ new: added }], reason: WHY });
+      const load = search("how_owner_decides");
+      const refused = await start(`${load}\n/how_owner_decides ${edits}`);
+      expect(await asked(refused)).toMatchObject({
+        tool: "how_owner_decides",
+        arguments: { edits: [{ new: added }], reason: WHY },
+      });
+      await decline(await approval(refused), "in fewer words");
+      await says(refused, "assistant", "in fewer words");
+      expect((await worker.api("GET", path)).json).toMatchObject({ text: first });
+      const allowed = await start(`${load}\n/how_owner_decides ${edits}`);
+      const { key, taskId } = await asked(allowed);
+      await worker.api("POST", `/approvals/${String(key)}`, {
+        allow: true,
+        agentId: allowed,
+        taskId,
+      });
+      await says(allowed, "tool result", "Saved. New agents read it from now on.");
+      expect((await worker.api("GET", path)).json).toMatchObject({ text: `${first}\n${added}` });
+      const read = await start(`${load}\n/how_owner_decides {"reason":""}`);
+      await says(read, "tool result", added);
+      expect(await rows("/approvals")).not.toContainEqual(
+        expect.objectContaining({ agentId: read }),
+      );
+      expect((await worker.api("PUT", path, { weekly: false })).json).toMatchObject({
+        text: `${first}\n${added}`,
+        weekly: false,
+      });
+    } finally {
+      await worker.api("PUT", path, { text: "", weekly: true });
+    }
+  });
+
   it("types no secret that an agent does not have, and defaults new cards to ask first", async () => {
     const card = { number: "4242 4242 4242 4242", expiry: "03/30", code: "737", name: "Ada" };
     const kept = await worker.api("PUT", "/secrets/CARD", {

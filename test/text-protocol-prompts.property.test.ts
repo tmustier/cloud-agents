@@ -72,6 +72,7 @@ it("repository instructions keep literal examples without adding a platform sect
     "skills",
     "secrets",
     "owner-instructions",
+    "how-your-owner-decides",
     "shared",
     "personal",
     "senders",

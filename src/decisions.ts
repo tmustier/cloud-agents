@@ -232,8 +232,6 @@ const SCHEMA = [
 export const REPLY_WINDOW_MS = 6 * 60 * 60 * 1000;
 // agent-default (not a user rule): 2027-01-02 — a choice nobody wrote about for two days is taken to have stood.
 export const SILENCE_MS = 2 * 24 * 60 * 60 * 1000;
-// agent-default (not a user rule): 2027-01-02 — what the track record counts: the four weeks Sessions keeps whole.
-export const RECORD_MS = 28 * 24 * 60 * 60 * 1000;
 
 const BETWEEN_REPLIES = "\n\n‖ ";
 
@@ -546,60 +544,4 @@ export class DecisionStore {
       JSON.stringify(ids),
     );
   }
-
-  /** How the decisions since `since` went, for each kind that had any. */
-  tally(since: number): Array<Tally> {
-    return this.#sql
-      .exec<Tally>(
-        `SELECT kind,
-           SUM(way = 'question' AND pick IS NOT NULL AND verdict IS NOT NULL) AS asked,
-           SUM(way = 'question' AND pick IS NOT NULL AND verdict = 'stood') AS askedStood,
-           SUM(way = 'question' AND pick IS NOT NULL AND verdict = 'changed') AS askedChanged,
-           SUM(way = 'question' AND pick IS NOT NULL AND verdict = 'questioned') AS askedQuestioned,
-           SUM(way = 'approval' AND verdict IS NOT NULL) AS cards,
-           SUM(way = 'approval' AND verdict = 'stood') AS cardsStood,
-           SUM(way = 'alone' AND verdict IS NOT NULL) AS alone,
-           SUM(way = 'alone' AND verdict IN ('changed', 'questioned')) AS aloneObjected
-         FROM decisions WHERE kind IS NOT NULL AND at >= ? GROUP BY kind`,
-        since,
-      )
-      .toArray();
-  }
 }
-
-export type Tally = {
-  kind: string;
-  asked: number;
-  askedStood: number;
-  askedChanged: number;
-  askedQuestioned: number;
-  cards: number;
-  cardsStood: number;
-  alone: number;
-  aloneObjected: number;
-};
-
-/** What a new agent is told of how its owner decided before, or nothing while there is nothing to count. */
-export function trackRecord(tallies: ReadonlyArray<Tally>): string | undefined {
-  const lines = Object.entries(KINDS).flatMap(([kind, [label]]) => {
-    const tally = tallies.find((one) => one.kind === kind);
-    if (tally === undefined || kind === "other") {
-      return [];
-    }
-    const parts = [
-      ...(tally.asked > 0
-        ? [`asked ${tally.askedStood} / ${tally.askedChanged} / ${tally.askedQuestioned}`]
-        : []),
-      ...(tally.cards > 0 ? [`cards ${tally.cardsStood} / ${tally.cards - tally.cardsStood}`] : []),
-      ...(tally.alone > 0 ? [`alone ${tally.alone} / ${tally.aloneObjected}`] : []),
-    ];
-    return parts.length === 0 ? [] : [`- ${label}: ${parts.join("; ")}`];
-  });
-  if (lines.length === 0) {
-    return undefined;
-  }
-  return [TRACK_RECORD, ...lines].join("\n");
-}
-
-const TRACK_RECORD =
-  "How your owner decided in the four weeks before you started, counted from the transcripts of all their agents, by what the decision was about. Asked: questions that came with a recommended option, as taken as it was / changed / came back as a question. Cards: calls on an approval card, as approved as shown / changed or sent back. Alone: what agents decided without asking and said so afterwards, as how many / how many of those your owner objected to. The table `decisions` of sessions_sql has each one, with their words.";

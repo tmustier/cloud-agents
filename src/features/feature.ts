@@ -1,4 +1,5 @@
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
+import type { Edit } from "../how-owner-decides";
 import type { UseWindow } from "../page-use";
 import type { JsonValue } from "../parse";
 
@@ -21,8 +22,11 @@ export type FeatureHost = {
   ) => Promise<{ bytes: Uint8Array; name: string } | { error: string }>;
   /** How the agent's owner used the web page, in words, from what it recorded while they have that on. */
   readonly pageUse: (window: UseWindow) => Promise<string>;
-  /** How the owner decided before this agent started, as counted then, when there was enough to count. */
-  readonly trackRecord: () => string | undefined;
+  /** The text about how the agent's owner decides, as it is now, and changes to it, which the owner approves first. */
+  readonly howOwnerDecides: {
+    read: () => Promise<string>;
+    edit: (edits: ReadonlyArray<Edit>) => Promise<string | Error>;
+  };
   /** The feature's own values, kept with the agent for as long as it lives. No other feature reads them. */
   readonly kept: {
     get(key: string): JsonValue | undefined;
