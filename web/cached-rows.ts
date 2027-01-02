@@ -2,6 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import type {
   AgentRow,
   AgentAsk,
+  AskedField,
   AskedSecretUse,
   ShownFile,
 } from "../clients/pi-roam/shared/agent-row.ts";
@@ -62,11 +63,39 @@ const use: Check<AskedSecretUse> = (value): value is AskedSecretUse =>
       (text(value["header"]) || text(value["basicUser"]))) ||
     (value["kind"] === "typed" &&
       (value["form"] === "text" || (value["form"] === "card" && text(value["card"])))));
+type FieldOf<Kind extends AskedField["kind"]> = Extract<AskedField, { kind: Kind }>;
+const hidden = fields<FieldOf<"password" | "code">>({
+  label: text,
+  kind: oneOf("password", "code"),
+});
+const fieldOf: Record<AskedField["kind"], Check<AskedField>> = {
+  password: hidden,
+  code: hidden,
+  text: fields<FieldOf<"text">>({ label: text, kind: oneOf("text"), value: maybe(text) }),
+  select: fields<FieldOf<"select">>({
+    label: text,
+    kind: oneOf("select"),
+    options: list(text),
+    other: maybe(flag),
+    value: maybe(text),
+  }),
+  multi_select: fields<FieldOf<"multi_select">>({
+    label: text,
+    kind: oneOf("multi_select"),
+    options: list(text),
+    other: maybe(flag),
+    values: maybe(list(text)),
+  }),
+};
+const askedField: Check<AskedField> = (value): value is AskedField =>
+  Object.values(fieldOf).some((check) => check(value));
 const question = fields<AgentAsk>({
   id: text,
   question: text,
   why: maybe(text),
   pick: maybe(text),
+  multiple: maybe(flag),
+  picks: maybe(list(text)),
   shows: maybe(shown),
   options: list(
     fields({
@@ -90,9 +119,7 @@ const question = fields<AgentAsk>({
   fill: maybe(
     fields({
       site: text,
-      fields: list(
-        fields({ label: text, kind: oneOf("password", "code", "text"), value: maybe(text) }),
-      ),
+      fields: list(askedField),
     }),
   ),
 });
