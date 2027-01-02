@@ -75,7 +75,6 @@ export type RemoteLeaseEvent =
   | { readonly kind: "paused" }
   | { readonly kind: "died" };
 
-/** Lazily migrates a stored legacy `{ id, cpu, memory, until }` record into an explicit lease phase. */
 export function normalizeRemoteLease(
   raw: RemoteLease | undefined,
   now = Date.now(),
@@ -134,7 +133,6 @@ export function remoteLeaseRenewAt(
     : undefined;
 }
 
-/** Pure transition function for remote VM lease phases (`starting | running | paused | dead`). */
 export function transitionRemoteLease(
   lease: RemoteLeaseState | undefined,
   event: RemoteLeaseEvent,
@@ -197,7 +195,7 @@ export function transitionRemoteLease(
   }
 }
 
-// Sailbox's edge answers 413 to a whole knowledge base.
+// Sailbox's edge returns 413 for a whole knowledge base.
 // agent-default (not a user rule): 2027-01-01 — each connection carried 4 to 5 MB/s from Europe to E2B: 422 MB took 25 s
 // over four, 15 to 18 s over seven, and no less over fourteen of 32 MiB.
 const PART_BYTES = 64 * 1024 * 1024;
@@ -231,7 +229,6 @@ export abstract class RemoteMachine implements SandboxMachine {
   abstract readonly label: string;
   abstract readonly unsupported: string;
   abstract readonly sizes: Ladder;
-  /** Whether a machine that exists can be given a larger size. */
   protected readonly resizes: boolean = false;
   protected abstract install(): Promise<void>;
   protected abstract run: RemoteExec;
@@ -365,7 +362,7 @@ export abstract class RemoteMachine implements SandboxMachine {
       await this.destroy();
     }
     const prior = this.lease;
-    // A machine that its provider paused may have left the relay a tunnel that no longer carries anything.
+    // After a provider pauses a machine, the relay's tunnel to it may no longer carry anything.
     await this.#proxy?.disconnect(prior?.id);
     const until = this.options.renewal ? Date.now() + 1000 * this.options.renewal.seconds : null;
     const resumed =
@@ -433,7 +430,6 @@ export abstract class RemoteMachine implements SandboxMachine {
   #isSmaller(lease: RemoteLeaseState | undefined, { cpu, memoryMib }: RemoteSize) {
     return lease !== undefined && (lease.memory < memoryMib || lease.cpu < cpu);
   }
-  /** What kept the CPUs busy before says nothing about the larger machine. */
   async #countAnew() {
     const process = await this.process(["rm", "-f", CPU_BUSY]);
     await process.exitCode;
@@ -476,7 +472,7 @@ export abstract class RemoteMachine implements SandboxMachine {
     body: ReadableStream<Uint8Array>,
     length: number,
   ): Promise<void>;
-  /** Sends a file in parts, several at once, and joins them there: neither provider's file API writes at an offset. */
+  // Neither provider's file API writes at an offset, so a file is sent in parts, several at once, and joined on the machine.
   async stageFile(path: string, source: RangeSource) {
     const count = Math.ceil(source.size / PART_BYTES);
     const pieces =

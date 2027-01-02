@@ -381,7 +381,6 @@ type LegacyActiveRun = {
 
 type JobKv = Pick<SyncKvStorage, "get" | "put" | "delete">;
 
-/** Reads the single `job` KV entry, lazily migrating legacy 7-key Durable Object state. */
 export function readJobLifecycle(kv: Pick<SyncKvStorage, "get">): JobLifecycle {
   const stored = kv.get<JobLifecycle>(JOB_KEY);
   if (stored !== undefined) {
@@ -467,7 +466,6 @@ export function readJobLifecycle(kv: Pick<SyncKvStorage, "get">): JobLifecycle {
   return { kind: "configured", owner, spec, schedule, run };
 }
 
-/** Persists `job` (or deletes it when unconfigured) and removes any legacy keys. */
 export function writeJobLifecycle(kv: JobKv, state: JobLifecycle): void {
   if (state.kind === "unconfigured") {
     kv.delete(JOB_KEY);

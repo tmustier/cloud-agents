@@ -1,13 +1,11 @@
 import { envApiKeyAuth } from "@earendil-works/pi-ai";
 import type { ApiKeyAuth, Credential, Provider, ProviderEnv } from "@earendil-works/pi-ai";
 
-/** `provider`, whose key `apiKey` asks for in place of a login of the machine Pi runs on. */
 const keyed = (provider: Provider, apiKey: ApiKeyAuth): Provider => ({
   ...provider,
   auth: { apiKey },
 });
 
-/** Azure, asking with the key for the resource that has the models, which Pi otherwise reads from its environment. */
 export function azureByKey(provider: Provider): Provider {
   const auth = envApiKeyAuth("Azure API key", []);
   return keyed(provider, {
@@ -45,7 +43,6 @@ const named = (names: string): ProviderEnv =>
 
 const DEFAULT_REGION = "us-east-1";
 
-/** Amazon Bedrock, by one of its own API keys or an IAM access key, in a region of the owner's. */
 export function bedrockByKey(provider: Provider): Provider {
   return {
     ...keyed(provider, {
@@ -105,7 +102,6 @@ export function bedrockByKey(provider: Provider): Provider {
 const regionOf = (credential: Credential | undefined): string =>
   (credential?.type === "api_key" ? credential.env?.["AWS_REGION"] : undefined) ?? DEFAULT_REGION;
 
-/** The regions each cross-region inference profile takes requests from, by what its name begins with. */
 // https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-support.html
 const SERVED: ReadonlyMap<string, RegExp> = new Map([
   ["us", /^(?:us|ca)-/],
@@ -119,6 +115,5 @@ const SERVED: ReadonlyMap<string, RegExp> = new Map([
 const isServedIn = (region: string, id: string): boolean =>
   SERVED.get(id.split(".")[0] ?? "")?.test(region) ?? true;
 
-/** Google Vertex AI, by a Google Cloud API key. */
 export const vertexByKey = (provider: Provider): Provider =>
   keyed(provider, envApiKeyAuth("Google Cloud API key", []));

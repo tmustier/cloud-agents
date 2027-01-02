@@ -19,7 +19,6 @@ export type PiConnectionState =
       readonly done: Promise<void>;
     };
 
-/** One host per agent, including while the previous host is starting or closing. */
 export class PiConnections {
   #state: PiConnectionState = { kind: "idle" };
   #generation = 0;

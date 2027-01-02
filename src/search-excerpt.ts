@@ -3,7 +3,6 @@ import { plain, startsOf } from "./search-words.ts";
 
 export const SPACE = 32;
 
-/** Maps ASCII 0..127 to lowercase alphanumeric byte or SPACE (32) for delimiters. */
 export const ASCII_NORM = new Uint8Array(128);
 for (let c = 0; c < 128; c++) {
   if ((c >= 48 && c <= 57) || (c >= 97 && c <= 122)) {
@@ -38,7 +37,6 @@ export function hasNonAscii(text: string): boolean {
   return false;
 }
 
-/** `text` in small letters without accents, and a space for all that is no letter or digit. Each letter stays where it was. */
 export function lettersOf(text: string): string {
   const len = text.length;
   if (!hasNonAscii(text)) {
@@ -67,7 +65,6 @@ export function lettersOf(text: string): string {
   return same.replaceAll(/[^a-z0-9 ]/g, unitOf);
 }
 
-/** The words that a message has in a row for one way to write a word of the query: "src/agent" is two. */
 export type SearchForm = {
   first: string;
   firstBytes: Uint8Array;
@@ -170,7 +167,6 @@ const wordEnd = (text: string, at: number): number => {
 const WORDS_BEFORE = 4;
 const WITHIN = 90;
 
-/** The words around the matches, cut before and after each matching word. */
 export function excerptOf(
   text: string,
   letters: string,

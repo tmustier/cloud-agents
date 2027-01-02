@@ -1,9 +1,7 @@
 import { isSameRepo } from "./secrets";
 
-/** A throwaway copy of this Worker, deployed to try a change with real agents. */
 export type TestCopy = { worker: string; token: string };
 
-/** Whether `repo` matches the configured service repository (`SERVICE_REPO`). */
 export const isServiceRepo = (repo: string | undefined, serviceRepo: string | undefined): boolean =>
   repo !== undefined &&
   serviceRepo !== undefined &&

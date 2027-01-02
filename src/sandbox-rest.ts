@@ -5,14 +5,13 @@ import { BUSY_LOOK_MS } from "./sandbox";
 
 const ID = "sandbox-rest";
 
-// The lifecycle's job driver runs one job at a time and warns at 30 s: a check that waits on a machine that no longer
-// answers would hold up the agent's model turns and retries until the platform ends the alarm at 15 minutes.
-// agent-default (not a user rule): 2026-12-31 — how long a check runs inside its alarm before it goes on by itself.
+// The lifecycle's job driver runs one job at a time and warns at 30 s: a check that waits on a machine that stopped
+// responding would hold up the agent's model turns and retries until the platform ends the alarm at 15 minutes.
+// agent-default (not a user rule): 2026-12-31 — how long a check runs inside its alarm before it carries on in the background.
 export const REST_INLINE_MS = 20_000;
 
 export type SandboxRestPhase = "idle" | "armed" | "running";
 
-/** Keeps a durable idle check for as long as a machine runs. */
 export class SandboxRest extends LifecycleCapability {
   readonly #rest: () => Promise<number | undefined>;
   readonly #isAwake: () => boolean;

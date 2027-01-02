@@ -29,10 +29,8 @@ export async function forgetDraftFiles(
   } while (cursor !== undefined);
 }
 
-/**
- * Copies of the files agents put in Gmail drafts. Gmail's MCP server says neither which files a draft has nor what is in
- * them, and drops them all from a draft that is updated without them.
- */
+// Gmail's MCP server doesn't say which files a draft has or what is in them, and drops them all from a draft that is
+// updated without them.
 export class DraftFiles {
   readonly #bucket: R2Bucket;
   readonly #owner: () => Promise<string>;
@@ -46,7 +44,7 @@ export class DraftFiles {
     return `${folder(await this.#owner(), connector)}${encodeURIComponent(draftId)}.json`;
   }
 
-  /** The files of a draft that is still as an agent left it: each version of a draft is another message. */
+  // Gmail stores each version of a draft as a new message.
   async of(
     connector: string,
     draftId: string,
@@ -62,11 +60,10 @@ export class DraftFiles {
       return undefined;
     }
     const whole = files.filter(isJsonObject);
-    // Gmail gives the images in a text names of its own, which the text would no longer match.
+    // Gmail renames the inline images of a text, which the text would then no longer match.
     return whole.length === 0 || whole.some((file) => file["inline"] === true) ? undefined : whole;
   }
 
-  /** Takes note of a call that Gmail has carried out. It never fails, as the draft is already saved or sent. */
   async note(connector: string, tool: string, args: JsonObject, result: CallResult): Promise<void> {
     if (result.isError || !["create_draft", "update_draft", "send_message"].includes(tool)) {
       return;

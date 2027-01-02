@@ -420,7 +420,7 @@ async function runOnWarmWorker(
   return undefined;
 }
 
-/** One persistent worker per connection for ordinary reads. A result of undefined asks Pi to read over the remote filesystem instead. */
+// Returning undefined makes Pi read over the remote filesystem instead.
 export function runnerReads(
   current: () => Connection | undefined,
   target: "runner" | "sandbox" = "runner",

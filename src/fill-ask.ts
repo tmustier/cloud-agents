@@ -7,14 +7,11 @@ export type FillKind = (typeof FILL_KINDS)[number];
 export type FillField = {
   label: string;
   kind: FillKind;
-  /** What the agent would put there, which only a text has. */
   value?: string;
 };
 
-/** What a page wants that only its owner has, for one use there. */
 export type FillAsk = { site: string; fields: Array<FillField> };
 
-/** Whether the agent never gets what is entered, but has it typed into the page. */
 export const isHidden = ({ kind }: FillField): boolean => kind !== "text";
 
 // agent-default (not a user rule): 2026-12-30 — sizes that a card on a phone holds.
@@ -80,7 +77,6 @@ function readField(value: unknown): FillField {
   return { ...field, value: prefilled };
 }
 
-/** Throws an Error saying what is wrong. */
 export function parseFillAsk(value: unknown): FillAsk {
   const { site, fields } = isJsonObject(value) ? value : {};
   const host = typeof site === "string" ? siteOf(site) : undefined;
@@ -100,7 +96,6 @@ export function parseFillAsk(value: unknown): FillAsk {
 
 const ONCE = "once:";
 
-/** What an agent calls a value given for one use. No secret's name has a colon. */
 export const onceName = (label: string): string =>
   `${ONCE}${label
     .toLowerCase()
@@ -111,7 +106,6 @@ export const isOnceName = (name: string): boolean => name.startsWith(ONCE);
 
 export type Given = { site: string; values: Array<{ name: string; value: string }> };
 
-/** Reads what the page sends for one use. Throws an Error that doesn't repeat it. */
 export function parseGiven(value: unknown): Given {
   const { site, values } = isJsonObject(value) ? value : {};
   const host = typeof site === "string" ? siteOf(site) : undefined;

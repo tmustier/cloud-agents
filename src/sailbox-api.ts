@@ -5,7 +5,6 @@ import type { RemoteSize } from "./remote-machine";
 import { SAILBOX_NO_KEY } from "./sandbox-provider";
 
 export type SailboxCall =
-  // The Worker before sizes had CPUs sends just the memory.
   | ({ action: "create"; attempt: string; memoryMib: number } & Partial<RemoteSize>)
   | { action: "connect"; id: string; atLeast?: RemoteSize }
   | { action: "pause" | "remove"; id: string }
@@ -258,7 +257,7 @@ export async function sailboxRequest(
         cpu = grown.vcpu_count;
       }
     } catch (error) {
-      // The machine is up as it was, for example when the organisation's CPUs are all in use.
+      // set_limits can fail and leave the machine as it was, for example when the organisation's CPUs are all in use.
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(
         JSON.stringify({ event: "sailbox_not_grown", agentId, error: formatError(error) }),

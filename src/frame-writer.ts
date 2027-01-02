@@ -1,7 +1,3 @@
-/**
- * Writes frames to `stream` in order, all those that wait for it together: where a write ends once a distant machine has
- * acknowledged it, requests made at once would otherwise reach it one round trip apart.
- */
 export function frameWriter(stream: WritableStream<Uint8Array>, failed: (error: unknown) => void) {
   const writer = stream.getWriter();
   let waiting: Array<Uint8Array> = [];
@@ -9,7 +5,6 @@ export function frameWriter(stream: WritableStream<Uint8Array>, failed: (error: 
 
   async function send() {
     try {
-      // What is asked for in the same turn goes along.
       await new Promise<void>((resolve) => {
         setTimeout(resolve, 0);
       });

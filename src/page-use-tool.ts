@@ -39,7 +39,6 @@ const says = (text: string, isError = false) => ({
   output: [{ type: "text" as const, text }],
 });
 
-/** How the agent's owner uses the web page, for making what they do most quicker. */
 export function pageUseTool(read: (window: UseWindow) => Promise<string>): ToolRegistration {
   return {
     name: "page_use",

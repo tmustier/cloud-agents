@@ -19,19 +19,15 @@ import type {
 } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse.ts";
 
-/** What `takeOutUnused` needs of the agent whose conversations these are. */
 export type LoadedToolsHost = {
   pi: () => Promise<Harness>;
-  /** Whether a conversation on this provider keeps its tools, as one whose model remembers them elsewhere must. */
   keepsAll: (provider: string) => boolean;
-  /** The tools taken out of a conversation and not loaded again by its latest compaction. */
   takenOut: {
     get: (conversation: ConversationId) => ReadonlyArray<string>;
     put: (conversation: ConversationId, names: ReadonlyArray<string>) => void;
   };
 };
 
-/** The tools that a conversation's context shows in use: called anywhere in it, or loaded by what stays from `firstKept`. */
 export function toolsInUse(
   { entries, contributions }: Pick<ContextView, "entries" | "contributions">,
   firstKept: number,
@@ -60,7 +56,6 @@ export function toolsInUse(
   return used;
 }
 
-/** Tells the model which tools are gone, as its summary may say that they are loaded. */
 export function takenOutText(names: ReadonlyArray<string>): string | undefined {
   if (names.length === 0) {
     return undefined;
@@ -74,11 +69,6 @@ export function takenOutText(names: ReadonlyArray<string>): string | undefined {
   return `When this conversation is summarized to make room, tools that tool_search loaded and that you haven't called since the summary before are taken out, as every request sends them all. Taken out so far: ${listed.join(", ")}. What was said about them being loaded no longer holds; tool_search loads them again.`;
 }
 
-/**
- * Takes the tools that `tool_search` loaded and that nothing calls any more out of a conversation as it is compacted,
- * when the prompt cache is lost anyway. They leave between two requests, so a call that is under way keeps its tool:
- * the moment before a summary written meanwhile is placed, or while the conversation waits for its summary.
- */
 export function unusedToolsExtension(host: LoadedToolsHost): Extension {
   const takeOut = async (conversationId: ConversationId, firstKept: number, context: Context) => {
     const pi = await host.pi();

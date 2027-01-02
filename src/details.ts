@@ -1,14 +1,11 @@
-/** What an owner stores about themselves for their agents to fill in forms with. Pure, so tests can use it. */
 import { addressForForm, billedTo, parseAddress } from "./addresses";
 import type { SavedAddress } from "./addresses";
 import { isJsonObject } from "./parse";
 import { phoneForms } from "./phone";
 import type { PhoneForms } from "./phone";
 
-/** The first address is the default one. */
 export type Details = { addresses: Array<SavedAddress>; phone?: string; email?: string };
 
-/** `GET /details`. */
 export type ShownDetails = Omit<Details, "phone"> & { phone?: PhoneForms };
 
 const line = (value: unknown): string | undefined =>
@@ -29,10 +26,6 @@ function parseSaved(value: unknown): SavedAddress {
   return { id, name, address };
 }
 
-/**
- * `before` with what `change` holds: all `addresses`, a `phone` or an `email`, of which an empty one is taken away.
- * Throws an Error saying what is wrong.
- */
 export function changedDetails(before: Details, change: unknown): Details {
   if (!isJsonObject(change)) {
     throw new Error("expected a JSON object");
@@ -88,7 +81,6 @@ function phoneText(phone: PhoneForms): string {
   ].join("\n");
 }
 
-/** What an agent gets when it asks for them, with the address each of its `cards` is billed to. */
 export function detailsText(
   details: Details,
   cards: ReadonlyArray<{ name: string; billing?: string }>,

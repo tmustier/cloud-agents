@@ -12,7 +12,6 @@ import { ensureGuestRuntime } from "./remote-skills";
 
 type Scope = { owner: string; agentId: string; allowedDomains?: ReadonlyArray<string> };
 
-// Set by the relay on every request it hands to a helper, over anything the guest sent under this name.
 const SCOPE = "x-guest-relay-scope";
 
 function parseScope(text: string): Scope {
@@ -42,10 +41,6 @@ const egressProps = ({ owner, agentId, allowedDomains }: Scope) => ({
   routingOff: true,
 });
 
-/**
- * One relay per agent, with helpers that make its upstream requests. No credentials or traffic are persisted; Egress
- * signs each upstream request.
- */
 export class GuestRelay extends DurableObject<Env> {
   // Each incoming HTTP call refreshes the object's CPU and subrequest allowances, including during an open stream.
   // https://developers.cloudflare.com/durable-objects/platform/limits/#footnotes

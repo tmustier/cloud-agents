@@ -6,7 +6,6 @@ const LOST = [
   "Internal error in Durable Object storage caused object to be reset",
 ];
 
-/** Losing the connection to an agent says nothing about its work, and asking again changes nothing there. */
 export async function waitForAgent(
   agent: DurableObjectStub<Agent>,
   id: string,

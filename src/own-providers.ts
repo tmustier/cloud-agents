@@ -20,29 +20,22 @@ const APIS = {
 
 export type CustomApi = keyof typeof APIS;
 
-/** A model provider that Pi doesn't know, as its owner described it. */
 export type CustomProvider = {
   id: string;
   name: string;
-  /** What its paths come after, as Pi and the makers' clients take it: `https://api.example.com/v1`. */
   baseUrl: string;
   api: CustomApi;
-  /** The models it has, where it doesn't list them itself. */
   models?: Array<string>;
 };
 
-/** What only the owner's sign-ins say of the model providers. */
 export type OwnProviders = {
   custom: Array<CustomProvider>;
-  /** The models that a provider listed itself, by its id. */
   catalogues: { [provider: string]: ModelsStoreEntry };
-  /** The models a sign-in may use, by its provider's id, where it has fewer than the provider. */
   allowed: { [provider: string]: Array<string> };
 };
 
 export const NO_PROVIDERS: OwnProviders = { custom: [], catalogues: {}, allowed: {} };
 
-/** Keeps them apart from Pi's providers and from the other keys, which are stored by name beside theirs. */
 const CUSTOM = "custom-";
 
 // agent-default (not a user rule): 2026-12-27 — what Pi assumes of a model in models.json that doesn't say.
@@ -54,7 +47,6 @@ const CUSTOM_APIS: ReadonlyArray<CustomApi> = [
   "anthropic-messages",
 ];
 
-/** Reads what the owner gives for a provider of their own (`POST /providers`). */
 export function readCustomProvider(given: JsonObject): CustomProvider | { error: string } {
   const { name, baseUrl, models } = given;
   const api = CUSTOM_APIS.find((one) => one === given["api"]);
@@ -93,7 +85,6 @@ export function readCustomProvider(given: JsonObject): CustomProvider | { error:
 const numberIn = (of: JsonObject, ...names: ReadonlyArray<string>): number | undefined =>
   names.map((name) => Number(of[name])).find((value) => value > 0);
 
-/** A model as its provider lists it, whose fields beyond `id` each server names its own way. */
 function modelOf({ id: provider, api, baseUrl }: CustomProvider, listed: JsonObject): Model<Api> {
   const id = String(listed["id"]);
   const name = listed["display_name"] ?? listed["name"];
@@ -127,7 +118,7 @@ async function listModels(
   const response = await fetch(`${of.baseUrl}${isAnthropic ? "/v1/models" : "/models"}`, {
     headers: {
       accept: "application/json",
-      // A Worker sends none of its own, and some servers refuse a request without one.
+      // A Worker sends no User-Agent of its own, and some servers reject a request without one.
       "user-agent": "cloud-agents",
       ...(isAnthropic
         ? { "x-api-key": key ?? "", "anthropic-version": "2023-06-01" }
@@ -163,7 +154,6 @@ export function customProvider(of: CustomProvider): Provider {
   });
 }
 
-/** `providers` and the owner's own, each with the models it last listed and without those the sign-in may not use. */
 export async function withOwn(
   providers: ReadonlyArray<Provider>,
   { custom, catalogues, allowed }: OwnProviders,
@@ -192,7 +182,6 @@ export async function withOwn(
   );
 }
 
-/** What `ask` says, or `last`: a release leaves Control on its old code for a while, or restarting. */
 export async function ownProvidersFrom(
   ask: () => Promise<OwnProviders>,
   last = NO_PROVIDERS,

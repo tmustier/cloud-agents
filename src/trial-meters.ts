@@ -7,10 +7,8 @@ import { sailboxGroups } from "./sailbox-costs";
 import type { SailUsage } from "./sailbox-costs";
 
 type Agent = { provider: SandboxProvider; agentId: string; sandboxIds?: Array<string> };
-/** UTC epoch milliseconds, [from,to). Sailbox resolves whole minutes. */
+// Sailbox meters whole minutes.
 export type TrialMeterRequest = { from: number; to: number; agents: Array<Agent> };
-/** Provider readings at list prices, not invoices. Missing data is null, not free time.
- * Complete means a reading for every requested machine, subject to provider ingestion lag. */
 export type TrialMeterRow = Pick<Agent, "provider" | "agentId"> & {
   cost: number | null;
   complete: boolean;
@@ -34,7 +32,6 @@ function reading(
   };
 }
 
-/** Run inside Control. Neither provider payloads nor exception text leave the reader. */
 export async function trialMeters(
   request: TrialMeterRequest,
   keys: Keys,

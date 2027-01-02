@@ -160,7 +160,6 @@ async function attachmentsOf(attachments: Array<JsonValue>): Promise<Array<JsonV
   );
 }
 
-/** What the service resolved by reference that an edit leaves alone, independent of its new revision ID. */
 export function sameMailContext(before: JsonObject, now: JsonObject, edit: MailEdit): boolean {
   const alternative = now["body"];
   if (
@@ -192,7 +191,6 @@ export function sameMailContext(before: JsonObject, now: JsonObject, edit: MailE
   return sameMail(context(before), context(now));
 }
 
-/** Whether a draft has files. Gmail gives them no place in a draft, but only one without any can be read as it stands. */
 async function hasUnnamedFiles(
   pool: MailSource,
   connector: string,
@@ -207,7 +205,6 @@ async function hasUnnamedFiles(
   return isError;
 }
 
-/** The files of a saved Gmail draft: from the copy kept when an agent put them there, or that there are some. */
 async function draftFiles(
   pool: MailSource,
   connector: string,
@@ -223,7 +220,6 @@ async function draftFiles(
     : {};
 }
 
-/** The data the server resolves by reference. Read once for the card and again before using the decision. */
 export async function mailSnapshot(
   pool: MailSource,
   tool: CatalogTool,
@@ -366,7 +362,6 @@ export async function mailSnapshot(
   };
 }
 
-/** Pin the reply address or acting account on the card, rather than resolve it again on send. */
 export function mailArguments(
   tool: CatalogTool,
   args: JsonObject,
@@ -406,7 +401,6 @@ export type SignedGmailTransition =
     }
   | { readonly kind: "uncertain"; readonly next: SignedGmailMemoState };
 
-/** Pure state transition for the write-once Gmail signed-draft memo protocol. */
 export function transitionSignedGmail(
   state: SignedGmailMemoState,
   canPrepare: boolean,
@@ -438,10 +432,6 @@ function parseSavedDraftId(value: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Reads the Gmail signed-draft memo state from pi-durable's write-once memo slots,
- * lazily accepting legacy bare string values under `key` and boolean values under `${key}.started`.
- */
 export async function readSignedGmailMemo(
   api: Pick<HookApi, "memo">,
   context: Parameters<HookApi["memo"]>[2],
@@ -455,7 +445,6 @@ export async function readSignedGmailMemo(
   return started !== undefined ? { kind: "started" } : { kind: "unstarted" };
 }
 
-/** With no signature read in Gmail MCP, prepare once in Drafts. Execution can only recover the saved ID. */
 export async function signedGmail(
   tool: CatalogTool,
   args: JsonObject,

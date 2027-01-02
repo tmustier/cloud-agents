@@ -1,4 +1,3 @@
-/** Finish delivery to the other subscribers before reporting a failed wake to the sender. */
 export async function deliverToAll<T>(
   watches: Iterable<T>,
   deliver: (watch: T) => Promise<void>,

@@ -3,11 +3,9 @@ import { isJsonObject } from "./parse.ts";
 import { parseSecretUse, SECRET_NAME } from "./secrets.ts";
 import type { SecretUse } from "./secrets.ts";
 
-/** A secret an agent asks its owner for, with all but its value, which they fill in on a form beside the question. */
 export type SecretAsk = {
   name: string;
   use: SecretUse;
-  /** The page where its owner makes or finds the value. */
   link?: string;
 };
 
@@ -60,7 +58,6 @@ export const HEADLESS_SECRET_PARAMETERS = {
   },
 } as const;
 
-/** How agents use a secret, from the arguments of a tool. Throws an Error saying what is wrong. */
 export function parseAskedUse(given: JsonObject): SecretUse {
   switch (given["kind"]) {
     case "request": {
@@ -93,7 +90,6 @@ function linkOf(value: unknown): string {
   return url.href;
 }
 
-/** Throws an Error saying what is wrong. */
 export function parseSecretAsk(value: unknown): SecretAsk {
   if (!isJsonObject(value)) {
     throw new Error("secret is an object with a name and a kind");

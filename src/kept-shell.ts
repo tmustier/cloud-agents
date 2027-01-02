@@ -10,11 +10,10 @@ import { formatError } from "./parse";
 import { REPLAY_BYTES } from "./terminal";
 import type { ShellProcess } from "./terminal";
 
-/** A dedicated daemon, so that a slow viewer does not stall tool calls on the same machine. */
 type Connect = (drain: () => Promise<void>) => Connection;
 
 // agent-default (not a user rule): 2026-12-29 — pi-env times out its hello after 60 s, but pings can keep
-// a daemon that never answers a terminal request alive indefinitely.
+// a daemon that never responds to a terminal request alive indefinitely.
 const HANDSHAKE_MS = 60_000;
 
 async function handshake<T>(connection: Connection, request: () => Promise<T>): Promise<T> {
@@ -44,7 +43,6 @@ async function forget(connection: Connection, scope: string, id: string): Promis
   }
 }
 
-/** Ends the CLI's shell when its grace period ran out in a different incarnation of its object. */
 export async function expireShell(connection: Connection, scope: string): Promise<void> {
   await handshake(connection, async () => {
     for (const terminal of await listTerminals(connection, scope)) {
@@ -59,7 +57,6 @@ type ReplayCutoverPhase =
   | { readonly kind: "live"; next: number | undefined }
   | { readonly kind: "closed" };
 
-/** A shell whose process and recent output live in the sandbox, not in the agent's object. */
 export async function openShell(
   connect: Connect,
   scope: string,

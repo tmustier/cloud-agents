@@ -1,5 +1,3 @@
-/** What `ui` keeps of an agent's own machine for its conversation: its desktop, and a file of its workspace. */
-
 import type { ChangedFile, WorkspaceChanges } from "./changes.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { head, shortened } from "./clip.ts";
@@ -8,7 +6,6 @@ import { isJsonObject } from "./parse.ts";
 export const DESKTOP_VIEW_TYPE = "application/vnd.cloud-agents.desktop+json";
 export const FILE_VIEW_TYPE = "application/vnd.cloud-agents.file+json";
 
-/** `picture` is the fileId of what the screen showed at `at`. */
 export type DesktopView = { note?: string; picture: string; at: number };
 
 export type FileView = {
@@ -19,11 +16,8 @@ export type FileView = {
   | {
       kind: "text";
       text: string;
-      /** The number of its first line, from 1. */
       from: number;
-      /** How many lines the whole file has. */
       lines: number;
-      /** A long selection was clipped, even if it has just one line. */
       isCut?: boolean;
     }
   | (Pick<ChangedFile, "status" | "additions" | "deletions"> & { kind: "changes"; patch: string })
@@ -41,7 +35,6 @@ export type FileRequest = {
   note: string | undefined;
 };
 
-/** What the agent says about what it shows. */
 export const noteIn = (raw: JsonObject): string | undefined =>
   typeof raw["note"] === "string" && raw["note"].trim() !== ""
     ? shortened(raw["note"].trim(), MAX_NOTE)
@@ -66,7 +59,6 @@ export function readFileRequest(raw: JsonObject): FileRequest | { error: string 
   return { path, changes, lines: { from, to }, note: noteIn(raw) };
 }
 
-/** The part of a file that was asked for, and whether less of it fits than that. */
 export function excerptOf(
   bytes: Uint8Array,
   asked: FileRequest["lines"],
@@ -104,14 +96,12 @@ const absolute = (folder: string, path: string): string => {
   return `/${parts.join("/")}`;
 };
 
-/** `path` as seen from the agent's `folder`, or the whole of it for a file elsewhere. */
 export function shownPath(folder: string, path: string): string {
   const full = absolute(folder, path);
   const inside = absolute(folder, ".").replace(/\/?$/, "/");
   return full.startsWith(inside) ? full.slice(inside.length) : full;
 }
 
-/** What changed in the file at `path`. */
 export function changedAt(
   { repos }: WorkspaceChanges,
   folder: string,
@@ -137,7 +127,6 @@ const isCount = (value: unknown): value is number => typeof value === "number";
 const isStatus = (value: unknown): value is ChangedFile["status"] =>
   value === "added" || value === "modified" || value === "deleted" || value === "renamed";
 
-/** Reads a kept `DesktopView`. */
 export function parseDesktopView(raw: unknown): DesktopView | undefined {
   if (!isJsonObject(raw) || !isText(raw["picture"]) || !isCount(raw["at"])) {
     return undefined;
@@ -146,7 +135,6 @@ export function parseDesktopView(raw: unknown): DesktopView | undefined {
   return { picture: raw["picture"], at: raw["at"], ...(note !== undefined && { note }) };
 }
 
-/** Reads a kept `FileView`. */
 export function parseFileView(raw: unknown): FileView | undefined {
   if (!isJsonObject(raw) || !isText(raw["path"]) || !isCount(raw["at"])) {
     return undefined;

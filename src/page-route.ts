@@ -1,4 +1,3 @@
-/** What the menu leads to. Chats, Settings and the like open over one of these. */
 const places = ["focus", "threads", "scheduled", "archive"] as const;
 export type Place = (typeof places)[number];
 
@@ -14,7 +13,6 @@ at.set("/standing", "scheduled");
 
 export const placeAt = (path: string): Place | undefined => at.get(path);
 
-/** `/models` is a call of the token API. */
 export const MODELS_PATH = "/settings/models";
 
 export type Page = {
@@ -27,7 +25,6 @@ export type Page = {
   settingsPart?: string;
 };
 
-/** A pathname the app can open, whether by a tap, a Worker navigation or an offline launch. */
 export function pageAt(path: string): Page | undefined {
   const place = placeAt(path);
   if (place !== undefined) {

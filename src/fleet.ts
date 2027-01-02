@@ -17,9 +17,7 @@ const ONE_TASK_CHARS = 1500;
 export type ForAgent = {
   self: string;
   finished: boolean;
-  /** One agent, in full or by its first characters, with those below it. */
   id?: string;
-  /** Words that the name, task, model or id of each agent listed has. */
   search?: string;
   room?: AnswerRoom;
 };
@@ -30,7 +28,6 @@ type Source = {
   fleetText: (owner: string, forAgent?: ForAgent) => Promise<string>;
 };
 
-/** An older Control can still return its agents for the caller to format. */
 export async function readFleet(
   control: Source,
   owner: string,
@@ -50,7 +47,6 @@ export async function readFleet(
   }
 }
 
-/** The same fleet for Slack's short list or an agent's tool result. */
 export function fleetText(
   rows: ReadonlyArray<AgentRecord>,
   forAgent?: ForAgent,
@@ -112,7 +108,6 @@ const NARROW =
 const isAsking = (agent: AgentRecord): boolean =>
   agent.needsYou !== undefined || agent.pendingApprovals > 0;
 
-/** `self`, those above it, and those below it. */
 function familyOf(rows: ReadonlyArray<AgentRecord>, self: string): Set<string> {
   const byId = new Map(rows.map((agent) => [agent.id, agent]));
   const family = new Set([self]);
@@ -126,7 +121,6 @@ function familyOf(rows: ReadonlyArray<AgentRecord>, self: string): Set<string> {
   return family;
 }
 
-/** The ids of those `id` started, and of those they started, in turn. */
 function below(rows: ReadonlyArray<AgentRecord>, id: string): Array<string> {
   const found: Array<string> = [];
   const seen = new Set([id]);
@@ -145,10 +139,6 @@ function below(rows: ReadonlyArray<AgentRecord>, id: string): Array<string> {
   return found;
 }
 
-/**
- * Which of `blocks` go in an answer of `room`, the first `rank` first, each with the agents shown above it, so that the
- * tree still reads as one.
- */
 function keptFor(
   agents: ReadonlyArray<AgentRecord>,
   blocks: ReadonlyArray<string>,
@@ -227,7 +217,6 @@ const wakeTags = (a: AgentRecord): string =>
     a.watches === undefined ? "" : ` watches:${a.watches.length}`,
   ].join("");
 
-/** The agent `id` names, in full or by its first characters, with all those below it. */
 function oneAgent(
   rows: ReadonlyArray<AgentRecord>,
   id: string,
@@ -261,7 +250,6 @@ function oneAgent(
   );
 }
 
-/** The agents, finished ones too, whose name, task, model or id has every word of `search`. */
 function searched(
   rows: ReadonlyArray<AgentRecord>,
   search: string,

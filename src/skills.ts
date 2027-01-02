@@ -1,6 +1,5 @@
 export type Skill = { name: string; description: string };
 
-/** Where container/Dockerfile puts the skills. */
 const FOLDER = "/opt/skills";
 
 export function skillsText(skills: ReadonlyArray<Skill>, portable = false): string {

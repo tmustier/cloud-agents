@@ -248,7 +248,6 @@ async function formatDownloadResult(
   );
 }
 
-/** Deferred tools for native Claude artifacts (pages, shared ArtifactData databases, and comments). */
 export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
   let memorySession = emptySession();
   const loadSession = (): ClaudeArtifactSessionRecord => {
@@ -1061,7 +1060,6 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
   };
 }
 
-/** Deferred tool for native Radius artifacts (radius.pi.dev/v1/organizations/{id}/artifacts). */
 export function radiusArtifactsExtension(host: ArtifactToolHost): Extension {
   const tool: ToolRegistration = {
     name: "radius_artifact",

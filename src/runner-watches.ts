@@ -19,7 +19,6 @@ export type RunnerWatchWakeDecision =
       readonly text: string;
     };
 
-/** Pure decision for a runner-watch wake attempt across the async online probe. */
 export function decideRunnerWatchWake(
   before: Row | undefined,
   isOnline: boolean,

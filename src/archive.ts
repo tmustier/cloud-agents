@@ -5,7 +5,6 @@ type Resources = {
   portals?: ReadonlyArray<{ port: number }> | undefined;
 };
 
-/** What would end for good if the family were archived, identified so an old press can't end a new watch or schedule. */
 export function archiveEnds(family: ReadonlyArray<Resources>): Array<string> {
   return family.flatMap(({ id, schedules = [], watches = [], portals = [] }) => [
     ...schedules.map((schedule) => `schedule:${id}:${schedule.id}`),

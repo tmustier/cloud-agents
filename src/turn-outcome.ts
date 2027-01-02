@@ -40,13 +40,8 @@ export type SettledOutcome = Ended & {
   readonly needsAnswer: boolean;
   readonly unsure?: boolean;
   readonly replies: ReadonlyArray<string>;
-  /** What the owner may write next is still to be suggested, once the agents below this one are done. */
   readonly repliesHeld?: true;
   readonly quietSince?: number;
-  /**
-   * It only said how far work is that the agent goes on with by itself. What is unread stays as it was before, and this
-   * becomes news if the work ends without another word.
-   */
   readonly isMidway?: true;
 };
 
@@ -72,9 +67,7 @@ export type TurnPhase =
       readonly kind: "judging";
       readonly run: ActiveRun;
       readonly ended: Ended;
-      /** Its answer, when that is nothing to read. */
       readonly quiet?: string;
-      /** Something will wake it by itself to go on with its work. */
       readonly goesOn?: true;
       readonly carry?: Carry;
       readonly selfArchive: boolean;
@@ -128,7 +121,6 @@ export type TurnEvent =
       readonly kind: "runEnded";
       readonly end: "answered" | "failed" | "aborted";
       readonly through: number;
-      /** The answer, when that is nothing to read. */
       readonly quiet?: string;
       readonly goesOn?: boolean;
       readonly isChild: boolean;
@@ -155,12 +147,10 @@ export type TurnEvent =
       readonly endedThrough: number;
       readonly answer: string;
       readonly refreshedLine?: string;
-      /** It said how far its work is, and nothing else. */
       readonly isMidway?: boolean;
       readonly isStillOpen?: boolean;
       readonly currentAsks: ReadonlyArray<Ask>;
     }
-  /** Nothing is left that would wake it to go on. */
   | { readonly kind: "waitEnded" }
   | {
       readonly kind: "alertDelivered";
@@ -234,7 +224,6 @@ function outcomeOfQuiet(
   };
 }
 
-/** What was said midway, now that nothing more follows by itself: news, whether or not it was read on the way. */
 function nowDue(outcome: SettledOutcome): SettledOutcome {
   const { isMidway: _midway, quietSince: _quietSince, unsure, ...rest } = outcome;
   return {
@@ -735,7 +724,6 @@ function legacyCarry(asked: Asked): Carry | undefined {
   };
 }
 
-/** Reads the single `turn` KV entry, lazily migrating any legacy 5-key Durable Object state. */
 export function readTurnState(kv: Pick<SyncKvStorage, "get">): TurnState {
   const stored = kv.get<TurnState>(TURN_KEY);
   if (stored !== undefined) {
@@ -799,7 +787,6 @@ export function readTurnState(kv: Pick<SyncKvStorage, "get">): TurnState {
   return withQuestion({ kind: "idle" }, openQuestion);
 }
 
-/** Persists `turn` and removes any legacy keys. Call inside `transactionSync` when paired with other writes. */
 export function writeTurnState(kv: TurnKv, state: TurnState): void {
   kv.put(TURN_KEY, state);
   for (const key of LEGACY_KEYS) {

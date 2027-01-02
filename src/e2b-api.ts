@@ -40,7 +40,6 @@ async function expiry(id: string, headers: Headers, send: typeof fetch): Promise
 const INPUT_ACCESS_MS = 30_000;
 const inputAccess = new Map<string, { until: number; access: E2bAccess }>();
 
-/** The key of the agent's machine, kept for a while only to send more input to a process that runs already. */
 async function machineAccess(agentId: string, id: string, isInput: boolean, control: Authority) {
   const kept = inputAccess.get(agentId);
   if (isInput && kept?.access.id === id && kept.until > Date.now()) {
@@ -60,7 +59,6 @@ async function machineAccess(agentId: string, id: string, isInput: boolean, cont
   return access;
 }
 
-/** What envd may be asked for, or undefined. */
 function envdRoute(url: string): string | undefined {
   const { pathname, searchParams } = new URL(url);
   if (/^\/process\.Process\/(Start|SendInput|StreamInput|CloseStdin|SendSignal)$/.test(pathname)) {
@@ -72,7 +70,6 @@ function envdRoute(url: string): string | undefined {
     : undefined;
 }
 
-/** Only Egress sees the account key and the token envd requires on each process stream. */
 export async function e2bRequest(
   agentId: string,
   call: E2bCall,
@@ -165,7 +162,7 @@ export async function e2bRequest(
   });
   if (!response.ok && !(call.action === "pause" && response.status === 409)) {
     await response.body?.cancel();
-    // E2B also answers 404 to a renewal of a paused machine; only connect can tell whether it is gone.
+    // E2B also returns 404 for a renewal of a paused machine; only connect shows whether it is gone.
     // https://github.com/e2b-dev/infra/blob/main/packages/api/internal/orchestrator/keep_alive.go
     if (call.action === "renew" && (response.status === 404 || response.status === 409)) {
       await control.e2bAccess(agentId, null);

@@ -1,4 +1,3 @@
-/** A projection of the root transcript, valid until an entry is appended or its harness closes. */
 export class EntryView<T> {
   readonly #read: () => Promise<T>;
   #current: Promise<T> | undefined;

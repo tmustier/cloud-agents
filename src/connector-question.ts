@@ -1,13 +1,11 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
 
-/** What a connector's server wants its owner to say before it does what a call asked, as it sent it. */
 export type ConnectorQuestion = { requests: JsonObject; state?: string };
 
-/** What goes back with the same call, once the owner said yes. */
 export type ConnectorAnswer = { inputResponses: JsonObject; requestState?: string };
 
-/** https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr */
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr
 export function questionIn(result: unknown): ConnectorQuestion | undefined {
   if (!isJsonObject(result) || result["resultType"] !== "input_required") {
     return undefined;
@@ -21,7 +19,6 @@ export function questionIn(result: unknown): ConnectorQuestion | undefined {
 
 const MISSING_CAPABILITY = -32_021;
 
-/** Whether a server refused a call because the client did not say that it can ask its owner. */
 export function wantsToAsk(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
@@ -92,10 +89,9 @@ function choicesOf(schema: JsonObject): Array<Choice> {
     : [];
 }
 
-/** A yes to one call is not a yes to later ones, so an option such as Gmail's `ALLOW_TOOL_ALWAYS` is never taken. */
+// agent-rule (not a user rule): 2026-12-27 — an owner's yes approves one call, so an option such as Gmail's `ALLOW_TOOL_ALWAYS` is not taken.
 const YES_ONCE = /^(allow|approve|accept|confirm|yes)([ _-]?(once|this[ _-]time))?$/i;
 
-/** What a yes puts in one required field; undefined when it says nothing about it. */
 function filledIn(schema: JsonObject): { value: JsonObject[string]; label: string } | undefined {
   if (schema["type"] === "boolean") {
     return { value: true, label: "Yes" };
@@ -111,7 +107,6 @@ function filledIn(schema: JsonObject): { value: JsonObject[string]; label: strin
 
 const lines = (all: Array<string>): string => all.filter((line) => line !== "").join("\n");
 
-/** What a server asks, in its own words, and each field with what a yes puts there. */
 export type QuestionText = { message: string; answers: string };
 
 export function questionText(question: ConnectorQuestion): QuestionText {
@@ -134,10 +129,6 @@ export function questionText(question: ConnectorQuestion): QuestionText {
   };
 }
 
-/**
- * The owner's yes, as the server takes it: a required box is ticked, a choice is allowed this once, and any other required
- * field keeps the server's own default. Undefined when a yes is not enough to answer it.
- */
 export function yesTo(question: ConnectorQuestion): ConnectorAnswer | undefined {
   const inputResponses: JsonObject = {};
   const forms = formsOf(question);
@@ -161,7 +152,6 @@ export function yesTo(question: ConnectorQuestion): ConnectorAnswer | undefined 
   };
 }
 
-/** Gmail's permission for this send alone, with no other question or warning. */
 export function gmailOnce(question: ConnectorQuestion, tool: string): boolean {
   const [request, another] = Object.values(question.requests);
   if (

@@ -5,7 +5,6 @@ type Change = {
   older: Change | undefined;
 };
 
-/** Newest change per agent, newest first. A read costs the number of changed agents, whatever the age of the cursor. */
 export class ListChanges {
   readonly #epoch: string;
   readonly #byId = new Map<string, Change>();
@@ -49,7 +48,6 @@ export class ListChanges {
     this.#byId.set(id, item);
   }
 
-  /** No `ids` means take a fresh snapshot, including after a restart or a move to a different owner. */
   since(cursor?: string) {
     const current = this.#epoch + this.#revision;
     const revision = Number(cursor?.slice(this.#epoch.length));

@@ -18,7 +18,6 @@ const MOST = 5;
 
 const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
-/** `rows` added up by what `keyOf` says of each, the most tokens first. */
 const most = (rows: ReadonlyArray<MissRow>, keyOf: (row: MissRow) => string) =>
   [...Map.groupBy(rows, keyOf)]
     .map(([key, own]) => ({ key, ...sumOfMisses(own) }))
@@ -56,7 +55,6 @@ The agents with most of them:
 ${list(agents)}`;
 }
 
-/** The task of the agent that looks into a provider's low hit rate. */
 export function hitTask(of: {
   text: string;
   rows: ReadonlyArray<MissRow>;

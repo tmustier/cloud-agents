@@ -25,7 +25,6 @@ while [ $# -ge ${MOST_PARTS} ]; do
 done
 cat > "$FILE" && echo "\${FILE##*/} $(stat -c %s "$FILE")"`;
 
-/** Runs "$@" with its output in files in the folder $0, and prints the name and size of each that is whole. */
 const IN_PARTS = `umask 077
 find /var/tmp -maxdepth 1 -name 'output-*' -mmin +${LEFT_MINUTES} -exec rm -rf {} + 2>/dev/null
 mkdir "$0" || exit
@@ -34,7 +33,6 @@ codes=("\${PIPESTATUS[@]}")
 [ "\${codes[1]}" = 0 ] || exit "\${codes[1]}"
 exit "\${codes[0]}"`;
 
-/** Takes the folder's name away first, so that a command that was cut off cannot add to it meanwhile. */
 const REMOVE = `mv -- "$0" "$0.gone" 2>/dev/null; rm -rf -- "$0.gone"`;
 
 async function* lines(stream: ReadableStream<Uint8Array>) {
@@ -47,7 +45,6 @@ async function* lines(stream: ReadableStream<Uint8Array>) {
   }
 }
 
-/** Reads a file to its end, going on from where a read that was cut off got to. */
 async function* fetchPart(
   path: string,
   size: number,
@@ -91,11 +88,9 @@ async function* fetchPart(
   }
 }
 
-/**
- * Runs a command and fetches what it prints as files. Sail's stream of a command's output can skip a part of it:
- * "reattachment does not guarantee exact output replay", and it keeps the last 1 MiB.
- * https://docs.sailresearch.com/sailbox-sdk#sailboxexecprocess
- */
+// Sail's stream of a command's output can skip part of it ("reattachment does not guarantee exact output replay") and
+// keeps only the last 1 MiB, so the output goes to files.
+// https://docs.sailresearch.com/sailbox-sdk#sailboxexecprocess
 export async function execInParts(
   run: (argv: Array<string>, options?: ProcessOptions) => Promise<MachineProcess>,
   read: (path: string) => Promise<ReadableStream<Uint8Array>>,

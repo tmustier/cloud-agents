@@ -11,7 +11,6 @@ export type WorkspaceMember = {
   primary?: boolean;
 };
 
-/** Directory rows for the page bootstrap and the workspace API. */
 export function visibleMembers(
   users: ReadonlyArray<UserRecord>,
   role: UserRole,
@@ -35,12 +34,10 @@ export function visibleMembers(
 export type MemberStatusIntent = "preserve" | "enable";
 
 export type UpsertUserInput = {
-  /** Explicit status transition intent; defaults to `"enable"` when omitted unless `keepDisabled` is true. */
   status?: MemberStatusIntent;
   keepDisabled?: boolean;
   owner: string;
   displayName?: string;
-  /** Empty to remove it. */
   email?: string;
   slackUserId?: string;
   role?: UserRole;
@@ -62,7 +59,6 @@ export function nextDisabledAt(
   return intent === "preserve" ? (existingDisabledAt ?? null) : null;
 }
 
-/** The workspace's members, in the `users` table of `Directory`. `primary` is the deployment's owner, always an admin. */
 export class Members {
   readonly #sql: Sql;
   readonly #primary: string;
@@ -102,7 +98,6 @@ export class Members {
     return row === undefined ? undefined : toUserRecord(row);
   }
 
-  /** The user Cloudflare Access signs in as `email`, disabled or not. */
   byEmail(email: string): UserRecord | undefined {
     const row = this.#sql
       .exec<UserSqlRow>("SELECT * FROM users WHERE email = ?", email.trim().toLowerCase())
@@ -117,7 +112,6 @@ export class Members {
       .map(toUserRecord);
   }
 
-  /** Adds a user, or changes the one there and enables it again unless keepDisabled. What `input` leaves out stays. */
   upsert(input: UpsertUserInput): UserRecord {
     const owner = normalizeOwnerId(input.owner);
     const existing = this.user(owner);
@@ -174,13 +168,11 @@ export class Members {
     return this.user(owner);
   }
 
-  /** Remembers that `owner` shares agents, so that the others' lists ask its `Control` for them. */
   addSharer(owner: string): void {
     this.#sql.exec("INSERT OR IGNORE INTO sharers (owner, since) VALUES (?, ?)", owner, Date.now());
   }
 
   // agent-default (not a user rule): 2026-12-26 — what a disabled member shared is shown to nobody.
-  /** The active users who may have shared agents, without `except`. */
   sharers(except: string): Array<string> {
     return this.#sql
       .exec<{ owner: string }>(

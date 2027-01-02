@@ -15,7 +15,6 @@ const CURRENT =
 const ORIGINAL =
   "A line like [source=agent author=… requester=…] names the source, author and requester.";
 
-/** Restores the sender wording of 2bc6c49, keeping the corrected approval explanation on both sides. */
 export function baseline(surface: ChoiceSurface): ChoiceSurface {
   const parts = surface.preamble.split(CURRENT);
   if (parts.length !== 2) {
@@ -26,7 +25,6 @@ export function baseline(surface: ChoiceSurface): ChoiceSurface {
 
 const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** A later release can exercise its current instructions without silently moving the historical reference. */
 export function hasReference(surface: ChoiceSurface): boolean {
   const split = surface.preamble.split(CURRENT);
   return (

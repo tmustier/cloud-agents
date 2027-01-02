@@ -4,12 +4,10 @@ import { isJsonObject } from "./parse";
 import type { Sql } from "./sql";
 import { isTestCopyName } from "./test-copy";
 
-/** The `result` of a `GET` below the account in Cloudflare's API, and how many there are of a list. */
 export type ReadCloudflare = (
   path: string,
 ) => Promise<{ result: JsonObject[string]; total: number | undefined }>;
 
-/** Whom a reading is for: one agent, by its sandbox or its test copy, or what no agent had. */
 export type Payer = { agentId?: string; source?: CostSource; isCopy?: true };
 
 const PAGE = 100;
@@ -19,7 +17,6 @@ const text = (value: JsonObject[string] | undefined): string =>
 const objects = (value: JsonObject[string]): Array<JsonObject> =>
   Array.isArray(value) ? value.filter(isJsonObject) : [];
 
-/** Which Worker each database, bucket and namespace of the account belongs to, also once that Worker is deleted. */
 export class CloudflareResources {
   readonly #sql: Sql;
   #version = 0;
@@ -50,7 +47,6 @@ export class CloudflareResources {
     this.#version += 1;
   }
 
-  /** Notes who deployed a test copy, whose cost is then that agent's. */
   noteDeploy(agentId: string, worker: string, now = Date.now()): void {
     this.#sql.exec(
       `INSERT INTO cloudflare_workers (worker, agent_id, deployed_at) VALUES (?, ?, ?)
@@ -62,7 +58,6 @@ export class CloudflareResources {
     this.#version += 1;
   }
 
-  /** Who deployed `worker`, and when, if recorded. */
   deployerOf(worker: string): { agentId: string; deployedAt: number | null } | undefined {
     const row = this.#sql
       .exec<{ agent_id: string | null; deployed_at: number | null }>(
@@ -94,10 +89,6 @@ export class CloudflareResources {
     }
   }
 
-  /**
-   * Reads what each Worker that changed since is bound to. Of several that use a database or bucket, it belongs to the
-   * one bound to the most.
-   */
   async readWorkers(read: ReadCloudflare): Promise<void> {
     const kept = new Map(
       this.#sql
@@ -151,7 +142,6 @@ export class CloudflareResources {
     return (resource) => owned.get(resource);
   }
 
-  /** Says whom a reading's subject is for. */
   payers(): (subject: string) => Payer {
     const workerOf = this.workerOf();
     const deployers = new Map(

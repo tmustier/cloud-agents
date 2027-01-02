@@ -1,8 +1,3 @@
-/**
- * Schema and validation for native interactive map / places / itinerary views (`ui({ kind: "map" })`).
- * Stored in R2 as `application/vnd.cloud-agents.map+json` and rendered natively in the web app (`web/map-view.tsx`).
- */
-
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse.ts";
 
@@ -216,7 +211,6 @@ function parseTags(raw: unknown): Array<string> | undefined {
   return tags.length === 0 ? undefined : tags;
 }
 
-/** Validates an untrusted map view payload and returns a normalized spec or an error message. */
 export function parseMapView(raw: unknown): { spec: MapViewSpec } | { error: string } {
   if (!isJsonObject(raw)) {
     return { error: "Map view must be a JSON object." };
@@ -386,7 +380,6 @@ export function parseMapView(raw: unknown): { spec: MapViewSpec } | { error: str
   };
 }
 
-/** Returns the canonical Google Maps URL for a place, preferring its verified `googleMapsUrl` when present. */
 export function googleMapsHref(
   place: Pick<MapPlace, "name" | "lat" | "lng" | "address" | "area" | "googleMapsUrl">,
 ): string {
@@ -401,7 +394,6 @@ export function googleMapsHref(
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
-/** Great-circle distance in meters between two WGS84 coordinates. */
 export function distanceMeters(
   a: { lat: number; lng: number },
   b: { lat: number; lng: number },
@@ -415,7 +407,6 @@ export function distanceMeters(
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
 }
 
-/** Human-friendly distance label from meters (e.g. "180 m", "1.4 km"). */
 export function formatDistance(meters: number): string {
   if (!Number.isFinite(meters) || meters < 0) {
     return "";
@@ -429,7 +420,6 @@ export function formatDistance(meters: number): string {
   return `${Math.round(meters / 1000)} km`;
 }
 
-/** Formats the reader's picked places from a map view as plain text for the message box. */
 export function mapAnswerText(spec: MapViewSpec, pickedIds: ReadonlyArray<string>): string {
   const byId = new Map(spec.places.map((place) => [place.id, place]));
   const picked = pickedIds.flatMap((id) => {

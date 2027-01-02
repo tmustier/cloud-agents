@@ -1,7 +1,3 @@
-/**
- * Pure runtime-free protocol types, target parsing, and binary frame encoding for
- * outbound Mac/Rex runners communicating over WebSockets with a Runner Durable Object.
- */
 import type { JsonObject } from "@earendil-works/pi-durable";
 
 type Fields = Array<[string, string]>;
@@ -114,9 +110,7 @@ export type RunnerRecord = {
   hostname?: string;
   platform?: string;
   capabilities?: Array<string>;
-  /** Whether it can run commands: it is connected and its helper has answered. */
   online: boolean;
-  /** Why a runner that is connected can't run commands. */
   problem?: string;
   lastSeenAt?: number;
   createdAt: number;
@@ -195,9 +189,7 @@ function isWireId(value: JsonObject[string] | undefined): value is string {
   return typeof value === "string" && encodeId(value) !== undefined;
 }
 
-/**
- * Encodes a multiplexed binary data frame: `[1 byte sessionId length][UTF-8 sessionId][payload bytes]`.
- */
+// [1 byte sessionId length][UTF-8 sessionId][payload bytes]
 export function encodeRunnerDataFrame(sessionId: string, payload: Uint8Array): Uint8Array {
   const idBytes = encodeId(sessionId);
   if (idBytes === undefined) {

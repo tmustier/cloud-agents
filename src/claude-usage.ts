@@ -12,7 +12,6 @@ const WINDOWS = [
   { name: "seven_day", hours: 7 * 24 },
 ];
 
-/** What Anthropic says of the subscription that `access` signs in to, with the weekly limits of single models. */
 export async function claudeUsage(access: string, now: number): Promise<PlanLimits | undefined> {
   const response = await fetch(USAGE, {
     headers: {

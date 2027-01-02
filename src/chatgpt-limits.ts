@@ -4,10 +4,7 @@ import { isJsonObject } from "./parse.ts";
 
 type Refusal = { why: string; retryAfter?: number };
 
-/**
- * `provider`, telling a limit that passes from a model the plan lacks. pi-ai puts one text over every 429 of ChatGPT,
- * "You have hit your ChatGPT usage limit", also over a brief throttle, and doesn't count that text as worth another try.
- */
+// pi-ai reports every ChatGPT 429 as "You have hit your ChatGPT usage limit", brief throttles included, and doesn't retry it.
 export function providerWithLimitReasons<TApi extends Api>(
   provider: Provider<TApi>,
 ): Provider<TApi> {
@@ -54,7 +51,7 @@ async function* withReason(
   }
 }
 
-/** What ChatGPT's 429 means. "Rate limited" is what `ModelRetries` and pi-durable know a passing limit by. */
+// pi-durable and `ModelRetries` retry an error whose message starts with "Rate limited".
 export function refusalOf(body: string, now: number): Refusal {
   const error = errorOf(body);
   const kind = String(error["code"] ?? error["type"] ?? "");

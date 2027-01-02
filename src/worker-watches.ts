@@ -4,7 +4,6 @@ import { deliverToAll } from "./watch-delivery";
 import { workerIssuesUrl } from "./worker-watch";
 import type { WorkerIssue } from "./worker-watch";
 
-/** Who is woken when a Worker of the owner's Cloudflare account fails. */
 export class WorkerWatches {
   readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: Sql;
@@ -44,7 +43,6 @@ export class WorkerWatches {
       .map(({ agent_id: agentId, worker }) => ({ agentId, worker, url: workerIssuesUrl(worker) }));
   }
 
-  /** Ends the agent's watch of `url`, or all of them. */
   remove(agentId: string, url?: string): Array<{ url: string }> {
     const ended = this.all(agentId).filter((watch) => url === undefined || watch.url === url);
     for (const { worker } of ended) {

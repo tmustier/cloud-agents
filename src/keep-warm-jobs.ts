@@ -9,16 +9,12 @@ const ID = "keep-warm";
 const BUSY_MS = 60_000;
 
 export type WarmHost = {
-  /** The latest request of the chat. */
   last: () => Answered | undefined;
   isBusy: () => Promise<boolean>;
-  /** Whether one more renewal pays after `renewals` in a row. */
   pays: (renewals: number) => Promise<boolean>;
-  /** Reads the chat from the cache; false when the cache didn't have it. */
   renew: () => Promise<boolean>;
 };
 
-/** Renews the cache of Claude's chat with a resting agent, for as long as that pays. */
 export class KeepWarm extends LifecycleCapability {
   readonly #host: WarmHost;
 
@@ -27,7 +23,6 @@ export class KeepWarm extends LifecycleCapability {
     this.#host = host;
   }
 
-  /** After each answer. One job follows the chat until it is left to cool. */
   async arm(): Promise<void> {
     const last = this.#host.last();
     const jobs = this.lifecycleServices?.jobs;

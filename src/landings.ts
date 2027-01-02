@@ -5,7 +5,6 @@ import { planLook } from "./landing";
 import type { BranchHead, LandingBook } from "./landing";
 import { formatError } from "./parse";
 
-/** Control's part of following branches: it asks GitHub again when the next one is due. */
 export class Landings extends LifecycleCapability {
   readonly book: LandingBook;
   #looking: Promise<void> | undefined;
@@ -31,7 +30,6 @@ export class Landings extends LifecycleCapability {
     }
   }
 
-  /** Takes what an agent's sandbox says, and asks GitHub about what is new in it. */
   async report(agentId: string, heads: ReadonlyArray<BranchHead>): Promise<void> {
     this.book.report(agentId, heads, Date.now());
     await this.#look();
@@ -48,7 +46,6 @@ export class Landings extends LifecycleCapability {
     return this.#looking;
   }
 
-  /** A look that can't be planned must not keep Control from starting, or an agent's report from being kept. */
   async #plan(): Promise<void> {
     const jobs = this.lifecycleServices?.jobs;
     if (jobs === undefined) {

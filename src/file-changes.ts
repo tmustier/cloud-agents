@@ -7,9 +7,7 @@ import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
 
 const READ_FILE = '[ -f "$1" ] && exec cat -- "$1"';
 
-/** The environment of one `edit` or `write`, which asks a distant machine for as little as it can, one trip at a time. */
 class FileChangeEnv extends RemoteExecutionEnv {
-  /** What to wait for before looking up which file a path names; undefined when no other change is under way. */
   readonly #others: Promise<void> | undefined;
   #read: { path: string; text: Promise<string | undefined> } | undefined;
 
@@ -18,7 +16,7 @@ class FileChangeEnv extends RemoteExecutionEnv {
     this.#others = others;
   }
 
-  /** Pi asks this only to have changes of one file wait for each other, whatever path each was given. */
+  // Pi calls this only to run changes to the same file one after another.
   override async canonicalPath(path: string, context: Context): Promise<Result<string, FileError>> {
     if (this.#others === undefined) {
       return ok(path);
@@ -27,7 +25,7 @@ class FileChangeEnv extends RemoteExecutionEnv {
     return found;
   }
 
-  /** `edit` looks at a file right before it reads it, so the contents come along. */
+  // Pi's `edit` calls this right before reading the file, so the contents are fetched with it.
   override async fileInfo(path: string, context: Context): Promise<Result<FileInfo, FileError>> {
     this.#read = { path, text: this.#contents(path, context) };
     return super.fileInfo(path, context);
@@ -62,7 +60,6 @@ class FileChangeEnv extends RemoteExecutionEnv {
   }
 }
 
-/** The changes that `edit` and `write` make on one machine. */
 export class FileChanges {
   #running = 0;
   #alone: Promise<void> | undefined;
@@ -93,7 +90,6 @@ export class FileChanges {
   }
 }
 
-/** `extension`, with each `edit` and `write` in the environment that `change` gives it. */
 export function withFileChanges(
   extension: Extension<ToolRegistration>,
   change: <T>(work: (env: ExecutionEnv) => Promise<T>) => Promise<T>,

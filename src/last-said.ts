@@ -38,7 +38,6 @@ function latestAssistant(items: ReadonlyArray<Entry>) {
   return undefined;
 }
 
-/** Entries are newest first. Even an empty answer can settle an input. */
 export function lastSaid(items: ReadonlyArray<Entry>) {
   const latest = latestAssistant(items);
   const text = latest === undefined ? "" : answeredText(latest.message);
@@ -46,7 +45,6 @@ export function lastSaid(items: ReadonlyArray<Entry>) {
     latest !== undefined && isQuiet(text) ? previousAnswer(items, latest.entry) : undefined;
   const asked = items.find(({ data }) => isJsonObject(data) && data["source"] === "user")?.id ?? 0;
   return {
-    /** The one before a quiet answer, and whether it came after all that a person wrote. */
     earlier: earlier && { entry: earlier.entry, followsPerson: earlier.entry > asked },
     answer: latest !== undefined && text !== "" ? { ...latest, text } : undefined,
     settledBy: latest?.entry,
@@ -56,7 +54,6 @@ export function lastSaid(items: ReadonlyArray<Entry>) {
   };
 }
 
-/** Entries are newest first. Whether the run's last step before `beforeEntry` failed, so that its end left something undone. */
 export function endedOnFailedStep(items: ReadonlyArray<Entry>, beforeEntry: number): boolean {
   for (const item of items) {
     const message = item.id < beforeEntry ? item.model?.at(-1) : undefined;
@@ -70,7 +67,6 @@ export function endedOnFailedStep(items: ReadonlyArray<Entry>, beforeEntry: numb
   return false;
 }
 
-/** Whether the run of a quiet last answer gave another before it, as when news was queued while the agent wrote that one. */
 export function saidInRun(
   { earlier }: Pick<ReturnType<typeof lastSaid>, "earlier">,
   run: { readonly byOwner: boolean },
@@ -82,7 +78,6 @@ export function saidInRun(
   );
 }
 
-/** Entries are newest first. The last non-quiet answer strictly before `beforeEntry`, with the message it answered. */
 export function previousAnswer(items: ReadonlyArray<Entry>, beforeEntry: number) {
   let found: { entry: number; message: AssistantMessage; text: string } | undefined;
   for (const item of items) {

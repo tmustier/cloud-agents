@@ -6,11 +6,9 @@ import { isJsonObject, parseJsonObject } from "./parse";
 
 type Sql = Pick<SqlStorage, "exec">;
 
-/** One owner's details for forms, kept in `Control`. */
 export class DetailsStore {
   readonly #sql: Sql;
 
-  /** Made after the `SecretStore`, whose table it reads. */
   constructor(sql: Sql) {
     this.#sql = sql;
     sql.exec(
@@ -26,7 +24,6 @@ export class DetailsStore {
     return changedDetails({ addresses: [] }, row === undefined ? {} : parseJsonObject(row.details));
   }
 
-  /** Throws an Error saying what is wrong with `change`. */
   change(change: unknown): Details {
     const details = changedDetails(this.get(), change);
     this.#sql.exec(
@@ -36,7 +33,6 @@ export class DetailsStore {
     return details;
   }
 
-  /** Until 27 December 2026 a card held its billing address itself, for a few hours in one line. */
   #adoptCardAddresses(): void {
     const rows = this.#sql
       .exec<{ repo: string; name: string; how: string }>(

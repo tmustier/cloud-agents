@@ -51,7 +51,7 @@ async function checkLogin(
   }
 }
 
-/** A local sign-in prompt (even a successful `wrangler whoami`) says nothing about the sandbox's managed login. */
+// Wrangler prints a sign-in prompt, even after a successful `wrangler whoami`, without checking the sandbox's managed login.
 export async function wranglerDiagnostic(
   command: string,
   result: ToolExecutionResult,

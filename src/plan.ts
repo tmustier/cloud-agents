@@ -1,12 +1,10 @@
 import { isJsonObject } from "./parse.ts";
 
-/** The steps of a task in the order they are done, and how many of them are. */
 export type Plan = { steps: Array<string>; done: number };
 
 // agent-default (not a user rule): 2026-12-28 — what fits on a phone without scrolling, a step to a line or two.
 const MOST = { steps: 12, step: 80 };
 
-/** Reads the arguments of `plan`, where a call without steps goes on with those of the plan `before`. */
 export function readPlan(args: unknown, before: Plan | undefined): Plan | Error {
   const given = isJsonObject(args) ? args : {};
   const listed = given["steps"] ?? before?.steps;
@@ -29,7 +27,6 @@ export function readPlan(args: unknown, before: Plan | undefined): Plan | Error 
     : { steps, done };
 }
 
-/** What the list says of an agent that went quiet after a failed step, before its plan was done; undefined once it is. */
 export function leftUndone(plan: Plan | undefined): string | undefined {
   const step = plan?.steps[plan.done];
   return plan === undefined || step === undefined

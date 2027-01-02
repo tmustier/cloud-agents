@@ -2,7 +2,6 @@ import { imageDimensions } from "pi-durable-image";
 
 export type PictureSize = { width: number; height: number };
 
-/** How large a picture or an MP4 recording is, in pixels, read from its header; undefined for anything else. */
 export function pictureSize(bytes: Uint8Array, contentType: string): PictureSize | undefined {
   return contentType === "video/mp4"
     ? mp4Size(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength))
@@ -13,7 +12,7 @@ export function pictureSize(bytes: Uint8Array, contentType: string): PictureSize
 
 type Box = { type: string; from: number; to: number };
 
-/** The boxes between two offsets, as ISO/IEC 14496-12 lays them out. */
+// Boxes as laid out in ISO/IEC 14496-12.
 function* boxesIn(view: DataView, from: number, to: number): Generator<Box> {
   let at = from;
   while (at + 8 <= to) {

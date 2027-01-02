@@ -27,7 +27,6 @@ function languageName(language: string): string {
   }
 }
 
-/** Prompt section describing voice mode while the owner has a live voice connection open. */
 export function voiceSectionText(language: string | undefined): string {
   if (language === undefined || language.toLowerCase().split("-")[0] === "en") {
     return VOICE_PROMPT;
@@ -80,7 +79,6 @@ export function parseSampleRequest(body: unknown): SampleRequest | undefined {
   };
 }
 
-/** Validates a client room text command, returning clean JSON or undefined to drop it. */
 export function filterRoomCommand(raw: string): string | undefined {
   let parsed: unknown;
   try {

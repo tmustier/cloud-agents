@@ -6,14 +6,13 @@ import type { Bridge, ToolEvent } from "./bridge-client";
 import { parseCallId, STEP_TOOL } from "./conversation";
 import type { CallPlace } from "./conversation";
 
-// agent-default (not a user rule): 2026-12-26 — tries to hear from a machine that may only have been slow to answer.
+// agent-default (not a user rule): 2026-12-26 — retries for a machine that may only have been slow to respond.
 const TRIES = 5;
 const TRY_AGAIN_MS = 1000;
 
 export type StepSource = {
-  /** The bridge started as `epoch`; undefined when another was started since. */
   bridge: (epoch: string) => Bridge | undefined;
-  /** Ends the CLI's turn: one step of it can't be stopped alone. */
+  // The CLI can only stop a whole turn, not one step of it.
   stopTurn: () => Promise<void>;
 };
 
@@ -22,7 +21,6 @@ const says = (text: string, isError = false): ToolExecutionResult => ({
   isError,
 });
 
-/** An edit as the bridge writes it, as a unified patch. */
 function patchOf(output: string): string | undefined {
   if (output.startsWith("@@ -")) {
     return output;
@@ -110,7 +108,6 @@ function following(tool: ToolRegistration, source: StepSource): ToolRegistration
   };
 }
 
-/** `extension`, whose tools only wait for the CLI's own step when a call stands for one: nothing runs twice. */
 export function withSteps(
   extension: Extension<ToolRegistration>,
   source: StepSource,

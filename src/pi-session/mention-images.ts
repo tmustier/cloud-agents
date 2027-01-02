@@ -8,7 +8,7 @@ type Limits = Parameters<ImageProcessor["prepare"]>[2];
 
 const CROP = "Read it from its path in parts, cropped with your tools.";
 
-/** Takes an image as it is or not at all: decoding one to shrink it takes more memory than a Durable Object can spare. */
+// Decoding an image to shrink it takes more memory than a Durable Object has.
 const asItIs: ImageProcessor = {
   prepare: async (bytes, mimeType, { maxBytes, maxWidth, maxHeight }) => {
     const size = imageDimensions(bytes, mimeType);
@@ -28,10 +28,7 @@ const asItIs: ImageProcessor = {
   },
 };
 
-/**
- * `mentions` without the images a model with `limits` can't take, each replaced by a note. One left in would make every
- * later request of its conversation fail.
- */
+// Providers reject every later request of a conversation that holds an image the model can't take.
 export async function withFittingImages<Mention>(
   mentions: ReadonlyArray<Read<Mention>>,
   limits: Limits,

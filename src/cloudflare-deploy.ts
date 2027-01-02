@@ -214,7 +214,6 @@ function isImage(image: unknown, account: string): image is string {
   );
 }
 
-/** The Workers of cloud-agents itself, which no agent may change: the live one and any of its copies but test copies. */
 function isProtected(name: unknown): boolean {
   return (
     typeof name === "string" &&
@@ -231,7 +230,6 @@ export type TestCopyOwner = { agentId: string; deployedAt: number | null; active
 export type CloudflareRequestOptions = {
   agentId?: string;
   testCopyOwner?: (worker: string) => Promise<TestCopyOwner | undefined>;
-  /** Told which test copy a request would delete. */
   deletes?: (worker: string) => void;
   allowProtectedLogs?: () => Promise<boolean>;
   protectedD1Ids?: ReadonlySet<string>;
@@ -768,7 +766,6 @@ async function checkedRequest(
   throw new Refused("Not a change agents may make");
 }
 
-/** The test copy that `request` uploads. */
 export function deployedTestCopy({ method, url }: Request): string | undefined {
   const [, worker, rest] =
     /\/workers\/scripts\/([^/]+)(\/versions)?$/.exec(new URL(url).pathname) ?? [];
@@ -777,7 +774,6 @@ export function deployedTestCopy({ method, url }: Request): string | undefined {
     : undefined;
 }
 
-/** Validate a placeholder request before attaching the deploy credential. */
 export async function cloudflareRequest(
   request: Request,
   account: string,
