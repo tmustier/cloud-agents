@@ -29,7 +29,7 @@ Releasing at less than half the tray’s width snaps it shut unless it was a fli
 
 The tray closes as soon as an action is picked. For immediate writes (Read/Unread, Pin/Unpin), the row dims and reports busy while in flight; other rows remain usable, and a rejected write shows its error inline at that row.
 
-For held actions (Archive and Later), a toast shows the countdown and an **Undo** button. Dismissing the toast or pushing it more than 40 px in any direction sends the change right away; hiding the page also flushes held actions so they are not lost. Work continues while a family is hidden with Later, and a fresh need, owner message or (for “until news”) new answer brings it back early.
+For held actions (Archive and Later), a toast shows the countdown and an **Undo** button; on a phone it stands above the switch, Search and `+`. Dismissing the toast or pushing it more than 40 px in any direction sends the change right away; hiding the page also flushes held actions so they are not lost. Work continues while a family is hidden with Later, and a fresh need, owner message or (for “until news”) new answer brings it back early.
 
 ### When it ends
 

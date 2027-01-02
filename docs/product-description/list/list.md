@@ -12,7 +12,7 @@ Projects stand in a horizontal strip at the top. “Pinned” has one family. In
 
 ### Starting
 
-The list has no visible title; “Agents” is there for screen readers. A phone has the cloud that opens [the menu](places.md), the projects strip and Search in the bar. A wide screen has the search trigger and `+` in the bar, links to the other places below it, then the projects strip, and Models, Cost and Settings at the foot. The phone’s `+` stays at bottom right; hold or slide up from it to choose a project, or pull left to talk. “No agents yet. Start one with +.” appears only for an empty account, not while the list is loading (which shows placeholder skeleton rows).
+The list has no visible title; “Agents” is there for screen readers. A phone has the cloud that opens [the menu](places.md) and the projects strip in the bar, and at the foot the switch between Focus and Threads on the left and Search beside `+` on the right. A wide screen has the search trigger and `+` in the bar, links to the other places below it, then the projects strip, and Models, Cost and Settings at the foot. The phone’s `+` stays at bottom right; hold or slide up from it to choose a project, or pull left to talk. “No agents yet. Start one with +.” appears only for an empty account, not while the list is loading (which shows placeholder skeleton rows).
 
 Projects appear as a sideways strip — staying in place on a phone as the list scrolls — whenever there are at least two choices, including “No project” where applicable. They come from the owner’s families in the list, newest request to the head first. Hovering or picking freezes their order, and picking a project glides it to the start of the strip. Pick again to clear; on a phone “All” stays in front of the strip and does the same. The list and `+` follow that choice; Search and the other places do not.
 
@@ -118,7 +118,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/opened.ts`, `web/list-writ
 
 **Slack, the command line and Pi.** Changes accepted there surface here on refresh. Pi’s groups are not this page’s sections.
 
-**Phone and desktop.** On a phone Search is a magnifier; on wide screens it is a field-shaped trigger in the bar. The `+` is at bottom right on a phone and in the bar on a wide screen.
+**Phone and desktop.** On a phone Search is a magnifier at the foot, beside `+`; on wide screens it is a field-shaped trigger in the bar. The `+` is at bottom right on a phone and in the bar on a wide screen.
 
 **Keyboard and assistive technology.** Heading buttons expose expanded state. Mark labels include “working”, “unread”, “waiting, goes on by itself” and “missed a scheduled run”.
 

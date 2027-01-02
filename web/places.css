@@ -82,6 +82,79 @@ main > .place {
   text-align: center;
 }
 
+/* At the foot with a new agent, in reach of a thumb: the two places gone between most, and Search. */
+.place-switch,
+.find {
+  position: absolute;
+  inset-block-end: calc(16px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  block-size: 56px;
+  border: 0.5px solid var(--glass-edge);
+  border-radius: var(--round-full);
+  background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-popup);
+}
+
+.place-switch {
+  inset-inline-start: 16px;
+  display: flex;
+  padding: 4px;
+}
+
+.place-switch a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-inline-size: 48px;
+  padding-inline: 12px;
+  border-radius: var(--round-full);
+  color: var(--quiet);
+  transition: var(--press);
+}
+
+.place-switch a:active {
+  scale: 0.94;
+}
+
+.place-switch a[aria-current] {
+  background: var(--semantic-color-background-fill-secondary-active);
+  color: var(--semantic-color-text-primary);
+}
+
+.place-switch svg {
+  inline-size: 22px;
+  block-size: 22px;
+}
+
+.place-switch .count {
+  min-inline-size: 22px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: var(--round-full);
+  background: var(--asks);
+  color: #1c1300;
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--strong);
+  line-height: 22px;
+  text-align: center;
+}
+
+.find {
+  inset-inline-end: 84px;
+  display: grid;
+  place-items: center;
+  inline-size: 56px;
+  color: inherit;
+  transition: var(--press);
+}
+
+.find:active {
+  scale: 0.94;
+}
+
 .place-links {
   flex: none;
   padding: 8px 8px 0;
@@ -1968,13 +2041,20 @@ main > .place {
     align-items: flex-start;
   }
 
+  /* Over the foot of Threads, whose switch and Search stay in reach while a line shows. */
+  main:not([data-inside]) ~ .toasts {
+    inset-block-end: calc(84px + env(safe-area-inset-bottom));
+    inset-inline-end: calc(16px + env(safe-area-inset-right));
+  }
+
   @starting-style {
     main[data-place="focus"]:not([data-over]) ~ .toasts .toast {
       translate: 0 10px;
     }
   }
 
-  main[data-place="focus"]:not([data-over]):has(~ .toasts) .pager {
+  /* agent-default (not a user rule): 2027-01-02 — the line has the switch's place too for as long as it shows: 4 of 120 times he left Focus for Threads within 5 s of settling a card. */
+  main[data-place="focus"]:not([data-over]):has(~ .toasts) :is(.pager, .place-switch) {
     visibility: hidden;
   }
 
@@ -1997,11 +2077,12 @@ main > .place {
 
   .pager {
     position: absolute;
-    inset: auto auto calc(16px + env(safe-area-inset-bottom)) 8px;
+    inset: auto 88px calc(16px + env(safe-area-inset-bottom)) 128px;
+    justify-content: center;
     min-block-size: 56px;
   }
 
-  .focus > :is(.bar, .pager, .hold-new) {
+  .focus > :is(.bar, .pager, .place-switch, .hold-new) {
     transition: visibility 0s 400ms;
   }
 
@@ -2027,12 +2108,12 @@ main > .place {
     --under-deck: 8px;
     --around-writing: 32px;
 
-    > :is(.bar, .notifications-offer, .deck, .pager, .hold-new),
+    > :is(.bar, .notifications-offer, .deck, .pager, .place-switch, .hold-new),
     .hero {
       transition: none;
     }
 
-    > :is(.bar, .notifications-offer, .pager, .hold-new) {
+    > :is(.bar, .notifications-offer, .pager, .place-switch, .hold-new) {
       visibility: hidden;
     }
 

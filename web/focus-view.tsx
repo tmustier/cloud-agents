@@ -67,7 +67,7 @@ import { useListWrites } from "./list-writes.ts";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
-import { PlainMenuButton } from "./menu.tsx";
+import { PlaceSwitch, PlainMenuButton } from "./menu.tsx";
 import { stillUrl } from "./media.ts";
 import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
@@ -380,6 +380,7 @@ function FocusViewScreen({
           </div>
         )}
       </div>
+      {isNarrow && <PlaceSwitch place="focus" needs={items.length} />}
       {items.length > 1 && isOpen && <Pager items={items} at={at} flips={flips} />}
       {isShown && <PictureViewer />}
       {isNarrow && (
