@@ -273,7 +273,17 @@ describe("npm run release", () => {
   it("says that an image is missing when that kept the live suite from beginning", async () => {
     const cwd = clone("a");
     const head = commit(cwd, "a.ts");
+    const slowOpen = join(dir, "slow-open.cjs");
+    writeFileSync(
+      slowOpen,
+      `const fs = require("node:fs");
+      const open = fs.open;
+      fs.open = (path, ...rest) => String(path).endsWith("test-e2e.log")
+        ? setTimeout(() => open(path, ...rest), 500)
+        : open(path, ...rest);`,
+    );
     const run = release(cwd, "a", {
+      NODE_OPTIONS: `--require ${slowOpen}`,
       SUITE_HOOK: `if [ "$1" = test:e2e ]; then echo "images: not published: sandbox:12: the build failed: https://builds/1" >&2; exit 1; fi`,
     });
     expect(await run.status).toBe(1);

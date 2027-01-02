@@ -782,7 +782,10 @@ async function runSuite(suite: string, commit: string, args: Array<string> = [])
   });
   clearInterval(progress);
   children.delete(proc);
-  out.end();
+  await new Promise<void>((done, fail) => {
+    out.once("error", fail);
+    out.end(done);
+  });
   const minutes = Math.round((Date.now() - started) / 6000) / 10;
   if (status !== 0) {
     const text = readFileSync(log, "utf8");
