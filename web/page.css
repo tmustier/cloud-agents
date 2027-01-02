@@ -9551,6 +9551,7 @@ button.number {
     block-size: var(--page-height, 100dvh);
     max-block-size: none;
     max-inline-size: none;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
     border: 0;
