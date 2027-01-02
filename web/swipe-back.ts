@@ -26,7 +26,6 @@ const NOT_FROM =
 
 type Grip = { screen: HTMLElement; target: Element; caughtAt?: number };
 
-/** The screen a finger moves, until it is back in its place or gone. */
 let moving: HTMLElement | undefined;
 let waiting: (() => void) | undefined;
 
@@ -37,7 +36,6 @@ function settled(): void {
   run?.();
 }
 
-/** Runs `run` now, or once the swipe under way has settled: another screen in its place would end the swipe there. */
 export function afterSwipe(run: () => void): void {
   if (moving?.isConnected === true) {
     waiting = run;
@@ -46,12 +44,6 @@ export function afterSwipe(run: () => void): void {
   }
 }
 
-/**
- * On a phone, lets a swipe to the right take the screen that shows with it and go back to `to`: the list shows
- * or another place shows under a chat that is leaving, and takes presses from the moment the finger lets go. `to` is
- * undefined in a place itself, where a swipe brings out the menu (`menu.tsx`). A new `screenKey` drops the old grip
- * even when Back would still lead to the same place.
- */
 export function useSwipeBack(
   main: RefObject<HTMLElement | null>,
   to: string | undefined,
@@ -96,7 +88,6 @@ export function useSwipeBack(
         settled();
       }
     };
-    /** Has what shows be in its place, where going back led to the same chat or to another one over the same place. */
     const arrive = (left: HTMLElement) => {
       if (moving === left) {
         rest(shown());

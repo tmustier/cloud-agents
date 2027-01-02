@@ -53,7 +53,6 @@ function Line({
   children,
 }: {
   sign: ReactNode;
-  /** What its cross does. */
   end: string;
   disabled: boolean;
   onEnd: () => void;
@@ -70,7 +69,6 @@ function Line({
   );
 }
 
-/** What wakes the agent once, and what it has open for its owner: a line for each, with a cross that ends it. */
 export function Waits({
   isAtRest,
   watches,
@@ -82,7 +80,6 @@ export function Waits({
   onOpen,
   onClose,
 }: {
-  /** Whether it waits for these before it goes on. */
   isAtRest: (item: string) => boolean;
   watches: ReadonlyArray<string>;
   schedules: ReadonlyArray<ScheduleRow>;

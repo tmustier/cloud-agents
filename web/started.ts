@@ -4,13 +4,11 @@ import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
 
-/** What the agents below one are up to, in a few words. */
 export function startedWords(below: ReadonlyArray<AgentRow>): string {
   const { value, about } = startedSummary(below);
   return about === undefined ? value : `${value} · ${about}`;
 }
 
-/** As `startedWords`, with how many they are apart. */
 export function startedSummary(below: ReadonlyArray<AgentRow>) {
   const count = (of: (agent: AgentRow) => boolean, words: string) => {
     const found = below.filter(of).length;
@@ -31,10 +29,8 @@ export function startedSummary(below: ReadonlyArray<AgentRow>) {
 // agent-default (not a user rule): 2026-12-30 — how many agents a line opens to in place; more have a page of their own.
 export const FEW = 8;
 
-/** The page of every agent below `id`. */
 export const startedPath = (id: string): string => `/a/${id}/agents`;
 
-// What is over has one place, landed or not, so that its times read in order.
 const FIRST: ReadonlyArray<ReadonlyArray<Mark>> = [
   ["needsYou"],
   ["failed"],
@@ -47,7 +43,6 @@ const FIRST: ReadonlyArray<ReadonlyArray<Mark>> = [
 
 const placeOf = (node: AgentNode) => FIRST.findIndex((marks) => marks.includes(signOf(node)));
 
-/** The newest first: by when it last did something, or by its start while it works, so that rows at work keep their places. */
 const orderAt = ({ agent }: AgentNode) =>
   agent.status === "running" ? agent.createdAt : agent.updatedAt;
 const newestFirst = (a: AgentNode, b: AgentNode) => orderAt(b) - orderAt(a);
@@ -86,7 +81,6 @@ function kindOf(alone: AgentNode, now: number): StartedKind {
   }
 }
 
-/** Each of `agents` by itself, whatever those it started are up to, under what it is up to and the newest first. */
 export function byKind(
   agents: ReadonlyArray<AgentRow>,
   now: number,

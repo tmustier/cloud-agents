@@ -45,7 +45,6 @@ function unproject(x: number, y: number, zoom: number) {
 
 type Camera = { lat: number; lng: number; zoom: number };
 
-/** Explicit pointer interaction phase for `SlippyMap`. */
 export type MapPointerPhase = "idle" | "panning" | "pinching";
 
 type MapInteraction =
@@ -68,7 +67,7 @@ function capturePointer(element: HTMLElement, pointerId: number): void {
   try {
     element.setPointerCapture(pointerId);
   } catch {
-    // Pointer may already have been released or not be capturable in this environment.
+    // `releasePointerCapture` throws when the pointer was already released or can't be captured here.
   }
 }
 
@@ -253,21 +252,14 @@ export function SlippyMap({
   selectedId: string | undefined;
   pickedIds: ReadonlySet<string>;
   routes: ReadonlyArray<RouteSegment>;
-  /** Changes when the visible set of pins changes, refitting the viewport. */
   fitKey: string;
-  /** Increments when the user explicitly selects a card so the map pans to it. */
   focusTrigger: number;
-  /** Explicit camera recenter target (e.g. when tapping "My location"). */
   centerTarget?: CenterTarget;
-  /** True when 1-finger touch drag should pan the map (full-screen sheet). */
   interactivePan: boolean;
   expanded: boolean;
-  /** True when floating filter pills sit below the full-screen top bar. */
   hasFilters?: boolean;
-  /** True when the picked summary footer is open below the full-screen carousel. */
   hasPicked?: boolean;
   onSelect: (id: string) => void;
-  /** The place whose details are open, also beside the map. */
   detailId?: string | undefined;
   onToggleDetail?: (id: string) => void;
   onExpand?: () => void;
@@ -399,7 +391,7 @@ export function SlippyMap({
       tapStart.current = { x: event.clientX, y: event.clientY, time: Date.now() };
     }
     if (event.isPrimary) {
-      // Whatever was down before has left, though iOS may not have said so.
+      // Any earlier pointer has lifted, even when iOS didn't fire its `pointerup`.
       pointers.current.clear();
       interaction.current = { phase: "idle" };
       setDragging(false);

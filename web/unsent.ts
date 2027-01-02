@@ -9,7 +9,6 @@ const PREFIX = "unsent/";
 const SPARE = "kept/chat/";
 const inMemory = new Map<string, string | null>();
 
-/** Every name `storage` has something under. */
 export function namesIn(storage: Storage): Array<string> {
   return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "");
 }
@@ -18,7 +17,6 @@ export const isUnsent = (name: string): boolean => name.startsWith(PREFIX);
 const isWriting = (name: string): boolean => isUnsent(name) || name.startsWith("draft/");
 const parkedFor = (owner: string) => `waiting/${encodeURIComponent(owner)}/`;
 
-/** A tab's draft can outlive the device marker, even across a rollback to an earlier page. */
 export function writtenJson<T extends Writing>(value: T): string {
   return JSON.stringify({ ...value, writer: session?.owner });
 }
@@ -105,7 +103,6 @@ export function putUnsent<T extends Writing>(name: string, value: T): void {
   putUnsentJson(name, writtenJson(value));
 }
 
-/** Like `putUnsent`, when the tab already encoded the value for its own copy. */
 export function putUnsentJson(name: string, json: string): void {
   put(PREFIX + name, json);
 }
@@ -119,7 +116,6 @@ export function hasUnsent(name: string): boolean {
   return (localStorage.getItem(key) ?? inTab(key)) !== null;
 }
 
-/** The current copy of one unsent item, until its writer leaves. */
 export function unsentAt(name: string): JsonObject | undefined {
   if (!stillSignedInHere()) {
     return undefined;
@@ -135,7 +131,6 @@ export function unsentAt(name: string): JsonObject | undefined {
 
 export const tabNames = () => new Set([...namesIn(sessionStorage), ...inMemory.keys()]);
 
-/** What was put under names that start with `kind`, by the rest of the name. */
 export function unsentOf(kind: string): Map<string, unknown>;
 export function unsentOf<T>(
   kind: string,
@@ -178,7 +173,6 @@ function park(name: string, value: string, previous?: string): void {
   }
 }
 
-/** Takes the unfinished work off the device and keeps it only in this tab, under its writer's name. */
 export function parkWriting(previous: string | undefined, leavesDevice: boolean): void {
   if (leavesDevice) {
     for (const name of namesIn(localStorage).filter(isUnsent)) {
@@ -200,7 +194,6 @@ export function parkWriting(previous: string | undefined, leavesDevice: boolean)
   }
 }
 
-/** Includes a tab reopened after a sign-out it slept through. */
 export function pickUpWriting(owner?: string): void {
   const names = tabNames();
   for (const name of names) {

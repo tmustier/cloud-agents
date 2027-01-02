@@ -26,7 +26,6 @@ function showMoreFigures(table: HTMLTableElement | null) {
   };
 }
 
-/** Wide figures scroll without displacing the rest of the page. */
 export function Figures({ children, isCover }: { children: ReactNode; isCover?: boolean }) {
   return (
     <div className="used" aria-hidden={isCover}>
@@ -35,7 +34,6 @@ export function Figures({ children, isCover }: { children: ReactNode; isCover?: 
   );
 }
 
-/** What each of `rows` used of models, named by `nameOf`. */
 export function UsageTable({
   title,
   rows,
@@ -87,10 +85,6 @@ export function UsageTable({
 // agent-default (not a user rule): 2026-12-26 — agents listed before "Show all".
 const DEAREST = 10;
 
-/**
- * What each agent's owner started comes to, with the agents it started folded in it until they are asked for. `cells`
- * are the figures of a row, `rest` what no agent had.
- */
 export function AgentTable<Row extends { key: string }>({
   columns,
   agents,
@@ -103,9 +97,7 @@ export function AgentTable<Row extends { key: string }>({
   columns: ReadonlyArray<{ name: string; className?: string }>;
   agents: ReadonlyArray<AgentRow>;
   topOf: (id: string) => string;
-  /** Of an agent and all below it, the dearest first. */
   byTop: ReadonlyArray<Row>;
-  /** Of each agent alone, the dearest first. */
   byAgent: ReadonlyArray<Row>;
   cells: (row: Row) => ReadonlyArray<string>;
   rest?: { name: string; row: Row } | undefined;

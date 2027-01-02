@@ -17,7 +17,6 @@ import type { StartedKind } from "./started.ts";
 
 const MINUTE = 60_000;
 
-/** How the page was left for one of its agents, kept with its place in the browser's history for the way back. */
 type Left = { text: string; kind: StartedKind | undefined; top: number };
 
 function leftBefore(): Left {
@@ -40,7 +39,6 @@ function keepLeft({ text, kind, top }: Left): void {
   history.replaceState({ ...others, started: { text, kind: kind ?? null, top } }, "");
 }
 
-/** Every agent below `of`, to look one up: those that need their owner and those at work first, then the rest by day. */
 export const StartedView = memo(function StartedView({
   of,
   agents,

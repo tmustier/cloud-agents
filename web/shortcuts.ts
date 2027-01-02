@@ -8,7 +8,6 @@ const NAMES = new Map([
   ["Enter", "⏎"],
 ]);
 
-/** The keys as this machine names them, such as ⌘ and K. */
 export function keyNames({ key, mod, ctrl, alt, shift }: Keys): Array<string> {
   const held = [
     ctrl === true || (mod === true && !isMac) ? (isMac ? "⌃" : "Ctrl") : undefined,
@@ -19,10 +18,6 @@ export function keyNames({ key, mod, ctrl, alt, shift }: Keys): Array<string> {
   return [...held, NAMES.get(key) ?? key.toUpperCase()];
 }
 
-/**
- * What has the keyboard: an agent's own machine, anything while a dialog is open, the message box with or without
- * something in it, any other field, or none of these.
- */
 export type Focus = "desktop" | "dialog" | "message" | "empty message" | "field" | "page";
 
 export function focusOf(page: Document): Focus {
@@ -42,10 +37,8 @@ export function focusOf(page: Document): Focus {
   return /[^\s\u200B\uFEFF]/.test(element.textContent) ? "message" : "empty message";
 }
 
-/** The palette opens while writing too, as it changes nothing by itself. */
 export const maySearch = (focus: Focus): boolean => focus !== "desktop" && focus !== "dialog";
 
-/** Whether a shortcut may start, archive or leave an agent. */
 export const mayAct = (focus: Focus): boolean => focus === "page" || focus === "empty message";
 
 export function isPressed(event: KeyboardEvent, { key, mod, ctrl, alt, shift }: Keys): boolean {
@@ -58,10 +51,8 @@ export function isPressed(event: KeyboardEvent, { key, mod, ctrl, alt, shift }: 
   );
 }
 
-/** Whether a letter alone is a shortcut: only while no field would take it. */
 export const mayPress = (focus: Focus): boolean => focus === "page";
 
-/** What single keys do, by the name of the command: those that Superhuman and Linear share, where they have one. */
 export const SINGLE: ReadonlyMap<string, string> = new Map([
   ["next", "j"],
   ["previous", "k"],
@@ -84,7 +75,6 @@ export const SINGLE: ReadonlyMap<string, string> = new Map([
   ]),
 ]);
 
-/** The command among `names` that a press of one key alone is for. */
 export function singleKeyOf(
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">,
   names: ReadonlyArray<string>,

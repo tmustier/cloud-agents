@@ -11,31 +11,21 @@ const LOST_MS = 100;
 // agent-default (not a user rule): 2026-12-30 — how long after a press acted a click still comes of it.
 const CLICK_MS = 1000;
 
-/** Whether the current press put a swiped row back, instead of selecting a row or opening the menu. */
 export const rowClosed = { byPress: false };
 
-/** Where a finger was, and when by its own clock. */
 export type SwipePoint = { readonly x: number; readonly y: number; readonly at: number };
 
 export type Swipes<T> = {
-  /** How far from the screen's sides a swipe has to start, where the browser has its own way back and forward. */
   edge?: number;
-  /** How much more sideways than up or down a swipe has to start. */
   sideways?: number;
-  /** Within how many milliseconds a finger on `target`, `x` from the left, has to set off; later it is not a swipe. */
   within?: (target: Element, x: number) => number;
-  /** What a touch on `target` would move, or undefined for nothing. */
   start: (target: Element) => T | undefined;
-  /** Whether `what` goes that way: `by` is below zero towards the left. */
   goes: (what: T, by: number) => boolean;
   move: (what: T, by: number, point: SwipePoint) => void;
-  /** Leaves nothing midway under a finger that rests, which may then do so for as long as it likes, or says no. */
   rests?: (what: T, by: number) => boolean;
-  /** `speed` is that of the finger as it let go, in pixels per millisecond, below zero towards the left. */
   end: (what: T, by: number, speed: number, point: SwipePoint | undefined) => void;
 };
 
-/** Whether a swipe to the right on `target` first scrolls something back, such as a block of code or a row of pills. */
 export function scrollsBack(target: Element, within: Element): boolean {
   for (
     let element: Element | null = target;
@@ -58,7 +48,6 @@ function hasParentElement(target: EventTarget | null): target is Node {
   return target !== null && "parentElement" in target;
 }
 
-/** The element a touch is on, if it is on one. */
 export function elementOf(target: EventTarget | null): Element | null {
   if (isElement(target)) {
     return target;
@@ -70,7 +59,6 @@ function isTouchEvent(event: Event): event is TouchEvent {
   return "touches" in event && "changedTouches" in event;
 }
 
-/** Follows one finger's sideways swipes on `element`, leaving scrolling alone. */
 export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => void {
   const { edge = 0, sideways = 1 } = swipes;
   let from:
@@ -92,7 +80,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     from = undefined;
     isSwiping = false;
   };
-  /** iOS at times says nothing of a lift. Should the finger only have rested, it swipes on from where it is. */
+  // iOS sometimes fires no event for a lift. If the finger was only resting, the swipe goes on from where it is.
   const rest = (x: number, y: number) => {
     if (from === undefined || swipes.rests?.(from.what, x - from.x) === true) {
       return;
@@ -155,7 +143,6 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     swipes.move(from.what, by, { x, y, at: event.timeStamp });
     still.moved(() => rest(x, y));
   };
-  /** Ends the swipe where the finger let go, or takes it back where it didn't. */
   const settle = (letGo?: SwipePoint) => {
     if (from !== undefined && isSwiping) {
       const since = trail.find(({ at }) => letGo !== undefined && letGo.at - at < SPEED_MS);
@@ -216,7 +203,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     },
     { passive: true, signal: ended.signal },
   );
-  // What else tells that a finger has left, when its `touchend` never comes.
+  // Other events that show a finger has lifted when its `touchend` never fires.
   const heard = { capture: true, signal: ended.signal };
   window.addEventListener(
     "pointerup",
@@ -234,7 +221,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   window.addEventListener(
     "click",
     ({ target }) => {
-      // The switch that ticks a swipe clicks while the finger is down.
+      // WebKit's switch that ticks a swipe fires its click while the finger is still down.
       if (isSwiping && elementOf(target)?.matches("input") !== true) {
         note("lost lift", { by: "click" });
         settle();
@@ -257,10 +244,8 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   };
 }
 
-/**
- * Has the click that a browser still makes of the press that just acted do nothing. It goes to what lies under the
- * finger by then, which may be something that the press brought there.
- */
+// The browser still fires a click for a press that has already acted, on whatever is under the finger by then, which
+// may be something the press brought there. This makes that click do nothing.
 export function spendClick(): void {
   const over = new AbortController();
   const until = performance.now() + CLICK_MS;

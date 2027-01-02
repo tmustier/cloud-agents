@@ -1,5 +1,3 @@
-/** The cloud of the bar as it notices that the list under it is pulled away, gets a fright, runs after it, and comes home. */
-
 // agent-default (not a user rule): 2027-01-02 — how long its eyes are on the list before it is startled, how long that takes, and how long it takes to the heading and back.
 const NOTICES_MS = 75;
 const STARTLED_MS = 292;
@@ -36,7 +34,6 @@ const RUNS: Array<Keyframe> = [
   { transform: "none" },
 ];
 
-/** Returns the one that ends last. */
 export function startle(body: Element, eyes: Element | null, alarm: Element | null): Animation {
   const timing = { duration: STARTLED_MS, delay: NOTICES_MS };
   eyes?.animate(WIDE_EYES, timing);
@@ -44,7 +41,6 @@ export function startle(body: Element, eyes: Element | null, alarm: Element | nu
   return body.animate(STARTLED, timing);
 }
 
-/** It crouches, and is off to where the heading is. */
 export function chase(cloud: Element, body: Element, from: string, to: string): Animation {
   const timing: KeyframeAnimationOptions = { duration: CHASE_MS, fill: "forwards" };
   body.animate(RUNS, { ...timing, fill: "none" });
@@ -59,7 +55,6 @@ export function chase(cloud: Element, body: Element, from: string, to: string): 
   );
 }
 
-/** `pose` is how it leaned as it let go. */
 export function flyHome(
   cloud: Element,
   body: Element,

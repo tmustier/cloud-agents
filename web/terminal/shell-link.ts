@@ -8,24 +8,19 @@ const PONG_MS = 4000;
 const RETRY_MS = [500, 1000, 2000, 5000];
 
 export type LinkState =
-  /** `tries` broke off or were refused since it last was live. */
   | { kind: "connecting"; tries: number }
   | { kind: "live" }
-  /** Whoever watches has to ask for another. */
   | { kind: "exited" | "elsewhere" }
   | { kind: "failed"; reason: string };
 
-/** The parts of a WebSocket that it uses. */
 type Socket = Pick<WebSocket, "addEventListener" | "binaryType" | "close" | "readyState" | "send">;
 
 export type LinkEvents = {
-  /** What follows is the shell's recent output, from an empty screen. */
   attached: () => void;
   bytes: (bytes: Uint8Array) => void;
   state: (state: LinkState) => void;
 };
 
-/** The shell in an agent's sandbox. A connection that breaks is made again, as the shell outlives it. */
 export class ShellLink {
   readonly #connect: (size: TerminalSize) => Socket;
   readonly #size: () => TerminalSize;
@@ -59,7 +54,6 @@ export class ShellLink {
     this.#tell({ type: "resize", cols, rows });
   }
 
-  /** Finds out whether the connection still holds, or doesn't wait longer to make another. */
   check(): void {
     if (this.#retry !== undefined) {
       this.#open();

@@ -96,6 +96,6 @@ export function saveVoicePrefs(prefs: VoicePrefs): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {
-    // Ignore storage quota / private mode failures.
+    // localStorage throws when it is full or in private mode.
   }
 }

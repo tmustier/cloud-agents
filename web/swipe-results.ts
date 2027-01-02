@@ -28,7 +28,6 @@ function scrollerOf(list: HTMLElement): HTMLElement | undefined {
   return undefined;
 }
 
-/** Lets a list go on as iOS does once a finger has let go; gives what stops it. */
 function glide(scroller: HTMLElement, speed: number): () => void {
   const from = scroller.scrollTop;
   const began = performance.now();
@@ -42,10 +41,8 @@ function glide(scroller: HTMLElement, speed: number): () => void {
   return () => cancelAnimationFrame(frame);
 }
 
-/**
- * Has a finger scroll the results of a search whose keyboard is open, and puts the keyboard away once it lets go, as
- * iOS's own searches do. With the keyboard over the page, iOS 27 pushes the page instead and leaves the list where it is.
- */
+// With the keyboard over the page, iOS 27 scrolls the page instead of the results, so the finger scrolls them here,
+// and the keyboard closes once it lifts, as in iOS's own searches.
 export function useSwipedResults(list: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const scroller = list.current === null ? undefined : scrollerOf(list.current);

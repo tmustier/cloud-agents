@@ -1,4 +1,4 @@
-// agent-default (not a user rule): 2027-01-01 — how long it says so.
+// agent-default (not a user rule): 2027-01-01 — how long the notice shows.
 const SHOWN_MS = 4000;
 
 let said: HTMLElement | undefined;
@@ -10,7 +10,6 @@ function hide(): void {
   said = undefined;
 }
 
-/** Says why a field on an iPhone on its side takes no writing. Over everything, as the field can be in a dialog. */
 export function sayToTurn(): void {
   clearTimeout(goes);
   goes = setTimeout(hide, SHOWN_MS);

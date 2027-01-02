@@ -67,10 +67,6 @@ function textOfParts(parts: ReadonlyArray<TimelinePart>): string {
     .trim();
 }
 
-/**
- * Live speech-to-speech session against the Worker's pi-speech room: streams mic audio with barge-in,
- * sends transcribed turns to the agent, and reads streaming/committed agent replies aloud sentence by sentence.
- */
 export class SpeechSession {
   readonly #cb: SpeechSessionCallbacks;
   readonly #playback: SpeechPlayback;
@@ -167,7 +163,6 @@ export class SpeechSession {
     return this.#lifecycle === "connected";
   }
 
-  /** The microphone, unless the session has stopped by then. */
   async #openMicrophone(): Promise<MediaStream | undefined> {
     const open = async (echoCancellation: boolean) => {
       const stream = await openMicrophone({ ...MIC_CONSTRAINTS_BASE, echoCancellation });
@@ -177,7 +172,7 @@ export class SpeechSession {
       letGo(stream);
       return undefined;
     };
-    // Asked for first: what comes after an `await` is no longer part of the press.
+    // Opened first: after an `await` the browser no longer counts it as part of the press.
     const stream = await open(true);
     if (stream === undefined) {
       return undefined;
@@ -191,7 +186,7 @@ export class SpeechSession {
     return this.#stopped ? undefined : open(false);
   }
 
-  /** Must be called synchronously inside the user's tap gesture so iOS Safari unlocks playback. */
+  // Call synchronously inside the tap handler, so that iOS Safari allows playback.
   async start(): Promise<void> {
     if (this.#lifecycle !== "idle") {
       return;
@@ -299,7 +294,6 @@ export class SpeechSession {
     }
   }
 
-  /** Feeds timeline updates from the chat so new streaming and committed agent replies are spoken aloud. */
   updateTimeline(entries: ReadonlyArray<TimelineEntry>, live: TimelineLive | undefined): void {
     if (this.#stopped) {
       return;

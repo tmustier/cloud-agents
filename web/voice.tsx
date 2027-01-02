@@ -43,13 +43,11 @@ type Voice = {
   own: ReturnType<typeof useMicrophoneOwner>;
   model: string | undefined;
   pending: boolean;
-  /** The buttons here take the place of Send as the box empties, under a finger that taps it twice. */
   hasJustSent: () => boolean;
   insert: (result: File | string) => void;
   task: SpokenTask;
   speech: SpeechChat | undefined;
   report: (problem: Problem | undefined) => void;
-  /** Whether it offers the recording that a pull of the + could not turn into words. */
   takesLeft: boolean;
 };
 
@@ -127,7 +125,6 @@ function CallMeter({ analyser }: { analyser: AnalyserNode }) {
   );
 }
 
-/** Tap triggers live pi-speech voice; press-and-hold (or Shift+click) triggers Codex Live. */
 export function CallButton({
   onTap,
   onHold,
@@ -171,7 +168,6 @@ export function CallButton({
           }
         }
       },
-      // A call can't be taken back, so it waits for the lift, which tells a hold from a tap.
       lifted: ({ x, y, isHeld }) => {
         if (activePress.current?.pointerId === pointerId) {
           activePress.current = undefined;

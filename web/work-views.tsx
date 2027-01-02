@@ -18,13 +18,10 @@ import { Notice } from "./notice.tsx";
 
 export type Shown = {
   id: string;
-  /** Another member's agent, through whom its files are read. */
   shared: string | undefined;
-  /** The file id of a newer version of it further down. */
   updatedBy: string | undefined;
 };
 
-/** One line for what a newer version further down has replaced. */
 function Earlier({ icon, name, updatedBy }: { icon: ReactNode; name: string; updatedBy: string }) {
   return (
     <button
@@ -43,7 +40,6 @@ function Earlier({ icon, name, updatedBy }: { icon: ReactNode; name: string; upd
   );
 }
 
-/** An agent's screen in the conversation: live while the agent works, and as it was sent otherwise. A press opens it. */
 export function DesktopShown({ agent, ...shown }: Shown & { agent: string }) {
   if (shown.updatedBy !== undefined) {
     return <Earlier icon={<DesktopIcon />} name="Desktop" updatedBy={shown.updatedBy} />;
@@ -97,7 +93,6 @@ function DesktopPicture({ agent, ...shown }: Shown & { agent: string }) {
   );
 }
 
-/** Draws the screen over its picture while it is in sight. */
 function LiveScreen({ agent }: { agent: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [isInSight, setInSight] = useState(false);
@@ -135,7 +130,6 @@ const FIRST_LINES = 12;
 
 const isMarkdown = (path: string): boolean => /\.(?:md|markdown)$/i.test(path);
 
-/** A file of the agent's workspace in the conversation, or what changed in it: its first lines, until a press. */
 export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
   const { value: view, problem } = useAnswer(answers.fileView(fileUrl(shown.id, shown.shared)));
   const [isWhole, setWhole] = useState(false);

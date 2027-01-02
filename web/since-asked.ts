@@ -12,7 +12,6 @@ import { canPersist, ownerSignal, session, stillSignedInHere } from "./owner.ts"
 import { bootedSinceAsked, fetchAhead, isKeptCurrent, kept, onForget } from "./kept.ts";
 import { shownFor } from "./shown.ts";
 
-/** Explicit lifecycle of a card's brief read. */
 type Read =
   | {
       readonly phase: "loading";
@@ -113,7 +112,6 @@ function answerInSync(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | un
   return entries.find(({ id }) => id === (person ?? last));
 }
 
-/** Synchronous version of `sinceAsked` for in-memory `kept(id)` entry arrays. */
 export function sinceAskedSync(
   entries: ReadonlyArray<TimelineEntry>,
   isHelper: boolean,
@@ -225,7 +223,7 @@ function loadStoredBriefs(): Map<string, SinceAsked> | undefined {
       }
     }
   } catch {
-    // Ignore unreadable cache; regular API fetches recover.
+    // An unreadable cache is ignored; the next fetch replaces it.
   }
   storedBriefs = { sessionId: session.id, map };
   return map;
@@ -267,7 +265,7 @@ function persistBrief(id: string, updatedAt: number, since: SinceAsked): void {
       }),
     );
   } catch {
-    // A full store only costs the reload head start.
+    // localStorage is full; the cache only speeds up a reload.
   }
 }
 
@@ -289,13 +287,11 @@ function listen(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-/** What of it is on the device, for a page without a connection or before the network answers. */
 function fromKeptSync({ id, parentId }: About): SinceAsked | undefined {
   const entries = kept(id)?.known.entries;
   return entries === undefined ? undefined : sinceAskedSync(entries, parentId !== undefined);
 }
 
-/** Populates `known` synchronously from boot, the persisted LRU, or an up-to-date local chat. */
 function hydrateSync(agent: About): void {
   if (ownerSignal.aborted) {
     return;
@@ -325,7 +321,6 @@ function hydrateSync(agent: About): void {
   }
 }
 
-/** Reads what the card shows, and its chat too when this is the card being looked at. */
 export function readSinceAsked(agent: About, withChat = false): Promise<void> {
   if (ownerSignal.aborted) {
     return Promise.resolve();
@@ -384,19 +379,15 @@ export function readSinceAsked(agent: About, withChat = false): Promise<void> {
 type Asked = Extract<Row, { kind: "message" }>;
 
 export type Brief = {
-  /** What it showed before `asked`, when it has shown nothing since. */
   before: Made | undefined;
   beforeAt: number | undefined;
   asked: Asked | undefined;
-  /** What it sent in the last run that sent something. */
   made: Made | undefined;
   madeAt: number | undefined;
-  /** It came with an earlier answer than this one. */
   isMadeBefore: boolean;
   answer: string | undefined;
 };
 
-/** `made`, with what its questions showed among its files: of an answered one, what was chosen. */
 function withShown(made: Made | undefined, asked: Asked | undefined): Made | undefined {
   if (made === undefined) {
     return undefined;
@@ -431,7 +422,6 @@ export function briefOf({ before, asked, sent, isSentBefore, answer }: SinceAske
   };
 }
 
-/** What was read of it so far. */
 export function briefNow(id: string): Brief | undefined {
   const since = known.get(id)?.since;
   return since === undefined ? undefined : briefOf(since);
@@ -439,13 +429,11 @@ export function briefNow(id: string): Brief | undefined {
 
 const isBriefRead = (id: string) => known.get(id)?.isRead === true;
 
-/** The brief is undefined until it is read, or when it can't be: `isRead` tells which. */
 export function useBrief(agent: AgentRow) {
   const { id, updatedAt, parentId } = agent;
   hydrateSync({ id, updatedAt, parentId });
   const since = useSyncExternalStore(listen, () => known.get(id)?.since);
   const isRead = useSyncExternalStore(listen, () => isBriefRead(id));
-  // Before it is drawn, as what the device has of it is there at once.
   useLayoutEffect(() => {
     void readSinceAsked({ id, updatedAt, parentId });
   }, [id, updatedAt, parentId]);
@@ -453,7 +441,6 @@ export function useBrief(agent: AgentRow) {
   return { brief, isRead };
 }
 
-/** Whether the first card can be drawn whole, or was waited for long enough. Later cards are read ahead. */
 export function useFirstBrief(agent: AgentRow | undefined, isReady: boolean): boolean {
   const [isBegun, setBegun] = useState(false);
   const { id, updatedAt, parentId } = agent ?? {};
@@ -465,7 +452,6 @@ export function useFirstBrief(agent: AgentRow | undefined, isReady: boolean): bo
   if (isDone && !isBegun) {
     setBegun(true);
   }
-  // Before it is drawn, as what the device has of it is there at once.
   useLayoutEffect(() => {
     if (isDone || !isReady || id === undefined || updatedAt === undefined) {
       return undefined;

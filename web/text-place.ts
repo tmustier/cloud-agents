@@ -1,4 +1,3 @@
-/** A stretch of the text within an element, counted in its letters: it holds when the element is drawn again. */
 export type TextPlace = { start: number; end: number };
 
 function lettersBefore(within: Node, node: Node, offset: number): number {
@@ -8,7 +7,6 @@ function lettersBefore(within: Node, node: Node, offset: number): number {
   return range.toString().length;
 }
 
-/** Where `range` is in the text of `within`, without the space around it; undefined when it has no letter in it. */
 export function placeIn(within: Element, range: Range): TextPlace | undefined {
   if (!range.intersectsNode(within)) {
     return undefined;
@@ -31,7 +29,7 @@ export function placeIn(within: Element, range: Range): TextPlace | undefined {
   };
 }
 
-/** The pieces of text at a place, in order: Safari leaves out cells in the middle of a range over a table's row. */
+// Safari leaves out cells in the middle of a range over a table row.
 export function rangesOf(within: Element, { start, end }: TextPlace): Array<Range> {
   const ranges: Array<Range> = [];
   const texts = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
@@ -49,7 +47,6 @@ export function rangesOf(within: Element, { start, end }: TextPlace): Array<Rang
   return ranges;
 }
 
-/** All of a place in one; undefined when the text ends before it. */
 export function rangeOf(within: Element, place: TextPlace): Range | undefined {
   const pieces = rangesOf(within, place);
   const first = pieces[0];
@@ -62,13 +59,11 @@ export function rangeOf(within: Element, place: TextPlace): Range | undefined {
   return range;
 }
 
-/** Whether a finger or a mouse at `x` and `y` is on the text of `range`. */
 export const isAt = (range: Range, x: number, y: number): boolean =>
   [...range.getClientRects()].some(
     ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
   );
 
-/** Which heading or spreadsheet row a comment quotes. */
 export function locationIn(body: Element, place: TextPlace): string {
   const range = rangeOf(body, place);
   const heading = [...body.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")].findLast(

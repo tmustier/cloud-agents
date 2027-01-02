@@ -15,16 +15,14 @@ import { Screen } from "./screen.ts";
 import { ShellLink } from "./shell-link.ts";
 import type { LinkState } from "./shell-link.ts";
 
-// agent-default (not a user rule): 2026-12-30 — how long a size holds before the shell is told, as while a keyboard slides in.
+// agent-default (not a user rule): 2026-12-30 — how long a size must hold before it is sent to the shell, as while a keyboard slides in.
 const SETTLE_MS = 160;
-/** Of a letter, until it has been drawn. */
 const CELL = { width: 7.5, height: 17 };
 
 type Parts = Record<"box" | "content" | "rows" | "cursor" | "letters", HTMLElement> & {
   input: HTMLTextAreaElement;
 };
 
-/** What the keys below the terminal do, besides typing. */
 type Hands = {
   type: (text: string) => void;
   arrow: (final: Arrow) => void;
@@ -32,14 +30,12 @@ type Hands = {
   focus: () => void;
 };
 
-/** Shows the shell of `agent` in `parts` until the returned function is called. */
 function showShell(
   agent: string,
   parts: Parts,
   on: {
     state: (state: LinkState) => void;
     hands: (hands: Hands | undefined) => void;
-    /** Whether the next letter is typed with Control, which holds for one. */
     takeControl: () => boolean;
   },
 ): () => void {
@@ -105,7 +101,6 @@ function showShell(
   );
 
   // A full-screen program scrolls itself: it has no rows above for the page to show.
-  /** Returns how many of the pixels it took. */
   const turn = (pixels: number): number => {
     if (!isOn(MODE.alternateScreen)) {
       return 0;
@@ -125,7 +120,8 @@ function showShell(
       let dragged = touches[0]?.clientY ?? 0;
       const lifted = new AbortController();
       const during = { passive: true, signal: AbortSignal.any([signal, lifted.signal]) };
-      // What was touched goes on getting its events once it is redrawn, but they no longer reach what it was in.
+      // A touched element removed by a redraw keeps getting its touch events, but they no longer bubble to its old
+      // parent.
       target?.addEventListener(
         "touchmove",
         (event) => {
@@ -174,7 +170,7 @@ function showShell(
     },
     { signal },
   );
-  // Android's keyboards say what was written, not which key.
+  // Android keyboards report the text entered, not which key was pressed.
   input.addEventListener(
     "beforeinput",
     (event) => {
@@ -246,7 +242,7 @@ function showShell(
     settling = setTimeout(resize, SETTLE_MS);
   });
   watched.observe(box);
-  // Its font may come after it.
+  // Its font may load after it.
   watched.observe(letters);
   document.addEventListener(
     "visibilitychange",
@@ -276,7 +272,7 @@ function showShell(
         bytes: (bytes) => {
           loaded.write(bytes);
           const replies = loaded.replies();
-          // What asked for them in the past has long had its answer.
+          // Queries in replayed output were answered long ago.
           if (!isReplaying) {
             link?.send(replies);
           }
@@ -347,7 +343,6 @@ const ARROWS: ReadonlyArray<[label: string, name: string, final: Arrow]> = [
   ["→", "Right arrow", "C"],
 ];
 
-/** A shell in the agent's own sandbox. */
 export function ShellView({ id }: { id: string }) {
   const box = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -384,7 +379,7 @@ export function ShellView({ id }: { id: string }) {
       letters: letters.current,
       input: input.current,
     };
-    // On glass this would bring the keyboard up over what there is to read.
+    // On a touch screen, focusing would open the keyboard over what there is to read.
     if (matchMedia("(pointer: fine)").matches) {
       parts.input.focus({ preventScroll: true });
     }
@@ -455,7 +450,7 @@ export function ShellView({ id }: { id: string }) {
         className="desktop-keys only-touch"
         role="toolbar"
         aria-label="Terminal keys"
-        // Keeps the keyboard as it is, open or not.
+        // Prevents the focus change, so the keyboard stays open or closed.
         onMouseDown={(event) => event.preventDefault()}
       >
         {key("Esc", "Escape", ({ type }) => type("\u001B"))}

@@ -11,7 +11,7 @@ import { checkOwner, onDeparture, session } from "./owner.ts";
 import { dropFile, fileAt, isFor, keepFile } from "./outbox-store.ts";
 import { keepUpload } from "./media.ts";
 
-// Models refuse larger pictures (`src/message-images.ts`), and a phone's camera takes them.
+// Model providers refuse larger pictures (`src/message-images.ts`), and a phone's camera takes them.
 const MAX_SIDE = 2000;
 const MAX_BYTES = 3_700_000;
 const SENT_AS_IS = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -31,7 +31,6 @@ export type UploadPhase =
       readonly to: string | undefined;
       readonly url: string | undefined;
       readonly share: number | undefined;
-      /** Why it is not on its way. */
       readonly waits?: string;
       readonly way: AbortController;
       readonly done: Promise<TimelineFile>;
@@ -87,10 +86,8 @@ const listen = (notify: () => void) => {
   return () => changes.removeEventListener("change", notify);
 };
 
-/** The uploads still running or waiting to be tried again, including those in other chats. */
 export const useUploads = (): Uploads => useSyncExternalStore(listen, () => uploads);
 
-/** The full lifecycle record for an upload by its stable chip id. */
 export const uploadPhaseOf = (id: string): UploadPhase | undefined => records.get(id);
 
 const preview = (source: File) =>
@@ -116,11 +113,9 @@ onDeparture(() => {
   }
 });
 
-/** Where to read a file while it is being sent, then where the Worker has it. */
 export const attachmentUrl = (file: TimelineFile, to?: string): string =>
   uploads.get(file.id)?.url ?? fileUrl(file.id, to);
 
-/** The file for a chip, including the copy the editor kept before the upload finished. */
 export function uploadedFile(chip: FileChip, _from: Uploads = uploads): TimelineFile | undefined {
   if (chip.file !== undefined) {
     return chip.file;
@@ -129,7 +124,6 @@ export function uploadedFile(chip: FileChip, _from: Uploads = uploads): Timeline
   return record?.state === "uploaded" ? record.file : undefined;
 }
 
-/** A provisional file for a message sent before the upload finished. */
 export function shownFile(chip: FileChip): TimelineFile {
   const arrived = uploadedFile(chip);
   if (arrived !== undefined) {
@@ -145,13 +139,11 @@ export function shownFile(chip: FileChip): TimelineFile {
   };
 }
 
-/** The Worker's file for one that was still uploading when the message was sent. */
 export const arrivedFile = (file: TimelineFile): TimelineFile => {
   const record = records.get(file.id);
   return record?.state === "uploaded" ? record.file : file;
 };
 
-/** Sends `source` to the server for `chip` in the box for `draft`. */
 export async function startUpload(
   chip: FileChip,
   source: File,
@@ -260,7 +252,6 @@ export function retryUpload(chip: FileChip): void {
   }
 }
 
-/** Stops a removed chip unless a sent message still needs it. Undo keeps the source for Retry. */
 export function stopUpload(chip: FileChip): void {
   const one = records.get(chip.id);
   if (
@@ -283,7 +274,6 @@ export function stopUpload(chip: FileChip): void {
   way?.abort();
 }
 
-/** Restores a removed file when its chip comes back, so Retry works across changes of chat too. */
 export function restoreUploads(message: Message): void {
   let changed = false;
   for (const chip of message) {
@@ -311,13 +301,11 @@ export function restoreUploads(message: Message): void {
 
 const isUnknown = (chip: FileChip) => chip.file === undefined && !records.has(chip.id);
 
-/** The chips of `message` whose files this page knows nothing of, as when it was closed before they were uploaded. */
 export const unknownFiles = (message: Message): Array<string> =>
   fileChipsOf(message)
     .filter(isUnknown)
     .map(({ id }) => id);
 
-/** Goes on with the files of `message` that the device still has from an earlier page. */
 export async function resumeUploads(message: Message, draft: string): Promise<void> {
   await Promise.all(
     fileChipsOf(message)
@@ -331,7 +319,6 @@ export async function resumeUploads(message: Message, draft: string): Promise<vo
   );
 }
 
-/** `message` with the files that have arrived, including chips restored while the upload was running. */
 export function withArrived(message: Message, from: Uploads = uploads): Message {
   const arrivedFor = (part: Message[number]) => {
     if (typeof part === "string" || part.kind !== "file" || part.file !== undefined) {
@@ -345,7 +332,6 @@ export function withArrived(message: Message, from: Uploads = uploads): Message 
     : message;
 }
 
-/** The ids of the files in `message`, once the server has them all. `waits` hears while one can't get there. */
 export async function arrivedIds(message: Message, waits?: HearWaits): Promise<Array<string>> {
   let why: string | undefined;
   const tell = () => {

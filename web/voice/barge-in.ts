@@ -239,7 +239,6 @@ export class BargeInDetector {
   }
 }
 
-/** Stateful box-filter resampler from microphone sample rate to 16 kHz mono PCM16. */
 export class Pcm16kResampler {
   #rest = new Float32Array(0);
   #phase = 0;

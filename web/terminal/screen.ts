@@ -11,7 +11,6 @@ const UNDERLINE = 7 << 8;
 const SPACER = 2 << 16;
 const WIDE = 1 << 16;
 const WIDTH = 3 << 16;
-/** The rest of a cell's attributes doesn't change how it looks. */
 const LOOKS = 0x7_ff;
 
 const PLAIN = /^[\u0020-\u007E]*$/;
@@ -62,7 +61,7 @@ function drawRow(row: Element, frame: Frame, y: number): void {
     if (PLAIN.test(written)) {
       text += written;
     } else {
-      // Another font may draw it, at a width of its own.
+      // A fallback font may draw this character at a width of its own.
       flush();
       const span = styled(written, frame, fg, bg, attrs);
       span.className = (all & WIDTH) === WIDE ? "wide" : "one";
@@ -73,7 +72,6 @@ function drawRow(row: Element, frame: Frame, y: number): void {
   row.replaceChildren(...spans);
 }
 
-/** Draws only the rows that changed. */
 export class Screen {
   readonly #rows: HTMLElement;
   readonly #cursor: HTMLElement;

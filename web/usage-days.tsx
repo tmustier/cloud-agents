@@ -10,10 +10,6 @@ const NO_PARTS: ReadonlyArray<{ key: string; name: string }> = [];
 
 type Spent = { day: string; cost: number; part?: string };
 
-/**
- * A column for each day, in the `parts` it is made of, the first at its foot. Pressing one shows that day; another, the
- * days between; again, all.
- */
 export function Days({
   days,
   rows,

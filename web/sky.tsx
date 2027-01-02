@@ -17,7 +17,6 @@ export type SkyHandle = {
   gust: (origin: { x: number; y: number }, power: number) => void;
 };
 
-/** The agents at work drift by, juggling, and can be played with: tapped, picked up and thrown. */
 export function Sky({
   names,
   hero,
@@ -25,7 +24,6 @@ export function Sky({
   onBump,
 }: {
   names: ReadonlyArray<string>;
-  /** The big cloud, which watches and which a thrown one bounces off. */
   hero: RefObject<HTMLElement | null>;
   skyRef?: RefObject<SkyHandle | null>;
   onBump: () => void;
@@ -136,7 +134,6 @@ function throwHigh(cloud: HTMLElement, count: number): void {
   );
 }
 
-/** Lets the balls fall out of the sky, and new ones come once they are gone. */
 function dropBalls(cloud: HTMLElement): void {
   const balls = cloud.querySelector<HTMLElement>(".balls");
   for (const [index, ball] of [...(balls?.children ?? [])].entries()) {
@@ -160,7 +157,6 @@ function dropBalls(cloud: HTMLElement): void {
 // agent-default (not a user rule): 2026-12-30 — how long the big cloud hides behind the card when it is poked.
 const HIDDEN_MS = 900;
 
-/** Has the big cloud hop where it is alone, and duck behind the card it looks over, to peek out again. */
 export function poke(hero: HTMLElement | null, isBehindCard: boolean): void {
   hero?.firstElementChild?.animate(
     isBehindCard
