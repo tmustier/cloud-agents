@@ -19,7 +19,7 @@ import {
   parseBefore,
 } from "../src/protocol";
 import type { AgentRecord } from "../src/protocol";
-import { readFleet, fleetText } from "../src/fleet";
+import { agentIdFor, readFleet, fleetText } from "../src/fleet";
 import { answerRoom, bytesOf } from "../src/answer-room";
 import { IDLE } from "../src/timeline";
 
@@ -388,6 +388,21 @@ describe("protocol helpers", () => {
     expect(fleetText(rows, { self: "me", finished: false, search: "kid" })).toContain(
       "started by abc12345-1",
     );
+  });
+
+  it("finds an agent by the first eight characters of its id, when only one begins so", async () => {
+    const ids = ["abcdef12-0000", "abcdef12-1111", "0123abcd-2222"];
+    const rows = ids.map((id) => makeAgent({ id }));
+    const control = {
+      agent: async (_owner: string, id: string) => rows.find((row) => row.id === id),
+      listAgents: async () => rows,
+    };
+    const named = await Promise.all(
+      ["abcdef12-0000", "0123ABCD", "abcdef12", "0123abc", "nobody"].map((asked) =>
+        agentIdFor(control, "ada", asked),
+      ),
+    );
+    expect(named).toEqual(["abcdef12-0000", "0123abcd-2222", undefined, undefined, undefined]);
   });
 
   it("renders the same short fleet with an older Control and counts a wide finished subtree once", async () => {

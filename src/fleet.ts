@@ -47,6 +47,25 @@ export async function readFleet(
   }
 }
 
+/** The full id of the agent that `asked` names: whole, or by the eight or more characters that only its id begins with. */
+export async function agentIdFor(
+  control: Pick<Source, "listAgents"> & {
+    agent: (owner: string, id: string) => Promise<AgentRecord | undefined>;
+  },
+  owner: string,
+  asked: string,
+): Promise<string | undefined> {
+  const id = asked.trim().toLowerCase();
+  if ((await control.agent(owner, id)) !== undefined) {
+    return id;
+  }
+  if (!/^[\da-f]{8}[\da-f-]*$/.test(id)) {
+    return undefined;
+  }
+  const matches = (await control.listAgents(owner)).filter((agent) => agent.id.startsWith(id));
+  return matches.length === 1 ? matches[0]?.id : undefined;
+}
+
 export function fleetText(
   rows: ReadonlyArray<AgentRecord>,
   forAgent?: ForAgent,

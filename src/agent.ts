@@ -178,7 +178,7 @@ import {
   FIELD_OFFER,
   FIELD_REQUEST,
 } from "../clients/pi-roam/shared/desktop-fields.ts";
-import { readFleet } from "./fleet";
+import { agentIdFor, readFleet } from "./fleet";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
 import { Portals } from "./portal-server";
@@ -723,7 +723,7 @@ function buildPreamble(
       : network === "offline"
         ? `Your bash, read, write and edit tools run in an offline E2B Linux sandbox in ${folder}. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace. The guest has no network, delegated credentials, secrets, desktop, knowledge base, mounted skills or public previews. Connectors run separately on the Worker.`
         : network === "proxy"
-          ? `Your bash, read, write and edit tools run in ${provider === "sailbox" ? "a Sailbox" : "an E2B"} Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. Headless Chrome and \`agent-browser\` run here without a desktop, including localhost tests and screenshots: \`agent-browser open <url>\`, \`snapshot -i\`, \`screenshot <absolute path>\`. The first use downloads the browser and may take a minute. ${trial ? "The desktop_start tool opens an interactive Cloudflare desktop with cua-driver without sharing a picture. It permanently moves this trial machine to Cloudflare, as do showing a desktop, using browser sign-in tools, opening a preview, selecting a Chrome profile, enabling network routing or using Antigravity. The workspace moves with you; running programs do not. Shell commands never cause a move." : "This image has no desktop, browser profiles or public previews."} Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
+          ? `Your bash, read, write and edit tools run in ${provider === "sailbox" ? "a Sailbox" : "an E2B"} Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. Headless Chrome and \`agent-browser\` run here without a desktop, including localhost tests and screenshots: \`agent-browser open <url>\`, \`snapshot -i\`, \`screenshot <absolute path>\`. The first use downloads the browser and may take a minute. ${trial ? "The desktop_start tool opens an interactive Cloudflare desktop with cua-driver without sharing a picture. It permanently moves this trial machine to Cloudflare, as do showing a desktop, type_secret (also for a payment card), keep_secret and connect_account, opening a preview, selecting a Chrome profile, enabling network routing or using Antigravity. The workspace moves with you; running programs do not, nor the pages open in Chrome, such as a basket or a table held for some minutes: before a page on which you will type a secret or pay, call desktop_start first. Shell commands never cause a move." : "This image has no desktop, browser profiles or public previews."} Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. At a sign-in you have no login for, \`fill\` in ask_owner gives them a card in the conversation for the password or code, which you type with type_secret and never see. For what a card can't do, such as a puzzle with pictures or a code to scan, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.${kbParagraph}`;
@@ -3888,7 +3888,8 @@ export class Agent extends DurableObject<Env> {
           properties: {
             id: {
               type: "string",
-              description: "Full agent id from agents_list; omit for your own.",
+              description:
+                "Agent id from agents_list, whole or its first eight characters; omit for your own.",
             },
             from: {
               type: "integer",
@@ -3903,13 +3904,15 @@ export class Agent extends DurableObject<Env> {
         replay: "safe",
         execute: async (rawArgs, api, context) => {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const id = typeof args["id"] === "string" ? args["id"] : self;
+          const asked = typeof args["id"] === "string" ? args["id"] : self;
           const fromArg = typeof args["from"] === "number" ? args["from"] : undefined;
           const limitArg = typeof args["limit"] === "number" ? args["limit"] : undefined;
           const owner = await this.#owner();
-          if (id !== self && (await this.#controlFor(owner).agent(owner, id)) === undefined) {
+          const id =
+            asked === self ? self : await agentIdFor(this.#controlFor(owner), owner, asked);
+          if (id === undefined) {
             return {
-              output: [{ type: "text", text: `No agent ${id}. Use agents_list.` }],
+              output: [{ type: "text", text: `No agent ${asked}. Use agents_list.` }],
               isError: true,
             };
           }
@@ -4339,7 +4342,10 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           required: ["id", "text"],
           properties: {
-            id: { type: "string", description: "Full target agent id from agents_list." },
+            id: {
+              type: "string",
+              description: "Target agent id from agents_list, whole or its first eight characters.",
+            },
             text: { type: "string", description: "Message to deliver." },
             steer: {
               type: "boolean",
@@ -4355,26 +4361,27 @@ export class Agent extends DurableObject<Env> {
         replay: "safe",
         execute: async (rawArgs, api, context) => {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const id = typeof args["id"] === "string" ? args["id"].trim() : "";
+          const asked = typeof args["id"] === "string" ? args["id"].trim() : "";
           const text = typeof args["text"] === "string" ? args["text"] : "";
-          if (id === "" || text.trim() === "") {
+          if (asked === "" || text.trim() === "") {
             return {
               output: [{ type: "text", text: "id and text are required." }],
               isError: true,
             };
           }
+          const owner = await this.#owner();
+          const control = this.#controlFor(owner);
+          const id = asked === self ? self : await agentIdFor(control, owner, asked);
           if (id === self) {
             return {
               output: [{ type: "text", text: "Cannot send an agent_send message to yourself." }],
               isError: true,
             };
           }
-          const owner = await this.#owner();
-          const control = this.#controlFor(owner);
-          const target = await control.agent(owner, id);
-          if (target === undefined) {
+          const target = id === undefined ? undefined : await control.agent(owner, id);
+          if (id === undefined || target === undefined) {
             return {
-              output: [{ type: "text", text: `No agent ${id}. Use agents_list.` }],
+              output: [{ type: "text", text: `No agent ${asked}. Use agents_list.` }],
               isError: true,
             };
           }
