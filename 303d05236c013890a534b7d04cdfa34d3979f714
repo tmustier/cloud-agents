@@ -1,3 +1,5 @@
 2027-01-02T00:48:03Z check passed on 303d05236c013890a534b7d04cdfa34d3979f714 by 7446dd53-e993-4136-b5f7-7399881431c7 in 0.5 min (https://github.com/tmustier/cloud-agents/actions/runs/53225084452)
 
 2027-01-02T00:49:01Z test:e2e:smoke passed on 303d05236c013890a534b7d04cdfa34d3979f714 by 7446dd53-e993-4136-b5f7-7399881431c7 in 1.8 min
+
+2027-01-02T00:49:39Z test:loads passed on 303d05236c013890a534b7d04cdfa34d3979f714 by 7446dd53-e993-4136-b5f7-7399881431c7 in 2.2 min (https://github.com/tmustier/cloud-agents/actions/runs/53225084452)
