@@ -9192,6 +9192,64 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  const agentOf = async (task: string) =>
+    String((await rows("/agents")).find((row) => row["task"] === task)?.["id"]);
+
+  it.each(["/new", "/new?project=none"])(
+    "opens what was sent from %s once a slow answer comes, unless New agent is in use again",
+    async (path) => {
+      const { page, press, openRow, send, shows, until, during } = await openPage(path);
+      await during(async () => {
+        await shows("Claude Opus");
+        await page.run(`(() => {
+          const ask = window.fetch;
+          window.fetch = async (input, init) => {
+            const response = await ask(input, init);
+            if (init?.method === "POST" && ["/api/said", "/api/agents"].includes(String(input))) {
+              await new Promise((resolve) => { window.answer = resolve; });
+            }
+            return response;
+          };
+        })()`);
+        const sendSlowly = async (text: string) => {
+          await page.run("window.answer = undefined");
+          await send(text);
+          await until("window.answer !== undefined");
+          // The box is free again once the page says that the answer is slow.
+          await until(`document.querySelector(".chat h1").innerText === "New agent"`);
+        };
+        const first = `Slow and watched from ${path}`;
+        await sendSlowly(first);
+        await page.run("window.answer()");
+        await until(`location.pathname === "/a/${await agentOf(first)}"`);
+        await shows(`You said: ${first}`);
+
+        const stays = async (task: string, act: () => Promise<void>, written: string) => {
+          await press('button[aria-label="New agent"]');
+          await until(`location.pathname === "/new" && ${BOX}?.textContent === ""`);
+          await sendSlowly(task);
+          await act();
+          await page.run("window.answer()");
+          await until(
+            `document.querySelector('a[data-agent="${await agentOf(task)}"]') !== null && !Object.keys(localStorage).some((name) => name.startsWith("unsent/message/"))`,
+          );
+          await page.run("new Promise((resolve) => setTimeout(resolve, 500))");
+          expect((await page.run(`[location.pathname, ${BOX}?.textContent].join()`)).value).toBe(
+            `/new,${written}`,
+          );
+        };
+        await stays(`Slow, then pressed on ${path}`, () => page.pressAt(".chat .field", 10), "");
+        await openRow(await agentOf(first));
+        await until(`location.pathname.startsWith("/a/")`);
+        await stays(
+          `Slow, then written on ${path}`,
+          () => page.type("The next one"),
+          "The next one",
+        );
+      });
+    },
+  );
+
   it("runs a web page the agent sent, whose reader sends what they picked in it", async () => {
     const html = `<!doctype html><button style="height:200px" onclick="pi.onSent(() => (document.body.style.height = '500px')); pi.answer('Picked, origin ' + origin + ', cookie ' + cookieOf())">Pick</button>
       <script>const cookieOf = () => { try { return document.cookie; } catch { return 'refused'; } };</script>`;

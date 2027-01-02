@@ -11,7 +11,7 @@ import { PeekingCloud } from "./cloud.tsx";
 import { ConnectModelCard } from "./connect-model-card.tsx";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
-import { draftRevision, uploadedIn } from "./draft.ts";
+import { draftRevision, storedDraft, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { answers, keepProfile, keepProject } from "./answers.ts";
 import { isSettled } from "./question.ts";
@@ -100,6 +100,9 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
 
 // agent-default (not a user rule): 2026-12-30 — how long the choices for a new agent wait for each other, so that none moves the others.
 const PENDING_MS = 1500;
+
+/** Pressed on the way to another app or tab too. */
+const MODIFIERS: ReadonlySet<string> = new Set(["Alt", "Control", "Meta", "Shift"]);
 
 /** Why the places to start in are not all here, in words that say which are missing. */
 function missingList(
@@ -230,6 +233,10 @@ export function NewAgent({
   const screen = useRef<HTMLElement>(null);
   const { report } = useHeld();
   const [busy, setSending] = useState(false);
+  const uses = useRef(0);
+  const noteUse = () => {
+    uses.current += 1;
+  };
   const received = useMemo(
     () =>
       new Set(
@@ -407,7 +414,18 @@ export function NewAgent({
     }
   };
   return (
-    <section ref={screen} className="chat" aria-label="New agent">
+    <section
+      ref={screen}
+      className="chat"
+      aria-label="New agent"
+      onPointerDownCapture={noteUse}
+      onDropCapture={noteUse}
+      onKeyDownCapture={({ key }) => {
+        if (!MODIFIERS.has(key)) {
+          noteUse();
+        }
+      }}
+    >
       <header className="bar">
         <button
           type="button"
@@ -525,18 +543,20 @@ export function NewAgent({
             const from = location.href;
             const follow = liveCall.handoff();
             setSending(!leaves);
-            let stays = !leaves;
-            // One that waits leaves the screen to whatever is written next.
+            const usesBefore = uses.current;
+            let hasWaited = false;
             const waited = () => {
-              stays = false;
+              hasWaited = true;
               setSending(false);
             };
+            const isForNext = () =>
+              hasWaited && (uses.current !== usesBefore || storedDraft("new").length > 0);
             try {
               const [, id] = await Promise.all([
                 inCall ? loadChat() : Promise.resolve(),
                 place.kind === "any" ? sayIt(message, waited) : start(message, true, { waited }),
               ]);
-              if (stays && id !== undefined) {
+              if (!leaves && id !== undefined && !isForNext()) {
                 show(id, from, follow);
               }
             } catch (error) {
