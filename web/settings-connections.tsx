@@ -30,7 +30,6 @@ const AGAIN_MS = 2000;
 const NO_SERVICES: Directory = { services: [], closed: [] };
 
 const serviceOf = (row: Connection): string => row.service ?? row.id;
-/** What was typed into the form for its app before its owner left the page. */
 const typedFor = (id: string, purpose: "agents" | "send"): OwnApp | undefined => {
   const unsent = unsentApp();
   return unsent?.id === id && unsent.purpose === purpose ? unsent.app : undefined;
@@ -57,7 +56,6 @@ const problemOf = ({ auth, error }: Connection): string =>
   error ??
   `Agents can’t use it yet: ${auth === "bearer" ? "it has no API key" : "its sign-in was never finished"}.`;
 
-/** The name a second connection to a service has in its tools' names, from what its owner calls the account. */
 function accountId(service: string, account: string, taken: ReadonlySet<string>): string {
   const slug = account
     .normalize("NFKD")
@@ -93,7 +91,6 @@ async function disconnect(id: string) {
   changed(id, (row) => (row.added === undefined ? withState(row, "not connected") : undefined));
 }
 
-/** The services agents reach through MCP: those connected, and a directory of the others. */
 export function Connections({
   connectors,
   directory: services,
@@ -114,7 +111,6 @@ export function Connections({
         : undefined;
     },
   );
-  /** The one of the directory whose key is asked for. */
   const [keyed, setKeyed] = useState<string>();
   const [adding, setAdding] = useState<"service" | "server">();
   const [arrived] = useState(() => new URLSearchParams(location.search).get("connected"));
@@ -146,7 +142,6 @@ export function Connections({
   const mine = rows?.filter((row) => isListed(row) && !isInDirectory(row.id));
   const taken = new Set(rows?.map(({ id }) => id));
 
-  /** Goes to the sign-in at once when there is one. */
   const connect = async (
     row: { id: string; service: string },
     of?: { key?: string; app?: OwnApp | "other" },
@@ -176,7 +171,6 @@ export function Connections({
     }
   };
 
-  /** Adds a service first, unless it is built in; one that turns us away leaves nothing behind. */
   const connectService = async (service: string, account?: string) => {
     const id = account === undefined ? service : accountId(service, account, taken);
     const added = taken.has(id)
@@ -325,7 +319,6 @@ export function Connections({
   );
 }
 
-/** One that waits for its sign-in or key, or whose server could not be reached. */
 function Unfinished({
   row,
   connect,
@@ -356,7 +349,6 @@ function Unfinished({
   );
 }
 
-/** What can be changed about a connection that works. */
 function Manage({
   row,
   title,
@@ -365,7 +357,6 @@ function Manage({
 }: {
   row: Connection;
   title: string;
-  /** Adds another connection to the same service. */
   addAccount?: (account: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -425,7 +416,6 @@ type SenderSetupPhase =
   | { readonly phase: "idle" }
   | { readonly phase: "needs_app"; readonly setup: SenderSetup };
 
-/** Whether an email that its owner approves goes out through their own sign-in to Gmail. */
 function Sender({ id, address }: { id: string; address: string | undefined }) {
   const stillHere = useStillHere();
   const [setupPhase, setSetupPhase] = useState<SenderSetupPhase>(() => {
@@ -495,7 +485,6 @@ function Sender({ id, address }: { id: string; address: string | undefined }) {
   );
 }
 
-/** Explicit OAuth phase for adding another account to a multi-account connection. */
 export type AccountAddPhase =
   | { readonly phase: "idle" }
   | {
@@ -504,7 +493,6 @@ export type AccountAddPhase =
       readonly existingEmails: ReadonlySet<string>;
     };
 
-/** Shows the OAuth link until an account not present when sign-in started appears. */
 export function accountAddLink(
   phase: AccountAddPhase,
   accounts: ReadonlyArray<{ email: string }> | undefined,
@@ -516,7 +504,6 @@ export function accountAddLink(
   return hasNewAccount ? undefined : phase.link;
 }
 
-/** The accounts one connection reaches, and signing in to one more. */
 function Accounts({ id, title }: { id: string; title: string }) {
   const { value: accounts, problem, refresh } = useAnswer(answers.accounts(id));
   const [addPhase, setAddPhase] = useState<AccountAddPhase>({ phase: "idle" });

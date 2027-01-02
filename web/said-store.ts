@@ -1,12 +1,10 @@
 import type { SaidSegment } from "./said-texts.ts";
 
-/** What was said, on this device, stored as immutable flat typed-array inverted-index segments. */
 export const SAID_STORE = "said";
 const SEGMENTS = "segments";
 const ABOUT = "about";
 const DB_VERSION = 2;
 
-/** Of whom it is, and which segment keys belong together: storage that was emptied meanwhile has none. */
 type About = { owner: string; first: number; last: number; through: number };
 
 const isAbout = (value: unknown): value is About =>
@@ -89,7 +87,6 @@ export class SaidStore {
     return isAbout(about) && about.owner === this.#owner ? about : undefined;
   }
 
-  /** The last message it has. */
   async through(): Promise<number | undefined> {
     return (await this.#about(this.#db.transaction(ABOUT)))?.through;
   }
@@ -108,7 +105,6 @@ export class SaidStore {
       : { segments: [], through: undefined };
   }
 
-  /** Appends a new binary segment after `after` (unless another tab has moved `through` meanwhile). Returns segment count. */
   async add(after: number | undefined, through: number, next: SaidSegment): Promise<number> {
     const transaction = this.#db.transaction([ABOUT, SEGMENTS], "readwrite");
     const done = finished(transaction);
@@ -136,7 +132,6 @@ export class SaidStore {
     return count;
   }
 
-  /** Replaces all stored segments with one compacted segment when `through` still matches. */
   async replace(expectedThrough: number, compacted: SaidSegment): Promise<boolean> {
     const transaction = this.#db.transaction([ABOUT, SEGMENTS], "readwrite");
     const done = finished(transaction);

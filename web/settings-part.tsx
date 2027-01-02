@@ -10,7 +10,6 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
 
 export const dayOf = (at: number): string => day.format(at);
 
-/** Rows that belong together, on one card. */
 export function Group({
   title,
   label = title,
@@ -18,7 +17,6 @@ export function Group({
   children,
 }: {
   title?: string;
-  /** What it is called when no title shows. */
   label?: string | undefined;
   note?: ReactNode;
   children: ReactNode;
@@ -32,7 +30,6 @@ export function Group({
   );
 }
 
-/** One row. Pressed, it shows below it what can be changed. */
 export function Item({
   name,
   detail,
@@ -49,21 +46,14 @@ export function Item({
 }: {
   name: string;
   detail?: ReactNode;
-  /** How it stands, in a word or two at the end of the row. */
   value?: string | undefined;
-  /** Whether `value` says when it can be used again. */
   isUsedUp?: boolean;
-  /** Whether `value` is something to do yet, such as to sign in. */
   isToDo?: boolean;
   icon?: ReactNode;
-  /** Adds one more of what the card lists. */
   isAdd?: boolean;
-  /** Set by a parent that opens it itself. */
   isOpen?: boolean;
-  /** Whether it is open when the page is. */
   startsOpen?: boolean;
   onToggle?: () => void;
-  /** Shows whether it is open or not, and may show more once it is. */
   below?: ReactNode | ((isOpen: boolean) => ReactNode);
   children?: (close: () => void) => ReactNode;
 }) {
@@ -133,7 +123,6 @@ export function SwitchLine({
 
 const FormWrite = createContext<ReturnType<typeof useAction> | undefined>(undefined);
 
-/** A button that changes something at once and says so when it can't. */
 export function Act({
   label,
   icon,
@@ -145,10 +134,8 @@ export function Act({
   label: string;
   icon?: ReactNode;
   run: () => Promise<void>;
-  /** Asks once more before it runs. */
   isRisky?: boolean;
   confirmLabel?: string;
-  /** What to know before saying yes to a risky one. */
   warning?: ReactNode;
 }) {
   const own = useAction();
@@ -211,7 +198,6 @@ export function Act({
   );
 }
 
-/** Fields and the button that saves them, with whatever else can be done beside it. */
 export function SaveForm({
   label = "Save",
   isReady,
@@ -248,7 +234,6 @@ export function SaveForm({
   );
 }
 
-/** A field for a value that is stored and never shown again. */
 export function ValueForm({
   label,
   placeholder,

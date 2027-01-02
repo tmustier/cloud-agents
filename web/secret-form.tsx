@@ -13,13 +13,11 @@ export const BEARER = "Authorization: Bearer {secret}";
 
 type Repositories = Array<string> | null;
 
-/** What a new secret is to be, for a form that needs only its value. */
 type AskedFor = { name: string; use: SecretUse; repos: Repositories };
 
 const kindOf = (use: SecretUse): Kind =>
   use.kind === "proxy" ? "request" : use.kind === "env" ? "env" : use.form;
 
-/** The secret called `name` that an agent for `repos` has now, which a new value replaces where it is. */
 const hadBy = (
   secrets: ReadonlyArray<SecretRow>,
   name: string,
@@ -32,7 +30,6 @@ const hadBy = (
   );
 };
 
-/** A new secret. One that is `asked` for begins with its value, and the rest is in a few words until it is to change. */
 export function SecretForm({
   asked,
   secrets = [],
@@ -41,7 +38,6 @@ export function SecretForm({
   beside,
 }: {
   asked?: AskedFor;
-  /** Those there are, of which one that is asked for again is replaced. */
   secrets?: ReadonlyArray<SecretRow> | undefined;
   save: (
     name: string,
@@ -70,7 +66,6 @@ export function SecretForm({
   const had = asked === undefined ? undefined : hadBy(secrets, name, asked.repos);
   const repos =
     chosenRepos === undefined ? (had ? (had.repos ?? null) : (asked?.repos ?? null)) : chosenRepos;
-  /** One for all repositories stays for the others when this is to be for some. */
   const replaced = had?.repos !== undefined || repos === null ? had : undefined;
   const approve =
     chosenApprove ??

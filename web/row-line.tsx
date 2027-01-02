@@ -1,6 +1,5 @@
 import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 
-/** What a row says below its name: the last of `parts`, after whom or what each part before it says that is about. */
 export function RowLine({
   parts,
   kind,
@@ -21,7 +20,6 @@ export function RowLine({
   );
 }
 
-/** How many agents a row's agent started. */
 export function StartedCount({ count }: { count: number }) {
   const words = `Started ${count} ${count === 1 ? "agent" : "agents"}`;
   return count === 0 ? null : (

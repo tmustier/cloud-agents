@@ -3,11 +3,6 @@ import { QUESTION_CLOSED } from "../src/asks.ts";
 import { api } from "./api.ts";
 import { forgetReplies, repliesTo } from "./replies-kept.ts";
 
-/**
- * Sends the answers settled so far to those of `asks` that are open, before words that would close them unanswered:
- * an option that was pressed, and whatever was given to a question that its owner has gone on from. One that was closed
- * meanwhile holds nothing up.
- */
 export async function sendPicked(agent: string, asks: ReadonlyArray<AgentAsk>): Promise<void> {
   const { picked, at } = repliesTo(agent);
   const now = asks.findIndex(({ id }) => id === at);

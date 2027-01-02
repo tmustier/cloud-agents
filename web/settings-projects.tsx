@@ -39,7 +39,6 @@ const ABOUT: Record<Sharing, string> = {
 const labelOf = (sharing: Sharing | undefined): string | undefined =>
   SHARING_CHOICES.find((choice) => choice.sharing === sharing)?.label;
 
-/** The reader's projects: what each is called, where its agents start and who else sees them. */
 export function Projects({
   projects: read,
   agents,
@@ -151,7 +150,6 @@ function Affected({ project, removing = false }: { project: ProjectRow; removing
   );
 }
 
-/** A project's name, the repository its new agents start in, their sandboxes, and who sees them. Without `project`, a new one. */
 function ProjectForm({
   project,
   shares,
@@ -159,7 +157,6 @@ function ProjectForm({
   beside,
 }: {
   project?: ProjectRow;
-  /** Whether there is anyone to share with. */
   shares: boolean;
   onSaved: () => void;
   beside?: ReactNode;

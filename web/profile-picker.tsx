@@ -17,7 +17,6 @@ const NAME_HINT = "3 to 32 letters, digits or hyphens, e.g. claude";
 
 type ChoiceRow = PickRow & { profile: string | undefined };
 
-/** Picks a saved Chrome profile for a new sandbox agent, or creates one inline. */
 export function ProfilePicker({
   profiles,
   value,

@@ -9,7 +9,7 @@ import { Act, dayOf, Group, Item, SaveForm, ValueForm } from "./settings-part.ts
 import type { Answered } from "./question.ts";
 
 export const GITHUB = "github";
-/** What `gh auth token` has, and `admin:repo_hook` for the webhook a watch of a repository adds. */
+// The scopes of `gh auth token`, and `admin:repo_hook` for the webhook that watching a repository adds.
 const NEW_GITHUB_TOKEN =
   "https://github.com/settings/tokens/new?description=cloud-agents&scopes=repo,workflow,read:org,admin:repo_hook";
 export const GITHUB_BILLING = "github-billing";
@@ -17,10 +17,8 @@ export const NEW_BILLING_TOKEN =
   "https://github.com/settings/personal-access-tokens/new?name=cloud-agents+billing&description=Lets+cloud-agents+show+what+GitHub+charges&expires_in=none&plan=read";
 const NAME = /^[\w.-]{1,100}$/;
 
-/** `make` is where the key is made, with all it needs filled in. */
 type KnownKey = { label: string; about: string; make?: string };
 
-/** The keys that cloud-agents looks up by name, and what each is for. */
 const KNOWN: ReadonlyMap<string, KnownKey> = new Map([
   [
     "e2b",
@@ -62,12 +60,10 @@ const KNOWN: ReadonlyMap<string, KnownKey> = new Map([
   ],
 ]);
 
-/** Made by the Worker itself, for notifications. */
 const OWN = "web-push";
 
 const labelOf = (provider: string): string => KNOWN.get(provider)?.label ?? provider;
 
-/** The stored keys that are no model's, no connection's and not GitHub's. */
 export function platformKeys(
   stored: ReadonlyArray<CredentialSummary>,
   signIns: ReadonlyArray<SignInRow>,
@@ -95,7 +91,6 @@ function changedKey(provider: string, saved: CredentialSummary | null | undefine
   }
 }
 
-/** Keeps the summary, not the key, everywhere that uses it. */
 export async function saveKey(provider: string, key: string): Promise<void> {
   const { credential } = await api.setKey(provider, key);
   changedKey(provider, credential);
@@ -115,7 +110,6 @@ function RemoveKey({ provider, onRemoved }: { provider: string; onRemoved?: () =
   );
 }
 
-/** The token agents reach GitHub with, among the connections. */
 export function GitHub({ credentials }: { credentials: Answered<Array<CredentialSummary>> }) {
   const { value: stored } = credentials;
   if (stored === undefined) {
@@ -160,7 +154,6 @@ function GitHubMark() {
   );
 }
 
-/** Keys that cloud-agents itself uses, and those that jobs name. */
 export function PlatformKeys({
   credentials,
   signIns,

@@ -8,7 +8,6 @@ const SPRING = 0.015;
 
 type Hit = "direct" | "nearest";
 
-/** A project can be pressed just beside it, where a row of keys needs an exact hit. */
 function controlAt(row: HTMLElement, x: number, y: number, hit: Hit): HTMLElement | undefined {
   let nearest: HTMLElement | undefined;
   let gap = SLOP;
@@ -30,25 +29,19 @@ function controlAt(row: HTMLElement, x: number, y: number, hit: Hit): HTMLElemen
 }
 
 export type RowGlide = {
-  /** Brings `button` to where the row starts, also the last one, until it is told of another or of none. */
   keepAtStart: (button: HTMLElement | undefined) => void;
   stop: () => void;
 };
 
-/** A ref for a strip of buttons or links that can be pressed while it moves. */
 export const glideRow = (row: HTMLElement | null) =>
   row === null ? undefined : glidesUnderFinger(row, "direct").stop;
 
-/**
- * Lets a finger push a row of buttons or links sideways, and press them while the row still moves.
- *
- * WebKit tells a page nothing of a finger that lands on what it scrolls, only stops it, and Chrome drops a quick tap
- * on one (`_shouldIgnoreTouchEvent` in
- * https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/ios/WKContentViewInteraction.mm). So the row's
- * `touch-action` leaves sideways to this, which moves it as iOS does and makes its own click of each tap: Chrome makes
- * none of the first after a flick that `touch-action` kept from it. The row's CSS leaves
- * `--room-start` before the first button and `--room-end` after the last.
- */
+// WebKit fires no events for a finger that lands on something that is scrolling, only stops the scroll, and Chrome
+// drops a quick tap on one (`_shouldIgnoreTouchEvent` in
+// https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/ios/WKContentViewInteraction.mm). So the row's
+// `touch-action` leaves sideways moves to this code, which moves it as iOS does and makes its own click of each tap:
+// Chrome fires no click for the first tap after a flick that `touch-action` kept from it. The row's CSS leaves
+// `--room-start` before the first button and `--room-end` after the last.
 export function glidesUnderFinger(row: HTMLElement, hit: Hit): RowGlide {
   row.dataset["glides"] = "";
   const ended = new AbortController();
@@ -117,7 +110,7 @@ export function glidesUnderFinger(row: HTMLElement, hit: Hit): RowGlide {
   row.addEventListener(
     "pointerdown",
     ({ pointerId, pointerType, isPrimary, clientX: x, clientY: y, timeStamp }) => {
-      // The first finger of a new touch says that the one before has left, though iOS may not have.
+      // The first finger of a new touch means the previous one has lifted, even when iOS didn't fire its `pointerup`.
       if (finger !== undefined && !isPrimary) {
         return;
       }
@@ -179,7 +172,7 @@ export function glidesUnderFinger(row: HTMLElement, hit: Hit): RowGlide {
       button?.click();
     }
   };
-  // Wherever the finger lifts: a button that goes away under it takes its events along.
+  // On the window: a button removed from under the finger takes its pointer events with it.
   window.addEventListener("pointerup", lift, { signal });
   window.addEventListener("pointercancel", lift, { signal });
   row.addEventListener(

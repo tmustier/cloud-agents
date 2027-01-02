@@ -6,10 +6,8 @@ import { buildSegment, mergeSegments, segmentBuffers } from "./said-texts.ts";
 // agent-default (not a user rule): 2027-01-02 — compact stored binary segments once this many accumulate so queries stay O(1) segments.
 const COMPACT_SEGMENTS = 6;
 
-/** The page names its worker after the owner whose threads it is for. */
 const store = SaidStore.open(self.name);
 
-/** Decodes either legacy `SaidPage` (`said: SaidRow[]`) or compact dictionary-encoded `SaidPage` (`agents: string[]`, `rows`). */
 function decodePage(raw: string) {
   // oxlint-disable-next-line typescript/no-unsafe-assignment -- The text is what the Worker's typed handler just made.
   const parsed: SaidPage & {

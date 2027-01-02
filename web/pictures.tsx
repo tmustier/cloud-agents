@@ -12,7 +12,6 @@ import { fetchFile, useSaving } from "./save-file.ts";
 
 export type Shot = { src: string; alt: string; size?: PictureSize | undefined };
 
-/** A picture in the viewer. `place` says which of several it is, where a number would not: "Before" or "After". */
 type Viewed = ImageViewerItem & { place: string | undefined };
 
 const viewer = ImageViewer.createHandle<Viewed>();
@@ -38,7 +37,6 @@ function SharePicture() {
   );
 }
 
-/** The picture in the viewer, or one beside it that a swipe brings in. */
 function Original({ item }: { item: Viewed }) {
   const media = useMedia(item.src, true);
   const thumbSrc = thumbUrl(item.src, "thumb");
@@ -64,7 +62,6 @@ function Original({ item }: { item: Viewed }) {
   );
 }
 
-/** The one viewer that every picture in a chat opens in. */
 export function PictureViewer() {
   return (
     <ImageViewer.Root handle={viewer}>
@@ -84,10 +81,6 @@ export function PictureViewer() {
   );
 }
 
-/**
- * Opens the pressed picture, with those beside it or all in the `[data-pictures]` around it to step through. An `img`
- * with `data-place` is named by that instead of counted.
- */
 export function open(event: MouseEvent<HTMLButtonElement>): void {
   const pressed = event.currentTarget;
   const own = pressed.querySelector("img");
@@ -98,7 +91,7 @@ export function open(event: MouseEvent<HTMLButtonElement>): void {
     alt: image.alt,
     filename: image.alt,
     place: image.dataset["place"],
-    // Those further along may not have loaded; an agent's pictures are mostly of one size.
+    // `naturalWidth` is 0 until an image has loaded; an agent's pictures are mostly of one size.
     width: image.naturalWidth || Number(image.getAttribute("width")) || own?.naturalWidth || 1,
     height: image.naturalHeight || Number(image.getAttribute("height")) || own?.naturalHeight || 1,
   }));
@@ -113,7 +106,6 @@ function useMissing(media: Media | null | undefined, onMissing: (() => void) | u
   }, [media, onMissing]);
 }
 
-/** Shares one original between thumbnails, the chat and a larger view. */
 export function VisibleImage({
   src,
   alt,
@@ -139,7 +131,6 @@ export function VisibleImage({
   );
 }
 
-/** A picture that takes its room before it is there, and is drawn at once when the page has read it already. */
 export function Picture({
   src,
   alt,
@@ -200,7 +191,6 @@ const TALL = 1.6;
 const isTall = (size: PictureSize | undefined): boolean =>
   size !== undefined && size.height > TALL * size.width;
 
-/** Pictures in a grid; in a row to push sideways, each whole, once one of several turns out tall. */
 export function Pictures({ shots }: { shots: ReadonlyArray<Shot> }) {
   const [hasTall, setTall] = useState(false);
   const sizeOf = ({ src, size }: Shot) =>
@@ -242,7 +232,7 @@ function InGrid({
   return (
     <ImageGrid.Item ref={box} aria-haspopup="dialog" onClick={open}>
       {media === undefined ? (
-        // ImageGrid.Image takes a missing src for an error, even with a read in progress.
+        // Elanor's ImageGrid.Image treats a missing src as an error, even while the image is loading.
         <img
           className="grid-wait"
           data-src={src}
@@ -267,7 +257,6 @@ function InGrid({
   );
 }
 
-/** Pictures the agent looked at while it worked: one low row, however many there are. */
 export function PictureStrip({
   shots,
   tall = false,

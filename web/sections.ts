@@ -15,10 +15,6 @@ import { awaitedBy } from "../clients/pi-roam/shared/awaited.ts";
 import { isOwnWork } from "../clients/pi-roam/shared/schedule-label.ts";
 import { moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 
-/**
- * The list's sections in their order: by whose move it is, as `whose-move.ts` has it, and what stands apart from that.
- * What only a time or news brings back is under Scheduled instead (`timelineOf`), and what is over for good in the Archive.
- */
 export const SECTIONS = [
   { name: "sent", heading: "Just sent" },
   { name: "pinned", heading: "Pinned" },
@@ -35,35 +31,28 @@ export type Section = {
   readonly name: SectionName;
   readonly heading: string;
   readonly nodes: ReadonlyArray<AgentNode>;
-  /** What has been quiet for days. */
   readonly resting: ReadonlyArray<AgentNode>;
 };
 
-/** The agent on screen and the section it was in when it was opened, which reading it doesn't take it out of. */
 export type Kept = { readonly id: string; readonly section: SectionName };
 
-/** The agents that what was just said went to. */
 type Sent = Pick<ReadonlyMap<string, unknown>, "has">;
 const NOTHING_SENT: Sent = new Map<string, unknown>();
 
-/** The families opened since the person last looked away from the list. */
 type Opened = Pick<ReadonlySet<string>, "has">;
 const NOTHING_OPENED: Opened = new Set<string>();
 
-// The owner's number: "maybe try 3 days".
+// user-rule: 2026-12-26 — "maybe try 3 days"
 const QUIET_MS = 3 * 24 * 3_600_000;
 
-/** Whether an agent goes on by itself with what it is in the middle of: on news from GitHub, or on a look at its own work. */
 export const isInMiddle = (agent: AgentRow): boolean =>
   !isDecided(agent) &&
   (awaitedBy(agent).watches.length > 0 ||
     (agent.schedules ?? []).some((row) => isOwnWork(agent, row)));
 
-/** Whether its owner decided on the calls it stopped for, and can still take that back. */
 const isDecided = (agent: AgentRow): boolean =>
   agent.status === "waiting_approval" && agent.needsYou === undefined;
 
-/** Whether `node`'s own name stands out as unread; a working family waits until its work settles. */
 export function isRowUnread(node: AgentNode, now: number): boolean {
   const sign = signOf(node);
   if (sign === "working" || sign === "retrying") {
@@ -73,13 +62,11 @@ export function isRowUnread(node: AgentNode, now: number): boolean {
   return agent.unread === true || (agent.later !== undefined && isBack(agent, familyOf(node), now));
 }
 
-/** Whether agents below `node`'s own are at work while it is not. */
 export function isWorkBelow(node: AgentNode): boolean {
   const sign = signOf(node);
   return (sign === "working" || sign === "retrying") && node.agent.status !== "running";
 }
 
-/** Whether the family has something unread, including a return timed by its owner. */
 export function isReady(node: AgentNode, now: number): boolean {
   return signOf(node) === "unread" || isBack(node.agent, familyOf(node), now);
 }
@@ -148,7 +135,6 @@ export const treesOf = (agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNod
   ...archivedTrees(agents),
 ];
 
-/** Whether `kept` still holds an agent in `kept.section` when its live state would place it in `section`. */
 export function keepsSection(
   kept: Kept | undefined,
   id: string,
@@ -171,7 +157,6 @@ export function keep(
   return section === undefined ? undefined : { id, section };
 }
 
-/** The head of the family `id` is in, and whether that is in a section from which being read would take it. */
 export function aheadOf(
   agents: ReadonlyArray<AgentRow>,
   id: string,
@@ -190,7 +175,6 @@ export function aheadOf(
   };
 }
 
-/** When a family last did something, or came back into sight. */
 export const lastNews = (node: AgentNode): number =>
   Math.max(lastActive(node), returnAt(node.agent, familyOf(node)) ?? 0);
 
@@ -202,17 +186,12 @@ const isAtRest = (node: AgentNode): boolean =>
 export const archivedAtOf = (node: AgentNode): number =>
   familyOf(node).reduce((at, agent) => Math.max(at, agent.archivedAt ?? 0), 0);
 
-/** Whether nothing happened in a family for days. */
 function isResting(node: AgentNode, now: number): boolean {
   const family = familyOf(node);
   const last = Math.max(lastActive(node), ...family.map(({ seenAt = 0 }) => seenAt));
   return now - last > QUIET_MS;
 }
 
-/**
- * Every agent with those it started, in the section of whose move it is. One that rests until a time is under
- * Scheduled alone, unless it needs attention, runs, or has something unread. One in `opened` stays in Ready once read.
- */
 export function sectionsOf(
   agents: ReadonlyArray<AgentRow>,
   now: number,
@@ -250,7 +229,6 @@ export function sectionsOf(
   });
 }
 
-/** A project that agents in the list are in, or none, with how many families are in it. */
 export type InProject = {
   readonly id: string | undefined;
   readonly name: string;
@@ -260,7 +238,6 @@ export type InProject = {
 export const inProject = (node: AgentNode, id: string | undefined): boolean =>
   node.agent.access === undefined && node.agent.project?.id === id;
 
-/** The projects of the agents in `sections`, the one the person last wrote in first. */
 export function projectsIn(sections: ReadonlyArray<Section>): Array<InProject> {
   const nodes = sections
     .filter(({ name }) => name !== "shared")
@@ -274,7 +251,6 @@ export function projectsIn(sections: ReadonlyArray<Section>): Array<InProject> {
   return [...found.values()];
 }
 
-/** The archived families, the one put away last first. */
 export const archivedIn = (agents: ReadonlyArray<AgentRow>): Array<AgentNode> =>
   archivedTrees(agents).toSorted(
     (a, b) => archivedAtOf(b) - archivedAtOf(a) || lastNews(b) - lastNews(a),

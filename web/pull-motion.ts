@@ -1,20 +1,14 @@
 import { EDGE, PUFFS_OF_CLOUD, fluffOf } from "../src/cloud-shape.ts";
 
-/** What the page shows of a pull of the +: how far along it is, and what the cloud does. */
 export type PullPhase = "pulled" | "arming" | "listening" | "back" | "off";
 
-/** Explicit animation lifecycle of `PullMotion`. */
 export type PullMotionPhase = "idle" | "pulling" | "springing" | "flying";
 
-/** The size of the + and its distance from the edges, as in page.css. */
 const PLUS_PX = 56;
 const EDGE_PX = 16;
-/** The size of the cloud, as in page.css. */
 const CLOUD = { width: 116, height: 98 };
-/** The width of the cloud in a row. */
 const MARK_PX = 18;
 const FLIGHT_MS = 760;
-/** How often a bar is added to the wave. */
 const BEAT_S = 0.045;
 
 class Spring {
@@ -62,7 +56,6 @@ function part<T extends HTMLElement | SVGElement = HTMLElement>(
   return found;
 }
 
-/** Moves the bar that the + stretches into, the cloud behind it and the words over it, until `stop`. */
 export class PullMotion {
   readonly #stage: HTMLElement;
   readonly #isStill: boolean;
@@ -108,7 +101,6 @@ export class PullMotion {
     return this.#motionPhase;
   }
 
-  /** How far the + can be pulled. */
   get most(): number {
     return this.#width - 2 * EDGE_PX - PLUS_PX;
   }
@@ -118,7 +110,6 @@ export class PullMotion {
   }
 
   pull(px: number): void {
-    // Past the edge it follows less and less, as a list does.
     this.#pull.to = px > this.most ? this.most + (px - this.most) * 0.2 : Math.max(0, px);
   }
 
@@ -160,7 +151,6 @@ export class PullMotion {
     resolve?.();
   }
 
-  /** Takes the cloud to the mark that `find` gives once the list has it, and becomes it. */
   async fly(find: () => HTMLElement | undefined): Promise<void> {
     if (this.#motionPhase === "idle") {
       return;
@@ -212,7 +202,6 @@ export class PullMotion {
             y: box.top + box.height / 2 - y - CLOUD.height / 2,
           };
         }
-        // It crouches, then leaps.
         const crouch = t < 0.16 ? Math.sin((t / 0.16) * Math.PI) : 0;
         const u = Math.max(0, (t - 0.16) / 0.84);
         const climbed = u < 0.5 ? 2 * u * u : 1 - (2 - 2 * u) ** 2 / 2;
@@ -306,7 +295,6 @@ export class PullMotion {
     const grown = Math.min(1, (PLUS_PX + pulled) / 136);
     const heights = { pulled: open * 0.5, arming: 0.62, listening: 1, back: 0.32, off: 0 };
     this.#rise.to = this.#motionPhase === "pulling" ? heights[this.#phase] : 0;
-    // It stands over the end that the thumb holds, and within the bar while that is short.
     this.#drift.to =
       this.#width - EDGE_PX - PLUS_PX - pulled + Math.min(0, (PLUS_PX + pulled - CLOUD.width) / 2);
     const leans = within((this.#drift.to - this.#drift.at) * 0.35, -16, 16);

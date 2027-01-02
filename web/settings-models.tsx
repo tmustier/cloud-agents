@@ -23,13 +23,11 @@ import type { Answered } from "./question.ts";
 // agent-default (not a user rule): 2026-12-26 — how often the page asks whether a code was typed in at the provider.
 const POLL_MS = 2000;
 
-/** pi-ai's name for signing in with a link whose last page is pasted here, for when a code can't be used. */
+// pi-ai's name for signing in with a link whose last page is pasted here, for when a code can't be used.
 const BY_LINK = "browser";
-/** Asks for the provider's key, and whatever else it needs with one. */
 const BY_KEY = "api_key";
 
 const RADIUS = "radius";
-/** Shown before you add one. The others are found under "Add provider". */
 const USUAL: ReadonlySet<string> = new Set([
   RADIUS,
   "anthropic",
@@ -42,7 +40,8 @@ const USUAL: ReadonlySet<string> = new Set([
 const isListed = ({ provider, signedIn, isCustom }: SignInRow): boolean =>
   signedIn !== undefined || isCustom === true || USUAL.has(provider);
 
-/** Where a sign-in made for a program on your computer ends, which a browser elsewhere can't load. */
+// An OAuth redirect to a loopback address, made for a program on your own computer, which a browser elsewhere can't
+// load.
 const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1)\b/;
 
 const firstStep = ({ signsIn }: SignInRow): string => (signsIn ? "Sign in" : "Add key");
@@ -55,7 +54,6 @@ function stateOf(row: SignInRow): string {
       : "API key";
 }
 
-/** A provider's name and its plan, which come as "OpenAI (ChatGPT Plus/Pro)". */
 function namesOf({ name, subscription }: SignInRow): { name: string; detail?: string } {
   const [, company, plan] = /^(.+) \((.+)\)$/.exec(subscription ?? "") ?? [];
   return company !== undefined && plan !== undefined
@@ -69,7 +67,6 @@ function namesOf({ name, subscription }: SignInRow): { name: string; detail?: st
 const byName = (a: SignInRow, b: SignInRow): number =>
   namesOf(a).name.localeCompare(namesOf(b).name);
 
-/** What can be used of a provider that you sign in to. */
 function waysOf(row: SignInRow): string {
   const { detail = "subscription" } = namesOf(row);
   const account =
@@ -108,7 +105,6 @@ function CoverRow({ width, hasPlan }: { width: number; hasPlan: boolean }) {
   );
 }
 
-/** Stands in for the providers until they are read, laid out as they will be. */
 export function SignInsCover() {
   return (
     <>
@@ -149,7 +145,6 @@ function savedSignIn(row: SignInRow | undefined) {
   }
 }
 
-/** The model providers you use or are likely to, signing in to or out of each, and the way to add others. */
 export function ModelSignIns({
   signIns,
   plans,
@@ -236,7 +231,6 @@ export function ModelSignIns({
   );
 }
 
-/** The providers Pi knows that you don't use yet, to look through or search. */
 function OtherProviders({
   rows,
   onAdded,
@@ -311,7 +305,6 @@ const PLAIN = {
   spellCheck: false,
 } as const;
 
-/** A provider that Pi doesn't know, reached by an API it does. */
 function NewProvider({ onAdded }: { onAdded: () => void }) {
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -392,7 +385,6 @@ function NewProvider({ onAdded }: { onAdded: () => void }) {
   );
 }
 
-/** One provider: at once its sign-in when there is none yet, else the ways to change it. */
 function Provider({
   row,
   usage,
@@ -400,7 +392,6 @@ function Provider({
   onStarting,
 }: {
   row: SignInRow;
-  /** How old what it says of its plan is. */
   usage?: string | undefined;
   onClose: () => void;
   onStarting?: (starting: boolean) => void;
@@ -470,7 +461,6 @@ function Provider({
   );
 }
 
-/** Explicit OAuth / API-key sign-in phase for a model provider. */
 export type ModelSignInPhase =
   | { readonly phase: "starting" }
   | { readonly phase: "waiting"; readonly step: Extract<LoginStep, { state: "waiting" }> }
@@ -492,7 +482,6 @@ export function modelSignInPhaseFrom(step: LoginStep): ModelSignInPhase {
   }
 }
 
-/** One sign-in from its start to its end: what the provider's flow shows and asks, step by step. */
 function SignIn({
   provider,
   by,
@@ -501,9 +490,7 @@ function SignIn({
   onStarting,
 }: {
   provider: string;
-  /** The way to begin with, when not the provider's usual one. */
   by?: string;
-  /** Another way to use the provider. */
   beside: ReactNode;
   onDone: () => void;
   onStarting: ((starting: boolean) => void) | undefined;
@@ -520,8 +507,8 @@ function SignIn({
     let isShown = true;
     let started: string | undefined;
     const forget = (id: string) => void api.cancelLogin(id).catch(() => {});
-    // React's StrictMode runs an effect, undoes it and runs it again at once. Two sign-ins started so can reach the
-    // Worker in either order, and the later one there ends the other, which may be the one shown.
+    // React's StrictMode runs an effect, cleans it up and runs it again at once. Two sign-ins started like that can
+    // reach the Worker in either order, and the later one ends the other, which may be the one shown.
     queueMicrotask(() => {
       if (!isShown) {
         return;
@@ -551,7 +538,6 @@ function SignIn({
     };
   }, [provider, method, attempt]);
 
-  /** Goes on from `asked`, unless another step or sign-in took its place while the Worker answered. */
   const goOn = useCallback(
     (asked: Extract<LoginStep, { state: "waiting" }>, next: ModelSignInPhase) =>
       setShown((now) => (now.phase === "waiting" && now.step === asked ? next : now)),
@@ -670,7 +656,6 @@ function Opens({ url }: { url: string }) {
   );
 }
 
-/** A provider with a code to type also takes a link, for accounts on which codes are switched off. */
 function OtherWay({
   method,
   takesLink,

@@ -16,7 +16,6 @@ function shown() {
   }
 }
 
-/** Runs once a second on the visible page, and immediately when it returns. */
 export function onSecond(notify: (now: number) => void): () => void {
   const listener = { notify };
   listeners.add(listener);

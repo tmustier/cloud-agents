@@ -44,14 +44,12 @@ const MOODS: Record<PullPhase, Mood> = {
 export type PullProject = {
   readonly id: string | undefined;
   readonly name: string;
-  /** Each thing goes where it belongs. */
   readonly isAny?: boolean;
 };
 
 export type Pull = {
   readonly to: (px: number) => void;
   readonly release: () => void;
-  /** The phone broke the touch off. */
   readonly interrupt: () => void;
 };
 
@@ -63,7 +61,6 @@ type Session = {
   arming?: { abort: AbortController; hearing: Hearing; person: AbortSignal; interrupt: () => void };
 };
 
-/** What was said, on its way. */
 type Going = {
   hearing: Hearing;
   person: AbortSignal;
@@ -72,7 +69,6 @@ type Going = {
   shown: ReturnType<typeof beginStart>;
 };
 
-/** Says why nothing started, with what was said back in New agent. */
 function unsent(
   report: ReturnType<typeof useHeld>["report"],
   error: unknown,
@@ -97,7 +93,6 @@ function unsent(
   }
 }
 
-/** Pulling the + to the left and holding it there, to say what a new agent in `project` is to do. */
 export function usePullToTalk({
   project: { id: projectId, name: projectName, isAny = false },
   models,
@@ -108,7 +103,6 @@ export function usePullToTalk({
   project: PullProject;
   models: Models | undefined;
   tick: () => void;
-  /** Where the list isn't on screen: runs once the cloud has flown off with what was said. */
   onSaid?: (() => void) | undefined;
   onStarted: () => Promise<void>;
 }): PullToTalk {
@@ -397,7 +391,6 @@ export function usePullToTalk({
   return { begin, view };
 }
 
-/** All that was said; a recording that can't be turned into words is kept for New agent. */
 async function understand(hearing: Hearing, signal: AbortSignal): Promise<string> {
   const samples = await hearing.finish();
   signal.throwIfAborted();

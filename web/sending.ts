@@ -3,12 +3,10 @@ import type { TimelineFile } from "../src/timeline.ts";
 import type { HearWaits } from "./connection.ts";
 import { checkOwner, forOwner, onDeparture } from "./owner.ts";
 
-/** A message on its way, with the files it brings, by chip id until the Worker has them. */
 export type Sending = {
   key: string;
   text: string;
   brings?: ReadonlyArray<TimelineFile> | undefined;
-  /** Why it is not on its way yet. */
   waits?: string;
 };
 
@@ -36,7 +34,6 @@ type ChatQueue = {
 // agent-default (not a user rule): 2026-12-26 — how long a delivered message may stay beside the chat's own copy of it.
 const DELIVERED_MS = 4000;
 
-/** `text` without the sign the chat model leaves for each picture, which show themselves on the page. */
 export const withoutPictureMarks = (text: string): string =>
   text
     .split("\n\n")
@@ -87,7 +84,6 @@ function listen(notify: () => void) {
   return () => changes.removeEventListener("change", notify);
 }
 
-/** The current per-item send phases for chat `id`. */
 export const sendPhasesOf = (id: string): ReadonlyArray<SendPhase> =>
   queues.get(id)?.entries.map((entry) => entry.phase) ?? [];
 
@@ -110,7 +106,6 @@ function track<T>(id: string, work: Promise<T>): Promise<T> {
   return work;
 }
 
-/** Stops at once. If an earlier send arrives late, catches just that work, not a later turn. */
 export async function stopNow<T>(
   id: string,
   stop: () => Promise<T>,
@@ -138,7 +133,6 @@ export async function stopNow<T>(
 
 type Deliver = (waits: HearWaits) => Promise<void>;
 
-/** Those behind one that waits wait for the same. */
 function withWaits(sending: ReadonlyArray<Sending>): ReadonlyArray<Sending> {
   let why: string | undefined;
   return sending.map((one) => {
@@ -147,7 +141,6 @@ function withWaits(sending: ReadonlyArray<Sending>): ReadonlyArray<Sending> {
   });
 }
 
-/** What `work` gives, or why `signal` was aborted before. */
 export async function unlessAborted<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const settled = new AbortController();
@@ -161,7 +154,6 @@ export async function unlessAborted<T>(work: () => Promise<T>, signal: AbortSign
   }
 }
 
-/** Delivers after what was sent to `id` before. `signal` takes it back, also while it is not its turn yet. */
 export async function sendInOrder(id: string, one: Sending, deliver: Deliver, undo?: AbortSignal) {
   const signal = forOwner(undo);
   signal.throwIfAborted();

@@ -21,7 +21,6 @@ const taskFor = (id: string, purpose: Purpose): string =>
       : "Once it is connected, check that you can read something there and tell me.",
   ].join("\n\n");
 
-/** Has an agent make the owner's app at Google, which leaves them the sign-in alone. */
 export function SetUpByAgent({
   id,
   purpose,
@@ -49,7 +48,7 @@ export function SetUpByAgent({
           task,
           files: [],
           ...choice,
-          // Of the sandboxes, this one alone has a desktop with Chrome.
+          // Only Cloudflare sandboxes have a desktop with Chrome.
           sandboxProvider: "cloudflare" as const,
           requestId,
           sendsDraft: false,

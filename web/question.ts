@@ -2,34 +2,25 @@ import { answerOnDevice, onForget, stillSignedInHere, storeOnDevice } from "./ke
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 
-/** What the page knows of an answer of the Worker. */
 export type Known<T> = {
   value: T | undefined;
-  /** Whether `value` is all of it, and not what the device kept of it. */
   isWhole: boolean;
   problem: Problem | undefined;
-  /** Whether the Worker is being asked. */
   isAsked: boolean;
 };
 
 export type Answered<T> = Known<T> & { refresh: () => Promise<void> };
 
-/** Whether a part of a screen that needs `known` can be drawn: with what was answered, or with why it was not. */
 export const isSettled = ({ value, problem }: Pick<Known<unknown>, "value" | "problem">): boolean =>
   value !== undefined || problem !== undefined;
 
 type Options<T> = {
-  /** What the device keeps of it, so that a page opened later begins with it; without it, the page alone keeps it. */
   device?: (value: T) => T;
-  /** Reads a saved answer, treating an older or damaged shape as a cache miss. */
   restore?: (raw: unknown) => T | undefined;
-  /** Whether it never changes, and so is asked only once. */
   isFinal?: boolean;
-  /** How long a fetched answer counts as fresh for `look()` and `again()`; `refresh()` always asks. */
   staleMs?: number;
 };
 
-/** Explicit lifecycle phase of a shared `Question<T>`. */
 export type QuestionPhase<T> =
   | { readonly phase: "unloaded" }
   | { readonly phase: "empty"; readonly problem: Problem | undefined; readonly isAsked: boolean }
@@ -61,7 +52,6 @@ function knownFrom<T>(state: QuestionPhase<T>): Known<T> {
   }
 }
 
-/** Something screens ask the Worker, and what it last answered. All that show it share one answer. */
 export class Question<T> {
   readonly #name: string;
   readonly #read: (note: (value: T) => void) => Promise<T>;
@@ -75,7 +65,6 @@ export class Question<T> {
   #known: Known<T> | undefined;
   #underway: Promise<void> | undefined;
   #fetchedAt: number | undefined;
-  /** Counts what was asked, so that an answer to something older never takes the place of a newer one. */
   #asked = 0;
   #answered = 0;
   #failed = 0;
@@ -95,7 +84,6 @@ export class Question<T> {
     onForget(() => this.#forget());
   }
 
-  /** Explicit current phase of this question. */
   readonly state = (): QuestionPhase<T> => {
     this.#ensureLoaded();
     return this.#state;
@@ -114,7 +102,6 @@ export class Question<T> {
     this.#known = knownFrom(this.#state);
   }
 
-  /** What is known now: from this page, or else from the device. */
   readonly known = (): Known<T> => {
     this.#ensureLoaded();
     this.#known ??= knownFrom(this.#state);
@@ -136,11 +123,9 @@ export class Question<T> {
     };
   };
 
-  /** Asks the Worker, unless it is being asked already or its answer is still fresh. */
   readonly look = (): Promise<void> =>
     this.#underway ?? (this.#isAnswered() || this.#isFresh() ? Promise.resolve() : this.refresh());
 
-  /** Asks once more, once for all that want it: an answer still awaited from before the page was out of sight may never come. */
   readonly again = (): void => {
     if (
       !this.#isAgain &&
@@ -158,7 +143,6 @@ export class Question<T> {
     }
   };
 
-  /** Asks the Worker for what is so from now on, as after a change. */
   readonly refresh = (): Promise<void> => {
     if (this.#state.phase === "departed" || !stillSignedInHere()) {
       return Promise.resolve();
@@ -198,7 +182,6 @@ export class Question<T> {
     return underway;
   };
 
-  /** Notes a change that this page made, ahead of the Worker's word for it. */
   change(to: (value: T) => T): void {
     this.#ensureLoaded();
     if (this.#state.phase === "cached" || this.#state.phase === "ready") {
@@ -207,7 +190,6 @@ export class Question<T> {
     }
   }
 
-  /** Applies a confirmed, idempotent edit to the cache and to answers already on their way, even when only part is cached. */
   patch(to: (value: T) => T): void {
     if (this.#state.phase === "departed") {
       return;
@@ -279,7 +261,6 @@ export class Question<T> {
     );
   }
 
-  /** For when the person is signed out: what was asked before is not heard any more. */
   #forget(): void {
     this.#asked += 1;
     this.#answered = this.#asked;

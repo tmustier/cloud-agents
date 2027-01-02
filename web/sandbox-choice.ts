@@ -9,7 +9,6 @@ export const isRunnerChoice = (value: MachineChoice | undefined): value is `runn
 
 export const runnerIdOf = (value: `runner:${string}`): string => value.slice("runner:".length);
 
-/** Active (unrevoked) runners, online ones first and then by name. */
 export function activeRunners(runners: ReadonlyArray<RunnerRecord>): Array<RunnerRecord> {
   return runners
     .filter((runner) => runner.revokedAt === undefined)

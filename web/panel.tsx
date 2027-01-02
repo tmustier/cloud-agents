@@ -4,27 +4,22 @@ import { back } from "./hooks.ts";
 import { BackIcon, CloseIcon } from "./icons.tsx";
 import { placePath } from "./places.ts";
 
-/** One way to see an agent: its chat, its files, its desktop, or an app it runs. */
 export type PanelTab = {
   key: string;
   label: string;
-  /** Stands for the name on a phone, where only the open one shows both. */
   icon?: ReactNode;
   isOpen: boolean;
   open: () => void;
 };
 
-/** `close` is set where the panel stands beside the chat, instead of in its place. */
 export const PanelContext = createContext<{
   tabs: ReadonlyArray<PanelTab>;
   close: (() => void) | undefined;
 }>({ tabs: [], close: undefined });
 
-/** The ways to see an agent, each one press away; nothing where there is only one. */
 export function Views({ tabs }: { tabs: ReadonlyArray<PanelTab> }) {
   const row = useRef<HTMLElement>(null);
   const open = tabs.find(({ isOpen }) => isOpen)?.key;
-  // The row may have been pushed sideways to reach another.
   useLayoutEffect(() => {
     const around = row.current?.getBoundingClientRect();
     const tab = row.current?.querySelector("[aria-current]")?.getBoundingClientRect();
@@ -51,7 +46,6 @@ export function Views({ tabs }: { tabs: ReadonlyArray<PanelTab> }) {
   );
 }
 
-/** The head of a panel, with the other ways to see the agent. */
 export function PanelHead({
   title,
   onBack = () => back(placePath()),

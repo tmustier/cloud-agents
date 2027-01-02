@@ -11,7 +11,6 @@ const SWITCH = [
   { value: "off", label: "Off" },
 ] as const;
 
-/** Turns on or off what `recorder.ts` keeps of how the page ran. */
 export function RecordingSettings({ workspace }: { workspace: Workspace }) {
   const { problem, run, pending } = useAction();
   const set = (isOn: boolean) =>

@@ -52,7 +52,6 @@ const resetText = (window: LimitWindow): string => `resets ${whenReset(window)}`
 
 const roundDollars = (amount: number): string => costText(amount).replace(/\.00$/, "");
 
-/** What is left of a window in dollars, for a plan that counts in them, else in percent. */
 const amountLeft = (window: LimitWindow): string =>
   window.dollars === undefined
     ? percentText(shareLeft(window))
@@ -67,13 +66,11 @@ const byLeft = (windows: ReadonlyArray<LimitWindow>): Array<LimitWindow> =>
 const isShort = ({ hours }: LimitWindow): boolean => hours < DAY;
 const isUsedUp = (window: LimitWindow): boolean => shareLeft(window) === 0;
 
-/** The scarcest window of a day or longer, or of hours in a plan that has only those. */
 function leadingOf(windows: ReadonlyArray<LimitWindow>): LimitWindow | undefined {
   const long = windows.filter((window) => !isShort(window));
   return byLeft(long.length > 0 ? long : windows)[0];
 }
 
-/** What says whether a plan can be used: its leading window, or one of hours while that is used up. */
 const decidingOf = (windows: ReadonlyArray<LimitWindow>): LimitWindow | undefined =>
   windows.find((window) => isShort(window) && isUsedUp(window)) ?? leadingOf(windows);
 
@@ -127,13 +124,11 @@ function Windows({ limits, now }: { limits: PlanLimits; now: number }) {
 
 const PlansContext = createContext<Limits["plans"]>({});
 
-/** Reads what is left once, for the `PlanLeft`s inside. */
 export function PlansRead({ children }: { children: ReactNode }) {
   const { value } = useAnswer(answers.limits);
   return <PlansContext value={value?.plans ?? NO_PLANS}>{children}</PlansContext>;
 }
 
-/** What is left of `provider`'s subscription in two words, when it is known. */
 export function PlanLeft({ provider }: { provider: string }) {
   const now = useMinute();
   const limits = limitsLeft(useContext(PlansContext)[provider], now);
@@ -145,7 +140,6 @@ export function PlanLeft({ provider }: { provider: string }) {
 const LOW = 0.25;
 const NEARLY_OUT = 0.05;
 
-/** What is left of each subscription by its provider, without those whose windows have ended. */
 export function usePlansLeft() {
   const { value, problem, now } = useLimits();
   return {
@@ -158,7 +152,6 @@ export function usePlansLeft() {
   };
 }
 
-/** When a subscription that is used up can be used again. */
 export function backText({ windows }: PlanLimits): string | undefined {
   const [last] = windows
     .filter((window) => ofAllModels(window) && isUsedUp(window))
@@ -166,7 +159,6 @@ export function backText({ windows }: PlanLimits): string | undefined {
   return last && `Back ${whenReset(last)}`;
 }
 
-/** How old the figures of a subscription are, once they are a minute old. */
 export function usageAge({ limits, now }: { limits: PlanLimits; now: number }): string | undefined {
   const asOf = ago(limits.at, now);
   return asOf === "now" ? undefined : `Usage from ${asOf} ago`;
@@ -180,7 +172,6 @@ function PlanMeter({
 }: {
   window: LimitWindow;
   isMinor?: boolean;
-  /** Whether all there is to know of the window stands under its bar. */
   isOpen: boolean;
   children?: ReactNode;
 }) {
@@ -205,7 +196,6 @@ function PlanMeter({
   );
 }
 
-/** The leading window of a subscription as a bar, and beside it those of single models and of hours. Open, each has a line of its own. */
 export function PlanBar({
   limits: { windows },
   isOpen = false,
@@ -213,7 +203,6 @@ export function PlanBar({
 }: {
   limits: PlanLimits;
   isOpen?: boolean;
-  /** Its provider didn't say when last asked. */
   isUnread: boolean;
 }) {
   const leading = leadingOf(windows.filter(ofAllModels));
@@ -248,7 +237,6 @@ export function PlanBar({
 
 export const PlanUnread = () => <span className="quiet">Couldn’t read usage</span>;
 
-/** Stands in for a `PlanBar` until what is left is read. */
 export function PlanBarCover() {
   return (
     <div className="plan-bar" aria-hidden="true">
@@ -262,7 +250,6 @@ export function PlanBarCover() {
   );
 }
 
-/** What is left for `model` of its provider's subscription, once it is known; read again when a turn finishes (`busy: true → false`). */
 export function usePlan(model: string, busy: boolean) {
   const { value, now } = useLimits(busy);
   const provider = providerIn(model);
@@ -285,11 +272,9 @@ export function usePlan(model: string, busy: boolean) {
 
 export type Plan = NonNullable<ReturnType<typeof usePlan>>;
 
-/** For `data-low`, which colours an `Arc`. */
 export const lowOf = (left: number) =>
   left < NEARLY_OUT ? "out" : left < LOW ? "soon" : undefined;
 
-/** `left`, from 0 to 1, as a part of a circle. */
 export function Arc({ left }: { left: number }) {
   return (
     <svg viewBox="0 0 32 32" aria-hidden="true">
@@ -305,7 +290,6 @@ export function Arc({ left }: { left: number }) {
   );
 }
 
-/** A line of a chat's sheet for its subscription. */
 export function PlanLine({ plan: { deciding, left, name } }: { plan: Plan }) {
   return (
     <div className="setup-line" data-low={lowOf(left)}>
@@ -321,14 +305,12 @@ export function PlanLine({ plan: { deciding, left, name } }: { plan: Plan }) {
   );
 }
 
-/** How much is left of the subscription a chat's model runs on, which a press spells out. */
 export function PlanRing({
   plan,
   context,
   onUsage,
 }: {
   plan: Plan | undefined;
-  /** How full the conversation is, in words. */
   context: string;
   onUsage: () => void;
 }) {

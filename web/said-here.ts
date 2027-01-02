@@ -76,7 +76,7 @@ function startWorker(): Helper | undefined {
   worker.addEventListener("message", ({ data }: MessageEvent<SaidAnswer>) => {
     if (data.kind === "failed") {
       if (helper === started) {
-        // iOS can end the connection to its storage while the app is in the background; only a new one works after that.
+        // iOS can close the IndexedDB connection while the app is in the background; only a new one works after that.
         endWorker(data.why);
       }
       return;
@@ -164,7 +164,6 @@ async function getNew(): Promise<void> {
   }
 }
 
-/** Gets what was said since the last time. Without it, a search finds it at the server. */
 function refresh(): void {
   getting ??= getNew()
     .catch((error: unknown) => note("said not kept", { why: String(error) }))
@@ -174,7 +173,6 @@ function refresh(): void {
     });
 }
 
-/** Keeps on the device what was said in the owner's own threads, loaded off-thread immediately after first paint. */
 export function useSaidKept(isReady: boolean): void {
   useEffect(() => {
     if (!isReady) {
@@ -189,7 +187,6 @@ export function useSaidKept(isReady: boolean): void {
 
 const NOTHING: ReadonlyArray<Found> = [];
 
-/** What was said in the owner's own threads, found synchronously on the device in ~0.2 ms while the server still searches. */
 export function useSaidHere(query: string): ReadonlyArray<Found> {
   const version = useSyncExternalStore(subscribe, getVersion);
   useEffect(() => {

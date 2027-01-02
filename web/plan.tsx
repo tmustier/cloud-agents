@@ -8,7 +8,6 @@ import { useRetained } from "./retained.ts";
 const EXIT_MS = 200;
 const POPUP_MS = 160;
 
-/** The step in hand on one line above the message box while the agent is at work, which opens over the chat to all of them. */
 export function PinnedPlan({ agent }: { agent: AgentRow }) {
   const { plan, status } = agent;
   const isGoing = status === "running" || status === "waiting_approval";

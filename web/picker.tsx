@@ -7,7 +7,6 @@ import { holdKeyboard } from "./keyboard.ts";
 export type PickRow = {
   key: string;
   label: string;
-  /** Whose it is, right after the label. */
   from?: string | undefined;
   note?: string;
   icon?: ReactNode;
@@ -16,25 +15,18 @@ export type PickRow = {
 export type PickGroup<Row extends PickRow> = {
   key?: string;
   label?: string;
-  /** Stands before the label. */
   icon?: ReactNode;
-  /** Stands beside the label. */
   aside?: ReactNode;
-  /** Indents rows without icons to align with the text rail of icon rows and headers. */
   indented?: boolean;
-  /** Renders as a compact sub-heading inside a provider view, without a divider above. */
   subheading?: boolean;
   rows: ReadonlyArray<Row>;
-  /** Stands below the group's rows. */
   footer?: ReactNode;
 };
 
 const Close = createContext(() => {});
 
-/** Closes the picker around what calls it. */
 export const useClosePicker = () => useContext(Close);
 
-/** A button that says what is picked and opens what else there is: in a sheet on a phone, beside the button elsewhere. */
 export function Picker({
   label,
   title,
@@ -47,12 +39,9 @@ export function Picker({
   label: string;
   title: string;
   className?: string | undefined;
-  /** What the button shows. */
   opener: ReactNode;
-  /** Stands beside the title. */
   aside?: ReactNode;
   onClose?: (() => void) | undefined;
-  /** Mounted anew each time it opens. */
   children: ReactNode;
 }) {
   const narrow = useNarrow();
@@ -71,7 +60,7 @@ export function Picker({
   const button = {
     "aria-label": label,
     className,
-    // A press moves the focus to the button before it opens anything.
+    // A press moves the focus to the button before the popup opens.
     onPointerDown: () => {
       writtenIn.current =
         document.querySelector<HTMLElement>("[contenteditable]:focus") ?? undefined;
@@ -95,7 +84,7 @@ export function Picker({
             ref={popup}
             className="sheet picker"
             inert={!isOpen}
-            // A focused search raises a phone's keyboard over the list.
+            // A focused search field opens a phone's keyboard over the list.
             initialFocus={popup}
             finalFocus={finalFocus}
           >
@@ -129,7 +118,6 @@ export function Picker({
   return <Close value={() => change(false)}>{picker}</Close>;
 }
 
-/** A search over `groups`, which already hold only what matches `query`. */
 export function PickList<Row extends PickRow>({
   search,
   query,
@@ -143,21 +131,16 @@ export function PickList<Row extends PickRow>({
   scrollKey,
   empty,
 }: {
-  /** Names the search. */
   search: string;
   query: string;
   onQuery: (query: string) => void;
   groups: ReadonlyArray<PickGroup<Row>>;
-  /** The key of what is picked, or a list of them when several can be. */
   value: string | ReadonlyArray<string> | undefined;
   disabled?: boolean;
   onPick: (row: Row) => void;
   above?: ReactNode;
-  /** Stands below the list inside the scroll region. */
   below?: ReactNode;
-  /** Changing this scrolls the list back to the top. */
   scrollKey?: string | undefined;
-  /** Shown when nothing matches. */
   empty: ReactNode;
 }) {
   const rows = groups.flatMap((group) => group.rows);
@@ -229,7 +212,6 @@ export function PickList<Row extends PickRow>({
   );
 }
 
-/** Whether every word of `query` is in `text`. */
 export function matches(query: string, text: string): boolean {
   const within = text.toLowerCase();
   return query

@@ -7,11 +7,9 @@ import { api, portalUrl } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
-/** Lets the app do what it does in a tab, but not lead the page around it elsewhere. */
 const MAY =
   "allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox";
 
-/** A web app the agent runs, live. */
 export function Portal({
   id,
   port,

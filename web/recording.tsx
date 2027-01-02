@@ -11,7 +11,7 @@ const STEP_S = 0.1;
 // agent-default (not a user rule): 2026-12-30 — one drawn narrower than this, as beside a message in Focus, plays over the whole screen.
 const LEAST_PX = 100;
 
-/** Safari on an iPhone has only this, and shows its own player there. */
+// Safari on an iPhone has only this, and shows its own player.
 type InSafari = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
 
 const others = (one: HTMLVideoElement): Array<HTMLVideoElement> =>
@@ -19,12 +19,11 @@ const others = (one: HTMLVideoElement): Array<HTMLVideoElement> =>
     (other) => other !== one,
   );
 
-/** Starts those beside it from the same moment, so that they can be watched as one. */
 function playTogether({ currentTarget: played }: SyntheticEvent<HTMLVideoElement>): void {
   for (const other of others(played)) {
     if (other.paused && !(other.duration <= played.currentTime)) {
       other.currentTime = played.currentTime;
-      // It stays as it is, with its own button, where the browser wants a press for each.
+      // Where the browser requires a press for each video, the others stay paused with their own button.
       other.play().catch(() => {});
     }
   }
@@ -60,13 +59,12 @@ function showWhole(video: InSafari, expand: () => void, signal: AbortSignal): vo
       video.webkitEnterFullscreen();
       return;
     } catch {
-      // Safari refuses before it knows the recording.
+      // Safari rejects this before the video's metadata has loaded.
     }
   }
   expand();
 }
 
-/** Draws where `video` is on its `line`, at each frame while it plays. */
 function follow(video: HTMLVideoElement, line: HTMLInputElement): () => void {
   let frame = 0;
   const draw = () => {
@@ -102,10 +100,7 @@ type Given = {
   onSize?: ((size: PictureSize) => void) | undefined;
 };
 
-/**
- * A recording: a still of it until it plays, then nothing over it but a line that says how far it is. The player that a
- * browser brings would darken it under its own buttons for as long as they show, which on an iPhone is seconds.
- */
+// A browser's own controls darken the video while they show, which on an iPhone is for seconds.
 export function Recording(given: Given) {
   return <Player key={given.src} {...given} />;
 }
@@ -137,7 +132,8 @@ function Player({ src, label, size: told, onSize }: Given) {
   }, [expanded]);
   const hasBegun = useRef(false);
   useHeld(src, source !== src);
-  // Safari on a phone draws nothing of a recording until it has played, unless it is asked for a time in it, and nothing at all in Low Power Mode.
+  // Safari on a phone draws no frame of a video until it has played, unless a time fragment is given, and none at all
+  // in Low Power Mode.
   const preview = hasStill ? source : `${source}#t=0.001`;
   useLayoutEffect(() => {
     const element = video.current;
@@ -214,7 +210,7 @@ function Player({ src, label, size: told, onSize }: Given) {
           src={still}
           visible={visible}
           onSize={sized}
-          // Where there is no still, a browser may still draw the first frame by itself.
+          // Without a still, a browser may draw the first frame by itself.
           onNone={() => setHasStill(false)}
         />
       )}
