@@ -47,7 +47,8 @@ decided without asking and said so afterwards, as how many / how many of those y
 - Contact with other people, and anything public: asked 13 / 9 / 2; cards 45 / 17; alone 27 / 1
 ```
 
-These are counts, and what to make of them is the agent's to judge. They stay as they were when it started, so that
+These are counts, and what to make of them is the agent's to judge. While decisions older than a day still wait for
+their reading, such as just after the record is first filled, an agent is shown none. They stay as they were when it started, so that
 its instructions don't change under it. An agent that another agent started gets none: its reader is that agent. A
 deployment that leaves `track-record` out of its list still keeps the record.
 
