@@ -11,6 +11,7 @@ import {
 import { pressAfterLostLift, pressRow } from "./press-row.ts";
 import { readChat } from "./read-chat.ts";
 import {
+  callWhileWriting,
   foldWhileWriting,
   returnToAnswer,
   returnToDraft,
@@ -36,6 +37,7 @@ export async function walk(url: string, seed: number): Promise<boolean> {
     returnToAnswer,
     turnWhileCompacting,
     foldWhileWriting,
+    callWhileWriting,
     backToSchedule,
     swipeWhileLoading,
     backWhileLoading,

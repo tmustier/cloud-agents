@@ -289,6 +289,36 @@ export async function foldWhileWriting(url: string): Promise<string> {
   }
 }
 
+/** A call, whose microphone is awaited and whose sound the browser blocks, has its bar above the box that is written in. */
+export async function callWhileWriting(url: string): Promise<string> {
+  const page = await openInChrome(
+    `${url}/a/asks`,
+    SIDEWAYS,
+    `window.missed = window.saved = 0;
+     Object.defineProperty(AudioContext.prototype, "state", { get: () => "suspended" });
+     navigator.mediaDevices.getUserMedia = () => new Promise(() => {});`,
+    false,
+  );
+  try {
+    await focus(page);
+    await page.run(`document.querySelector('.box [aria-label^="Start voice mode"]').click()`);
+    await until(page, `document.querySelectorAll(".box .voice").length === 2`);
+    await focus(page);
+    const { value: left } = await page.run("keyboardTop()");
+    await aboveKeyboard(page, Number(left));
+    await until(
+      page,
+      `[...document.querySelectorAll(".box button")].filter((one) => one.checkVisibility()).every((one) => {
+        const { top, bottom } = one.getBoundingClientRect();
+        return top >= 0 && bottom <= ${Number(left)};
+      })`,
+    );
+    return "a call leaves the box and its own buttons above the keyboard of an iPhone on its side";
+  } finally {
+    await page.close();
+  }
+}
+
 /** A short walk away from an unsent message, in an order printed with every failure. */
 export async function returnToDraft(url: string, seed: number): Promise<string> {
   const [one] = await fc.sample(walk, { seed, numRuns: 1 });

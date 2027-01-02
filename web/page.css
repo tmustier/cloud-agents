@@ -7902,6 +7902,26 @@ button.chip-picture {
       max-height: 1lh;
     }
 
+    /* Blocked sound has its button beside what the call says of itself, which is a row less. */
+    .box > :has(> .voice + .voice) {
+      display: flex;
+      flex-flow: row wrap;
+      align-items: center;
+
+      > .dictation {
+        flex-basis: 100%;
+      }
+
+      > .voice:last-child {
+        flex: 1;
+        min-inline-size: 0;
+      }
+
+      > .voice:has(+ .voice) > span {
+        display: none;
+      }
+    }
+
     .dictation:has(~ .voice ~ .voice),
     &:has(.voice) :is(.next-wrap, .draft-copies) {
       display: none;
