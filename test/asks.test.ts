@@ -33,9 +33,14 @@ const secretQuestion = (secret: JsonObject) => ({
   questions: [{ question: "Add your Limrun key", secret }],
 });
 
+const waiver = (...fields: Array<JsonObject>) =>
+  fillQuestion({ site: "waiver.example.com", fields });
+
 const fillQuestion = (fill: JsonObject, more: JsonObject = {}) => ({
   questions: [{ question: "Sign in?", fill, ...more }],
 });
+
+const read = (...fields: Array<JsonObject>) => asks(waiver(...fields))[0]?.fill?.fields;
 
 describe("questions to an agent's owner", () => {
   it("reads several, each with its options and the agent's pick", () => {
@@ -154,6 +159,36 @@ describe("questions to an agent's owner", () => {
     ];
     for (const [one, says, more] of wrong) {
       expect(() => asks(fillQuestion(one, more))).toThrow(says);
+    }
+  });
+
+  it("asks to choose one or any number of what a page offers, and refuses what it doesn't offer", () => {
+    const age = { label: "Age group", kind: "select", options: ["18-35", "36-60", "60+"] };
+    const ills = { label: "Conditions", kind: "multi_select", options: ["Asthma", "Back", "Knee"] };
+    expect(
+      read({ ...age, value: " 36-60 " }, { ...ills, values: ["Knee", "Asthma", "Knee"] }),
+    ).toEqual([
+      { ...age, value: "36-60" },
+      { ...ills, values: ["Asthma", "Knee"] },
+    ]);
+    expect(read(age, { ...ills, values: [] })).toEqual([age, ills]);
+    const countries = Array.from({ length: 250 }, (_, index) => `The Republic of ${index}`);
+    expect(read({ ...age, options: countries })).toHaveLength(1);
+    const wrong: Array<[JsonObject, string]> = [
+      [{ label: "Age", kind: "select" }, "needs options"],
+      [{ ...age, options: [] }, "needs options"],
+      [{ ...age, options: ["Yes", ""] }, "each option"],
+      [{ ...age, options: ["Yes", "Yes "] }, "differ"],
+      [{ ...age, value: "61" }, "one of its options"],
+      [{ ...age, values: ["60+"] }, "no multi_select"],
+      [{ ...ills, value: "Knee" }, "is a list"],
+      [{ ...ills, values: ["Hip"] }, "one of its options"],
+      [{ ...ills, options: countries }, "has to fit 4000"],
+      [{ ...age, kind: "text" }, "has options"],
+      [{ ...age, kind: "password" }, "has options"],
+    ];
+    for (const [field, says] of wrong) {
+      expect(() => asks(waiver(field))).toThrow(says);
     }
   });
 

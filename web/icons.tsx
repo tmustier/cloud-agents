@@ -217,3 +217,12 @@ export function PinnedIcon() {
     </svg>
   );
 }
+
+export const BoxIcon = icon(<rect x="4" y="4" width="16" height="16" rx="4" />);
+
+export const TickedBoxIcon = icon(
+  <>
+    <rect x="4" y="4" width="16" height="16" rx="4" />
+    <path d="M8.5 12.2l2.4 2.4 4.6-5" />
+  </>,
+);

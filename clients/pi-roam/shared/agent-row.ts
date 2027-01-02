@@ -64,12 +64,22 @@ export type AskedSignIn = {
 	readonly client?: string | undefined;
 };
 
-export type AskedField = {
-	readonly label: string;
-	readonly kind: "password" | "code" | "text";
-	/** What the agent would put there. */
-	readonly value?: string | undefined;
-};
+/** `value` and `values` are what the agent would put there. */
+export type AskedField =
+	| { readonly label: string; readonly kind: "password" | "code" }
+	| { readonly label: string; readonly kind: "text"; readonly value?: string | undefined }
+	| {
+			readonly label: string;
+			readonly kind: "select";
+			readonly options: readonly string[];
+			readonly value?: string | undefined;
+	  }
+	| {
+			readonly label: string;
+			readonly kind: "multi_select";
+			readonly options: readonly string[];
+			readonly values?: readonly string[] | undefined;
+	  };
 
 export type AskedFill = { readonly site: string; readonly fields: readonly AskedField[] };
 

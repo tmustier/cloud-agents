@@ -8714,6 +8714,59 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify((await worker.api("GET", "/secrets")).json)).not.toContain("once:");
   });
 
+  it("takes one choice, a choice from a long menu and any number of choices from a card", async () => {
+    const id = await start(
+      ask({
+        question: "What goes on the waiver?",
+        fill: {
+          site: "waiver.example.com",
+          fields: [
+            {
+              label: "Age group",
+              kind: "select",
+              options: ["18-35", "36-60", "60+"],
+              value: "18-35",
+            },
+            { label: "Country", kind: "select", options: ["A", "B", "C", "D", "E", "F", "G"] },
+            { label: "Conditions", kind: "multi_select", options: ["Asthma", "Back", "Knee"] },
+            { label: "Offers", kind: "multi_select", options: ["By email", "By post"] },
+          ],
+        },
+      }),
+    );
+    const { page, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      const card = question("What goes on the waiver?");
+      await until(`(${card})?.innerText.includes("Age group · from the agent, please check")`);
+      const press = async (option: string) => {
+        await page.run(
+          `[...(${card}).querySelectorAll("label")].find((one) => one.innerText.trim() === "${option}").control.click()`,
+        );
+      };
+      const isSendable = `!(${card}).querySelector('button[type="submit"]').disabled`;
+      await press("36-60");
+      await press("Knee");
+      await press("Back");
+      await press("Asthma");
+      await press("Back");
+      await until(`(${card}).querySelectorAll(":checked:not(option)").length === 3`);
+      expect((await page.run(isSendable)).value).toBe(false);
+      await page.run(`(() => {
+        const menu = (${card}).querySelector("select");
+        menu.value = "G";
+        menu.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await until(isSendable);
+      await page.run(`(${card}).querySelector('button[type="submit"]').click()`);
+      await says(
+        id,
+        "user",
+        "What goes on the waiver?\n→ Age group: 36-60\nCountry: G\nConditions: Asthma; Knee\nOffers: none chosen",
+      );
+      await until(`${card} === undefined`);
+    });
+  });
+
   it("takes a secret an agent asks for from a form that lacks only its value, which the agent never sees", async () => {
     const value = `limrun-${crypto.randomUUID()}`;
     const id = await start(

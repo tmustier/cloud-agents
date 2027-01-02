@@ -21,7 +21,7 @@ The Web PWA intentionally exposes a narrower `/api/*` surface (`webRefusal` in `
 - **Structured questions (`ask_owner`):** Instead of burying choices in prose, agents present tap-to-answer cards with optional recommendations (`pick`), per-option preview images/HTML (`shows`), or specialized forms:
   - `secret` — prefilled form where the owner pastes only the secret value (never echoed to the agent).
   - `connect` — one-button OAuth sign-in card that works on any device.
-  - `fill` — password/2FA code card (works with mobile password managers) creating ephemeral `once:<field>` values for `type_secret`.
+  - `fill` — a card for what a page asks: text, one option of several (`select`) or any number (`multi_select`), and passwords/2FA codes (works with mobile password managers) as ephemeral `once:<field>` values for `type_secret`.
 - **Live Plan & Topics:** `plan` displays a live progress checklist while an agent works; `where_it_stands` maintains a collapsible status strip at the top of multi-subject conversations (such as planning a trip with flights, hotels, and dinners in one thread).
 
 <p align="center">

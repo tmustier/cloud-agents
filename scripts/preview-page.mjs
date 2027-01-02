@@ -392,6 +392,51 @@ const agents = [
       },
     ],
   }),
+  agent("waiver", "Guided river walk", 4 * MINUTE, {
+    unread: true,
+    needsYou: "question",
+    activity: "Asks what to put on the waiver",
+    replies: [],
+    asks: [
+      {
+        id: "waiver",
+        question: "What should I put on the waiver for your river walk?",
+        why: "The guide wants it signed before Saturday.",
+        options: [],
+        fill: {
+          site: "waiver.example.com",
+          fields: [
+            { label: "Emergency contact", kind: "text" },
+            {
+              label: "Age group",
+              kind: "select",
+              options: ["18-35", "36-60", "60+"],
+              value: "36-60",
+            },
+            {
+              label: "Medical conditions or injuries",
+              kind: "multi_select",
+              options: ["Asthma", "Heart condition", "Back or joint injury", "Allergies"],
+            },
+            {
+              label: "Country of residence",
+              kind: "select",
+              options: [
+                "Australia",
+                "Canada",
+                "France",
+                "Germany",
+                "Ireland",
+                "New Zealand",
+                "United Kingdom",
+                "United States",
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  }),
   agent("connect", "Send button for Gmail", 4 * MINUTE, {
     unread: true,
     needsYou: "question",

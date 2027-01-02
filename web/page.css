@@ -6244,6 +6244,76 @@ img[data-awaited] {
   text-decoration: underline;
 }
 
+.fields .chosen-from {
+  min-inline-size: 0;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-dense);
+}
+
+.chosen-from legend {
+  padding: 0;
+}
+
+.chosen-from > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 6px;
+}
+
+.fields .chosen-from > div > label {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  inline-size: auto;
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding: 8px 14px;
+  border: var(--line);
+  border-radius: var(--round-field);
+  background: var(--semantic-color-background-canvas);
+  font-size: var(--text-body);
+  cursor: pointer;
+  transition: var(--press);
+}
+
+.chosen-from label > span {
+  flex: 1;
+  text-align: center;
+}
+
+.chosen-from input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.chosen-from svg {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.fields .chosen-from > div > label:has(:checked) {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.chosen-from label:has(:focus-visible) {
+  outline: 2px solid var(--semantic-color-focus-ring);
+  outline-offset: 2px;
+}
+
 .question .does {
   align-self: stretch;
 }
@@ -11737,7 +11807,8 @@ fieldset.does {
   resize: none;
 }
 
-:is(.settings, .usage, .question .fields) :is(input:not([type="range"], [type="radio"]), select),
+:is(.settings, .usage, .question .fields)
+  :is(input:not([type="range"], [type="radio"], [type="checkbox"]), select),
 :is(.settings, .question .fields) .pick {
   inline-size: 100%;
   min-block-size: 44px;

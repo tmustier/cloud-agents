@@ -1,26 +1,59 @@
 import { isJsonObject } from "./parse.ts";
 import { siteOf } from "./typed-secrets.ts";
 
-export const FILL_KINDS = ["password", "code", "text"] as const;
-export type FillKind = (typeof FILL_KINDS)[number];
+const FILL_KINDS = ["password", "code", "text", "select", "multi_select"] as const;
 
-export type FillField = {
-  label: string;
-  kind: FillKind;
-  value?: string;
-};
+export type FillField =
+  | { label: string; kind: "password" | "code" }
+  | { label: string; kind: "text"; value?: string | undefined }
+  | {
+      label: string;
+      kind: "select";
+      options: ReadonlyArray<string>;
+      value?: string | undefined;
+    }
+  | {
+      label: string;
+      kind: "multi_select";
+      options: ReadonlyArray<string>;
+      values?: ReadonlyArray<string> | undefined;
+    };
 
 export type FillAsk = { site: string; fields: Array<FillField> };
 
-export const isHidden = ({ kind }: FillField): boolean => kind !== "text";
+export const isHidden = ({ kind }: FillField): boolean => kind === "password" || kind === "code";
+
+/** What the agent would put in a field: one thing, or any number for `multi_select`. */
+export function suggestedIn(field: FillField): ReadonlyArray<string> {
+  if (field.kind === "multi_select") {
+    return field.values ?? [];
+  }
+  return (field.kind === "text" || field.kind === "select") && field.value ? [field.value] : [];
+}
+
+/** Nothing chosen answers a `multi_select`, as with the checkboxes of a page. */
+export const isFilled = ({ kind }: FillField, entered: ReadonlyArray<string>): boolean =>
+  kind === "multi_select" || entered.some((one) => one.trim() !== "");
+
+/** A field's line in the answer that the agent reads. */
+export function filledLine(field: FillField, entered: ReadonlyArray<string>): string {
+  const { label } = field;
+  if (isHidden(field)) {
+    return `${label}: given for one use as ${onceName(label)}`;
+  }
+  return `${label}: ${entered.length === 0 ? "none chosen" : entered.map((one) => one.trim()).join("; ")}`;
+}
+
+// agent-default (not a user rule): 2026-12-27 — what one answer to a question holds.
+export const MOST_ANSWERED = 4000;
 
 // agent-default (not a user rule): 2026-12-30 — sizes that a card on a phone holds.
-const MOST = { fields: 6, label: 60, value: 300 };
+const MOST = { fields: 6, label: 160, value: 300 };
 
 export const FILL_ASK_PARAMETERS = {
   type: "object",
   description:
-    "For a page in your sandbox's Chrome that wants what only your owner has, such as a password or a code they were sent: they fill in a card with a field for each, where their password manager works, and nothing is kept. Give a screenshot cropped to the form as `shows`. A text comes to you in their answer; a password or code doesn't: the answer names it, such as once:password, for type_secret to type into the field with the cursor, once, on `site`, within 15 minutes. If they answer late and the page is gone, open it again first; a schedule whose script runs every 3 minutes keeps it open. Without options, pick, secret and connect.",
+    "For a page in your sandbox's Chrome that wants what only your owner has, such as a password or a code they were sent: they fill in a card with a field for each, where their password manager works, and nothing is kept. Give a screenshot cropped to the form as `shows`. A text or a choice comes to you in their answer; a password or code doesn't: the answer names it, such as once:password, for type_secret to type into the field with the cursor, once, on `site`, within 15 minutes. If they answer late and the page is gone, open it again first; a schedule whose script runs every 3 minutes keeps it open. Without options, pick, secret and connect.",
   required: ["site", "fields"],
   properties: {
     site: {
@@ -34,17 +67,32 @@ export const FILL_ASK_PARAMETERS = {
         type: "object",
         required: ["label", "kind"],
         properties: {
-          label: { type: "string", description: "What the page calls it, such as Password." },
+          label: {
+            type: "string",
+            description: `What the page calls it, such as Password. At most ${MOST.label} characters.`,
+          },
           kind: {
             type: "string",
             enum: [...FILL_KINDS],
             description:
-              "password: also anything else you are not to see. code: one sent by text message, email or an app. text: you get what they enter.",
+              "password: also anything else you are not to see. code: one sent by text message, email or an app. text: you get what they enter. select: they choose one of `options`. multi_select: any number of them, also none. Where the page has radio buttons, a menu, checkboxes or a yes or no, a choice saves them the typing.",
+          },
+          options: {
+            type: "array",
+            description:
+              "Of a select or multi_select: all that the page offers, in its words and order, such as Yes and No.",
+            items: { type: "string" },
           },
           value: {
             type: "string",
             description:
-              "Of a text, what you would put there, for your owner to check, such as their user name or the letters in the page's picture.",
+              "Of a text or select, what you would put there, for your owner to check, such as their user name, the letters in the page's picture or one of the options.",
+          },
+          values: {
+            type: "array",
+            description:
+              "Of a multi_select, the options you would choose, for your owner to check.",
+            items: { type: "string" },
           },
         },
       },
@@ -52,29 +100,87 @@ export const FILL_ASK_PARAMETERS = {
   },
 } as const;
 
-function readField(value: unknown): FillField {
-  const { label, kind, value: prefilled } = isJsonObject(value) ? value : {};
-  if (typeof label !== "string" || label.trim() === "" || label.trim().length > MOST.label) {
+const oneLine = (value: string): string => value.trim().replaceAll(/\s+/g, " ");
+
+function readChoices(value: unknown, label: string): Array<string> {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`"${label}" needs options to choose from`);
+  }
+  const options = value.map((one: unknown) => {
+    if (typeof one !== "string" || one.trim() === "" || one.length > MOST.value) {
+      throw new Error(`each option of "${label}" is a text of at most ${MOST.value} characters`);
+    }
+    return oneLine(one);
+  });
+  if (new Set(options).size < options.length) {
+    throw new Error(`the options of "${label}" need to differ`);
+  }
+  return options;
+}
+
+function readField(given: unknown): FillField {
+  const { label: named, kind, options, value, values } = isJsonObject(given) ? given : {};
+  if (typeof named !== "string" || named.trim() === "" || named.trim().length > MOST.label) {
     throw new Error(`each field needs a label of at most ${MOST.label} characters`);
   }
+  const label = oneLine(named);
   const known = FILL_KINDS.find((one) => one === kind);
   if (known === undefined) {
     throw new Error(`a field's kind is ${FILL_KINDS.join(", ")}`);
   }
-  const field: FillField = { label: label.trim().replaceAll(/\s+/g, " "), kind: known };
-  if (prefilled === undefined) {
-    return field;
+  if (known !== "multi_select" && values !== undefined) {
+    throw new Error(`"${label}" is no multi_select, so it has no values`);
   }
-  if (isHidden(field)) {
-    throw new Error(`"${field.label}" is hidden from you, so it has no value`);
+  if (known === "select" || known === "multi_select") {
+    const choices = readChoices(options, label);
+    const choiceOf = (one: unknown): string => {
+      const choice =
+        typeof one === "string" ? choices.find((option) => option === oneLine(one)) : undefined;
+      if (choice === undefined) {
+        throw new Error(`what you would choose for "${label}" has to be one of its options`);
+      }
+      return choice;
+    };
+    if (known === "select") {
+      return {
+        label,
+        kind: known,
+        options: choices,
+        ...(value !== undefined && { value: choiceOf(value) }),
+      };
+    }
+    if (value !== undefined || (values !== undefined && !Array.isArray(values))) {
+      throw new Error(`"${label}" is a multi_select, so what you would choose is a list, values`);
+    }
+    const chosen = new Set((values ?? []).map(choiceOf));
+    return {
+      label,
+      kind: known,
+      options: choices,
+      ...(chosen.size > 0 && { values: choices.filter((one) => chosen.has(one)) }),
+    };
   }
-  if (typeof prefilled !== "string" || prefilled.length > MOST.value || /[\r\n]/.test(prefilled)) {
-    throw new Error(
-      `the value of "${field.label}" is one line of at most ${MOST.value} characters`,
-    );
+  if (options !== undefined) {
+    throw new Error(`"${label}" has options, so its kind is select or multi_select`);
   }
-  return { ...field, value: prefilled };
+  if (value === undefined) {
+    return { label, kind: known };
+  }
+  if (known !== "text") {
+    throw new Error(`"${label}" is hidden from you, so it has no value`);
+  }
+  if (typeof value !== "string" || value.length > MOST.value || /[\r\n]/.test(value)) {
+    throw new Error(`the value of "${label}" is one line of at most ${MOST.value} characters`);
+  }
+  return { label, kind: known, value };
 }
+
+const longestEntry = (field: FillField): ReadonlyArray<string> =>
+  field.kind === "multi_select"
+    ? field.options
+    : field.kind === "select"
+      ? field.options.toSorted((a, b) => b.length - a.length).slice(0, 1)
+      : ["x".repeat(MOST.value)];
 
 export function parseFillAsk(value: unknown): FillAsk {
   const { site, fields } = isJsonObject(value) ? value : {};
@@ -89,6 +195,12 @@ export function parseFillAsk(value: unknown): FillAsk {
   const names = read.map(({ label }) => onceName(label));
   if (new Set(names).size < names.length) {
     throw new Error("the fields of fill need labels that differ");
+  }
+  const longest = read.map((field) => filledLine(field, longestEntry(field))).join("\n");
+  if (longest.length > MOST_ANSWERED) {
+    throw new Error(
+      `the options of fill are too long: with all of a multi_select chosen, the answer has to fit ${MOST_ANSWERED} characters`,
+    );
   }
   return { site: host, fields: read };
 }

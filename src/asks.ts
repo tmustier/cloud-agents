@@ -6,7 +6,7 @@ import { parseSecretAsk } from "./secret-ask.ts";
 import type { SecretAsk } from "./secret-ask.ts";
 import { parseConnectAsk } from "./connect-ask.ts";
 import type { ConnectAsk } from "./connect-ask.ts";
-import { parseFillAsk } from "./fill-ask.ts";
+import { MOST_ANSWERED, parseFillAsk } from "./fill-ask.ts";
 import type { FillAsk } from "./fill-ask.ts";
 
 export type Shown = {
@@ -51,7 +51,7 @@ const MOST = {
   label: 60,
   about: 160,
   words: 300,
-  answer: 4000,
+  answer: MOST_ANSWERED,
 };
 
 type Files = ReadonlyMap<string, Shown>;

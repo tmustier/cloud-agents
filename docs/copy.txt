@@ -802,8 +802,8 @@ This sheet is empty.
 
 ## web/fill-card.tsx
 
-…: given for one use as …
-· from the agent, please check
+… · from the agent, please check
+· choose all that apply
 Fill in
 For ….… … Use the desktop instead
 Hidden fields are typed in once and deleted after 15 minutes. The agent can’t see them.

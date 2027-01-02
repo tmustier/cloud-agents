@@ -92,6 +92,7 @@ export const OPENED: ReadonlyArray<Written> = [
   { name: "Price of a plan", path: "/cost", open: press("ChatGPT plan") },
   { name: "Agents to search", path: "/a/century/agents", shows: ".started-row" },
   { name: "Chat with a form", path: "/a/fill", shows: ".questions" },
+  { name: "Chat with choices in a form", path: "/a/waiver", shows: ".chosen-from" },
 ];
 
 /** Every screen that stands by itself, and all that opens on one to be written in. */
