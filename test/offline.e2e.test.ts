@@ -66,7 +66,11 @@ const WAIT = { timeout: 90_000, interval: 40 };
  * a runner leaves a Worker that hasn't answered by the next ping, as one busy with a large file may not.
  */
 const QUICK_PINGS = { CLOUD_AGENTS_RUNNER_PING_MS: "3000" };
-/** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
+/**
+ * Has the time of a notice run out at the worst moment: as another has taken its place, right before React clears its
+ * timer. React does that in the same turn as it draws the other when something urgent is drawn along with it, which
+ * leaves a MutationObserver no moment in between: https://github.com/tmustier/cloud-agents/issues/33
+ */
 const EXPIRES_AS_REPLACED = `
   const { setTimeout: later, clearTimeout: forget } = window;
   const notice = () => document.querySelector(".toasts")?.textContent ?? "";
@@ -78,15 +82,14 @@ const EXPIRES_AS_REPLACED = `
     waiting.set(--held, { run, of: notice() });
     return held;
   };
-  window.clearTimeout = (timer) => void (waiting.delete(timer) || forget(timer));
-  new MutationObserver(() => {
-    for (const [timer, { run, of }] of waiting) {
-      if (notice() === "" || notice() === of) continue;
-      waiting.delete(timer);
-      window.replaced++;
-      run();
-    }
-  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  window.clearTimeout = (timer) => {
+    const one = waiting.get(timer);
+    if (one === undefined) return forget(timer);
+    waiting.delete(timer);
+    if (notice() === "" || notice() === one.of) return;
+    window.replaced++;
+    one.run();
+  };
 `;
 /** One word that no part of repeats, as a model that repeats itself is stopped. */
 const longWord = (length: number) =>
