@@ -200,6 +200,22 @@ const ready = async (screen: Opening) => {
   }
 };
 
+function reveal(target: HTMLElement) {
+  if (target.closest(".under-mouse")) {
+    target
+      .closest(".row")
+      ?.querySelector<HTMLAnchorElement>("a[data-agent]")
+      ?.focus({ preventScroll: true });
+  }
+  const item = target.closest(".under-mouse")?.parentElement ?? target;
+  const top = item.getBoundingClientRect().top;
+  item.scrollIntoView({ block: "center", behavior: "instant" });
+  const deltaY = top - item.getBoundingClientRect().top;
+  if (deltaY) {
+    item.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY }));
+  }
+}
+
 async function attempt({
   screen,
   steps,
@@ -220,6 +236,7 @@ async function attempt({
     const chosen = at();
     replaying = step.saved === true;
     if (chosen) {
+      reveal(chosen);
       press(chosen);
     }
     await pause(replaying ? LATER : QUIET);
@@ -244,16 +261,7 @@ async function attempt({
   if (!target) {
     throw new Error(`Missing ${next.label}`);
   }
-  if (target.closest(".under-mouse")) {
-    target
-      .closest(".row")
-      ?.querySelector<HTMLAnchorElement>("a[data-agent]")
-      ?.focus({ preventScroll: true });
-  }
-  (target.closest(".under-mouse")?.parentElement ?? target).scrollIntoView({
-    block: "center",
-    behavior: "instant",
-  });
+  reveal(target);
   const check = watch(target);
   const path = location.pathname;
   const discover = async () => {
