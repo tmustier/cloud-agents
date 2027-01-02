@@ -157,6 +157,7 @@ const callIds = new Set(events.filter((event) => event.type === "call").map((eve
 const waiters = new Set();
 
 function saveState() {
+  remember();
   writeFileSync(`${STATE_FILE}.new`, JSON.stringify(state));
   renameSync(`${STATE_FILE}.new`, STATE_FILE);
 }
@@ -189,7 +190,11 @@ async function copyMemory() {
   const place = join(".antigravity-bridge", "state.json");
   writeFileSync(
     join(stage, place),
-    JSON.stringify({ session, known: [...(known ?? []), { epoch: EPOCH, seq }] }),
+    JSON.stringify({
+      session,
+      known: [...(known ?? []), { epoch: EPOCH, seq }],
+      ...(state.given !== undefined && { given: state.given }),
+    }),
   );
   const own = existsSync(join(homedir(), folder)) ? ["-C", homedir(), folder] : [];
   // Files alone: a folder would bring its permissions to the home it is unpacked in.
@@ -425,6 +430,8 @@ let lastRequestAt = 0;
 let isCompacted = false;
 let lastUsed = null;
 let lastSize = null;
+/** The tools of each address the MCP server was given at, as agy lists a session's tools once, when it opens it. */
+const listings = new Map();
 let options = null;
 /** Whether the live session was given its model: agy may name one as current that it has not taken up yet. */
 let isModelGiven = false;
@@ -438,6 +445,25 @@ let activity = { kind: "idle" };
 const COLD_AFTER_MS = Number(process.env["BRIDGE_COLD_AFTER_MS"] ?? 30 * 60_000);
 // agent-default (not a user rule): 2027-01-02 — how much may be told of changes before the session takes them whole.
 const MOST_TOLD_BYTES = 16 * 1024;
+
+/**
+ * What the saved session was opened with and told of since, kept with it, so that another agy takes it up as it was:
+ * an agy that opens it with other instructions or tools reads all of the conversation anew.
+ */
+function remember() {
+  if (opened === null || told === null) {
+    return;
+  }
+  const { instructions, tools } = opened;
+  state.given = {
+    opened: { instructions, tools },
+    ...(told !== opened && {
+      told: { instructions: told.instructions, tools: told.tools, bytes: told.bytes },
+    }),
+    lastRequestAt: Math.max(lastRequestAt, state.given?.lastRequestAt ?? 0),
+    ...(isCompacted && { isCompacted: true }),
+  };
+}
 
 function currentRun() {
   return activity.kind === "starting" || activity.kind === "turn" ? activity.run : null;
@@ -495,6 +521,8 @@ const digestOf = (value) => createHash("sha256").update(JSON.stringify(value)).d
  * whose address changed (1.6.7; it ignores `notifications/tools/list_changed`). So the address names the tools.
  */
 function sessionParams(instructions, tools) {
+  const address = digestOf(tools).slice(0, 12);
+  listings.set(address, tools);
   const antigravity = { eagerMcpServers: [MCP_SERVER] };
   const canAppend = agy.capabilities._meta?.antigravity?.systemPrompt?.append === true;
   if (instructions !== undefined && canAppend) {
@@ -506,7 +534,7 @@ function sessionParams(instructions, tools) {
       {
         type: "http",
         name: MCP_SERVER,
-        url: `http://127.0.0.1:${PORT}/mcp?tools=${digestOf(tools).slice(0, 12)}`,
+        url: `http://127.0.0.1:${PORT}/mcp?tools=${address}`,
         headers: [{ name: "Authorization", value: `Bearer ${MCP_TOKEN}` }],
       },
     ],
@@ -606,20 +634,43 @@ function changesSince(before, instructions, tools) {
 }
 
 /** Why the session should take its instructions and tools whole now, as its cache is lost or soon will be anyway. */
-function takesChangesWhole(telling) {
-  if (isCompacted) {
+function takesChangesWhole(telling, since = { isCompacted, lastRequestAt, bytes: told.bytes }) {
+  if (since.isCompacted) {
     return "agy compacted the conversation";
   }
-  if (Date.now() - lastRequestAt > COLD_AFTER_MS) {
+  if (Date.now() - since.lastRequestAt > COLD_AFTER_MS) {
     return "its cache had gone cold";
   }
-  if (told.bytes + telling.bytes > MOST_TOLD_BYTES) {
+  if (since.bytes + telling.bytes > MOST_TOLD_BYTES) {
     return "the changes were too long to tell";
   }
   return undefined;
 }
 
 const configOf = (instructions, tools) => ({ instructions, tools, bytes: 0 });
+
+/**
+ * How to take the saved session up in a new agy: as it was opened, with what changed since told in front of the
+ * prompt, while its cache may still hold; or with all of it (`whole` says why). Undefined for a session saved before
+ * the bridge kept what it was given.
+ */
+function keptOpening(instructions, tools) {
+  const { given } = state;
+  if (given === undefined) {
+    return undefined;
+  }
+  const before = given.told ?? configOf(given.opened.instructions, given.opened.tools);
+  const telling = changesSince(before, instructions, tools);
+  if (telling === undefined) {
+    return { opened: given.opened, before };
+  }
+  const whole = takesChangesWhole(telling, {
+    isCompacted: given.isCompacted === true,
+    lastRequestAt: given.lastRequestAt ?? 0,
+    bytes: before.bytes,
+  });
+  return whole === undefined ? { opened: given.opened, before, telling } : { whole, telling };
+}
 const NO_SESSION = "this machine had none";
 
 /**
@@ -636,6 +687,7 @@ async function ensureSession(instructions, tools = state.tools, hasHistory = fal
     const whole = takesChangesWhole(telling);
     if (whole === undefined) {
       told = { instructions, tools, bytes: told.bytes + telling.bytes };
+      saveState();
       return {
         isNew: false,
         telling: [{ type: "text", text: telling.text }],
@@ -652,6 +704,7 @@ async function ensureSession(instructions, tools = state.tools, hasHistory = fal
       opened = configOf(instructions, tools);
       told = opened;
       isCompacted = false;
+      saveState();
       return {
         isNew: false,
         telling: [],
@@ -665,22 +718,45 @@ async function ensureSession(instructions, tools = state.tools, hasHistory = fal
   }
   const started = startedBecause ?? undefined;
   startedBecause = null;
-  const params = sessionParams(instructions, tools);
+  const kept = state.session === null ? undefined : keptOpening(instructions, tools);
+  const opening = kept?.opened ?? { instructions, tools };
   const why =
-    state.session === null ? (state.newBecause ?? NO_SESSION) : await reopenSession(params);
+    state.session === null
+      ? (state.newBecause ?? NO_SESSION)
+      : await reopenSession(sessionParams(opening.instructions, opening.tools));
   isCompacted = false;
-  opened = configOf(instructions, tools);
-  told = opened;
   if (why === undefined) {
     liveSession = state.session;
+    opened = configOf(opening.instructions, opening.tools);
+    const telling = kept?.telling;
+    told =
+      kept?.opened === undefined
+        ? opened
+        : telling === undefined
+          ? kept.before
+          : { instructions, tools, bytes: kept.before.bytes + telling.bytes };
+    saveState();
+    const changes = telling && {
+      changed: telling.changed,
+      ...(telling.where !== undefined && { where: telling.where }),
+      ...(kept?.opened === undefined ? { why: kept?.whole } : { bytes: telling.bytes }),
+    };
     return {
       isNew: false,
-      telling: [],
-      ...(started !== undefined && { session: { session: "resumed", agy: started } }),
+      telling: kept?.opened !== undefined && telling ? [{ type: "text", text: telling.text }] : [],
+      ...((started !== undefined || changes !== undefined) && {
+        session: {
+          session: "resumed",
+          ...(started !== undefined && { agy: started }),
+          ...changes,
+        },
+      }),
     };
   }
+  opened = configOf(instructions, tools);
+  told = opened;
   isModelGiven = false;
-  const made = await agy.request("session/new", params);
+  const made = await agy.request("session/new", sessionParams(instructions, tools));
   noteOptions(made);
   state.session = String(made.sessionId);
   delete state.newBecause;
@@ -1578,6 +1654,7 @@ function finish(run) {
     activity = { kind: "idle" };
   }
   run.end();
+  saveState();
   keepMemory();
 }
 
@@ -1909,7 +1986,7 @@ function callTool(params) {
   });
 }
 
-async function answerMcp(message) {
+async function answerMcp(message, tools) {
   if (!isObject(message) || typeof message.method !== "string") {
     return null;
   }
@@ -1929,7 +2006,7 @@ async function answerMcp(message) {
     case "ping":
       return reply({});
     case "tools/list":
-      return reply({ tools: state.tools });
+      return reply({ tools });
     case "tools/call": {
       const { text, content, isError } = await callTool(params);
       return reply({
@@ -1946,12 +2023,15 @@ async function answerMcp(message) {
   }
 }
 
-async function serveMcp(request, body) {
+async function serveMcp(request, body, address) {
   if (request.method !== "POST") {
     return { status: 405, headers: { allow: "POST" } };
   }
+  const tools = listings.get(address ?? "") ?? state.tools;
   const messages = Array.isArray(body) ? body : [body];
-  const answers = (await Promise.all(messages.map(answerMcp))).filter((answer) => answer !== null);
+  const answers = (await Promise.all(messages.map((message) => answerMcp(message, tools)))).filter(
+    (answer) => answer !== null,
+  );
   if (answers.length === 0) {
     return { status: 202 };
   }
@@ -2199,7 +2279,7 @@ async function route(request) {
     if (!hasToken(request, MCP_TOKEN)) {
       return { status: 401, json: { error: "This needs the MCP token" } };
     }
-    return serveMcp(request, await readJson(request));
+    return serveMcp(request, await readJson(request), url.searchParams.get("tools"));
   }
   if (!hasToken(request, TOKEN)) {
     return { status: 401, json: { error: "This needs the bridge's token" } };

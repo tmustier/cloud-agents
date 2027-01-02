@@ -86,7 +86,8 @@ environment on to `agy`, `HTTPS_PROXY` included. `BRIDGE_EPOCH` names this start
     turns begins with the compaction's request, `request: true, about: "compaction"`.
   - `session` `{ session, agy?, why?, changed?, where?, bytes? }`: what became of the session as the turn began, when
     it was more than going on. `resumed` by a new `agy`, which `agy` says why it was started (the bridge started, or
-    `agy exited (…)`); `new`, made anew and told the conversation so far, with `why`; `applied`, opened again in the
+    `agy exited (…)`), as it was opened, with `changed`, `where` and `bytes` when what changed since was told in front
+    of the prompt, or with `changed` and `why` when it took the changes whole; `new`, made anew and told the conversation so far, with `why`; `applied`, opened again in the
     same `agy` with new instructions or tools (`changed`), which makes it read all of the conversation anew, with
     `why`; `told`, changes told in front of the prompt instead, `bytes` long. `where` is the heading or tag of the part
     of the instructions that changed first. The first session of a conversation has none.
@@ -202,11 +203,21 @@ of 450,000 tokens booked 25 million. Messages of agy's turns before then are not
 
 Instructions and tools: a session keeps what it was opened with. Opening it again with other instructions or tools
 (`session/resume`, with the MCP server's address changed so that agy lists the tools again; it ignores
-`notifications/tools/list_changed`) makes agy read all of the conversation anew, and so did a new `agy` process in 2
-of 3 tries. So while agy made a request in the last 30 minutes, the bridge tells what changed in front of the next
-prompt: a unified diff of the instructions, and new tools to be called with `call_tool`. It opens the session again
-with all of it in the same `agy` once its cache would be gone anyway: after 30 minutes without a request, after a
-compaction, or once what it told passes 16 KB. Tools that `tool_search` loaded are not given to the session at all:
+`notifications/tools/list_changed`) makes agy read all of the conversation anew. So while agy made a request in the
+last 30 minutes, the bridge tells what changed in front of the next prompt: a unified diff of the instructions, and new
+tools to be called with `call_tool`. It opens the session again with all of it once its cache would be gone anyway:
+after 30 minutes without a request, after a compaction, or once what it told passes 16 KB. What the session was opened
+with and told since is kept in `state.json` and in its memory (`given`), so that a new `agy`, on the same machine or
+another, takes it up with exactly those and is told the rest the same way; the MCP server lists at each address the
+tools the session was opened with there.
+
+A new `agy` with the same session, instructions, tools and files reads all of it from the cache: 22 restarts of
+`agy acp` with `session/resume` on 2 January 2027 all did, 20 of them after 30 seconds to 10 minutes with the
+conversation alone, agy's home as a new machine has it, a new installation id or eager MCP tools, and 2 of a real
+agent's bridge after a stop of its machine. Until then the bridge opened a session taken up again
+with the instructions and tools of the turn, and 48% of requests after a machine stop of 5 to 30 minutes read nothing
+from the cache, against 7% where agy went on running. A change to a rule file that agy reads itself, such as
+`AGENTS.md` in the workspace, makes even a running `agy` read all of it anew. Tools that `tool_search` loaded are not given to the session at all:
 `agy` calls them with `call_tool`, as it learnt from the search's answer.
 
 Steering: each `POST /turns` in a running turn is one more `session/prompt`. The turn ends when `agy` has answered

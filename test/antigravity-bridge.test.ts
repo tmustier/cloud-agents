@@ -4,7 +4,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import errors from "./antigravity/agy-errors.json" with { type: "json" };
 import { bridge, folder, freePort, memoryStore, received } from "./antigravity/run-bridge.ts";
 
@@ -708,8 +708,8 @@ describe("the Antigravity bridge", () => {
       changed: ["instructions", "tools"],
       where: "<secrets>",
     });
-    // What the MCP server lists has the new tool, which call_tool calls.
-    expect(second[1]).toEqual({ type: "text", text: "tools: send_file, type_secret" });
+    // The session keeps the tools it was opened with, and is told of the new one, which call_tool calls.
+    expect(second[1]).toEqual({ type: "text", text: "tools: send_file" });
     const told = received(dir, "session/prompt").at(-1)?.params["prompt"];
     const text = JSON.stringify(told);
     expect(text).toContain("-None");
@@ -727,6 +727,92 @@ describe("the Antigravity bridge", () => {
     expect(JSON.stringify(received(dir, "session/prompt").at(-1)?.params["prompt"])).not.toContain(
       "changed since",
     );
+  });
+
+  it("takes a saved session up in a new agy as it was opened, and tells what changed since", async () => {
+    const dir = folder();
+    const first = await bridge(dir);
+    const before = "# Rules\nBe brief.\n\n<secrets>\nNone\n</secrets>";
+    await first.turn("one", [{ request: { input: 100, output: 1 } }], {
+      instructions: before,
+      tools: [TOOL],
+    });
+    const seen = (await first.untilEnd()).length;
+    await first.stopMachine();
+
+    const second = await bridge(dir);
+    const extra = { name: "type_secret", description: "Types a secret", inputSchema: {} };
+    const now = {
+      instructions: "# Rules\nBe brief.\n\n<secrets>\nCARD\n</secrets>",
+      tools: [TOOL, extra],
+    };
+    await second.turn("two", [{ tools: true }], now);
+    const events = without(await second.untilEnd(seen));
+    expect(events.slice(0, 2)).toEqual([
+      {
+        type: "session",
+        session: "resumed",
+        agy: "the bridge started",
+        changed: ["instructions", "tools"],
+        where: "<secrets>",
+        bytes: expect.any(Number),
+      },
+      { type: "text", text: "tools: send_file" },
+    ]);
+    const resumed = received(dir, "session/resume");
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]?.params["_meta"]).toMatchObject({
+      antigravity: { systemPrompt: { append: before } },
+    });
+    const told = JSON.stringify(received(dir, "session/prompt").at(-1)?.params["prompt"]);
+    expect(told).toContain("+CARD");
+    expect(told).toContain("type_secret: Types a secret");
+
+    await second.turn("three", "again", now);
+    const third = without(await second.untilEnd(seen + events.length));
+    expect(third.map(({ type }) => type)).toEqual(["text", "end"]);
+    expect(JSON.stringify(received(dir, "session/prompt").at(-1)?.params["prompt"])).not.toContain(
+      "changed since",
+    );
+  });
+
+  it("takes a session up on another machine as it was opened, or with its changes once its cache is cold", async () => {
+    const store = await memoryStore();
+    const dir = folder();
+    const first = await bridge(dir, store.env);
+    await first.turn("one", [{ request: { input: 100, output: 1 } }], {
+      instructions: "Secrets: none",
+      tools: [TOOL],
+    });
+    await first.untilEnd();
+    await vi.waitFor(() => expect(store.copies()).toBe(1), 5000);
+    await first.stopMachine();
+    store.replaceMachine(dir);
+
+    const second = await bridge(dir, store.env);
+    await second.turn("two", "same", { instructions: "Secrets: none", tools: [TOOL] });
+    const same = without(await second.untilEnd());
+    expect(same[0]).toEqual({ type: "session", session: "resumed", agy: "the bridge started" });
+    expect(received(dir, "session/resume").at(-1)?.params["_meta"]).toMatchObject({
+      antigravity: { systemPrompt: { append: "Secrets: none" } },
+    });
+    await vi.waitFor(() => expect(store.copies()).toBe(2), 5000);
+    await second.stopMachine();
+    store.replaceMachine(dir);
+
+    const cold = await bridge(dir, { ...store.env, BRIDGE_COLD_AFTER_MS: "0" });
+    await cold.turn("three", "changed", { instructions: "Secrets: CARD", tools: [TOOL] });
+    expect(without(await cold.untilEnd())[0]).toEqual({
+      type: "session",
+      session: "resumed",
+      agy: "the bridge started",
+      changed: ["instructions"],
+      where: "the start",
+      why: "its cache had gone cold",
+    });
+    expect(received(dir, "session/resume").at(-1)?.params["_meta"]).toMatchObject({
+      antigravity: { systemPrompt: { append: "Secrets: CARD" } },
+    });
   });
 
   it("opens the session again in the same agy with changes once its cache has gone cold or it compacted", async () => {

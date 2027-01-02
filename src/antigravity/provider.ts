@@ -156,11 +156,14 @@ function addPiUsage(a: Usage | undefined, b: Usage): Usage {
   };
 }
 
-const causeOf = ({ session, changed }: SessionEvent): RequestUsage["cause"] | undefined => {
+const causeOf = ({ session, changed, why }: SessionEvent): RequestUsage["cause"] | undefined => {
   if (session === "told") {
     return undefined;
   }
-  if (session === "applied") {
+  if (
+    session === "applied" ||
+    (session === "resumed" && changed !== undefined && why !== undefined)
+  ) {
     return changed?.includes("tools") === true ? "tools" : "instructions";
   }
   return "restarted";

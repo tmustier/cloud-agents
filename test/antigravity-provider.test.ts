@@ -527,6 +527,27 @@ describe("the Antigravity CLI as an agent's model", () => {
     ]);
   });
 
+  it("blames a restart for a cold request only when the session was taken up as it was", () => {
+    const notes: Array<AntigravityNote> = [];
+    const [model] = planModels({
+      models: [{ id: "deep", name: "Deep" }],
+      contextWindow: 1_048_576,
+    });
+    if (model === undefined) {
+      throw new Error("no model");
+    }
+    const stretch = new Stretch(model, { noted: (note) => notes.push(note) }, "e1");
+    const resumed = { type: "session", seq: 1, turn: "t", session: "resumed" } as const;
+    stretch.opened({ ...resumed, agy: "the bridge started", changed: ["tools"], bytes: 300 });
+    stretch.used({ inputTokens: 5000 }, true, 2);
+    stretch.opened({ ...resumed, seq: 3, changed: ["tools"], why: "its cache had gone cold" });
+    stretch.used({ inputTokens: 6000 }, true, 4);
+    expect(notes.map((note) => (note.kind === "session" ? note.first?.cause : note.kind))).toEqual([
+      "restarted",
+      "tools",
+    ]);
+  });
+
   it("notes a request that can't be true, and what the session it followed cost", async () => {
     const { say, notes, dir, bridge } = await agent();
     await say([{ request: { input: 100, output: 1 } }, { text: "hi" }]);
