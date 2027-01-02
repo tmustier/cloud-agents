@@ -30,6 +30,10 @@ of the `host-layer-spike` branch with its `hosts/node/trials` (Postgres, `lean.s
 Of the start, 66 ms before was a megabyte that the offline inbox filled as it loaded, and so was 1 MB of each heap
 before: production never had those. The times of five tool calls vary by 20 ms between runs.
 
+The production build loads 3.13 MB before the first answer instead of 7.32 MB. Cloudflare says how long a start took it
+at each deploy, and that varies twofold between deploys of the same code: over seven deploys of each to a test copy,
+148 to 356 ms with a median of 185 ms before, and 146 to 237 ms with a median of 157 ms after.
+
 What each cause held, in the heap with 8 agents at rest (Node, then workerd):
 
 | Cause | Fix | Node | workerd |
