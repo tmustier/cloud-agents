@@ -10455,12 +10455,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `[...document.querySelectorAll(".not-sent button")].some((one) => one.textContent === "${label}" && (one.click(), true))`,
         );
       await send("Start in the background");
-      await shows("Not sent: No room.");
+      await shows("Not sent No room.");
       await until(`location.pathname === "/new" && ${BOX}?.textContent === ""`);
       await press('a[data-agent^="starting-"]');
       await pressHere("Try again");
       await until("window.starts.length === 2");
-      await shows("Not sent: No room.");
+      await shows("Not sent No room.");
       await pressHere("Edit");
       await until(`${BOX}?.textContent === "Start in the background"`);
       expect((await page.run("starts[0].requestId === starts[1].requestId")).value).toBe(true);
@@ -11046,7 +11046,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await is("listening");
       await touch("pointerup", 200);
       await shows("Your task wasn’t sent: No room. It waits in Threads.");
-      await until(`${rowNamed("Mend the roof")}?.innerText.includes("Not sent: No room.")`);
+      await until(`${rowNamed("Mend the roof")}?.innerText.includes("Not sent No room.")`);
       await isGone();
       await page.run(`document.querySelector(".hold-new .new").click()`);
       await until(`${BOX}?.textContent === ""`);
@@ -11444,7 +11444,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await send(task);
         await until(isList);
         await goOn("refuse");
-        await until(`${rowNamed(task)}?.innerText.includes("Not sent: No room.")`);
+        await until(`${rowNamed(task)}?.innerText.includes("Not sent No room.")`);
       };
       const openRefused = async (task: string) => {
         await page.run(`${rowNamed(task)}.querySelector("a").click()`);
@@ -11478,8 +11478,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`location.assign("/archive")`);
       await press(".place .cloud-button");
       await press('.place-menu a[href="/"]');
-      await until(`${rowNamed("Refused two")}?.innerText.includes("Not sent: No room.")`);
-      await until(`${rowNamed("Refused three")}?.innerText.includes("Not sent: No room.")`);
+      await until(`${rowNamed("Refused two")}?.innerText.includes("Not sent No room.")`);
+      await until(`${rowNamed("Refused three")}?.innerText.includes("Not sent No room.")`);
       await openRefused("Refused three");
       await pressHere("Delete");
       await until(`${isList} && ${rowNamed("Refused three")} === undefined`);

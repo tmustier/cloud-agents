@@ -366,7 +366,7 @@ async function attempt({
     if (check.retryAsNew()) {
       go("/");
       await settle();
-      if (!(await until(() => document.body.innerText.includes("Not sent: "), 1000))) {
+      if (!(await until(() => document.body.innerText.includes("Not sent "), 1000))) {
         broken.push("the failed task was not in the list");
       }
     }

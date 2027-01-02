@@ -87,7 +87,7 @@ function staysPut(target: HTMLElement) {
 }
 
 /** A task that was refused is kept in the list, which a phone goes back to as it is sent. */
-const isInList = () => !pathIsNew() || document.body.innerText.includes("Not sent: ");
+const isInList = () => !pathIsNew() || document.body.innerText.includes("Not sent ");
 
 /** Compared both before and after the page is allowed to read what changed. */
 export function watch(target: HTMLElement) {
