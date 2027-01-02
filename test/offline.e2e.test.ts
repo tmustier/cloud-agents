@@ -13258,6 +13258,29 @@ await tools.bash({ command: "touch never.txt" });`),
     });
   });
 
+  it("leaves the focus in a sheet that opens while another slides out", async () => {
+    const { page, until, press, during } = await openPage("/new", { width: 402, height: 812 });
+    const sheets = `[...document.querySelectorAll(".sheet.picker")]`;
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('.start [aria-label="Project"]');
+      await until(`${sheets}.some((one) => one.contains(document.activeElement))`);
+      await page.paceAnimations(0.2);
+      await page.run(
+        `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await press('.start [aria-label="Model"]');
+      await until(`${sheets}.length === 2`);
+      await until(`${sheets}.length === 1`);
+      const { value } = await page.run(`(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const [sheet] = ${sheets};
+        return [sheet.querySelector(".name").textContent, sheet.contains(document.activeElement)];
+      })()`);
+      expect(value).toEqual(["Model", true]);
+    });
+  });
+
   /** Has the page call a stand-in for Codex Live, to which `window.speak(id)` says a task named `id`. */
   const LIVE_VOICE = `(() => {
     const microphone = new AudioContext().createMediaStreamDestination();

@@ -52,6 +52,7 @@ export function Picker({
   const narrow = useNarrow();
   const [isOpen, setOpen] = useState(false);
   const popup = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const writtenIn = useRef<HTMLElement>(undefined);
   const focusedAtPress = useRef<HTMLElement>(undefined);
   // A phone on its side has no room for a list above its keyboard.
@@ -79,6 +80,7 @@ export function Picker({
     }
   };
   const button = {
+    ref: trigger,
     "aria-label": label,
     className,
     // A press moves the focus to the button before the popup opens.
@@ -88,7 +90,17 @@ export function Picker({
     },
     children: opener,
   };
-  const finalFocus = () => writtenIn.current ?? true;
+  // Base UI calls this once the popup has slid out, and would take the focus from wherever it went meanwhile.
+  const finalFocus = () => {
+    const { activeElement } = document;
+    const hasMovedOn =
+      activeElement !== null &&
+      activeElement !== document.body &&
+      activeElement !== trigger.current &&
+      !activeElement.matches(".keyboard-hold") &&
+      popup.current?.contains(activeElement) !== true;
+    return hasMovedOn ? false : (writtenIn.current ?? true);
+  };
   const head = (name: ReactNode) => (
     <div className="picker-head">
       {name}
