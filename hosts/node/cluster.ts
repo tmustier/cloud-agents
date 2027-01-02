@@ -20,7 +20,7 @@ type Seen = { address: string; beat: number; at: number; isLeaving: boolean };
  * Who is there. Each server writes a sign of life to one log, and takes for silent whoever it saw none from for a
  * while, by its own clock. Being wrong about that costs a moment and no data: what an object stores decides who has it.
  */
-export async function servers(log: Log, self: Peer, ended: (why: Error) => void, isGone: (peer: Peer, signal: AbortSignal) => Promise<boolean>) {
+export async function servers(log: Log, self: Peer, ended: (why: Error) => void, ask: (peer: Peer, signal: AbortSignal) => Promise<"there" | "gone" | "no answer">) {
   const seen = new Map<string, Seen>();
   const gone = new Set<string>();
   const suspects = new Set<string>();
@@ -91,13 +91,34 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
   };
   await round();
   // Those that ended before this one started are found out now, and not by their silence.
-  await Promise.all(
-    [...seen].map(async ([id, { address }]) => {
-      if (id !== self.id && (await isGone({ id, address }, AbortSignal.timeout(SILENT_MS)))) {
-        suspects.add(id);
+  /**
+   * Asks a server directly. Its answer counts as a sign of life, so that a slow store, or a server too busy to write
+   * to it in time, is not taken for a dead one; and a refusal is sooner news than silence.
+   */
+  const asked = async (id: string, address: string) => {
+    const answer = await ask({ id, address }, AbortSignal.timeout(SILENT_MS));
+    const one = seen.get(id);
+    if (answer === "gone") {
+      suspects.add(id);
+    } else if (answer === "there" && one !== undefined) {
+      one.at = performance.now();
+    }
+    return answer;
+  };
+  await Promise.all([...seen].map(([id, { address }]) => id !== self.id && asked(id, address)));
+  void (async () => {
+    const asking = new Set<string>();
+    for (;;) {
+      await rest(BEAT_MS);
+      for (const [id, one] of seen) {
+        // agent-default (not a user rule): 2027-01-02 — a sign of life that is two beats late is asked after.
+        if (id !== self.id && !asking.has(id) && !one.isLeaving && !suspects.has(id) && one.address !== self.address && performance.now() - one.at > 2 * BEAT_MS) {
+          asking.add(id);
+          void asked(id, one.address).finally(() => asking.delete(id));
+        }
       }
-    }),
-  );
+    }
+  })();
   void (async () => {
     for (;;) {
       await rest(BEAT_MS);
@@ -146,9 +167,8 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
       if (peer.id === self.id || one === undefined || isSilent(peer.id, one)) {
         return peer.id === self.id;
       }
-      if (await isGone(peer, AbortSignal.timeout(SILENT_MS))) {
-        suspects.add(peer.id);
-        return false;
+      if ((await asked(peer.id, peer.address)) === "there") {
+        return true;
       }
       const now = seen.get(peer.id);
       return now !== undefined && !isSilent(peer.id, now);

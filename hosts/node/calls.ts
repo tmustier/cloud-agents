@@ -62,13 +62,14 @@ export const decoded = (bytes: Uint8Array): Call => {
 };
 
 /**
- * Whether `peer` is gone for certain: nobody listens at its address, or a server that came after it does. No answer in
- * time is no proof of that, as a busy server and one that is still starting give none either.
+ * What `peer` says when asked directly, without the store in between: `there`, or `gone` for certain (nobody listens
+ * at its address, or a server that came after it does). No answer is neither: a busy server and one that is still
+ * starting give none.
  */
-export const isGone = (peer: Peer, key: string, signal: AbortSignal): Promise<boolean> =>
+export const ask = (peer: Peer, key: string, signal: AbortSignal): Promise<"there" | "gone" | "no answer"> =>
   plainFetch(`${peer.address}/__host/alive`, { headers: { [KEY]: key }, signal }).then(
-    (answer) => answer.status === 204 && answer.headers.get("x-host-id") !== peer.id,
-    (error) => isRefused(error),
+    (answer) => (answer.status !== 204 ? "no answer" : answer.headers.get("x-host-id") === peer.id ? "there" : "gone"),
+    (error) => (isRefused(error) ? "gone" : "no answer"),
   );
 
 /** How many calls went to other servers, and how long they took together. */

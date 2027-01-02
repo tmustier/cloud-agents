@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { deserialize, serialize } from "node:v8";
 import { type Call, NotThere } from "./calls.ts";
@@ -352,6 +353,8 @@ export function pass(value: Any): Any {
     : value;
 }
 
+/** The object whose `blockConcurrencyWhile` the running code is part of. */
+const blocking = new AsyncLocalStorage<object>();
 /** With `HOST_SLOW_MS`, calls that took longer are logged with where the time went. */
 const SLOW_MS = Number(process.env["HOST_SLOW_MS"] ?? 0);
 const READS = /^\s*(SELECT|PRAGMA)\b/i;
@@ -676,8 +679,12 @@ export class ObjectHost {
           .finally(release);
       },
       blockConcurrencyWhile: (work: () => Promise<unknown>) => {
+        if (blocking.getStore() === live) {
+          // Called from work that blocks already, as Cloudflare allows: it runs as part of that.
+          return work();
+        }
         const release = storage.hold();
-        const done = live.ready.then(work);
+        const done = live.ready.then(() => blocking.run(live, work));
         live.ready = done;
         done.catch(abort).finally(release);
         return done;

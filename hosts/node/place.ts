@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as rest } from "node:timers/promises";
-import { callAt, hangUp, isGone, keyOf } from "./calls.ts";
+import { ask, callAt, hangUp, keyOf } from "./calls.ts";
 import { directory, fallsTo, servers } from "./cluster.ts";
 import { diskBlobs, diskObjects, wakesIn } from "./disk.ts";
 import { loggedObjects, type Peer } from "./logged.ts";
@@ -90,7 +90,7 @@ export async function place(
   };
   const logged = loggedObjects(join(folder, "objects"), log, self);
   const key = keyOf(state, env["STATE_SECRET"] ?? "", prefix);
-  const all = await servers(log, self, ended, (peer, signal) => isGone(peer, key, signal));
+  const all = await servers(log, self, ended, (peer, signal) => ask(peer, key, signal));
   const who = directory(log, self);
   const wakes = wakesIn(await logged.open(`wake/${self.id}`, ended));
   const others: Others = {
