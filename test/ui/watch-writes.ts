@@ -164,6 +164,14 @@ window.fetch = async (input, init = {}) => {
   }
 };
 
+const hasFadedIn = () =>
+  all("[role=alert], .notice, .failed, .toast, [role=status]")
+    .flatMap((notice) => notice.getAnimations())
+    .every(
+      ({ playState, effect }) =>
+        playState !== "running" || effect?.getComputedTiming().endTime === Infinity,
+    );
+
 async function settle(shows?: string) {
   if (
     !(await until(
@@ -351,6 +359,7 @@ async function attempt({
       await discover();
     }
   } else {
+    await until(hasFadedIn);
     const failures = check.failed(mode);
     const retry = all("[role=alert] button").find(
       (button) => button.textContent === "Try again" && drawn(button),
