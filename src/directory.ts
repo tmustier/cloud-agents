@@ -382,8 +382,17 @@ export class Directory extends DurableObject<Env> {
     return index.allOwnKnown() ? index.search(text, undefined, mayCorrect) : undefined;
   }
 
-  saidSince(after?: number): SaidPage {
-    return this.#index().since(after);
+  saidKnownSince(after?: number): SaidPage | undefined {
+    const index = this.#index();
+    return index.allOwnKnown() ? index.since(after) : undefined;
+  }
+
+  saidSince(after?: number, own?: ReadonlyArray<string>): SaidPage {
+    const index = this.#index();
+    if (own !== undefined) {
+      index.setOwn(own);
+    }
+    return index.since(after);
   }
 
   #index(): SaidIndex {

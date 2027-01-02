@@ -52,7 +52,6 @@ import { NO_PARENT_AGENT } from "./control";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
 import type { Search } from "./said";
-import type { SaidPage } from "./search-rank";
 import { isMonth, parsePrice } from "./bills";
 import { visibleMembers } from "./members";
 import { readMailEdit } from "./mail-edit";
@@ -1650,14 +1649,50 @@ async function answerApi(
       parts.length === 2
     ) {
       const after = countOf(url.searchParams.get("after") ?? undefined);
+      const compact = url.searchParams.get("compact") === "1";
       const index = exports.Directory.getByName(searchNameForOwner(owner));
+      const respond = (page: {
+        said: ReadonlyArray<ReadonlyArray<string | number | null>>;
+        more: boolean;
+      }) => {
+        if (!compact) {
+          return json(page);
+        }
+        const agents: Array<string> = [];
+        const agentIdx = new Map<string, number>();
+        const rows = page.said.map((row) => {
+          const agentId = typeof row[1] === "string" ? row[1] : "";
+          let idx = agentIdx.get(agentId);
+          if (idx === undefined) {
+            idx = agents.length;
+            agentIdx.set(agentId, idx);
+            agents.push(agentId);
+          }
+          return [row[0], idx, row[2], row[3], row[4], row[5]] as const;
+        });
+        return json({ agents, rows, more: page.more });
+      };
       try {
-        return json(await index.saidSince(after));
+        const known = await index.saidKnownSince(after);
+        if (known !== undefined) {
+          return respond(known);
+        }
+        return respond(await index.saidSince(after, await control.threadIds(owner)));
       } catch (error) {
-        if (!missingMethod(error, "saidSince")) {
+        if (missingMethod(error, "saidKnownSince")) {
+          try {
+            return respond(await index.saidSince(after));
+          } catch (fallbackError) {
+            if (!missingMethod(fallbackError, "saidSince")) {
+              throw fallbackError;
+            }
+            return respond({ said: [], more: false });
+          }
+        }
+        if (!missingMethod(error, "saidSince") && !missingMethod(error, "threadIds")) {
           throw error;
         }
-        return json({ said: [], more: false } satisfies SaidPage);
+        return respond({ said: [], more: false });
       }
     }
     if (

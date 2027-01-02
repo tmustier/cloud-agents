@@ -13581,6 +13581,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.until(
         `document.querySelector('.palette [aria-label="Said in"] a[href^="/a/${id}#m"]') !== null`,
       );
+      // Device search can already show the hit before the 150 ms server search settles; wait for the combined request too.
+      await phone.until(
+        `document.querySelector('.palette [role="status"]')?.textContent !== "Searching"`,
+      );
       expect((await phone.page.run("window.searches")).value).toEqual([
         "/api/search?q=sundew&tasks=include",
       ]);

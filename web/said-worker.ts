@@ -1,69 +1,81 @@
-import type { Found } from "../src/said.ts";
-import type { SaidPage } from "../src/search-rank.ts";
-import type { SaidAnswer, SaidAsk, SaidThrough } from "./said-protocol.ts";
+import type { SaidPage, SaidRow } from "../src/search-rank.ts";
+import type { SaidAnswer, SaidAsk } from "./said-protocol.ts";
 import { SaidStore } from "./said-store.ts";
-import { lettersOf, SaidTexts } from "./said-texts.ts";
+import { buildSegment, mergeSegments, segmentBuffers } from "./said-texts.ts";
+
+// agent-default (not a user rule): 2027-01-02 — compact stored binary segments once this many accumulate so queries stay O(1) segments.
+const COMPACT_SEGMENTS = 6;
 
 /** The page names its worker after the owner whose threads it is for. */
 const store = SaidStore.open(self.name);
-let loaded: { texts: SaidTexts; through: number | undefined } | undefined;
 
-async function load() {
-  if (loaded === undefined) {
-    const texts = new SaidTexts();
-    const { parts, through } = await (await store).all();
-    for (const { rows, letters } of parts) {
-      texts.add(rows, letters);
-    }
-    loaded = { texts, through };
-  }
-  return loaded;
-}
-
-async function add(after: number | undefined, page: string): Promise<SaidThrough> {
+/** Decodes either legacy `SaidPage` (`said: SaidRow[]`) or compact dictionary-encoded `SaidPage` (`agents: string[]`, `rows`). */
+function decodePage(raw: string) {
   // oxlint-disable-next-line typescript/no-unsafe-assignment -- The text is what the Worker's typed handler just made.
-  const { said, more }: SaidPage = JSON.parse(page);
-  const rows = said.map(
-    ([id, agentId, entry, part, at, text]) =>
-      [id, agentId, entry, part, at, text.normalize("NFC")] as const,
-  );
-  const through = rows.at(-1)?.[0];
-  if (through === undefined) {
-    return { through: after, more: false };
+  const parsed: SaidPage & {
+    agents?: Array<string>;
+    rows?: Array<readonly [number, number, number, number | null, number, string]>;
+  } = JSON.parse(raw);
+  if (parsed.agents !== undefined && parsed.rows !== undefined) {
+    const { agents, rows: compact } = parsed;
+    const rows: Array<SaidRow> = [];
+    for (const r of compact) {
+      rows.push([r[0], agents[r[1]] ?? "", r[2], r[3], r[4], r[5]]);
+    }
+    return { rows, more: parsed.more };
   }
-  const letters = rows.map(([, , , , , text]) => lettersOf(text));
-  if (loaded?.through === after) {
-    loaded?.texts.add(rows, letters);
-    loaded &&= { ...loaded, through };
-  }
-  const chars = rows.reduce((sum, [, , , , , text]) => sum + text.length, 0);
-  await (await store).add(after, through, { rows, letters, chars });
-  return { through, more };
+  return { rows: parsed.said, more: parsed.more };
 }
 
-async function valueOf(ask: SaidAsk): Promise<SaidThrough | Array<Found> | undefined> {
+async function handle(ask: SaidAsk): Promise<{ answer: SaidAnswer; transfer: Array<ArrayBuffer> }> {
+  const db = await store;
   switch (ask.kind) {
+    case "boot": {
+      const { segments, through } = await db.all();
+      const transfer = segments.flatMap(segmentBuffers);
+      return { answer: { kind: "snapshot", segments, through }, transfer };
+    }
     case "through":
-      return { through: loaded ? loaded.through : await (await store).through(), more: true };
-    case "load":
-      await load();
-      return undefined;
-    case "add":
-      return add(ask.after, ask.page);
-    case "search":
-      return (await load()).texts.search(ask.query);
+      return { answer: { kind: "through", through: await db.through() }, transfer: [] };
+    case "add": {
+      const { rows, more } = decodePage(ask.page);
+      const through = rows.at(-1)?.[0];
+      if (through === undefined) {
+        return {
+          answer: { kind: "delta", segment: undefined, through: ask.after, more: false },
+          transfer: [],
+        };
+      }
+      const segment = buildSegment(rows);
+      const segmentCount = await db.add(ask.after, through, segment);
+      if ((!more && segmentCount > 1) || segmentCount >= COMPACT_SEGMENTS) {
+        const all = await db.all();
+        if (all.through === through && all.segments.length > 1) {
+          const compacted = mergeSegments(all.segments);
+          if (await db.replace(through, compacted)) {
+            return {
+              answer: { kind: "delta", segment: undefined, compacted, through, more },
+              transfer: segmentBuffers(compacted),
+            };
+          }
+        }
+      }
+      return {
+        answer: { kind: "delta", segment, through, more },
+        transfer: segmentBuffers(segment),
+      };
+    }
   }
 }
 
 let before = Promise.resolve();
 addEventListener("message", ({ data }: MessageEvent<SaidAsk>) => {
   before = before.then(async () => {
-    let answer: SaidAnswer;
     try {
-      answer = { kind: "done", value: await valueOf(data) };
+      const { answer, transfer } = await handle(data);
+      postMessage(answer, { transfer });
     } catch (error) {
-      answer = { kind: "failed", why: String(error) };
+      postMessage({ kind: "failed", why: String(error) } satisfies SaidAnswer);
     }
-    postMessage(answer);
   });
 });

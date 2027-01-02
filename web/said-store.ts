@@ -1,17 +1,13 @@
-import type { SaidRow } from "../src/search-rank.ts";
+import type { SaidSegment } from "./said-texts.ts";
 
-/** What was said, on this device: in the order it was said, each part after the one before. */
+/** What was said, on this device, stored as immutable flat typed-array inverted-index segments. */
 export const SAID_STORE = "said";
-const PARTS = "parts";
+const SEGMENTS = "segments";
 const ABOUT = "about";
+const DB_VERSION = 2;
 
-export type Part = { rows: Array<SaidRow>; letters: Array<string>; chars: number };
-/** Of whom it is, and which parts belong together: storage that was emptied meanwhile has none. */
+/** Of whom it is, and which segment keys belong together: storage that was emptied meanwhile has none. */
 type About = { owner: string; first: number; last: number; through: number };
-
-// agent-default (not a user rule): 2027-01-02 — how much of it a device keeps, and how much goes in one part, which is written anew as it grows.
-const KEPT_CHARS = 14_000_000;
-const PART_CHARS = 1_000_000;
 
 const isAbout = (value: unknown): value is About =>
   value !== null &&
@@ -25,16 +21,25 @@ const isAbout = (value: unknown): value is About =>
   "through" in value &&
   typeof value.through === "number";
 
-const isPart = (value: unknown): value is Part =>
+const isSegment = (value: unknown): value is SaidSegment =>
   value !== null &&
   typeof value === "object" &&
-  "rows" in value &&
-  Array.isArray(value.rows) &&
-  "letters" in value &&
-  Array.isArray(value.letters) &&
-  value.rows.length === value.letters.length &&
-  "chars" in value &&
-  typeof value.chars === "number";
+  "docCount" in value &&
+  typeof value.docCount === "number" &&
+  "agentDocStart" in value &&
+  ArrayBuffer.isView(value.agentDocStart) &&
+  "textBytes" in value &&
+  ArrayBuffer.isView(value.textBytes) &&
+  "vocabBytes" in value &&
+  ArrayBuffer.isView(value.vocabBytes) &&
+  "prefix2" in value &&
+  ArrayBuffer.isView(value.prefix2) &&
+  "postBytes" in value &&
+  ArrayBuffer.isView(value.postBytes) &&
+  "denseSlot" in value &&
+  ArrayBuffer.isView(value.denseSlot) &&
+  "denseBits" in value &&
+  ArrayBuffer.isView(value.denseBits);
 
 const answer = <T>(request: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -61,10 +66,20 @@ export class SaidStore {
   }
 
   static async open(owner: string): Promise<SaidStore> {
-    const request = indexedDB.open(SAID_STORE, 1);
+    const request = indexedDB.open(SAID_STORE, DB_VERSION);
     request.addEventListener("upgradeneeded", () => {
-      request.result.createObjectStore(PARTS);
-      request.result.createObjectStore(ABOUT);
+      const db = request.result;
+      if (db.objectStoreNames.contains("parts")) {
+        db.deleteObjectStore("parts");
+      }
+      if (!db.objectStoreNames.contains(SEGMENTS)) {
+        db.createObjectStore(SEGMENTS);
+      }
+      if (!db.objectStoreNames.contains(ABOUT)) {
+        db.createObjectStore(ABOUT);
+      } else {
+        request.transaction?.objectStore(ABOUT).clear();
+      }
     });
     return new SaidStore(await answer(request), owner);
   }
@@ -79,56 +94,67 @@ export class SaidStore {
     return (await this.#about(this.#db.transaction(ABOUT)))?.through;
   }
 
-  async all(): Promise<{ parts: Array<Part>; through: number | undefined }> {
-    const transaction = this.#db.transaction([ABOUT, PARTS]);
+  async all(): Promise<{ segments: Array<SaidSegment>; through: number | undefined }> {
+    const transaction = this.#db.transaction([ABOUT, SEGMENTS]);
     const about = await this.#about(transaction);
     if (about === undefined) {
-      return { parts: [], through: undefined };
+      return { segments: [], through: undefined };
     }
     const range = IDBKeyRange.bound(about.first, about.last);
-    const kept: Array<unknown> = await answer(transaction.objectStore(PARTS).getAll(range));
-    const parts = kept.filter(isPart);
-    return parts.length === about.last - about.first + 1
-      ? { parts, through: about.through }
-      : { parts: [], through: undefined };
+    const kept: Array<unknown> = await answer(transaction.objectStore(SEGMENTS).getAll(range));
+    const segments = kept.filter(isSegment);
+    return segments.length === about.last - about.first + 1
+      ? { segments, through: about.through }
+      : { segments: [], through: undefined };
   }
 
-  /** Adds what came after message `after`, unless another tab has done so meanwhile. */
-  async add(after: number | undefined, through: number, next: Part): Promise<void> {
-    const transaction = this.#db.transaction([ABOUT, PARTS], "readwrite");
+  /** Appends a new binary segment after `after` (unless another tab has moved `through` meanwhile). Returns segment count. */
+  async add(after: number | undefined, through: number, next: SaidSegment): Promise<number> {
+    const transaction = this.#db.transaction([ABOUT, SEGMENTS], "readwrite");
     const done = finished(transaction);
-    const store = transaction.objectStore(PARTS);
+    const store = transaction.objectStore(SEGMENTS);
     const about = await this.#about(transaction);
+    let count = 0;
     if (after === undefined) {
       store.clear();
       store.put(next, 1);
       transaction
         .objectStore(ABOUT)
         .put({ owner: this.#owner, first: 1, last: 1, through } satisfies About, ABOUT);
+      count = 1;
     } else if (about?.through === after) {
-      let { first, last } = about;
-      const before: unknown = await answer(store.get(last));
-      if (isPart(before) && before.chars + next.chars <= PART_CHARS) {
-        store.put(
-          {
-            rows: [...before.rows, ...next.rows],
-            letters: [...before.letters, ...next.letters],
-            chars: before.chars + next.chars,
-          } satisfies Part,
-          last,
-        );
-      } else {
-        last += 1;
-        store.put(next, last);
-        if ((last - first) * PART_CHARS > KEPT_CHARS) {
-          store.delete(first);
-          first += 1;
-        }
-      }
+      const last = about.last + 1;
+      store.put(next, last);
       transaction
         .objectStore(ABOUT)
-        .put({ owner: this.#owner, first, last, through } satisfies About, ABOUT);
+        .put({ owner: this.#owner, first: about.first, last, through } satisfies About, ABOUT);
+      count = last - about.first + 1;
+    } else if (about !== undefined) {
+      count = about.last - about.first + 1;
     }
     await done;
+    return count;
+  }
+
+  /** Replaces all stored segments with one compacted segment when `through` still matches. */
+  async replace(expectedThrough: number, compacted: SaidSegment): Promise<boolean> {
+    const transaction = this.#db.transaction([ABOUT, SEGMENTS], "readwrite");
+    const done = finished(transaction);
+    const about = await this.#about(transaction);
+    let replaced = false;
+    if (about?.through === expectedThrough) {
+      const store = transaction.objectStore(SEGMENTS);
+      store.clear();
+      store.put(compacted, 1);
+      transaction
+        .objectStore(ABOUT)
+        .put(
+          { owner: this.#owner, first: 1, last: 1, through: expectedThrough } satisfies About,
+          ABOUT,
+        );
+      replaced = true;
+    }
+    await done;
+    return replaced;
   }
 }

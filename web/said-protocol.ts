@@ -1,18 +1,23 @@
-import type { Found } from "../src/said.ts";
+import type { SaidSegment } from "./said-texts.ts";
 
 /** What the page asks of `said-worker.ts`. */
 export type SaidAsk =
-  /** The last message on the device. */
+  /** Loads all stored binary segments from IndexedDB and transfers them to the page. */
+  | { kind: "boot" }
+  /** Returns the latest stored message id without loading segments. */
   | { kind: "through" }
-  /** Has all of it in memory, so that a search finds it there. */
-  | { kind: "load" }
-  /** Keeps a `SaidPage` of what came after message `after`. */
-  | { kind: "add"; after: number | undefined; page: string }
-  | { kind: "search"; query: string };
+  /** Indexes a `SaidPage` of what came after message `after`, persists it, and transfers the new segment. */
+  | { kind: "add"; after: number | undefined; page: string };
 
-/** The last message it has now, and whether the server has more. */
-export type SaidThrough = { through: number | undefined; more: boolean };
-/** One answer to each, in the order they were asked. */
+/** One answer to each request, in the order they were asked. */
 export type SaidAnswer =
-  | { kind: "done"; value: SaidThrough | Array<Found> | undefined }
+  | { kind: "snapshot"; segments: Array<SaidSegment>; through: number | undefined }
+  | { kind: "through"; through: number | undefined }
+  | {
+      kind: "delta";
+      segment: SaidSegment | undefined;
+      compacted?: SaidSegment | undefined;
+      through: number | undefined;
+      more: boolean;
+    }
   | { kind: "failed"; why: string };

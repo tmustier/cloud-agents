@@ -1,23 +1,46 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { Found } from "../src/said.ts";
 import { api } from "./api.ts";
 import { note } from "./note.ts";
 import { ownerSignal, session } from "./owner.ts";
-import type { SaidAnswer, SaidAsk, SaidThrough } from "./said-protocol.ts";
+import type { SaidAnswer, SaidAsk } from "./said-protocol.ts";
+import { SaidTexts } from "./said-texts.ts";
 
 const STORE = "said";
-// agent-default (not a user rule): 2027-01-02 — how long the page has been open before it gets what was said since the last visit, and how long all of it stays in memory after a search.
-const SETTLED_MS = 5000;
-const MEMORY_MS = 60_000;
+// agent-default (not a user rule): 2027-01-02 — terminate the idle sync worker thread while keeping the binary index in memory.
+const WORKER_IDLE_MS = 10_000;
+
+const engine = new SaidTexts();
+let engineVersion = 0;
+let booted = false;
+let knownThrough: number | undefined;
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  engineVersion += 1;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+const getVersion = (): number => engineVersion;
 
 type Waiting = {
-  resolve: (value: Extract<SaidAnswer, { kind: "done" }>["value"]) => void;
+  resolve: (value: SaidAnswer) => void;
   reject: (error: Error) => void;
 };
 type Helper = { worker: Worker; waiting: Array<Waiting> };
 let helper: Helper | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-function end(why: string): void {
+function endWorker(why: string): void {
+  clearTimeout(idleTimer);
+  idleTimer = undefined;
   const ended = helper;
   helper = undefined;
   ended?.worker.terminate();
@@ -26,7 +49,18 @@ function end(why: string): void {
   }
 }
 
-function start(): Helper | undefined {
+function scheduleWorkerIdle(): void {
+  clearTimeout(idleTimer);
+  if (getting === undefined && booting === undefined && helper !== undefined) {
+    idleTimer = setTimeout(() => {
+      if (getting === undefined && booting === undefined) {
+        endWorker("Idle");
+      }
+    }, WORKER_IDLE_MS);
+  }
+}
+
+function startWorker(): Helper | undefined {
   const owner = session?.owner;
   if (helper !== undefined || owner === undefined || ownerSignal.aborted) {
     return helper;
@@ -40,44 +74,93 @@ function start(): Helper | undefined {
   });
   const started: Helper = { worker, waiting: [] };
   worker.addEventListener("message", ({ data }: MessageEvent<SaidAnswer>) => {
-    if (data.kind === "done") {
-      started.waiting.shift()?.resolve(data.value);
-    } else if (helper === started) {
-      // iOS can end the connection to its storage while the app is in the background; only a new one works after that.
-      end(data.why);
+    if (data.kind === "failed") {
+      if (helper === started) {
+        // iOS can end the connection to its storage while the app is in the background; only a new one works after that.
+        endWorker(data.why);
+      }
+      return;
     }
+    started.waiting.shift()?.resolve(data);
   });
   worker.addEventListener("error", ({ message }) => {
     if (helper === started) {
-      end(message);
+      endWorker(message);
     }
   });
   helper = started;
   return started;
 }
 
-async function ask(question: SaidAsk): Promise<Extract<SaidAnswer, { kind: "done" }>["value"]> {
-  const started = start();
+async function ask(question: SaidAsk): Promise<SaidAnswer | undefined> {
+  const started = startWorker();
   if (started === undefined) {
     return undefined;
   }
+  clearTimeout(idleTimer);
   return new Promise((resolve, reject) => {
     started.waiting.push({ resolve, reject });
     started.worker.postMessage(question);
   });
 }
 
-const throughOf = (value: Awaited<ReturnType<typeof ask>>): SaidThrough | undefined =>
-  Array.isArray(value) ? undefined : value;
-
+let booting: Promise<void> | undefined;
 let getting: Promise<void> | undefined;
 
+async function bootIndex(): Promise<void> {
+  if (booted) {
+    return;
+  }
+  const answer = await ask({ kind: "boot" });
+  if (answer?.kind === "snapshot") {
+    engine.setSegments(answer.segments);
+    knownThrough = answer.through;
+    booted = true;
+    if (answer.segments.length > 0) {
+      notify();
+    }
+  }
+}
+
+function ensureBooted(): Promise<void> {
+  if (booted) {
+    return Promise.resolve();
+  }
+  booting ??= bootIndex()
+    .catch((error: unknown) => note("said not kept", { why: String(error) }))
+    .finally(() => {
+      booting = undefined;
+      scheduleWorkerIdle();
+    });
+  return booting;
+}
+
 async function getNew(): Promise<void> {
-  let at = throughOf(await ask({ kind: "through" }));
-  while (at?.more === true) {
-    const after = at.through;
+  await ensureBooted();
+  let after = knownThrough;
+  if (after === undefined && !booted) {
+    const answer = await ask({ kind: "through" });
+    if (answer?.kind === "through") {
+      after = answer.through;
+    }
+  }
+  let more = true;
+  while (more && !ownerSignal.aborted) {
     const page = await api.saidAfter(after, ownerSignal);
-    at = throughOf(await ask({ kind: "add", after, page }));
+    const answer = await ask({ kind: "add", after, page });
+    if (answer?.kind !== "delta") {
+      break;
+    }
+    if (answer.compacted !== undefined) {
+      engine.setSegments([answer.compacted]);
+      notify();
+    } else if (answer.segment !== undefined) {
+      engine.addSegment(answer.segment);
+      notify();
+    }
+    knownThrough = answer.through;
+    after = answer.through;
+    more = answer.more;
   }
 }
 
@@ -87,75 +170,45 @@ function refresh(): void {
     .catch((error: unknown) => note("said not kept", { why: String(error) }))
     .finally(() => {
       getting = undefined;
-      rest();
+      scheduleWorkerIdle();
     });
 }
 
-let resting: ReturnType<typeof setTimeout> | undefined;
-let isSearching = false;
-function rest(): void {
-  clearTimeout(resting);
-  if (!isSearching) {
-    resting = setTimeout(() => {
-      if (getting === undefined) {
-        end("No search");
-      }
-    }, MEMORY_MS);
-  }
-}
-
-/** Keeps on the device what was said in the owner's own threads, for the next search. */
+/** Keeps on the device what was said in the owner's own threads, loaded off-thread immediately after first paint. */
 export function useSaidKept(isReady: boolean): void {
   useEffect(() => {
     if (!isReady) {
       return undefined;
     }
-    const settled = setTimeout(refresh, SETTLED_MS);
-    return () => clearTimeout(settled);
+    const frame = requestAnimationFrame(() => {
+      void ensureBooted().then(() => refresh());
+    });
+    return () => cancelAnimationFrame(frame);
   }, [isReady]);
 }
 
 const NOTHING: ReadonlyArray<Found> = [];
 
-/** What was said in the owner's own threads, found on the device while the server still searches. Mounted while Search is open. */
+/** What was said in the owner's own threads, found synchronously on the device in ~0.2 ms while the server still searches. */
 export function useSaidHere(query: string): ReadonlyArray<Found> {
-  const [last, setLast] = useState({ query: "", found: NOTHING });
+  const version = useSyncExternalStore(subscribe, getVersion);
   useEffect(() => {
-    isSearching = true;
-    clearTimeout(resting);
-    ask({ kind: "load" }).catch(() => {});
     refresh();
-    return () => {
-      isSearching = false;
-      rest();
-    };
   }, []);
-  useEffect(() => {
-    if (query === "") {
-      return undefined;
+  return useMemo(() => {
+    if (query === "" || version < 0) {
+      return NOTHING;
     }
-    let isWanted = true;
-    const show = (found: ReadonlyArray<Found>) => {
-      if (isWanted) {
-        setLast({ query, found });
-      }
-    };
-    ask({ kind: "search", query }).then(
-      (found) => show(Array.isArray(found) ? found : NOTHING),
-      () => show(NOTHING),
-    );
-    return () => {
-      isWanted = false;
-    };
-  }, [query]);
-  // The answer to the next letter comes within a frame or two; without the last one, the list would blink at each.
-  return query !== "" && (query.startsWith(last.query) || last.query.startsWith(query))
-    ? last.found
-    : NOTHING;
+    return engine.search(query);
+  }, [query, version]);
 }
 
 ownerSignal.addEventListener("abort", () => {
-  end("Signed out");
+  endWorker("Signed out");
+  engine.clear();
+  booted = false;
+  knownThrough = undefined;
+  notify();
   if (typeof indexedDB !== "undefined") {
     indexedDB.deleteDatabase(STORE);
   }

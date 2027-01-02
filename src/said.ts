@@ -1,13 +1,7 @@
 import { withoutEnvelope, writtenBy } from "../clients/pi-roam/shared/chat-model.ts";
-import {
-  ASKED_WEIGHT,
-  EXCERPT_WORDS,
-  HALF_AS_MUCH_MS,
-  MOST_FOUND,
-  rowKey,
-  searchedWords,
-} from "./search-rank.ts";
+import { ASKED_WEIGHT, HALF_AS_MUCH_MS, MOST_FOUND, rowKey, searchedWords } from "./search-rank.ts";
 import type { SaidPage, SaidRow } from "./search-rank.ts";
+import { excerptOf, formsOf, lettersOf } from "./search-excerpt.ts";
 import { lettersApart, plain, startsOf, wordsOf } from "./search-words.ts";
 import type { Sql } from "./sql";
 import type { TimelineEntry } from "./timeline";
@@ -46,9 +40,8 @@ const TWO_WRONG = 8;
 // agent-default (not a user rule): 2026-12-30 — messages that have a word before another is corrected to it, as others are typos too.
 const COMMON = 3;
 // agent-default (not a user rule): 2027-01-02 — how much of what was said a device gets at first, the newest, and in one answer.
-const DEVICE_CHARS = 12_000_000;
-const PAGE_CHARS = 1_000_000;
-const CUT = "\u0001";
+const DEVICE_CHARS = 100_000_000;
+const PAGE_CHARS = 4_000_000;
 
 /**
  * What of `entries` was said here first. Tool calls, their results and thoughts are not said, and a child's report is
@@ -81,7 +74,18 @@ export function saidIn(entries: ReadonlyArray<TimelineEntry>): Array<Said> {
 }
 
 const phrase = (word: string) => `"${word.replaceAll('"', '""')}"*`;
-const anyForm = (word: string) => `(${startsOf(word).map(phrase).join(" OR ")})`;
+const anyForm = (word: string) => {
+  const starts = startsOf(word);
+  const [first, second] = starts;
+  const pruned =
+    starts.length === 2 &&
+    first !== undefined &&
+    second !== undefined &&
+    first.toLowerCase().startsWith(second.toLowerCase())
+      ? [second]
+      : starts;
+  return `(${pruned.map(phrase).join(" OR ")})`;
+};
 
 /** `text` for FTS5's MATCH, where each word may also be the start of one; undefined when it has no word. */
 export function matchOf(text: string): string | undefined {
@@ -97,6 +101,7 @@ type VocabTerm = { term: string; doc: number; order: number };
 export class SaidIndex {
   readonly #sql: Sql;
   #allOwnKnown: boolean | undefined;
+  #ownTableReady = false;
   #vocabulary: Map<number, Array<VocabTerm>> | undefined;
 
   constructor(sql: Sql) {
@@ -107,6 +112,9 @@ export class SaidIndex {
     sql.exec(`CREATE TABLE IF NOT EXISTS said_agents (
       agent_id TEXT PRIMARY KEY, count INTEGER NOT NULL, first_entry INTEGER NOT NULL,
       is_own INTEGER) WITHOUT ROWID`);
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS said_own (id INTEGER PRIMARY KEY, chars INTEGER NOT NULL) WITHOUT ROWID",
+    );
     const columns = sql.exec<{ name: string }>("PRAGMA table_info(said_agents)").toArray();
     if (!columns.some(({ name }) => name === "is_own")) {
       sql.exec("ALTER TABLE said_agents ADD COLUMN is_own INTEGER");
@@ -130,7 +138,7 @@ export class SaidIndex {
 
   /** Adds messages; those it has already count once. `isOwn` records whether the agent is a root thread. */
   add(agentId: string, messages: ReadonlyArray<Said>, isOwn?: boolean): void {
-    let addedCount = 0;
+    const addedRows: Array<readonly [number, number]> = [];
     let minEntry = Number.POSITIVE_INFINITY;
     for (const { entry, part, at, text } of messages) {
       const added = this.#sql
@@ -146,13 +154,13 @@ export class SaidIndex {
         .toArray()[0];
       if (added !== undefined) {
         this.#sql.exec("INSERT INTO said_words (rowid, text) VALUES (?, ?)", added.id, text);
-        addedCount += 1;
+        addedRows.push([added.id, text.length]);
         if (entry < minEntry) {
           minEntry = entry;
         }
       }
     }
-    if (addedCount > 0) {
+    if (addedRows.length > 0) {
       const row = this.#sql
         .exec<{ is_own: number | null }>(
           `INSERT INTO said_agents (agent_id, count, first_entry, is_own) VALUES (?, ?, ?, ?)
@@ -162,12 +170,16 @@ export class SaidIndex {
              is_own = COALESCE(excluded.is_own, is_own)
            RETURNING is_own`,
           agentId,
-          addedCount,
+          addedRows.length,
           minEntry,
           isOwn === undefined ? null : isOwn ? 1 : 0,
         )
         .toArray()[0];
-      if (row?.is_own === null) {
+      if (row?.is_own === 1) {
+        for (const [id, chars] of addedRows) {
+          this.#sql.exec("INSERT OR IGNORE INTO said_own (id, chars) VALUES (?, ?)", id, chars);
+        }
+      } else if (row?.is_own === null) {
         this.#allOwnKnown = false;
       } else if (this.#allOwnKnown === false && isOwn !== undefined) {
         this.#allOwnKnown = undefined;
@@ -179,49 +191,88 @@ export class SaidIndex {
         isOwn ? 1 : 0,
         agentId,
       );
+      if (isOwn) {
+        this.#sql.exec(
+          "INSERT OR IGNORE INTO said_own (id, chars) SELECT id, LENGTH(text) FROM said WHERE agent_id = ?",
+          agentId,
+        );
+      }
       if (this.#allOwnKnown === false) {
         this.#allOwnKnown = undefined;
       }
     }
   }
 
+  #ensureOwnTable(): void {
+    if (this.#ownTableReady) {
+      return;
+    }
+    const hasOwnRow = this.#sql.exec("SELECT 1 FROM said_own LIMIT 1").toArray().length > 0;
+    if (!hasOwnRow) {
+      this.#sql.exec(
+        `INSERT OR IGNORE INTO said_own (id, chars)
+         SELECT said.id, LENGTH(said.text)
+         FROM said
+         JOIN said_agents sa ON sa.agent_id = said.agent_id
+         WHERE sa.is_own = 1`,
+      );
+    }
+    this.#ownTableReady = true;
+  }
+
   /** What was said in the root threads after message `after`, or else the newest that a device keeps, in pages. */
   since(after?: number, most = DEVICE_CHARS, page = PAGE_CHARS): SaidPage {
-    const own = "said JOIN said_agents sa ON sa.agent_id = said.agent_id WHERE sa.is_own = 1";
+    this.#ensureOwnTable();
     let from = after ?? 0;
     if (after === undefined) {
       let left = most;
-      for (const { id, size } of this.#sql.exec<{ id: number; size: number }>(
-        `SELECT said.id, LENGTH(said.text) AS size FROM ${own} ORDER BY said.id DESC`,
+      for (const { id, chars } of this.#sql.exec<{ id: number; chars: number }>(
+        "SELECT id, chars FROM said_own ORDER BY id DESC",
       )) {
-        left -= size;
+        left -= chars;
         if (left < 0) {
           from = id;
           break;
         }
       }
     }
-    const said: Array<SaidRow> = [];
     let left = page;
-    for (const { id, agent_id, entry, part, at, text } of this.#sql.exec<{
-      id: number;
-      agent_id: string;
-      entry: number;
-      part: number | null;
-      at: number;
-      text: string;
-    }>(
-      `SELECT said.id, said.agent_id, said.entry, said.part, said.at, said.text
-       FROM ${own} AND said.id > ? ORDER BY said.id`,
+    let toId = from;
+    let more = false;
+    for (const { id, chars } of this.#sql.exec<{ id: number; chars: number }>(
+      "SELECT id, chars FROM said_own WHERE id > ? ORDER BY id",
       from,
     )) {
       if (left <= 0) {
-        return { said, more: true };
+        more = true;
+        break;
       }
-      left -= text.length;
-      said.push([id, agent_id, entry, part, at, text]);
+      left -= chars;
+      toId = id;
     }
-    return { said, more: false };
+    if (toId === from) {
+      return { said: [], more: false };
+    }
+    const said: Array<SaidRow> = this.#sql
+      .exec<{
+        id: number;
+        agent_id: string;
+        entry: number;
+        part: number | null;
+        at: number;
+        text: string;
+      }>(
+        `SELECT said.id, said.agent_id, said.entry, said.part, said.at, said.text
+         FROM said_own
+         JOIN said ON said.id = said_own.id
+         WHERE said_own.id > ? AND said_own.id <= ?
+         ORDER BY said_own.id`,
+        from,
+        toId,
+      )
+      .toArray()
+      .map(({ id, agent_id, entry, part, at, text }) => [id, agent_id, entry, part, at, text]);
+    return { said, more };
   }
 
   /** Whether every indexed agent already has its root-thread ownership (`is_own`) recorded. */
@@ -238,6 +289,7 @@ export class SaidIndex {
   setOwn(own: ReadonlyArray<string>): void {
     if (own.length === 0) {
       this.#sql.exec("UPDATE said_agents SET is_own = 0 WHERE is_own IS NOT 0");
+      this.#sql.exec("DELETE FROM said_own");
     } else {
       this.#sql.exec(
         `WITH own_ids(id) AS (SELECT value FROM json_each(?))
@@ -246,8 +298,17 @@ export class SaidIndex {
          WHERE is_own IS NOT CASE WHEN agent_id IN (SELECT id FROM own_ids) THEN 1 ELSE 0 END`,
         JSON.stringify(own),
       );
+      this.#sql.exec("DELETE FROM said_own");
+      this.#sql.exec(
+        `INSERT INTO said_own (id, chars)
+         SELECT said.id, LENGTH(said.text)
+         FROM said
+         JOIN said_agents sa ON sa.agent_id = said.agent_id
+         WHERE sa.is_own = 1`,
+      );
     }
     this.#allOwnKnown = true;
+    this.#ownTableReady = true;
   }
 
   /**
@@ -403,6 +464,7 @@ export class SaidIndex {
     if (hits.length === 0) {
       return [];
     }
+    const forms = words.map(formsOf);
     const rows = this.#sql
       .exec<{
         id: number;
@@ -410,15 +472,11 @@ export class SaidIndex {
         entry: number;
         part: number | null;
         at: number;
-        excerpt: string;
+        text: string;
       }>(
-        `SELECT said.id, said.agent_id, said.entry, said.part, said.at,
-           snippet(said_words, 0, ?2, ?2, '…', ?3) AS excerpt
-         FROM said_words JOIN said ON said.id = said_words.rowid
-         WHERE said_words MATCH ?1 AND said_words.rowid IN (SELECT value FROM json_each(?4))`,
-        words.map(anyForm).join(" OR "),
-        CUT,
-        EXCERPT_WORDS,
+        `SELECT id, agent_id, entry, part, at, text
+         FROM said
+         WHERE id IN (SELECT value FROM json_each(?1))`,
         JSON.stringify(hits.map(({ id }) => id)),
       )
       .toArray();
@@ -432,7 +490,7 @@ export class SaidIndex {
               agentId: row.agent_id,
               row: rowKey(row.entry, row.part),
               at: row.at,
-              excerpt: row.excerpt.split(CUT),
+              excerpt: excerptOf(row.text, lettersOf(row.text), forms),
             },
           ];
     });

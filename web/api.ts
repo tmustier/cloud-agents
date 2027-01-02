@@ -622,8 +622,8 @@ export const api = {
     ),
   /** A `SaidPage` as it came, which the page only hands on. */
   saidAfter: async (after: number | undefined, signal: AbortSignal): Promise<string> => {
-    const from = after === undefined ? "" : `?after=${after}`;
-    return (await call(`/search/said${from}`, { signal })).text();
+    const query = after === undefined ? "?compact=1" : `?after=${after}&compact=1`;
+    return (await call(`/search/said${query}`, { signal })).text();
   },
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (

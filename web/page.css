@@ -9421,7 +9421,89 @@ button.number {
   }
 }
 
+.palette-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-control-gap-large);
+  inline-size: 100%;
+  padding-block: calc(
+    var(--semantic-dimension-space-control-padding-block-small) -
+      var(--semantic-dimension-border-width-default)
+  );
+  padding-inline: calc(
+    var(--semantic-dimension-space-control-padding-inline-small) -
+      var(--semantic-dimension-border-width-default)
+  );
+  border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+  background: var(--semantic-color-background-fill-secondary);
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-primary);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .palette-trigger:hover {
+    background: var(--semantic-color-background-fill-secondary-hover);
+  }
+}
+
+.palette-trigger:focus-visible {
+  border-color: var(--semantic-color-focus-ring);
+  outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+  outline-offset: 0;
+}
+
+.palette-trigger-icon {
+  display: inline-flex;
+  flex: none;
+  inline-size: var(--semantic-dimension-size-icon);
+  block-size: var(--semantic-dimension-size-icon);
+  color: var(--semantic-color-icon-secondary);
+}
+
+.palette-trigger-icon > svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.palette-trigger-label {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-trigger-shortcut {
+  display: inline-flex;
+  flex: none;
+}
+
+@media (hover: none) {
+  .palette-trigger-shortcut {
+    display: none;
+  }
+}
+
+.palette-backdrop {
+  position: fixed;
+  z-index: var(--semantic-number-layer-overlay);
+  inset: 0;
+  background: var(--semantic-color-background-backdrop);
+}
+
 .palette {
+  position: fixed;
+  z-index: var(--semantic-number-layer-overlay);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  inset-block-start: var(--semantic-dimension-space-padding-xxxx-large);
+  inset-inline: var(--semantic-dimension-space-padding-medium);
+  margin-inline: auto;
+  max-inline-size: var(--semantic-dimension-size-max-width-modal);
   max-block-size: min(
     var(--semantic-dimension-size-max-height-search-dialog),
     calc(
@@ -9429,6 +9511,51 @@ button.number {
         var(--semantic-dimension-space-padding-medium)
     )
   );
+  border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+  border-radius: var(--round-card);
+  background: var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-popup);
+  color: var(--semantic-color-text-primary);
+  font: var(--semantic-typography-ui-primary);
+  outline: 0;
+  overflow: hidden;
+  contain: layout style;
+}
+
+.palette-results {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block: var(--semantic-dimension-space-padding-medium);
+}
+
+.palette-list {
+  display: grid;
+  gap: var(--semantic-dimension-space-gap-small);
+  margin: 0;
+  padding: var(--semantic-dimension-space-padding-medium);
+  outline: 0;
+}
+
+.palette-list:empty {
+  display: none;
+}
+
+.palette-option {
+  display: grid;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  padding: var(--semantic-dimension-space-padding-large);
+  border: 0;
+  border-radius: var(--round-small);
+  background: transparent;
+  color: var(--semantic-color-text-primary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.palette-option[data-highlighted] {
+  background: var(--semantic-color-background-fill-ghost-neutral-active);
 }
 
 @media (width < 860px), (height < 500px) {
@@ -9449,7 +9576,7 @@ button.number {
   }
 
   /* What shows around the keyboard is no list that a finger could move. */
-  [role="presentation"]:has(~ .palette) {
+  .palette-backdrop {
     background: var(--semantic-color-background-canvas);
   }
 

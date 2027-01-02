@@ -1,17 +1,26 @@
 import { reveal } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { SearchDialog } from "@earendil-works/elanor-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
-import { flushSync } from "react-dom";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { useMatching } from "./matching.ts";
 import { useSwipedResults } from "./swipe-results.ts";
 import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { parentOf } from "../clients/pi-roam/shared/agent-tree.ts";
-import { hasWords, plain } from "../src/search-words.ts";
+import { compileWords, hasCompiledWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
 import { go, MODELS_PATH, newIn, useClosedByBack, useNarrow } from "./hooks.ts";
-import { holdKeyboard } from "./keyboard.ts";
+import { SearchIcon } from "./icons.tsx";
 import { note } from "./note.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
@@ -32,11 +41,19 @@ import type { Command } from "./suggestions.tsx";
 // agent-default (not a user rule): 2026-12-26 — agents offered before anything is typed.
 const RECENT = 5;
 
-const palette = SearchDialog.createHandle();
+let paletteIsOpen = false;
+let setPaletteOpen: ((open: boolean) => void) | undefined;
+let returnFocusTo: HTMLElement | null = null;
 
 export function closeSearch(): void {
-  if (palette.isOpen) {
-    palette.close();
+  if (paletteIsOpen) {
+    paletteIsOpen = false;
+    setPaletteOpen?.(false);
+    const restore = returnFocusTo;
+    returnFocusTo = null;
+    if (restore !== null && restore.isConnected) {
+      restore.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -121,6 +138,15 @@ const ALWAYS: ReadonlyArray<Command> = [
   },
 ];
 
+type IndexedCommand = { readonly command: Command; readonly search: string };
+
+const indexCommand = (command: Command): IndexedCommand => ({
+  command,
+  search: plain(`${command.label} ${command.name}`),
+});
+
+const ALWAYS_INDEXED: ReadonlyArray<IndexedCommand> = ALWAYS.map(indexCommand);
+
 /** Each part of the settings, once something is typed. */
 const SETTINGS: ReadonlyArray<Command> = Object.entries(SETTINGS_PARTS).map(([part, title]) => ({
   name: `settings ${part}`,
@@ -128,21 +154,85 @@ const SETTINGS: ReadonlyArray<Command> = Object.entries(SETTINGS_PARTS).map(([pa
   run: () => go(`/settings/${part}`),
 }));
 
+const SETTINGS_INDEXED: ReadonlyArray<IndexedCommand> = SETTINGS.map(indexCommand);
+
+const eachByAgents = new WeakMap<ReadonlyArray<AgentRow>, Array<IndexedCommand>>();
+
 /** A new agent in each project of the list, by the project it was last asked something in. */
-function newInEach(agents: ReadonlyArray<AgentRow>): Array<Command> {
-  const projects = new Map<string, string>();
-  for (const { project, access, archivedAt } of agents.toSorted(
-    (a, b) => (b.askedAt ?? b.createdAt) - (a.askedAt ?? a.createdAt),
-  )) {
+function newInEach(agents: ReadonlyArray<AgentRow>): Array<IndexedCommand> {
+  const cached = eachByAgents.get(agents);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const projects = new Map<string, { name: string; latest: number }>();
+  for (const { project, access, archivedAt, askedAt, createdAt } of agents) {
     if (project !== undefined && access === undefined && archivedAt === undefined) {
-      projects.set(project.id, project.name);
+      const at = askedAt ?? createdAt;
+      const existing = projects.get(project.id);
+      if (existing === undefined || at > existing.latest) {
+        projects.set(project.id, { name: project.name, latest: at });
+      }
     }
   }
-  return [...projects].map(([id, name]) => ({
-    name: `new-in ${id}`,
-    label: `New agent in ${name}`,
-    run: () => go(newIn(id)),
-  }));
+  const result = [...projects]
+    .sort((a, b) => b[1].latest - a[1].latest)
+    .map(([id, { name }]) =>
+      indexCommand({
+        name: `new-in ${id}`,
+        label: `New agent in ${name}`,
+        run: () => go(newIn(id)),
+      }),
+    );
+  eachByAgents.set(agents, result);
+  return result;
+}
+
+const knownByAgents = new WeakMap<ReadonlyArray<AgentRow>, Map<string, AgentRow>>();
+
+function knownOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentRow> {
+  const cached = knownByAgents.get(agents);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const map = new Map<string, AgentRow>();
+  for (const agent of agents) {
+    map.set(agent.id, agent);
+  }
+  knownByAgents.set(agents, map);
+  return map;
+}
+
+const topRecentByAgents = new WeakMap<ReadonlyArray<AgentRow>, Array<AgentRow>>();
+
+/** Top RECENT+1 active root threads by updatedAt in O(N) without sorting all agents. */
+function recentOf(agents: ReadonlyArray<AgentRow>, selected: string | undefined): Array<AgentRow> {
+  let top = topRecentByAgents.get(agents);
+  if (top === undefined) {
+    const cap = RECENT + 1;
+    top = [];
+    for (const agent of agents) {
+      if (agent.archivedAt !== undefined || agent.parentId !== undefined) {
+        continue;
+      }
+      const tail = top[cap - 1];
+      if (top.length < cap || (tail !== undefined && agent.updatedAt > tail.updatedAt)) {
+        let pos = top.length === cap ? cap - 1 : top.length;
+        while (pos > 0) {
+          const prev = top[pos - 1];
+          if (prev === undefined || agent.updatedAt <= prev.updatedAt) {
+            break;
+          }
+          top[pos] = prev;
+          pos -= 1;
+        }
+        top[pos] = agent;
+      }
+    }
+    topRecentByAgents.set(agents, top);
+  }
+  return selected === undefined
+    ? top.slice(0, RECENT)
+    : top.filter((agent) => agent.id !== selected).slice(0, RECENT);
 }
 
 /** The commands that a held key runs again. */
@@ -168,11 +258,7 @@ function toRun(event: KeyboardEvent): (() => void) | undefined {
     if (event.repeat) {
       return nothing;
     }
-    return palette.isOpen
-      ? () => palette.close()
-      : maySearch(focus)
-        ? () => palette.open(null)
-        : nothing;
+    return paletteIsOpen ? closeSearch : maySearch(focus) ? openSearch : nothing;
   }
   const commands = [...offeredNow(), ...ALWAYS];
   const held = commands.find(({ name }) => {
@@ -221,6 +307,11 @@ function onEscape(event: KeyboardEvent): void {
   if (event.key !== "Escape" || event.defaultPrevented) {
     return;
   }
+  if (paletteIsOpen) {
+    event.preventDefault();
+    closeSearch();
+    return;
+  }
   const focus = focusOf(document);
   if (focus === "message" || focus === "empty message") {
     document.querySelector<HTMLElement>(":focus")?.blur();
@@ -229,20 +320,25 @@ function onEscape(event: KeyboardEvent): void {
 
 export function SearchTrigger() {
   return (
-    <SearchDialog.Trigger
-      handle={palette}
-      className="search only-wide"
-      shortcut={<KeysView keys={OPEN} />}
-      onClick={holdKeyboard}
-    >
-      Search
-    </SearchDialog.Trigger>
+    <button type="button" className="search only-wide palette-trigger" onClick={openSearch}>
+      <span className="palette-trigger-icon" aria-hidden="true">
+        <SearchIcon />
+      </span>
+      <span className="palette-trigger-label">Search</span>
+      <span className="palette-trigger-shortcut" aria-hidden="true">
+        <KeysView keys={OPEN} />
+      </span>
+    </button>
   );
 }
 
 /** A phone opens its keyboard only for a field that takes the focus during the press. */
 export function openSearch(): void {
-  flushSync(() => palette.open(null));
+  if (!paletteIsOpen) {
+    returnFocusTo = document.querySelector<HTMLElement>(":focus");
+    paletteIsOpen = true;
+    flushSync(() => setPaletteOpen?.(true));
+  }
   document.querySelector<HTMLElement>(".palette input")?.focus({ preventScroll: true });
 }
 
@@ -254,9 +350,17 @@ export function Palette({
   agents: ReadonlyArray<AgentRow>;
   selected: string | undefined;
 }) {
-  const [text, setText] = useState("");
-  const narrow = useNarrow();
+  const [isOpen, setIsOpen] = useState(false);
   useClosedByBack(closeSearch);
+  useLayoutEffect(() => {
+    setPaletteOpen = setIsOpen;
+    return () => {
+      if (setPaletteOpen === setIsOpen) {
+        setPaletteOpen = undefined;
+      }
+      paletteIsOpen = false;
+    };
+  }, []);
   useEffect(() => {
     window.addEventListener("keydown", onKey, { capture: true });
     window.addEventListener("keydown", onEscape);
@@ -268,42 +372,28 @@ export function Palette({
   return (
     <>
       <AllKeys />
-      <SearchDialog.Root
-        handle={palette}
-        onOpenChangeComplete={(isOpen) => {
-          if (!isOpen) {
-            setText("");
-          }
-        }}
-      >
-        <SearchDialog.Popup
-          aria-label="Search"
-          className="palette"
-          value={text}
-          onValueChange={setText}
-        >
-          <SearchDialog.Form onSubmit={(event) => event.preventDefault()}>
-            <SearchDialog.Input
-              placeholder={narrow ? "Search" : "Search agents, actions and what was said"}
-            />
-            <SearchDialog.Close aria-label="Close search" />
-          </SearchDialog.Form>
-          <Results agents={agents} selected={selected} query={text.trim()} />
-        </SearchDialog.Popup>
-      </SearchDialog.Root>
+      {isOpen && createPortal(<OpenPalette agents={agents} selected={selected} />, document.body)}
     </>
   );
 }
 
-function Results({
+type VisibleEntry =
+  | { readonly kind: "agent"; readonly id: string; readonly path: string; readonly other: Other }
+  | { readonly kind: "action"; readonly id: string; readonly action: Command };
+
+function OpenPalette({
   agents,
   selected,
-  query,
 }: {
   agents: ReadonlyArray<AgentRow>;
   selected: string | undefined;
-  query: string;
 }) {
+  const baseId = useId();
+  const listId = `${baseId}-list`;
+  const [text, setText] = useState("");
+  const query = text.trim();
+  const narrow = useNarrow();
+  const now = useMinute();
   const offers = useOffers();
   const {
     matches,
@@ -314,48 +404,64 @@ function Results({
   } = useMatching(agents, query, true);
   const here = useSaidHere(query);
   const words = corrected ?? query;
-  const narrow = useNarrow();
-  const each = useMemo(() => newInEach(agents), [agents]);
-  const offered = new Set(offers.map(({ label }) => label));
-  const actions = [
-    ...offers,
-    ...ALWAYS,
-    ...(query === "" ? [] : [...SETTINGS, ...each.filter(({ label }) => !offered.has(label))]),
-  ].filter(
-    ({ label, name }) =>
-      !(narrow && REPEATED.has(name)) &&
-      (query === "" || hasWords(plain(`${label} ${name}`), words)),
-  );
-  const named = useMemo(
-    () =>
+  const compiled = useMemo(() => (words === "" ? [] : compileWords(words)), [words]);
+  const indexedOffers = useMemo(() => offers.map(indexCommand), [offers]);
+  const actions = useMemo(() => {
+    const offered = new Set(offers.map(({ label }) => label));
+    const pool =
       query === ""
-        ? agents
-            .filter(
-              (agent) =>
-                agent.archivedAt === undefined &&
-                agent.parentId === undefined &&
-                agent.id !== selected,
-            )
-            .toSorted((a, b) => b.updatedAt - a.updatedAt)
-            .slice(0, RECENT)
-        : agents
-            .filter((agent) => hasWords(plainName(agent), words))
-            .toSorted(
-              (a, b) => Number(isHelper(a)) - Number(isHelper(b)) || b.updatedAt - a.updatedAt,
-            ),
-    [agents, selected, query, words],
-  );
-  const known = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
+        ? [...indexedOffers, ...ALWAYS_INDEXED]
+        : [
+            ...indexedOffers,
+            ...ALWAYS_INDEXED,
+            ...SETTINGS_INDEXED,
+            ...newInEach(agents).filter(({ command: { label } }) => !offered.has(label)),
+          ];
+    const result: Array<Command> = [];
+    for (const entry of pool) {
+      if (narrow && REPEATED.has(entry.command.name)) {
+        continue;
+      }
+      if (query === "" || hasCompiledWords(entry.search, compiled)) {
+        result.push(entry.command);
+      }
+    }
+    return result;
+  }, [agents, offers, indexedOffers, query, narrow, compiled]);
+  const recent = useMemo(() => recentOf(agents, selected), [agents, selected]);
+  const named = useMemo(() => {
+    if (query === "") {
+      return recent;
+    }
+    if (compiled.length === 0) {
+      return [];
+    }
+    const matched: Array<AgentRow> = [];
+    for (const agent of agents) {
+      if (hasCompiledWords(plainName(agent), compiled)) {
+        matched.push(agent);
+      }
+    }
+    matched.sort((a, b) => Number(isHelper(a)) - Number(isHelper(b)) || b.updatedAt - a.updatedAt);
+    return matched;
+  }, [agents, recent, query, compiled]);
+  const known = knownOf(agents);
   const [said, helpers] = useMemo(() => {
     const shown = new Set(named);
-    const others: Array<Other> = [...here, ...found].flatMap((one) => {
-      const agent = known.get(one.agentId);
-      if (agent === undefined || shown.has(agent)) {
-        return [];
+    const others: Array<Other> = [];
+    const appendFound = (
+      list: ReadonlyArray<{ agentId: string; row?: string; at: number; excerpt?: Array<string> }>,
+    ) => {
+      for (const one of list) {
+        const agent = known.get(one.agentId);
+        if (agent !== undefined && !shown.has(agent)) {
+          shown.add(agent);
+          others.push({ agent, ...one });
+        }
       }
-      shown.add(agent);
-      return [{ agent, ...one }];
-    });
+    };
+    appendFound(here);
+    appendFound(found);
     // The answer puts them in another order, which would move what a finger is on its way to.
     if (!isSearching) {
       for (const agent of matches) {
@@ -364,90 +470,323 @@ function Results({
         }
       }
     }
-    return [
-      others.filter(({ agent }) => !isHelper(agent)),
-      others.filter(({ agent }) => isHelper(agent)),
-    ];
+    const ownList: Array<Other> = [];
+    const helperList: Array<Other> = [];
+    for (const item of others) {
+      if (isHelper(item.agent)) {
+        helperList.push(item);
+      } else {
+        ownList.push(item);
+      }
+    }
+    return [ownList, helperList] as const;
   }, [known, named, here, found, matches, isSearching]);
+
   const count = named.length + actions.length + said.length + helpers.length;
   const list = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
   useSwipedResults(list);
   const [shown, show] = useState({ query, rows: BATCH });
-  if (shown.query !== query) {
-    show({ query, rows: BATCH });
+  const visibleRows = shown.query === query ? shown.rows : BATCH;
+  const hasMore = count > visibleRows;
+  const [highlight, setHighlight] = useState({ query, index: 0 });
+
+  const drawn = <T,>(rows: ReadonlyArray<T>, before: number) =>
+    rows.slice(0, Math.max(0, visibleRows - before));
+
+  const namedDrawn = drawn(named, 0);
+  const actionsDrawn = drawn(actions, named.length);
+  const saidDrawn = drawn(said, named.length + actions.length);
+  const helpersDrawn = drawn(helpers, named.length + actions.length + said.length);
+
+  const entries: Array<VisibleEntry> = [];
+  for (const agent of namedDrawn) {
+    entries.push({
+      kind: "agent",
+      id: `${baseId}-o${entries.length}`,
+      path: `/a/${agent.id}`,
+      other: { agent, at: agent.updatedAt },
+    });
   }
+  for (const action of actionsDrawn) {
+    entries.push({ kind: "action", id: `${baseId}-o${entries.length}`, action });
+  }
+  for (const other of saidDrawn) {
+    entries.push({
+      kind: "agent",
+      id: `${baseId}-o${entries.length}`,
+      path: `/a/${other.agent.id}${other.row === undefined ? "" : `#m${other.row}`}`,
+      other,
+    });
+  }
+  for (const other of helpersDrawn) {
+    entries.push({
+      kind: "agent",
+      id: `${baseId}-o${entries.length}`,
+      path: `/a/${other.agent.id}${other.row === undefined ? "" : `#m${other.row}`}`,
+      other,
+    });
+  }
+
+  const activeIndex =
+    entries.length === 0
+      ? -1
+      : highlight.query === query
+        ? Math.min(Math.max(0, highlight.index), entries.length - 1)
+        : 0;
+  const activeId = activeIndex >= 0 ? entries[activeIndex]?.id : undefined;
+
+  const pagingRef = useRef({ query, count, visibleRows });
+  const highlightRef = useRef({ query, activeIndex });
+  useLayoutEffect(() => {
+    pagingRef.current = { query, count, visibleRows };
+    highlightRef.current = { query, activeIndex };
+  }, [query, count, visibleRows, activeIndex]);
+
   useEffect(() => {
-    const root = list.current;
-    if (count <= shown.rows || root === null) {
+    const sentinel = moreRef.current;
+    if (!hasMore || sentinel === null) {
       return undefined;
     }
-    const next = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        show({ query, rows: shown.rows + BATCH });
-      }
-    });
-    for (const row of [...root.querySelectorAll("[role=option]")].slice(-BATCH / 2)) {
-      next.observe(row);
+    const next = new IntersectionObserver(
+      (observed) => {
+        if (observed.some((entry) => entry.isIntersecting)) {
+          const current = pagingRef.current;
+          show({ query: current.query, rows: current.visibleRows + BATCH });
+        }
+      },
+      { rootMargin: "240px 0px" },
+    );
+    next.observe(sentinel);
+    return () => next.disconnect();
+  }, [hasMore]);
+
+  const scrollOptionIntoView = (optionIndex: number) => {
+    const el = document.getElementById(`${baseId}-o${optionIndex}`);
+    el?.scrollIntoView({ block: "nearest" });
+  };
+
+  const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) {
+      return;
     }
-    // Base UI navigates to the last mounted option on End or a wrap from the first.
-    const jump = (event: KeyboardEvent) => {
-      if (
-        event.key === "End" ||
-        (event.key === "ArrowUp" &&
-          root.querySelector("[role=option][data-highlighted]") ===
-            root.querySelector("[role=option]"))
-      ) {
-        flushSync(() => show({ query, rows: count }));
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (count === 0) {
+        return;
       }
-    };
-    window.addEventListener("keydown", jump, { capture: true });
-    return () => {
-      next.disconnect();
-      window.removeEventListener("keydown", jump, { capture: true });
-    };
-  }, [query, shown.rows, count, named, actions.length, said, helpers]);
-  /** The first `shown.rows` of all sections, of which `before` stand above. */
-  const drawn = <T,>(rows: ReadonlyArray<T>, before: number) =>
-    rows.slice(0, Math.max(0, shown.rows - before));
-  const result = ({ agent, row, at, excerpt }: Other) => (
+      const next = activeIndex + 1 >= entries.length ? 0 : activeIndex + 1;
+      setHighlight({ query, index: next });
+      scrollOptionIntoView(next);
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (count === 0) {
+        return;
+      }
+      if (activeIndex <= 0) {
+        if (count > visibleRows) {
+          flushSync(() => show({ query, rows: count }));
+        }
+        const last = count - 1;
+        setHighlight({ query, index: last });
+        scrollOptionIntoView(last);
+      } else {
+        const prev = activeIndex - 1;
+        setHighlight({ query, index: prev });
+        scrollOptionIntoView(prev);
+      }
+      return;
+    }
+    if (event.key === "Home") {
+      if (entries.length > 0) {
+        event.preventDefault();
+        setHighlight({ query, index: 0 });
+        scrollOptionIntoView(0);
+      }
+      return;
+    }
+    if (event.key === "End") {
+      if (count > 0) {
+        event.preventDefault();
+        if (count > visibleRows) {
+          flushSync(() => show({ query, rows: count }));
+        }
+        const last = count - 1;
+        setHighlight({ query, index: last });
+        scrollOptionIntoView(last);
+      }
+      return;
+    }
+    if (event.key === "Enter" && activeIndex >= 0) {
+      const selectedEntry = entries[activeIndex];
+      if (selectedEntry === undefined) {
+        return;
+      }
+      event.preventDefault();
+      if (selectedEntry.kind === "agent") {
+        if (event.metaKey || event.ctrlKey || event.altKey) {
+          window.open(selectedEntry.path, "_blank", "noopener,noreferrer");
+        } else {
+          closeSearch();
+          go(selectedEntry.path);
+        }
+      } else {
+        closeSearch();
+        selectedEntry.action.run();
+      }
+    }
+  };
+
+  const handleHighlight = useCallback((at: number) => {
+    const current = highlightRef.current;
+    if (at !== current.activeIndex) {
+      setHighlight({ query: current.query, index: at });
+    }
+  }, []);
+
+  const renderAgent = (other: Other, idx: number) => (
     <AgentResult
-      key={agent.id}
-      agent={agent}
-      row={row}
-      at={at}
-      starter={parentOf(agents, agent.id)?.name}
-      excerpt={excerpt}
+      key={other.agent.id}
+      id={`${baseId}-o${idx}`}
+      index={idx}
+      highlighted={idx === activeIndex}
+      onHighlight={handleHighlight}
+      agent={other.agent}
+      row={other.row}
+      at={other.at}
+      now={now}
+      starter={
+        other.agent.parentId === undefined ? undefined : parentOf(agents, other.agent.id)?.name
+      }
+      excerpt={other.excerpt}
     />
   );
+  const renderAction = (action: Command, idx: number) => (
+    <ActionResult
+      key={action.name}
+      id={`${baseId}-o${idx}`}
+      index={idx}
+      highlighted={idx === activeIndex}
+      onHighlight={handleHighlight}
+      action={action}
+    />
+  );
+
+  const actionsOffset = namedDrawn.length;
+  const saidOffset = actionsOffset + actionsDrawn.length;
+  const helpersOffset = saidOffset + saidDrawn.length;
+
+  const layerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    const saved: Array<{ el: Element; ariaHidden: string | null }> = [];
+    for (const child of document.body.children) {
+      if (child === layer || child.localName === "script" || child.localName === "style") {
+        continue;
+      }
+      saved.push({
+        el: child,
+        ariaHidden: child.getAttribute("aria-hidden"),
+      });
+      child.setAttribute("aria-hidden", "true");
+    }
+    return () => {
+      for (const { el, ariaHidden } of saved) {
+        if (ariaHidden === null) {
+          el.removeAttribute("aria-hidden");
+        } else {
+          el.setAttribute("aria-hidden", ariaHidden);
+        }
+      }
+    };
+  }, []);
+
   return (
-    <SearchDialog.Results>
-      <SearchDialog.Status>
-        {isSearching ? "Searching" : `${count} ${count === 1 ? "result" : "results"}`}
-      </SearchDialog.Status>
-      {corrected !== undefined && count > 0 && (
-        <p className="corrected">
-          Nothing has “{query}”. These have “{corrected}”.
-        </p>
-      )}
-      <SearchDialog.List ref={list} aria-label="Results">
-        <Section title={query === "" ? "Recent" : "Threads"}>
-          {drawn(named, 0).map((agent) => result({ agent, at: agent.updatedAt }))}
-        </Section>
-        <Section title="Actions">
-          {drawn(actions, named.length).map((action) => (
-            <ActionResult key={action.name} action={action} />
-          ))}
-        </Section>
-        <Section title="Said in">{drawn(said, named.length + actions.length).map(result)}</Section>
-        <Section title="Started by agents">
-          {drawn(helpers, named.length + actions.length + said.length).map(result)}
-        </Section>
-      </SearchDialog.List>
-      {problem !== undefined && <SearchDialog.Message>{problem}</SearchDialog.Message>}
-      {count === 0 && problem === undefined && (
-        <SearchDialog.Message>{isSearching ? "Searching…" : "Nothing found."}</SearchDialog.Message>
-      )}
-    </SearchDialog.Results>
+    <div ref={layerRef}>
+      <SearchDialog.StaticRoot id={baseId}>
+        <div role="presentation" className="palette-backdrop" onClick={closeSearch} />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Search"
+          className="palette palette-popup"
+          onKeyDown={(event) => {
+            if (event.key !== "Tab") {
+              return;
+            }
+            const controls = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>(
+                "input, button:not([tabindex='-1'])",
+              ),
+            ];
+            const first = controls[0];
+            const last = controls.at(-1);
+            if (first === undefined || last === undefined) {
+              return;
+            }
+            if (event.shiftKey && document.activeElement === first) {
+              event.preventDefault();
+              last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault();
+              first.focus();
+            }
+          }}
+        >
+          <SearchDialog.Form onSubmit={(event) => event.preventDefault()}>
+            <SearchDialog.StaticInput
+              value={text}
+              onChange={(event) => setText(event.currentTarget.value)}
+              onKeyDown={onInputKeyDown}
+              aria-expanded={count > 0}
+              aria-controls={listId}
+              aria-activedescendant={activeId}
+              placeholder={narrow ? "Search" : "Search agents, actions and what was said"}
+            />
+            <SearchDialog.StaticClose aria-label="Close search" onClick={closeSearch} />
+          </SearchDialog.Form>
+          <div className="palette-results">
+            <SearchDialog.StaticStatus>
+              {isSearching ? "Searching" : `${count} ${count === 1 ? "result" : "results"}`}
+            </SearchDialog.StaticStatus>
+            {corrected !== undefined && count > 0 && (
+              <p className="corrected">
+                Nothing has “{query}”. These have “{corrected}”.
+              </p>
+            )}
+            <div
+              ref={list}
+              id={listId}
+              role="listbox"
+              aria-label="Results"
+              className="palette-list"
+            >
+              <Section title={query === "" ? "Recent" : "Threads"}>
+                {namedDrawn.map((agent, idx) => renderAgent({ agent, at: agent.updatedAt }, idx))}
+              </Section>
+              <Section title="Actions">
+                {actionsDrawn.map((action, idx) => renderAction(action, actionsOffset + idx))}
+              </Section>
+              <Section title="Said in">
+                {saidDrawn.map((other, idx) => renderAgent(other, saidOffset + idx))}
+              </Section>
+              <Section title="Started by agents">
+                {helpersDrawn.map((other, idx) => renderAgent(other, helpersOffset + idx))}
+              </Section>
+              {hasMore && <div ref={moreRef} aria-hidden="true" />}
+            </div>
+            {problem !== undefined && <SearchDialog.Message>{problem}</SearchDialog.Message>}
+            {count === 0 && problem === undefined && (
+              <SearchDialog.Message>
+                {isSearching ? "Searching…" : "Nothing found."}
+              </SearchDialog.Message>
+            )}
+          </div>
+        </div>
+      </SearchDialog.StaticRoot>
+    </div>
   );
 }
 
@@ -487,29 +826,49 @@ function Section({ title, children }: { title: string; children: ReadonlyArray<R
 }
 
 const AgentResult = memo(function AgentResult({
+  id,
+  index,
+  highlighted,
+  onHighlight,
   agent,
   row,
   at,
+  now,
   starter,
   excerpt,
 }: {
+  id: string;
+  index: number;
+  highlighted: boolean;
+  onHighlight: (index: number) => void;
   agent: AgentRow;
   /** The row of its chat to show. */
   row: string | undefined;
   at: number;
+  now: number;
   /** The name of the agent that started it. */
   starter: string | undefined;
   excerpt: Array<string> | undefined;
 }) {
-  const now = useMinute();
   const path = `/a/${agent.id}${row === undefined ? "" : `#m${row}`}`;
   return (
-    <SearchDialog.Result
+    <a
+      id={id}
+      role="option"
+      tabIndex={-1}
       href={path}
+      aria-selected={highlighted}
+      data-highlighted={highlighted ? "" : undefined}
+      className="palette-option"
+      onPointerMove={(event) => {
+        if (event.pointerType === "mouse") {
+          onHighlight(index);
+        }
+      }}
       onClick={(event) => {
         if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
           event.preventDefault();
-          palette.close();
+          closeSearch();
           go(path);
         }
       }}
@@ -526,25 +885,47 @@ const AgentResult = memo(function AgentResult({
         <SearchDialog.ResultExcerpt>
           {excerpt
             .map(withoutMarks)
-            .map((piece, index) => (index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece))}
+            .map((piece, pieceIndex) =>
+              pieceIndex % 2 === 1 ? <mark key={pieceIndex}>{piece}</mark> : piece,
+            )}
         </SearchDialog.ResultExcerpt>
       )}
-    </SearchDialog.Result>
+    </a>
   );
 });
 
-function ActionResult({ action }: { action: Command }) {
+const ActionResult = memo(function ActionResult({
+  id,
+  index,
+  highlighted,
+  onHighlight,
+  action,
+}: {
+  id: string;
+  index: number;
+  highlighted: boolean;
+  onHighlight: (index: number) => void;
+  action: Command;
+}) {
   const single = SINGLE.get(action.name);
   const keys = single === undefined ? KEYS.get(action.name) : { key: single };
   return (
-    <SearchDialog.Result
-      href=""
-      value={`action:${action.name}`}
-      render={<button type="button" />}
-      nativeButton
+    <button
+      id={id}
+      type="button"
+      role="option"
+      tabIndex={-1}
+      aria-selected={highlighted}
+      data-highlighted={highlighted ? "" : undefined}
+      className="palette-option"
+      onPointerMove={(event) => {
+        if (event.pointerType === "mouse") {
+          onHighlight(index);
+        }
+      }}
       onClick={(event) => {
         event.preventDefault();
-        palette.close();
+        closeSearch();
         action.run();
       }}
     >
@@ -552,9 +933,9 @@ function ActionResult({ action }: { action: Command }) {
         <SearchDialog.ResultTitle>{action.label}</SearchDialog.ResultTitle>
         {keys !== undefined && <KeysView keys={keys} />}
       </span>
-    </SearchDialog.Result>
+    </button>
   );
-}
+});
 
 /** What was said without Markdown's signs for bold and code, which an excerpt doesn't draw. */
 const withoutMarks = (piece: string): string => piece.replaceAll(/\*\*|`/g, "");

@@ -14,6 +14,12 @@ const hasKeyboard = () =>
   isIPhoneOrIPad && document.documentElement.style.getPropertyValue("--page-height") !== "";
 
 function scrollerOf(list: HTMLElement): HTMLElement | undefined {
+  const viewport = list.closest<HTMLElement>(
+    ".palette-results, [class*='resultsViewport'], [class*='viewport']",
+  );
+  if (viewport !== null) {
+    return viewport;
+  }
   for (let up = list.parentElement; up !== null; up = up.parentElement) {
     if (/auto|scroll/.test(getComputedStyle(up).overflowY)) {
       return up;

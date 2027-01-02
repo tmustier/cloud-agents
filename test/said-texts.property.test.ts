@@ -2,7 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { SaidIndex } from "../src/said.ts";
 import type { Found } from "../src/said.ts";
 import type { SaidRow } from "../src/search-rank.ts";
-import { lettersOf, SaidTexts } from "../web/said-texts.ts";
+import { buildSegment, lettersOf, mergeSegments, SaidTexts } from "../web/said-texts.ts";
 import { nodeSql } from "./node-sql.ts";
 import { fc } from "./property.ts";
 
@@ -105,4 +105,30 @@ it("says where it cuts a long message, around the words", () => {
       ],
     },
   ]);
+});
+
+it("gives identical results across multiple segments and after compaction", () => {
+  const now = Date.now();
+  const part1: Array<SaidRow> = [
+    [1, "a1", 1, 0, now - 10_000, "Deploying src/agent.ts with keyboard support"],
+    [2, "a2", 1, 0, now - 9000, "The kettle leaks"],
+    [3, "a1", 2, 0, now - 8000, "Swiping the list moves smoothly"],
+  ];
+  const part2: Array<SaidRow> = [
+    [4, "a2", 2, 0, now - 7000, "It was the gasket"],
+    [5, "a1", 3, 0, now - 6000, "Keyboard navigation works on src/agent.ts"],
+  ];
+  const seg1 = buildSegment(part1);
+  const seg2 = buildSegment(part2);
+
+  const multi = new SaidTexts();
+  multi.addSegment(seg1);
+  multi.addSegment(seg2);
+
+  const compacted = new SaidTexts();
+  compacted.setSegments([mergeSegments([seg1, seg2])]);
+
+  for (const q of ["keyboard", "src/agent.ts", "kettle gasket", "swipe", "missingword"]) {
+    expect(multi.search(q, now)).toEqual(compacted.search(q, now));
+  }
 });

@@ -120,6 +120,23 @@ describe("what a device keeps", () => {
     expect(entries(index.since(undefined, 20))).toEqual([3, 4]);
     expect(entries(index.since(undefined, 1))).toEqual([]);
   });
+
+  it("backfills ownership for saidKnownSince and keeps said_own in sync", () => {
+    const directory = new Directory(nodeState("directory-since"), env);
+    directory.addSaid("root-a", [{ entry: 1, at: 10, text: "alpha message" }]);
+    directory.addSaid("child-a", [{ entry: 1, at: 20, text: "beta message" }]);
+    expect(directory.saidKnownSince()).toBeUndefined();
+
+    const backfilled = directory.saidSince(undefined, ["root-a"]);
+    expect(backfilled.said.map((row) => row[1])).toEqual(["root-a"]);
+
+    const known = directory.saidKnownSince();
+    expect(known).toEqual(backfilled);
+
+    directory.addSaid("root-b", [{ entry: 1, at: 30, text: "gamma message" }], true);
+    const delta = directory.saidKnownSince(backfilled.said.at(-1)?.[0]);
+    expect(delta?.said.map((row) => row[1])).toEqual(["root-b"]);
+  });
 });
 
 describe("ranking", () => {
