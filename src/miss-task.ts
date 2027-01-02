@@ -9,6 +9,7 @@ const CAUSES: Record<MissCause, string> = {
   instructions: "the agent's instructions changed",
   tools: "its tools changed",
   model: "the model or its thinking level changed",
+  restarted: "the Antigravity CLI was started anew and read the whole chat again",
   other: "none of the known causes",
 };
 
@@ -38,7 +39,7 @@ const list = (lines: ReadonlyArray<string>): string => lines.map((line) => `- ${
 
 function missesText(rows: ReadonlyArray<MissRow>, names: ReadonlyMap<string, string>): string {
   if (rows.length === 0) {
-    return "No cache misses are recorded for it that day. Antigravity's are never recorded, as its client sends many requests for one answer; elsewhere it means that what didn't come from the cache was new.";
+    return "No cache misses are recorded for it that day, which means that what didn't come from the cache was new.";
   }
   const { tokens } = sumOfMisses(rows);
   const causes = most(rows, ({ cause }) => CAUSES[cause]).map(

@@ -7,8 +7,9 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { bridge, folder, freePort, memoryStore, received } from "./antigravity/run-bridge.ts";
 
+/** The events without their places, and without the check of their usage, which tests of their own look at. */
 function without(events: Array<JsonObject>): Array<JsonObject> {
-  return events.map(({ seq: _seq, turn: _turn, ...rest }) => rest);
+  return events.map(({ seq: _seq, turn: _turn, checked: _checked, ...rest }) => rest);
 }
 
 const TOOL = {
@@ -54,6 +55,8 @@ describe("the Antigravity bridge", () => {
       turn: null,
       options: null,
       known: [],
+      protocol: 2,
+      isWarm: false,
     });
 
     const answer = await turn(
@@ -91,8 +94,20 @@ describe("the Antigravity bridge", () => {
       { type: "tool", ...tool, first: 3, status: "done", output: "a\nb" },
       { type: "text", text: "permission: once" },
       { type: "text", text: "fs: -32601" },
-      { type: "usage", used: 10, size: 100, usage: { inputTokens: 5, outputTokens: 2 } },
-      { type: "usage", used: 10, size: 100, usage: { inputTokens: 1, outputTokens: 1 } },
+      {
+        type: "usage",
+        used: 10,
+        size: 100,
+        usage: { inputTokens: 5, outputTokens: 2 },
+        request: true,
+      },
+      {
+        type: "usage",
+        used: 10,
+        size: 100,
+        usage: { inputTokens: 1, outputTokens: 1 },
+        request: true,
+      },
       { type: "text", text: "Done." },
       {
         type: "end",
@@ -340,7 +355,12 @@ describe("the Antigravity bridge", () => {
 
     const second = await bridge(dir);
     await second.turn("two", "and now?", { history: "User: hi\nAssistant: You said: hi" });
-    const [said] = without(await second.untilEnd(2));
+    const [opened, said] = without(await second.untilEnd(2));
+    expect(opened).toEqual({
+      type: "session",
+      session: "new",
+      why: "agy could not take it up again: Session not found: session-1",
+    });
     expect(said?.["text"]).toBe(
       "You said: This conversation began before this session. What was said so far:\n\n" +
         "User: hi\nAssistant: You said: hi\n\nThe message to answer now follows. | and now?",
@@ -421,11 +441,12 @@ describe("the Antigravity bridge", () => {
     ]);
     await turn("four", "back?");
     expect(without(await untilEnd(4))).toEqual([
+      { type: "session", session: "resumed", agy: "agy exited (1)" },
       { type: "text", text: "You said: back?" },
       { type: "end", stop: "end" },
     ]);
     await turn("five", "hi", { model: "no-such-model" });
-    expect(without(await untilEnd(6))).toEqual([
+    expect(without(await untilEnd(7))).toEqual([
       {
         type: "end",
         unheard: true,
@@ -507,6 +528,7 @@ describe("the Antigravity bridge", () => {
           cachedReadTokens: 0,
           totalTokens: 11_752,
         },
+        request: true,
       },
       {
         type: "usage",
@@ -518,6 +540,7 @@ describe("the Antigravity bridge", () => {
           cachedReadTokens: 11_639,
           totalTokens: 17_481,
         },
+        request: true,
       },
       { type: "text", text: "Done." },
       {
@@ -530,6 +553,7 @@ describe("the Antigravity bridge", () => {
           cachedReadTokens: 17_000,
           totalTokens: 18_912,
         },
+        about: "answer",
       },
       {
         type: "end",
@@ -546,36 +570,198 @@ describe("the Antigravity bridge", () => {
     ]);
   });
 
-  it("refreshes the agy session when instructions or tools change between turns", async () => {
+  it("counts each request of a steered turn once, as agy 1.6.7 gives a steering prompt a total of its own", async () => {
+    const dir = folder();
+    const { turn, untilEnd } = await bridge(dir, { STAND_IN_STEER: "first" });
+    await turn("one", [{ request: { input: 12_000, output: 300, thought: 250 } }, { hold: true }]);
+    await turn("two", [
+      { request: { input: 2700, cached: 9800, output: 260, thought: 220 } },
+      { request: { input: 2300, cached: 10_500, output: 400 } },
+      { request: { input: 2700, cached: 10_800, output: 46 } },
+      { text: "Done." },
+    ]);
+    const events = await untilEnd();
+    const counted = events.filter((event) => event["type"] === "usage");
+    expect(counted.map(({ usage, request }) => ({ usage, request }))).toEqual([
+      {
+        request: true,
+        usage: {
+          inputTokens: 12_000,
+          outputTokens: 300,
+          cachedReadTokens: 0,
+          cachedWriteTokens: 0,
+          thoughtTokens: 250,
+          totalTokens: 12_300,
+        },
+      },
+      {
+        request: true,
+        usage: {
+          inputTokens: 2700,
+          outputTokens: 260,
+          cachedReadTokens: 9800,
+          cachedWriteTokens: 0,
+          thoughtTokens: 220,
+          totalTokens: 12_760,
+        },
+      },
+      {
+        request: true,
+        usage: {
+          inputTokens: 2300,
+          outputTokens: 400,
+          cachedReadTokens: 10_500,
+          cachedWriteTokens: 0,
+          thoughtTokens: 0,
+          totalTokens: 13_200,
+        },
+      },
+      {
+        request: true,
+        usage: {
+          inputTokens: 2700,
+          outputTokens: 46,
+          cachedReadTokens: 10_800,
+          cachedWriteTokens: 0,
+          thoughtTokens: 0,
+          totalTokens: 13_546,
+        },
+      },
+    ]);
+    const end = events.at(-1);
+    expect(end).toMatchObject({
+      type: "end",
+      stop: "end",
+      usage: { inputTokens: 19_700, cachedReadTokens: 31_100, outputTokens: 1006 },
+      checked: { requests: 4, agrees: true },
+    });
+  });
+
+  it("adds what agy wrote down and did not tell, and says that the two disagree", async () => {
+    const { turn, untilEnd } = await bridge(folder());
+    await turn("one", [
+      { request: { input: 100, output: 10, id: "r1" } },
+      { stored: { input: 50, cached: 100, output: 5, id: "r2" } },
+      { text: "ok" },
+    ]);
+    const events = await untilEnd();
+    expect(events.filter((event) => event["about"] === "database")).toMatchObject([
+      {
+        usage: { inputTokens: 50, cachedReadTokens: 100, outputTokens: 5 },
+      },
+    ]);
+    expect(events.at(-1)).toMatchObject({
+      type: "end",
+      usage: { inputTokens: 150, cachedReadTokens: 100, outputTokens: 15 },
+      checked: {
+        requests: 2,
+        agrees: false,
+        streamRequests: 1,
+        database: { inputTokens: 150, cachedReadTokens: 100, outputTokens: 15 },
+        stream: { inputTokens: 100, cachedReadTokens: 0, outputTokens: 10 },
+      },
+    });
+  });
+
+  it("counts a request that agy keeps again as a try once, and a try of another response as one more", async () => {
+    const { turn, untilEnd } = await bridge(folder());
+    const same = { input: 100, output: 10, id: "a" };
+    await turn("one", [{ request: { ...same, tries: [same] } }, { text: "ok" }]);
+    const first = await untilEnd();
+    expect(first.at(-1)?.["checked"]).toEqual({ requests: 1, agrees: true });
+    await turn("two", [
+      { request: { input: 120, output: 10, id: "b", tries: [{ input: 80, output: 3, id: "b0" }] } },
+      { text: "ok" },
+    ]);
+    const second = await untilEnd(first.length);
+    expect(second.at(-1)).toMatchObject({
+      usage: { inputTokens: 200, outputTokens: 13 },
+      checked: { requests: 2, agrees: false },
+    });
+  });
+
+  it("tells a warm session what changed in its instructions and tools, without opening it again", async () => {
     const dir = folder();
     const { turn, untilEnd } = await bridge(dir);
-    await turn("one", [{ tools: true }], {
-      instructions: "Secrets: none",
+    await turn("one", [{ request: { input: 100, output: 1 } }, { tools: true }], {
+      instructions: "# Rules\nBe brief.\n\n<secrets>\nNone\n</secrets>",
       tools: [TOOL],
     });
-    expect(without(await untilEnd())[0]).toEqual({ type: "text", text: "tools: send_file" });
-
-    // Unchanged instructions and tools reuse the live session without restarting agy.
-    await turn("two", [{ tools: true }], {
-      instructions: "Secrets: none",
-      tools: [TOOL],
-    });
-    await untilEnd(2);
-    expect(received(dir, "session/resume")).toHaveLength(0);
-
-    // Adding a tool or changing instructions restarts agy and resumes the same session.
+    const first = await untilEnd();
     const extra = { name: "type_secret", description: "Types a secret", inputSchema: {} };
-    await turn("three", [{ tools: true }], {
-      instructions: "Secrets: CARD",
+    await turn("two", [{ tools: true }], {
+      instructions: "# Rules\nBe brief.\n\n<secrets>\nCARD\n</secrets>",
       tools: [TOOL, extra],
     });
-    const third = await untilEnd(4);
-    expect(without(third)[0]).toEqual({ type: "text", text: "tools: send_file, type_secret" });
+    const second = without(await untilEnd(first.length));
+    expect(second[0]).toMatchObject({
+      type: "session",
+      session: "told",
+      changed: ["instructions", "tools"],
+      where: "<secrets>",
+    });
+    // What the MCP server lists has the new tool, which call_tool calls.
+    expect(second[1]).toEqual({ type: "text", text: "tools: send_file, type_secret" });
+    const told = received(dir, "session/prompt").at(-1)?.params["prompt"];
+    const text = JSON.stringify(told);
+    expect(text).toContain("-None");
+    expect(text).toContain("+CARD");
+    expect(text).toContain("type_secret: Types a secret");
+    expect(received(dir, "session/resume")).toHaveLength(0);
+    expect(received(dir, "started")).toHaveLength(1);
+
+    await turn("three", "again", {
+      instructions: "# Rules\nBe brief.\n\n<secrets>\nCARD\n</secrets>",
+      tools: [TOOL, extra],
+    });
+    const third = without(await untilEnd(first.length + second.length));
+    expect(third.map(({ type }) => type)).toEqual(["text", "end"]);
+    expect(JSON.stringify(received(dir, "session/prompt").at(-1)?.params["prompt"])).not.toContain(
+      "changed since",
+    );
+  });
+
+  it("opens the session again in the same agy with changes once its cache has gone cold or it compacted", async () => {
+    const dir = folder();
+    const { turn, untilEnd, call } = await bridge(dir, { BRIDGE_COLD_AFTER_MS: "0" });
+    await turn("one", [{ request: { input: 100, output: 1 } }], {
+      instructions: "Secrets: none",
+      tools: [TOOL],
+    });
+    const first = await untilEnd();
+    const extra = { name: "type_secret", description: "Types a secret", inputSchema: {} };
+    await turn("two", [{ tools: true }], { instructions: "Secrets: CARD", tools: [TOOL, extra] });
+    const second = without(await untilEnd(first.length));
+    expect(second.slice(0, 2)).toEqual([
+      {
+        type: "session",
+        session: "applied",
+        why: "its cache had gone cold",
+        changed: ["instructions", "tools"],
+        where: "the start",
+      },
+      { type: "text", text: "tools: send_file, type_secret" },
+    ]);
     const resumed = received(dir, "session/resume");
     expect(resumed).toHaveLength(1);
     expect(resumed[0]?.params["_meta"]).toMatchObject({
       antigravity: { systemPrompt: { append: "Secrets: CARD" } },
     });
+    expect(received(dir, "started")).toHaveLength(1);
+
+    const warm = await bridge(folder());
+    await warm.turn("one", [{ request: { input: 100, output: 1 } }], { instructions: "A" });
+    const seeded = await warm.untilEnd();
+    expect((await warm.call("POST", "/compact")).status).toBe(200);
+    await warm.turn("two", "hi", { instructions: "B" });
+    expect(without(await warm.untilEnd(seeded.length))).toContainEqual({
+      type: "session",
+      session: "applied",
+      why: "agy compacted the conversation",
+      changed: ["instructions"],
+      where: "the start",
+    });
+    expect((await call("GET", "/health")).json).toMatchObject({ protocol: 2, isWarm: false });
   });
 
   it("emits minimal unified diffs with line numbers for edits and new files", async () => {
@@ -673,6 +859,11 @@ describe("the Antigravity bridge", () => {
     const retried = await turn("one", [{ text: "Back in London." }]);
     expect(retried["turn"]).not.toBe("one");
     expect(without(await untilEnd(Number(retried["from"])))).toEqual([
+      {
+        type: "session",
+        session: "new",
+        why: "agy said this feature is not available in its location",
+      },
       { type: "text", text: "Back in London." },
       { type: "end", stop: "end" },
     ]);
@@ -727,6 +918,18 @@ describe("the Antigravity bridge", () => {
     expect(turnResult.sawCompactDone).toBe(true);
     expect(turnResult.entry).toEqual({ turn: "after", from: seeded.length });
     expect(without(await untilEnd(seeded.length))).toEqual([
+      {
+        type: "usage",
+        usage: {
+          inputTokens: 300,
+          outputTokens: 60,
+          cachedReadTokens: 900,
+          cachedWriteTokens: 0,
+          totalTokens: 1260,
+        },
+        request: true,
+        about: "compaction",
+      },
       { type: "text", text: "You said: serialized" },
       { type: "end", stop: "end", size: 1_048_576 },
     ]);

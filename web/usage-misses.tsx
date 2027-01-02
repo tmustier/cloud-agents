@@ -1,4 +1,4 @@
-import { MISS_CAUSES, sentIn, sumOfMisses } from "../src/cache-misses.ts";
+import { ANTIGRAVITY_COUNTED_FROM, MISS_CAUSES, sentIn, sumOfMisses } from "../src/cache-misses.ts";
 import type { MissCause, MissReport, MissRow, WarmRow } from "../src/cache-misses.ts";
 import type { UsageRow } from "../src/usage.ts";
 import { Warming } from "./cache-warming.tsx";
@@ -15,6 +15,7 @@ const CAUSES: Record<MissCause, string> = {
   instructions: "Instructions changed",
   tools: "Tools changed",
   model: "Model or thinking changed",
+  restarted: "Antigravity CLI restarted",
   other: "Unexplained",
 };
 
@@ -59,8 +60,11 @@ export function CacheUse({
   const providers = [...Map.groupBy(used, ({ model }) => providerIn(model))]
     .flatMap(([provider, own]) => {
       const sent = sentIn(own, sumOfMisses(renewedAt.get(provider) ?? []).tokens);
-      // Antigravity's client sends many requests for one answer, so its misses can't be told.
-      const counted = provider === "antigravity" ? [] : own.filter(({ day }) => day >= first);
+      const from =
+        provider === "antigravity" && ANTIGRAVITY_COUNTED_FROM > first
+          ? ANTIGRAVITY_COUNTED_FROM
+          : first;
+      const counted = own.filter(({ day }) => day >= from);
       const { tokens } = sumOfMisses(missedAt.get(provider) ?? []);
       return sent.tokens === 0
         ? []

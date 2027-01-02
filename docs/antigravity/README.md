@@ -46,10 +46,14 @@ without it the answer is 401. A request that is malformed gets 400 with `{ error
 environment on to `agy`, `HTTPS_PROXY` included. `BRIDGE_EPOCH` names this start of the bridge, and with
 `BRIDGE_MEMORY_URL` (and `BRIDGE_MEMORY_CA`, a certificate for it) it keeps a copy of the session there, see below.
 
-- `GET /health` → `{ agy: "1.6.4" | null, session: string | null, turn: string | null, options, known? }`. `agy` is null
+- `GET /health` → `{ agy: "1.6.4" | null, session: string | null, turn: string | null, options, known?, protocol,
+  isWarm }`. `agy` is null
   until `agy acp` has answered `initialize`, which the bridge asks at once when it starts. `options` is null until
   a session exists, then what `agy` offers: `[{ id, current, values: [{ value, name }] }]` with the ids `model`,
-  `thought_level` and `mode`. That is the only place the models of the account can be read from.
+  `thought_level` and `mode`. That is the only place the models of the account can be read from. `protocol` is
+  `PROTOCOL` in `bridge.mjs`, and `isWarm` says that `agy` made a model request in the last 30 minutes. The Worker
+  replaces a bridge whose code is older between turns only when its protocol differs or it isn't warm, as a new
+  `agy` mostly reads all of the conversation anew (below); bump `PROTOCOL` for a change the Worker needs at once.
 - `POST /turns` `{ id, prompt, history?, missed?, model?, effort?, instructions?, tools }` → `{ turn, from }`. The turn's
   events are those after `from`.
   `id` makes it safe to repeat: a known id changes nothing and answers the same, also after the turn has ended and
@@ -74,13 +78,24 @@ environment on to `agy`, `HTTPS_PROXY` included. `BRIDGE_EPOCH` names this start
   - `call` `{ id, name, arguments }`: `agy` called one of ours and waits for `POST /results`. If the turn ends
     first, `agy` is told so as the tool's error.
   - `result` `{ id }`: that call was answered.
-  - `usage` `{ used?, size?, usage? }`: emitted on each `usage_update` (and for any final-step remainder from
-    `session/prompt` right before `end`). `used` is current context occupancy, `size` is the model's context window,
-    and `usage` is the per-step delta of ACP usage fields.
+  - `usage` `{ used?, size?, usage?, request?, about? }`: emitted on each `usage_update`. `used` is the size of the
+    request just made (what it read and wrote, which is also what the context holds), `size` the model's context
+    window, and `usage` with `request: true` that one model request's count. Before `end` come any counts that the
+    stream left out, with `about`: `answer` for what the answers to the turn's prompts counted beyond it, `database`
+    for requests agy wrote down in its conversation database and did not tell. A turn after a compaction between
+    turns begins with the compaction's request, `request: true, about: "compaction"`.
+  - `session` `{ session, agy?, why?, changed?, where?, bytes? }`: what became of the session as the turn began, when
+    it was more than going on. `resumed` by a new `agy`, which `agy` says why it was started (the bridge started, or
+    `agy exited (…)`); `new`, made anew and told the conversation so far, with `why`; `applied`, opened again in the
+    same `agy` with new instructions or tools (`changed`), which makes it read all of the conversation anew, with
+    `why`; `told`, changes told in front of the prompt instead, `bytes` long. `where` is the heading or tag of the part
+    of the instructions that changed first. The first session of a conversation has none.
   - `end` `{ stop, error?, code?, interrupted?, usage?, used?, size? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
     is the message and `code` the ACP error code when `agy` answered an error: nobody signed in is
     `{ stop: "error", error: "Authentication required", code: -32000 }`. `usage` has the turn totals of `inputTokens`,
-    `outputTokens`, `totalTokens`, `thoughtTokens`, `cachedReadTokens` and `cachedWriteTokens` that `agy` gave.
+    `outputTokens`, `totalTokens`, `thoughtTokens`, `cachedReadTokens` and `cachedWriteTokens`: the sum of its
+    `usage` events. `checked` compares the requests the stream told with those agy wrote down:
+    `{ requests, agrees, database?, stream?, streamRequests? }`, the last three when they differ, or `{ error }`.
     `interrupted` is true when the bridge was started again while the turn ran.
 - `POST /results` `{ id, text, content?, isError? }` → `{ delivered }`; answers that `call` (with optional structured
   text/image MCP `content` blocks). Repeating it changes nothing and answers the same. `delivered` is false for a call
@@ -121,18 +136,31 @@ describe either; both are from the 1.6.4 binary:
   makes it a cloud agent, so the model should see them (agent default, not requested). The changelog also warns
   that many eager tools "could exceed the customization token budget and drop tools"; if that happens, drop this.
 
-Usage: `agy` emits `usage_update` with `used` (current context occupancy), `size` (context window, e.g. `1048576`),
-and cumulative `_meta.antigravity.turnUsage`, plus final `usage` in the answer to `session/prompt`. The bridge
-computes per-step deltas from `turnUsage` (and any remainder from `session/prompt`), emitting `usage` events so each
-Pi assistant message carries its own step's token counts, `totalTokens = used` (exact context size), and cache share.
+Usage: `agy` emits `usage_update` after each model request (before the tool calls of its answer, after its text), with
+`used` (that request's size), `size` (the context window, e.g. `1048576`) and `_meta.antigravity.turnUsage`: a running
+total of the prompt being answered, which starts again from nothing for a prompt that steers the turn. The answer to
+each `session/prompt` has that prompt's total. So the bridge counts a request as what the total grew by, or, when it
+started again, as the total itself: `used` tells which, as it equals the request's own size (`requestOf`). At the end
+of a turn it reads the requests agy wrote down in `~/.gemini/antigravity-cli/conversations/<session>.db` since the turn
+began (table `steps`, field 9 of `metadata` and the tries again in field 28, as T3 Code reads them; a try that has the
+same response id is the same request) and says in `checked` whether the two agree, adding what the stream left out.
 
-Dynamic refresh: when `instructions` or `tools` change between turns (for example, a secret or connector was added, or
-a release updated tools), the bridge restarts `agy` and calls `session/resume` with the updated `systemPrompt.append`
-and MCP tool list, keeping conversation history intact.
+Until 2 January 2027 the bridge took a steering prompt's running total for a step's count once it fell below the
+totals before, and from then on counted the whole running total again at every request: a steered turn of ten requests
+of 450,000 tokens booked 25 million. Messages of agy's turns before then are not corrected (see "Usage" below).
+
+Instructions and tools: a session keeps what it was opened with. Opening it again with other instructions or tools
+(`session/resume`, with the MCP server's address changed so that agy lists the tools again; it ignores
+`notifications/tools/list_changed`) makes agy read all of the conversation anew, and so did a new `agy` process in 2
+of 3 tries. So while agy made a request in the last 30 minutes, the bridge tells what changed in front of the next
+prompt: a unified diff of the instructions, and new tools to be called with `call_tool`. It opens the session again
+with all of it in the same `agy` once its cache would be gone anyway: after 30 minutes without a request, after a
+compaction, or once what it told passes 16 KB. Tools that `tool_search` loaded are not given to the session at all:
+`agy` calls them with `call_tool`, as it learnt from the search's answer.
 
 Steering: each `POST /turns` in a running turn is one more `session/prompt`. The turn ends when `agy` has answered
-all of them, with the stop of the last answer. Google says only that the second prompt "steers that turn instead
-of starting a new one", not when it answers each; the tests cover both orders.
+all of them, with the stop of the last answer. agy 1.6.7 answers the earlier prompt as soon as another steers it; the
+tests cover that and both other orders.
 
 Tests: `test/antigravity-bridge.test.ts` runs the bridge against `test/antigravity/agy-stand-in.mjs`, which speaks
 enough ACP to play a scripted turn.
@@ -196,10 +224,23 @@ judge". The watchdog asks GPT-6 Luna and does nothing without a ChatGPT sign-in.
 **Models.** `antigravity/default` leaves the choice to the CLI. The others come from what `agy models` printed at the
 sign-in, until a session's `options` replace them for all of the owner's agents.
 
-**Usage.** Each assistant message carries its stretch's token delta (`input`, `output`, `cacheRead`, `cacheWrite`, at no
-cost) with `totalTokens` set to `agy`'s reported `used` context occupancy, so `pi.usage`, the UI context/cache meters,
-`sessions_sql`, and `feedback` all work identically to Pi durable models without triggering premature compaction.
-The reported `size` updates the model's `contextWindow` in `antigravityPlan`.
+**Usage.** Each assistant message carries what the model requests of its stretch used (`input`, `output`, `cacheRead`,
+`cacheWrite`), with `totalTokens` set to `used`, and lists each request in its diagnostic `requests`: one answer of
+agy's with several tool calls gives a message for each call it runs in turn, of which only the first made a request,
+so the others have none (zero usage), and a stretch whose steps are hidden can hold several. `miss-counter.ts` compares
+request with request, and takes a request after the session was opened anew as the miss cause `restarted` (or
+`instructions`, `tools`). A request that read more than the context window is noted as impossible. The reported `size`
+updates the model's `contextWindow` in `antigravityPlan`.
+
+The agent keeps, as `sandbox_events`, each `session` event with the request after it (`agy_session`: what that
+request read anew and cost), each turn's `checked` (`agy_usage`) and impossible counts (`agy_impossible`); those that
+disagree are also logged as errors of the Worker.
+
+Messages of agy's turns from 28 December 2026 to the release of 2 January 2027 are left as they were recorded: those
+of steered turns are too high (8%, some over the 1,048,576-token window), and those that are zero are mostly the
+further calls of one answer, which were right. Their true counts are in agy's databases, which only the agents'
+machines and their memory in R2 hold, and the transcripts are a record of what was said, so they are not rewritten.
+Cache misses of Antigravity count from 3 January 2027 (`ANTIGRAVITY_COUNTED_FROM`).
 
 Known gaps: rewinding the conversation in Pi does not rewind `agy`'s memory of it. `agy`'s shell commands inherit
 `HTTPS_PROXY`, so their traffic takes the proxy too, which connects them directly unless routing is on. Inline audio
@@ -243,6 +284,17 @@ goes when the agent's backups do.
 - Its own tools name a file `Path` and a command `CommandLine`. A web search shows as `antigravity` with its title.
 - A session is taken up again after `agy` and the bridge were started anew, and remembers what it did.
 - A steered turn has one `end`, after an answer to both prompts. A cancel ends the running command and the turn at once.
+
+`agy` 1.6.7, driven by a script of raw ACP on 2 January 2027:
+
+- One `usage_update` for each model request; its count and agy's database agreed on all of 30 requests. Three tool
+  calls in one answer are three steps after one request.
+- A second prompt has the first answered within 15 ms with its total so far, and a total of its own from nothing.
+- `session/resume` in the same `agy` with the same settings kept the cache; with another system-prompt append it
+  took the new one and read everything anew; with another MCP address it listed the tools again, also anew.
+- A new `agy` process resuming the session read everything anew in 2 of 3 tries, with the same settings.
+- `/compact` is one request (a step of type 23, with a try of the same response id beside it), and the request after
+  it reads everything anew.
 - `agy models` lists a model once for each effort; a session has one entry for a model, and effort apart.
 
 ## Not known yet

@@ -41,7 +41,15 @@ const KEEP_EVERY_MS = 5 * 60_000;
 const HOLD_MS = Number(process.env["BRIDGE_HOLD_MS"] ?? 170_000);
 const AGY_ARGS = (process.env["AGY_ARGS"] ?? "").split(/\s+/).filter(Boolean);
 
+/**
+ * What the Worker may ask of this bridge. It replaces a running bridge of another protocol between turns, and one of
+ * the same protocol only once its cache would be cold anyway, as a new agy reads all of the conversation anew.
+ */
+const PROTOCOL = 2;
+
 const MCP_SERVER = "cloud";
+/** Our tool that calls another of ours by name, for those agy was not given when its session opened. */
+const CALL_TOOL = "call_tool";
 const EVENTS_FILE = join(DIR, "events.jsonl");
 const STATE_FILE = join(DIR, "state.json");
 const LOG_FILE = join(DIR, "bridge.log");
@@ -277,6 +285,7 @@ class Agy {
     delete childEnv["BRIDGE_DIR"];
     delete childEnv["BRIDGE_EPOCH"];
     delete childEnv["BRIDGE_MEMORY_URL"];
+    delete childEnv["BRIDGE_STARTED_BECAUSE"];
     this.#child = spawn(
       AGY_BIN,
       [
@@ -299,7 +308,7 @@ class Agy {
       for (const { reject } of waiting) {
         reject(new Error(reason));
       }
-      onExit(this);
+      onExit(this, reason);
     };
     this.#child.on("error", (error) => closed(`agy could not be started: ${error.message}`));
     this.#child.on("exit", (code, signal) => closed(`agy exited (${signal ?? code})`));
@@ -399,13 +408,29 @@ function allowing(options) {
 
 let agy = null;
 let agyStarting = null;
+/** Why the next `agy` starts: the first of this bridge, or what ended the one before. */
+let startsBecause = process.env["BRIDGE_STARTED_BECAUSE"] ?? "the bridge started";
 let liveSession = null;
-let sessionConfig = null;
-let lastInstructions = undefined;
+/** What the live session was opened with, and what its model has been told of changes since, in the prompt. */
+let opened = null;
+let told = null;
+/** The instructions and tools the last turn asked for, which a compaction between turns keeps. */
+let lastWanted = { instructions: undefined, tools: [] };
+/** When agy last finished a model request, as warm as its cache can be. */
+let lastRequestAt = 0;
+/** agy shortened its context since the session was opened, so what it was told of changes may be gone. */
+let isCompacted = false;
 let lastUsed = null;
 let lastSize = null;
 let options = null;
 let activity = { kind: "idle" };
+
+// agent-default (not a user rule): 2027-01-02 — a cache idle this long is as likely gone as kept: of agy's requests of
+// over 50,000 tokens from 28 December 2026 to 2 January 2027, half of those after 15 to 30 minutes read nothing from it,
+// and all after 90.
+const COLD_AFTER_MS = Number(process.env["BRIDGE_COLD_AFTER_MS"] ?? 30 * 60_000);
+// agent-default (not a user rule): 2027-01-02 — how much may be told of changes before the session takes them whole.
+const MOST_TOLD_BYTES = 16 * 1024;
 
 function currentRun() {
   return activity.kind === "starting" || activity.kind === "turn" ? activity.run : null;
@@ -413,11 +438,13 @@ function currentRun() {
 
 function startAgy() {
   agyStarting ??= (async () => {
-    const started = new Agy(onUpdate, (exited) => {
+    const started = new Agy(onUpdate, (exited, why) => {
       if (agy === exited) {
         agy = null;
         liveSession = null;
-        sessionConfig = null;
+        opened = null;
+        told = null;
+        startsBecause = why;
       }
     });
     try {
@@ -453,7 +480,13 @@ function noteOptions(result) {
   options = flatOptions(result.configOptions) ?? options;
 }
 
-function sessionParams(instructions) {
+const digestOf = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/**
+ * agy lists the tools of a server once, when a session is opened, and again on `session/resume` only for a server
+ * whose address changed (1.6.7; it ignores `notifications/tools/list_changed`). So the address names the tools.
+ */
+function sessionParams(instructions, tools) {
   const antigravity = { eagerMcpServers: [MCP_SERVER] };
   const canAppend = agy.capabilities._meta?.antigravity?.systemPrompt?.append === true;
   if (instructions !== undefined && canAppend) {
@@ -465,7 +498,7 @@ function sessionParams(instructions) {
       {
         type: "http",
         name: MCP_SERVER,
-        url: `http://127.0.0.1:${PORT}/mcp`,
+        url: `http://127.0.0.1:${PORT}/mcp?tools=${digestOf(tools).slice(0, 12)}`,
         headers: [{ name: "Authorization", value: `Bearer ${MCP_TOKEN}` }],
       },
     ],
@@ -473,6 +506,7 @@ function sessionParams(instructions) {
   };
 }
 
+/** Takes the saved session up again; the reason it could not, or undefined when it did. */
 async function reopenSession(params) {
   const sessionCapabilities = agy.capabilities.sessionCapabilities ?? {};
   const method = isObject(sessionCapabilities.resume)
@@ -481,54 +515,172 @@ async function reopenSession(params) {
       ? "session/load"
       : null;
   if (method === null) {
-    return false;
+    return "agy can't take up a session again";
   }
   try {
     noteOptions(await agy.request(method, { sessionId: state.session, ...params }));
-    return true;
+    return undefined;
   } catch (error) {
     log(`${method} of ${state.session} failed, making a new session: ${messageOf(error)}`);
-    return false;
+    return `agy could not take it up again: ${messageOf(error).slice(0, 200)}`;
   }
 }
 
-function configKey(instructions, tools) {
-  return createHash("sha256")
-    .update(JSON.stringify({ instructions: instructions ?? null, tools }))
-    .digest("hex");
+/** The heading or tag of the part of `text` that its line `index` is in. */
+function partOf(text, index) {
+  const lines = text.split("\n");
+  for (let at = Math.min(index, lines.length - 1); at >= 0; at--) {
+    const heading = /^(<[\w-]+>|#{1,4} .+)$/.exec(lines[at].trim());
+    if (heading) {
+      return heading[1].slice(0, 80);
+    }
+  }
+  return "the start";
 }
 
-/** Resolves to whether the session was made anew, so that the conversation so far has to be told to it. */
-async function ensureSession(instructions, tools = state.tools) {
-  const wanted = configKey(instructions, tools);
-  if (liveSession !== null && sessionConfig === wanted) {
-    return false;
+function firstDifference(before, after) {
+  const old = before.split("\n");
+  const now = after.split("\n");
+  let index = 0;
+  while (index < Math.min(old.length, now.length) && old[index] === now[index]) {
+    index++;
   }
-  if (liveSession !== null && sessionConfig !== wanted) {
-    log("instructions or tools changed; restarting agy to refresh session");
-    const old = agy;
-    agy = null;
+  return index;
+}
+
+const toolText = ({ name, description, inputSchema }) =>
+  `- ${name}: ${description}\n  Its arguments, as JSON Schema: ${JSON.stringify(inputSchema)}`;
+
+/**
+ * What to tell the model of the changes since it was last told, in the prompt: a session keeps what it was opened
+ * with, and opening it again with more makes agy read all of the conversation anew. Undefined when nothing changed.
+ */
+function changesSince(before, instructions, tools) {
+  const parts = [];
+  const changed = [];
+  let where;
+  if ((before.instructions ?? "") !== (instructions ?? "")) {
+    const old = before.instructions ?? "";
+    const now = instructions ?? "";
+    parts.push(
+      `Your instructions from the platform have changed since this session began. What changed, as a unified diff of them:\n\n${unifiedDiff("instructions", old, now)}`,
+    );
+    changed.push("instructions");
+    where = partOf(now, firstDifference(old, now));
+  }
+  const had = new Map(before.tools.map((tool) => [tool.name, JSON.stringify(tool)]));
+  const has = new Set(tools.map(({ name }) => name));
+  const added = tools.filter((tool) => had.get(tool.name) !== JSON.stringify(tool));
+  const gone = [...had.keys()].filter((name) => !has.has(name));
+  if (added.length > 0) {
+    parts.push(
+      `Tools that are new or changed since this session began. Call them with ${CALL_TOOL} (mcp_${MCP_SERVER}_${CALL_TOOL}), giving a tool's name and its arguments:\n${added.map(toolText).join("\n")}`,
+    );
+  }
+  if (gone.length > 0) {
+    parts.push(
+      `Tools that are gone since this session began, which no longer work: ${gone.join(", ")}.`,
+    );
+  }
+  if (added.length > 0 || gone.length > 0) {
+    changed.push("tools");
+  }
+  if (parts.length === 0) {
+    return undefined;
+  }
+  const text = `This is automatic, from the platform.\n\n${parts.join("\n\n")}`;
+  return { text, changed, where, bytes: Buffer.byteLength(text) };
+}
+
+/** Why the session should take its instructions and tools whole now, as its cache is lost or soon will be anyway. */
+function takesChangesWhole(telling) {
+  if (isCompacted) {
+    return "agy compacted the conversation";
+  }
+  if (Date.now() - lastRequestAt > COLD_AFTER_MS) {
+    return "its cache had gone cold";
+  }
+  if (told.bytes + telling.bytes > MOST_TOLD_BYTES) {
+    return "the changes were too long to tell";
+  }
+  return undefined;
+}
+
+const configOf = (instructions, tools) => ({ instructions, tools, bytes: 0 });
+const NO_SESSION = "this machine had none";
+
+/**
+ * Opens the session for a turn: what has to be told in front of its prompt, whether it was made anew, so that the
+ * conversation so far has to be told to it, and what happened to it.
+ */
+async function ensureSession(instructions, tools = state.tools, hasHistory = false) {
+  lastWanted = { instructions, tools };
+  if (agy !== null && liveSession !== null) {
+    const telling = changesSince(told, instructions, tools);
+    if (telling === undefined) {
+      return { isNew: false, telling: [] };
+    }
+    const whole = takesChangesWhole(telling);
+    if (whole === undefined) {
+      told = { instructions, tools, bytes: told.bytes + telling.bytes };
+      return {
+        isNew: false,
+        telling: [{ type: "text", text: telling.text }],
+        session: {
+          session: "told",
+          changed: telling.changed,
+          where: telling.where,
+          bytes: telling.bytes,
+        },
+      };
+    }
+    const failed = await reopenSession(sessionParams(instructions, tools));
+    if (failed === undefined) {
+      opened = configOf(instructions, tools);
+      told = opened;
+      isCompacted = false;
+      return {
+        isNew: false,
+        telling: [],
+        session: { session: "applied", why: whole, changed: telling.changed, where: telling.where },
+      };
+    }
     liveSession = null;
-    sessionConfig = null;
-    old?.stop();
   }
+  let started;
   if (!agy) {
+    started = startsBecause;
     await startAgy();
   }
-  lastInstructions = instructions;
-  const params = sessionParams(instructions);
-  if (state.session !== null && (await reopenSession(params))) {
+  const params = sessionParams(instructions, tools);
+  const why =
+    state.session === null ? (state.newBecause ?? NO_SESSION) : await reopenSession(params);
+  isCompacted = false;
+  opened = configOf(instructions, tools);
+  told = opened;
+  if (why === undefined) {
     liveSession = state.session;
-    sessionConfig = wanted;
-    return false;
+    return {
+      isNew: false,
+      telling: [],
+      ...(started !== undefined && { session: { session: "resumed", agy: started } }),
+    };
   }
   const made = await agy.request("session/new", params);
   noteOptions(made);
   state.session = String(made.sessionId);
+  delete state.newBecause;
   saveState();
   liveSession = state.session;
-  sessionConfig = wanted;
-  return true;
+  // The first session of a conversation is no news, and its first request can't have had a cache.
+  const isFirst = why === NO_SESSION && !hasHistory;
+  return {
+    isNew: true,
+    telling: [],
+    ...(!isFirst && {
+      session: { session: "new", why, ...(started !== undefined && { agy: started }) },
+    }),
+  };
 }
 
 async function choose(optionId, wanted, mustExist) {
@@ -557,14 +709,18 @@ async function choose(optionId, wanted, mustExist) {
 }
 
 async function prepare(request) {
-  const isNew = await ensureSession(request.instructions, request.tools);
+  const opening = await ensureSession(
+    request.instructions,
+    request.tools,
+    (request.history ?? "") !== "",
+  );
   if (request.model !== undefined) {
     await choose("model", request.model, true);
   }
   if (request.effort !== undefined) {
     await choose("thought_level", request.effort, false);
   }
-  return isNew;
+  return opening;
 }
 
 function withEarlier(prompt, isNew, { history, missed }) {
@@ -603,50 +759,258 @@ function addUsage(total, more) {
   return sum;
 }
 
-/**
- * `agy`'s `usage_update` carries a cumulative running `turnUsage` per prompt, while incremental
- * reporters send smaller step counts. Returns the step delta and updated running total.
- */
-function diffUsage(prev, next) {
-  if (!prev) {
-    return { delta: next, latest: next };
-  }
-  const isCumulative = Object.entries(prev).every(([field, count]) => (next[field] ?? 0) >= count);
-  if (!isCumulative) {
-    return { delta: next, latest: addUsage(prev, next) };
-  }
-  const delta = {};
+/** What `total` has more of than `before`, field by field; null when it has less of any. */
+function minus(total, before) {
+  const left = {};
   for (const field of USAGE_FIELDS) {
-    if (typeof next[field] === "number") {
-      const change = next[field] - (prev[field] ?? 0);
-      if (change > 0) {
-        delta[field] = change;
+    if (typeof total[field] === "number") {
+      const more = total[field] - (before[field] ?? 0);
+      if (more < 0) {
+        return null;
       }
+      left[field] = more;
     }
   }
-  return {
-    delta: Object.keys(delta).length > 0 ? delta : null,
-    latest: { ...prev, ...next },
-  };
+  return left;
 }
 
-function remainderUsage(total, emitted) {
+const isNothing = (usage) => USAGE_FIELDS.every((field) => !usage[field]);
+
+/** A request's size as `usage_update` gives it in `used`: what it read, cached or not, and what it wrote. */
+const sizeOf = (usage) =>
+  usage.totalTokens ??
+  (usage.inputTokens ?? 0) +
+    (usage.cachedReadTokens ?? 0) +
+    (usage.cachedWriteTokens ?? 0) +
+    (usage.outputTokens ?? 0);
+
+/**
+ * One model request's usage, from agy's `turnUsage`: a running total of the prompt being answered, which starts again
+ * from nothing when a second prompt steers the turn (agy 1.6.7 then answers the first at once). `used`, the size of
+ * the request just made, tells a total that goes on from `before` from one that started again. Null for an update
+ * that adds nothing.
+ */
+function requestOf(before, total, used) {
+  const since = before === null ? total : minus(total, before);
+  if (since !== null && isNothing(since)) {
+    return null;
+  }
+  if (since === null) {
+    return total;
+  }
+  if (used === undefined || sizeOf(since) === used || sizeOf(total) !== used) {
+    return since;
+  }
+  return total;
+}
+
+/** What `total` has more of than `counted`, for what was not counted as it came. */
+function remainderUsage(total, counted) {
   if (!total) {
     return null;
   }
-  if (!emitted) {
+  if (!counted) {
     return total;
   }
   const extra = {};
   for (const field of USAGE_FIELDS) {
     if (typeof total[field] === "number") {
-      const diff = total[field] - (emitted[field] ?? 0);
+      const diff = total[field] - (counted[field] ?? 0);
       if (diff > 0) {
         extra[field] = diff;
       }
     }
   }
   return Object.keys(extra).length > 0 ? extra : null;
+}
+
+const CONVERSATIONS = join(homedir(), CLI_HOME, "conversations");
+// agy 1.6.7 writes its own compaction of a conversation as a step of this type, with the usage of its request.
+const COMPACTION_STEP = 23;
+
+/** The fields of a protocol buffer message, each with the values it has: numbers, or bytes for the rest. */
+function fieldsOf(bytes) {
+  const found = new Map();
+  let at = 0;
+  const varint = () => {
+    let value = 0;
+    for (let scale = 1; ; scale *= 128) {
+      const byte = bytes[at];
+      at += 1;
+      if (byte === undefined) {
+        throw new Error("a number runs past the end of its message");
+      }
+      value += (byte & 127) * scale;
+      if (byte < 128) {
+        return value;
+      }
+    }
+  };
+  while (at < bytes.length) {
+    const tag = varint();
+    const field = Math.floor(tag / 8);
+    const wire = tag % 8;
+    let value;
+    if (wire === 0) {
+      value = varint();
+    } else if (wire === 2) {
+      const length = varint();
+      value = bytes.subarray(at, at + length);
+      at += length;
+    } else if (wire === 1 || wire === 5) {
+      at += wire === 1 ? 8 : 4;
+      continue;
+    } else {
+      throw new Error(`wire type ${wire} is not known`);
+    }
+    found.set(field, [...(found.get(field) ?? []), value]);
+  }
+  return found;
+}
+
+const numberIn = (fields, field) => {
+  const value = fields.get(field)?.[0];
+  return typeof value === "number" ? value : 0;
+};
+
+const bytesIn = (fields, field) => {
+  const value = fields.get(field)?.[0];
+  return typeof value === "object" ? value : undefined;
+};
+
+/**
+ * The usage of a model request in agy's conversation database, with the id of its response. The field numbers are
+ * those T3 Code reads (github.com/pingdotgg/t3code, MIT, `antigravityUsageReader.ts`); agy 1.6.7 matched the stream.
+ */
+function storedUsage(bytes) {
+  const fields = fieldsOf(bytes);
+  const thought = numberIn(fields, 9);
+  const usage = {
+    inputTokens: numberIn(fields, 2),
+    cachedReadTokens: numberIn(fields, 5),
+    cachedWriteTokens: numberIn(fields, 4),
+    outputTokens: Math.max(numberIn(fields, 3), thought + numberIn(fields, 10)),
+    thoughtTokens: thought,
+  };
+  const id = [11, 7, 12].map((field) => bytesIn(fields, field)).find(Boolean);
+  return { usage, id: id === undefined ? undefined : Buffer.from(id).toString("utf8") };
+}
+
+const maxUsage = (one, other) => {
+  const most = {};
+  for (const field of USAGE_FIELDS) {
+    if (field in one) {
+      most[field] = Math.max(one[field], other[field] ?? 0);
+    }
+  }
+  return most;
+};
+
+/**
+ * The model requests agy wrote down for `session` after its step `after`: the one of each step, and the tries again
+ * it keeps beside it, of which those with the same response id are one request. Undefined without a database.
+ */
+function storedRequests(session, after) {
+  const path = join(CONVERSATIONS, `${session}.db`);
+  if (session === null || !existsSync(path)) {
+    return undefined;
+  }
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    const rows = database
+      .prepare("SELECT idx, step_type, metadata FROM steps WHERE idx > ? ORDER BY idx")
+      .all(after);
+    const byId = new Map();
+    const requests = [];
+    for (const { step_type: type, metadata } of rows) {
+      if (!ArrayBuffer.isView(metadata)) {
+        continue;
+      }
+      const fields = fieldsOf(metadata);
+      const tries = (fields.get(28) ?? []).flatMap((value) =>
+        typeof value === "object" ? [bytesIn(fieldsOf(value), 2)] : [],
+      );
+      for (const bytes of [bytesIn(fields, 9), ...tries]) {
+        if (bytes === undefined) {
+          continue;
+        }
+        const { usage, id } = storedUsage(bytes);
+        if (isNothing(usage)) {
+          continue;
+        }
+        const known = id === undefined ? undefined : byId.get(id);
+        if (known === undefined) {
+          const request = { usage, ...(type === COMPACTION_STEP && { isCompaction: true }) };
+          requests.push(request);
+          if (id !== undefined) {
+            byId.set(id, request);
+          }
+        } else {
+          known.usage = maxUsage(known.usage, usage);
+        }
+      }
+    }
+    return { last: rows.at(-1)?.idx ?? after, requests };
+  } finally {
+    database.close();
+  }
+}
+
+/** The index of the last step agy wrote for `session`, -1 before the first. */
+function lastStep(session) {
+  const path = join(CONVERSATIONS, `${session}.db`);
+  if (session === null || !existsSync(path)) {
+    return -1;
+  }
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = database.prepare("SELECT MAX(idx) AS last FROM steps").get();
+    return typeof row?.last === "number" ? row.last : -1;
+  } catch (error) {
+    log(`the steps of ${session} could not be read: ${messageOf(error)}`);
+    return -1;
+  } finally {
+    database.close();
+  }
+}
+
+const CHECKED = ["inputTokens", "cachedReadTokens", "cachedWriteTokens", "outputTokens"];
+
+const sumOf = (usages) =>
+  Object.fromEntries(
+    CHECKED.map((field) => [field, usages.reduce((sum, usage) => sum + (usage[field] ?? 0), 0)]),
+  );
+
+/**
+ * How the requests counted in a turn compare with those agy wrote down, and what it wrote down that the turn did not
+ * count. The two agreed on every request in agy 1.6.7, which writes a request down before it reports it.
+ */
+function checkedUsage(run) {
+  try {
+    const stored = storedRequests(run.session, run.stepsBefore);
+    if (stored === undefined) {
+      return { checked: { error: "agy has no database of this session" } };
+    }
+    if (stored.requests.some(({ isCompaction }) => isCompaction)) {
+      isCompacted = true;
+    }
+    const database = sumOf(stored.requests.map(({ usage }) => usage));
+    const stream = sumOf(run.requests);
+    const agrees =
+      stored.requests.length === run.requests.length &&
+      CHECKED.every((field) => database[field] === stream[field]);
+    return {
+      checked: {
+        requests: stored.requests.length,
+        agrees,
+        ...(!agrees && { database, stream, streamRequests: run.requests.length }),
+      },
+      missing: remainderUsage(database, sumOf(run.counted === null ? [] : [run.counted])),
+    };
+  } catch (error) {
+    log(`the usage of turn ${run.turn} could not be checked: ${messageOf(error)}`);
+    return { checked: { error: messageOf(error) } };
+  }
 }
 
 const LOCATION_UNAVAILABLE = "⚠ This feature is not available in your location.";
@@ -674,12 +1038,16 @@ function startTurn(turn, request) {
     possibleSilence: "",
     message: undefined,
     hasSaid: false,
-    rebuildSession: false,
+    /** Why the next turn needs a new session, if it does. */
+    rebuildSession: undefined,
     cancelled: false,
     last: { stop: "end" },
     reported: null,
-    emitted: null,
+    requests: [],
+    counted: null,
     promptUsage: null,
+    session: null,
+    stepsBefore: -1,
     used: undefined,
     size: lastSize ?? undefined,
     tools: new Map(),
@@ -691,19 +1059,50 @@ function startTurn(turn, request) {
     run.end = resolve;
   });
   activity = { kind: "starting", run, done: run.ended };
-  run.ready = prepare(request).then((isNew) => {
+  run.ready = prepare(request).then((opening) => {
     if (activity.kind === "starting" && activity.run === run) {
       activity = { kind: "turn", run, done: run.ended };
     }
-    return isNew;
+    run.session = liveSession;
+    run.stepsBefore = lastStep(liveSession);
+    if (opening.session !== undefined) {
+      emit(run.turn, "session", opening.session);
+    }
+    bookOutsideTurns(run);
+    return opening;
   });
-  addPrompt(run, (isNew) => withEarlier(request.prompt, isNew, request));
+  addPrompt(run, ({ isNew, telling }) => [
+    ...telling,
+    ...withEarlier(request.prompt, isNew, request),
+  ]);
+}
+
+/** Counts in this turn the requests agy made between turns, as for a compaction, which no turn counted. */
+function bookOutsideTurns(run) {
+  const outside = state.outside ?? [];
+  if (outside.length === 0) {
+    return;
+  }
+  for (const { usage, about } of outside) {
+    emit(run.turn, "usage", { usage, request: true, about });
+  }
+  delete state.outside;
+  saveState();
+}
+
+function countRequest(run, request, used) {
+  run.requests.push(request);
+  run.counted = run.counted ? addUsage(run.counted, request) : request;
+  lastRequestAt = Date.now();
+  if (used !== undefined && sizeOf(request) !== used) {
+    log(`turn ${run.turn}: a request of ${sizeOf(request)} tokens, where agy said it used ${used}`);
+  }
 }
 
 function addPrompt(run, blocksFor) {
   run.open += 1;
   run.ready
-    .then(async (isNew) => {
+    .then(async (opening) => {
       if (run.cancelled) {
         return { stop: "cancelled" };
       }
@@ -713,7 +1112,7 @@ function addPrompt(run, blocksFor) {
       run.sent += 1;
       const result = await agy.request("session/prompt", {
         sessionId: liveSession,
-        prompt: blocksFor(isNew),
+        prompt: blocksFor(opening),
       });
       const usage = usageOf(result);
       if (usage) {
@@ -816,7 +1215,7 @@ function finishText(run) {
   run.hasSaid = true;
   if (/^\s*NO_REPLY\s+user\s+<USER_REQUEST>\s*\[source=/.test(text)) {
     appendFileSync(join(DIR, "quarantined.jsonl"), `${JSON.stringify({ turn: run.turn, text })}\n`);
-    run.rebuildSession = true;
+    run.rebuildSession = "agy made up a message from its user, which was kept out";
     emit(run.turn, "text", { text: "NO_REPLY" });
   } else {
     emit(run.turn, "text", { text });
@@ -830,7 +1229,7 @@ function beginStep(run) {
 }
 
 function finish(run) {
-  const outputTokens = run.promptUsage?.outputTokens ?? run.emitted?.outputTokens ?? 0;
+  const outputTokens = run.promptUsage?.outputTokens ?? run.counted?.outputTokens ?? 0;
   if (
     !run.cancelled &&
     run.last.stop === "end" &&
@@ -840,7 +1239,7 @@ function finish(run) {
     isLocationBanner(run.possibleSilence)
   ) {
     run.possibleSilence = "";
-    run.rebuildSession = true;
+    run.rebuildSession = "agy said this feature is not available in its location";
     run.last = {
       stop: "error",
       error: "This feature is not available in your location.",
@@ -852,9 +1251,10 @@ function finish(run) {
   } else {
     finishText(run);
   }
-  if (run.rebuildSession) {
+  if (run.rebuildSession !== undefined) {
     liveSession = null;
     state.session = null;
+    state.newBecause = run.rebuildSession;
     saveState();
   }
   for (const tool of run.tools.values()) {
@@ -867,21 +1267,31 @@ function finish(run) {
   }
   const { stop, error, code, unheard } = run.last;
   const size = run.size ?? lastSize ?? undefined;
-  const total = run.promptUsage ?? run.emitted;
-  const extra = remainderUsage(run.promptUsage, run.emitted);
-  if (extra) {
+  const uncounted = (usage, about) => {
     emit(run.turn, "usage", {
       ...(run.used !== undefined && { used: run.used }),
       ...(size !== undefined && { size }),
-      usage: extra,
+      usage,
+      about,
     });
+    run.counted = run.counted ? addUsage(run.counted, usage) : usage;
+  };
+  const extra = remainderUsage(run.promptUsage, run.counted);
+  if (extra) {
+    uncounted(extra, "answer");
   }
+  const { checked, missing } = run.sent > 0 ? checkedUsage(run) : {};
+  if (missing) {
+    uncounted(missing, "database");
+  }
+  const total = run.counted;
   emit(run.turn, "end", {
     stop: run.cancelled ? "cancelled" : stop,
     ...(error !== undefined && { error }),
     ...(code !== undefined && { code }),
     ...(stop === "error" && (run.sent === 0 || unheard === true) && { unheard: true }),
     ...(total && { usage: total }),
+    ...(checked !== undefined && { checked }),
     ...(run.used !== undefined && { used: run.used }),
     ...(size !== undefined && { size }),
   });
@@ -1140,33 +1550,22 @@ function onUpdate(params) {
     if (size !== undefined) {
       run.size = size;
     }
-    const turn = usageOf(update);
-    let delta = null;
-    if (turn) {
-      const next = diffUsage(run.reported, turn);
-      run.reported = next.latest;
-      delta = next.delta;
-      if (delta) {
-        run.emitted = run.emitted ? addUsage(run.emitted, delta) : delta;
-      }
+    const total = usageOf(update);
+    const request = total === null ? null : requestOf(run.reported, total, used);
+    if (total !== null) {
+      run.reported = total;
     }
-    if (used !== undefined || size !== undefined || delta !== null) {
+    if (request !== null) {
+      countRequest(run, request, used);
+    }
+    if (used !== undefined || size !== undefined || request !== null) {
       emit(run.turn, "usage", {
         ...(used !== undefined && { used }),
         ...(size !== undefined && { size }),
-        ...(delta && { usage: delta }),
+        ...(request !== null && { usage: request, request: true }),
       });
     }
     return;
-  }
-  const usage = usageOf(update);
-  if (usage) {
-    const next = diffUsage(run.reported, usage);
-    run.reported = next.latest;
-    if (next.delta) {
-      run.emitted = run.emitted ? addUsage(run.emitted, next.delta) : next.delta;
-      emit(run.turn, "usage", { usage: next.delta });
-    }
   }
   if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
     if (
@@ -1425,11 +1824,20 @@ async function postCompact() {
   const compacting = { kind: "compacting", done, finish };
   activity = compacting;
   try {
-    await ensureSession(lastInstructions, state.tools);
-    await agy.request("session/prompt", {
+    if (agy === null || liveSession === null) {
+      await ensureSession(lastWanted.instructions, lastWanted.tools);
+    }
+    const result = await agy.request("session/prompt", {
       sessionId: liveSession,
       prompt: [{ type: "text", text: "/compact" }],
     });
+    isCompacted = true;
+    const usage = usageOf(result);
+    if (usage !== null) {
+      lastRequestAt = Date.now();
+      state.outside = [...(state.outside ?? []), { usage, about: "compaction" }];
+      saveState();
+    }
     keepMemory();
     return {
       status: 200,
@@ -1521,6 +1929,8 @@ async function route(request) {
           options,
           ...(lastSize !== null && { contextWindow: lastSize }),
           ...(known !== null && { known }),
+          protocol: PROTOCOL,
+          isWarm: lastRequestAt > 0 && Date.now() - lastRequestAt < COLD_AFTER_MS,
         },
       };
     case "GET /events":

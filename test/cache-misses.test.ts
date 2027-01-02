@@ -25,7 +25,17 @@ type Asked = {
   leftOut?: number;
   session?: string;
   isRenewal?: boolean;
+  /** The requests that made the message, as the Antigravity CLI's provider lists them. */
+  requests?: Array<{ prompt: number; cached: number; cause?: string }>;
 };
+
+const costOf = (prompt: number, cached: number) => ({
+  input: 0,
+  output: 0,
+  cacheRead: (cached * 0.2) / 1e6,
+  cacheWrite: ((prompt - cached) * 8) / 1e6,
+  total: (cached * 0.2 + (prompt - cached) * 8) / 1e6,
+});
 
 const SAW = '[You saw image "a" here. It was taken out.]';
 
@@ -53,14 +63,26 @@ async function counted(requests: ReadonlyArray<Asked>) {
           cacheRead: cached,
           cacheWrite: prompt - cached,
           totalTokens: prompt + 1,
-          cost: {
-            input: 0,
-            output: 0,
-            cacheRead: (cached * 0.2) / 1e6,
-            cacheWrite: ((prompt - cached) * 8) / 1e6,
-            total: (cached * 0.2 + (prompt - cached) * 8) / 1e6,
-          },
+          cost: costOf(prompt, cached),
         },
+        ...(one.requests !== undefined && {
+          diagnostics: [
+            {
+              type: "requests",
+              timestamp: Date.now(),
+              details: {
+                requests: one.requests.map((request) => ({
+                  input: 0,
+                  output: 1,
+                  cacheRead: request.cached,
+                  cacheWrite: request.prompt - request.cached,
+                  cost: costOf(request.prompt, request.cached),
+                  ...(request.cause !== undefined && { cause: request.cause }),
+                })),
+              },
+            },
+          ],
+        }),
       };
       const wrapped = misses.wrap({
         ...faux.provider,
@@ -116,6 +138,28 @@ it.each<[MissCause, Array<Asked>]>([
   const { "anthropic/m": misses } = (await counted(requests)) ?? {};
   expect(misses).toEqual({
     [cause]: { times: 1, tokens: 90_000, cost: expect.closeTo((90_000 * 7.8) / 1e6) },
+  });
+});
+
+it("compares each request the Antigravity CLI lists with the one before, and takes the cause it gives", async () => {
+  const agy = { provider: "antigravity" };
+  const misses = await counted([
+    { ...first, ...agy, requests: [{ prompt: 100_000, cached: 0 }] },
+    { prompt: 0, cached: 0, ...agy, requests: [] },
+    {
+      prompt: 201_000,
+      cached: 100_000,
+      ...agy,
+      requests: [
+        { prompt: 100_500, cached: 100_000 },
+        { prompt: 100_500, cached: 500, cause: "restarted" },
+      ],
+    },
+    { ...missed, ...agy, after: 31, requests: [{ prompt: 101_000, cached: 10_000 }] },
+  ]);
+  expect(misses?.["antigravity/m"]).toEqual({
+    restarted: { times: 1, tokens: 100_000, cost: expect.closeTo((100_000 * 7.8) / 1e6) },
+    expired: { times: 1, tokens: 90_500, cost: expect.closeTo((90_500 * 7.8) / 1e6) },
   });
 });
 

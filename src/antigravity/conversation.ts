@@ -371,12 +371,38 @@ export async function answerContent(
 }
 
 /** The tools the CLI is given beside its own. */
+/** The tools that `tool_search` loaded in `messages`, which the CLI calls with `call_tool`. */
+export function loadedBySearch(messages: ReadonlyArray<Message>): Set<string> {
+  const loaded = new Set<string>();
+  for (const message of messages) {
+    const details: unknown = message.role === "toolResult" ? message.details : undefined;
+    const names: unknown = isJsonObject(details) ? details["loaded"] : undefined;
+    if (
+      message.role === "toolResult" &&
+      message.toolName === "tool_search" &&
+      Array.isArray(names)
+    ) {
+      for (const name of names) {
+        if (typeof name === "string") {
+          loaded.add(name);
+        }
+      }
+    }
+  }
+  return loaded;
+}
+
+/**
+ * The tools the CLI's session is given. Those `tool_search` loaded are left out: it calls them with `call_tool`, as a
+ * session can't be given more without reading all of the conversation anew.
+ */
 export function offeredTools(
   tools: ReadonlyArray<Tool>,
+  loaded: ReadonlySet<string> = new Set(),
 ): Array<{ name: string; description: string; inputSchema: object }> {
   return [
     ...tools.flatMap(({ name, description, parameters }) =>
-      NOT_OFFERED.has(name)
+      NOT_OFFERED.has(name) || loaded.has(name)
         ? []
         : [{ name, description: description || name, inputSchema: parameters }],
     ),

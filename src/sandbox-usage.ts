@@ -1,3 +1,4 @@
+import type { SessionEvent, UsageCheck } from "./antigravity/bridge-client";
 import type { SandboxProvider } from "./sandbox-provider";
 import type { TrialFeature } from "./sandbox-trial";
 import type { Cause, PreferredSize, Size } from "./sandbox-size";
@@ -164,6 +165,37 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       isKept: boolean;
       /** A file that setup wrote outside the workspace, for which it runs on every machine. */
       outside?: string;
+    }
+  | ({
+      /**
+       * What became of the Antigravity CLI's session as a turn began (`SessionEvent` of its bridge), with what the
+       * request after it read: all of the conversation anew unless changes were only told.
+       */
+      event: "sandbox_agy_session";
+      instance: string;
+      model: string;
+      input?: number;
+      cacheRead?: number;
+      output?: number;
+      cost?: number;
+    } & Omit<SessionEvent, "type" | "seq" | "turn">)
+  | ({
+      /** How the usage a turn of the Antigravity CLI counted compares with what it wrote down in its own database. */
+      event: "sandbox_agy_usage";
+      instance: string;
+      model: string;
+    } & UsageCheck)
+  | {
+      /** A count of the Antigravity CLI that can't be true, such as a request larger than its context window. */
+      event: "sandbox_agy_impossible";
+      instance: string;
+      model: string;
+      why: string;
+      size: number;
+      input: number;
+      cacheRead: number;
+      cacheWrite: number;
+      output: number;
     }
   | ({
       event: "sandbox_usage";

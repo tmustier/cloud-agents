@@ -432,6 +432,7 @@ import type { PlanModels } from "./antigravity/models";
 import { NO_PROVIDERS, ownProvidersFrom, withOwn } from "./own-providers";
 import type { OwnProviders } from "./own-providers";
 import { antigravityProvider, providerWithoutSteps } from "./antigravity/provider";
+import type { AntigravityNote } from "./antigravity/provider";
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
@@ -2155,7 +2156,65 @@ export class Agent extends DurableObject<Env> {
       bring: (text) => this.#bringAttachments(text, BACKGROUND_CONTEXT),
       turnEnded: () => this.ctx.waitUntil(this.#askAgyLimits()),
       dataOf: (image) => imageData(image, images),
+      noted: (note) => this.#keepAgyNote(note),
     });
+  }
+
+  /** Keeps what became of the CLI's session and of its count of tokens, once for each place in its bridge's events. */
+  #keepAgyNote(note: AntigravityNote): void {
+    const { kv } = this.ctx.storage;
+    const last = kv.get<AntigravityNote["place"]>("agyNoted");
+    if (last?.epoch === note.place.epoch && last.seq >= note.place.seq) {
+      return;
+    }
+    kv.put("agyNoted", note.place);
+    const instance = "agy";
+    if (note.kind === "session") {
+      const { first, event, model } = note;
+      this.ctx.waitUntil(
+        this.#keepSandboxEvent({
+          event: "sandbox_agy_session",
+          instance,
+          model,
+          ...event,
+          ...(first !== undefined && {
+            input: first.input,
+            cacheRead: first.cacheRead,
+            output: first.output,
+            cost: first.cost.total,
+          }),
+        }),
+      );
+      return;
+    }
+    const isWrong = note.kind === "impossible" || "error" in note.check || !note.check.agrees;
+    if (isWrong) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON; an error shows as a failure of the Worker.
+      console.error(
+        JSON.stringify({
+          event: `antigravity_usage_${note.kind}`,
+          agentId: this.#selfId(),
+          ...note,
+        }),
+      );
+    }
+    this.ctx.waitUntil(
+      this.#keepSandboxEvent(
+        note.kind === "checked"
+          ? { event: "sandbox_agy_usage", instance, model: note.model, ...note.check }
+          : {
+              event: "sandbox_agy_impossible",
+              instance,
+              model: note.model,
+              why: note.why,
+              size: note.size,
+              input: note.usage.input,
+              cacheRead: note.usage.cacheRead,
+              cacheWrite: note.usage.cacheWrite,
+              output: note.usage.output,
+            },
+      ),
+    );
   }
 
   /** Has the CLI say how much of its plan is left, which takes it seconds and no model. */

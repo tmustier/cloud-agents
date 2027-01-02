@@ -32,6 +32,41 @@ export type UsageEvent = Placed & {
   used?: number;
   size?: number;
   usage?: { [field: string]: number };
+  /** `usage` is that of one model request. */
+  isRequest: boolean;
+  /**
+   * What it counts besides the stream's requests: the rest of what an `answer` to a prompt counted, what agy's
+   * `database` has and the stream did not tell, or a `compaction` between turns.
+   */
+  about?: string;
+};
+
+/** How the requests a turn counted compare with those agy wrote down in its conversation database. */
+export type UsageCheck =
+  | {
+      requests: number;
+      agrees: boolean;
+      database?: { [field: string]: number };
+      stream?: { [field: string]: number };
+      streamRequests?: number;
+    }
+  | { error: string };
+
+/** What happened to the CLI's session as a turn began, when it was more than going on. */
+export type SessionEvent = Placed & {
+  type: "session";
+  /**
+   * `resumed` by a new `agy`, made `new` (and told the conversation so far), changes `applied` in place, which makes it
+   * read all of it anew, or changes `told` in the prompt.
+   */
+  session: "resumed" | "new" | "applied" | "told";
+  /** Why `agy` was started in this turn. */
+  agy?: string;
+  why?: string;
+  changed?: Array<"instructions" | "tools">;
+  /** The part of the instructions where they first changed. */
+  where?: string;
+  bytes?: number;
 };
 
 export type EndEvent = Placed & {
@@ -42,6 +77,7 @@ export type EndEvent = Placed & {
   /** The bridge was started again while the turn ran. */
   interrupted: boolean;
   usage?: { [field: string]: number };
+  checked?: UsageCheck;
   used?: number;
   size?: number;
 };
@@ -53,6 +89,7 @@ export type BridgeEvent =
   | CallEvent
   | (Placed & { type: "result" })
   | UsageEvent
+  | SessionEvent
   | EndEvent;
 
 export type PromptBlock =
@@ -87,6 +124,10 @@ export type BridgeHealth = {
   contextWindow?: number;
   /** What the session remembers of the starts before this one; undefined when the bridge can't tell. */
   known?: ReadonlyArray<Known>;
+  /** What the bridge's code can be asked; undefined before it said. */
+  protocol?: number;
+  /** `agy` made a model request recently enough that its cache is likely still there. */
+  isWarm?: boolean;
 };
 
 /** The bridge did not answer, or not as its contract says. Asking again is safe: its requests change nothing twice. */
@@ -122,6 +163,31 @@ function usageIn(value: unknown): { [field: string]: number } | undefined {
         ),
       )
     : undefined;
+}
+
+const SESSIONS = ["resumed", "new", "applied", "told"] as const;
+const CHANGES = ["instructions", "tools"] as const;
+
+function checkIn(value: unknown): UsageCheck | undefined {
+  if (!isJsonObject(value)) {
+    return undefined;
+  }
+  const { requests, agrees, error, streamRequests } = value;
+  if (typeof error === "string") {
+    return { error };
+  }
+  if (typeof requests !== "number" || typeof agrees !== "boolean") {
+    return undefined;
+  }
+  const database = usageIn(value["database"]);
+  const stream = usageIn(value["stream"]);
+  return {
+    requests,
+    agrees,
+    ...(database !== undefined && { database }),
+    ...(stream !== undefined && { stream }),
+    ...(typeof streamRequests === "number" && { streamRequests }),
+  };
 }
 
 export function parseEvent(value: unknown): BridgeEvent | undefined {
@@ -174,6 +240,30 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
         ...(used !== undefined && { used }),
         ...(size !== undefined && { size }),
         ...(usage !== undefined && { usage }),
+        isRequest: value["request"] === true,
+        ...(typeof value["about"] === "string" && { about: value["about"] }),
+      };
+    }
+    case "session": {
+      const session = SESSIONS.find((one) => one === value["session"]);
+      if (session === undefined) {
+        return undefined;
+      }
+      const { changed, bytes } = value;
+      const agy = stringIn(value["agy"]);
+      const why = stringIn(value["why"]);
+      const where = stringIn(value["where"]);
+      return {
+        ...placed,
+        type,
+        session,
+        ...(agy !== undefined && { agy }),
+        ...(why !== undefined && { why }),
+        ...(Array.isArray(changed) && {
+          changed: CHANGES.filter((one) => changed.includes(one)),
+        }),
+        ...(where !== undefined && { where }),
+        ...(typeof bytes === "number" && { bytes }),
       };
     }
     case "end": {
@@ -182,6 +272,7 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
         return undefined;
       }
       const usage = usageIn(value["usage"]);
+      const checked = checkIn(value["checked"]);
       const error = stringIn(value["error"]);
       const used = typeof value["used"] === "number" ? value["used"] : undefined;
       const size = typeof value["size"] === "number" ? value["size"] : undefined;
@@ -193,6 +284,7 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
         ...(error !== undefined && { error }),
         ...(typeof value["code"] === "number" && { code: value["code"] }),
         ...(usage !== undefined && { usage }),
+        ...(checked !== undefined && { checked }),
         ...(used !== undefined && { used }),
         ...(size !== undefined && { size }),
       };
@@ -269,12 +361,17 @@ export class Bridge {
   }
 
   async health(): Promise<BridgeHealth> {
-    const { turn, options, contextWindow, known } = await this.#ask("GET", "/health");
+    const { turn, options, contextWindow, known, protocol, isWarm } = await this.#ask(
+      "GET",
+      "/health",
+    );
     return {
       turn: stringIn(turn),
       options: parseOptions(options),
       ...(typeof contextWindow === "number" && contextWindow > 0 && { contextWindow }),
       ...(Array.isArray(known) && { known: known.flatMap(parseKnown) }),
+      ...(typeof protocol === "number" && { protocol }),
+      ...(typeof isWarm === "boolean" && { isWarm }),
     };
   }
 

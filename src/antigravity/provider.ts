@@ -22,7 +22,9 @@ import type {
   BridgeOption,
   CallEvent,
   EndEvent,
+  SessionEvent,
   ToolEvent,
+  UsageCheck,
 } from "./bridge-client";
 import {
   answerContent,
@@ -36,6 +38,7 @@ import {
   wordsOf,
   idOf,
   isOwnAccount,
+  loadedBySearch,
   offeredTools,
   parseCallId,
   promptOf,
@@ -78,7 +81,34 @@ export type AntigravityHost = {
   turnEnded?: () => void;
   /** Hears the real context window size reported by `usage_update` for `model`. */
   contextWindow?: (model: string, size: number) => void;
+  /** Hears what became of the CLI's session and its count of tokens, to keep. */
+  noted?: (note: AntigravityNote) => void;
 };
+
+/** One model request of the CLI, as a message keeps it among its `diagnostics`. */
+export type RequestUsage = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cost"> & {
+  reasoning?: number;
+  /** The CLI's session was opened anew before it, which lost its cache. */
+  cause?: "restarted" | "instructions" | "tools";
+};
+
+/** The diagnostic of a message that holds the model requests it took, as the CLI takes several for some answers. */
+export const REQUESTS = "requests";
+
+/** Where in a bridge's events a note comes from: a request that is read again notes nothing twice. */
+export type NotePlace = { epoch: string; seq: number };
+
+export type AntigravityNote = { place: NotePlace } & (
+  | {
+      kind: "session";
+      event: Omit<SessionEvent, "type" | "seq" | "turn">;
+      /** The request after it, which read what the session had anew, or told it the conversation. */
+      first?: RequestUsage;
+      model: string;
+    }
+  | { kind: "checked"; check: UsageCheck; model: string }
+  | { kind: "impossible"; why: string; usage: RequestUsage; size: number; model: string }
+);
 
 // agent-default (not a user rule): 2026-12-26 — how long after the CLI's turn an abort of the agent's run may show.
 const ABORT_MS = 1000;
@@ -139,22 +169,116 @@ function addPiUsage(a: Usage | undefined, b: Usage): Usage {
   };
 }
 
-function applyUsage(
-  message: AssistantMessage,
-  model: Model<string>,
-  delta: Usage | undefined,
-  context: number | undefined,
-): void {
-  if (delta === undefined && context === undefined) {
-    return;
+const causeOf = ({ session, changed }: SessionEvent): RequestUsage["cause"] | undefined => {
+  if (session === "told") {
+    return undefined;
   }
-  const base = delta ?? { ...NO_USAGE };
-  const totalTokens =
-    context !== undefined && context > 0
-      ? context
-      : base.totalTokens || base.input + base.output + base.cacheRead + base.cacheWrite;
-  message.usage = { ...base, cost: { ...base.cost }, totalTokens };
-  calculateCost(model, message.usage);
+  if (session === "applied") {
+    return changed?.includes("tools") === true ? "tools" : "instructions";
+  }
+  return "restarted";
+};
+
+/** What a stretch of the CLI's turn used: each model request it took, and what else it was told. */
+class Stretch {
+  readonly #model: Model<string>;
+  readonly #host: AntigravityHost;
+  readonly #epoch: string;
+  #usage: Usage | undefined;
+  readonly #requests: Array<RequestUsage> = [];
+  #session: { event: SessionEvent; cause: RequestUsage["cause"] } | undefined;
+  context: number | undefined;
+  size: number | undefined;
+
+  constructor(model: Model<string>, host: AntigravityHost, epoch: string) {
+    this.#model = model;
+    this.#host = host;
+    this.#epoch = epoch;
+  }
+
+  #at(seq: number): NotePlace {
+    return { epoch: this.#epoch, seq };
+  }
+
+  #note(first?: RequestUsage): void {
+    if (this.#session === undefined) {
+      return;
+    }
+    const { type: _, seq, turn: _turn, ...event } = this.#session.event;
+    this.#host.noted?.({
+      place: this.#at(seq),
+      kind: "session",
+      event,
+      ...(first !== undefined && { first }),
+      model: this.#model.id,
+    });
+    this.#session = undefined;
+  }
+
+  opened(event: SessionEvent): void {
+    this.#note();
+    this.#session = { event, cause: causeOf(event) };
+  }
+
+  used(given: { [field: string]: number }, isRequest: boolean, seq: number): void {
+    const usage = usageOf(given);
+    this.#usage = addPiUsage(this.#usage, usage);
+    if (!isRequest) {
+      return;
+    }
+    const priced = { ...usage, cost: { ...usage.cost } };
+    calculateCost(this.#model, priced);
+    const { input, output, cacheRead, cacheWrite, reasoning, cost } = priced;
+    const cause = this.#session?.cause;
+    const request: RequestUsage = {
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      cost,
+      ...(reasoning !== undefined && { reasoning }),
+      ...(cause !== undefined && { cause }),
+    };
+    this.#requests.push(request);
+    this.#note(request);
+    const size = this.size ?? this.#model.contextWindow;
+    const read = input + cacheRead + cacheWrite;
+    if (read > size) {
+      this.#host.noted?.({
+        place: this.#at(seq),
+        kind: "impossible",
+        why: `one request read ${read} tokens, more than the ${size} of the context window`,
+        usage: request,
+        size,
+        model: this.#model.id,
+      });
+    }
+  }
+
+  /** Puts what the stretch used on the message that ends it. */
+  apply(message: AssistantMessage): void {
+    this.#note();
+    if (this.#usage === undefined && this.context === undefined) {
+      return;
+    }
+    const base = this.#usage ?? { ...NO_USAGE };
+    const totalTokens =
+      this.context !== undefined && this.context > 0
+        ? this.context
+        : base.totalTokens || base.input + base.output + base.cacheRead + base.cacheWrite;
+    message.usage = { ...base, cost: { ...base.cost }, totalTokens };
+    calculateCost(this.#model, message.usage);
+    if (this.#requests.length > 0) {
+      message.diagnostics = [
+        ...(message.diagnostics ?? []),
+        {
+          type: REQUESTS,
+          timestamp: Date.now(),
+          details: { requests: this.#requests.map((request) => ({ ...request })) },
+        },
+      ];
+    }
+  }
 }
 
 /** What the CLI is told beside its own system prompt. */
@@ -360,7 +484,7 @@ async function post(
   const effort = model.thinkingLevelMap?.[level];
   const room = roomBefore([...lead, ...asked.map(wordsOf)]);
   const common = {
-    tools: offeredTools(tools),
+    tools: offeredTools(tools, loadedBySearch(context.messages)),
     instructions: instructionsOf(getCurrentSystemPrompt(context.messages)),
     history: historyText(earlier, room),
     missed: historyText(missed, room),
@@ -462,13 +586,10 @@ async function answer(
   const mark = () => {
     told.message.responseId = formatPlace({ epoch: bridge.epoch, turn, seq: reader.seq });
   };
-  let stretchUsage: Usage | undefined;
-  let stretchContext: number | undefined;
-  let stretchSize: number | undefined;
-  let sawUsageEvent = false;
+  const stretch = new Stretch(model, host, bridge.epoch);
   const recordSize = (size: number | undefined) => {
     if (size !== undefined && size > 0) {
-      stretchSize = size;
+      stretch.size = size;
       host.contextWindow?.(model.id, size);
     }
   };
@@ -489,7 +610,7 @@ async function answer(
           });
           told.call(id, one.type === "call" ? calledTool(one) : shownStep(one));
         }
-        applyUsage(told.message, model, stretchUsage, stretchContext);
+        stretch.apply(told.message);
         mark();
         told.done("toolUse");
         return;
@@ -502,25 +623,33 @@ async function answer(
       continue;
     }
     if (event.type === "usage") {
-      sawUsageEvent = true;
       if (event.used !== undefined && event.used > 0) {
-        stretchContext = event.used;
+        stretch.context = event.used;
       }
       recordSize(event.size);
       if (event.usage !== undefined) {
-        stretchUsage = addPiUsage(stretchUsage, usageOf(event.usage));
+        stretch.used(event.usage, event.isRequest, event.seq);
       }
+      continue;
+    }
+    if (event.type === "session") {
+      stretch.opened(event);
       continue;
     }
     if (event.type !== "end") {
       continue;
     }
     if (event.used !== undefined && event.used > 0) {
-      stretchContext = event.used;
+      stretch.context = event.used;
     }
     recordSize(event.size);
-    if (!sawUsageEvent && event.usage !== undefined) {
-      stretchUsage = addPiUsage(stretchUsage, usageOf(event.usage));
+    if (event.checked !== undefined) {
+      host.noted?.({
+        place: { epoch: bridge.epoch, seq: event.seq },
+        kind: "checked",
+        check: event.checked,
+        model: model.id,
+      });
     }
     if (event.turn !== turn) {
       continue;
@@ -530,10 +659,10 @@ async function answer(
     if (event.stop === "end" || event.stop === "length") {
       const health = await bridge.health().catch(() => undefined);
       host.offered(health?.options ?? []);
-      if (stretchSize === undefined) {
+      if (stretch.size === undefined) {
         recordSize(health?.contextWindow);
       }
-      applyUsage(told.message, model, stretchUsage, stretchContext);
+      stretch.apply(told.message);
       mark();
       told.done(event.stop === "end" ? "stop" : "length");
       return;
@@ -548,7 +677,7 @@ async function answer(
       ({ turn } = await posted.goOn(String(event.seq), why));
       continue;
     }
-    applyUsage(told.message, model, stretchUsage, stretchContext);
+    stretch.apply(told.message);
     if (event.code === AUTH_REQUIRED) {
       host.machine.signInAgain();
     }

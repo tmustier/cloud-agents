@@ -5,7 +5,8 @@ import type { Sql } from "./sql";
 /**
  * Why a provider read again, at the full price, what the request before had sent: its cache had run out (`expired`),
  * the start of the chat had changed (`compaction`, `pictures` left out to make room, `instructions`, `tools`), another
- * `model` or thinking level answered, or none of these (`other`).
+ * `model` or thinking level answered, the provider's client was started anew and read it all again (`restarted`, as
+ * the Antigravity CLI does), or none of these (`other`).
  */
 export const MISS_CAUSES = [
   "expired",
@@ -14,6 +15,7 @@ export const MISS_CAUSES = [
   "instructions",
   "tools",
   "model",
+  "restarted",
   "other",
 ] as const;
 
@@ -64,6 +66,12 @@ const isCause = (value: string): value is MissCause => MISS_CAUSES.some((cause) 
 const isWarmth = (value: string): value is Warmth => WARMTH.some((kind) => kind === value);
 
 const MISSED = "times INTEGER NOT NULL, tokens INTEGER NOT NULL, cost REAL NOT NULL";
+
+/**
+ * The first day whose misses of the Antigravity CLI are counted. Before it the bridge counted a steered turn's tokens
+ * as many times as it had requests, and some answers took several requests, so misses could not be told.
+ */
+export const ANTIGRAVITY_COUNTED_FROM = "2027-01-03";
 
 /** Control's record of them, by the owner's day, agent, model and cause. */
 export class MissLedger {
@@ -139,6 +147,9 @@ export class MissLedger {
         owner,
       )
       .toArray()) {
+      if (row.model.startsWith("antigravity/") && row.day < ANTIGRAVITY_COUNTED_FROM) {
+        continue;
+      }
       if (isCause(cause)) {
         missed.push({ ...row, agentId, cause });
       } else if (isWarmth(cause)) {

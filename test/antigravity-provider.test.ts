@@ -26,7 +26,7 @@ import type { BridgeOption } from "../src/antigravity/bridge-client.ts";
 import { historyText } from "../src/antigravity/conversation.ts";
 import { planModels } from "../src/antigravity/models.ts";
 import { antigravityProvider, providerWithoutSteps } from "../src/antigravity/provider.ts";
-import type { AntigravityHost } from "../src/antigravity/provider.ts";
+import type { AntigravityHost, AntigravityNote } from "../src/antigravity/provider.ts";
 import { ANTIGRAVITY } from "../src/antigravity/sign-in.ts";
 import { stepTool, withSteps } from "../src/antigravity/steps.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -64,6 +64,7 @@ async function agent(
   let refusal: Awaited<ReturnType<AntigravityHost["refusal"]>>;
   const notices: Array<string> = [];
   const windows = new Map<string, number>();
+  const notes: Array<AntigravityNote> = [];
   const ran: Array<string> = [];
   let offered: ReadonlyArray<BridgeOption> = [];
   let signIns = 0;
@@ -147,6 +148,9 @@ async function agent(
       ...images,
       contextWindow: (model, size) => {
         windows.set(model, size);
+      },
+      noted: (note) => {
+        notes.push(note);
       },
     }),
   );
@@ -286,6 +290,7 @@ async function agent(
     conversation,
     dir,
     faux,
+    notes,
     notices,
     ran,
     windows,
@@ -407,6 +412,56 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect((await seen()).at(-1)).toContain("You said: This is automatic");
     await say([shell("t2", "npm test", "passed"), { text: "It passed." }]);
     expect(prompts()).toHaveLength(3);
+  });
+
+  it("books each request once: on the message it made, none on the next calls of the same answer", async () => {
+    const { say, entries, pi, notes } = await agent();
+    const first = { input: 30_000, output: 200, thought: 150, id: "one" };
+    const second = { input: 2000, cached: 30_100, output: 50, id: "two" };
+    const result = await say([
+      { request: first },
+      call("send", "a"),
+      call("send", "b"),
+      { request: second },
+      { text: "Done." },
+    ]);
+    expect(result.status).toBe("done");
+    const answers = (await entries()).flatMap(({ model }) =>
+      (model ?? []).flatMap((message) => (message.role === "assistant" ? [message] : [])),
+    );
+    const usages = answers.map(({ usage }) => usage);
+    expect(usages.map(({ input, cacheRead, output }) => [input, cacheRead, output])).toEqual([
+      [30_000, 0, 200],
+      [0, 0, 0],
+      [2000, 30_100, 50],
+    ]);
+    const requests = answers.map(({ diagnostics }) => diagnostics?.length ?? 0);
+    expect(requests).toEqual([1, 0, 1]);
+    const booked = (await pi.usage(BACKGROUND_CONTEXT)).models["antigravity/deep"];
+    expect(booked).toMatchObject({ input: 32_000, output: 250, cacheRead: 30_100 });
+    expect(notes.filter(({ kind }) => kind === "checked")).toMatchObject([
+      { kind: "checked", check: { requests: 2, agrees: true }, model: "deep" },
+    ]);
+  });
+
+  it("notes a request that can't be true, and what the session it followed cost", async () => {
+    const { say, notes, dir, bridge } = await agent();
+    await say([{ request: { input: 100, output: 1 } }, { text: "hi" }]);
+    await say([{ request: { input: 900_000, cached: 900_000, output: 1 } }, { text: "big" }]);
+    expect(notes.find(({ kind }) => kind === "impossible")).toMatchObject({
+      kind: "impossible",
+      size: 1_048_576,
+      usage: { input: 900_000, cacheRead: 900_000 },
+    });
+    await bridge()?.stopMachine();
+    rmSync(join(dir, ".antigravity-bridge"), { recursive: true });
+    notes.length = 0;
+    await say([{ request: { input: 5000, output: 2 } }, { text: "anew" }]);
+    expect(notes.find(({ kind }) => kind === "session")).toMatchObject({
+      kind: "session",
+      event: { session: "new" },
+      first: { input: 5000, cacheRead: 0, cause: "restarted" },
+    });
   });
 
   it("shows a whole turn, runs our tools once and the CLI's own never", async () => {

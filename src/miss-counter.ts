@@ -12,7 +12,8 @@ import { NOTHING_MISSED, sumOfMisses } from "./cache-misses.ts";
 import type { MissCause, Missed, MissesByModel, Warmth } from "./cache-misses.ts";
 import { LASTS_MS } from "./keep-warm.ts";
 import { leftOutIn } from "./images.ts";
-import { formatError } from "./parse.ts";
+import { formatError, isJsonObject } from "./parse.ts";
+import type { JsonObject } from "@earendil-works/pi-durable";
 
 const digestOf = (value: unknown): string =>
   createHash("sha256").update(JSON.stringify(value)).digest("base64");
@@ -31,6 +32,11 @@ function keptForMs(provider: string): number {
     case "openai":
     case "openai-codex":
     case "azure":
+      return 30 * MINUTE_MS;
+    // agent-default (not a user rule): 2027-01-02 — Google says nothing of how long agy's cache lasts. Of its requests of
+    // over 50,000 tokens from 28 December 2026 to 2 January 2027, half of those after 15 to 30 minutes read nothing from
+    // it, and all after 90; src/antigravity/bridge.mjs takes changes whole after the same time.
+    case "antigravity":
       return 30 * MINUTE_MS;
     default:
       return 5 * MINUTE_MS;
@@ -65,7 +71,8 @@ export const RENEWAL =
 const isRenewal = ({ messages }: Pick<TranscriptContext, "messages">): boolean =>
   messages.at(-1)?.role === "user" && messages.at(-1)?.content === RENEWAL;
 
-export function causeOf(before: Sent, now: Sent): MissCause {
+/** Why, of the causes that the provider itself may know better, such as a client opened anew. */
+export function causeOf(before: Sent, now: Sent, known?: MissCause): MissCause {
   if (now.start !== before.start) {
     return "compaction";
   }
@@ -78,6 +85,9 @@ export function causeOf(before: Sent, now: Sent): MissCause {
   if (now.at - before.at > keptForMs(now.provider)) {
     return "expired";
   }
+  if (known !== undefined) {
+    return known;
+  }
   if (now.tools !== before.tools) {
     return "tools";
   }
@@ -87,6 +97,50 @@ export function causeOf(before: Sent, now: Sent): MissCause {
 type Used = Pick<AssistantMessage["usage"], "input" | "cacheRead" | "cacheWrite" | "cost">;
 
 const promptOf = ({ input, cacheRead, cacheWrite }: Used): number => input + cacheRead + cacheWrite;
+
+type Request = Used & { cause?: MissCause };
+
+const KNOWN: ReadonlyArray<MissCause> = ["restarted", "instructions", "tools"];
+
+const numberIn = (value: JsonObject, key: string): number =>
+  typeof value[key] === "number" ? value[key] : 0;
+
+/**
+ * The requests that made `message`: those the provider lists in its diagnostic `requests`, as the Antigravity CLI
+ * takes several for some answers and none for others, or else the message's own.
+ */
+export function requestsOf(
+  message: Pick<AssistantMessage, "usage" | "diagnostics">,
+): Array<Request> {
+  const listed = message.diagnostics?.find(({ type }) => type === "requests")?.details?.[
+    "requests"
+  ];
+  if (!Array.isArray(listed)) {
+    return [message.usage];
+  }
+  return listed.flatMap((one): Array<Request> => {
+    if (!isJsonObject(one) || !isJsonObject(one["cost"])) {
+      return [];
+    }
+    const cost = one["cost"];
+    const cause = KNOWN.find((known) => known === one["cause"]);
+    return [
+      {
+        input: numberIn(one, "input"),
+        cacheRead: numberIn(one, "cacheRead"),
+        cacheWrite: numberIn(one, "cacheWrite"),
+        cost: {
+          input: numberIn(cost, "input"),
+          output: numberIn(cost, "output"),
+          cacheRead: numberIn(cost, "cacheRead"),
+          cacheWrite: numberIn(cost, "cacheWrite"),
+          total: numberIn(cost, "total"),
+        },
+        ...(cause !== undefined && { cause }),
+      },
+    ];
+  });
+}
 
 /** What of the `before` tokens of the request before was read again; undefined when next to nothing was. */
 export function missedOf(
@@ -175,11 +229,12 @@ export class CacheMisses {
     model: Model<Api>,
     isSummary: boolean,
   ): void {
-    const { usage } = message;
-    const prompt = promptOf(usage);
-    if (prompt === 0) {
+    const requests = requestsOf(message).filter((request) => promptOf(request) > 0);
+    const lastRequest = requests.at(-1);
+    if (lastRequest === undefined) {
       return;
     }
+    const prompt = promptOf(lastRequest);
     const { last } = this;
     if (last === undefined || last.session !== sent.session || last.at <= sent.at) {
       // A summary is asked for at the end of the chat, and the next request goes on without that question.
@@ -191,13 +246,21 @@ export class CacheMisses {
     if (before?.session !== sent.session) {
       return;
     }
-    const missed = missedOf(before.prompt, usage, model.cost);
-    if (missed !== undefined) {
-      this.#add(model, causeOf(before, sent), missed);
-    } else if (before.restedAt !== undefined && sent.at - before.restedAt > LASTS_MS) {
-      const tokens = Math.min(before.prompt, usage.cacheRead);
-      const cost = (tokens * (2 * model.cost.input - model.cost.cacheRead)) / 1_000_000;
-      this.#add(model, "saved", { times: 1, tokens, cost });
+    let sentBefore: Answered = before;
+    for (const request of requests) {
+      const missed = missedOf(sentBefore.prompt, request, model.cost);
+      if (missed !== undefined) {
+        this.#add(model, causeOf(sentBefore, sent, request.cause), missed);
+      } else if (
+        sentBefore === before &&
+        before.restedAt !== undefined &&
+        sent.at - before.restedAt > LASTS_MS
+      ) {
+        const tokens = Math.min(before.prompt, request.cacheRead);
+        const cost = (tokens * (2 * model.cost.input - model.cost.cacheRead)) / 1_000_000;
+        this.#add(model, "saved", { times: 1, tokens, cost });
+      }
+      sentBefore = { ...sent, prompt: promptOf(request) };
     }
   }
 

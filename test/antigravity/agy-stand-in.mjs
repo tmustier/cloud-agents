@@ -17,6 +17,8 @@ const SEES_FILE =
 const isSignedIn = () =>
   process.env["STAND_IN_AUTH"] !== "none" && SEES_FILE && !existsSync(join(DIR, "signed-out"));
 const ANSWERS_STEER_AT_ONCE = process.env["STAND_IN_STEER"] === "early";
+// As agy 1.6.7 does: a prompt that steers a turn has the one before answered at once, with its running total so far.
+const ANSWERS_STEERED_AT_ONCE = process.env["STAND_IN_STEER"] === "first";
 const CAN_RESUME = process.env["STAND_IN_NO_RESUME"] !== "1";
 const SESSIONS_FILE = join(DIR, "sessions.json");
 const RECEIVED_FILE = join(DIR, "received.jsonl");
@@ -50,9 +52,65 @@ const databaseOf = (sessionId) =>
 function memoryOf(sessionId) {
   mkdirSync(join(databaseOf(sessionId), ".."), { recursive: true });
   const memory = new DatabaseSync(databaseOf(sessionId));
-  memory.exec("PRAGMA journal_mode = wal; CREATE TABLE IF NOT EXISTS heard (text TEXT)");
+  memory.exec(
+    "PRAGMA journal_mode = wal; CREATE TABLE IF NOT EXISTS heard (text TEXT); CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, metadata BLOB)",
+  );
   return memory;
 }
+
+function varint(number) {
+  const bytes = [];
+  let left = number;
+  while (left >= 128) {
+    bytes.push((left % 128) + 128);
+    left = Math.floor(left / 128);
+  }
+  bytes.push(left);
+  return bytes;
+}
+
+/** One field of a protocol buffer message: a number, or bytes or text. */
+function field(number, value) {
+  if (typeof value === "number") {
+    return [...varint(number * 8), ...varint(value)];
+  }
+  const bytes = typeof value === "string" ? [...Buffer.from(value)] : value;
+  return [...varint(number * 8 + 2), ...varint(bytes.length), ...bytes];
+}
+
+/** A request's usage as agy 1.6.7 keeps it in a step's metadata. */
+function storedUsage({ input = 0, cached = 0, write = 0, output = 0, thought = 0, id }) {
+  return [
+    ...field(1, 1532),
+    ...field(2, input),
+    ...field(3, output),
+    ...field(4, write),
+    ...field(5, cached),
+    ...field(9, thought),
+    ...field(10, output - thought),
+    ...(id === undefined ? [] : [...field(7, id), ...field(11, id)]),
+  ];
+}
+
+/** Writes a step down as agy does, with the usage of its request and those it tried before, if any. */
+function writeStep(sessionId, { type = 15, usage, tries = [] }) {
+  const metadata = [
+    ...(usage === undefined ? [] : field(9, storedUsage(usage))),
+    ...tries.flatMap((tried) => field(28, field(2, storedUsage(tried)))),
+  ];
+  memoryOf(sessionId)
+    .prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)")
+    .run(type, metadata.length === 0 ? null : Uint8Array.from(metadata));
+}
+
+const runningTotal = (total, { input = 0, cached = 0, write = 0, output = 0, thought = 0 }) => ({
+  inputTokens: (total?.inputTokens ?? 0) + input,
+  outputTokens: (total?.outputTokens ?? 0) + output,
+  cachedReadTokens: (total?.cachedReadTokens ?? 0) + cached,
+  cachedWriteTokens: (total?.cachedWriteTokens ?? 0) + write,
+  thoughtTokens: (total?.thoughtTokens ?? 0) + thought,
+  totalTokens: (total?.totalTokens ?? 0) + input + cached + write + output,
+});
 
 function configOptions() {
   return Object.entries(CONFIG).map(([id, option]) => ({
@@ -211,6 +269,27 @@ const STEPS = {
   resultUsage: (run, usage) => {
     run.resultUsage = usage;
   },
+  // A model request as agy 1.6.7 makes one: written down in its database, then told in a `usage_update` with the
+  // running total of the prompt it answers and `used` its own size. `stored: false` or `told: false` leaves out either.
+  // A request agy wrote down without telling it, as a try that failed before it tried again.
+  stored: (run, request) => {
+    writeStep(run.sessionId, { type: request.type, usage: request, tries: request.tries });
+  },
+  request: (run, request) => {
+    if (request.stored !== false) {
+      writeStep(run.sessionId, { type: request.type, usage: request, tries: request.tries });
+    }
+    run.total = runningTotal(run.total, request);
+    if (request.told !== false) {
+      const { input = 0, cached = 0, write = 0, output = 0 } = request;
+      update(run.sessionId, {
+        sessionUpdate: "usage_update",
+        used: input + cached + write + output,
+        size: 1_048_576,
+        _meta: { antigravity: { turnUsage: run.total } },
+      });
+    }
+  },
   stop: (run, reason) => {
     run.stop = reason;
   },
@@ -230,6 +309,15 @@ function stepsOf(prompt) {
     return [
       ...(compactMs > 0 ? [{ delay: compactMs }] : []),
       { usage: { used: 500, size: 1_048_576 } },
+      {
+        resultUsage: {
+          inputTokens: 300,
+          outputTokens: 60,
+          cachedReadTokens: 900,
+          cachedWriteTokens: 0,
+          totalTokens: 1260,
+        },
+      },
       { text: "Compacted." },
     ];
   }
@@ -245,13 +333,14 @@ async function runTurn(run) {
     await STEPS[name](run, argument);
   }
   turn = null;
+  const usage = run.resultUsage ?? run.total;
   for (const id of run.prompts) {
     if (run.error === undefined) {
       send({
         id,
         result: {
           stopReason: run.cancelled ? "cancelled" : run.stop,
-          ...(run.resultUsage !== undefined && { usage: run.resultUsage }),
+          ...(usage !== undefined && { usage }),
         },
       });
     } else {
@@ -284,7 +373,16 @@ function prompt(id, params) {
   }
   turn.steps.push(...steps);
   turn.release?.();
-  if (ANSWERS_STEER_AT_ONCE) {
+  if (ANSWERS_STEERED_AT_ONCE) {
+    for (const earlier of turn.prompts) {
+      send({
+        id: earlier,
+        result: { stopReason: "end_turn", ...(turn.total !== undefined && { usage: turn.total }) },
+      });
+    }
+    turn.prompts = [id];
+    turn.total = undefined;
+  } else if (ANSWERS_STEER_AT_ONCE) {
     send({ id, result: { stopReason: "end_turn" } });
   } else {
     turn.prompts.push(id);

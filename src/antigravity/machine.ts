@@ -87,6 +87,12 @@ export type BridgeHost = {
 const randomHex = (bytes: number): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
 
+/** What the Worker may ask of the bridge in `code` (`PROTOCOL` in bridge.mjs). */
+export function protocolOf(code: string): number | undefined {
+  const found = /^const PROTOCOL = (\d+);$/m.exec(code)?.[1];
+  return found === undefined ? undefined : Number(found);
+}
+
 async function versionOf(code: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
   return Buffer.from(digest).toString("hex").slice(0, 16);
@@ -170,12 +176,21 @@ export class BridgeMachine {
     }
     const version = await (this.#sourceVersion ??= versionOf(source));
     const kept = this.#host.kept.get();
+    let because = kept === undefined ? "the agent had no bridge yet" : "agy had to sign in again";
     if (kept !== undefined && kept.isStale !== true) {
       const bridge = this.#bridgeOf(kept);
       const health = await bridge.health().catch(() => undefined);
-      if (health !== undefined && (kept.version === version || health.turn !== undefined)) {
+      // A new agy mostly reads all of the conversation anew, so newer code of the same protocol waits for a cold cache.
+      if (
+        health !== undefined &&
+        (kept.version === version ||
+          health.turn !== undefined ||
+          (health.protocol === protocolOf(source) && health.isWarm === true))
+      ) {
         return bridge;
       }
+      because =
+        health === undefined ? "no bridge answered on its machine" : "the bridge's code changed";
     }
     await this.#waitForStop();
     const secondBoot = this.#inFlightBoot();
@@ -185,7 +200,7 @@ export class BridgeMachine {
     const boot: BootState = { ticket: crypto.randomUUID() };
     const deferred = Promise.withResolvers<Bridge>();
     this.#boot = { state: boot, ready: deferred.promise };
-    void this.#start(kept, version, boot)
+    void this.#start(kept, version, boot, because)
       .then(deferred.resolve, deferred.reject)
       .finally(() => {
         boot.ticket = undefined;
@@ -204,7 +219,12 @@ export class BridgeMachine {
     return true;
   }
 
-  async #start(before: KeptBridge | undefined, version: string, boot: BootState): Promise<Bridge> {
+  async #start(
+    before: KeptBridge | undefined,
+    version: string,
+    boot: BootState,
+    because: string,
+  ): Promise<Bridge> {
     const next: KeptBridge = {
       token: randomHex(24),
       epoch: randomHex(4),
@@ -218,6 +238,7 @@ export class BridgeMachine {
       BRIDGE_EPOCH: next.epoch,
       BRIDGE_KEPT: isReplaced ? "" : before.token,
       BRIDGE_SOURCE: source,
+      BRIDGE_STARTED_BECAUSE: because,
     });
     if (before !== undefined && /^RUNNING$/m.test(said)) {
       return this.#bridgeOf(before);
