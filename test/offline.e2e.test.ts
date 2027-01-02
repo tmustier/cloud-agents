@@ -1927,6 +1927,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       return said + problem;
     };
     const page = await openInChrome(`http://keys.localhost:${port}/`, { width: 900, height: 700 });
+    await vi.waitUntil(
+      async () => (await page.run(`document.readyState === "complete"`)).value,
+      WAIT,
+    );
     const reads = async () =>
       String((await page.run("document.body.innerText + document.body.innerHTML")).value);
 

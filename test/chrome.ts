@@ -293,7 +293,14 @@ export async function openInChrome(
     source: `${isHurried ? HURRIED : ""};${typeof first === "string" ? first : ""}`,
   });
   await resize(size);
-  await send("Page.navigate", { url });
+  const { errorText } = await send("Page.navigate", { url });
+  // Chrome answers once the page's headers are in, while the tab may still hold the blank page for a moment.
+  for (let isBlank = errorText === undefined; isBlank;) {
+    const { targetInfo } = await browser.send("Target.getTargetInfo", {
+      targetId: String(targetId),
+    });
+    isBlank = isJsonObject(targetInfo) && targetInfo["url"] === "about:blank";
+  }
   const run = async (expression: string): Promise<{ value: unknown }> => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {
       expression,
