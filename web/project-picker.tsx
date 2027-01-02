@@ -104,6 +104,7 @@ export function ProjectPicker({
         label="Project"
         title="Project"
         className={className}
+        keepsKeyboard
         opener={
           <>
             {isFinding ? <FolderIcon /> : rowOf(value).icon}
@@ -167,6 +168,7 @@ function Places({
   return (
     <PickList
       search="Search projects and repositories"
+      notesBelow
       query={query}
       onQuery={setQuery}
       groups={[

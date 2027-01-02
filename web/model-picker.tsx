@@ -66,9 +66,12 @@ export type Picks = {
 
 export function ModelPicker({
   inCard = false,
+  asChip = false,
   ...picks
 }: Picks & {
   inCard?: boolean;
+  /** The levels and speeds are in its sheet instead of below it. */
+  asChip?: boolean;
 }) {
   const { models, value } = picks;
   const chosen = models.find((model) => model.id === value.model);
@@ -79,6 +82,7 @@ export function ModelPicker({
         label="Model"
         title="Model"
         className={inCard ? "setup-line" : undefined}
+        keepsKeyboard={asChip}
         opener={
           <>
             {inCard && (empty ? <ModelsIcon /> : <MakerLogo provider={providerIn(value.model)} />)}
@@ -94,7 +98,7 @@ export function ModelPicker({
                 <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
               )
             )}
-            {inCard && chosen !== undefined && chosen.thinking.length > 1 && (
+            {inCard && (asChip ? hasModes(chosen) : (chosen?.thinking.length ?? 0) > 1) && (
               <span className="from mode">{modeOf(value)}</span>
             )}
             {inCard ? <UnfoldMoreIcon /> : <ChevronIcon />}
@@ -113,8 +117,14 @@ export function ModelPicker({
             <Models {...picks} />
           </PlansRead>
         )}
+        {asChip && hasModes(chosen) && (
+          // Chrome gives a pressed button the focus, which would take the keyboard from the search field.
+          <div className="picker-modes" onMouseDown={(event) => event.preventDefault()}>
+            <Modes {...picks} chosen={chosen} as={Row} />
+          </div>
+        )}
       </Picker>
-      <Modes {...picks} chosen={chosen} as={inCard ? Row : Menu} />
+      {!asChip && <Modes {...picks} chosen={chosen} as={inCard ? Row : Menu} />}
     </>
   );
 }
