@@ -14402,6 +14402,49 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps a dragged pin where it was dropped until the order is saved and read, lowest first on a phone", async () => {
+    const ids: Array<string> = [];
+    for (const name of ["Third pin", "Second pin", "First pin"]) {
+      const id = await start(name, { name });
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+      ids.push(id);
+    }
+    const [third, second, first] = ids;
+    const { page, until, during } = await openThreads({ width: 402, height: 780 });
+    await during(async () => {
+      const shown = `[...document.querySelectorAll('[data-section="pinned"] a[data-agent]')].map((one) => one.dataset.agent)`;
+      const isShown = (order: ReadonlyArray<string | undefined>) =>
+        until(`JSON.stringify(${shown}) === ${JSON.stringify(JSON.stringify(order))}`);
+      await isShown([third, second, first]);
+      const { value: orders } = await page.run(`new Promise((done) => {
+        const row = [...document.querySelectorAll('[data-section="pinned"] a[data-agent]')].at(-1);
+        const { x, y, height } = row.getBoundingClientRect();
+        const move = (type, by) => row.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 5, pointerType: "mouse", isPrimary: true, button: 0, clientX: x + 40, clientY: y + height / 2 - by }));
+        move("pointerdown", 0);
+        move("pointermove", 10);
+        move("pointermove", 3 * height);
+        move("pointerup", 3 * height);
+        const since = performance.now();
+        const seen = new Set();
+        const look = () => {
+          seen.add(${shown}.join());
+          if (performance.now() - since > 2500) done([...seen]);
+          else requestAnimationFrame(look);
+        };
+        look();
+      })`);
+      expect(orders).toEqual([[first, third, second].join()]);
+      const pinned = (await rows("/agents")).filter(({ id }) => ids.includes(String(id)));
+      const placeOf = (id: string | undefined) =>
+        Number(pinned.find((one) => one["id"] === id)?.["pinOrder"]);
+      expect(placeOf(second)).toBeLessThan(placeOf(third));
+      expect(placeOf(third)).toBeLessThan(placeOf(first));
+    });
+    for (const id of ids) {
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: false });
+    }
+  });
+
   it("finds archived threads in Search from the archive, by deep words, offline and on older Workers", async () => {
     const other = await start(`Elsewhere. ${longWord(500)}`, { name: "Town" });
     await says(other, "assistant", "You said: Elsewhere.");

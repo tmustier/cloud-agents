@@ -37,6 +37,9 @@ function moved(order: ReadonlyArray<string>, from: number, to: number): Array<st
   return id === undefined ? next : next.toSpliced(to, 0, id);
 }
 
+const isSameOrder = (a: ReadonlyArray<AgentNode>, b: ReadonlyArray<AgentNode>): boolean =>
+  a === b || (a.length === b.length && a.every(({ agent }, at) => agent.id === b[at]?.agent.id));
+
 export function useRowOrder(
   nodes: ReadonlyArray<AgentNode>,
   isOn: boolean,
@@ -46,7 +49,7 @@ export function useRowOrder(
   const [put, setPut] = useState<{ order: ReadonlyArray<string>; saved: boolean }>();
   const [problem, setProblem] = useState<Problem>();
   const [savedWith, setSavedWith] = useState<ReadonlyArray<AgentNode>>();
-  if (put?.saved === true && savedWith !== nodes) {
+  if (put?.saved === true && (savedWith === undefined || !isSameOrder(savedWith, nodes))) {
     setPut(undefined);
     setSavedWith(undefined);
   }
