@@ -31,25 +31,29 @@ concurrency:
 jobs:
   blood:
     runs-on: ubuntu-latest
+    # Match container/Dockerfile's Debian trixie LLVM 19 / wasm-ld toolchain for byte-for-byte Wasm reproducibility.
+    container:
+      image: debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
     # agent-default (not a user rule): 2027-01-01 — several times what the Blood build takes, as GitHub would let one that hangs run for six hours.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Install toolchain dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates clang lld binutils curl git musl-dev musl-tools
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install toolchain dependencies and Node packages
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clang lld binutils musl-dev musl-tools
-          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Node packages
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .wrangler/blood
-          key: blood-${{ runner.os }}-${{ hashFiles('blood-version.json') }}
+          key: blood-debian-trixie-${{ hashFiles('blood-version.json') }}
       - name: Check Blood builds and reproducibility
         run: node scripts/blood.mjs check
       - name: Run Wasm and Blood ops tests
