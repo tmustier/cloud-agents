@@ -64,7 +64,7 @@ export type {
 
 type StaticClient = { client_id: string; client_secret: string; scope: string };
 
-/** Makes Google give a token that can be renewed, and ask which account, instead of taking the one signed in. */
+// Google returns a renewable token only with access_type=offline, and asks which account to use only with select_account.
 const GOOGLE_ASKS = { access_type: "offline", prompt: "consent select_account" };
 
 class ConnectorAuthProvider extends DurableObjectOAuthClientProvider {
@@ -110,7 +110,7 @@ class ConnectorAuthProvider extends DurableObjectOAuthClientProvider {
   override async redirectToAuthorization(url: URL): Promise<void> {
     const client = this.#lookup(this.serverId);
     if (client !== undefined) {
-      // Without it, the sign-in asks for every scope the server knows.
+      // Without a scope, the sign-in requests every scope the server knows.
       url.searchParams.set("scope", client.scope);
       if (url.hostname === "accounts.google.com") {
         for (const [name, value] of Object.entries(GOOGLE_ASKS)) {
@@ -155,7 +155,6 @@ function toMcpTools(rawTools: ReadonlyArray<unknown>): Array<McpTool> {
 }
 
 const toolsKey = (id: string) => `connectorTools:${id}`;
-/** There while a service refuses to renew a sign-in, which the connection itself doesn't show. */
 const endedKey = (id: string) => `connectorEnded:${id}`;
 const triedKey = (id: string) => `connectorTried:${id}`;
 
@@ -168,14 +167,10 @@ const SIGN_IN_ENDED = "The service ended the sign-in. Sign in again.";
 // once somebody looks at it.
 const TRY_AGAIN_MS = 5 * 60_000;
 
-/**
- * Control-side connector registry: owns OAuth sign-in callbacks, token storage, refresh, and tool catalog discovery.
- */
 export class Connectors {
   readonly mcp: MCPClientManager;
   readonly #storage: DurableObjectStorage;
   readonly #origin: () => string;
-  /** The built-in connectors and those the owner added. */
   readonly #all: () => ReadonlyArray<Connector>;
 
   constructor(
@@ -203,7 +198,6 @@ export class Connectors {
     return `${this.#origin()}/connectors/callback`;
   }
 
-  /** Register and connect one connector. Returns a sign-in link when the server requires OAuth. */
   async connect(connector: Connector, bearer?: string): Promise<ConnectResult> {
     try {
       return await this.#connect(connector, bearer);
@@ -245,7 +239,7 @@ export class Connectors {
     return result;
   }
 
-  /** Google's servers list their tools to anyone and ask for a sign-in at the first call, so this makes one. */
+  // Google's MCP servers list their tools without a sign-in and require one at the first call.
   async #askToSignIn(connector: Connector): Promise<string> {
     const tool = toMcpTools(this.mcp.listTools()).find(
       (one) => one.serverId === connector.id && isRead(connector, one),
@@ -327,7 +321,7 @@ export class Connectors {
     return state === "ready" && isUnsigned ? "authenticating" : state;
   }
 
-  /** The MCP client keeps a failure for good, also one that would be over by now. */
+  // The MCP client keeps a failed connection failed for good, even one that would work by now.
   #tryAgain(status: ReadonlyArray<ConnectorStatusRow>): void {
     const { kv } = this.#storage;
     const now = Date.now();
@@ -343,12 +337,10 @@ export class Connectors {
     }
   }
 
-  /** The connections whose tools agents can't call, and why. */
   async problems(): Promise<Array<ConnectionProblem>> {
     return (await this.agentInfo()).problems;
   }
 
-  /** Catalog and connection problems together in one discovery pass for an agent cold start. */
   async agentInfo(): Promise<{
     catalog: Array<CatalogTool>;
     problems: Array<ConnectionProblem>;
@@ -407,7 +399,6 @@ export class Connectors {
     return tools;
   }
 
-  /** Ends a connector's sign-in, and what it offered with it. */
   async disconnect(id: string): Promise<boolean> {
     for (const key of [toolsKey(id), endedKey(id), triedKey(id)]) {
       this.#storage.kv.delete(key);
@@ -419,7 +410,6 @@ export class Connectors {
     return isRegistered;
   }
 
-  /** Read a bearer token stored in MCPClientManager transport headers (for servers connected before Vault storage). */
   storedBearer(id: string): string | undefined {
     const headers: unknown = this.mcp.mcpConnections[id]?.options.transport.headers;
     if (!isJsonObject(headers)) {
@@ -444,7 +434,6 @@ export class Connectors {
     return tokens?.access_token;
   }
 
-  /** Another token than the `refused` one; undefined when the service gives none, as the sign-in has ended. */
   async renew(connector: Connector, refused: string | undefined): Promise<string | undefined> {
     const { kv } = this.#storage;
     let token: string | undefined;
@@ -463,10 +452,7 @@ export class Connectors {
     return token;
   }
 
-  /**
-   * Explicitly refreshes an OAuth connector's access token using `@modelcontextprotocol/client`.
-   * Rediscovers AS metadata because `DurableObjectOAuthClientProvider.saveTokens` deletes cached discovery after sign-in.
-   */
+  // DurableObjectOAuthClientProvider.saveTokens deletes the cached discovery after sign-in, so a refresh rediscovers it.
   async refreshOAuth(connector: Connector): Promise<string | undefined> {
     const authProvider = this.mcp.mcpConnections[connector.id]?.options.transport.authProvider;
     if (authProvider === undefined) {
@@ -503,27 +489,20 @@ export class Connectors {
   }
 }
 
-/** The first MCP version in which a call can stop at a question and be made again, hours later, with the answer. */
+// The first MCP version in which a call can stop at a question and be made again, hours later, with the answer.
 const ASKS_SINCE = "2026-07-28";
 
 const failed = (text: string): CallResult => ({ isError: true, content: [{ type: "text", text }] });
 
-/**
- * Per-agent MCP client pool that routes every HTTP request through the stateless Egress entrypoint so credentials never
- * enter the Agent Durable Object and tool calls do not bottleneck on Control.
- */
 export class ConnectorProxyPool {
   readonly #clients = new Map<string, Promise<Client>>();
   readonly #proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>;
   readonly #added: (connectorId: string) => Promise<Connector | undefined>;
-  /** Connectors whose server asks the owner things. Only they are told that this client can ask. */
   readonly #asking = new Set<string>();
 
   readonly drafts: DraftFiles | undefined;
-  /** The address that what the owner approves goes out from, when it does through their own sign-in to Gmail; empty when unknown. */
   readonly sendsAsOwner: ((connectorId: string) => Promise<string | undefined>) | undefined;
 
-  /** `added` finds a connector that is not built in; `drafts` keeps the files that go into Gmail drafts. */
   constructor(
     proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>,
     added: (connectorId: string) => Promise<Connector | undefined>,
@@ -548,7 +527,6 @@ export class ConnectorProxyPool {
       : outcome;
   }
 
-  /** Like `call`, but hands back what the server wants to ask the owner first. `answer` is what they said to that. */
   async ask(
     connectorId: string,
     name: string,
@@ -652,9 +630,6 @@ export class ConnectorProxyPool {
   }
 }
 
-/**
- * Builds one deferred pi-durable extension per connector so `tool_search` loads tools on demand.
- */
 export function connectorExtensions(
   connectors: ReadonlyArray<Pick<Connector, "id" | "description">>,
   catalog: ReadonlyArray<CatalogTool>,

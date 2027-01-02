@@ -9,43 +9,32 @@ import type { ConnectAsk } from "./connect-ask.ts";
 import { parseFillAsk } from "./fill-ask.ts";
 import type { FillAsk } from "./fill-ask.ts";
 
-/** A picture or a web page that shows what a question or an option is about. */
 export type Shown = {
   id: string;
   name: string;
   contentType: string;
   size: number;
-  /** Of a picture, in pixels. */
   width?: number;
   height?: number;
 };
 
 export type AskOption = {
   label: string;
-  /** What it is like and what speaks for it. */
   about?: string;
-  /** What it costs or risks, besides the work it takes. */
   against?: string;
-  /** What picking it sets off. */
   effect?: string;
   shows?: Shown;
 };
 
-/** A question of an agent's to its owner, open until it is answered, withdrawn or overtaken by what they write. */
 export type Ask = {
   id: string;
   question: string;
-  /** Why the agent asks, or why it would pick what it would. */
   why?: string;
   options: Array<AskOption>;
-  /** The label of the option the agent would take. */
   pick?: string;
   shows?: Shown;
-  /** The secret it asks for, which its owner fills in on a form in place of options. */
   secret?: SecretAsk;
-  /** The sign-in it asks for, which its owner does from a card in place of options. */
   connect?: ConnectAsk;
-  /** What a page wants of its owner, who enters it on a card in place of options. */
   fill?: FillAsk;
   at: number;
 };
@@ -226,7 +215,6 @@ const optionsOf = (question: unknown): ReadonlyArray<unknown> => {
   return Array.isArray(listed) ? listed : [];
 };
 
-/** What the arguments of `ask_owner` name to show, each a path on the agent's machine or the id of a file it sent. */
 export const namedIn = (args: unknown): Array<string> => [
   ...new Set(
     listOf(args).flatMap((question) =>
@@ -235,7 +223,6 @@ export const namedIn = (args: unknown): Array<string> => [
   ),
 ];
 
-/** Those pages that several options of one question show, which have to be told which option is looked at. */
 export const sharedIn = (args: unknown): Array<string> => [
   ...new Set(
     listOf(args).flatMap((question) => {
@@ -245,7 +232,6 @@ export const sharedIn = (args: unknown): Array<string> => [
   ),
 ];
 
-/** Why a file can't be shown with a question; undefined when it can. */
 export function unshowable(
   { name, contentType }: Pick<Shown, "name" | "contentType">,
   text: string | undefined,
@@ -261,10 +247,6 @@ export function unshowable(
     : `${name} is shown by several options, so it needs \`pi.onShow((label) => …)\` to draw the one that is looked at`;
 }
 
-/**
- * Reads the arguments of `ask_owner`: all that is asked from now on, in place of the questions open `before`, with the
- * `files` they show by what they are named there.
- */
 export function readAsks(
   args: unknown,
   before: ReadonlyArray<Ask>,
@@ -292,7 +274,6 @@ export function readAsks(
   return asks;
 }
 
-/** Reads what a person answered; undefined when it is no such thing. */
 export function readAnswers(value: unknown): Array<AskAnswer> | undefined {
   if (!Array.isArray(value) || value.length === 0) {
     return undefined;
@@ -311,7 +292,6 @@ export function readAnswers(value: unknown): Array<AskAnswer> | undefined {
   return answers;
 }
 
-/** The message that brings `answers` to the agent, each with its question, and what stays open after it. */
 export function settle(
   open: ReadonlyArray<Ask>,
   answers: ReadonlyArray<AskAnswer>,
@@ -335,7 +315,6 @@ export function settle(
 
 const asked = ({ question }: Ask) => question.replaceAll("\n", " ");
 
-/** What stays open once the owner closed the questions `ids` without an answer, and what the agent is told of them. */
 export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
   const skipped = open.filter(({ id }) => ids.includes(id));
   return {
@@ -347,7 +326,6 @@ export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
   };
 }
 
-/** The questions as an agent's owner reads them where there is no page. */
 export function asksText(asks: ReadonlyArray<Ask>): string {
   return asks
     .map(({ question, why, options, pick, secret, connect, fill }, index) =>
@@ -372,10 +350,7 @@ export function asksText(asks: ReadonlyArray<Ask>): string {
     .join("\n\n");
 }
 
-/**
- * What `ask_owner` adds to its answer for each question that shows something. Clients read from it what a question
- * showed once it is closed, so old transcripts keep this form.
- */
+// Clients read what a closed question showed from this text, so old transcripts keep its format.
 export const formatShown = (asks: ReadonlyArray<Ask>): Array<string> =>
   asks.flatMap(({ question, shows, options }) => {
     const shown = options.flatMap((one) =>
@@ -499,7 +474,6 @@ export type AskDeliveryPlan =
   | { readonly kind: "closed" }
   | { readonly kind: "ready"; readonly text: string; readonly closed: ReadonlyArray<string> };
 
-/** Validates an incoming message against open asks and pending skip notes, returning the delivery plan. */
 export function prepareAskDelivery(
   state: AskSetState,
   input: {
@@ -536,7 +510,6 @@ const LEGACY_ASK_KEYS = ["asks", "skipped", "lastAnswer"] as const;
 
 type AskSetKv = Pick<SyncKvStorage, "get" | "put" | "delete">;
 
-/** Reads the single `askSet` KV entry, lazily migrating legacy `asks`, `skipped`, and `lastAnswer` keys. */
 export function readAskSet(kv: Pick<SyncKvStorage, "get">): AskSetState {
   const stored = kv.get<AskSetState>(ASK_SET_KEY);
   if (stored !== undefined) {
@@ -552,7 +525,6 @@ export function readAskSet(kv: Pick<SyncKvStorage, "get">): AskSetState {
   };
 }
 
-/** Persists `askSet` and removes legacy `asks`, `skipped`, and `lastAnswer` keys. */
 export function writeAskSet(kv: AskSetKv, state: AskSetState): void {
   if (state.open.length === 0 && state.skipped === undefined && state.lastAnswer === undefined) {
     kv.delete(ASK_SET_KEY);

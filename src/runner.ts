@@ -23,7 +23,6 @@ export const SILENCE_MS = 60_000;
 export const RECHECK_MS = 5 * 60_000;
 export const FAILED_RECHECK_MS = 30_000;
 
-/** What is known of the runner's helper, pi-env. It works once its first output has come all the way here. */
 export type RunnerHelper =
   | { readonly kind: "unproven" }
   | { readonly kind: "works" }
@@ -51,7 +50,6 @@ export type DaemonAttachment = {
   readonly connect?: boolean;
   readonly heardAt: number;
   readonly helper: RunnerHelper;
-  /** Whether a ping came after the helper worked: a Mac that wakes for a few seconds doesn't get that far. */
   readonly isSteady: boolean;
   readonly check?: HelperCheck | undefined;
   readonly checkAt?: number | undefined;
@@ -63,7 +61,6 @@ export type AgentAttachment = {
   readonly epoch: number;
   readonly sessionId: string;
   readonly token: string;
-  /** When the runner was asked to start the helper, until its first output. */
   readonly openSentAt?: number | undefined;
 };
 
@@ -100,7 +97,6 @@ export function attachmentOnClosing<T extends SocketAttachment>(attachment: T): 
   return attachment.phase === "closing" ? attachment : { ...attachment, phase: "closing" };
 }
 
-/** What went wrong with the helper, or undefined while it may be used. */
 function helperProblem(helper: RunnerHelper): string | undefined {
   return helper.kind === "failing" ? helper.reason : undefined;
 }
@@ -117,11 +113,6 @@ type RunnerMeta = {
   epoch: number;
 };
 
-/**
- * Durable Object bridge for one owner's paired outbound runner (e.g. a Mac with Rex and local tools).
- * Uses WebSocket Hibernation to hold a single outbound connection from the runner daemon and
- * multiplex concurrent Agent `pi-env` stdio sessions onto it with epoch fencing.
- */
 export class Runner extends DurableObject<Env> {
   readonly #network = new RunnerNetwork();
   #heardAt = 0;
@@ -221,7 +212,6 @@ export class Runner extends DurableObject<Env> {
     return ws !== undefined && info?.role === "daemon" ? { ws, info } : undefined;
   }
 
-  /** Whether the runner can run commands: its helper has answered, and the runner hasn't gone silent. */
   isOnline(): boolean {
     const daemon = this.#daemon();
     return (
@@ -229,7 +219,6 @@ export class Runner extends DurableObject<Env> {
     );
   }
 
-  /** Whether it can run commands and has also stayed for a ping since. */
   isSteady(): boolean {
     return this.isOnline() && this.#daemon()?.info.isSteady === true;
   }
@@ -358,7 +347,6 @@ export class Runner extends DurableObject<Env> {
     }
   }
 
-  /** Why no command can run here now, for the agent that tried. */
   #refusal(runnerId: string): string {
     const last = this.ctx.storage.kv.get<LastDaemon>("last");
     return last === undefined
@@ -437,7 +425,6 @@ export class Runner extends DurableObject<Env> {
       this.#saveMeta(nextMeta);
       this.#network.disconnect();
 
-      // Fence off and close any previous daemon and orphaned agent sessions from earlier epochs.
       for (const existing of this.ctx.getWebSockets()) {
         const info = readAttachment(existing);
         if (info !== undefined) {
@@ -640,7 +627,6 @@ export class Runner extends DurableObject<Env> {
       return;
     }
 
-    // Message from Agent session WebSocket → handle "ready" handshake or relay binary pi-env bytes to live daemon.
     const daemon = this.#activeDaemon(meta.epoch);
     if (daemon === undefined) {
       try {
@@ -760,11 +746,11 @@ function sendControl(ws: WebSocket, message: RunnerControlMessage): void {
   try {
     ws.send(JSON.stringify(message));
   } catch {
-    // A closed socket reports its own end.
+    // A closed socket fires its own close event.
   }
 }
 
-/** The reason goes in a message of its own, as a close frame holds only 123 bytes of it. */
+// A WebSocket close frame holds only 123 bytes of reason, so the reason also goes in a message of its own.
 function sendAgentClose(ws: WebSocket, sessionId: string, code: number, reason: string): void {
   sendControl(ws, { type: "close", sessionId, reason });
   try {
@@ -782,7 +768,6 @@ function endAgentSession(ws: WebSocket, sessionId: string, code: number, reason:
   sendAgentClose(ws, sessionId, code, reason);
 }
 
-/** An `undefined` in it would keep `readAttachment` from taking it for JSON. */
 function writeAttachment(ws: WebSocket, attachment: SocketAttachment): void {
   ws.serializeAttachment(
     Object.fromEntries(Object.entries(attachment).filter(([, value]) => value !== undefined)),
@@ -818,7 +803,6 @@ function isSessionPhase(value: unknown): value is DaemonSessionPhase {
   return value === "connecting" || value === "ready" || value === "closing";
 }
 
-/** Reads a hibernated WebSocket attachment, lazily migrating legacy attachments without an explicit `phase`. */
 export function readAttachment(
   ws: Pick<WebSocket, "deserializeAttachment">,
 ): SocketAttachment | undefined {

@@ -6,31 +6,24 @@ import { lettersApart, plain, startsOf, wordsOf } from "./search-words.ts";
 import type { Sql } from "./sql";
 import type { TimelineEntry } from "./timeline";
 
-/** One thing a person, an agent or another agent wrote in an agent's conversation. */
 export type Said = {
   entry: number;
-  /** The first of an answer's parts that has text; a message's parts are one. */
   part?: number;
   at: number;
   text: string;
 };
 
-/** `GET /search?q=`: one message of each agent that has the words. */
 export type Found = {
   agentId: string;
-  /** The key of its row in the chat (`rowsOf` in `chat-model.ts`). */
   row: string;
   at: number;
-  /** The text around the match, cut before and after each matching word: every second piece matched. */
   excerpt: Array<string>;
 };
 
 // A Durable Object's row holds 2 MB, and a character takes up to 4 bytes.
 const MAX_CHARS = 500_000;
-/** What a search found, the best first. */
 export type Search = {
   found: Array<Found>;
-  /** What was searched for instead, when nothing has the words as they were written. */
   corrected?: string;
 };
 
@@ -43,10 +36,6 @@ const COMMON = 3;
 const DEVICE_CHARS = 100_000_000;
 const PAGE_CHARS = 4_000_000;
 
-/**
- * What of `entries` was said here first. Tool calls, their results and thoughts are not said, and a child's report is
- * in the child's own conversation.
- */
 export function saidIn(entries: ReadonlyArray<TimelineEntry>): Array<Said> {
   return entries.flatMap((entry): Array<Said> => {
     const isPerson = entry.source === undefined || entry.source === "user";
@@ -87,7 +76,6 @@ const anyForm = (word: string) => {
   return `(${pruned.map(phrase).join(" OR ")})`;
 };
 
-/** `text` for FTS5's MATCH, where each word may also be the start of one; undefined when it has no word. */
 export function matchOf(text: string): string | undefined {
   const words = wordsOf(text);
   return words.length === 0 ? undefined : words.map(anyForm).join(" AND ");
@@ -97,7 +85,6 @@ type Hit = { id: number; agent_id: string };
 type Together = { own: Array<Hit>; others: Array<Hit> };
 type VocabTerm = { term: string; doc: number; order: number };
 
-/** The index of what was said in every agent's conversation. */
 export class SaidIndex {
   readonly #sql: Sql;
   #allOwnKnown: boolean | undefined;
@@ -136,7 +123,6 @@ export class SaidIndex {
     );
   }
 
-  /** Adds messages; those it has already count once. `isOwn` records whether the agent is a root thread. */
   add(agentId: string, messages: ReadonlyArray<Said>, isOwn?: boolean): void {
     const addedRows: Array<readonly [number, number]> = [];
     let minEntry = Number.POSITIVE_INFINITY;
@@ -220,7 +206,6 @@ export class SaidIndex {
     this.#ownTableReady = true;
   }
 
-  /** What was said in the root threads after message `after`, or else the newest that a device keeps, in pages. */
   since(after?: number, most = DEVICE_CHARS, page = PAGE_CHARS): SaidPage {
     this.#ensureOwnTable();
     let from = after ?? 0;
@@ -275,7 +260,6 @@ export class SaidIndex {
     return { said, more };
   }
 
-  /** Whether every indexed agent already has its root-thread ownership (`is_own`) recorded. */
   allOwnKnown(): boolean {
     if (this.#allOwnKnown === undefined) {
       this.#allOwnKnown =
@@ -285,7 +269,6 @@ export class SaidIndex {
     return this.#allOwnKnown;
   }
 
-  /** Records which indexed agents are root threads (`own`). */
   setOwn(own: ReadonlyArray<string>): void {
     if (own.length === 0) {
       this.#sql.exec("UPDATE said_agents SET is_own = 0 WHERE is_own IS NOT 0");
@@ -311,10 +294,6 @@ export class SaidIndex {
     this.#ownTableReady = true;
   }
 
-  /**
-   * Finds `text`. The threads in `own` (or stored `is_own` when `own` is omitted) come first, those with all of it in
-   * one message before those with its words in several. Then come all others.
-   */
   search(text: string, own?: ReadonlyArray<string>, mayCorrect = false): Search {
     // SQLite takes seconds to cut excerpts around a letter that starts words everywhere.
     const words = searchedWords(wordsOf(text));
@@ -333,10 +312,6 @@ export class SaidIndex {
     return { found: this.#excerpts(words, all) };
   }
 
-  /**
-   * The newest message of each agent that has every word. First come agents that were asked with these words at the
-   * start, or that have them in many of their messages: theirs is a conversation about it, not one that mentions it.
-   */
   #together(words: ReadonlyArray<string>, own: ReadonlyArray<string> | undefined): Together {
     const match = matchOf(words.join(" "));
     if (match === undefined) {
@@ -386,7 +361,6 @@ export class SaidIndex {
     };
   }
 
-  /** For each of `own` that has every word, but in no one message, the message that has most of them. */
   #apart(
     words: ReadonlyArray<string>,
     own: ReadonlyArray<string> | undefined,
@@ -496,7 +470,6 @@ export class SaidIndex {
     });
   }
 
-  /** `words` with those that nobody said replaced by the likeliest that somebody did. */
   #corrected(words: ReadonlyArray<string>): string | undefined {
     let isCorrected = false;
     const corrected = words.map((word) => {

@@ -9,10 +9,6 @@ const START_SECONDS = 120;
 // agent-default (not a user rule): 2026-12-26 — how much of a server's output is shown when it doesn't start.
 const LOG_BYTES = 4000;
 
-/**
- * Starts `$COMMAND` unless `$PORT` is listened on or it runs already, and waits. Prints how that went, then the end of
- * its output. Whatever the command leaves running holds its lock, which tells a server from the pid of one long gone.
- */
 export const START_SERVER = String.raw`
 folder=${FOLDER}/$PORT
 mkdir -p "$folder"
@@ -45,10 +41,8 @@ say slow
 // agent-default (not a user rule): 2026-12-26 — how long a server may take to end by itself.
 const END_SECONDS = 5;
 
-/**
- * Ends what the platform started for `$PORT`. Its shell goes last, to collect the others: nothing else here does, and
- * Vite won't start while the pid of its last run is in use.
- */
+// The shell is ended last, to reap the others, as nothing else here does, and Vite won't start while the pid of its
+// last run is in use.
 export const STOP_SERVER = String.raw`
 folder=${FOLDER}/$PORT
 [ -e "$folder/pid" ] || exit 0
@@ -98,42 +92,31 @@ type PortalLifecycle =
   | { readonly kind: "failed"; readonly problem: Problem };
 
 type Machine = {
-  /** The app's answer; undefined when the sandbox sleeps or nothing listens. */
   visit: (port: number, request: Request) => Promise<Response | undefined>;
-  /** Runs bash in the agent's folder once the sandbox is ready, waking it. */
   run: (script: string, env: Record<string, string>) => Promise<string>;
-  /** The same in a sandbox that is up; does nothing otherwise. */
   runIfAwake: (script: string, env: Record<string, string>) => Promise<void>;
 };
 
-/** An agent's portals: it keeps them, starts their servers and answers their visitors. */
 export class Portals {
   readonly #kv: Pick<SyncKvStorage, "get" | "put">;
   readonly #machine: Machine;
-  /** Where the owner opens a port. */
   readonly address: (port: number) => string;
   readonly #changed: (portals: Array<PortalRow>) => Promise<boolean>;
   readonly #publishLater: () => Promise<void>;
-  /** Per-port lifecycle phase serializing `open()`, `serve()` lazy-restarts, `close()`, and start failures. */
   readonly #ports = new Map<number, PortalLifecycle>();
   readonly #used: () => Promise<void>;
   readonly #interaction: () => void;
   readonly #assets = new Map<number, Set<string>>();
   readonly #isOn: boolean;
-  /** Ends what is still open to a portal once that closes. */
   readonly #open = new Map<number, AbortController>();
 
   constructor(options: {
     kv: Pick<SyncKvStorage, "get" | "put">;
     machine: Machine;
     address: (port: number) => string;
-    /** False when the agent may have none, as it is archived. */
     changed: (portals: Array<PortalRow>) => Promise<boolean>;
-    /** Has `publish` called again soon. */
     publishLater: () => Promise<void>;
-    /** Without a domain nothing is listed or opened, whatever was kept. */
     isOn: boolean;
-    /** Hears of every request an app answered, and of messages and the end on its sockets. */
     used: () => Promise<void>;
     interaction: () => void;
   }) {
@@ -159,7 +142,6 @@ export class Portals {
     return this.#kv.get<Array<Portal>>("portals") ?? [];
   }
 
-  /** Starts the server afresh and keeps the portal if that works and nobody closed it meanwhile; otherwise says why. */
   async open(portal: Portal): Promise<Problem | undefined> {
     const { port } = portal;
     const token = Symbol("opening");
@@ -204,10 +186,6 @@ export class Portals {
     }
   }
 
-  /**
-   * Closes one portal, or all of them, also those being opened, and ends their servers and connections, whether or not
-   * that can be told now. Without a domain it only forgets them.
-   */
   async close(port?: number): Promise<Array<Portal>> {
     const kept = this.#kept();
     const closed = kept.filter((portal) => port === undefined || portal.port === port);
@@ -234,7 +212,6 @@ export class Portals {
       kept.filter((portal) => !closed.includes(portal)),
     );
     for (const one of gone) {
-      // What waits for the last start/opening to end still has to, so that only its token goes.
       const state = this.#ports.get(one);
       if (state?.kind === "opening" || state?.kind === "lazyStarting") {
         state.token = undefined;
@@ -257,7 +234,6 @@ export class Portals {
     return closed;
   }
 
-  /** Has the owner's list show what is open now; tries again later if it can't, and closes all if the agent was archived. */
   async publish(): Promise<void> {
     const rows = this.#kept().map(({ port, title, path }) => ({ port, title, path }));
     let isListed: boolean;
@@ -312,7 +288,7 @@ export class Portals {
         this.#used().catch((error: unknown) => logFailure("portal_save_not_planned", error));
       });
     }
-    // A forgotten tab asks for things by itself, which must not keep waking the sandbox.
+    // A forgotten tab keeps making requests, which shouldn't keep waking the sandbox.
     if (!opens) {
       return new Response("The app isn't running. Reload the page to start it.", { status: 503 });
     }
@@ -393,7 +369,6 @@ const INPUT_HEADER = "x-cloud-agents-portal-input";
 // agent-default (not a user rule): 2026-12-30 — coalesce a burst of input without a timer in an idle page.
 const INPUT_INTERVAL_MS = 10_000;
 
-/** Socket frames and fetches can be automatic. A page reports trusted input without sending what was typed. */
 function withInput(answer: Response): Response {
   const script = `<script>(()=>{
     let next = 0;
@@ -419,7 +394,6 @@ function withInput(answer: Response): Response {
     .transform(answer);
 }
 
-/** `answer`, whose socket or endless body ends when `signal` says that the portal closed. */
 export function untilClosed(answer: Response, signal: AbortSignal, used: () => void): Response {
   if (signal.aborted) {
     answer.webSocket?.accept();
@@ -440,7 +414,6 @@ export function untilClosed(answer: Response, signal: AbortSignal, used: () => v
       signal.removeEventListener("abort", end);
       used();
     });
-    // The rest of the app's handshake is about its own connection.
     const protocol = answer.headers.get("sec-websocket-protocol");
     return new Response(null, {
       status: 101,

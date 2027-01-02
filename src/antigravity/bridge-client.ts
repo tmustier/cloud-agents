@@ -11,7 +11,6 @@ type Placed = { seq: number; turn: string };
 export type ToolEvent = Placed & {
   type: "tool";
   id: string;
-  /** The `seq` of the first event this tool had. */
   first: number;
   title: string;
   kind: string;
@@ -32,16 +31,10 @@ export type UsageEvent = Placed & {
   used?: number;
   size?: number;
   usage?: { [field: string]: number };
-  /** `usage` is that of one model request. */
   isRequest: boolean;
-  /**
-   * What it counts besides the stream's requests: the rest of what an `answer` to a prompt counted, what agy's
-   * `database` has and the stream did not tell, or a `compaction` between turns.
-   */
   about?: string;
 };
 
-/** How the requests a turn counted compare with those agy wrote down in its conversation database. */
 export type UsageCheck =
   | {
       requests: number;
@@ -52,19 +45,12 @@ export type UsageCheck =
     }
   | { error: string };
 
-/** What happened to the CLI's session as a turn began, when it was more than going on. */
 export type SessionEvent = Placed & {
   type: "session";
-  /**
-   * `resumed` by a new `agy`, made `new` (and told the conversation so far), changes `applied` in place, which makes it
-   * read all of it anew, or changes `told` in the prompt.
-   */
   session: "resumed" | "new" | "applied" | "told";
-  /** Why `agy` was started in this turn. */
   agy?: string;
   why?: string;
   changed?: Array<"instructions" | "tools">;
-  /** The part of the instructions where they first changed. */
   where?: string;
   bytes?: number;
 };
@@ -74,7 +60,6 @@ export type EndEvent = Placed & {
   stop: "end" | "cancelled" | "refused" | "length" | "error";
   error?: string;
   code?: number;
-  /** The bridge was started again while the turn ran. */
   interrupted: boolean;
   usage?: { [field: string]: number };
   checked?: UsageCheck;
@@ -82,7 +67,7 @@ export type EndEvent = Placed & {
   size?: number;
 };
 
-/** One line of the bridge's event log (docs/antigravity/README.md). */
+// docs/antigravity/README.md
 export type BridgeEvent =
   | (Placed & { type: "text" | "thought"; text: string })
   | ToolEvent
@@ -115,27 +100,22 @@ export type BridgeOption = {
   values: Array<{ value: string; name: string }>;
 };
 
-/** Where in the events of the bridge started as `epoch` the memory of the CLI's session ends. */
 export type Known = { epoch: string; seq: number };
 
 export type BridgeHealth = {
   turn: string | undefined;
   options: Array<BridgeOption>;
   contextWindow?: number;
-  /** What the session remembers of the starts before this one; undefined when the bridge can't tell. */
   known?: ReadonlyArray<Known>;
-  /** What the bridge's code can be asked; undefined before it said. */
   protocol?: number;
-  /** `agy` made a model request recently enough that its cache is likely still there. */
   isWarm?: boolean;
 };
 
-/** The bridge did not answer, or not as its contract says. Asking again is safe: its requests change nothing twice. */
 export class BridgeUnreachable extends Error {
   override readonly name = "BridgeUnreachable";
 
   constructor(what: string) {
-    // Pi asks a model again after an error that says "connection lost".
+    // Pi retries a model request after an error that says "connection lost".
     super(`Connection lost to the Antigravity CLI: ${what}`);
   }
 }
@@ -143,7 +123,6 @@ export class BridgeUnreachable extends Error {
 export const isUnreachable = (error: unknown): error is BridgeUnreachable =>
   error instanceof Error && error.name === "BridgeUnreachable";
 
-/** Sends one request to the bridge; undefined when its machine sleeps or nothing listens there. */
 export type SendToBridge = (
   path: string,
   init: { method: "GET" | "POST"; body?: string; signal?: AbortSignal },
@@ -324,7 +303,6 @@ function parseOptions(value: unknown): Array<BridgeOption> {
   });
 }
 
-/** The bridge as one start of it left it running, named by `epoch`: a later one may have lost the end of its log. */
 export class Bridge {
   readonly epoch: string;
   readonly #send: SendToBridge;
@@ -375,7 +353,6 @@ export class Bridge {
     };
   }
 
-  /** The events after `after`, waiting for the first of them; none when there was none in that time. */
   async events(after: number, signal?: AbortSignal, wait = WAIT_MS): Promise<Array<BridgeEvent>> {
     const { events } = await this.#ask("GET", `/events?after=${after}&wait=${wait}`, {
       ...(signal !== undefined && { signal }),
@@ -385,7 +362,6 @@ export class Bridge {
     );
   }
 
-  /** Starts a turn, or steers the one that runs. Its events are those after `from`; a known `id` changes nothing. */
   async postTurn(
     request: TurnRequest,
     signal?: AbortSignal,
@@ -400,7 +376,6 @@ export class Bridge {
     return { turn, from };
   }
 
-  /** Answers a `call`. False when nobody waits for it any more, as its turn is over, and it was not answered before. */
   async postResult(
     id: string,
     text: string,
@@ -414,7 +389,6 @@ export class Bridge {
     return delivered === true;
   }
 
-  /** Asks `agy` to compact its live session context. */
   async compact(
     signal?: AbortSignal,
   ): Promise<{ compacted: boolean; used?: number; size?: number }> {
