@@ -12415,17 +12415,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector(".toast [role=alert]") === null`);
       await press('button[aria-label="Back"]');
       await until(isList);
-      await refuse("Refused two");
-      await refuse("Refused three");
-
       await openRefused("Refused one");
       await pressHere("Try again");
       await goOn("answer");
       await shows("You said: Refused one");
-      expect((await page.run("asked.at(-1) === asked.at(-4)")).value).toBe(true);
+      expect((await page.run("asked.at(-1) === asked.at(-2)")).value).toBe(true);
       expect((await rows("/agents")).filter(({ task }) => task === "Refused one")).toHaveLength(1);
+      await press(".chat .bar .only-narrow");
+      await until(isList);
 
-      // Opened again, the app shows what needs its owner first.
+      // Opened again, the app shows what needs its owner first, the newest in front. These come after the answer to
+      // "Refused one", which needs its owner too until its chat counts as read.
+      await refuse("Refused two");
+      await refuse("Refused three");
       await page.run(`location.assign("/")`);
       await until(
         `location.pathname === "/focus" && document.querySelector(".focus-card:not([inert])")?.innerText.includes("Not sent")`,
