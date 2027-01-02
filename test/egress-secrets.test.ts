@@ -645,6 +645,14 @@ describe("a sandbox's environment", () => {
     );
   });
 
+  it("does not print environment secrets for a mistyped internal URL", async () => {
+    for (const path of ["model/", "models"]) {
+      const { response } = await send(url + path);
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain("plain-value");
+    }
+  });
+
   it("is refused to pages in Chrome and over HTTP", async () => {
     const refused: Array<[string, Record<string, string>?]> = [
       [url, { "sec-fetch-site": "none" }],

@@ -1,5 +1,6 @@
 import {
   createModels,
+  getOpenCodeSessionHeaders,
   getSupportedThinkingLevels,
   InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
@@ -194,6 +195,7 @@ export async function directModel(request: Request, host: DirectHost): Promise<R
       }
       return response;
     };
+    const headers = getOpenCodeSessionHeaders(model, crypto.randomUUID());
     const message = await models.completeSimple(
       model,
       {
@@ -208,6 +210,7 @@ export async function directModel(request: Request, host: DirectHost): Promise<R
       {
         ...(call.thinking && call.thinking !== "off" && { reasoning: call.thinking }),
         ...(call.maxTokens && { maxTokens: call.maxTokens }),
+        ...(headers && { headers }),
         cacheRetention: "none",
         maxRetries: 0,
         signal: request.signal,

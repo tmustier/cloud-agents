@@ -26,7 +26,7 @@ function sandbox(props: Partial<EgressProps> = {}) {
       credential,
       keepPlanLimits,
       ownProviders: async () => ({
-        signedIn: ["anthropic", "openai-codex", "antigravity"],
+        signedIn: ["anthropic", "openai-codex", "antigravity", "opencode-go"],
         custom: [],
         allowed: { "openai-codex": ["gpt-6.3-astra"] },
         catalogues: {},
@@ -211,4 +211,17 @@ it("adds only Claude's mandatory OAuth identity and keeps the credential out of 
   ]);
   expect(result.status).toBe(400);
   expect(await result.text()).not.toContain(key);
+});
+
+it("gives each OpenCode Go request an independent routing session", async () => {
+  const sessions = new Set<string | null>();
+  const send: typeof fetch = async (input, init) => {
+    sessions.add(new Request(input, init).headers.get("x-opencode-session"));
+    return Response.json({ error: "unavailable" }, { status: 503 });
+  };
+  vi.stubGlobal("fetch", send);
+  const argon = { ...call, model: "opencode-go/gemini-4-argon" };
+  await Promise.all([post(argon), post(argon)]);
+  expect(sessions.has(null)).toBe(false);
+  expect(sessions.size).toBe(2);
 });

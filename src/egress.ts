@@ -674,6 +674,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         ? new Response(result.said)
         : new Response(result.error, { status: 409 });
     }
+    if (url.pathname !== "/" || request.method !== "GET") {
+      return new Response("Not found", { status: 404 });
+    }
     return new Response(await this.#control().agentSecretExports(agentId), {
       headers: { "cache-control": "no-store" },
     });
