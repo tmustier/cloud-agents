@@ -1,7 +1,6 @@
 import skills from "../skills.json";
 import type { Reply } from "./fixture";
 
-/** The public skill descriptions and the case's own files, including reads staged in a fictional /tmp. */
 export function fixtureFiles(project: (path: string) => Reply) {
   const files = new Map(
     skills.map(({ name, description }) => [

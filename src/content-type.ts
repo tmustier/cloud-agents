@@ -17,7 +17,6 @@ const TYPES: ReadonlyMap<string, string> = new Map([
   ["zip", "application/zip"],
 ]);
 
-/** The type of a file by its name's extension; undefined for one not known here. */
 export function contentTypeOf(name: string): string | undefined {
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
   return TYPES.get(extension);

@@ -4,9 +4,8 @@ const BUDGET = 4 * 1024 * 1024;
 
 type Copy = { bytes: ArrayBuffer; tag: string; size: number };
 
-/** Revalidates with GitHub for each read, and answers with the copy while GitHub is busy or unreachable. Authenticated 304s don't spend GitHub's primary request allowance.
- * https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate
- */
+// GitHub doesn't count conditional requests answered with 304 against the rate limit:
+// https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate
 export class GitHubCopies {
   #login: string | undefined;
   #size = 0;

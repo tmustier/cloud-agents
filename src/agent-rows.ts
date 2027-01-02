@@ -33,7 +33,6 @@ export type BackupRetentionPhase =
   | { readonly kind: "due_delete"; readonly reason: "archived" | "helper_quiet" }
   | { readonly kind: "deleted" };
 
-/** Explicit backup retention state of an agent from its archive, activity, thin and delete clocks. */
 export function backupRetentionPhase(
   clock: BackupRetentionClock,
   now: number,
@@ -70,7 +69,6 @@ export function backupRetentionPhase(
   return { kind: "active" };
 }
 
-/** The agents archived for long enough that their files are to go, those longest archived first. */
 export function withOldBackups(sql: StoredSql, owner: string, now: number): Array<string> {
   return sql
     .exec<{ id: string }>(
@@ -107,7 +105,6 @@ export function isAgentWaiting({
   );
 }
 
-/** Whether a single helper agent is still eligible to have its old backups deleted. */
 export function isHelperWithOldBackups(
   sql: StoredSql,
   owner: string,
@@ -131,7 +128,6 @@ export function isHelperWithOldBackups(
   );
 }
 
-/** The agents that others started and whose files are to go, archived or not, those longest quiet first. */
 export function helpersWithOldBackups(
   sql: StoredSql,
   owner: string,
@@ -157,7 +153,6 @@ export function helpersWithOldBackups(
 // agent-default (not a user rule): 2026-12-30 — time for an archived agent's sandbox to stop and take its last backup.
 export const ARCHIVE_SETTLED_MS = 3_600_000;
 
-/** The archived agents that may still keep the backup before their latest, those longest archived first. */
 export function withEarlierBackups(sql: StoredSql, owner: string, now: number): Array<string> {
   return sql
     .exec<{ id: string }>(
@@ -175,11 +170,6 @@ export function withEarlierBackups(sql: StoredSql, owner: string, now: number): 
 
 export const PAGE_STARTS_MARKED = "pageStartsMarked";
 
-/**
- * Marks the agents the page started before the Worker kept where a start came from. Since 22 December 2026 the page
- * has named each of its starts with a request ID. So did only Slack threads and the Cloudflare costs alert, each with a
- * prefix of its own, and `agent_start`, whose agents have a parent.
- */
 export function markPageStartsByRequestId(sql: Sql): void {
   sql.exec(
     `UPDATE agents SET started_in = 'page'
@@ -188,7 +178,6 @@ export function markPageStartsByRequestId(sql: Sql): void {
   );
 }
 
-/** What a running agent does now. */
 export function writeStep(
   sql: Sql,
   owner: string,
@@ -206,7 +195,6 @@ export function writeStep(
   );
 }
 
-/** Keeps that its owner just wrote to or answered an agent, so the list shows it working at once. */
 export function writeAsked(
   sql: Sql,
   owner: string,
@@ -235,7 +223,7 @@ export function writeAsked(
   );
 }
 
-/** What a report sets of an agent's row. A report that changes none of them writes nothing, as Cloudflare bills each row written. */
+// Cloudflare bills each row written, so a report that changes none of these writes nothing.
 const REPORTED = [
   "activity",
   "status",
@@ -260,7 +248,6 @@ const REPORTED = [
   "archived_at",
 ] as const;
 
-/** A step of the same run and a later time of activity outlast the report, which knows neither. */
 export function writeReport(
   sql: Sql,
   owner: string,
@@ -330,7 +317,6 @@ export function writeReport(
   );
 }
 
-/** The owner puts it out of sight at `at` until a time, or until it has something new; undefined takes it back. */
 export function writeLater(
   sql: Sql,
   owner: string,
@@ -345,7 +331,6 @@ export function writeLater(
   );
 }
 
-/** The owner saw the conversation up to entry `through` at `now`; 0 marks it as unread. */
 export function writeSeen(sql: Sql, owner: string, id: string, through: number, now: number): void {
   sql.exec(
     `UPDATE agents SET seen_through = CASE WHEN ? = 0 THEN 0
@@ -362,7 +347,6 @@ export function writeSeen(sql: Sql, owner: string, id: string, through: number, 
   );
 }
 
-/** With an agent, its owner has read those below it, whose results came to it, save those they wrote to themselves. */
 export function writeSeenBelow(sql: StoredSql, owner: string, id: string) {
   return sql
     .exec<{ id: string }>(
@@ -379,7 +363,6 @@ export function writeSeenBelow(sql: StoredSql, owner: string, id: string) {
     .toArray();
 }
 
-/** Restoring resets the two-day quiet clock without claiming the owner has read a particular message. */
 export function writeRestored(sql: Sql, owner: string, id: string, now: number): void {
   sql.exec(
     `UPDATE agents SET archived_at = NULL, later = NULL,

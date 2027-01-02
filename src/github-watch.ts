@@ -1,12 +1,9 @@
-/** What agents watch on GitHub and what a webhook delivery means for them. Pure, so tests can use it. */
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { timingSafeEqualStrings } from "./auth";
 import { isJsonObject } from "./parse";
 
-/** An issue or pull request by number, or a commit by any name git knows it under. */
 export type WatchTarget = { repo: string; number: number } | { repo: string; ref: string };
 
-/** A resolved GitHub watch target: one of three explicit subject kinds. */
 export type WatchSubject =
   | { readonly kind: "issue"; readonly repo: string; readonly number: number }
   | { readonly kind: "pull"; readonly repo: string; readonly number: number }
@@ -14,25 +11,20 @@ export type WatchSubject =
 
 export type PullClosure = { at: number; merged: boolean };
 
-/** What a delivery says, for the watches it concerns. */
 export type GitHubNews =
   | {
       kind: "message";
       number: number;
       text: string;
-      /** The same for deliveries that are one piece of news, so an agent hears it once. */
       key: string;
-      /** Nothing more is expected from the issue or pull request. */
       final: boolean;
       closure?: PullClosure;
     }
   | { kind: "checks"; sha: string };
 
-/** A check run, or a commit status, which is how older integrations report. */
 export type Check = {
   id: number;
   name: string;
-  /** Undefined while it runs. */
   conclusion?: string;
 };
 
@@ -42,11 +34,10 @@ export const NO_CHECKS_MS = 10 * 60_000;
 export type ChecksNews = {
   text: string;
   key: string;
-  /** Whether all of them have finished. */
   isOver: boolean;
 };
 
-/** Agents write as their owner, so the author can't tell their comments from the owner's; this can. */
+// Agents comment with their owner's GitHub account, so only this marker tells their comments apart.
 export const AGENT_MARK = "<!-- cloud-agent -->";
 
 export const WEBHOOK_EVENTS = [
@@ -69,7 +60,6 @@ const COMMIT = new RegExp(
 );
 const PASSING = new Set(["success", "neutral", "skipped"]);
 
-/** Reads a GitHub URL, `owner/repo#12` or `owner/repo@<commit or branch>`. */
 export function parseWatchTarget(text: string): WatchTarget | undefined {
   const [, repo, number] = NUMBERED.exec(text.trim()) ?? [];
   if (repo !== undefined && number !== undefined) {
@@ -112,7 +102,6 @@ export async function verifyGitHubSignature(
   return timingSafeEqualStrings(`sha256=${hex}`, signature);
 }
 
-/** What a delivery means for watchers; undefined when it is nothing they should wake for. */
 export function readGitHubDelivery(event: string, payload: JsonObject): GitHubNews | undefined {
   const { action } = payload;
   switch (event) {
@@ -121,7 +110,6 @@ export function readGitHubDelivery(event: string, payload: JsonObject): GitHubNe
         ? checksOf(objectOf(payload["check_suite"])["head_sha"])
         : undefined;
     case "check_run": {
-      // One that passed is news only once its suite is complete.
       const { conclusion, head_sha: sha } = objectOf(payload["check_run"]);
       return action === "completed" && !isPassing(conclusion) ? checksOf(sha) : undefined;
     }
@@ -188,10 +176,6 @@ export function readGitHubDelivery(event: string, payload: JsonObject): GitHubNe
   }
 }
 
-/**
- * How a commit's checks stand; undefined while there is nothing to tell. The first failure is told at once, and then
- * how all of them ended. `silent` are apps GitHub asked for checks that have not reported any. Some never do.
- */
 export function checksNews(
   sha: string,
   checks: ReadonlyArray<Check>,
@@ -230,25 +214,20 @@ export function checksNews(
       : `Checks on ${commit}: ${parts.join(", ")}`;
   return {
     text: silent.length === 0 ? result : `${result}. No checks from ${silent.join(", ")} so far`,
-    // A check that reports again gets a higher id.
+    // GitHub gives a check that reports again a higher id.
     key: `checks:${sha}:${checks.reduce((sum, { id }) => sum + id, 0)}`,
     isOver: true,
   };
 }
 
-/** What GitHub says of one app's checks of a commit. */
 export type Suite = { app: string; slug: string; isOver: boolean; runs: number };
 
-/** Apps GitHub asked for checks that have not reported any. */
 export function silentApps(suites: ReadonlyArray<Suite>): Array<string> {
   return suites.flatMap(({ app, isOver, runs }) => (!isOver && runs === 0 ? [app] : []));
 }
 
-/**
- * That no check of a commit is to be expected; undefined while one may yet come. GitHub opens a suite for every app
- * that may check a repository, and it stays queued when the app has nothing to say. Actions opens its own only for a
- * workflow that runs, which can wait for another without showing a check.
- */
+// GitHub opens a check suite for every app that may check a repository, and it stays queued when the app has nothing
+// to report. Actions opens one only for a workflow that runs, which can wait for another without showing a check.
 export function noChecksNews(
   sha: string,
   suites: ReadonlyArray<Suite>,
@@ -310,7 +289,6 @@ function message(
   return typeof number === "number" ? { kind: "message", number, text, key, final } : undefined;
 }
 
-/** Whether a comment may wake an agent: from the repository's own people and installed apps, not strangers or agents. */
 function isHeard(comment: JsonObject): boolean {
   const { author_association: role, body } = comment;
   const isOurs = role === "OWNER" || role === "MEMBER" || role === "COLLABORATOR";

@@ -28,7 +28,6 @@ export function isSummaryRequest(options: SimpleStreamOptions | undefined): bool
   return options?.sessionId !== undefined && options.cacheRetention === "none";
 }
 
-/** How a summary is asked for at the end of the chat itself (`shared-summaries.ts`). */
 export const ASKED_IN_CHAT = "[This message is from the platform, not from your user.]";
 
 export const contentText = ({ content }: Message): string =>
@@ -36,13 +35,11 @@ export const contentText = ({ content }: Message): string =>
     ? content
     : content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 
-/** Whether `context` asks for a summary at the end of the chat itself. */
 export function isAskedInChat({ messages }: Pick<TranscriptContext, "messages">): boolean {
   const last = messages.at(-1);
   return last?.role === "user" && contentText(last).startsWith(ASKED_IN_CHAT);
 }
 
-/** Whether `change` has a run wait for a summary, or ends that. Other summaries are written while the agent works on. */
 export function blockingCompaction(change: CommitChange): "runs" | "ended" | undefined {
   if (
     change.type !== "task" ||
@@ -54,7 +51,6 @@ export function blockingCompaction(change: CommitChange): "runs" | "ended" | und
   return change.value.state.status === "terminal" ? "ended" : "runs";
 }
 
-/** `provider`, which keeps the summaries of compactions short. */
 export function providerWithBriefSummaries<TApi extends Api>(
   provider: Provider<TApi>,
 ): Provider<TApi> {

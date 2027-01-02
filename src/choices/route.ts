@@ -28,7 +28,6 @@ export async function fingerprint(surface: ChoiceSurface) {
   return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
 }
 
-/** An internal sandbox request names a fixed fictional case, not a prompt, tools, model options or a destination. */
 export async function choiceRequest(
   request: Request,
   publicSurface: () => Promise<ChoiceSurface>,

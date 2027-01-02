@@ -18,7 +18,6 @@ import { loadedBytes } from "./antigravity/conversation.ts";
 import { ANTIGRAVITY } from "./antigravity/sign-in.ts";
 import { rareToolsText } from "./rare-tools.ts";
 
-/** The connections an agent has, which of them don't work, and what they offer. */
 export type AgentConnections = {
   connectors: ReadonlyArray<Pick<Connector, "id" | "service">>;
   problems: ReadonlyArray<ConnectionProblem>;
@@ -30,11 +29,6 @@ const DEFAULT_LIMIT = 8;
 // agent-default (not a user rule): 2027-01-02 — what an answer on Antigravity keeps for all but the loaded tools: the tools named near, and notes.
 const AGY_OTHER_BYTES = 2500;
 
-/**
- * `tool_search`, which loads what matches and only names what else comes near, as every later request carries what is
- * loaded. It says so when a connection that is looked for doesn't work, instead of offering the tools of another
- * account. `again` reads the connections anew, as their owner may have signed in since.
- */
 export function toolSearch(
   now: () => AgentConnections,
   again: () => Promise<AgentConnections>,

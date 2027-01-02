@@ -1,9 +1,6 @@
-/**
- * `query` with each `agent_id LIKE '<hex prefix>%'` term joined by the same range on `agent_id`, which SQLite answers
- * from the indexes that begin with `agent_id`; on its own, such a LIKE reads every row, as the column compares case by
- * case and LIKE doesn't. Agent ids are lowercase hex and hyphens, so the range only restates what the LIKE matches. A term
- * whose neighbours might bind to it more tightly than AND, or a query with BETWEEN, whose AND reads alike, stays as written.
- */
+// SQLite can't use an index for `agent_id LIKE 'abc%'`, as LIKE ignores case and the column doesn't, so each such term
+// also gets the same range on `agent_id`. Agent ids are lowercase hex and hyphens, so the range matches the same rows.
+// A term that a neighbour binds more tightly than AND, or a query with BETWEEN, whose AND reads alike, stays as written.
 export function withAgentIdRanges(query: string): string {
   const tokens = tokenize(query);
   const code = tokens.flatMap((token, at) => (token.kind === "space" ? [] : [at]));
@@ -121,7 +118,6 @@ const AFTER = new Set([
 
 type Token = { kind: "space" | "string" | "quoted" | "word" | "other"; text: string };
 
-/** SQLite's tokens, as far as telling strings, quoted names, comments and words apart. */
 function tokenize(sql: string): Array<Token> {
   const tokens: Array<Token> = [];
   let at = 0;

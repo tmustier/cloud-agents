@@ -46,7 +46,6 @@ const Retrying = defineDoc<RetryRecord>({
   checkpointWhen: () => true,
 });
 
-/** Protects the queue through the abort and remembers whose replies the continuation will take over. */
 export function prepareRetry(pi: Harness): Promise<RetryPlan> {
   return pi.commit(async (tx): Promise<RetryPlan> => {
     if (!(await tx.conversation(root))) {
@@ -81,7 +80,6 @@ export function prepareRetry(pi: Harness): Promise<RetryPlan> {
   }, context);
 }
 
-/** Finish a retry whose abort committed, or undo just the borrowed flags if it didn't. `accepted` is idempotent. */
 export async function finishRetry(
   pi: Harness,
   accepted: (retry: Readonly<RetryRecord>) => void,

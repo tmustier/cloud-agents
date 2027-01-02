@@ -10,7 +10,6 @@ import type { ApprovalAddress } from "./run-control.ts";
 
 export type MailService = "gmail" | "superhuman";
 
-/** Durable checkpoint saved when `#callConnector` parks for a revised mail or connector question. */
 export type ConnectorCheckpoint =
   | {
       readonly kind: "revised_mail";
@@ -65,10 +64,6 @@ function parseConnectorAnswer(value: unknown): ConnectorAnswer | undefined {
   };
 }
 
-/**
- * Parses a connector park checkpoint, supporting both tagged `ConnectorCheckpoint` values and
- * legacy untagged checkpoints saved before tagging.
- */
 export function parseConnectorCheckpoint(
   saved: unknown,
   expectedKey: string,
@@ -77,7 +72,6 @@ export function parseConnectorCheckpoint(
   | { readonly ok: true; readonly checkpoint: ConnectorCheckpoint; readonly tool: CatalogTool }
   | { readonly ok: false; readonly message: string } {
   let tool = askedTool;
-  // Only the service's own question was on the card, not the email as it would go out.
   if (tool.gate !== "approve" && isJsonObject(saved) && saved["mail"] === null) {
     const { mail: _mail, ...unread } = tool;
     tool = unread;
@@ -145,7 +139,6 @@ export function parseConnectorCheckpoint(
   return { ok: false, message: CORRUPT_CONFIRMATION };
 }
 
-/** Serializes a typed `ConnectorCheckpoint` to a plain `JsonObject` for `ToolPark.checkpoint`. */
 export function buildConnectorCheckpoint(input: {
   readonly key: string;
   readonly tool: CatalogTool;
@@ -171,7 +164,6 @@ export function buildConnectorCheckpoint(input: {
   };
 }
 
-/** Resolves the initial or resumed state of `#callConnector` from wake metadata, signal, and checkpoint. */
 export function resolveConnectorWake(input: {
   readonly askedTool: CatalogTool;
   readonly askedArgs: JsonObject;
@@ -230,7 +222,6 @@ export type OwnDraftRecord = {
 const OWN_DRAFT_PREFIX = "ownDraft:";
 const ownDraftKey = (taskId: string, key: string) => `${OWN_DRAFT_PREFIX}${taskId}:${key}`;
 
-/** Manages `ownDraft:<taskId>:<key>` KV entries and clears orphaned entries once a run settles. */
 export function ownDrafts(kv: Pick<SyncKvStorage, "get" | "put" | "delete" | "list">) {
   return {
     get: (taskId: string, key: string): OwnDraftRecord | undefined =>
@@ -255,7 +246,6 @@ export function ownDrafts(kv: Pick<SyncKvStorage, "get" | "put" | "delete" | "li
 const OVERTAKING_KEY = "overtaking";
 const addressKey = (call: ApprovalAddress) => `${call.taskId}:${call.key}`;
 
-/** Tracks approval calls queued to be overtaken by an incoming owner message. */
 export function overtakeQueue(kv: Pick<SyncKvStorage, "get" | "put" | "delete">) {
   return {
     hasPending: (): boolean => kv.get<Array<ApprovalAddress>>(OVERTAKING_KEY) !== undefined,

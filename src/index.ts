@@ -191,7 +191,7 @@ function controlForOwner(owner: string, defaultOwner: string) {
   return exports.Control.getByName(controlNameForOwner(owner, defaultOwner));
 }
 
-/** Which build an object runs. One still on the code from before a deploy has no such method yet. */
+// An object still on the build from before a deploy doesn't have this method.
 function revisionOf(object: { revision(): Promise<string> }): Promise<string> {
   return object.revision().catch((error: unknown) => `unknown: ${formatError(error)}`);
 }
@@ -200,7 +200,6 @@ function getDirectory() {
   return exports.Directory.getByName("directory");
 }
 
-/** Keeps a new agent that no other agent started, shared as its project says or else as the workspace does. */
 async function keepNew(defaultOwner: string, input: SpawnAgentInput): Promise<SpawnAgentResult> {
   const directory = getDirectory();
   const kept = await controlForOwner(input.owner, defaultOwner).spawnAgent({
@@ -213,13 +212,12 @@ async function keepNew(defaultOwner: string, input: SpawnAgentInput): Promise<Sp
   return kept;
 }
 
-/** Has `work` finish also when who asked for it is gone, as when a phone is locked. */
+// The Workers runtime cancels a request's work when the client disconnects, as when a phone locks.
 function toTheEnd<T>(work: Promise<T>): Promise<T> {
   waitUntil(work.catch(() => {}));
   return work;
 }
 
-/** What `say.ts` needs to reach `owner`'s threads. */
 function threadsOf(
   owner: string,
   defaultOwner: string,
@@ -300,7 +298,6 @@ function parseGoal(value: unknown): Goal | undefined {
 type ReachedAgent = {
   record: RouteAgent;
   access: AgentAccess;
-  /** Its owner's. */
   control: ReturnType<typeof controlForOwner>;
 };
 
@@ -327,7 +324,6 @@ async function askForRoute(
   }
 }
 
-/** Agent `id` for `person`: their own, or one another member shared with the workspace. */
 async function reachAgent(
   person: string,
   id: string,
@@ -350,10 +346,6 @@ async function reachAgent(
   return shared.find((reached) => reached !== undefined);
 }
 
-/**
- * HTTP API for the CLI, Slack front end, OAuth callbacks, and multi-user administration.
- * Authenticates the bootstrap admin `API_TOKEN` or any active per-user bearer token from Directory.
- */
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -383,7 +375,6 @@ export default {
         },
       );
     }
-    // OAuth providers redirect here; Directory routes the state parameter to the initiating owner's Control DO.
     if (url.pathname === "/connectors/callback") {
       if (request.method !== "GET") {
         return new Response("Not found", { status: 404 });
@@ -462,7 +453,6 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-/** The browser's page and its calls, for Cloudflare Access, a paired browser session, or an API token. */
 async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Response> {
   const principal =
     (await authenticate(request, env)) ??
@@ -567,7 +557,6 @@ async function matchingOwn(
   }
 }
 
-/** Searches what was said, putting the owner's own threads before those of the agents they started. */
 async function searchThreads(
   control: ReturnType<typeof controlForOwner>,
   owner: string,
@@ -697,7 +686,6 @@ function topFocusAgent(agents: ReadonlyArray<AgentRecord>, now: number): AgentRo
   return undefined;
 }
 
-/** Initial agents, approvals, models, workspace and (when opening `/a/:id` or Focus) snapshot/brief for first paint. */
 async function bootFor(
   chatId: string | undefined,
   principal: AuthPrincipal,
@@ -769,7 +757,6 @@ async function bootFor(
   );
 }
 
-/** Where a browser gets in without the page's login: a sign-in may end in another one, as from an iPhone's home screen. */
 const publicOrigin = (url: URL, env: Env): string =>
   env.WORKER_ORIGIN === "" ? url.origin : env.WORKER_ORIGIN;
 
@@ -1334,7 +1321,7 @@ async function answerApi(
               await directory.registerOAuthState(state, owner);
             }
           } catch {
-            // Ignore malformed authUrl; Control validates state on callback regardless.
+            // A malformed authUrl: Control checks the state on callback anyway.
           }
         }
         return json(result);
@@ -1987,7 +1974,6 @@ async function answerApi(
       if (!SESSION_ID.test(sessionId)) {
         return json({ error: "a session id is required" }, 400);
       }
-      // A session may show an agent that was started elsewhere; otherwise it has one of its own.
       const adopted = url.searchParams.get("agent");
       if (adopted !== null && !SESSION_ID.test(adopted)) {
         return json({ error: "an agent id is required" }, 400);
@@ -2280,7 +2266,6 @@ async function answerApi(
           if (project === undefined || files.length > 0) {
             return json({ error: "task is required" }, 400);
           }
-          // A Pi session gives it its first message, which also names it.
           const { record, created, usesSandboxSettings } = await control.spawnAgent({
             ...spawnInput,
             status: "idle",
@@ -2577,7 +2562,6 @@ async function answerApi(
       if (request.method === "GET" && action === "changes") {
         const [changes, sent] = await Promise.all([
           agent.changes(),
-          // For the hour in which a busy Control can still run the release before it had this.
           reached.control
             .sentFiles(agentRecord.owner, id)
             .catch((error: unknown): Array<SentFile> => {
@@ -3061,7 +3045,6 @@ async function answerApi(
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
 
-/** The files `body` names in `files`; undefined when one is not there. */
 async function filesOf(
   body: JsonObject,
   control: {
@@ -3110,7 +3093,6 @@ function isTimeout(error: unknown): boolean {
   return /timeout|aborted/i.test(formatError(error));
 }
 
-/** An answer no browser or cache may keep: what agents and their owners said is in most of them. */
 // agent-default (not a user rule): 2027-01-01 — when a page may ask again after GitHub turned a start away for now.
 const AGAIN_IN_S = 30;
 
@@ -3345,7 +3327,6 @@ async function dispatchSlackMessage(
   }
 }
 
-/** Brings an agent the option its owner pressed under its question in Slack. */
 async function answerFromSlack(
   { userId, agentId, answer, responseUrl }: SlackAnswer,
   env: Env,

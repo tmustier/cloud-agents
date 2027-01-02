@@ -2,11 +2,9 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { FileRecord } from "./protocol";
 
-/** Beside the agent's folder, whose backups they would only make larger: they can be fetched again. */
 const ATTACHMENTS = "/cloud/attachments";
 const NAMED = /\/cloud\/attachments\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})/g;
 
-/** Where an attached file is on an agent's sandbox, once something there names it. */
 export function attachmentPath({ id, name }: Pick<FileRecord, "id" | "name">): string {
   const safe = name.replaceAll(/[\p{Cc}\p{Cs}/\\]/gu, "_");
   // Linux limits each path component to 255 bytes, not characters.
@@ -15,7 +13,6 @@ export function attachmentPath({ id, name }: Pick<FileRecord, "id" | "name">): s
   return `${ATTACHMENTS}/${id}/${leaf === "" || leaf === "." || leaf === ".." ? "_" : leaf}`;
 }
 
-/** The ids of the attached files whose paths `text` names. */
 export const attachmentsIn = (text: string): Array<string> => [
   ...new Set([...text.matchAll(NAMED)].flatMap(([, id]) => id ?? [])),
 ];
@@ -27,7 +24,6 @@ const PART_BYTES = 16_000_000;
 type Stored = Pick<FileRecord, "id" | "name" | "size" | "r2Key">;
 type Machine = Pick<ExecutionEnv, "writeFile" | "appendFile">;
 
-/** Writes a stored file to `path` on a machine, and says why when it can't. */
 export async function saveFile(
   files: Pick<R2Bucket, "get">,
   file: Stored,
@@ -67,11 +63,9 @@ export async function saveFile(
   return undefined;
 }
 
-/** Brings attached files to a sandbox, each once: another call that names one meanwhile waits for the same copy. */
 export class Attachments {
   readonly #coming = new Map<string, Promise<string | undefined>>();
 
-  /** Has `file` at its path, unless something is there already, which the agent may have changed. */
   async bring(
     files: Pick<R2Bucket, "get">,
     file: Stored,

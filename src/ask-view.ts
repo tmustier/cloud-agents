@@ -4,30 +4,19 @@ import { reasonIn } from "./call-reason.ts";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
 import { siteOf } from "./typed-secrets.ts";
 
-/** What a call that waits for a yes would do, in the words and the order a person decides by. */
 export type AskView = {
-  /** The question a yes answers. */
   title: string;
-  /** Why the agent makes the call, in its words. */
   why?: string;
   fields: ReadonlyArray<{ name: string; value: string }>;
-  /** What would be sent, as plain text. */
   body?: string;
-  /** The end of `body` that nobody writes here: what is forwarded or answered. */
   quoted?: string;
-  /** What the service itself asks, also in `body`, when the rest of the view doesn't already say it. */
   says?: string;
-  /** What this view can't show, and so what to look at first. */
   warning?: string;
-  /** What the service does to the email that the view shows otherwise. */
   note?: string;
-  /** Where to read it in the service's own page. */
   url?: string;
 };
 
-/** The names services give the argument that says which saved draft to send. */
 export const DRAFT_IDS: ReadonlyArray<string> = ["draft_id", "draftId"];
-/** What the rest of an email's card says better: to whom an answer goes, and what it answers. */
 const KNOWN_BY_MAIL = new Set([
   "htmlBody",
   "forwardText",
@@ -145,10 +134,6 @@ function quotedBody(letter: JsonObject): string {
 const completeBody = (letter: JsonObject): string =>
   [bodyOf(letter), quotedBody(letter)].filter(Boolean).join("\n\n");
 
-/**
- * `args` is all the call says; `draft` is the saved draft it names, as the service last returned it. Every argument is
- * shown, known or not.
- */
 export function askView(tool: string, said: JsonObject, draft?: JsonObject): AskView {
   if (tool === "type_secret") {
     return typing(said);
@@ -255,7 +240,6 @@ function viewOfCall(tool: string, args: JsonObject, draft?: JsonObject): AskView
   return view;
 }
 
-/** What a card with the email on it asks by itself. */
 const GMAIL_ONCE =
   /^Allow cloud-agents to use \w+ for (?:this recipient|these recipients)\? Allow once$/;
 
@@ -285,11 +269,6 @@ const fileNames = (files: JsonObject[string] | undefined): string =>
     .toSorted()
     .join("\n");
 
-/**
- * What a service's question says that the card with the email doesn't, such as a warning. Gmail's repeats the email it was
- * asked to send, laid out its own way: that text is the call's own, so only who gets it, its subject and what stands around
- * it are looked at.
- */
 export function addedTo(message: string, args: JsonObject, draft?: JsonObject): string {
   const letter = { ...draft, ...args };
   const [, headings, text] =
@@ -323,7 +302,7 @@ export function addedTo(message: string, args: JsonObject, draft?: JsonObject): 
       : listed(shown(value)) !== own;
   });
   for (const name of ["To", "Cc", "Bcc"]) {
-    // An answer's addresses are Gmail's own to find, so that it names them alone only if the call did.
+    // Gmail finds a reply's addresses itself, so a reply names them only if the call did.
     const isFound = args["messageId"] !== undefined && args[name.toLowerCase()] === undefined;
     if (!seen.has(name) && !isFound && onCard.get(name) !== "") {
       added.push(`Missing ${name}: ${words(letter[name.toLowerCase()] ?? "")}`);
@@ -343,7 +322,6 @@ const TO_WHOM = new Map([
   ["Forward this email?", "Forward"],
 ]);
 
-/** A name or an address of each of the people in a list of them, as `words` wrote it. */
 const peopleIn = (list: string): Array<string> =>
   (list.match(/(?:"[^"]*"|[^,])+/g) ?? []).flatMap((one) => {
     const name = /^\s*"?([^"<]*?)"?\s*<[^>]*>\s*$/.exec(one)?.[1] ?? "";
@@ -351,7 +329,6 @@ const peopleIn = (list: string): Array<string> =>
     return shown === "" ? [] : [shown];
   });
 
-/** `view` in a line that tells it from others like it: an email by whom it goes to and its subject. */
 export function askLine({ title, fields }: AskView): string {
   const valueOf = (label: string) => fields.find(({ name }) => name === label)?.value;
   const verb = TO_WHOM.get(title);
@@ -363,7 +340,6 @@ export function askLine({ title, fields }: AskView): string {
   return [`${verb} to ${whom}?`, valueOf("Subject") ?? ""].join(" ").trim();
 }
 
-/** `view` as plain lines, for where there is no page. */
 export function askLines({ fields, body, note, warning }: AskView): string {
   return [
     ...fields.map(({ name, value }) => `${name}: ${value}`),
@@ -379,8 +355,8 @@ const GOOGLE_LINK =
   /https:\/\/www\.google\.com\/url\?q=([^\s"'<>&]+)&(?:amp;)?source=gmail&(?:amp;)?ust=\d+&(?:amp;)?sa=E/g;
 
 /**
- * Google's Gmail server saves every link as one through its own page, and here is what it leads to. It also makes a link
- * of an address without a scheme, which stands as it was in the text where `written` has it so.
+ * Gmail's MCP server rewrites every link to go through Google's redirect page; this puts back where each leads. It also
+ * turns an address without a scheme into a link, which stays plain where `written` has it plain.
  */
 export function trueLinks(text: string, isHtml: boolean, written = ""): string {
   return text.replaceAll(GOOGLE_LINK, (saved, wrapped: string, at: number) => {
@@ -409,10 +385,8 @@ const LINK =
 export const RELINKED =
   "Google’s Gmail connection sends each link as a longer google.com/url link, which may first show a “Redirect Notice”. This card shows where the links lead.";
 
-/**
- * Whether the recipient gets Google's links in place of those on the card: https://github.com/google/mcp/issues/69. What
- * was written into a draft in Gmail itself keeps its own. `written` is the text when its owner changed it here.
- */
+// Whether Gmail sends its rewritten links instead of those on the card: https://github.com/google/mcp/issues/69. A draft
+// written in Gmail itself keeps its own links.
 export function isRelinked(args: JsonObject, draft?: JsonObject, written?: string): boolean {
   if (draft?.["mail"] !== "gmail" || draft["isOwnSend"] === true) {
     return false;
@@ -425,7 +399,6 @@ export function isRelinked(args: JsonObject, draft?: JsonObject, written?: strin
   return texts.some((text) => typeof text === "string" && LINK.test(text));
 }
 
-/** Gmail's own `get_draft` answer, under the names the other services use. */
 export function gmailDraft(result: string): JsonObject | undefined {
   let said: JsonObject;
   try {
@@ -469,7 +442,6 @@ export function gmailDraft(result: string): JsonObject | undefined {
   };
 }
 
-/** The draft `id` in what a service returned, however deep. */
 export function draftIn(result: string, id: string): JsonObject | undefined {
   let found: JsonObject | undefined;
   const look = (value: JsonObject[string]): void => {

@@ -18,7 +18,6 @@ export type ApprovalAlertRow = {
   readonly alertTries: number;
 };
 
-/** Explicit alert delivery state for an approval row. */
 export type ApprovalAlertState =
   | { readonly kind: "closed" }
   | { readonly kind: "done" }
@@ -48,7 +47,6 @@ export type ApprovalAlertSchedule = {
   readonly alertTries: number;
 };
 
-/** Pure transition for an approval alert's persisted `(alertAt, alertTries)` schedule. */
 export function transitionApprovalAlert(
   row: ApprovalAlertRow,
   event: ApprovalAlertEvent,
@@ -74,7 +72,6 @@ export function transitionApprovalAlert(
   }
 }
 
-/** Whether an in-flight alert claim is still the active attempt for an open approval. */
 export function isAlertClaimActive(row: ApprovalAlertRow, attempt: number, now: number): boolean {
   return (
     row.decision === null &&
@@ -89,7 +86,6 @@ const OPEN = "decision IS NULL AND withdrawn_at IS NULL AND until > ?";
 const DUE = `${OPEN} AND alert_at IS NOT NULL AND alert_at < until`;
 const SAME_CALL = "agent_id = ? AND task_id = ? AND key = ?";
 
-/** The next initial alert or retry, excluding older approvals for which no receipt was kept. */
 export function nextAlert(sql: Sql, now: number): number | undefined {
   return sql
     .exec<{ at: number }>(
@@ -99,7 +95,6 @@ export function nextAlert(sql: Sql, now: number): number | undefined {
     .toArray()[0]?.at;
 }
 
-/** Claims a due delivery before handing it off. Only a transient failure leaves the retry armed. */
 export async function sendDueAlert(
   sql: Sql,
   send: (notice: ApprovalNotice) => Promise<Delivery>,

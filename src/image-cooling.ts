@@ -14,7 +14,6 @@ const TRIES = 3;
 type Progress = { agentId: string; failed?: number } | "done";
 
 export type CoolingAgents = {
-  /** Moves a batch of an agent's images that no request will send again to R2, or with `all` any; whether more are left. */
   cool(agentId: string, all: boolean): Promise<boolean>;
 };
 
@@ -31,10 +30,6 @@ function parseProgress(value: unknown): Progress | undefined {
     : { agentId: value["agentId"] };
 }
 
-/**
- * Goes once through every agent of this Control and has it move the images it kept from before to R2, but for those a
- * request may still send; all of them for an agent archived long enough that its files went.
- */
 export class ImageCooling extends LifecycleCapability {
   readonly #sql: Sql;
   readonly #kv: Pick<SyncKvStorage, "get" | "put">;
@@ -106,7 +101,6 @@ export class ImageCooling extends LifecycleCapability {
     return "yield";
   }
 
-  /** Whether it went through every agent. */
   isDone(): boolean {
     return this.#progress() === "done";
   }

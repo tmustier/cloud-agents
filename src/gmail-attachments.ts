@@ -2,7 +2,7 @@ import type { JsonObject, ToolExecutionResult } from "@earendil-works/pi-durable
 import { bytesOf, fromBase64Url } from "./mail-links";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
 
-/** Google's server for agents lists the files of an email and hands out none, so this tool stands beside its own. */
+// Google's Gmail MCP server lists an email's attachments but doesn't return their contents.
 export const SAVE_ATTACHMENTS = {
   name: "save_attachments",
   description:
@@ -35,7 +35,7 @@ const FOLDER = "/tmp/gmail";
 
 const MESSAGES = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 
-/** A file in an email. Google puts what is in a small one in the email itself, as `data`. */
+// Gmail includes the contents of a small attachment in the message itself, as `data`.
 export type MailFile = {
   partId: string;
   name: string;
@@ -50,11 +50,9 @@ const segment = (id: string) => encodeURIComponent(id);
 export const messageAddress = (messageId: string) =>
   new URL(`${MESSAGES}/${segment(messageId)}?format=full&fields=payload`);
 
-/** Asks for `data` alone, which `fileBytes` counts on. */
 export const attachmentAddress = (messageId: string, attachmentId: string) =>
   new URL(`${MESSAGES}/${segment(messageId)}/attachments/${segment(attachmentId)}?fields=data`);
 
-/** Every file in an email, those in an email attached to it included. */
 export function filesIn(part: JsonObject[string] | undefined): Array<MailFile> {
   if (!isJsonObject(part)) {
     return [];
@@ -85,14 +83,13 @@ export async function googleProblem(response: Response): Promise<string> {
       return error["message"];
     }
   } catch {
-    // Google's own servers answer in HTML when they are overloaded.
+    // Google's servers respond with HTML when they are overloaded.
   }
   return `Google returned ${response.status}`;
 }
 
 const START = /"data"\s*:\s*"/;
 
-/** What is in a file, out of Google's JSON around it, without ever holding the whole of a large one. */
 export function fileBytes(): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder();
   let isInside = false;
@@ -121,7 +118,7 @@ export function fileBytes(): TransformStream<Uint8Array, Uint8Array> {
       kept = kept.slice(length);
     },
     flush() {
-      // An empty file comes without data.
+      // Gmail omits `data` for an empty file.
       if (isInside && !isOver) {
         throw new Error("Google's answer was cut off");
       }
@@ -129,7 +126,6 @@ export function fileBytes(): TransformStream<Uint8Array, Uint8Array> {
   });
 }
 
-/** Names for files on disk: what an email calls its files can hold a way out of the folder, and be the same twice. */
 export function namesOnDisk(files: ReadonlyArray<Pick<MailFile, "name" | "partId">>) {
   const plain = files.map(({ name, partId }) => {
     // oxlint-disable-next-line no-control-regex -- a sender can put these in a file's name.
@@ -143,12 +139,9 @@ export function namesOnDisk(files: ReadonlyArray<Pick<MailFile, "name" | "partId
   );
 }
 
-/** What the tool needs of the agent it belongs to. */
 type Machine = {
   list: (messageId: string) => Promise<MailFiles>;
-  /** Google's answer without its sign-in: the file, or why there is none. */
   fetch: (messageId: string, attachmentId: string) => Promise<Response>;
-  /** Returns why it failed. */
   write: (path: string, bytes: Uint8Array) => Promise<string | undefined>;
 };
 

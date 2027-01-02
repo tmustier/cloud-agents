@@ -8,7 +8,6 @@ const FREE: Prices = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 let known: Map<string, Prices> | undefined;
 
-/** What Google's API charges for a million tokens of the model the CLI calls `id`; nothing where it isn't known. */
 export function apiPrices(id: string): Prices {
   known ??= new Map(
     googleProvider()
@@ -21,7 +20,6 @@ export function apiPrices(id: string): Prices {
   return known.get(id) ?? FREE;
 }
 
-/** `row`, with Antigravity's use at the API's prices: until 28 December 2026 it was kept as free. */
 export function apiPriced(row: UsageRow): UsageRow {
   const prefix = `${ANTIGRAVITY}/`;
   if (!row.model.startsWith(prefix)) {

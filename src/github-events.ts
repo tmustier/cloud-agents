@@ -2,7 +2,6 @@ import type { Control } from "./control";
 import { readGitHubDelivery, verifyGitHubSignature } from "./github-watch";
 import { tryParseJsonObject } from "./parse";
 
-/** A delivery from GitHub, checked against its webhook's secret before anything in it counts. */
 export async function answerGitHub(
   request: Request,
   control: DurableObjectStub<Control>,
@@ -26,7 +25,7 @@ export async function answerGitHub(
   }
   const news = readGitHubDelivery(request.headers.get("x-github-event") ?? "", payload);
   if (news !== undefined) {
-    // GitHub waits ten seconds for its answer.
+    // GitHub times out a webhook delivery after ten seconds.
     ctx.waitUntil(control.gitHubNews(hook.repo, news));
   }
   return Response.json({ ok: true });

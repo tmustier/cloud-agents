@@ -1,9 +1,3 @@
-/**
- * Worker-internal `caches.default` helper for auth-gated immutable media responses.
- * Keys use synthetic non-routable URLs scoped by authenticated owner and resource identity;
- * callers must run authentication and authorization before consulting the cache.
- */
-
 // agent-default (not a user rule): 2027-01-01 — internal Cloudflare edge cache TTL for immutable auth-gated media.
 const EDGE_CACHE_CONTROL = "public, max-age=604800, immutable";
 // agent-default (not a user rule): 2027-01-01 — cap Worker-internal edge cache entries at 10 MiB.
@@ -140,10 +134,6 @@ async function storeInCache(
   );
 }
 
-/**
- * Serves an already-authorized immutable media response through Cloudflare's edge cache when available.
- * Pass `cacheUrl === undefined` to bypass the cache (for example on Range requests, `?as=page`, or oversized files).
- */
 export async function cachedMedia(
   cacheUrl: string | undefined,
   load: () => Promise<{ response: Response; size?: number }>,

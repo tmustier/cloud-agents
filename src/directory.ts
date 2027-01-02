@@ -44,16 +44,11 @@ export type RunnerAuthPrincipal = {
   runnerId: string;
 };
 
-/**
- * Lightweight deployment directory holding multi-user identities, hashed API tokens,
- * Slack user/thread ownership routing, and short-lived OAuth callback state routing.
- * Actual user credentials, OAuth grants, agents, and approvals remain isolated inside per-owner Control DOs.
- */
 export class Directory extends DurableObject<Env> {
   #said: SaidIndex | undefined;
   readonly #members: Members;
 
-  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
+  // After a deploy, a Durable Object can run the previous build for a while.
   revision(): string {
     return REVISION;
   }
@@ -99,7 +94,7 @@ export class Directory extends DurableObject<Env> {
       try {
         this.ctx.storage.sql.exec("ALTER TABLE pairing_codes ADD COLUMN code_prefix TEXT");
       } catch {
-        // Column already exists.
+        // The column already exists.
       }
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS web_sessions (
 				id TEXT PRIMARY KEY,
@@ -150,7 +145,6 @@ export class Directory extends DurableObject<Env> {
     return disabled;
   }
 
-  /** How a new agent is shared when nobody says. */
   defaultSharing(): Sharing {
     // agent-default (not a user rule): 2026-12-26 — nothing is shared until an admin chooses so.
     return parseSharing(this.ctx.storage.kv.get("defaultSharing")) ?? "private";
@@ -168,7 +162,6 @@ export class Directory extends DurableObject<Env> {
     return this.#members.sharers(except);
   }
 
-  /** Whether the page of `owner` records what happens in it, for their agents to read. */
   recordsUse(owner: string): boolean {
     // user-rule: 2026-12-30 — "put as much telemetry on my app usage as you’d like behind a flag (and turn it on for me)"
     return this.ctx.storage.kv.get<boolean>(`recordsUse/${owner}`) ?? owner === this.env.OWNER;
@@ -178,7 +171,6 @@ export class Directory extends DurableObject<Env> {
     this.ctx.storage.kv.put(`recordsUse/${owner}`, isOn);
   }
 
-  /** Sharers, default sharing, workspace members and whether `except`'s page records in one call for the web page. */
   pageInfo(except: string) {
     return {
       sharers: this.#members.sharers(except),
@@ -280,7 +272,6 @@ export class Directory extends DurableObject<Env> {
     };
   }
 
-  /** Resolves a linked user and, for a new task, claims its thread before any owner can start work. */
   resolveSlackUser(
     slackUserId: string,
     thread?: SlackThreadTarget & { claim: boolean },
@@ -373,10 +364,6 @@ export class Directory extends DurableObject<Env> {
     return index.search(text, undefined, mayCorrect);
   }
 
-  /**
-   * Searches using stored root-thread ownership when every indexed agent's ownership is known; returns undefined when
-   * the caller must supply `own` via `searchThreads` once to backfill.
-   */
   searchKnownThreads(text: string, mayCorrect: boolean): Search | undefined {
     const index = this.#index();
     return index.allOwnKnown() ? index.search(text, undefined, mayCorrect) : undefined;
@@ -614,7 +601,6 @@ export class Directory extends DurableObject<Env> {
     };
   }
 
-  /** Whether a paired browser session is still unrevoked, unexpired, and belongs to an active user. */
   isWebSessionActive(id: string): boolean {
     const now = Date.now();
     const row = this.ctx.storage.sql

@@ -37,13 +37,12 @@ import { picturesOf } from "./pi-session/input";
 
 type Content = TextContent | ImageContent;
 
-/** Its client takes no `fetch` that could put images in as a request is sent, so its transcripts have to hold them. */
+// pi-ai's Bedrock client takes no custom `fetch`, so its transcripts have to hold images inline.
 const INLINE_ONLY = "amazon-bedrock";
 
-/** The most images one request may carry: how many, and their base64 characters together. */
 export type ImageLimits = { count: number; size: number };
 
-/** The base64 characters of images that fit in the 100 MiB Cloudflare lets a Durable Object send, beside about 15 MB of text. */
+// Cloudflare lets a Durable Object send at most 100 MiB; this leaves about 15 MB for text.
 const MOST_SENT = 90_000_000;
 
 export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindow">): ImageLimits {
@@ -69,12 +68,10 @@ export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindo
 
 // agent-default (not a user rule): 2026-12-22 — entries read at a time, as older ones may hold megabytes of images.
 const SCAN_PAGE = 4;
-/** Durable Object SQLite limits a value to 2 MB. A multiple of 4, so each piece of base64 decodes on its own. */
+// Durable Object SQLite limits a value to 2 MB. A multiple of 4, so each piece of base64 decodes on its own.
 const CHUNK = 1_000_000;
-/** The bytes of a whole piece. */
 const PIECE_BYTES = (CHUNK / 4) * 3;
 
-/** The most images any model's request may carry; those before them are never sent again unless asked for. */
 export const KEPT_IMAGES: ImageLimits = requestLimits({
   provider: "anthropic",
   contextWindow: Infinity,
@@ -88,35 +85,22 @@ const COLD_BATCH_COUNT = 256;
 // agent-default (not a user rule): 2026-12-30 — images brought back from R2 at once for a request.
 const WARMED_AT_ONCE = 8;
 
-/**
- * Keeps image data, as base64, outside the transcript. Saving under an id that exists keeps the data as it was, and
- * counts it as newly in the transcript unless `again`, for an image that was there before.
- */
 export type ImageStore = {
   save(id: string, data: string, again?: boolean): void;
-  /** The image in pieces, each read when asked for; none when it is not stored. */
   read(id: string): AsyncIterable<string>;
-  /** Raw decoded bytes of the image, avoiding base64 round-trips when stored as BLOB/binary. */
   readBytes?(id: string): AsyncIterable<Uint8Array>;
-  /** Has the images a request is about to send where they are read fastest. */
   warm(ids: Iterable<string>): Promise<void>;
-  /** Notes the images a request of the agent carries, of all it has. */
   carried(ids: Iterable<string>): void;
 };
 
-/** A stored piece of an image, in the order pieces are kept. */
 export type ChunkKey = { imageId: string; seq: number };
 
-/** Where images that no request will send again are kept: R2, in objects of several images. */
 export type ColdImages = {
   put(key: string, length: number, body: AsyncIterable<Uint8Array>): Promise<void>;
-  /** `length` bytes of object `key` from `start`; `undefined` when it is gone. */
   get(key: string, start: number, length: number): Promise<ReadableStream<Uint8Array> | undefined>;
-  /** A new object's key. */
   key(): string;
 };
 
-/** `bucket` as cold storage for one agent's images, under `prefix`. */
 export function r2ColdImages(bucket: R2Bucket, prefix: string): ColdImages {
   return {
     key: () => `${prefix}${crypto.randomUUID()}`,
@@ -153,7 +137,6 @@ type ChunkStorage = {
   transactionSync<T>(closure: () => T): T;
 };
 
-/** The bytes a piece of base64 stands for, when encoding them gives that piece back exactly; else the piece itself. */
 function packed(piece: string): Uint8Array | string {
   const bytes = Buffer.from(piece, "base64");
   return bytes.toString("base64") === piece ? new Uint8Array(bytes) : piece;
@@ -180,24 +163,14 @@ function unpacked(value: SqlStorageValue | Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
-/**
- * Where an image is: `hot` while its pieces are in `image_chunks`, and at `start` of R2 object `object` once it was
- * moved there, as its bytes or, with `text`, as its base64. Its row's `used` orders images by when the transcript or a
- * request last got them.
- */
 type Place = {
   size: number;
   hot: boolean;
   cold?: { object: string; start: number; length: number; text: boolean };
 };
 
-/** What the last request carried: images among those saved up to `through` that it left out are not sent again. */
 type Carried = { through: number; ids: ReadonlySet<string> };
 
-/**
- * Pieces of base64 from the `length` bytes of `body`, which start at a piece of an image kept as bytes or as `text`.
- * Fails on fewer or more bytes.
- */
 async function* piecesOf(
   body: ReadableStream<Uint8Array>,
   length: number,
@@ -237,11 +210,6 @@ async function* piecesOf(
   }
 }
 
-/**
- * Keeps each piece as its bytes, a quarter smaller than its base64; pieces from before are base64 text. Images that no
- * request will send again, those older than the most recent `KEPT_IMAGES`, go to `cold`, from which they are read as
- * before, a little later.
- */
 export class SqlImageStore implements ImageStore {
   readonly #storage: ChunkStorage;
   readonly #cold: ColdImages | undefined;
@@ -254,10 +222,6 @@ export class SqlImageStore implements ImageStore {
   #isRegistered = false;
   #carried: Carried | undefined;
 
-  /**
-   * `recent` gives the transcript's entries, newest first, by which to order the images kept from before; `background`
-   * keeps the object up while images move.
-   */
   constructor(
     storage: ChunkStorage,
     cold?: ColdImages,
@@ -315,7 +279,6 @@ export class SqlImageStore implements ImageStore {
         .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", id, seq)
         .toArray();
       if (chunk?.["data"] === undefined) {
-        // It may have gone to R2 since the last piece.
         const cold = this.#place(id)?.cold;
         if (cold !== undefined) {
           yield* this.#readCold(id, cold, seq);
@@ -571,10 +534,6 @@ export class SqlImageStore implements ImageStore {
     return typeof row?.["next"] === "number" ? row["next"] : 1;
   }
 
-  /**
-   * Notes the images a request carries. Those kept here from before it that it leaves out go to R2 once there are a
-   * batch of them: the next request carries the same, and the ones that came since.
-   */
   carried(ids: Iterable<string>, moveSoon = true): void {
     this.#carried = { through: this.#nextUse() - 1, ids: new Set(ids) };
     if (moveSoon) {
@@ -582,7 +541,6 @@ export class SqlImageStore implements ImageStore {
     }
   }
 
-  /** Whether any image is kept here rather than in R2. */
   holdsAny(): boolean {
     return (
       this.#storage.sql.exec("SELECT 1 AS found FROM stored_images WHERE hot = 1 LIMIT 1").toArray()
@@ -590,7 +548,6 @@ export class SqlImageStore implements ImageStore {
     );
   }
 
-  /** Moves the images no request will send again to R2 in the background. */
   #coolSoon(): void {
     if (this.#cold === undefined) {
       return;
@@ -621,10 +578,6 @@ export class SqlImageStore implements ImageStore {
     );
   }
 
-  /**
-   * Moves a batch of the images no request will send again to R2: those the last request left out of what came before
-   * it, and any older than the most recent `keep`; with `flush`, even fewer than a batch. Answers whether there are more.
-   */
   cool(keep: ImageLimits, flush: boolean): Promise<boolean> {
     const done = this.#queue.then(() => this.#coolOnce(keep, flush));
     this.#queue = done.catch(() => {});
@@ -674,7 +627,6 @@ export class SqlImageStore implements ImageStore {
     return left.length > batch.length;
   }
 
-  /** The `used` of the newest image beyond `keep`, counted from the most recent; `undefined` when all fit. */
   #boundary(keep: ImageLimits): number | undefined {
     const rows = this.#storage.sql
       .exec("SELECT used, size FROM stored_images ORDER BY used DESC LIMIT ?", keep.count + 1)
@@ -689,10 +641,6 @@ export class SqlImageStore implements ImageStore {
     return undefined;
   }
 
-  /**
-   * Deletes the pieces of image `id`, which R2 has, unless it was saved or brought back since it was `used`, or a
-   * request since the one `carried` names carries it.
-   */
   #dropPieces(id: string, used: number, carried: Carried | undefined): void {
     this.#storage.transactionSync(() => this.#dropPiecesNow(id, used, carried));
   }
@@ -776,10 +724,6 @@ export class SqlImageStore implements ImageStore {
     });
   }
 
-  /**
-   * Notes the images kept from before their places were, ordered by the transcript's `recent` entries, newest first,
-   * so that those a request may send stay here. Answers whether there were any.
-   */
   async register(recent: AsyncIterable<EntryRecord>, keep: ImageLimits): Promise<boolean> {
     if (this.#isRegistered) {
       return false;
@@ -832,10 +776,6 @@ export class SqlImageStore implements ImageStore {
     return true;
   }
 
-  /**
-   * Keeps up to `limit` pieces still held as base64 text, after `after`, as bytes. Answers the last piece it looked at,
-   * from which to go on, or `undefined` once none is left.
-   */
   pack(limit: number, after: ChunkKey | undefined): ChunkKey | undefined {
     return this.#storage.transactionSync(() => {
       const rows = this.#storage.sql
@@ -879,7 +819,6 @@ type StoredRef = { id: string; size: number };
 
 const REF = /^stored:([0-9a-f]{16}):(\d+)$/;
 
-/** The stored image an image block's `data` stands for; `undefined` when it holds the image itself. */
 function parseRef(data: string): StoredRef | undefined {
   const [, id, size] = (data.length < 64 && REF.exec(data)) || [];
   return id === undefined || size === undefined ? undefined : { id, size: Number(size) };
@@ -895,7 +834,6 @@ export function storedBlock(image: ImageContent, store: ImageStore, again = fals
   return { ...image, data: `stored:${id}:${image.data.length}` };
 }
 
-/** `content` with each image moved to `store`; `content` itself when it holds none. */
 function storeImages<T extends Content>(
   content: ReadonlyArray<T>,
   store: ImageStore,
@@ -935,10 +873,6 @@ async function storeEntryImages(entry: EntryRecord, store: ImageStore): Promise<
   return changed ? { ...entry, model } : entry;
 }
 
-/**
- * `storage`, reading transcript entries a few at a time and moving any image they still hold to `store`. Agents from
- * before images were stored apart have them in their entries, more than fits in memory at once.
- */
 export function withStoredImages(
   storage: Storage,
   store: ImageStore,
@@ -1013,14 +947,8 @@ export function withStoredImages(
 
 type MediaSize = number | { audio: number };
 
-/** Which attachments of a request to leave out: the oldest `leftOut`, of which the model saw those in `seen` before. */
 export type ImageWindow = { leftOut: number; seen: ReadonlySet<number> };
 
-/**
- * Fits a transcript's pictures (numbers) and audio into requests. `steps` holds sizes before each answer of the model, and
- * last those it has not answered yet. What an earlier request left out follows from the attachments before it alone, so the
- * start of a request, and the provider's prompt cache, only changes when a limit is passed again: then keep half, or at least the newest if it fits.
- */
 export function fitImages(
   steps: ReadonlyArray<ReadonlyArray<MediaSize>>,
   limits: ImageLimits,
@@ -1084,7 +1012,6 @@ function holdsBlocks(message: Message): message is ImageMessage {
   );
 }
 
-/** `messages` with a note in place of each image that is over `limits`. */
 function leaveOutImages(
   messages: ReadonlyArray<Message>,
   limits: ImageLimits,
@@ -1142,7 +1069,6 @@ const SEEN = "[You saw image ";
 const UNSEEN = "[You have not seen image ";
 const UNHEARD = "[Audio omitted to fit the request.";
 
-/** How many pictures and recordings `messages` leave out to fit in a request. */
 export function leftOutIn(messages: ReadonlyArray<Message>): number {
   let count = 0;
   for (const message of messages) {
@@ -1164,13 +1090,11 @@ function leftOutNote(id: string, seen: boolean): string {
     : `${UNSEEN}${id}: too many images arrived in this step to show them all. Call view_image with id "${id}" to look at it, a few images per step.]`;
 }
 
-/** An image reference where a request body holds image data: Anthropic's form, Google's, Pi's own, or a data URL. */
 const BODY_REF =
   /(?<="type":"base64","media_type":"[a-z0-9/]{1,20}","data":"|"type":"image",(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"inlineData":\{(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"data:[a-z0-9/]{1,20};base64,)stored:([0-9a-f]{16}):(\d+)(?=")/g;
 
 type ExpandedBody = { length: number; chunks: AsyncIterable<Uint8Array>; ids: Array<string> };
 
-/** A request body with the data of its stored images put in, read from `store` as the body is sent. */
 export function expandBody(body: string, store: ImageStore): ExpandedBody {
   const encoder = new TextEncoder();
   const parts: Array<Uint8Array | StoredRef> = [];
@@ -1211,24 +1135,20 @@ export function expandBody(body: string, store: ImageStore): ExpandedBody {
   return { length, chunks: chunks(), ids };
 }
 
-/**
- * `init` with its body as text again. pi-ai's client for a ChatGPT subscription compresses its requests where the
- * runtime can, and image references have to be found in what it wrote.
- */
+// pi-ai's ChatGPT subscription client compresses request bodies with zstd where the runtime supports it.
 export function uncompressed(init: RequestInit | undefined): RequestInit | undefined {
   const headers = new Headers(init?.headers);
   const body = init?.body;
   if (!ArrayBuffer.isView(body) || headers.get("content-encoding") !== "zstd") {
     return init;
   }
-  // As pi-ai reaches the module, so that a runtime in which it compressed is one in which this reads it.
+  // Loaded the same way pi-ai loads it, so zstd is available wherever pi-ai compressed.
   const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
   const text = process.getBuiltinModule("node:zlib").zstdDecompressSync(bytes).toString("utf8");
   headers.delete("content-encoding");
   return { ...init, headers, body: text };
 }
 
-/** `fetch` for model requests, which streams stored images into the body instead of holding them in memory. */
 function fetchWithImages(store: ImageStore, send: typeof fetch): typeof fetch {
   return async (input, sent) => {
     const init = uncompressed(sent);
@@ -1250,7 +1170,7 @@ function fetchWithImages(store: ImageStore, send: typeof fetch): typeof fetch {
         throw error;
       }
     })();
-    // A provider may answer, as with an error, before it has read the whole body; then its answer counts.
+    // A provider can respond, for example with an error, before reading the whole body; that response stands.
     written.catch(() => {});
     return send(input, { ...init, body: readable });
   };
@@ -1267,7 +1187,6 @@ function fitContext(model: Model<Api>, context: TranscriptContext): TranscriptCo
   };
 }
 
-/** The stored images a request of `model` with `messages` carries. */
 export function carriedBy(model: Model<Api>, messages: ReadonlyArray<Message>): Array<string> {
   const fitted = leaveOutImages(
     messages,
@@ -1277,7 +1196,6 @@ export function carriedBy(model: Model<Api>, messages: ReadonlyArray<Message>): 
   return refsIn({ model: fitted }).map(({ id }) => id);
 }
 
-/** `provider`, sending the images its transcripts refer to from `store`. */
 export function providerWithImages<TApi extends Api>(
   provider: Provider<TApi>,
   store: ImageStore,
@@ -1289,7 +1207,6 @@ export function providerWithImages<TApi extends Api>(
         (message) => holdsBlocks(message) && message.content.some((part) => part.type === "image"),
       );
       if (!media) {
-        // A summary, as of a compaction, is asked for with no tools: the agent's next request carries what it did.
         if (getCurrentTools(context.messages).length > 0) {
           store.carried([]);
         }
@@ -1326,10 +1243,6 @@ export function providerWithImages<TApi extends Api>(
   };
 }
 
-/**
- * `provider`, for a model that keeps its own context, as the Antigravity CLI does: a request sends only the images that
- * came after the model's last answer, so those are all it carries.
- */
 export function providerWithOwnContext<TApi extends Api>(
   provider: Provider<TApi>,
   store: ImageStore,
@@ -1351,7 +1264,6 @@ export function providerWithOwnContext<TApi extends Api>(
   };
 }
 
-/** Stores the images tools return apart from the transcript, and lets the model look at one again. */
 export function imagesExtension(store: ImageStore): Extension {
   return defineExtension({
     name: "stored-images",
@@ -1392,7 +1304,6 @@ export function imagesExtension(store: ImageStore): Extension {
   });
 }
 
-/** The type of a base64 image, from its first bytes: every format providers accept. */
 function mimeTypeOf(data: string): string | undefined {
   const signatures = [
     ["iVBORw0KGgo", "image/png"],
@@ -1411,7 +1322,6 @@ const WRITERS = new Set(["bash", "write", "edit", "read_file_ref"]);
 const isWriter = (name: string) => WRITERS.has(name) || name.endsWith(`__${SAVE_ATTACHMENTS.name}`);
 const PICTURE = /\.(?:png|jpe?g|gif|webp)$/i;
 
-/** Whether `one` and `other` can name the same file, where either may be a whole path and the other start at a folder. */
 function isSameFile(one: string, other: string): boolean {
   const [a, b] = [one, other].map((path) => path.replace(/^(?:\.\/)+/, ""));
   return (
@@ -1419,10 +1329,7 @@ function isSameFile(one: string, other: string): boolean {
   );
 }
 
-/**
- * Waits for calls of the same round that write the file at `path`, as Pi starts all calls of a round at once, and models
- * do ask for a file and for a look at it together: commands that name it, and an earlier `write`, `edit` or `read_file_ref` saving it.
- */
+// Pi starts all tool calls of a round at once, and models ask for a file and a look at it in the same round.
 export async function waitForWriters(path: string, api: ToolExecutionApi, context: Context) {
   if (api.caller !== "model") {
     return;
@@ -1463,7 +1370,6 @@ export async function waitForWriters(path: string, api: ToolExecutionApi, contex
   }
 }
 
-/** After a miss, a command earlier in the round may still be generating a filename that wasn't in its arguments. */
 export async function appearedAfterWriters(
   path: string,
   api: ToolExecutionApi,
@@ -1511,7 +1417,6 @@ const REGION = obj(
   },
 );
 
-/** Batches reads beside the files, with serial fallback for daemons without process support. */
 export function readImagesSafely<Tool extends ToolRegistration>(
   extension: Extension<Tool>,
   batchRead?: (
@@ -1715,7 +1620,6 @@ function failedPreparation(reason: string, original?: ToolExecutionResult): Tool
   };
 }
 
-/** The bytes of an image block, read a piece at a time: a page may ask for dozens at once, which do not fit in memory. */
 export function imageBytes(image: ImageContent, store: ImageStore): ReadableStream<Uint8Array> {
   const ref = parseRef(image.data);
   if (ref !== undefined && store.readBytes !== undefined) {
@@ -1754,7 +1658,6 @@ async function* toAsync<T>(items: Iterable<T>): AsyncIterable<T> {
   yield* items;
 }
 
-/** An image's base64 data. */
 export async function imageData(image: ImageContent, store: ImageStore): Promise<string> {
   const ref = parseRef(image.data);
   if (ref === undefined) {
@@ -1767,7 +1670,6 @@ export async function imageData(image: ImageContent, store: ImageStore): Promise
   return pieces.join("");
 }
 
-/** `message` with the data of its stored images. */
 async function withData<M extends Message>(message: M, store: ImageStore): Promise<M> {
   if (!holdsBlocks(message)) {
     return message;
@@ -1783,7 +1685,6 @@ async function withData<M extends Message>(message: M, store: ImageStore): Promi
   return { ...message, content };
 }
 
-/** `entry` with the data of its stored images. */
 export async function withImageData<E extends Pick<EntryRecord, "model">>(
   entry: E,
   store: ImageStore,
@@ -1795,7 +1696,6 @@ export async function withImageData<E extends Pick<EntryRecord, "model">>(
   return { ...entry, model };
 }
 
-/** The stored images an entry refers to, in order. */
 function refsIn(entry: Pick<EntryRecord, "model">): Array<StoredRef> {
   return (entry.model ?? []).flatMap((message) =>
     holdsBlocks(message)
@@ -1807,7 +1707,6 @@ function refsIn(entry: Pick<EntryRecord, "model">): Array<StoredRef> {
   );
 }
 
-/** The stream `start` gives once it has it, or a failed answer for `model`. */
 function afterwards(
   model: Model<Api>,
   start: () => Promise<AssistantMessageEventStream>,
@@ -1848,7 +1747,6 @@ function afterwards(
   return events;
 }
 
-/** The images in an entry, a person's or a tool's, in the order its timeline counts them. */
 export function imagesOf(entry: Pick<EntryRecord, "kind" | "model" | "data">): Array<ImageContent> {
   return (entry.model ?? []).flatMap((message) => picturesOf(entry, message));
 }

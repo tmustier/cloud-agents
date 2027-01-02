@@ -8,14 +8,10 @@ export const PUFFS = [
   { cx: 37, cy: 36, r: 13.5 },
 ];
 export const PUFFS_OF_CLOUD = [HEART, ...PUFFS];
-/** How wide a line around the cloud is, in its own units. What is drawn over it hides the inner half. */
 export const EDGE = 5;
-/** The same around a cloud as small as a letter, to be seen at that size. */
 export const SMALL_EDGE = 9;
-/** The lowest edge of the cloud. */
 export const FOOT_Y = 79;
 
-/** Its puffs, with radii of their own where given, so that a line of this width around them ends where the cloud does. */
 export function fluffOf(
   edge: number,
   radii: ReadonlyArray<number> = PUFFS_OF_CLOUD.map(({ r }) => r),

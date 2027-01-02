@@ -5,10 +5,9 @@ import type { PlanLimits } from "./plan-limits.ts";
 
 // What OpenAI's own Codex reads its limits from: codex-rs/backend-client in github.com/openai/codex.
 const USAGE = "https://chatgpt.com/backend-api/wham/usage";
-// agent-default (not a user rule): 2026-12-28 — a page waits for this answer.
+// agent-default (not a user rule): 2026-12-28 — a page load is blocked on this response.
 const TIMEOUT_MS = 4000;
 
-/** What ChatGPT says of the plan that `access` signs in to. A plan may have one window. */
 export async function chatGptUsage(access: string, now: number): Promise<PlanLimits | undefined> {
   const auth = decodeJwt(access)["https://api.openai.com/auth"];
   const account = isJsonObject(auth) ? auth["chatgpt_account_id"] : undefined;
