@@ -53,7 +53,7 @@ function memoryOf(sessionId) {
   mkdirSync(join(databaseOf(sessionId), ".."), { recursive: true });
   const memory = new DatabaseSync(databaseOf(sessionId));
   memory.exec(
-    "PRAGMA journal_mode = wal; CREATE TABLE IF NOT EXISTS heard (text TEXT); CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, metadata BLOB, step_payload BLOB)",
+    "PRAGMA journal_mode = wal; CREATE TABLE IF NOT EXISTS heard (text TEXT); CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 3, metadata BLOB, step_payload BLOB)",
   );
   return memory;
 }
@@ -93,14 +93,14 @@ function storedUsage({ input = 0, cached = 0, write = 0, output = 0, thought = 0
 }
 
 /** Writes a step down as agy does, with the usage of its request and those it tried before, if any. */
-function writeStep(sessionId, { type = 15, usage, tries = [] }) {
+function writeStep(sessionId, { type = 15, status = 3, usage, tries = [] }) {
   const metadata = [
     ...(usage === undefined ? [] : field(9, storedUsage(usage))),
     ...tries.flatMap((tried) => field(28, field(2, storedUsage(tried)))),
   ];
   memoryOf(sessionId)
-    .prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)")
-    .run(type, metadata.length === 0 ? null : Uint8Array.from(metadata));
+    .prepare("INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)")
+    .run(type, status, metadata.length === 0 ? null : Uint8Array.from(metadata));
 }
 
 /** Writes an error down as agy 1.6.7 does: what it shows, the cause, the HTTP status and the body Google answered. */
@@ -215,6 +215,7 @@ const STEPS = {
         toolCallId: tool.id,
         status: tool.failed === true ? "failed" : "completed",
         content: [{ type: "content", content: { type: "text", text: tool.output } }],
+        ...(tool.exit !== undefined && { rawOutput: { exit_code: tool.exit } }),
       });
     }
   },
@@ -314,6 +315,29 @@ const STEPS = {
       STEPS.message(run, `error-${nextRequest++}`);
       STEPS.text(run, `\n⚠ ${error.shown}\n`);
     }
+  },
+  // A subagent's conversation as agy 1.6.7 keeps one: begun by a message of the one that started it.
+  subagent: (run, { id, parent = run.sessionId, requests = [], running }) => {
+    const memory = memoryOf(id);
+    if (memory.prepare("SELECT COUNT(*) AS count FROM steps").get().count === 0) {
+      memory
+        .prepare("INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 101, ?)")
+        .run(Buffer.from(`[Message] timestamp=1 sender=${parent} priority=high`));
+    }
+    memory.exec("DELETE FROM steps WHERE status = 2");
+    memory.close();
+    for (const usage of requests) {
+      writeStep(id, { usage });
+    }
+    if (running !== undefined) {
+      writeStep(id, { status: 2, usage: running });
+    }
+  },
+  commands: (run, names) => {
+    update(run.sessionId, {
+      sessionUpdate: "available_commands_update",
+      availableCommands: names.map((name) => ({ name, description: name })),
+    });
   },
   stop: (run, reason) => {
     run.stop = reason;
@@ -460,7 +484,15 @@ const METHODS = {
   "session/load": (id, params) => open("session/load", id, params),
   "session/set_config_option": (id, params) => {
     record("session/set_config_option", params);
-    CONFIG[params.configId].current = params.value;
+    const option = CONFIG[params.configId];
+    if (
+      !option.values.includes(params.value) &&
+      params.value !== process.env["STAND_IN_NEW_MODEL"]
+    ) {
+      send({ id, error: { code: -32_602, message: `Unknown value: ${params.value}` } });
+      return;
+    }
+    option.current = params.value;
     send({ id, result: { configOptions: configOptions() } });
   },
   "session/prompt": prompt,

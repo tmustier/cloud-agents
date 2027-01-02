@@ -46,6 +46,9 @@ describe("the bridge that tests run", () => {
   });
 });
 
+const ofSubagents = (events: Array<JsonObject>) =>
+  events.flatMap(({ about, usage }) => (about === "subagents" ? [usage] : []));
+
 describe("the Antigravity bridge", () => {
   it("runs a whole turn: text, thoughts, a tool of agy's, a permission, usage, the end", async () => {
     const dir = folder();
@@ -940,6 +943,105 @@ describe("the Antigravity bridge", () => {
         cause: expect.stringContaining("request failed: Post"),
         reached: true,
       },
+    });
+  });
+
+  it("begins a new session after two turns whose answer broke off before a word", async () => {
+    const { turn, untilEnd } = await bridge(folder());
+    const cause = "stream reading error: unexpected EOF";
+    const lost = { error: { shown: "The model did not respond.", cause } };
+    await turn("one", [lost]);
+    const one = await untilEnd();
+    expect(one.at(-1)).toMatchObject({ stop: "error", failure: { cause } });
+    expect(one.at(-1)?.["failure"]).not.toHaveProperty("stuck");
+    await turn("two", [lost]);
+    const two = await untilEnd(one.length);
+    expect(two.at(-1)).toMatchObject({ failure: { stuck: true } });
+  });
+
+  it("keeps the CLI from running a slash command that a message only mentions", async () => {
+    const dir = folder();
+    const { turn, untilEnd } = await bridge(dir);
+    await turn("one", [{ commands: ["plan", "goal"] }, { text: "ok" }]);
+    const first = await untilEnd();
+    const mention = "Use /plan or\n/goal now, not docs/plan, /planet, `/plan` or /other";
+    await turn("two", mention);
+    const second = await untilEnd(first.length);
+    await turn("three", "/goal and /goal");
+    await untilEnd(first.length + second.length);
+    const asked = received(dir, "session/prompt").map(({ params }) => params["prompt"]);
+    expect(asked.slice(1)).toEqual([
+      [
+        {
+          type: "text",
+          text: "Use /\u2060plan or\n/\u2060goal now, not docs/plan, /planet, `/plan` or /other",
+        },
+      ],
+      [{ type: "text", text: "/goal and /\u2060goal" }],
+    ]);
+  });
+
+  it("calls a command failed by its exit code, which the CLI calls completed", async () => {
+    const { turn, untilEnd } = await bridge(folder());
+    const ran = { title: "ls", kind: "execute", input: {}, output: "x" };
+    await turn("one", [
+      { tool: { id: "a", ...ran, exit: 1 } },
+      { tool: { id: "b", ...ran, exit: 0 } },
+      { text: "ok" },
+    ]);
+    const tools = (await untilEnd()).filter(({ type }) => type === "tool");
+    expect(tools.findLast(({ id }) => id === "a")).toMatchObject({ status: "failed" });
+    expect(tools.findLast(({ id }) => id === "b")).toMatchObject({ status: "done" });
+  });
+
+  it("counts what the CLI's subagents used, once, and what they are still at later", async () => {
+    const { turn, untilEnd } = await bridge(folder());
+    const request = { request: { input: 100, output: 10, id: "r1" } };
+    await turn("one", [
+      request,
+      { subagent: { id: "child", requests: [{ input: 50, output: 5 }], running: { input: 9 } } },
+      { subagent: { id: "grandchild", parent: "child", requests: [{ input: 7, output: 1 }] } },
+      { subagent: { id: "stranger", parent: "another", requests: [{ input: 1000 }] } },
+      { text: "ok" },
+    ]);
+    const first = await untilEnd();
+    expect(ofSubagents(first)).toMatchObject([{ inputTokens: 57, outputTokens: 6 }]);
+    expect(first.at(-1)).toMatchObject({ checked: { requests: 1, agrees: true } });
+    await turn("two", [
+      { subagent: { id: "child", requests: [{ input: 20, output: 2 }] } },
+      { text: "ok" },
+    ]);
+    const second = await untilEnd(first.length);
+    expect(ofSubagents(second)).toMatchObject([{ inputTokens: 20, outputTokens: 2 }]);
+    await turn("three", [{ text: "ok" }]);
+    expect(ofSubagents(await untilEnd(first.length + second.length))).toEqual([]);
+  });
+
+  it("gives a session taken up again its model anew, and asks the CLI about one it does not list", async () => {
+    const dir = folder();
+    const env = { STAND_IN_NEW_MODEL: "newest" };
+    const before = await bridge(dir, env);
+    const models = () =>
+      received(dir, "session/set_config_option").flatMap(({ params }) =>
+        params["configId"] === "model" ? [params["value"]] : [],
+      );
+    await before.turn("one", "hi", { model: "fast" });
+    let seen = (await before.untilEnd()).length;
+    await before.turn("two", "hi", { model: "fast" });
+    seen += (await before.untilEnd(seen)).length;
+    expect(models()).toEqual(["fast"]);
+    await before.stopMachine();
+    const { turn, untilEnd } = await bridge(dir, env);
+    await turn("three", "hi", { model: "fast" });
+    seen += (await untilEnd(seen)).length;
+    expect(models()).toEqual(["fast", "fast"]);
+    await turn("four", "hi", { model: "newest" });
+    const listed = await untilEnd(seen);
+    expect(listed.at(-1)).toMatchObject({ stop: "end" });
+    await turn("five", "hi", { model: "none" });
+    expect((await untilEnd(seen + listed.length)).at(-1)).toMatchObject({
+      stop: "error",
+      error: expect.stringContaining('agy does not offer model "none"'),
     });
   });
 

@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -425,6 +426,10 @@ let isCompacted = false;
 let lastUsed = null;
 let lastSize = null;
 let options = null;
+/** Whether the live session was given its model: agy may name one as current that it has not taken up yet. */
+let isModelGiven = false;
+/** The slash commands agy offers in the live session. */
+let commands = ["goal", "compact", "schedule", "browser", "plan", "grill-me", "teamwork", "learn"];
 let activity = { kind: "idle" };
 
 // agent-default (not a user rule): 2027-01-02 — a cache idle this long is as likely gone as kept: of agy's requests of
@@ -511,6 +516,7 @@ function sessionParams(instructions, tools) {
 
 /** Takes the saved session up again; the reason it could not, or undefined when it did. */
 async function reopenSession(params) {
+  isModelGiven = false;
   const sessionCapabilities = agy.capabilities.sessionCapabilities ?? {};
   const method = isObject(sessionCapabilities.resume)
     ? "session/resume"
@@ -673,6 +679,7 @@ async function ensureSession(instructions, tools = state.tools, hasHistory = fal
       ...(started !== undefined && { session: { session: "resumed", agy: started } }),
     };
   }
+  isModelGiven = false;
   const made = await agy.request("session/new", params);
   noteOptions(made);
   state.session = String(made.sessionId);
@@ -690,29 +697,43 @@ async function ensureSession(instructions, tools = state.tools, hasHistory = fal
   };
 }
 
+async function setOption(optionId, value) {
+  noteOptions(
+    await agy.request("session/set_config_option", {
+      sessionId: liveSession,
+      configId: optionId,
+      value,
+    }),
+  );
+  isModelGiven ||= optionId === "model";
+}
+
 async function choose(optionId, wanted, mustExist) {
   const option = options?.find((entry) => entry.id === optionId);
   const match = option?.values.find(
     (entry) => entry.value === wanted || String(entry.name).toLowerCase() === wanted.toLowerCase(),
   );
-  if (!match) {
-    if (mustExist) {
+  if (!match && mustExist) {
+    // An open session keeps the list it began with, so agy itself decides on a model that came since.
+    try {
+      await setOption(optionId, wanted);
+      return;
+    } catch (error) {
+      log(`agy refused ${optionId} "${wanted}": ${messageOf(error)}`);
       const offered = option ? option.values.map((entry) => entry.value).join(", ") : "none";
-      throw new Error(`agy does not offer ${optionId} "${wanted}". It offers: ${offered}`);
+      throw new Error(`agy does not offer ${optionId} "${wanted}". It offers: ${offered}`, {
+        cause: error,
+      });
     }
+  }
+  if (!match) {
     log(`agy does not offer ${optionId} "${wanted}"; left as it is`);
     return;
   }
-  if (option.current === match.value) {
+  if (option.current === match.value && (optionId !== "model" || isModelGiven)) {
     return;
   }
-  noteOptions(
-    await agy.request("session/set_config_option", {
-      sessionId: liveSession,
-      configId: optionId,
-      value: match.value,
-    }),
-  );
+  await setOption(optionId, match.value);
 }
 
 async function prepare(request) {
@@ -728,6 +749,23 @@ async function prepare(request) {
     await choose("thought_level", request.effort, false);
   }
   return opening;
+}
+
+/**
+ * agy 1.6.7 runs a slash command that stands between spaces anywhere in a prompt: "/plan" in a quoted sentence has it
+ * ask for a plan to be approved before any change. An invisible word joiner after the slash keeps it a word, as T3
+ * Code does (github.com/pingdotgg/t3code, MIT). Only a message that begins with one means it.
+ */
+function asWords(block) {
+  if (block.type !== "text" || typeof block.text !== "string" || commands.length === 0) {
+    return block;
+  }
+  const names = commands.map((name) => name.replaceAll(/[^\w-]/g, String.raw`\$&`)).join("|");
+  const text = block.text.replaceAll(
+    new RegExp(`(?<=\\s)/(?=(?:${names})(?:\\s|$))`, "g"),
+    "/\u2060",
+  );
+  return { ...block, text };
 }
 
 function withEarlier(prompt, isNew, { history, missed }) {
@@ -917,7 +955,7 @@ const maxUsage = (one, other) => {
  * The model requests agy wrote down for `session` after its step `after`: the one of each step, and the tries again
  * it keeps beside it, of which those with the same response id are one request. Undefined without a database.
  */
-function storedRequests(session, after) {
+function storedRequests(session, after, before = Infinity) {
   const path = join(CONVERSATIONS, `${session}.db`);
   if (session === null || !existsSync(path)) {
     return undefined;
@@ -926,7 +964,8 @@ function storedRequests(session, after) {
   try {
     const rows = database
       .prepare("SELECT idx, step_type, metadata FROM steps WHERE idx > ? ORDER BY idx")
-      .all(after);
+      .all(after)
+      .filter(({ idx }) => idx < before);
     const byId = new Map();
     const requests = [];
     for (const { step_type: type, metadata } of rows) {
@@ -961,6 +1000,65 @@ function storedRequests(session, after) {
   } finally {
     database.close();
   }
+}
+
+const SUBAGENT_STEP = 101;
+const STEP_RUNNING = 2;
+
+/** Whether a conversation was begun by a message of one of `parents`, as that of a subagent is (agy 1.6.7). */
+function isBegunBy(parents, database) {
+  const first = database.prepare("SELECT step_type, step_payload FROM steps WHERE idx = 0").get();
+  if (first?.step_type !== SUBAGENT_STEP || !ArrayBuffer.isView(first.step_payload)) {
+    return false;
+  }
+  const payload = Buffer.from(first.step_payload).toString("latin1");
+  return parents.some((parent) => payload.includes(`sender=${parent}`));
+}
+
+/** What the subagents of the session used since they were last looked at: agy tells nothing of it in the stream. */
+function subagentUsage(session) {
+  if (session === null || !existsSync(CONVERSATIONS)) {
+    return null;
+  }
+  const seen = state.subagents ?? {};
+  const others = readdirSync(CONVERSATIONS).flatMap((file) =>
+    file.endsWith(".db") && file !== `${session}.db` ? [file.slice(0, -3)] : [],
+  );
+  const family = [session];
+  let used = null;
+  for (let hasGrown = true; hasGrown;) {
+    hasGrown = false;
+    for (const id of others) {
+      if (family.includes(id)) {
+        continue;
+      }
+      const database = new DatabaseSync(join(CONVERSATIONS, `${id}.db`), { readOnly: true });
+      let running;
+      try {
+        if (seen[id] === undefined && !isBegunBy(family, database)) {
+          continue;
+        }
+        running = database
+          .prepare("SELECT MIN(idx) AS first FROM steps WHERE status = ?")
+          .get(STEP_RUNNING)?.first;
+      } finally {
+        database.close();
+      }
+      family.push(id);
+      hasGrown = true;
+      const before = typeof running === "number" ? running : Infinity;
+      const { last, requests } = storedRequests(id, seen[id] ?? -1, before);
+      seen[id] = last;
+      for (const { usage } of requests) {
+        used = used === null ? usage : addUsage(used, usage);
+      }
+    }
+  }
+  if (family.length > 1) {
+    state.subagents = seen;
+    saveState();
+  }
+  return used;
 }
 
 /** The index of the last step agy wrote for `session`, -1 before the first. */
@@ -1023,6 +1121,8 @@ function checkedUsage(run) {
 // agy 1.6.7 writes an error down as a step of this type, shows it as a message of its own that starts with this sign,
 // and answers the prompt with `end_turn` all the same, so only the step tells it from an answer.
 const ERROR_STEP = 17;
+const ANSWER_STEP = 15;
+const STEP_DONE = 3;
 const NOTICE = "⚠";
 
 const textIn = (fields, field) => {
@@ -1136,9 +1236,14 @@ function errorsOf(run) {
           const error = ArrayBuffer.isView(payload) ? storedError(payload) : undefined;
           return [{ idx, error: error ?? { message: "No reason was given." } }];
         });
+      const final = errors.find(({ idx }) => idx === last.idx)?.error;
+      const hasAnswered =
+        database
+          .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ? LIMIT 1")
+          .get(run.stepsBefore, ANSWER_STEP, STEP_DONE) !== undefined;
       return {
         errors: errors.map(({ error }) => error),
-        final: errors.find(({ idx }) => idx === last.idx)?.error,
+        final: final && { ...final, ...(hasAnswered && { reached: true }) },
       };
     } finally {
       database.close();
@@ -1152,6 +1257,21 @@ function errorsOf(run) {
 const isNotice = (text) => text.trimStart().startsWith(NOTICE);
 const wordsOfNotice = (text) => text.trim().slice(NOTICE.length).trim();
 
+const LOST_STREAM = /\bstream reading error: unexpected EOF\b/;
+
+/** A session whose every answer breaks off before a word is stuck, as T3 Code saw with agy 1.6.6 and 1.6.7. */
+function afterLostStreams(failure) {
+  const isLost = !failure.reached && LOST_STREAM.test(failure.cause ?? "");
+  const isStuck = isLost && state.lostStream === true;
+  if (isLost && !isStuck) {
+    state.lostStream = true;
+  } else {
+    delete state.lostStream;
+  }
+  saveState();
+  return isStuck ? { ...failure, stuck: true } : failure;
+}
+
 /** Why a turn failed that agy ended as it ends one that went well. */
 function failureOf(run) {
   if (run.cancelled || run.sent === 0 || (run.last.stop !== "end" && run.last.stop !== "refused")) {
@@ -1159,7 +1279,7 @@ function failureOf(run) {
   }
   const stored = errorsOf(run);
   if (stored !== undefined) {
-    return stored.final && { ...stored.final, ...(run.counted !== null && { reached: true }) };
+    return stored.final && afterLostStreams(stored.final);
   }
   // Should a later agy write its steps down in another way: no answer of a model comes without a token.
   const outputTokens = run.promptUsage?.outputTokens ?? run.counted?.outputTokens ?? 0;
@@ -1257,7 +1377,7 @@ function addPrompt(run, blocksFor) {
       run.sent += 1;
       const result = await agy.request("session/prompt", {
         sessionId: liveSession,
-        prompt: blocksFor(opening),
+        prompt: blocksFor(opening).map(asWords),
       });
       const usage = usageOf(result);
       if (usage) {
@@ -1433,6 +1553,14 @@ function finish(run) {
   const { checked, missing } = run.sent > 0 ? checkedUsage(run) : {};
   if (missing) {
     uncounted(missing, "database");
+  }
+  try {
+    const used = run.sent > 0 ? subagentUsage(run.session) : null;
+    if (used !== null) {
+      uncounted(used, "subagents");
+    }
+  } catch (error) {
+    log(`the usage of subagents in turn ${run.turn} could not be read: ${messageOf(error)}`);
   }
   const total = run.counted;
   emit(run.turn, "end", {
@@ -1652,13 +1780,16 @@ function onToolUpdate(run, update) {
     status: "running",
   };
   const output = outputOf(update);
+  // agy calls a command that ran "completed" whatever its exit code was.
+  const exitCode = update.rawOutput?.exit_code ?? update.rawOutput?.exitCode;
+  const hasFailed = update.status === "completed" && typeof exitCode === "number" && exitCode !== 0;
   const tool = {
     ...before,
     ...(typeof update.title === "string" && { title: update.title }),
     ...(typeof update.kind === "string" && { kind: update.kind }),
     ...(update.rawInput !== undefined && { input: update.rawInput }),
     ...(typeof update.status === "string" && {
-      status: TOOL_STATUS[update.status] ?? before.status,
+      status: hasFailed ? "failed" : (TOOL_STATUS[update.status] ?? before.status),
     }),
     ...(output !== undefined && { output }),
   };
@@ -1677,6 +1808,11 @@ function onUpdate(params) {
   }
   if (update.sessionUpdate === "config_option_update") {
     noteOptions(update);
+    return;
+  }
+  if (update.sessionUpdate === "available_commands_update") {
+    const offered = Array.isArray(update.availableCommands) ? update.availableCommands : [];
+    commands = offered.filter(isObject).map(({ name }) => String(name));
     return;
   }
   if (update.sessionUpdate === "usage_update") {

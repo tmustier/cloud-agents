@@ -617,7 +617,7 @@ async function answer(
             seq: one.type === "call" ? one.seq : one.first,
             end: reader.seq,
           });
-          told.call(id, one.type === "call" ? calledTool(one) : shownStep(one));
+          told.call(id, one.type === "call" ? calledTool(one) : shownStep(one, posted.names));
         }
         stretch.apply(told.message);
         mark();

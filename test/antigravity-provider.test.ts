@@ -222,6 +222,15 @@ async function agent(
     ),
   );
   registry.install(createToolSearchExtension());
+  const planTool = defineTool({
+    name: "plan",
+    description: "Shows the steps of the work",
+    parameters: obj({}, { open: true }),
+    execute: async (args) => {
+      ran.push(`plan ${JSON.stringify(args)}`);
+      return { output: [{ type: "text", text: "Shown" }] };
+    },
+  });
   const imageTool = defineTool({
     name: "snap",
     description: "Takes a picture",
@@ -239,6 +248,7 @@ async function agent(
       tools: [
         textTool("send"),
         textTool("start"),
+        planTool,
         textTool("linear_list", { deferred: true }),
         imageTool,
         stepTool(steps),
@@ -400,6 +410,21 @@ const spentUntil = (at: number) =>
       metadata: { model: "gemini-4-neon-high", quotaResetTimeStamp: new Date(at).toISOString() },
     },
   ]);
+
+const checklist = (id: string, first: string) => ({
+  tool: {
+    id,
+    title: "Run update_steps",
+    kind: "other",
+    input: {
+      steps: [
+        { title: "Read the code", status: first },
+        { title: "Test it", status: "pending" },
+      ],
+    },
+    output: "Updated",
+  },
+});
 
 describe("the Antigravity CLI as an agent's model", () => {
   it("keeps a generated next user turn out of the answer and the next CLI session", async () => {
@@ -610,6 +635,23 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect(calls.every((id) => /^[\w-]{1,64}$/.test(id))).toBe(true);
   });
 
+  it("has our plan show the CLI's own checklist, and goes on with its turn", async () => {
+    const { say, seen, ran } = await agent();
+    const result = await say([
+      checklist("s1", "in_progress"),
+      call("send", "hello"),
+      checklist("s2", "done"),
+      { text: "Done." },
+    ]);
+    expect(result.status).toBe("done");
+    expect(ran).toEqual([
+      'plan {"steps":["Read the code","Test it"],"done":0}',
+      "send hello",
+      'plan {"steps":["Read the code","Test it"],"done":1}',
+    ]);
+    expect(await seen()).toContain("Done.");
+  });
+
   it("passes tool result images to agy and distinguishes file writes with unified patches", async () => {
     const { say, seen, entries, ran } = await agent();
     const result = await say([
@@ -671,7 +713,7 @@ describe("the Antigravity CLI as an agent's model", () => {
   it("offers our tools without those the CLI has itself, and calls what a search loaded", async () => {
     const { say, seen, ran, prompts } = await agent();
     await say([{ tools: true }]);
-    expect(await seen()).toEqual(["tools: tool_search, send, start, snap, call_tool"]);
+    expect(await seen()).toEqual(["tools: tool_search, send, start, plan, snap, call_tool"]);
     await say([
       { mcp: { name: "tool_search", arguments: { query: "linear issues", limit: 1 } } },
       {

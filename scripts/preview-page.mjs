@@ -2882,6 +2882,20 @@ const LIMITS = {
       windows: [
         { hours: 5, used: 0.01, resetsAt: Date.now() + 3_600_000 },
         { hours: 168, used: 0.23, resetsAt: Date.now() + 2 * DAY_MS },
+        {
+          hours: 5,
+          models: "Claude",
+          isApart: true,
+          used: 0.6,
+          resetsAt: Date.now() + 2 * 3_600_000,
+        },
+        {
+          hours: 168,
+          models: "Claude",
+          isApart: true,
+          used: 0.48,
+          resetsAt: Date.now() + 4 * DAY_MS,
+        },
       ],
     },
   },

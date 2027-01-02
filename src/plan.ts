@@ -3,7 +3,7 @@ import { isJsonObject } from "./parse.ts";
 export type Plan = { steps: Array<string>; done: number };
 
 // agent-default (not a user rule): 2026-12-28 — what fits on a phone without scrolling, a step to a line or two.
-const MOST = { steps: 12, step: 80 };
+export const MOST = { steps: 12, step: 80 };
 
 export function readPlan(args: unknown, before: Plan | undefined): Plan | Error {
   const given = isJsonObject(args) ? args : {};

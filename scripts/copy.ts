@@ -20,6 +20,7 @@ const SOURCES = [
   "src/ask-view.ts",
   "src/chatgpt-limits.ts",
   "src/antigravity/failure.ts",
+  "src/antigravity/step-titles.ts",
 ];
 
 const NOT_COPY =

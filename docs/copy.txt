@@ -177,6 +177,24 @@ Server error at Google (…): …
 The Antigravity CLI ended its turn: …
 your … is used up for now.
 
+## src/antigravity/step-titles.ts
+
+Check a background command
+Check on subagents
+Manage background commands
+Run invoke_subagent
+Run manage_subagents
+Run manage_task
+Run schedule
+Run update_steps
+Set a timer
+Start a subagent
+Start a subagent: …
+Stop a background command
+Stop subagents
+Update the plan
+Write to a background command
+
 ## src/ask-view.ts
 
 app for … (…)

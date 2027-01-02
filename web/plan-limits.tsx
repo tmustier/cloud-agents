@@ -1,7 +1,7 @@
 import { Popover } from "@earendil-works/elanor-react";
 import { createContext, useContext, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import { countsModel, limitsLeft, ofAllModels, ofSomeModels } from "../src/plan-limits.ts";
+import { limitsLeft, ofAllModels, ofSomeModels, windowsOf } from "../src/plan-limits.ts";
 import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
 import { ago } from "./agent-list.tsx";
 import { answers } from "./answers.ts";
@@ -73,6 +73,12 @@ function leadingOf(windows: ReadonlyArray<LimitWindow>): LimitWindow | undefined
 
 const decidingOf = (windows: ReadonlyArray<LimitWindow>): LimitWindow | undefined =>
   windows.find((window) => isShort(window) && isUsedUp(window)) ?? leadingOf(windows);
+
+/** One window for each name, as a plan can have a short and a long one for the same models. */
+const decidingOfEach = (windows: ReadonlyArray<LimitWindow>): Array<LimitWindow> =>
+  [...Map.groupBy(windows, ({ models }) => models).values()].flatMap(
+    (same) => decidingOf(same) ?? [],
+  );
 
 function useLimits(busy?: boolean) {
   const { value, problem, refresh } = useAnswer(answers.limits);
@@ -207,7 +213,9 @@ export function PlanBar({
 }) {
   const leading = leadingOf(windows.filter(ofAllModels));
   const beside = [
-    ...windows.filter(ofSomeModels),
+    ...decidingOfEach(windows.filter(ofSomeModels)).filter(
+      ({ isApart, used }) => isApart !== true || used > 0,
+    ),
     ...windows.filter((window) => ofAllModels(window) && isShort(window)),
   ].filter((window) => window !== leading);
   return (
@@ -254,7 +262,7 @@ export function usePlan(model: string, busy: boolean) {
   const { value, now } = useLimits(busy);
   const provider = providerIn(model);
   const known = limitsLeft(value?.plans[provider], now);
-  const windows = known?.windows.filter((window) => countsModel(window, model)) ?? [];
+  const windows = known === undefined ? [] : windowsOf(known, model);
   const deciding = decidingOf(windows);
   if (known === undefined || deciding === undefined) {
     return undefined;

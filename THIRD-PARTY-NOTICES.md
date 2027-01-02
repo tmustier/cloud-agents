@@ -30,6 +30,14 @@ Anthropic, OpenAI, Google, xAI, or any third-party service shown in the connecto
 - **Source:** https://github.com/IgorWarzocha/howaboua-agent-stuff
 - **Copyright:** Copyright (c) 2026 Igor Warzocha — MIT License.
 
+### T3 Code (MIT)
+
+- **Where:** `src/antigravity/bridge.mjs`, `src/antigravity/failure.ts` and `src/antigravity/conversation.ts` (how the
+  Antigravity CLI records failures, limits and its checklist, which errors leave a session stuck, and the word joiner
+  in slash commands; adapted from commit `4ea92bc9`)
+- **Source:** https://github.com/pingdotgg/t3code
+- **Copyright:** Copyright (c) 2026 T3 Tools Inc. — MIT License.
+
 ### Ghostty's terminal, and tailrex's wrapper for it (MIT)
 
 - **Where:** `web/terminal/vt/` (from tailrex commit `c5e3b6a317dbc95aa53b378225c35f35a168320b`, changed) and

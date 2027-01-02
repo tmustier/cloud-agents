@@ -4,6 +4,8 @@ import { isJsonObject } from "./parse.ts";
 export type LimitWindow = {
   hours: number;
   models?: string;
+  /** These models have a limit of their own, so the plan's other windows don't count them. */
+  isApart?: true;
   used: number;
   resetsAt: number;
   dollars?: { used: number; of: number };
@@ -16,7 +18,7 @@ export type PlanLimits = {
 };
 
 export function planReading(reading: PlanLimits): PlanLimits | undefined {
-  const windows = reading.windows.flatMap(({ hours, used, resetsAt, dollars, models }) => {
+  const windows = reading.windows.flatMap(({ hours, used, resetsAt, dollars, models, isApart }) => {
     if (
       !(hours > 0) ||
       !Number.isFinite(hours) ||
@@ -30,6 +32,7 @@ export function planReading(reading: PlanLimits): PlanLimits | undefined {
       used: Math.max(0, Math.min(1, used)),
       resetsAt,
       ...(models !== undefined && { models }),
+      ...(isApart === true && { isApart }),
     };
     if (dollars === undefined) {
       return [window];
@@ -112,9 +115,12 @@ export function limitsIn(provider: string, headers: Headers, now: number): PlanL
   return planReading({ at: now, windows });
 }
 
-const AGY_WINDOWS = new Map([
-  ["gemini-5h", 5],
-  ["gemini-weekly", 7 * 24],
+const AGY_WINDOWS = new Map<string, Pick<LimitWindow, "hours" | "models" | "isApart">>([
+  ["gemini-5h", { hours: 5 }],
+  ["gemini-weekly", { hours: 7 * 24 }],
+  // "Claude and GPT models" in the CLI, which offers no GPT model (1.6.7).
+  ["3p-5h", { hours: 5, models: "Claude", isApart: true }],
+  ["3p-weekly", { hours: 7 * 24, models: "Claude", isApart: true }],
 ]);
 
 // `agy usage --json` names no reset for a window of which nothing was used.
@@ -137,16 +143,20 @@ export function agyLimits(printed: string, now: number): PlanLimits | undefined 
         return [];
       }
       const { id, remaining_fraction: left, reset_time: time } = bucket;
-      const hours = typeof id === "string" ? AGY_WINDOWS.get(id) : undefined;
-      if (hours === undefined || typeof left !== "number") {
+      const window = typeof id === "string" ? AGY_WINDOWS.get(id) : undefined;
+      if (window === undefined || typeof left !== "number") {
         return [];
       }
       const reset = typeof time === "string" ? Date.parse(time) : Number.NaN;
       return [
-        { hours, used: 1 - left, resetsAt: Number.isNaN(reset) ? now + hours * 3_600_000 : reset },
+        {
+          ...window,
+          used: 1 - left,
+          resetsAt: Number.isNaN(reset) ? now + window.hours * 3_600_000 : reset,
+        },
       ];
     })
-    .toSorted((a, b) => a.hours - b.hours);
+    .toSorted((a, b) => Number(a.isApart ?? 0) - Number(b.isApart ?? 0) || a.hours - b.hours);
   return planReading({ at: now, windows });
 }
 
@@ -161,6 +171,12 @@ export const withModelLimits = (heard: PlanLimits, asked: PlanLimits): PlanLimit
 export function countsModel({ models }: LimitWindow, model: string): boolean {
   const words = new Set(wordsOf(model));
   return models === undefined || wordsOf(models).every((word) => words.has(word));
+}
+
+export function windowsOf({ windows }: PlanLimits, model: string): Array<LimitWindow> {
+  const counting = windows.filter((window) => countsModel(window, model));
+  const own = counting.filter(({ isApart }) => isApart === true);
+  return own.length > 0 ? own : counting;
 }
 
 const wordsOf = (name: string): Array<string> => name.toLowerCase().match(/[a-z0-9]+/g) ?? [];

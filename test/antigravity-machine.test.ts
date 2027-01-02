@@ -22,6 +22,7 @@ import {
   withContextWindow,
 } from "../src/antigravity/models.ts";
 import { usageOf } from "../src/antigravity/provider.ts";
+import { readPlan } from "../src/plan.ts";
 import { modelOptions } from "../src/models.ts";
 
 const user = (content: string, timestamp = 1): Message => ({ role: "user", content, timestamp });
@@ -291,6 +292,12 @@ describe("an Antigravity plan's models", () => {
   });
 });
 
+const listed = (steps: Array<JsonObject>) =>
+  step({ title: "Run update_steps", kind: "other", input: { steps } });
+
+const titled = (title: string, input: JsonObject) =>
+  shownStep(step({ title, kind: "other", input })).arguments["title"];
+
 describe("the conversation, for the CLI", () => {
   it("stands where the CLI's last message says", () => {
     const place = { epoch: "a1", turn: "m-1/x", seq: 7 };
@@ -395,6 +402,45 @@ describe("the conversation, for the CLI", () => {
       true,
     );
     expect(isOwnAccount(step({ title: "grep agent_send src" }), names)).toBe(false);
+  });
+
+  it("shows the CLI's checklist as the agent's plan, where it has one", () => {
+    const steps = [
+      { title: "Read the code", status: "done" },
+      { title: "x".repeat(200), status: "in_progress" },
+      { title: "Test it", status: "pending" },
+    ];
+    const names = new Set(["plan"]);
+    const shown = shownStep(listed(steps), names);
+    expect(shown).toMatchObject({ name: "plan", arguments: { done: 1 } });
+    expect(readPlan(shown.arguments, undefined)).toMatchObject({ done: 1 });
+    expect(
+      shownStep(listed(steps.map(({ title }) => ({ title, status: "done" }))), names),
+    ).toMatchObject({ arguments: { done: 3 } });
+    expect(shownStep(listed(steps))).toMatchObject({
+      name: "antigravity",
+      arguments: { title: "Update the plan" },
+    });
+    const many = Array.from({ length: 13 }, () => ({ title: "One more", status: "pending" }));
+    expect(shownStep(listed(many), names)).toMatchObject({ name: "antigravity" });
+  });
+
+  it("names what the CLI does with subagents and background commands", () => {
+    expect(titled("Run invoke_subagent", { Role: "Site Developer" })).toBe(
+      "Start a subagent: Site Developer",
+    );
+    expect(titled("Run manage_task", { Action: "status" })).toBe("Check a background command");
+    expect(titled("Run manage_task", { Action: "kill" })).toBe("Stop a background command");
+    expect(titled("Run something_new", {})).toBe("Run something_new");
+  });
+
+  it("leaves out the images beyond what the CLI takes in one prompt", async () => {
+    const image = { type: "image" as const, mimeType: "image/png", data: "stored:1" };
+    const blocks = await promptOf(
+      { role: "user", timestamp: 1, content: [image, image, image] },
+      async () => "A".repeat(16_000_000),
+    );
+    expect(blocks.map(({ type }) => type)).toEqual(["image", "image", "text"]);
   });
 
   it("counts cached tokens once, whichever way the CLI counts them", () => {

@@ -1,4 +1,5 @@
 import { shortened } from "../clip.ts";
+import { MOST } from "../plan.ts";
 import type {
   AssistantMessage,
   ImageContent,
@@ -13,6 +14,7 @@ import type { JsonValue } from "../parse";
 import { isJsonObject } from "../parse";
 import type { CallEvent, Known, PromptBlock, ResultBlock, ToolEvent } from "./bridge-client";
 import { ANTIGRAVITY } from "./sign-in";
+import { titleOf } from "./step-titles.ts";
 import { answerRoom, bytesOf, headBytes } from "../answer-room.ts";
 
 // `MCP_SERVER` in bridge.mjs
@@ -183,26 +185,40 @@ export async function idOf(message: UserMessage): Promise<string> {
   return `m-${message.timestamp}-${Buffer.from(digest).toString("hex").slice(0, 12)}`;
 }
 
+// The CLI refuses a prompt with more than 30 MB of images (found by T3 Code).
+const MOST_IMAGE_BYTES = 30_000_000;
+
 export async function promptOf(
   message: UserMessage,
   dataOf: (image: ImageContent) => Promise<string>,
 ): Promise<Array<PromptBlock>> {
-  return typeof message.content === "string"
-    ? [{ type: "text", text: message.content }]
-    : Promise.all(
-        message.content.map(async (part): Promise<PromptBlock> => {
-          if (part.type === "text") {
-            return { type: "text", text: part.text };
-          }
-          if (part.mimeType.startsWith("audio/")) {
-            return {
-              type: "text",
-              text: "[Audio omitted: this model does not accept inline audio.]",
-            };
-          }
-          return { type: "image", data: await dataOf(part), mimeType: part.mimeType };
-        }),
-      );
+  if (typeof message.content === "string") {
+    return [{ type: "text", text: message.content }];
+  }
+  const blocks = await Promise.all(
+    message.content.map(async (part): Promise<PromptBlock> => {
+      if (part.type === "text") {
+        return { type: "text", text: part.text };
+      }
+      if (part.mimeType.startsWith("audio/")) {
+        return {
+          type: "text",
+          text: "[Audio omitted: this model does not accept inline audio.]",
+        };
+      }
+      return { type: "image", data: await dataOf(part), mimeType: part.mimeType };
+    }),
+  );
+  let imageBytes = 0;
+  return blocks.map((block) => {
+    if (block.type !== "image") {
+      return block;
+    }
+    imageBytes += (block.data.length * 3) / 4;
+    return imageBytes > MOST_IMAGE_BYTES
+      ? { type: "text", text: "[Image left out: the images of this message are too large.]" }
+      : block;
+  });
 }
 
 function resultText(result: ToolResultMessage): string {
@@ -433,7 +449,34 @@ function firstText(input: JsonObject, names: ReadonlyArray<string>): string | un
 const WRITE_KEYS = ["Content", "content"];
 const EDIT_KEYS = ["Target", "Edits", "edits", "Replacement", "oldText", "old_string"];
 
-export function shownStep(step: ToolEvent): ShownCall {
+const PLAN = "plan";
+
+/** The CLI's own checklist as a call of our tool `plan`, which shows it to the owner as any agent's. */
+function asPlan(steps: JsonValue | undefined): ShownCall | undefined {
+  if (!Array.isArray(steps) || steps.length === 0 || steps.length > MOST.steps) {
+    return undefined;
+  }
+  const read = steps.flatMap((step) =>
+    isJsonObject(step) && typeof step["title"] === "string" && step["title"].trim() !== ""
+      ? [{ title: shortened(step["title"].trim(), MOST.step), isDone: step["status"] === "done" }]
+      : [],
+  );
+  if (read.length < steps.length) {
+    return undefined;
+  }
+  const next = read.findIndex(({ isDone }) => !isDone);
+  return {
+    name: PLAN,
+    arguments: { steps: read.map(({ title }) => title), done: next === -1 ? read.length : next },
+  };
+}
+
+export function shownStep(step: ToolEvent, names: ReadonlySet<string> = new Set()): ShownCall {
+  const plan =
+    step.title === "Run update_steps" && names.has(PLAN) ? asPlan(step.input["steps"]) : undefined;
+  if (plan !== undefined) {
+    return plan;
+  }
   const command = firstText(step.input, COMMANDS);
   if (step.kind === "execute" && command !== undefined) {
     const doing = firstText(step.input, ["toolSummary"]);
@@ -449,5 +492,5 @@ export function shownStep(step: ToolEvent): ShownCall {
       ? { name: "write", arguments: { path, content } }
       : { name: "edit", arguments: { path, edits: [] } };
   }
-  return { name: STEP_TOOL, arguments: { title: step.title || step.kind, ...step.input } };
+  return { name: STEP_TOOL, arguments: { title: titleOf(step), ...step.input } };
 }

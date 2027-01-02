@@ -13,6 +13,7 @@ import {
   limitsLeft,
   plansLine,
   providerWithHeaders,
+  windowsOf,
 } from "../src/plan-limits.ts";
 
 it("reads the limits a subscription's answers carry, and nothing from others", () => {
@@ -130,7 +131,7 @@ const bucket = (id: string, left: number, reset?: string) => ({
   ...(reset !== undefined && { reset_time: reset }),
 });
 
-it("reads what the Antigravity CLI prints of its Gemini models", () => {
+it("reads what the Antigravity CLI prints of its Gemini models and of Claude", () => {
   const printed = {
     status: "SUCCESS",
     command: {
@@ -143,18 +144,25 @@ it("reads what the Antigravity CLI prints of its Gemini models", () => {
               bucket("gemini-5h", 1),
             ],
           },
-          { buckets: [bucket("3p-weekly", 1), bucket("3p-5h", 1)] },
+          { buckets: [bucket("3p-weekly", 0.1, "2026-12-31T00:00:00Z"), bucket("3p-5h", 1)] },
         ],
       },
     },
   };
-  expect(agyLimits(JSON.stringify(printed), 0)).toEqual({
-    at: 0,
-    windows: [
-      { hours: 5, used: 0, resetsAt: 5 * 3_600_000 },
-      { hours: 168, used: 0.75, resetsAt: Date.parse("2026-12-30T12:12:50Z") },
-    ],
-  });
+  const limits = agyLimits(JSON.stringify(printed), 0);
+  const ofGemini = [
+    { hours: 5, used: 0, resetsAt: 5 * 3_600_000 },
+    { hours: 168, used: 0.75, resetsAt: Date.parse("2026-12-30T12:12:50Z") },
+  ];
+  const claude = { models: "Claude", isApart: true };
+  const ofClaude = [
+    { hours: 5, ...claude, used: 0, resetsAt: 5 * 3_600_000 },
+    { hours: 168, ...claude, used: 0.9, resetsAt: Date.parse("2026-12-31T00:00:00Z") },
+  ];
+  expect(limits).toEqual({ at: 0, windows: [...ofGemini, ...ofClaude] });
+  const found = limits ?? { at: 0, windows: [] };
+  expect(windowsOf(found, "antigravity/gemini-4-neon")).toEqual(ofGemini);
+  expect(windowsOf(found, "antigravity/claude-opus-5-5")).toEqual(ofClaude);
   expect(agyLimits("Quota info unavailable", 0)).toBeUndefined();
   expect(agyLimits("{}", 0)).toBeUndefined();
 });

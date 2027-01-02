@@ -144,6 +144,31 @@ write its steps down in another way, a turn without a token whose only text star
 
 A new message, another model and **Try again** always ask the CLI, as the limit may have been raised meanwhile.
 
+`stuck` is also a session whose last two turns each broke off before a word of an answer ("stream reading error:
+unexpected EOF"): T3 Code saw sessions of 1.6.6 and 1.6.7 that never answered again after that.
+
+### What agy does differently from what it says
+
+Checked with `agy` 1.6.7 and the real conversations of 147 agents, after T3 Code's list of fixes:
+
+- **Slash commands.** `agy` runs one that stands between spaces anywhere in a prompt, so "/plan" in a quoted sentence
+  had it ask for its plan to be approved before any change. The bridge puts a word joiner (U+2060) after such a slash,
+  for the names in `available_commands_update`. A command that begins a text stays one.
+- **Exit codes.** A command that failed is `completed`; `rawOutput.exit_code` says that it failed, and the bridge
+  calls it `failed`.
+- **Models.** A session taken up again may name a model it isn't using, so the model is always set once after
+  `session/new` and `session/resume`. An open session keeps the list of models it began with, so one that isn't in
+  the list is tried before the turn is refused.
+- **Subagents.** `agy` starts its own as conversations of their own and reports none of their tokens. Each has a
+  database beside the session's, whose first step is of type 101 and names the sender. At the end of a turn the bridge
+  adds up what the finished steps of these used since it last looked, and of theirs in turn, and posts it as a
+  `usage` event `about: "subagents"`. What they use after the last turn of a session isn't counted.
+- **Its checklist.** `update_steps` is shown as a call of our `plan` tool, so the agent's plan appears as with other
+  models. A list of more than 12 steps stays a step of `agy`'s.
+- **Images.** It refuses a prompt with more than 30 MB of them, so those beyond it are replaced by a note.
+- **Limits.** Claude in Antigravity has limits of its own (`3p-5h` and `3p-weekly` in `agy usage --json`), and the page
+  counts only those for an agent on Claude.
+
 Toward `agy`: `agy acp --dangerously-skip-permissions --log-file …` (the documented flag for a sandbox) and nothing
 else. ACP version 1 over stdio, no client file system or terminal (it uses its own tools), permission requests
 answered with the allowing option, the model and thinking level by `session/set_config_option`, our tools as an
