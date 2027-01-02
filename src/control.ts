@@ -1361,7 +1361,7 @@ export class Control extends DurableObject<Env> {
       return overdueAnswer(request, settings);
     }
     const { step, isOver } = end;
-    const name = this.#provider(step.provider)?.name ?? step.provider;
+    const name = (await this.#provider(step.provider))?.name ?? step.provider;
     return signInAnswer({
       ...(step.state === "done"
         ? { worked: true, title: `Signed in to ${name}`, detail: "Your agents can use its models." }
