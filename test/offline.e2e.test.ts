@@ -7191,6 +7191,53 @@ await tools.bash({ command: "touch never.txt" });`),
     });
   });
 
+  it("goes where the finger pressed on the switch, whichever link iOS clicks for it", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 812 });
+    await during(async () => {
+      await page.enableTouch();
+      await until(`document.querySelector(".focus .hero") !== null`);
+      await page.run(`(() => {
+        window.addEventListener("click", (event) => {
+          if (event.isTrusted) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        }, true);
+        window.clicks = (to) =>
+          [...document.querySelectorAll(".place-switch")]
+            .findLast((one) => one.closest("[data-under]") === null)
+            .querySelector('[data-to="' + to + '"] svg')
+            .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      })()`);
+      const spotOf = async (to: "focus" | "threads") => {
+        const { value } = await page.run(
+          `(({ left, top, width, height }) => left + width / 2 + "," + (top + height / 2))(document.querySelector('.focus .place-switch [data-to="${to}"]').getBoundingClientRect())`,
+        );
+        const [x = 0, y = 0] = String(value).split(",").map(Number);
+        return { x, y };
+      };
+      const focus = await spotOf("focus");
+      const threads = await spotOf("threads");
+      const press = async ({ x, y }: typeof focus, clicked?: "focus" | "threads") => {
+        await page.touch("touchStart", x, y);
+        await page.touch("touchEnd");
+        if (clicked !== undefined) {
+          await page.run(`clicks("${clicked}")`);
+        }
+        return (await page.run("location.pathname")).value;
+      };
+      expect(await press(threads, "threads")).toBe("/");
+      expect(await press(focus, "threads")).toBe("/focus");
+      expect(await press(threads, "focus")).toBe("/");
+      expect(await press(focus)).toBe("/focus");
+      expect(await press(threads)).toBe("/");
+      await page.touch("touchStart", focus.x, focus.y);
+      await page.touch("touchMove", focus.x + 30, focus.y);
+      await page.touch("touchEnd");
+      expect((await page.run("location.pathname")).value).toBe("/");
+    });
+  });
+
   it("opens the phone menu on Focus and Home even when an iOS switch tap fires click with detail 0", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {

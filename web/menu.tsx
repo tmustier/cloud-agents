@@ -124,6 +124,34 @@ const SWITCH = [
   { place: "threads", name: "Threads", Icon: ThreadsIcon },
 ] as const;
 
+const pressPlace = (to: Crossing) => {
+  if (placeAt(location.pathname) !== to) {
+    crossTo(to);
+  }
+};
+
+// Of two quick presses side by side, iOS can click what the first one pressed for the second, click late or not at all.
+const followSwitch = (event: ReactPointerEvent<HTMLElement>, to: Crossing) => {
+  if (event.button !== 0 || !event.isPrimary || event.pointerType === "mouse") {
+    return;
+  }
+  const { clientX: fromX, clientY: fromY } = event;
+  const box = event.currentTarget.getBoundingClientRect();
+  const press = followPress(event.nativeEvent, {
+    moved: ({ x, y }) => {
+      if (Math.hypot(x - fromX, y - fromY) >= SLOP) {
+        press.end();
+      }
+    },
+    lifted: ({ x, y }) => {
+      if (isNear(box, x, y)) {
+        spendClick();
+        pressPlace(to);
+      }
+    },
+  });
+};
+
 export function PlaceSwitch({ place, needs }: { place: Crossing; needs: number }) {
   return (
     <nav className="place-switch" aria-label="Focus and Threads">
@@ -137,12 +165,11 @@ export function PlaceSwitch({ place, needs }: { place: Crossing; needs: number }
             to === "focus" && place !== "focus" && needs > 0 ? `${name}, ${needs} for you` : name
           }
           aria-current={to === place ? "page" : undefined}
+          onPointerDown={(event) => followSwitch(event, to)}
           onClick={(event) => {
             if (!event.metaKey && !event.ctrlKey) {
               event.preventDefault();
-              if (to !== place) {
-                crossTo(to);
-              }
+              pressPlace(to);
             }
           }}
         >
