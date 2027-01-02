@@ -1,0 +1,4 @@
+import { spawn } from "node:child_process"; import { setTimeout as rest } from "node:timers/promises"; export { rest };
+export const up=async(kind,port,ns,data)=>{const t=Date.now();const c=spawn("bash",["/workspace/.wrangler/tools/host.sh",kind,port,data],{env:{...process.env,NS:ns},stdio:["ignore","pipe","pipe"]});const s={c,log:""};for(const o of[c.stdout,c.stderr])o.on("data",d=>s.log+=d);s.gone=new Promise(r=>c.once("exit",(a,b)=>r(a??b)));process.on("exit",()=>{try{c.kill("SIGKILL")}catch{}});for(;;){try{if((await fetch(`http://127.0.0.1:${port}/`)).status<500)break}catch{}await rest(15)}s.ms=Date.now()-t;
+ s.api=async(m,p,b)=>{const r=await fetch(`http://127.0.0.1:${port}${p}`,{method:m,headers:{authorization:"Bearer offline","content-type":"application/json"},...(b&&{body:JSON.stringify(b)})});const x=await r.text();let j;try{j=JSON.parse(x)}catch{j=x}return j};
+ await s.api("PUT","/credentials/anthropic",{type:"api_key",key:"offline"}); return s};
