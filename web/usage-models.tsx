@@ -30,7 +30,6 @@ const RANGES = [FIRST_DAYS, 14, 30, 90].map(String);
 
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 
-/** What the agents used in as many days as are picked. */
 export function useModelUse() {
   const [days, setDays] = useState(FIRST_DAYS);
   const read = useAnswer(answers.usage(days));
@@ -38,7 +37,6 @@ export function useModelUse() {
   return { days, setDays, read, isUpdating };
 }
 
-/** What the agents used of models, weighed at the prices of the providers' APIs. */
 export function ModelUse({
   agents,
   read: { days, setDays, read },
@@ -85,10 +83,8 @@ function Report({
   isFailed,
 }: {
   report: UsageReport;
-  /** Whether it says which agent used what. */
   isWhole: boolean;
   agents: ReadonlyArray<AgentRow>;
-  /** Whether what is missing could not be read. */
   isFailed: boolean;
 }) {
   const [span, setSpan] = useState<Span>();

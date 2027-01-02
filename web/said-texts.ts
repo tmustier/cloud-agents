@@ -24,7 +24,6 @@ export { lettersOf };
 const PREFIX2_RADIX = 36;
 const PREFIX2_SLOTS = PREFIX2_RADIX * PREFIX2_RADIX;
 
-/** Maps normalized ASCII byte to 0..35 (`0-9` -> 0..9, `a-z` -> 10..35) or 255 otherwise. */
 const CHAR36 = new Uint8Array(128).fill(255);
 for (let c = 48; c <= 57; c++) {
   CHAR36[c] = c - 48;
@@ -42,7 +41,6 @@ function popcount32(v: number): number {
   return (((v + (v >>> 4)) & 0x0f_0f_0f_0f) * 0x01_01_01_01) >>> 24;
 }
 
-/** Zero-allocation UTF-8 byte scan for ASCII compound forms (e.g. `src/agent.ts`). Returns true if matched, false if not, undefined if non-ASCII byte found. */
 function matchAsciiCompoundBytes(
   bytes: Uint8Array,
   start: number,
@@ -139,18 +137,12 @@ function matchAsciiCompoundBytes(
   return false;
 }
 
-/**
- * An immutable, flat typed-array inverted-index segment.
- * Docs are grouped by agent and sorted by ascending `entry` within each agent, so `#together`
- * reduces to sequential L1-cache bitset popcount + `clz32` over `[agentDocStart[a], agentDocStart[a+1])`.
- */
 export type SaidSegment = {
   readonly docCount: number;
   readonly chars: number;
   readonly firstId: number;
   readonly lastId: number;
   readonly agentIds: ReadonlyArray<string>;
-  /** Start doc index of each agent (`length === agentIds.length + 1`). */
   readonly agentDocStart: Uint32Array<ArrayBuffer>;
   readonly docId: Uint32Array<ArrayBuffer>;
   readonly docAgent: Uint32Array<ArrayBuffer>;
@@ -162,13 +154,10 @@ export type SaidSegment = {
   readonly termCount: number;
   readonly vocabBytes: Uint8Array<ArrayBuffer>;
   readonly vocabOff: Uint32Array<ArrayBuffer>;
-  /** For each 2-char ASCII prefix slot (0..1295), `[startTerm, endTerm)` in `vocabOff`. */
   readonly prefix2: Uint32Array<ArrayBuffer>;
   readonly postBytes: Uint8Array<ArrayBuffer>;
   readonly postOff: Uint32Array<ArrayBuffer>;
-  /** For dense terms whose varint posting list would be larger than a bitset: slot index in `denseBits`, else -1. */
   readonly denseSlot: Int32Array<ArrayBuffer>;
-  /** Concatenated raw doc bitsets for dense terms (each `bitWords` Uint32s). */
   readonly denseBits: Uint32Array<ArrayBuffer>;
 };
 
@@ -315,7 +304,6 @@ class PostingBuilder {
   }
 }
 
-/** Open-addressed UTF-8 byte-slice hash table for zero-allocation tokenization during segment building. */
 class ByteTermTable {
   buf = new Uint8Array(4096);
   bufLen = 0;
@@ -413,7 +401,6 @@ class ByteTermTable {
   }
 }
 
-/** Builds a compact, immutable binary inverted-index segment from `rows`. */
 export function buildSegment(rows: ReadonlyArray<SaidRow>): SaidSegment {
   const docCount = rows.length;
   const docId = new Uint32Array(docCount);
@@ -742,7 +729,6 @@ export function buildSegment(rows: ReadonlyArray<SaidRow>): SaidSegment {
   };
 }
 
-/** Rebuilds one compacted segment from multiple segments without re-fetching from the server. */
 export function mergeSegments(segments: ReadonlyArray<SaidSegment>): SaidSegment {
   const rows: Array<SaidRow> = [];
   for (const seg of segments) {
@@ -927,7 +913,6 @@ function evalCompoundForm(
   }
 }
 
-/** What was said in the owner's own threads, in a flat binary inverted index searched as `SaidIndex` in `src/said.ts` does. */
 export class SaidTexts {
   #segments: Array<MountedSegment> = [];
   #size = 0;
@@ -1001,7 +986,6 @@ export class SaidTexts {
     this.#agentMap.clear();
   }
 
-  /** Replaces all segments (e.g. after background compaction). */
   setSegments(segments: ReadonlyArray<SaidSegment>): void {
     this.clear();
     for (const seg of segments) {
@@ -1009,7 +993,6 @@ export class SaidTexts {
     }
   }
 
-  /** Mounts a prebuilt binary segment in O(segment.agentIds.length) time (~0.01 ms). */
   addSegment(seg: SaidSegment): void {
     if (seg.docCount === 0) {
       return;

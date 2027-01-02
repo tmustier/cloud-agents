@@ -15,7 +15,6 @@ const FROM = 2;
 export const hasTopics = (topics: Topics | undefined): topics is Topics =>
   topics !== undefined && topics.list.length >= FROM;
 
-/** How many topics are in each state, such as "1 needs you · 2 open", or only in the first `most` states that have any; what is done only counts when nothing else is left. */
 export function topicsLine(topics: ReadonlyArray<AgentTopic>, most?: number): string {
   const left = GROUPS.flatMap(({ state, words }) => {
     const count = topics.filter((topic) => topic.state === state).length;

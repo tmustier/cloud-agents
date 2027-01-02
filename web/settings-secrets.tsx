@@ -43,7 +43,6 @@ function aboutOf(use: SecretUse): string {
 
 const placeOf = ({ repos }: SecretRow): string => repos?.join(", ") ?? EVERY_REPOSITORY;
 
-/** Secrets by the agents that get them: every agent's first, then those of one repository or of several. */
 export function Secrets({
   secrets: read,
   addresses,
@@ -89,7 +88,6 @@ export function Secrets({
   );
 }
 
-/** What can be changed about one secret. */
 function Secret({
   secret,
   addresses,
@@ -142,7 +140,6 @@ function Secret({
   );
 }
 
-/** Which repositories' agents get a secret, changed when the picker closes. */
 function ForAgentsIn({
   repos,
   save,

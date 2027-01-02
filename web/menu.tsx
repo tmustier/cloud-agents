@@ -45,7 +45,6 @@ import type { Press } from "./press.ts";
 import { followSwipes, rowClosed, scrollsBack, SLOP, spendClick } from "./swipe.ts";
 import type { SwipePoint } from "./swipe.ts";
 
-/** Slide-to-select control for the phone menu, shared with the menu buttons and the menu itself. */
 export type MenuPicker = {
   readonly openForPick: () => void;
   readonly moveTo: (y: number) => boolean;
@@ -53,7 +52,6 @@ export type MenuPicker = {
   readonly clear: () => void;
 };
 
-/** Whether the menu is open, for the buttons that open it, and slide-to-select. */
 export const MenuContext = createContext<{
   isOpen: boolean;
   picker?: MenuPicker | undefined;
@@ -61,10 +59,8 @@ export const MenuContext = createContext<{
   isOpen: false,
 });
 
-/** How the cloud that opens the menu looks. Kept separate from open state so hidden lists do not re-render on toggle. */
 export const MenuMoodContext = createContext<Mood>("glad");
 
-/** How much there is in each place. */
 export type MenuCounts = { focus: number; threads: number; scheduled: number };
 
 const LINKS: ReadonlyArray<{ place: Place; name: string; Icon: () => ReactNode }> = [
@@ -121,7 +117,6 @@ function PlaceLink({
   );
 }
 
-/** On a computer, the places besides the list, above it. */
 export function PlaceLinks({ counts }: { counts: MenuCounts }) {
   const here = location.pathname;
   return (
@@ -143,7 +138,6 @@ export function PlaceLinks({ counts }: { counts: MenuCounts }) {
   );
 }
 
-/** On a computer, what is about the whole app, below the list. */
 export function AppLinks() {
   const here = location.pathname;
   return (
@@ -160,7 +154,6 @@ export function AppLinks() {
   );
 }
 
-/** On a phone, the menu that lies under the place on screen. */
 export function Menu({
   counts,
   place,
@@ -294,10 +287,6 @@ export function Menu({
   );
 }
 
-/**
- * The one cloud while the menu opens: it leaves its place on the screen that moves aside for the top of the menu. Its dot
- * goes to Focus and becomes the count there.
- */
 export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => void }) {
   return (
     <>
@@ -315,7 +304,6 @@ export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => vo
   );
 }
 
-/** The dimmed edge of the screen while the menu is open, which closes the menu when pressed. */
 export function PlaceShade({ onClose }: { onClose: () => void }) {
   return <button type="button" className="place-shade" aria-label="Close menu" onClick={onClose} />;
 }
@@ -326,7 +314,6 @@ const HOLD_MS = 260;
 const BUTTON_SLIDE_PX = 8;
 const BUTTON_SLIDE_TOUCH_PX = 20;
 
-/** Lets a phone's menu button toggle on a tap, or open and pick a destination in one slide. */
 function useMenuButton(onPress: () => void) {
   const { isOpen, picker } = use(MenuContext);
   const button = useRef<HTMLButtonElement>(null);
@@ -387,7 +374,6 @@ function useMenuButton(onPress: () => void) {
             onPress();
           }
         } else if (!isHeld && !hasSlid) {
-          // A tap, whose menu is open already.
           picker.clear();
         } else if (picker.finishAt(y)) {
           haptics.current?.tick();
@@ -416,7 +402,6 @@ function useMenuButton(onPress: () => void) {
 
 const menuLabel = (needs: number) => (needs === 0 ? "Menu" : `Menu, ${needs} for you`);
 
-/** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
 export function CloudButton({
   needs,
   isShown = true,
@@ -452,7 +437,6 @@ export function CloudButton({
   );
 }
 
-/** The bar of a place besides the list and Focus. */
 export function PlaceBar({
   title,
   needs,
@@ -463,7 +447,6 @@ export function PlaceBar({
   title: string;
   needs: number;
   isShown: boolean;
-  /** Whether the cloud has a place of its own on this screen. */
   hasCloudElsewhere?: boolean;
   onMenu: () => void;
 }) {
@@ -479,7 +462,6 @@ export function PlaceBar({
   );
 }
 
-/** The same button where the cloud is elsewhere on screen. */
 export function PlainMenuButton({ needs = 0, onPress }: { needs?: number; onPress: () => void }) {
   const { button, onPointerDown, onClick } = useMenuButton(onPress);
   return (
@@ -511,7 +493,6 @@ const STILL_PX = 12;
 const NOT_FROM =
   "input, textarea, [contenteditable='true'], .filters, .slippy, .hold-new, .flyer, .hero, .focus[data-flips-back], [data-menu-button], dialog, [role='dialog']";
 
-/** Which item of the phone menu is level with a finger, however far beside it. */
 function menuItemAt(main: HTMLElement | null, y: number): HTMLElement | undefined {
   if (main === null) {
     return undefined;
@@ -541,12 +522,6 @@ function activateMenuItem(item: HTMLElement, close: (isAtOnce?: boolean) => void
   }
 }
 
-/**
- * Lets a swipe to the right push the place on screen aside, which shows the menu under it, as a chat pushed aside shows
- * the place under that. The place stays under the finger until it lets go. Once the menu is revealed, sliding up or down
- * (or holding briefly) also highlights an item to enter on release, and pulling back lets go of it.
- * `isOn` while a place is on top on a phone.
- */
 export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, place: Place) {
   const [wants, setWants] = useState({ isOpen: false, isAtOnce: false });
   const isOpen = wants.isOpen && isOn;
@@ -633,14 +608,10 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       screen: HTMLElement;
       target: Element;
       wasOpen: boolean;
-      /** Where the screen was as the finger took hold of it, which may be on its way. */
       from: number;
       isPicking: boolean;
-      /** Whether the finger went up or down along the menu, rather than rested there. */
       hasSlid: boolean;
-      /** How far the place was moved aside last. */
       out: number;
-      /** From where it counts whether the finger goes along the menu or still across it. */
       turnedAt?: SwipePoint;
       holdFrom?: SwipePoint;
       lastPoint?: SwipePoint;
@@ -780,7 +751,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           point === undefined
             ? latest.current || swipe.isPicking
             : lands > width * (swipe.wasOpen ? 1 - FAR : FAR);
-        // Told late of a lift, the page took the finger to rest: it only opened the menu.
+        // When pointerup arrives late, the finger counts as having rested, so the swipe only opens the menu.
         const rested = (point?.at ?? 0) - (swipe.holdFrom?.at ?? 0);
         const picks =
           swipe.isPicking && opens && point !== undefined && (swipe.hasSlid || rested >= HOLD_MS);

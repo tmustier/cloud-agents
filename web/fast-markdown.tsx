@@ -35,7 +35,6 @@ function asElement(target: EventTarget | null): Element | undefined {
 const ROOT_CLASS = "markdown-module_root__NUlU6 prose-module_root__6zj86";
 const EMPTY_AGENTS: ReadonlyArray<Pick<AgentRow, "id">> = [];
 
-/** Splits streaming Markdown into independent top-level blocks at blank lines outside code/math fences. */
 function splitStreamingBlocks(text: string): Array<string> {
   const blocks: Array<string> = [];
   const len = text.length;
@@ -122,7 +121,6 @@ function splitStreamingBlocks(text: string): Array<string> {
   return blocks;
 }
 
-/** Only mounts when rendered HTML contains `.agent-chip` anchors, keeping 99% of messages off `AgentsContext`. */
 function AgentChipSync({ container }: { container: RefObject<HTMLDivElement | null> }) {
   const agents = use(AgentsContext);
   useLayoutEffect(() => {
@@ -153,7 +151,6 @@ function AgentChipSync({ container }: { container: RefObject<HTMLDivElement | nu
   return null;
 }
 
-/** Morphs `target`'s children in-place to match `source`, preserving elements so streaming text updates only mutate `Text.data`. */
 function morphChildren(target: ParentNode, source: ParentNode): void {
   const targetKids = target.childNodes;
   const sourceKids = source.childNodes;
@@ -205,7 +202,6 @@ function morphChildren(target: ParentNode, source: ParentNode): void {
   }
 }
 
-/** Active streaming tail block: morphs DOM in place so appended tokens mutate Text nodes without style invalidation. */
 const TailBlock = memo(function TailBlock({
   text,
   breaks,
@@ -247,7 +243,6 @@ const TailBlock = memo(function TailBlock({
   );
 });
 
-/** Independent settled streaming block: renders once via Wasm and never touches DOM on later chunks. */
 const SettledBlock = memo(function SettledBlock({
   text,
   breaks,
@@ -320,10 +315,6 @@ async function handleCopy(button: HTMLButtonElement): Promise<void> {
   showCopyState(button, "copied");
 }
 
-/**
- * Rust/Wasm-compiled Markdown renderer emitting Elanor-classed HTML directly.
- * Avoids allocating hundreds of React fibers per message and caches settled blocks during streaming.
- */
 export const FastMarkdown = memo(function FastMarkdown({
   text,
   breaks = false,
@@ -381,8 +372,6 @@ export const FastMarkdown = memo(function FastMarkdown({
     }
   }, []);
 
-  // During streaming without reference link definitions, split into memoized per-block chunks so
-  // settled blocks never re-parse or replace their DOM on subsequent frames.
   const blocks = useMemo(
     () => (ready && writing && !text.includes("]:") ? splitStreamingBlocks(text) : undefined),
     [ready, writing, text],

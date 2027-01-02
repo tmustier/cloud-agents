@@ -12,16 +12,11 @@ type SecretAsk = AgentAsk & { secret: AskedSecret };
 
 export const asksSecret = (ask: AgentAsk): ask is SecretAsk => ask.secret !== undefined;
 
-/**
- * A question of an agent's for a secret, with everything filled in but its value. That goes to the Worker's store by
- * itself: the agent's answer only names the secret.
- */
 export function SecretCard(props: AskCardOf<SecretAsk>) {
   const { agent, ask } = props;
   const onSaved = useAnswered(props);
   const { id, secret } = ask;
   const [secrets, setSecrets] = useState<ReadonlyArray<SecretRow>>();
-  /** What was saved, for when only the answer that says so has to be sent once more. */
   const saved = useRef<string>(undefined);
   const [once] = useState(() => crypto.randomUUID());
   useEffect(() => {

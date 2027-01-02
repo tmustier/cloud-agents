@@ -8,20 +8,18 @@ import type { FileChip } from "./draft.ts";
 import { VisibleImage, open } from "./pictures.tsx";
 import { retryUpload, uploadedFile, useUploads } from "./uploads.ts";
 
-// The editor selects a chip that is pressed, and a mouse takes the focus from it, which closes a phone's keyboard.
+// The editor selects a chip when it is pressed, and mousedown moves the focus away from it, which closes a phone's keyboard.
 const ownPress = {
   onPointerDown: (event: ReactPointerEvent) => event.stopPropagation(),
   onMouseDown: (event: MouseEvent) => event.preventDefault(),
 };
 
-/** A file in a message box, where it stands in the text. */
 export function FileChipView({
   chip,
   to,
   onRemove,
 }: {
   chip: FileChip;
-  /** Another member's agent it is for. */
   to: string | undefined;
   onRemove: () => void;
 }) {

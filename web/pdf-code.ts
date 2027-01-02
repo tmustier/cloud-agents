@@ -11,12 +11,11 @@ import { note } from "./note.ts";
 import { PART } from "./file-parts.ts";
 import type { FileParts } from "./file-parts.ts";
 
-/** What is used of it. */
 type Pdfjs = {
   GlobalWorkerOptions: { rendererSrc: string };
   getDocument: typeof getDocument;
   PDFDataRangeTransport: typeof PDFDataRangeTransport;
-  // Its own types have no `port` but null.
+  // pdf.js types `port` as null only.
   PDFWorker: new (from: { port: Worker }) => PDFWorker;
   TextLayer: typeof TextLayer;
 };
@@ -30,7 +29,7 @@ const TRIES = 3;
 type Reader = { pdfjs: Pdfjs; worker: PDFWorker };
 let reader: Promise<Reader> | undefined;
 
-/** Its worker, running. PDF.js by itself would go on without one when it doesn't arrive, and hold up the page. */
+// Without a running worker PDF.js falls back to the main thread and holds up the page.
 async function startWorker(): Promise<Worker> {
   for (let tries = 1; ; tries += 1) {
     const worker = new Worker(`${PDF_READER}pdf.worker.min.mjs`, { type: "module" });
@@ -54,12 +53,11 @@ async function load(): Promise<Reader> {
     import(/* @vite-ignore */ `${PDF_READER}pdf.min.mjs`) as Promise<Pdfjs>,
     startWorker(),
   ]);
-  // Draws the pages beside this one's own work, where the browser can.
+  // Renders pages off the main thread where the browser supports it.
   pdfjs.GlobalWorkerOptions.rendererSrc = `${PDF_READER}pdf.renderer.min.mjs`;
   return { pdfjs, worker: new pdfjs.PDFWorker({ port }) };
 }
 
-/** PDF.js and its worker, from their own folder on this server. */
 export function startReader(): Promise<Reader> {
   reader ??= load().catch((error: unknown) => {
     reader = undefined;
@@ -69,10 +67,8 @@ export function startReader(): Promise<Reader> {
 }
 
 export type PageSize = { width: number; height: number };
-/** A PDF, and the size of its first page. */
 export type OpenPdf = { pdf: Pdf; first: PageSize };
 
-/** The PDF opened last, for when someone comes back to it. */
 let last: { url: string; opened: Promise<OpenPdf>; way: AbortController } | undefined;
 
 function forget(): void {
@@ -81,7 +77,6 @@ function forget(): void {
 }
 onForget(forget);
 
-/** Opens the PDF at `url`, of which `parts` has what came of it so far. */
 export function openPdf(url: string, parts: FileParts): Promise<OpenPdf> {
   if (last?.url === url) {
     note("opened a pdf", { again: true });
@@ -107,7 +102,7 @@ export function openPdf(url: string, parts: FileParts): Promise<OpenPdf> {
       cMapPacked: true,
       standardFontDataUrl: PDF_READER,
       wasmUrl: PDF_READER,
-      // The page's policy lets no WebAssembly run; the same decoders are there as scripts.
+      // The page's Content-Security-Policy allows no WebAssembly; PDF.js has the same decoders as scripts.
       useWasm: false,
       disableAutoFetch: true,
       disableStream: true,
@@ -140,13 +135,11 @@ export function openPdf(url: string, parts: FileParts): Promise<OpenPdf> {
   return opened;
 }
 
-/** Why a PDF doesn't open, in words for its reader. */
 export const whyNot = (error: unknown): string =>
   error instanceof Error && error.name === "PasswordException"
     ? "It needs a password, which you can type in another app."
     : "It couldn’t be read here.";
 
-/** Lays the text of `page` over it, clear, so that it can be selected. */
 export async function layText(page: PdfPage, container: HTMLElement): Promise<void> {
   const { pdfjs } = await startReader();
   await new pdfjs.TextLayer({
@@ -167,7 +160,6 @@ const isLink = (one: unknown): one is { url: string; rect: [number, number, numb
   "rect" in one &&
   Array.isArray(one.rect);
 
-/** The links of `page` to elsewhere, each in parts of its width and height. */
 export async function linksOf(page: PdfPage): Promise<Array<PdfLink>> {
   const viewport = page.getViewport({ scale: 1 });
   const annotations: Array<unknown> = await page.getAnnotations();

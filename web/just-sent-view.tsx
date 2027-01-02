@@ -13,7 +13,6 @@ import { isStarting } from "./starting.ts";
 
 type Refresh = () => Promise<void>;
 
-/** What they asked about their threads, answered. */
 export function Answers({
   saying,
   agents,
@@ -97,7 +96,6 @@ function Answer({
   );
 }
 
-/** Sends what went to the wrong thread elsewhere, or takes it back. */
 export function ChangeSent({
   saying,
   agents,

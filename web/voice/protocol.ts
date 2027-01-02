@@ -2,7 +2,6 @@
  * Adapted from badlogic/pi-roam-voice (MIT License).
  */
 
-/** Commands the browser sends over the pi-speech voice room WebSocket. */
 export type RoomCommand =
   | { type: "reset" }
   | { type: "vad"; silence: number }
@@ -20,7 +19,6 @@ export function sendMicrophone(socket: Pick<WebSocket, "send">, pcm: Int16Array)
   }
 }
 
-/** Parts of one speakable sentence, each within the Worker's UTF-16 limit. */
 export function* speechParts(text: string): Generator<string> {
   for (let at = 0; at < text.length;) {
     let end = at + MAX_SPEAK_TEXT;
@@ -67,7 +65,7 @@ export const AGENT_AUDIO = 1;
 export const HUMAN_AUDIO = 2;
 export const HUMAN_RATE = 16_000;
 
-/** Parses a pi-speech binary room frame: kind(1), len(1), ASCII id(len), optional pad byte, PCM16LE mono. */
+// A pi-speech binary room frame: kind(1), len(1), ASCII id(len), optional pad byte, PCM16LE mono.
 export function parseRoomFrame(
   frame: Uint8Array,
 ): { kind: number; id: string; pcm: Uint8Array } | undefined {

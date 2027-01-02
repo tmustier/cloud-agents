@@ -19,7 +19,7 @@ export type AudioOutput = {
 
 const WORN = /head ?phones?|ear ?phones?|headset|ear ?buds?|airpods|in-ear|kopfh[oö]rer/i;
 
-/** Disables browser AEC on worn headphones/earphones where Chrome's canceller otherwise suppresses barge-in. */
+// On headphones Chrome's echo canceller suppresses speech that interrupts playback.
 export function echoCancellationFor(devices: ReadonlyArray<AudioOutput>): boolean {
   const outputs = devices.filter((device) => device.kind === "audiooutput");
   const used = outputs.find((device) => device.deviceId === "default") ?? outputs[0];

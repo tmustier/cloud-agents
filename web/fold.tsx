@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { ChevronIcon } from "./icons.tsx";
 import { revealed } from "./reveal.ts";
 
-/** A line that opens to what it stands for. */
 export function Fold({
   title,
   sign,
@@ -14,10 +13,8 @@ export function Fold({
 }: {
   title: ReactNode;
   sign?: ReactNode;
-  /** The first words of what is in it, in sight while it is closed. */
   preview?: string;
   note?: ReactNode;
-  /** The message in it that a link names. */
   target?: string | undefined;
   children: ReactNode;
 }) {

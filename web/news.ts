@@ -2,7 +2,6 @@ import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { currentTrees, familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { canWait } from "../clients/pi-roam/shared/later.ts";
 
-/** The agents other than `id` that have something new for the person: those that wait for them first, then last active first. */
 export function withNews(
   agents: ReadonlyArray<AgentRow>,
   id: string,

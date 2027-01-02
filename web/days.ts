@@ -7,7 +7,6 @@ const dayAndClock = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
 });
 
-/** The time of day, with its date when that is not today. */
 export function timeOf(at: number): string {
   const isToday = new Date(at).toDateString() === new Date().toDateString();
   return (isToday ? clock : dayAndClock).format(at);
@@ -32,7 +31,6 @@ function dayBounds(now: Date) {
   return bounds;
 }
 
-/** The heading that something from `at` goes under. */
 export function dayOf(at: number, now: Date): string {
   const { today, yesterday, week } = dayBounds(now);
   return at >= today

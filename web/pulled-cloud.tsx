@@ -13,12 +13,9 @@ const NOTICES_PX = 14;
 const HOLDS_PX = 68;
 const LETS_GO_PX = 48;
 const TAUT_PX = 170;
-/** In how many steps it gets there, each of which the transition of `.leans` smooths. */
 const LEANS = 10;
-/** The cloud as page.css and `Cloud` draw it, and how large it is once it holds the heading. */
 const CLOUD = { width: 84, height: 71 };
 const HOLDING = 0.92;
-/** How far from the start of a heading the cloud takes hold of it: in its middle, where that leaves the cloud room. */
 const IN_PX = { least: 30, most: 46 };
 // agent-default (not a user rule): 2027-01-01 — how long the heading takes back to its place once the cloud lets go.
 const DROPS_MS = 240;
@@ -27,14 +24,12 @@ type Place = { readonly x: number; readonly y: number; readonly size: number };
 
 const within = (value: number) => Math.min(1, Math.max(0, value));
 
-/** `x` and `y` are where the middle of its foot is. */
 const transformAt = ({ x, y, size }: Place) =>
   `translate(${x - CLOUD.width / 2}px, ${y - CLOUD.height}px) scale(${size})`;
 
 const transformOf = (element: Element | null) =>
   new DOMMatrix(element === null ? undefined : getComputedStyle(element).transform);
 
-/** Where the cloud of the bar is, seen from `origin`, where there is one. */
 function homeOf(list: HTMLElement, origin: DOMRect): Place | undefined {
   const home = list.closest(".list")?.querySelector("[data-cloud-home]")?.getBoundingClientRect();
   if (home === undefined || home.width === 0) {
@@ -50,7 +45,6 @@ function homeOf(list: HTMLElement, origin: DOMRect): Place | undefined {
 
 let brush: CanvasRenderingContext2D | null | undefined;
 
-/** How far under the top of its line a font begins the letters of `text`. */
 function aboveLetters(text: string, font: string): number {
   brush ??= document.createElement("canvas").getContext("2d");
   if (brush === null) {
@@ -61,11 +55,9 @@ function aboveLetters(text: string, font: string): number {
   return fontBoundingBoxAscent - actualBoundingBoxAscent;
 }
 
-/** The further the list is pulled, from 0 to 1, the further back the cloud that holds it leans. */
 const leanAt = (taut: number) =>
   `rotate(${(4 + 4 * taut).toFixed(1)}deg) scale(${(1 - 0.015 * taut).toFixed(4)}, ${(1.02 + 0.035 * taut).toFixed(4)})`;
 
-/** Where in the list the cloud takes hold: the top of the first heading's letters, or the edge of a list without any. */
 function gripOf(heading: HTMLElement | null, pulled: number, origin: DOMRect): Place {
   if (heading === null) {
     return { x: origin.width / 2, y: 0, size: HOLDING };
@@ -90,7 +82,6 @@ const Drop = () => (
   </i>
 );
 
-/** The cloud as it holds the first heading. It is in the list, as what is beside it comes after a finger on an iPhone. */
 export function TuggingCloud() {
   return (
     <div className="tugging" aria-hidden="true">
@@ -113,17 +104,11 @@ export function TuggingCloud() {
   );
 }
 
-/**
- * What the cloud does about a list that is pulled down. It `rests` in the bar, is `startled` there once the list is on
- * its way, `waits` with its eyes on it, `chases` it, `tugs` it back up by its heading, and goes `home`.
- */
 type Doing = "rests" | "startled" | "waits" | "chases" | "tugs" | "home";
 
-/**
- * The cloud over a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. On a phone it is that
- * of the bar. At the heading the list's `TuggingCloud` takes its place, as what is in the list stays under a finger
- * also while the page is busy; all else it does in its own time, whatever the finger does, for the same reason.
- */
+// On an iPhone a list bounces past its top with a negative `scrollTop`, and what is in the list stays under the finger
+// even while the page is busy. So the cloud that holds the heading is drawn inside the list, and the rest of the
+// animation runs on its own time, whatever the finger does.
 export function PulledCloud({
   scroller,
   mood: atRest,
@@ -147,7 +132,7 @@ export function PulledCloud({
     const screen = place.closest(".list");
     let doing: Doing = "rests";
     let pulled = 0;
-    // A mouse or a trackpad doesn't say when it lets go.
+    // Scrolling with a mouse or a trackpad fires no event on release.
     let isHeld = true;
     let letGoAt = 0;
     let heading: HTMLElement | null = null;
@@ -168,7 +153,6 @@ export function PulledCloud({
       }
     };
     const isTaut = () => isHeld && pulled >= (doing === "waits" ? HOLDS_PX : LETS_GO_PX);
-    /** How far down the list still is, which is less than it is pulled once the cloud has won some of it. */
     const down = () => Math.max(0, pulled - (hauling?.lifted() ?? 0));
     const measure = () => {
       const origin = place.getBoundingClientRect();
@@ -183,7 +167,6 @@ export function PulledCloud({
       }
       place.style.transform = "";
     };
-    /** What it does next once `animation` is over, unless it does something else by then. */
     const then = (animation: Animation, next: () => void) => {
       moving = animation;
       animation.addEventListener("finish", () => {
@@ -221,7 +204,7 @@ export function PulledCloud({
     const lean = () => {
       const taut = within((down() - HOLDS_PX) / (TAUT_PX - HOLDS_PX));
       const next = leanAt(Math.round(taut * LEANS) / LEANS);
-      // Not a custom property: what is in it would inherit that, and WebKit then works out each of its animations anew.
+      // Not a custom property: descendants would inherit it, and WebKit then recomputes each of their animations.
       if (next !== leaning) {
         leaning = next;
         leans.style.transform = next;
@@ -246,7 +229,6 @@ export function PulledCloud({
         watching = requestAnimationFrame(watch);
       }
     };
-    /** Takes the list from the finger where the cloud has it by now. */
     const takeList = (since: number) => {
       cancelAnimationFrame(watching);
       const lifted = hauling?.lifted() ?? 0;
@@ -311,7 +293,6 @@ export function PulledCloud({
         look();
       });
     };
-    /** Goes by where the list is and whether it is held. */
     const look = () => {
       switch (doing) {
         case "rests":

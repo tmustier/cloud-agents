@@ -5,7 +5,6 @@ export type VoiceTask = (text: string, reply: Reply, signal: AbortSignal) => Pro
 
 export type VoiceReplyPhase = "idle" | "waiting" | "active";
 
-/** Follows committed agent speech for this call's messages, including steers answered together. */
 export class VoiceReplies {
   #pending = new Map<string, Reply>();
   #active: { key: string; reply: Reply } | undefined;

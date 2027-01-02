@@ -22,7 +22,6 @@ const NAMED: ReadonlyMap<string, string> = new Map([
   ["PageDown", "\u001B[6~"],
 ]);
 
-/** A letter typed with Control, or the text as it is where that means nothing. */
 export function withControl(text: string): string {
   const code = text.toUpperCase().charCodeAt(0);
   return text.length === 1 && code >= 64 && code <= 95 ? String.fromCharCode(code - 64) : text;
@@ -30,7 +29,6 @@ export function withControl(text: string): string {
 
 type Pressed = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
 
-/** What a key types, or undefined for one that is left to the browser. */
 export function typed(event: Pressed, isApplication: boolean): string | undefined {
   const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
   if (metaKey || (ctrlKey && shiftKey)) {
@@ -50,16 +48,13 @@ export function typed(event: Pressed, isApplication: boolean): string | undefine
   return `${altKey ? "\u001B" : ""}${ctrlKey ? withControl(named) : named}`;
 }
 
-/**
- * Text as a paste. A program that asked for it is told where the paste begins and ends, and what is pasted must not
- * end it by itself and go on as if typed.
- */
+// Bracketed paste: a program that enabled it gets markers around the paste, and escapes are removed so that the pasted
+// text can't end the paste itself.
 export function pasted(text: string, isBracketed: boolean): string {
   const lines = text.replaceAll("\u001B", "").replaceAll(/\r?\n/g, "\r");
   return isBracketed ? `\u001B[200~${lines}\u001B[201~` : lines;
 }
 
-/** Turns of the wheel over the middle of the screen, for a program that follows the mouse. */
 export function wheel(
   lines: number,
   { cols, rows }: { cols: number; rows: number },

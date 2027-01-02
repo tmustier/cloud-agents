@@ -82,7 +82,7 @@ export class SpeechPlayback {
     return context;
   }
 
-  /** Creates and unlocks AudioContext inside a tap gesture so iOS Safari allows later playback. */
+  // iOS Safari allows later playback only for an AudioContext created and resumed inside a tap.
   unlock(): void {
     if (this.#phase === "stopped") {
       return;

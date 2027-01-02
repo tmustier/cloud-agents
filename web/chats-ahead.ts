@@ -24,10 +24,6 @@ function rankOf(agent: AgentRow): number {
   return agent.pinned === true ? 3 : 4;
 }
 
-/**
- * The chats to have ready: the likeliest next ones, then those on screen. One that is at work changes at every step,
- * so it is fetched once per request rather than at each update until it asks, goes unread or settles.
- */
 export function chatsAhead(
   agents: ReadonlyArray<AgentRow>,
   selected: string | undefined,
@@ -58,7 +54,6 @@ export function chatsAhead(
   ];
 }
 
-/** The agents whose rows are in view, from the top. */
 function shownIn(list: HTMLElement): Array<string> {
   const { top, bottom } = list.getBoundingClientRect();
   const rows = list.querySelectorAll<HTMLElement>("a[data-agent]");
@@ -66,7 +61,6 @@ function shownIn(list: HTMLElement): Array<string> {
   if (count === 0) {
     return [];
   }
-  // Rows are ordered top-to-bottom in the list scroller; binary search for the first row reaching `top`.
   let lo = 0;
   let hi = count;
   while (lo < hi) {
@@ -95,7 +89,6 @@ function shownIn(list: HTMLElement): Array<string> {
   return visible;
 }
 
-/** Has chats ready before one of them is opened. */
 export function useChatsAhead(
   agents: ReadonlyArray<AgentRow> | undefined,
   selected: string | undefined,

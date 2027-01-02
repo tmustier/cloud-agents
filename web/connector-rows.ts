@@ -1,11 +1,9 @@
 import type { Connector, ConnectorStatusRow } from "../src/connector-policy.ts";
 
-/** After a change only GET /connectors knows how many tools that access allows. */
 export type Connection =
   | ConnectorStatusRow
   | Omit<ConnectorStatusRow, "tools" | "offered" | "approval">;
 
-/** Whether it stands among your connections, also when it is not signed in yet; a built-in one only once it is. */
 export const isListed = (row: Connection): boolean =>
   row.state !== "not connected" || row.added !== undefined;
 

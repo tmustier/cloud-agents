@@ -21,7 +21,6 @@ import type { EditableMail, MailEdit } from "../src/mail-edit.ts";
 import { LetterHtml, linkOf, pasted, tellLinks, wholeLink, wordAt } from "./letter-html.ts";
 import type { LetterText } from "./letter-html.ts";
 
-/** An email as it stands in the fields of its card. */
 export type Letter = { to: string; cc: string; bcc: string; subject?: string; text: LetterText };
 
 const HEAD = [
@@ -50,7 +49,6 @@ export const editOf = ({ to, cc, bcc, subject, text }: Letter): MailEdit => ({
 // Browsers without `field-sizing` take the height from the number of rows; a phone fits about 28 letters in one.
 const rowsOf = (text: string): number => Math.max(1, Math.ceil(text.length / 28));
 
-/** An email on a small screen, to look over; it opens at a touch, to read all of it and to write in. */
 export function LetterPreview({
   letter,
   from,
@@ -59,7 +57,6 @@ export function LetterPreview({
 }: {
   letter: Letter;
   from: string | undefined;
-  /** A line for each file. */
   attached: string | undefined;
   onOpen: () => void;
 }) {
@@ -97,7 +94,6 @@ function Files({ names }: { names: string | undefined }) {
   );
 }
 
-/** The email itself, to read and to write in. */
 export function LetterEditor({
   letter,
   title,
@@ -112,13 +108,9 @@ export function LetterEditor({
   letter: Letter;
   title: string;
   from: string | undefined;
-  /** A line for each file. */
   attached: string | undefined;
-  /** Whether only the beginning of its text shows, which opens at a touch. */
   isCut: boolean;
-  /** Where the formatting buttons go; without it they stay at the end of the text. */
   tools: Element | null;
-  /** Tells at once what was written last, which else waits for a pause. */
   settle: RefObject<(() => void) | null>;
   onOpen: () => void;
   onChange: (letter: Letter) => void;
@@ -203,10 +195,10 @@ const COMMANDS = [
   ["insertUnorderedList", "List", FormatListBulletedIcon],
 ] as const;
 
-// Every browser has it, and nothing else formats a selection so that undo takes it back.
+// Deprecated but supported everywhere, and the only way to format a selection so that undo reverts it.
 const command = (name: string, value?: string) => document.execCommand(name, false, value);
 
-/** The selection stays where it is, and an iPhone's keyboard open. */
+// Preventing the default keeps the selection, and keeps an iPhone's keyboard open.
 const KEEPS_FOCUS = {
   onPointerDown: (event: PointerEvent) => event.preventDefault(),
   onMouseDown: (event: MouseEvent) => event.preventDefault(),
@@ -214,7 +206,6 @@ const KEEPS_FOCUS = {
 
 const isOn = (name: string) => document.queryCommandState(name);
 
-/** Shows which words get the address while the cursor is in its field, in browsers that can. */
 const showChosen = (range?: Range) => {
   if (!("highlights" in CSS)) {
     return;
@@ -226,13 +217,12 @@ const showChosen = (range?: Range) => {
   }
 };
 
-/** Brings the line that is written in, or that gets a link, between the head of the card and what is below the text. */
 const showLine = (scroller: Element | null | undefined, range: Range | undefined) => {
   if (!scroller || range === undefined || !scroller.contains(range.startContainer)) {
     return;
   }
   const line = range.getBoundingClientRect();
-  // An empty line has no box of its own.
+  // A range on an empty line has an empty bounding box.
   const at = line.height > 0 ? line : range.startContainer.parentElement?.getBoundingClientRect();
   const seen = scroller.getBoundingClientRect();
   const below = (at?.bottom ?? 0) + SPARE_BELOW - seen.bottom;
@@ -251,14 +241,12 @@ const linkAt = (node: Node | null, offset: number): HTMLAnchorElement | null => 
   return (at?.nodeName === "A" ? at.firstChild : at)?.parentElement?.closest("a") ?? null;
 };
 
-/** The link that `range` is in, or that it ends in, as a browser can put its start before one. */
+// A browser can put a range's start just before the link it selects.
 const linkIn = (range: Range): HTMLAnchorElement | null =>
   linkAt(range.startContainer, range.startOffset) ?? linkAt(range.endContainer, range.endOffset);
 
-/** A link while it is made. */
 type Linking = {
   address: string;
-  /** The words of the email that get it; undefined where `words` are to be put in. */
   over: string | undefined;
   words: string;
   isNew: boolean;
@@ -277,7 +265,6 @@ const paste = (event: ClipboardEvent) => {
   }
 };
 
-/** Enter goes to the next line, not past the gap of a new paragraph; twice looks like one. */
 const breakLine = (event: InputEvent) => {
   const node = document.getSelection()?.anchorNode ?? null;
   const block = node?.parentElement?.closest("li, blockquote, h1, h2, h3, h4, div, p");
@@ -305,18 +292,15 @@ function LetterBody({
   onChange?: (text: LetterText) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  // What is written stays in the page's own nodes; it is only read from there.
   const [source] = useState(() => new LetterHtml(text));
   const untouched = useRef<string>(undefined);
   const hasChanged = useRef(false);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   const range = useRef<Range>(undefined);
-  /** Where the cursor was before a word or a link around it was chosen. */
   const cursor = useRef<Range>(undefined);
   const [isWriting, setWriting] = useState(false);
   const [on, setOn] = useState<ReadonlySet<string>>(new Set());
   const [link, setLink] = useState<Linking>();
-  /** Where the link leads that the cursor is in. */
   const [address, setAddress] = useState<string>();
   useLayoutEffect(() => {
     const { current } = root;
@@ -337,7 +321,6 @@ function LetterBody({
     current?.addEventListener("beforeinput", breakLine);
     return () => current?.removeEventListener("beforeinput", breakLine);
   }, [isCut]);
-  /** Keeps what is chosen in the text for when a press takes the focus; undefined while nothing there is. */
   const remember = useCallback(() => {
     const selection = document.getSelection();
     if (
@@ -360,7 +343,7 @@ function LetterBody({
         const present = linkIn(selection.getRangeAt(0));
         const isLink = present !== null;
         setAddress(present?.getAttribute("href") ?? undefined);
-        // A link is underlined by itself.
+        // queryCommandState reports a link as underlined.
         const names = COMMANDS.flatMap(([name]) =>
           isOn(name) && !(isLink && name === "underline") ? [name] : [],
         );
@@ -372,7 +355,7 @@ function LetterBody({
       }
     };
     document.addEventListener("selectionchange", follow);
-    // A phone's keyboard comes up over the line that was pressed.
+    // A phone's keyboard can cover the line that was pressed.
     const scroller = root.current?.closest(".approval-rest");
     const resized = new ResizeObserver(() => showLine(scroller, range.current));
     if (scroller) {
@@ -393,7 +376,6 @@ function LetterBody({
       onChange?.(hasChanged.current ? now : source.text);
     }
   };
-  /** To read all of the email for each letter would hold up the next one. */
   const readSoon = () => {
     if (hasChanged.current) {
       clearTimeout(pause.current);
@@ -416,7 +398,6 @@ function LetterBody({
       selection.addRange(range.current);
     }
   };
-  /** Chooses the whole link that the cursor is in. */
   const chooseLink = () => {
     const present = range.current === undefined ? null : linkIn(range.current);
     if (present !== null && root.current !== null) {
@@ -475,9 +456,8 @@ function LetterBody({
     setAddress(to);
     read();
   };
-  /** Takes the address that was copied elsewhere, and where the words are chosen already, that is all there is to do. */
   const pasteLink = async ({ over }: Linking) => {
-    // Someone who doesn't let the page read it still has the keyboard's own paste.
+    // When clipboard access is refused, the keyboard's own paste still works.
     const copied = (await navigator.clipboard.readText().catch(() => "")).trim();
     if (over !== undefined && linkOf(copied) !== undefined) {
       makeLink(copied);
@@ -561,7 +541,7 @@ function LetterBody({
       }}
       onBlur={(event) => {
         readNow();
-        // On an iPhone a press on a button takes the focus from the address and gives it to nothing.
+        // On an iPhone, pressing a button moves the focus from the address field to nothing.
         if (link === undefined && !event.currentTarget.contains(event.relatedTarget)) {
           setWriting(false);
         }
@@ -586,7 +566,6 @@ function LetterBody({
   );
 }
 
-/** Asks where a link leads, in place of the formatting buttons, so that its words stay in sight above. */
 function LinkForm({
   link,
   onChange,
@@ -658,7 +637,7 @@ function LinkForm({
             type="text"
             inputMode="url"
             enterKeyHint="done"
-            // An iPhone offers the owner's home for what is called an address.
+            // iOS autofill offers a home address for a field named "address".
             autoComplete="off"
             autoCapitalize="none"
             autoCorrect="off"

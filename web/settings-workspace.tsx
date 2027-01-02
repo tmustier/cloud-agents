@@ -17,7 +17,6 @@ const ID = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const ONLY_OWNER = "Only the member who started it.";
 const EMAIL = /^[^\s@,]+@[^\s@,]+$/;
 
-/** The people of this deployment and how their new agents are shared. Admins change both. */
 export function Members({ workspace: read }: { workspace: Answered<Workspace> }) {
   const { value: workspace } = read;
   const isAdmin = workspace?.me.role === "admin";
@@ -105,7 +104,6 @@ function keepMember({ owner, displayName, role, email, disabledAt }: UserRecord)
   void answers.workspace.refresh();
 }
 
-/** Lets a member out, or in again. */
 function Access({ member, isMe }: { member: Member; isMe: boolean }) {
   if (member.primary || isMe) {
     return null;
@@ -131,7 +129,6 @@ function Access({ member, isMe }: { member: Member; isMe: boolean }) {
   );
 }
 
-/** Who can open the agents that members start from now on. */
 function NewAgents({ workspace, isAdmin }: { workspace: Workspace; isAdmin: boolean }) {
   const sharing = useAction();
   const [picked, pick] = useState<Sharing>();
@@ -189,7 +186,6 @@ function NewAgents({ workspace, isAdmin }: { workspace: Workspace; isAdmin: bool
   );
 }
 
-/** Adds a member, or changes `member`. */
 function MemberForm({
   member,
   taken = new Set(),

@@ -31,7 +31,6 @@ type TextFile = Extract<OpenedFile, { kind: "text" }>;
 
 const BLOCKS = "[data-line], tr, p, li, h1, h2, h3, h4, h5, h6, blockquote, pre";
 
-/** A file in the page, with a way back whatever it is; one with text can be commented on. */
 export function FileView({
   agent,
   id,
@@ -40,9 +39,7 @@ export function FileView({
 }: {
   agent: string;
   id: string;
-  /** Another member's agent, through whom its files are read. */
   shared: string | undefined;
-  /** Undefined for a reader who can't write to the agent. */
   comments: FileComments | undefined;
 }) {
   const { value: file, problem } = useReadFor(id, (signal) => openFile(id, shared, signal), {
@@ -154,7 +151,6 @@ function Drawn({
   }
 }
 
-/** A file that this page can't draw, for another app. */
 function Elsewhere({
   file,
   saving,
@@ -259,7 +255,6 @@ function whole(element: Element): Range {
   return range;
 }
 
-/** What a comment on `place` quotes, and where it is: `said` is how the page writes it. */
 function aboutPlace(
   { name, look, first }: TextFile,
   body: Element,
@@ -281,7 +276,6 @@ function aboutPlace(
 
 const AnswerLink = answerComponents.link;
 
-/** A link to another file or a place in this one leads nowhere here. */
 function Link(props: MarkdownLinkProps) {
   const { target, children } = props;
   const leadsNowhere = target.kind === "local" && !AGENT_PATH.test(target.raw);
@@ -349,7 +343,6 @@ const Look = memo(function Look({ look, first }: { look: FileLook; first: number
   ));
 });
 
-/** `html` as `web/office.ts` leaves it: without anything that runs or loads. */
 function Document({ html }: { html: string }) {
   return (
     <div className="answer">
@@ -358,7 +351,6 @@ function Document({ html }: { html: string }) {
   );
 }
 
-/** A spreadsheet's sheet, with the letters and numbers that its cells go by. */
 function Sheet({ sheet: { name, columns, rows, isCut } }: { sheet: SheetLook }) {
   return (
     <section>

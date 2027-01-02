@@ -31,7 +31,7 @@ function Field({
   return (
     <>
       {kind === "password" && (
-        // An iPhone puts the user name into the text field before a password, which may be another one of the card.
+        // iOS autofill puts the user name into the text field before a password field, which may be a different field of the card.
         <span className="sr-only" aria-hidden="true">
           <input autoComplete="username" tabIndex={-1} />
         </span>
@@ -57,10 +57,6 @@ function Field({
   );
 }
 
-/**
- * What a page in the agent's Chrome wants. Passwords and codes go to the Worker's store by themselves, for one use on
- * that page's site: the agent's answer only names them.
- */
 export function FillCard(props: AskCardOf<FillsAsk>) {
   const { agent, ask } = props;
   const onSaved = useAnswered(props);
@@ -68,7 +64,6 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
   const [values, setValues] = useState<ReadonlyArray<string>>(() =>
     fields.map(({ value }) => value ?? ""),
   );
-  /** What was handed over, for when only the answer that says so has to be sent once more. */
   const given = useRef<string>(undefined);
   const [once] = useState(() => crypto.randomUUID());
   const hides = fields.some(isHidden);

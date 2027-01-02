@@ -17,7 +17,6 @@ const SETTLE_MS = 180;
 // agent-default (not a user rule): 2026-12-31 — how long Android vibrates as a row is picked up.
 const PICK_UP_VIBRATE_MS = 10;
 
-/** The link of the row a press on `target` would pick up, among the rows of `list`. */
 function linkOf(list: HTMLElement, target: Element): HTMLElement | undefined {
   const item = target.closest("li");
   if (item?.parentElement !== list || target.closest(".behind, button") !== null) {
@@ -27,23 +26,17 @@ function linkOf(list: HTMLElement, target: Element): HTMLElement | undefined {
   return link?.contains(target) === true ? link : undefined;
 }
 
-/** Whether a finger on `target` is on a row that it can pick up, which leaves it no time to swipe after that. */
 export const picksUp = (target: Element): boolean => {
   const list = target.closest<HTMLElement>("[data-reorder]");
   return list !== null && list.children.length > 1 && linkOf(list, target) !== undefined;
 };
 
-/** The ids in `order` with the one at `from` put at `to`. */
 function moved(order: ReadonlyArray<string>, from: number, to: number): Array<string> {
   const next = order.toSpliced(from, 1);
   const id = order[from];
   return id === undefined ? next : next.toSpliced(to, 0, id);
 }
 
-/**
- * Lets the rows of a list be put in another order: a finger rests on one to pick it up, a mouse drags it straight away,
- * and the others make room where it goes. They show in the new order at once, and in the one `save` makes from then on.
- */
 export function useRowOrder(
   nodes: ReadonlyArray<AgentNode>,
   isOn: boolean,
@@ -192,7 +185,7 @@ export function useRowOrder(
         if (!isLifted || dragged === null) {
           return;
         }
-        // The click that comes after a lost lift is the next press's, or a tap's that was heard late.
+        // The click after a lost pointerup belongs to the next press, or to a tap whose events arrived late.
         if (how !== "lost") {
           spendClick();
         }
@@ -269,7 +262,7 @@ export function useRowOrder(
         },
         heard,
       );
-      // iOS at times says nothing of a lift; the next press tells of it.
+      // iOS sometimes fires no pointerup; the next pointerdown shows that the finger lifted.
       window.addEventListener(
         "pointerdown",
         (next) => {
@@ -316,7 +309,7 @@ export function useRowOrder(
         event.preventDefault();
       }
     };
-    // Android shows a menu for the link under a resting finger.
+    // Android shows a context menu for a link under a resting finger.
     const menu = (event: Event) => {
       if (press !== undefined && !press.signal.aborted && !isMousePress) {
         event.preventDefault();

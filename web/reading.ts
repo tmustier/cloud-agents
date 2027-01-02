@@ -13,7 +13,6 @@ ownerSignal.addEventListener(
   { once: true },
 );
 
-/** The call needs the chat's answers even in another tab, until all overlapping calls lose the microphone. */
 export function readDuringCall(signal: AbortSignal): void {
   if (signal.aborted || ownerSignal.aborted || activeCalls.has(signal)) {
     return;
@@ -34,12 +33,10 @@ export function readDuringCall(signal: AbortSignal): void {
   }
 }
 
-/** Whether to start new work now, including in a hidden tab for the parts a call uses. */
 export function isReading(throughCalls = false): boolean {
   return page.isReading(throughCalls && calling());
 }
 
-/** Starts once per stretch of reading. Aborts and cleans up synchronously on departure, before the browser can freeze the page. */
 export function whileReading(
   start: (signal: AbortSignal) => void | (() => void),
   {

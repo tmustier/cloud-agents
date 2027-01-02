@@ -36,13 +36,8 @@ export type PendingAnswer = {
   readonly at: number;
 };
 
-/** How long a press can be taken back, and until when. */
 export type HeldFor = { readonly ms: number; readonly until: number };
 
-/**
- * Holds incoming list snapshots while the user has a pointer pressed or a row swipe active,
- * flushing on release only if an update actually arrived during the gesture.
- */
 export class InteractionGate<T> {
   private pressed = false;
   private swiping = false;
@@ -67,7 +62,6 @@ export class InteractionGate<T> {
 
   getSnapshot = (): T => this.shown;
 
-  /** What to render straight from incoming props, without waiting for a second, synchronous commit. */
   showing(next: T): T {
     return this.pressed || this.swiping ? this.shown : next;
   }
@@ -141,7 +135,6 @@ const EASE_OUT_CUBIC = "cubic-bezier(0.33, 1, 0.68, 1)";
 const EASE_OUT_BACK = "cubic-bezier(0.2, 1.37, 0.4, 1)";
 const ARRIVAL_CLEAR_MS = 1150;
 
-/** Marks an agent as working right when its owner replies or answers, preserving pending approvals. */
 export function asWorking(agent: AgentRow, at?: number): AgentRow {
   const isAlreadyBusy = agent.status === "running" || agent.status === "waiting_approval";
   const hasApproval = agent.pendingApprovals > 0 || agent.needsYou === "approval";
@@ -167,10 +160,6 @@ export function asWorking(agent: AgentRow, at?: number): AgentRow {
   };
 }
 
-/**
- * Applies answered questions that are in their undo window or in flight so the list switches to
- * working immediately, and stops applying once the server drops those questions.
- */
 export function applyPendingAnswers(
   agents: ReadonlyArray<AgentRow>,
   answers: ReadonlyArray<PendingAnswer>,
@@ -217,10 +206,6 @@ export function applyPendingAnswers(
   return changed ? next : agents;
 }
 
-/**
- * Applies decided calls ahead of the list's next poll. An agent with none left to decide no longer needs its owner:
- * it rests while the last of them can be taken back, and works again once they are sent.
- */
 export function applyDecisions(
   agents: ReadonlyArray<AgentRow>,
   waiting: ReadonlyArray<Approval>,
@@ -266,7 +251,6 @@ export function applyDecisions(
   });
 }
 
-/** Applies an open chat's live busy state ahead of the list's next poll without dropping pending approvals. */
 export function applyLiveBusy(
   agents: ReadonlyArray<AgentRow>,
   live: LiveBusy | undefined,
@@ -315,7 +299,6 @@ export function applyLiveBusy(
   return changed ? next : agents;
 }
 
-/** Which semantic arrival wash to show for an agent whose state changed, or undefined for calm/routine moves. */
 export function classifyArrival(
   prevSection: SectionName | undefined,
   nextSection: SectionName,
@@ -347,7 +330,6 @@ export function classifyArrival(
   return undefined;
 }
 
-/** Scroll adjustment that keeps visible stable rows anchored when sections change height above the viewport. */
 export function computeScrollCompensation(
   scrollerTop: number,
   scrollTop: number,
@@ -373,7 +355,6 @@ export function computeScrollCompensation(
   return anchor === undefined ? 0 : anchor.next.relTop - anchor.prev.relTop;
 }
 
-/** How a tracked sidebar element should move from its previous position to its new one. */
 export function computeRowMotion(
   prevRelTop: number | undefined,
   nextRelTop: number,
@@ -409,7 +390,6 @@ type GhostSpec = {
   readonly relLeft: number;
   readonly width: number;
   readonly height: number;
-  /** The folded section that the row goes into. */
   readonly into: SectionName | undefined;
 };
 
@@ -484,10 +464,6 @@ function isSwipingRow(element: HTMLElement): boolean {
   return link !== null && link.style.translate !== "";
 }
 
-/**
- * Captures live sidebar item geometry immediately before each React commit and animates cross-section
- * glides, displaced siblings, exiting ghosts, scroll anchoring, and semantic arrival washes.
- */
 const VIEW_BUFFER_PX = 650;
 
 function visibleRange(
@@ -855,7 +831,6 @@ export class FlipScope extends Component<FlipScopeProps> {
       const layer = document.createElement("div");
       layer.className = "ghosts";
       if (specs.length > 0) {
-        // Rows that leave from below the new end of the list would else lengthen it, and bring up a scrollbar.
         layer.style.height = `${scroller.scrollHeight}px`;
         scroller.prepend(layer);
         this.ghostLayers.add(layer);

@@ -8,10 +8,6 @@ const meet = (one: Span, other: Span): boolean =>
 // agent-default (not a user rule): 2026-12-30 — how far neighbours overlap, in pixels, as rounding leaves a hairline between them.
 const OVERLAP = 1;
 
-/**
- * How far each of `runs` can go one way, within `sheet`: back to halfway from those it faces on the cross-axis, and on
- * right up to them. Sorts indices by cross-axis start so each run only checks overlapping cross-axis intervals.
- */
 function stretched(
   runs: ReadonlyArray<Span>,
   sheet: Span,
@@ -22,7 +18,6 @@ function stretched(
   if (count === 0) {
     return [];
   }
-  // Sort other indices by crossOther.from and track prefix max of crossOther.to so we can binary search / prune.
   const order = Array.from({ length: count }, (_, i) => i).sort(
     (a, b) => (crossOther[a]?.from ?? 0) - (crossOther[b]?.from ?? 0),
   );
@@ -44,7 +39,6 @@ function stretched(
     let { from, to } = sheet;
     const mine = crossMine[index];
     if (mine !== undefined) {
-      // Find upper bound: largest position with starts[pos] < mine.to.
       let lo = 0;
       let hi = count;
       while (lo < hi) {
@@ -79,7 +73,6 @@ function stretched(
   });
 }
 
-/** How far each run of text on `sheet` can reach until it meets its neighbours, none over another's words. */
 export function reachesOf(runs: ReadonlyArray<Box>, sheet: Box): Array<Box> {
   const across = runs.map(({ left, right }) => ({ from: left, to: right }));
   const down = runs.map(({ top, bottom }) => ({ from: top, to: bottom }));
@@ -92,13 +85,11 @@ export function reachesOf(runs: ReadonlyArray<Box>, sheet: Box): Array<Box> {
   });
 }
 
-/** The runs of text in a page's layer. */
 export const runsIn = (layer: ParentNode): Array<HTMLElement> =>
   [...layer.querySelectorAll<HTMLElement>("span")].filter(
     (run) => run.childElementCount === 0 && run.textContent?.trim(),
   );
 
-/** Where the words of a run stand, however far it reaches. */
 export function wordsBox(run: HTMLElement): DOMRect {
   const words = document.createRange();
   words.selectNodeContents(run);
@@ -109,14 +100,11 @@ function layerOf(node: Node | null): Element | null {
   return node?.parentElement?.closest(".textLayer") ?? null;
 }
 
-/**
- * While text in `pages` is being selected, lets each run reach to the next. PDF.js places them one by one, and Safari,
- * with the finger between two of them, takes the page from its start.
- */
+// PDF.js positions each run of text separately, and Safari, with the finger between two runs, selects from the start of
+// the page. So while text is selected each run reaches to the next.
 export function reachWhileSelecting(pages: HTMLElement): () => void {
   const measured = new WeakSet<Element>();
   const measure = (layer: Element) => {
-    // Its text may still be on its way.
     if (measured.has(layer) || layer.childElementCount === 0) {
       return;
     }

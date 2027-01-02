@@ -96,7 +96,6 @@ const FAR = 90;
 const CARRY_MS = 200;
 // agent-default (not a user rule): 2026-12-29 — how much of a swipe a card follows where there is none to go to.
 const STOPPED = 0.25;
-/** How far apart two cards are as one follows the other, as in places.css. */
 const APART_PX = 12;
 const FLIP = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 // agent-default (not a user rule): 2026-12-31 — how far up a card that was settled goes as it leaves, of the height of all cards' room, and for how long; places.css has the next one come forward once it is mostly gone.
@@ -109,18 +108,15 @@ type Way = 1 | -1;
 type Flips = {
   hasBefore: boolean;
   hasAfter: boolean;
-  /** To the card after this one or before it, from where a finger that moved it `by` pixels let go. */
   flip: (way: Way, by?: number) => void;
 };
 
-/** The message box of the card that a part of it is on. */
 const CardReplyContext = createContext({
   answers: new LiveAnswers(),
   hasBox: false,
   reply: () => {},
 });
 
-/** Keeps a skipped form’s local state for Undo or refusal, without saving what was typed anywhere. */
 function useCards(current: Item | undefined) {
   const { presses, sending } = useHeld();
   const [previous, setPrevious] = useState<ReadonlyArray<Item>>([]);
@@ -143,7 +139,6 @@ function useCards(current: Item | undefined) {
   return cards;
 }
 
-/** All that its owner has to look at, one card at a time, and a clear sky once there is nothing left. */
 function FocusViewScreen({
   items,
   agents,
@@ -162,21 +157,14 @@ function FocusViewScreen({
 }: {
   items: ReadonlyArray<Item>;
   agents: ReadonlyArray<AgentRow>;
-  /** The names of the threads at work. */
   working: ReadonlyArray<string>;
-  /** The projects in the list, the one asked in last first. */
   projects: ReadonlyArray<InProject>;
   models: Models | undefined;
   approvals: Approvals;
-  /** Why what it shows may be old. */
   problem: Problem | undefined;
-  /** Whether nothing lies over it. */
   isShown: boolean;
-  /** Whether the agents were read. */
   isReady: boolean;
-  /** Told which card is looked at. */
   onLook: (key: string | undefined) => void;
-  /** Takes a card away until its agent says something new; without `isGone` it is back. */
   dismiss: (key: string, isGone?: boolean) => void;
   beginReply: BeginReply;
   refresh: Refresh;
@@ -194,7 +182,6 @@ function FocusViewScreen({
   if (prunedPassed !== passed) {
     setPassed(prunedPassed);
   }
-  // A card taken back is the one to see, not the one that came after it.
   const item = cardOf(items, chosen, left, prunedPassed);
   if (item?.key !== chosen?.key && (item !== undefined || isReady)) {
     setLeft(item?.key === left ? undefined : chosen?.key);
@@ -407,14 +394,12 @@ export const FocusView = deferCovered("focus", FocusViewScreen, (a, b) => !a.isS
 
 const startNew = () => go("/new");
 
-/** Goes on to the list, which shows what was said, unless its owner went elsewhere meanwhile. */
 const showThreads = () => {
   if (location.pathname === PLACE_PATHS.focus) {
     showInstead(PLACE_PATHS.threads);
   }
 };
 
-/** Where this card is among all of them, and the way to the others. */
 function Pager({ items, at, flips }: { items: ReadonlyArray<Item>; at: number; flips: Flips }) {
   const place = `${at + 1} of ${items.length}`;
   return (
@@ -448,7 +433,6 @@ function Pager({ items, at, flips }: { items: ReadonlyArray<Item>; at: number; f
   );
 }
 
-/** Lets an element go smoothly to where another card puts it, from where `SpotBefore` found it. */
 function useMoves(ref: RefObject<HTMLElement | null>, key: string | undefined): void {
   useLayoutEffect(() => {
     const element = ref.current;
@@ -460,10 +444,7 @@ function useMoves(ref: RefObject<HTMLElement | null>, key: string | undefined): 
   }, [ref, key]);
 }
 
-/**
- * Notes where an element is before another card changes the page. React tells only a class of that moment: a layout
- * effect's cleanup runs once the page has changed.
- */
+// Only a class component gets React's moment before the DOM changes (getSnapshotBeforeUpdate); a layout effect's cleanup runs after it.
 class SpotBefore extends Component<{ of: RefObject<HTMLElement | null>; at: string | undefined }> {
   override getSnapshotBeforeUpdate(before: { at: string | undefined }): null {
     const element = this.props.of.current;
@@ -481,7 +462,6 @@ class SpotBefore extends Component<{ of: RefObject<HTMLElement | null>; at: stri
 }
 const spotBefore = new WeakMap<HTMLElement, ReturnType<typeof spotOf>>();
 
-/** Lets a card that is gone leave the way it went: up when it was settled, sideways when another was looked at. */
 function useLeaving(ref: RefObject<HTMLElement | null>, going: RefObject<Way | undefined>): void {
   useLayoutEffect(() => {
     const card = ref.current;
@@ -525,7 +505,6 @@ function useLeaving(ref: RefObject<HTMLElement | null>, going: RefObject<Way | u
   }, [ref, going]);
 }
 
-/** Lets a card that was flipped to follow the one that it takes the place of. */
 function useArriving(
   ref: RefObject<HTMLElement | null>,
   came: { way: Way; by: number } | undefined,
@@ -546,10 +525,6 @@ function useArriving(
 const NOT_FROM =
   "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer, .hero, [data-base-ui-swipe-ignore]";
 
-/**
- * Swipes to the card after this one, or back to the one before, from anywhere on the screen, as the card may still be on
- * its way. From the first a swipe back is for the menu.
- */
 function useFlipSwipe(ref: RefObject<HTMLElement | null>, flips: Flips): void {
   const latest = useRef(flips);
   useLayoutEffect(() => {
@@ -609,11 +584,8 @@ function Card({
   item: Item;
   agents: ReadonlyArray<AgentRow>;
   flips: Flips;
-  /** How it was flipped to, when it was. */
   came: { way: Way; by: number } | undefined;
-  /** Whether it takes the place of a card that was there. */
   follows: boolean;
-  /** Which way the card that leaves is flipped. */
   going: RefObject<Way | undefined>;
   dismiss: (key: string, isGone?: boolean) => void;
   beginReply: BeginReply;
@@ -657,7 +629,7 @@ function Card({
   const talkRef = useRef(false);
   const talk = () => {
     talkRef.current = true;
-    // Within the press, without which an iPhone gives no microphone.
+    // iOS grants the microphone only within the press's event handler.
     flushSync(() => setBegun(true));
   };
   const remoteDraft = useKnownRemoteDraft(agent.id);
@@ -788,10 +760,6 @@ const ALONG: KeyframeAnimationOptions = {
   fill: "backwards",
 };
 
-/**
- * Keeps the cloud on the edge of a card that grows or shrinks, without a jump. A card that had covered it for writing
- * slides off it. When a keyboard changes the room for both, the cloud goes along at once.
- */
 function useHeroOn(card: RefObject<HTMLElement | null>, hero: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const element = card.current;
@@ -810,11 +778,10 @@ function useHeroOn(card: RefObject<HTMLElement | null>, hero: RefObject<HTMLElem
       if (prefersReducedMotion()) {
         return;
       }
-      // Safari rounds a height up or down by where it stands.
+      // Safari rounds a height up or down depending on its position.
       if (uncovered > 1) {
         element.animate([{ translate: `0 ${-uncovered}px` }, { translate: "0 0" }], ALONG);
       } else if (Math.abs(by) > 1 && entries.every(({ target }) => target === element)) {
-        // It can still be on its way here.
         cloud.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], {
           ...ALONG,
           composite: "add",
@@ -831,7 +798,6 @@ function useHeroOn(card: RefObject<HTMLElement | null>, hero: RefObject<HTMLElem
 // agent-default (not a user rule): 2027-01-01 — how far from its end a card still counts as read to the end: less than a line.
 const END_PX = 16;
 
-/** Keeps the end of a card in view for who had scrolled to it, as a keyboard takes some of its height. */
 function useKeepsEnd(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const scroller = ref.current;
@@ -841,7 +807,7 @@ function useKeepsEnd(ref: RefObject<HTMLElement | null>): void {
     let height = scroller.clientHeight;
     let isAtEnd = false;
     const scrolled = () => {
-      // A scroll that a new height brought about is told only after it.
+      // The scroll event caused by a new height fires only after the resize.
       if (scroller.clientHeight === height) {
         const { scrollTop, scrollHeight } = scroller;
         isAtEnd = scrollTop > 0 && scrollHeight - height - scrollTop < END_PX;
@@ -896,10 +862,8 @@ function What({
   }
 }
 
-/** With what the agent was last asked and what came of it, once that is read. */
 type Briefed = { agent: AgentRow; brief: Brief | undefined };
 
-/** Stands in for a card's contents until they are read. */
 function WhatCover() {
   return (
     <div className="what-cover" role="status" aria-label="Loading…">
@@ -919,10 +883,6 @@ function Approving({ agent, approval, brief }: Briefed & { approval: Approval })
   );
 }
 
-/**
- * The question comes first, under what the agent sent when the question shows nothing itself. What was last said in the
- * thread follows it, as that can be about something else.
- */
 function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
   const { before, beforeAt, asked, answer = "" } = brief ?? {};
   const isShown = (agent.asks ?? []).some(hasShown);
@@ -946,11 +906,9 @@ function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
   );
 }
 
-/** Whether all it asks is one question with options, which the message box under it answers in other words. */
 const isLoneChoice = ({ asks = [] }: AgentRow): boolean =>
   asks.length === 1 && asks.every(({ options }) => options.length > 0);
 
-/** What an agent said, which reading settles. */
 function Told({ agent, brief }: Briefed) {
   return (
     <>
@@ -1028,7 +986,6 @@ function Missed({ agent, row, done }: { agent: AgentRow; row: ScheduleRow; done:
   );
 }
 
-/** The last message to the agent, as it is drawn in the chat, cut to its first lines until it is pressed. */
 function Asked({ agent, asked }: { agent: AgentRow; asked: Brief["asked"] }) {
   return asked === undefined ? null : (
     <div className="asked">
@@ -1050,7 +1007,6 @@ const NOTHING_WHOLE = () => Promise.resolve([]);
 
 const isPage = ({ contentType }: Made["files"][number]) => isLivePage(contentType);
 
-/** What the agent sent since it was asked: small once its owner has seen it and the answer brought nothing new. */
 function SentSince({ agent, brief }: Briefed) {
   if (brief === undefined) {
     return null;
@@ -1074,7 +1030,6 @@ function MapTitle({ src }: { src: string }) {
   return value === undefined ? null : <b>{value.title}</b>;
 }
 
-/** What was shown before the news on this card: small and with its age, so that it reminds of the talk without passing for news. A press shows it whole. */
 function Earlier({
   agent,
   made,
@@ -1136,7 +1091,6 @@ function Earlier({
   );
 }
 
-/** The pictures, changes, pages and files the agent sent. */
 function Sent({ agent, made }: { agent: AgentRow; made: Made | undefined }) {
   const [look, setLook] = useState(0);
   if (made === undefined) {
@@ -1169,7 +1123,6 @@ function Sent({ agent, made }: { agent: AgentRow; made: Made | undefined }) {
   );
 }
 
-/** Has what is picked in a page wait in the message box, as it does in the chat. */
 function Answering({ id, children }: { id: string; children: ReactNode }) {
   const { answers, hasBox, reply } = useContext(CardReplyContext);
   const [hasPicked, setPicked] = useState(false);

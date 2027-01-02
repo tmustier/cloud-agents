@@ -5,7 +5,6 @@ import { ONE_PANE } from "./panes.ts";
 import { spendClick } from "./swipe.ts";
 import { Stillness } from "./still.ts";
 
-/** Explicit gesture phase for `useDragNew`. */
 export type DragNewPhase = "idle" | "pending" | "dragging";
 
 // agent-default (not a user rule): 2026-12-27 — how far the + moves before it is dragged rather than pressed.
@@ -18,14 +17,12 @@ const NEAR_PX = 16;
 const EDGE_PX = 56;
 const EDGE_STEP_PX = 10;
 
-/** Whether a point is on `box`, or near enough to be meant for it. */
 const isAt = (box: DOMRect, x: number, y: number): boolean =>
   x > box.left - NEAR_PX &&
   x < box.right + NEAR_PX &&
   y > box.top - NEAR_PX &&
   y < box.bottom + NEAR_PX;
 
-/** What a dragged + is over: the nearest element that names, in `data-new`, where a new agent there starts. */
 function dropAt(x: number, y: number): HTMLElement | undefined {
   for (const element of document.elementsFromPoint(x, y)) {
     const found = element.closest<HTMLElement>("[data-new]");
@@ -36,10 +33,6 @@ function dropAt(x: number, y: number): HTMLElement | undefined {
   return undefined;
 }
 
-/**
- * Lets a + be dragged, with a mouse or a finger, onto a group of the list whose element names in `data-new` where a
- * new agent there starts. A press runs `onPress`, also when the finger slid a little.
- */
 export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () => void) {
   const spent = useRef(false);
   const session = useRef<{ phase: DragNewPhase; cancel: () => void }>({
@@ -92,7 +85,6 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
           const { top, bottom } = list.getBoundingClientRect();
           const isNearTop = at.y < top + EDGE_PX;
           const isNearBottom = at.y > bottom - EDGE_PX;
-          // The + starts at an edge of the list; it scrolls only once it has been away from them.
           hasLeftEdges ||= !isNearTop && !isNearBottom;
           const by = !hasLeftEdges
             ? 0
@@ -105,7 +97,6 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
             const before = list.scrollTop;
             list.scrollBy(0, by);
             if (list.scrollTop !== before && pointerType !== "mouse") {
-              // A finger that rests at an edge has the list go by.
               still.moved(putBack);
             }
             mark(dropAt(at.x, at.y));
@@ -139,7 +130,7 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         if (address !== undefined) {
           go(address);
         } else if (spent.current && isAt(from, at.x, at.y)) {
-          // A browser makes no click of a touch that slid, so a finger's press is told by where it lifts.
+          // Browsers fire no click for a touch that slid, so a finger's press is decided by where it lifts.
           onPress();
         }
       };
@@ -173,7 +164,7 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
           finish(true);
         }
       };
-      /** The first finger of a new touch says that this one has left, though iOS may not have. */
+      // The pointerdown of a new touch means this one has ended, even when iOS hasn't fired its pointerup.
       const another = (pressed: PointerEvent) => {
         if (pressed !== event.nativeEvent && pressed.isPrimary) {
           finish(false);

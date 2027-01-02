@@ -19,7 +19,6 @@ function watchRecording(listener: () => void) {
   return () => recordings.delete(listener);
 }
 
-/** Keeps a recording that could not be turned into words for the box of the next new agent, which offers to save it. */
 export function leaveRecording(recording: File | undefined, from?: string): void {
   left = recording;
   source = from;
@@ -37,7 +36,6 @@ export function forgetRecording(): void {
 
 onForget(forgetRecording);
 
-/** Keeps a recording cut short by losing its place, without starting another upload. */
 export function keepInterrupted(
   person: AbortSignal,
   audio: Blob,
@@ -55,7 +53,6 @@ export function keepInterrupted(
   }
 }
 
-/** What is said in `samples`; empty when nothing is. */
 export async function wordsIn(samples: Float32Array, signal: AbortSignal): Promise<string> {
   const parts = await Promise.all(
     [...dictation(samples)].map((take) => api.transcribe(take, signal)),
@@ -66,15 +63,11 @@ export async function wordsIn(samples: Float32Array, signal: AbortSignal): Promi
 export type HearingPhase = "starting" | "recording" | "finishing" | "finished";
 
 export type Hearing = {
-  /** Resolves once the microphone records. */
   readonly ready: Promise<void>;
-  /** How loud it is now, from 0 to 1. */
   readonly level: () => number;
-  /** Ends the recording and gives all of it. */
   readonly finish: () => Promise<Float32Array>;
 };
 
-/** Records from the microphone until `finish`, and has `preview` called with the words so far. */
 export function hear(
   signal: AbortSignal,
   preview: (words: string) => void,
@@ -95,7 +88,7 @@ export function hear(
     level = Math.max(level * FADES, Math.min(1, Math.sqrt(power / samples.length) * GAIN));
   };
   const tapInto = async (stream: MediaStream) => {
-    // Safari lets a page without a press open its audio only while it records.
+    // Safari lets a page start audio without a press only while it is recording.
     const tap = await microphone(AbortSignal.any([signal, previewing.signal]), feed);
     if (previewing.signal.aborted || signal.aborted) {
       tap?.close();

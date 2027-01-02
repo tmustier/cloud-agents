@@ -18,9 +18,7 @@ import { hearNotes } from "./note.ts";
 import { canPersist, fetchForOwner, ownerSignal, session, TIMEOUT_MS } from "./owner.ts";
 import { elementOf } from "./swipe.ts";
 
-// What happens in the page, for whoever looks into something that went wrong in it: agents read it as `app_events`
-// (`src/session-query.ts`). It must never hold what someone wrote, nor slow the page down: while a finger or a key is
-// at work it only adds to a list, and measures and sends later.
+// Recorded events hold no text, labels or names: docs/product-description/global/settings.md.
 
 // agent-default (not a user rule): 2026-12-30 — how long what happens waits to be sent, and what is odd.
 const SEND_MS = 30_000;
@@ -35,7 +33,7 @@ const SETTLED_MS = 700;
 const MOST_EVENTS = 4000;
 const MOST_KEPT_CHARS = 200_000;
 const MOST_BATCHES = 20;
-// Browsers refuse requests that outlive their page when they hold more than 64 KiB together.
+// Browsers reject keepalive requests that together hold more than 64 KiB.
 const LEAVING_CHARS = 15_000;
 const PARALLEL_UPLOADS = 4;
 const BATCH_CHARS = 200_000;
@@ -111,13 +109,11 @@ const named = (element: Element): string => {
   return first === undefined ? element.localName : `${element.localName}.${first}`;
 };
 
-/** Which control of the page `element` is in, as the build named it from the source (`scripts/control-names.ts`). */
 const controlOf = (element: Element | null | undefined): { control?: string } => {
   const control = element?.closest("[data-control]")?.getAttribute("data-control");
   return typeof control === "string" ? { control } : {};
 };
 
-/** Where an element is, never what it holds or is called, which may be what someone wrote. */
 export function describe(element: Element | null): string | null {
   if (element === null) {
     return null;
@@ -132,7 +128,7 @@ export function describe(element: Element | null): string | null {
     above !== null && above !== document.body && parts.length < 4;
     above = above.parentElement
   ) {
-    // The component library's own wrappers say little of where something is.
+    // The component library's wrapper elements have no useful class names.
     if (above.hasAttribute("class") && !above.className.toString().includes("-module_")) {
       parts.unshift(named(above));
     }
@@ -179,7 +175,6 @@ const withoutNames = (path: string) =>
       "$1:name",
     ) ?? "";
 
-/** An address without the ids and names in it, so that alike requests count together. */
 export const alike = (path: string): string =>
   withoutNames(path).replaceAll(/[\da-f]{8}-[\da-f-]{27}|(?<=\/)\d+(?=\/|$)/g, ":id");
 
@@ -204,7 +199,6 @@ const touchAt = ({ touches, changedTouches }: TouchEvent) => ({
 const stackOf = (error: unknown): JsonObject =>
   error instanceof Error && typeof error.stack === "string" ? { stack: framesOf(error.stack) } : {};
 
-/** Records what happens from now on; returns the way to stop. */
 export function record(): () => void {
   const over = new AbortController();
   const { signal } = over;
@@ -245,8 +239,6 @@ export function record(): () => void {
     }
     sendIn(SEND_MS);
   };
-
-  // Sending
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dueAt = Number.POSITIVE_INFINITY;
@@ -324,7 +316,6 @@ export function record(): () => void {
     }
   };
   const inFlight = new Set<string>();
-  /** Not through `api.ts`: it would note its own requests, and hold back a newer page while one is under way. */
   const send = async (batch: string, isLeaving: boolean) => {
     inFlight.add(batch);
     try {
@@ -338,7 +329,6 @@ export function record(): () => void {
       if (status === 410) {
         stop();
       }
-      // One that is refused will be so again.
       if (status === 204 || status === 400 || status === 410) {
         batches = batches.filter((one) => one !== batch);
       }
@@ -373,8 +363,6 @@ export function record(): () => void {
     }
   };
 
-  // What is odd
-
   const viewport = window.visualViewport;
   const measured = () => ({
     left: viewport === null ? null : whole(saidHeight()),
@@ -382,7 +370,6 @@ export function record(): () => void {
     scale: viewport?.scale ?? null,
     pageHeight: root.style.getPropertyValue("--page-height"),
   });
-  /** All that tells where things are. It lays the page out, so only once things have settled. */
   const layout = () => ({
     ...measured(),
     window: [window.innerWidth, window.innerHeight],
@@ -413,7 +400,7 @@ export function record(): () => void {
     }
   };
   let lastRoom = viewport === null ? undefined : saidHeight();
-  /** iOS at times changes the room a keyboard leaves without an event. */
+  // iOS sometimes changes the room the keyboard leaves without firing an event.
   const lookAtRoom = (isTold: boolean) => {
     if (viewport !== null && (isTold || saidHeight() !== lastRoom)) {
       lastRoom = saidHeight();
@@ -465,8 +452,6 @@ export function record(): () => void {
     looking = setTimeout(look, SETTLED_MS);
   };
 
-  // Frames, only while something moves
-
   let framesUntil = 0;
   let isWatching = false;
   const watchFrames = (ms: number, why: string) => {
@@ -517,11 +502,8 @@ export function record(): () => void {
     requestAnimationFrame(step);
   };
 
-  // Visits
-
   const lastVisit = fromStorage(() => localStorage.getItem(OPEN));
   const isApp = window.matchMedia("(display-mode: standalone)").matches;
-  // Several tabs of a browser would take each other's visits for cut off.
   if (isApp && lastVisit !== null) {
     add("last visit was cut off", { last: lastVisit });
   }
@@ -628,14 +610,11 @@ export function record(): () => void {
     );
   }
 
-  // Where the reader goes
-
   let response: { went: boolean; clickedOn?: Element | null } | undefined;
   let lastAct: { by: "tap" | "hold" | "swipe" | "click" | "key" | "back"; at: number } | undefined;
   const acted = (by: NonNullable<typeof lastAct>["by"]) => {
     lastAct = { by, at: performance.now() };
   };
-  /** What led to another place: a press or a key of the reader's, the browser's way back, or the page by itself. */
   const causeOfMove = () => {
     if (finger !== undefined) {
       return Math.hypot(finger.toX - finger.x, finger.toY - finger.y) > TAP_PX ? "swipe" : "tap";
@@ -725,8 +704,6 @@ export function record(): () => void {
     }),
   );
 
-  // The keyboard and what it does to the page
-
   let pans = 0;
   let farthest = 0;
   let panned: ReturnType<typeof setTimeout> | undefined;
@@ -763,8 +740,6 @@ export function record(): () => void {
       heard,
     );
   }
-
-  // Writing: that, how much and how smoothly, never what
 
   let writing:
     | {
@@ -850,9 +825,6 @@ export function record(): () => void {
     heard,
   );
 
-  // Fingers and presses
-
-  /** What the browser said of the latest presses, for finding out what it left out or said late. */
   let news: Array<{ type: string; by: string; at: number; late: number }> = [];
   for (const type of [
     "pointerdown",
@@ -949,7 +921,6 @@ export function record(): () => void {
     const liftedFrom = [Date.now(), location.pathname] as const;
     busyUntil = now + STILL_MS;
     touchedAt = now;
-    // These answer the finger themselves, not a press: the haptic strip and an agent's screen.
     const isOwn = (on?.closest(`${DRAG_SURFACE}, .desktop .screen`) ?? null) !== null;
     const pressed = isOwn ? null : (on?.closest(PRESSED) ?? null);
     const said: JsonObject = {
@@ -982,7 +953,7 @@ export function record(): () => void {
     }
     acted("tap");
     const answer = response;
-    // The press itself comes a moment after the finger has left, or never.
+    // The click comes a moment after the finger lifts, or not at all.
     setTimeout(() => {
       if (signal.aborted) {
         return;
@@ -1015,7 +986,7 @@ export function record(): () => void {
   };
   document.addEventListener("touchend", lifted, heard);
   document.addEventListener("touchcancel", lifted, heard);
-  // Listened to on the window, which hears of a press before what stops it further down.
+  // On the window, to see a click before a handler further down stops it.
   window.addEventListener(
     "click",
     (event) => {
@@ -1023,7 +994,7 @@ export function record(): () => void {
       if (response) {
         response.clickedOn ??= elementOf(event.target);
       }
-      // iOS says "mouse" of a tap too.
+      // iOS reports a tap's pointerType as "mouse" too.
       if (
         "pointerType" in event &&
         event.pointerType === "mouse" &&
@@ -1047,8 +1018,6 @@ export function record(): () => void {
     ({ target }) => add("menu asked", { on: describe(elementOf(target)) }),
     heard,
   );
-
-  // What goes wrong
 
   const errors = new Map<string, number>();
   const wrong = (kind: string, message: string, more: JsonObject = {}) => {
@@ -1116,8 +1085,6 @@ export function record(): () => void {
     });
   });
   stops.push(() => hearNotes(undefined));
-
-  // What the browser measures by itself
 
   const answered = ({
     name,

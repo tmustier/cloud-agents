@@ -13,17 +13,13 @@ import { isWorkerWatch, watchLabel } from "../clients/pi-roam/shared/watch-label
 import { dueWords } from "./later.ts";
 
 export type Job = { agent: AgentRow; row: ScheduleRow };
-/** What starts by itself: a job at its time, a thread its owner put off, or an alarm that a failure sets off. */
 export type Entry =
   | ({ kind: "job" } & Job)
   | { kind: "later"; agent: AgentRow; at: number | undefined }
   | { kind: "watch"; agent: AgentRow; url: string };
-/** An entry with where it stands in time. */
 export type Slot = {
   entry: Entry;
-  /** When it ran, for one that is over, else when it starts. */
   at: number | undefined;
-  /** Whether it ran today and does not start again before tomorrow. */
   isOver: boolean;
 };
 export type PartName = "today" | "tomorrow" | "ahead" | "often" | "fails" | "paused" | "checks";
@@ -31,7 +27,6 @@ export type Part = {
   name: PartName;
   heading: string;
   slots: ReadonlyArray<Slot>;
-  /** Shown only when asked for: agents' checks on work of their own. */
   isFolded: boolean;
 };
 
@@ -84,26 +79,22 @@ const isOwnCheck = ({ agent, row }: Job): boolean => isHelperCheck(agent, row);
 const isOften = ({ time }: ScheduleRow): boolean =>
   "everyMinutes" in time && time.everyMinutes < DAY_MINUTES;
 
-/** The start of a day on the reader's clock, so many days from now. */
 function startOf(now: number, days: number): number {
   const today = new Date(now);
   return new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).getTime();
 }
 
-/** The time of day of `at`, on the day of `now`. */
 function sameClock(at: number, now: number): number {
   const [clockAt, day] = [new Date(at), new Date(now)];
   day.setHours(clockAt.getHours(), clockAt.getMinutes(), 0, 0);
   return day.getTime();
 }
 
-/** The number in the menu, without formatting or ordering the entries. */
 export function scheduledCount(agents: ReadonlyArray<AgentRow>, now: number): number {
   return entriesOf(agents, now).filter((entry) => entry.kind !== "job" || !isOwnCheck(entry))
     .length;
 }
 
-/** One that ran today stays where it was in the day, rather than move on to tomorrow. */
 function slotOf(entry: Entry, now: number): Slot {
   if (entry.kind !== "job") {
     return { entry, at: entry.kind === "later" ? entry.at : undefined, isOver: false };
@@ -139,13 +130,11 @@ function partOf({ entry, at = Number.POSITIVE_INFINITY }: Slot, now: number): Pa
   return at < startOf(now, 1) ? "today" : at < startOf(now, 2) ? "tomorrow" : "ahead";
 }
 
-/** What puts entries in order: the time, but how often for those that keep changing places by that. */
 const orderOf = ({ entry, at = Number.POSITIVE_INFINITY }: Slot): number =>
   entry.kind === "job" && "everyMinutes" in entry.row.time && isOften(entry.row)
     ? entry.row.time.everyMinutes
     : at;
 
-/** All that starts by itself: the day as it goes, the days after it, then what has no one time. A thread at work on its own checks is in the list instead. */
 export function timelineOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Part> {
   const parts = Map.groupBy(
     entriesOf(agents, now).map((entry) => slotOf(entry, now)),
@@ -163,7 +152,6 @@ export function timelineOf(agents: ReadonlyArray<AgentRow>, now: number): Array<
   });
 }
 
-/** A place on the line after today: what starts there, the heading of a part, or days that pass with nothing in them. */
 export type Stretch =
   | { kind: "slot"; slot: Slot }
   | { kind: "heading"; name: PartName; heading: string; at: number }
@@ -177,10 +165,8 @@ const dayOf = (at: number): number => {
 // agent-default (not a user rule): 2026-12-31 — the line breaks where at least one whole day between two places has nothing in it.
 const GAP_DAYS = 2;
 
-/** The line after today, and what is put off with no time. */
 export type After = { line: Array<Stretch>; timeless: Array<Slot> };
 
-/** Tomorrow and later along the line of today, from `from`, the last time on it; what has no time comes after the line. */
 export function lineAfter(parts: ReadonlyArray<Part>, from: number, now: number): After {
   const line: Array<Stretch> = [];
   const timeless: Array<Slot> = [];
@@ -208,7 +194,6 @@ export function lineAfter(parts: ReadonlyArray<Part>, from: number, now: number)
   return { line, timeless };
 }
 
-/** How far apart two places on the line are: "3 days", "2 weeks", "4 months". */
 export function gapWords(days: number): string {
   const [count, unit] =
     days < 14
@@ -222,7 +207,6 @@ export function gapWords(days: number): string {
 // agent-default (not a user rule): 2026-12-29 — a comma sooner than this is part of what comes first, as in "Now, look".
 const COMMA_FROM = 20;
 
-/** What instructions begin with, up to the first pause. */
 export function gistOf(message: string): string {
   const first = /^.*?(?=[.;:](?:\s|$)| \(|\n|$)/.exec(message.trim())?.[0] ?? message;
   const comma = first.indexOf(", ", COMMA_FROM);
@@ -231,7 +215,6 @@ export function gistOf(message: string): string {
 
 type Called = { title: string; detail: string | undefined };
 
-/** What an entry is called. A thread that repeats is about what it repeats; what a thread does once is not what it is about. */
 export function titleOf(entry: Entry): Called {
   const { agent } = entry;
   switch (entry.kind) {
@@ -256,7 +239,6 @@ export function titleOf(entry: Entry): Called {
 
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-/** When it is, as short as its place on the page allows: the time, or the day where that is a later one. */
 export function whenOf({ entry, at }: Slot, now: number): string | undefined {
   if (at === undefined) {
     return undefined;
@@ -265,17 +247,15 @@ export function whenOf({ entry, at }: Slot, now: number): string | undefined {
     return isOften(entry.row) || "once" in entry.row.time ? undefined : clock.format(at);
   }
   return at < startOf(now, 0) || isDaysAhead({ entry, at }, now)
-    ? (Math.abs(at - now) < WEEK_MS ? shortDay : date).format(at)
+    ? (Math.abs(at - now) < WEEKDAY_IS_UNAMBIGUOUS_MS ? shortDay : date).format(at)
     : clock.format(at);
 }
 
-// A week from now has today's weekday.
-const WEEK_MS = 6 * DAY_MINUTES * 60_000;
+const WEEKDAY_IS_UNAMBIGUOUS_MS = 6 * DAY_MINUTES * 60_000;
 
 const isDaysAhead = ({ entry, at }: Pick<Slot, "entry" | "at">, now: number): boolean =>
   at !== undefined && at >= startOf(now, 2) && !(entry.kind === "job" && isOften(entry.row));
 
-/** What came of a run that is over. */
 function outcomeOf({ last }: ScheduleRow): string {
   switch (last?.result) {
     case "quiet":
@@ -287,7 +267,6 @@ function outcomeOf({ last }: ScheduleRow): string {
   }
 }
 
-/** The one line under an entry's name, and whether it says that something went wrong. */
 export function lineOf(slot: Slot, now: number): { text: string; isAmiss: boolean } | undefined {
   const { entry, at, isOver } = slot;
   const { title, detail } = titleOf(entry);
@@ -324,7 +303,6 @@ export function lineOf(slot: Slot, now: number): { text: string; isAmiss: boolea
 
 const lower = (words: string) => words.toLowerCase();
 
-/** How long until `at`, for a countdown: "12 min", "1 h 14 min" or "5 h". */
 export function countdown(at: number, now: number): string {
   const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
   const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
@@ -335,11 +313,9 @@ const shortDay = new Intl.DateTimeFormat("en-GB", { weekday: "short" });
 const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
-// A Sunday.
-const SUNDAY = Date.UTC(2026, 0, 4);
+const A_SUNDAY = Date.UTC(2026, 0, 4);
 const WEEKDAYS = "1,2,3,4,5";
 
-/** How often a job runs again. */
 export function oftenWords({ time }: Pick<ScheduleRow, "time">): string | undefined {
   if ("once" in time) {
     return undefined;
@@ -350,7 +326,7 @@ export function oftenWords({ time }: Pick<ScheduleRow, "time">): string | undefi
       ? "Every day"
       : days.join() === WEEKDAYS
         ? "Weekdays"
-        : days.map((day) => weekday.format(SUNDAY + day * DAY_MINUTES * 60_000)).join(", ");
+        : days.map((day) => weekday.format(A_SUNDAY + day * DAY_MINUTES * 60_000)).join(", ");
   }
   const [count, unit] = spanOf(time.everyMinutes);
   return count === 1 ? `Every ${unit === "min" ? "minute" : unit}` : `Every ${count} ${unit}`;
@@ -366,7 +342,6 @@ function spanOf(minutes: number): [count: number, unit: string] {
   return [count, count === 1 || unit === "min" ? unit : `${unit}s`];
 }
 
-/** When a job runs next, on the reader's clock. */
 export function nextWords(row: ScheduleRow, now: number): string {
   const { nextAt, isPaused } = row;
   if (isPaused === true) {
@@ -388,7 +363,6 @@ export function nextWords(row: ScheduleRow, now: number): string {
 // agent-default (not a user rule): 2026-12-31 — a script that is done sooner is only a look, which a list would flash up.
 const LONG_SCRIPT_MS = 60_000;
 
-/** What an agent at rest does about work it is in the middle of: runs a script, or looks again at some time. */
 export function lookWords(rows: ReadonlyArray<ScheduleRow>, now: number): string | undefined {
   const script = runningScript(rows);
   if (script !== undefined && now - script.startedAt >= LONG_SCRIPT_MS) {
@@ -411,7 +385,6 @@ function dayWords(at: number, now: number): string {
   return day === yesterday.toDateString() ? "yesterday" : `on ${date.format(at)}`;
 }
 
-/** What went wrong with a job's last run, if anything did. */
 export function amissWords(row: ScheduleRow, now: number): string | undefined {
   if (isMissed(row, now)) {
     return `Did not run ${dayWords(row.nextAt, now)}`;

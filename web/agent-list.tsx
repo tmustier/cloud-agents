@@ -109,10 +109,8 @@ const EDGE = 24;
 // agent-default (not a user rule): 2026-12-26 — how much more sideways than up or down a row's swipe has to start.
 const SIDEWAYS = 1.5;
 
-/** The row a finger moved aside, and whether its buttons stay in view. */
 type Swiped = { id: string; isOpen: boolean };
 
-/** `run` asks the Worker for something; `ask` only opens what asks the person more. */
 type RowAct = { name: string; label: string } & (
   | { run: () => Promise<void> }
   | { ask: () => void }
@@ -133,7 +131,6 @@ const SwipedContext = createContext<{
 // agent-default (not a user rule): 2026-12-30 — the widths, in percent, of the names that stand in for agents until they are read.
 const COVER_ROWS = [46, 58, 38, 64, 52, 42, 60];
 
-/** The call each agent asks its owner to allow, as a question, or else what they just decided about it. */
 const CallsContext = createContext<ReadonlyMap<string, ReadonlyArray<string>>>(new Map());
 
 export function ago(at: number, now = Date.now()): string {
@@ -252,7 +249,6 @@ function List({
   problem: Problem | undefined;
   selected: string | undefined;
   opened: ReadonlySet<string>;
-  /** Whether nothing lies over it, as a chat does on a phone. */
   isInSight: boolean;
   counts: MenuCounts;
   now: number;
@@ -511,10 +507,6 @@ export const AgentList = deferCovered(
 
 const projectKey = (id: string | undefined) => id ?? "none";
 
-/**
- * The projects agents are in: pressing one shows only its agents and brings it to the start of the row, and a + dragged
- * onto it starts one there.
- */
 function Projects({
   projects,
   picked,
@@ -523,7 +515,6 @@ function Projects({
 }: {
   projects: ReadonlyArray<InProject>;
   picked: InProject | undefined;
-  /** Whether a button for all of them stays in front as the row moves. */
   hasAll: boolean;
   onPick: (project: { id: string | undefined } | undefined) => void;
 }) {
@@ -608,10 +599,6 @@ function Projects({
   );
 }
 
-/**
- * Swipes to the left on the list's rows, for a row's buttons. One row at a time; a press anywhere else puts it back. A
- * swipe to the right brings out the menu (`menu.tsx`).
- */
 function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
   const writes = useListWrites();
   const archive = useAskArchive();
@@ -786,7 +773,6 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
 
 const actsStyle = (acts: number): CSSProperties & { "--acts": number } => ({ "--acts": acts });
 
-/** What a swipe offers, under a mouse. */
 function Under({ agent }: { agent: AgentRow }) {
   const mouse = useContext(MouseContext);
   return mouse ? <MouseActions agent={agent} /> : null;
@@ -862,7 +848,6 @@ function ActIcon({ act: { name, label } }: { act: Pick<RowAct, "name" | "label">
   }
 }
 
-/** What shows behind a row that a finger moves aside. */
 function Behind({ agent }: { agent: AgentRow }) {
   const { actsOf, act } = useContext(SwipedContext);
   return (
@@ -883,7 +868,6 @@ function Behind({ agent }: { agent: AgentRow }) {
   );
 }
 
-/** Which groups are folded, as last left on this device. */
 function useFolds(): [ReadonlySet<SectionName>, (id: SectionName) => void] {
   const [folded, setFolded] = useState<ReadonlySet<SectionName>>(() => {
     const initial = new Set<SectionName>();
@@ -1011,7 +995,6 @@ function Group({
   );
 }
 
-/** Archives every finished agent in the section, with a moment to take it back. */
 function Sweep({
   agents,
   nodes,
@@ -1034,7 +1017,6 @@ function Sweep({
   );
 }
 
-/** What has been quiet in a section, behind one line. */
 function useExpansion(
   key: string | undefined,
   selected: string | undefined,
@@ -1135,7 +1117,6 @@ const POSES: Record<Exclude<ShownMark, "none" | "working" | "done">, Pose> = {
   waiting: "waiting",
 };
 
-/** The mark of a family, where what needs its owner comes first. */
 function markIn(node: AgentNode, now: number): ShownMark {
   const mark = signOf(node);
   if (mark !== "needsYou" && mark !== "failed" && needsOwner(node, now)) {
@@ -1144,10 +1125,6 @@ function markIn(node: AgentNode, now: number): ShownMark {
   return (mark === "none" || mark === "done") && familyOf(node).some(isInMiddle) ? "waiting" : mark;
 }
 
-/**
- * The mark of a family; an unread one that goes on by itself shows both. Once the rows below are open and show who is
- * at work, an agent that only waits for them says so.
- */
 export function NodeSign({
   node,
   now,
@@ -1183,7 +1160,6 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
   );
 }
 
-/** The marks among `nodes` that a folded group would otherwise hide. */
 export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: number }) {
   const marks = new Set(nodes.map((node) => markIn(node, now)));
   return (
@@ -1193,7 +1169,6 @@ export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: nu
 
 const FOR_OWNER = ["needsYou", "failed", "missed"] as const satisfies ReadonlyArray<ShownMark>;
 
-/** The mark of what an agent started, in its chat: the cloud there is its own, so theirs show only what is for the owner. */
 export function StartedSign({ node, now }: { node: AgentNode; now: number }) {
   const mark = markIn(node, now);
   return mark === "none" || mark === "done" || FOR_OWNER.some((one) => one === mark) ? (
@@ -1205,14 +1180,12 @@ export function StartedSign({ node, now }: { node: AgentNode; now: number }) {
   );
 }
 
-/** As StartedSign, for all of them on one line. */
 export function StartedSigns({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: number }) {
   const marks = new Set(nodes.map((node) => markIn(node, now)));
   const mark = FOR_OWNER.find((one) => marks.has(one));
   return mark === undefined ? <AccountTreeIcon /> : <MarkSign mark={mark} />;
 }
 
-/** The section of the agent on screen, as it was when it was opened, cleared once it moves out of it. */
 function useKept(
   agents: ReadonlyArray<AgentRow> | undefined,
   selected: string | undefined,
@@ -1242,7 +1215,6 @@ function useKept(
   return kept?.of === selected ? kept?.at : undefined;
 }
 
-/** The words that each agent in Just sent got. */
 const WordsContext = createContext<ReturnType<typeof useWordsSent>>(new Map());
 
 export function useSections(agents: ReadonlyArray<AgentRow> | undefined) {
@@ -1251,7 +1223,6 @@ export function useSections(agents: ReadonlyArray<AgentRow> | undefined) {
   return { sections, now };
 }
 
-/** How many agents `node`'s agent started: opens a row for each. */
 function Started({
   below,
   isOpen,
@@ -1283,7 +1254,6 @@ type RowsOf = {
   now: number;
   onLayoutChange: () => void;
   refresh: () => Promise<void>;
-  /** Under the agent that started them. */
   isBelow?: boolean;
 };
 
@@ -1293,7 +1263,6 @@ function Rows({
   ...of
 }: RowsOf & {
   nodes: ReadonlyArray<AgentNode>;
-  /** A list whose rows can be put in another order. */
   listRef?: Ref<HTMLUListElement>;
 }) {
   const { swiped, actsOf, changes } = useContext(SwipedContext);
@@ -1313,7 +1282,6 @@ function Rows({
   );
 }
 
-/** Rows under the day of each one's last news, as in the Archive. `under` is the heading they follow already. */
 function RowsByDay({
   nodes,
   under,
@@ -1333,7 +1301,6 @@ function RowsByDay({
   ));
 }
 
-/** An agent's row, and those of the agents it started once they are asked for or one of them is open. */
 const Item = memo(function Item({
   node,
   isBelow = false,
@@ -1422,7 +1389,6 @@ const Item = memo(function Item({
   );
 });
 
-/** The agents of a family that are over, behind one line, which leads to their page when they are many. */
 function Finished({
   nodes,
   parent,
@@ -1464,7 +1430,6 @@ function Finished({
   );
 }
 
-/** One agent in a line, and below it what it needs its owner for. */
 export function AgentLine({
   node,
   now,
@@ -1474,7 +1439,6 @@ export function AgentLine({
 }: {
   node: AgentNode;
   now: number;
-  /** Whether the rows of the agents it started show below it. */
   isOpen?: boolean;
   isSent: boolean;
   isDone: boolean;
@@ -1555,7 +1519,6 @@ export function AgentLine({
 
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-/** What a family at rest in the middle of its work goes on with. */
 function goesOnWith(node: AgentNode, now: number): ReadonlyArray<string> | undefined {
   const agent = familyOf(node).find(isInMiddle);
   if (agent === undefined || markIn(node, now) !== "waiting") {
@@ -1572,7 +1535,6 @@ function goesOnWith(node: AgentNode, now: number): ReadonlyArray<string> | undef
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** Which run a family's row says was missed, and by whom when that is not the row's own agent. */
 function missedParts(
   { agent, schedule }: NonNullable<ReturnType<typeof missedIn>>,
   shown: AgentRow,
@@ -1582,7 +1544,6 @@ function missedParts(
   return agent.id === shown.id ? [receipt] : [agent.name, receipt];
 }
 
-/** What a row says of its agent, the most telling first. */
 export function lineOf(agent: AgentRow): Array<string> {
   const { activity, retry } = agent;
   const { state, about } = moveOf(agent);

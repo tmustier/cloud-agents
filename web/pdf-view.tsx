@@ -29,7 +29,6 @@ const NEAR_PX = 14;
 const AHEAD = "200% 0px";
 const LARGE_AHEAD = "50% 0px";
 
-/** A PDF, page under page, with its text to select. `otherwise` shows when it can't be read. */
 export function PdfView({
   id,
   file,
@@ -74,7 +73,6 @@ export function PdfView({
   );
 }
 
-/** How much of a file is there, once it takes long enough to wonder. */
 function Arrived({ parts }: { parts: FileParts }) {
   const [arrived, setArrived] = useState(0);
   useEffect(() => {
@@ -105,7 +103,6 @@ function Pages({
   const drawnWidth = useRested(width);
   const [texts, setTexts] = useState(0);
   const onText = useCallback(() => setTexts((count) => count + 1), []);
-  // A new one with each page's text, so that comments on that page find their words.
   const surface = useMemo(() => surfaceOf(file.name, pages, texts), [file.name, pages, texts]);
   const state = useComments(id, surface, comments);
   useKeptInSight(scroller, surface, state.writing?.place);
@@ -130,7 +127,6 @@ function Pages({
       <div
         ref={setScroller}
         className="scroll file-pdf"
-        // Moving about in an enlarged page is not a swipe back to the chat.
         data-base-ui-swipe-ignore={zoom > 1 ? "" : undefined}
       >
         <FileAbout
@@ -188,7 +184,6 @@ function Pin({
   );
 }
 
-/** One page: its room at once, and its picture and text while it is near the screen. */
 const Page = memo(function Page({
   pdf,
   number,
@@ -201,7 +196,6 @@ const Page = memo(function Page({
 }: {
   pdf: Pdf;
   number: number;
-  /** The size of the first page, until this one's is known. */
   usual: PageSize;
   width: number;
   drawnWidth: number;
@@ -274,7 +268,6 @@ const Page = memo(function Page({
     }
     return () => {
       clear(host);
-      // The pictures in it take memory too.
       pdf.getPage(number).then(
         (page) => page.cleanup(),
         () => {},
@@ -284,7 +277,6 @@ const Page = memo(function Page({
 
   useEffect(() => {
     const layer = text.current;
-    // After its picture, so that pages rushed past are left out.
     if (!isNear || !isDrawn || layer === null || hasText.current) {
       return;
     }
@@ -295,7 +287,6 @@ const Page = memo(function Page({
       setLinks(links);
       onText();
     };
-    // The page is still there to look at, and to comment on by its spots.
     read().catch(reportError);
   }, [pdf, number, isNear, isDrawn, onText]);
 
@@ -330,7 +321,7 @@ const Page = memo(function Page({
   );
 });
 
-/** Safari keeps a canvas's memory until it is made small. */
+// Safari keeps a canvas's memory until its size is set to zero.
 function clear(host: HTMLElement): void {
   for (const canvas of host.querySelectorAll("canvas")) {
     canvas.width = 0;
@@ -339,7 +330,6 @@ function clear(host: HTMLElement): void {
   }
 }
 
-/** How wide a page is that just fits. */
 function useFit(element: HTMLElement | null): number {
   const [fit, setFit] = useState(0);
   useEffect(() => {
@@ -364,7 +354,6 @@ function useRested(value: number): number {
   return rested === 0 ? value : rested;
 }
 
-/** Whether `element` is on the screen or as near to it as `ahead` says. */
 function useNear(element: RefObject<HTMLElement | null>, ahead: string): boolean {
   const [isNear, setNear] = useState(false);
   useEffect(() => {
@@ -383,7 +372,7 @@ function useNear(element: RefObject<HTMLElement | null>, ahead: string): boolean
 }
 
 const textOn = (page: Element | null) => page?.querySelector(".textLayer") ?? null;
-/** A sign that only the PDF's own font draws, as Word's bullets come. */
+// A private-use character that only the PDF's own font draws, as Word's bullets are.
 const DRAWN_BULLET = /^\s*\p{Co}+/u;
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
@@ -393,12 +382,7 @@ const lettersIn = (page: Element | null, range: Range): FilePlace | undefined =>
   return place && { ...place, page: Number(page?.getAttribute("data-page")) };
 };
 
-function surfaceOf(
-  name: string,
-  pages: HTMLElement | null,
-  /** How many pages have their text by now. */
-  _texts: number,
-): Surface {
+function surfaceOf(name: string, pages: HTMLElement | null, _texts: number): Surface {
   const pageAt = (number: number | undefined) =>
     pages?.querySelector(`[data-page="${number}"]`) ?? null;
   const ranges = (place: FilePlace) => {

@@ -19,23 +19,17 @@ import { askedOf, firstOf, hasShown, isWeighed, shownFor, withWords } from "./sh
 
 const EXIT_MS = 200;
 
-/** A question and the option its owner wants to say more about. */
 export type AboutAsk = { id: string; question: string; option: string };
 
 type OpenQuestions = {
   agent: AgentRow;
   onAnswered: () => Promise<void>;
-  /** Whether they go once answered, so that a line on the page offers to take the answer back. */
   leaves?: boolean;
-  /** What the agent sent last, for a lone question that doesn't say what it is about. */
   sent?: TimelineFile | undefined;
-  /** Puts an option in the message box, to be sent with more words. */
   onWords?: ((about: AboutAsk) => void) | undefined;
-  /** Whether the message box right under them answers in other words, so that they offer no field of their own for that. */
   hasReplyBelow?: boolean;
 };
 
-/** An agent's open questions: the secrets and sign-ins it asks for, each on a card of its own, and the others together. */
 export function Questions(props: OpenQuestions) {
   const { agent, onAnswered, leaves = false } = props;
   const asks = agent.asks ?? [];
@@ -80,11 +74,6 @@ export function Questions(props: OpenQuestions) {
   );
 }
 
-/**
- * Questions, each with its options and which one the agent would take. A lone question is answered by one
- * press; of several, whichever are answered go together, and the others stay open. Those with something to look at are
- * asked one after another, and one that was skipped is closed.
- */
 function Choices({
   agent,
   onAnswered,
@@ -434,7 +423,6 @@ function Choices({
 
 type Kept = { index: number; question: string; text: string };
 
-/** One of the questions that have something to look at, with the answers so far, each with the way back to it. */
 function Paged({
   ask,
   note,
@@ -462,7 +450,6 @@ function Paged({
   look: number;
   reply: Reply | undefined;
   before: ReadonlyArray<Kept>;
-  /** What is written about the option that is looked at; undefined while nothing is. */
   words: string | undefined;
   onTurn: (index: number) => void;
   onLook: (index: number) => void;
@@ -557,7 +544,6 @@ function Paged({
   );
 }
 
-/** A question whose options are looked at one by one. */
 function Weighed({
   ask: { id, question, why, options, pick },
   look,
@@ -572,7 +558,6 @@ function Weighed({
 }: {
   ask: AgentAsk;
   look: number;
-  /** What was chosen, when its owner came back to it. */
   reply: Reply | undefined;
   words: string | undefined;
   send: string;
@@ -582,7 +567,6 @@ function Weighed({
   onSkip: () => void;
   onMore: ((about: AboutAsk) => void) | undefined;
 }) {
-  /** What was written when the field was closed, for when it opens again. */
   const [closed, setClosed] = useState<string>();
   const label = options[look]?.label ?? "";
   const isWriting = words !== undefined;
@@ -689,10 +673,8 @@ function Question({
   onSend,
 }: {
   ask: AgentAsk;
-  /** What it is about, above its options. */
   children?: ReactNode;
   isOnly: boolean;
-  /** Whether "Something else…" is among its options. */
   offersWords?: boolean;
   reply: Reply | undefined;
   hasKeys: boolean;
@@ -799,7 +781,6 @@ function Question({
   );
 }
 
-/** What speaks for an option and what against it, each on a line of its own once both are said. */
 function Weighing({ about, against }: { about: string | undefined; against: string | undefined }) {
   return (
     <>
@@ -818,7 +799,6 @@ function Weighing({ about, against }: { about: string | undefined; against: stri
   );
 }
 
-/** What the answer that is on its way sets off, where it is one of the options of a lone question. */
 function setOffBy(asks: ReadonlyArray<AgentAsk>, said: string): string | undefined {
   const [ask, ...others] = asks;
   return others.length > 0 ? undefined : ask?.options.find(({ label }) => label === said)?.effect;

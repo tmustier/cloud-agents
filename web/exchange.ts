@@ -1,6 +1,5 @@
 import type { Shown, Turn } from "../clients/pi-roam/shared/chat-model.ts";
 
-/** How much of a conversation's top its bar covers, on a phone. */
 export const underBar = (scroller: Element) =>
   Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
 
@@ -14,10 +13,8 @@ const PEEK = 80;
 type Rows = ReadonlyArray<Shown | Turn>;
 type Said = Extract<Shown, { kind: "answer" }>;
 
-/** An answer that only other agents asked for: the owner reads along. */
 const isToAgents = (row: Said): boolean => row.to !== undefined;
 
-/** What can come after an answer without being the next thing its reader has to see. */
 const isAside = (row: Shown | Turn, busy: boolean): boolean =>
   row.kind === "made" ||
   row.kind === "event" ||
@@ -28,11 +25,9 @@ const isAside = (row: Shown | Turn, busy: boolean): boolean =>
 
 export type Answers = {
   readonly keys: ReadonlyArray<string>;
-  /** The one that the chat ends with, unless a question of the reader's, a failure or work in progress comes after it. */
   readonly last: string | undefined;
 };
 
-/** The answers of a chat, by their keys. */
 export function answersIn(rows: Rows, busy: boolean): Answers {
   const answers = rows.filter((row) => row.kind === "answer");
   const last = answers.findLast((row) => !isToAgents(row)) ?? answers.at(-1);
@@ -41,7 +36,6 @@ export function answersIn(rows: Rows, busy: boolean): Answers {
   return { keys: answers.map(({ key }) => key), last: isLast ? last.key : undefined };
 }
 
-/** Where to begin reading at `answer`: with what was asked above it, in the coordinates of the window. */
 export function startOfExchange(scroller: Element, answer: Element): number {
   const { top } = answer.getBoundingClientRect();
   const most = (scroller.clientHeight - underBar(scroller)) * BEFORE_ANSWER;

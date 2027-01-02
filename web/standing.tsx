@@ -22,7 +22,6 @@ const EXIT_MS = 200;
 // agent-default (not a user rule): 2026-12-30 — the length up to which instructions are in full in the three lines they have on a phone.
 const SHORT = 110;
 
-/** What an agent does again and again: when, what came of it last, and when next, with what its owner can do about it. */
 export function Standing({
   agent,
   schedules,
@@ -72,7 +71,6 @@ function Job({ agent, row }: { agent: string; row: ScheduleRow }) {
   );
 }
 
-/** What a schedule does, how it went, and what its owner can do about it. */
 export function JobDetails({
   agent,
   row,
@@ -80,14 +78,12 @@ export function JobDetails({
 }: {
   agent: string;
   row: ScheduleRow;
-  /** The way to its thread, where that is not on screen already. */
   thread?: ReactNode;
 }) {
   const now = useMinute();
   const writes = useListWrites();
   const { endSchedule } = useEndings(agent);
   const { pending, problem, run } = useAction();
-  // What it last came to when it was told to run: another result, or a later one, is that run's.
   const [askedAt, setAskedAt] = useState<number>();
   const { id, message, script, last, runs, isPaused = false } = row;
   const isLong = message.length > SHORT || message.includes("\n");

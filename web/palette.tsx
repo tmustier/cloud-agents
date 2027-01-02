@@ -59,7 +59,7 @@ export function closeSearch(): void {
 
 const OPEN: Keys = { key: "k", mod: true };
 
-/** The shortcuts of Amp's web app. */
+// The same shortcuts as Amp's web app.
 const KEYS = new Map<string, Keys>([
   ["new", { key: "Enter", alt: true }],
   ["new-here", { key: "Enter", alt: true, shift: true }],
@@ -70,7 +70,6 @@ const KEYS = new Map<string, Keys>([
 
 let mountList: (() => void) | undefined;
 
-/** Keeps Threads mounted once seen, or once a shortcut has asked for its rows. */
 export function useListNeeded(inView: boolean): boolean {
   const [mounted, setMounted] = useState(inView);
   if (inView && !mounted) {
@@ -88,7 +87,6 @@ export function useListNeeded(inView: boolean): boolean {
   return mounted || inView;
 }
 
-/** The rows of the list as it shows them now, and which of them is open. */
 function rowsNow() {
   mountList?.();
   reveal("threads");
@@ -96,7 +94,6 @@ function rowsNow() {
   return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
 }
 
-/** Where to go once the agent on screen and `family`, those it started, are out of the way: the one after them in the list, else the one before, or the first when it stands in a folded group. */
 export function pathAfter(family: ReadonlyArray<string> = []): string {
   const { rows, at } = rowsNow();
   const stays = (row: HTMLAnchorElement) => !family.includes(row.dataset["agent"] ?? "");
@@ -105,7 +102,6 @@ export function pathAfter(family: ReadonlyArray<string> = []): string {
   return next?.getAttribute("href") ?? "/";
 }
 
-/** Opens the agent `by` rows further down the list, as the list shows them now. */
 function step(by: 1 | -1): void {
   const { rows, at } = rowsNow();
   const row = rows[at === -1 ? (by === 1 ? 0 : rows.length - 1) : at + by];
@@ -147,7 +143,6 @@ const indexCommand = (command: Command): IndexedCommand => ({
 
 const ALWAYS_INDEXED: ReadonlyArray<IndexedCommand> = ALWAYS.map(indexCommand);
 
-/** Each part of the settings, once something is typed. */
 const SETTINGS: ReadonlyArray<Command> = Object.entries(SETTINGS_PARTS).map(([part, title]) => ({
   name: `settings ${part}`,
   label: `Settings: ${title}`,
@@ -158,7 +153,6 @@ const SETTINGS_INDEXED: ReadonlyArray<IndexedCommand> = SETTINGS.map(indexComman
 
 const eachByAgents = new WeakMap<ReadonlyArray<AgentRow>, Array<IndexedCommand>>();
 
-/** A new agent in each project of the list, by the project it was last asked something in. */
 function newInEach(agents: ReadonlyArray<AgentRow>): Array<IndexedCommand> {
   const cached = eachByAgents.get(agents);
   if (cached !== undefined) {
@@ -204,7 +198,6 @@ function knownOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentRow> {
 
 const topRecentByAgents = new WeakMap<ReadonlyArray<AgentRow>, Array<AgentRow>>();
 
-/** Top RECENT+1 active root threads by updatedAt in O(N) without sorting all agents. */
 function recentOf(agents: ReadonlyArray<AgentRow>, selected: string | undefined): Array<AgentRow> {
   let top = topRecentByAgents.get(agents);
   if (top === undefined) {
@@ -235,12 +228,10 @@ function recentOf(agents: ReadonlyArray<AgentRow>, selected: string | undefined)
     : top.filter((agent) => agent.id !== selected).slice(0, RECENT);
 }
 
-/** The commands that a held key runs again. */
 const REPEATED = new Set(["next", "previous"]);
 
 const nothing = () => {};
 
-/** What a press does; undefined when it is for whatever has the keyboard, which gets no shortcut that is refused. */
 function toRun(event: KeyboardEvent): (() => void) | undefined {
   if (
     !event.metaKey &&
@@ -278,7 +269,6 @@ function toRun(event: KeyboardEvent): (() => void) | undefined {
         commands.map(({ name }) => name),
       )
     : undefined;
-  // Enter on a button is for the button.
   const isForButton = event.key === "Enter" && document.activeElement !== document.body;
   const command = held ?? (isForButton ? undefined : commands.find(({ name }) => name === single));
   if (command === undefined) {
@@ -302,7 +292,6 @@ function onKey(event: KeyboardEvent): void {
   }
 }
 
-/** Esc leaves the message box, so that single keys work; one that closes a list of suggestions does only that. */
 function onEscape(event: KeyboardEvent): void {
   if (event.key !== "Escape" || event.defaultPrevented) {
     return;
@@ -332,7 +321,7 @@ export function SearchTrigger() {
   );
 }
 
-/** A phone opens its keyboard only for a field that takes the focus during the press. */
+// A phone opens its keyboard only for a field focused during the press's event handler.
 export function openSearch(): void {
   if (!paletteIsOpen) {
     returnFocusTo = document.querySelector<HTMLElement>(":focus");
@@ -342,7 +331,6 @@ export function openSearch(): void {
   document.querySelector<HTMLElement>(".palette input")?.focus({ preventScroll: true });
 }
 
-/** Finds any agent, action or thing said, from a press of ⌘K or the list's search. */
 export function Palette({
   agents,
   selected,
@@ -462,7 +450,6 @@ function OpenPalette({
     };
     appendFound(here);
     appendFound(found);
-    // The answer puts them in another order, which would move what a finger is on its way to.
     if (!isSearching) {
       for (const agent of matches) {
         if (!shown.has(agent)) {
@@ -842,11 +829,9 @@ const AgentResult = memo(function AgentResult({
   highlighted: boolean;
   onHighlight: (index: number) => void;
   agent: AgentRow;
-  /** The row of its chat to show. */
   row: string | undefined;
   at: number;
   now: number;
-  /** The name of the agent that started it. */
   starter: string | undefined;
   excerpt: Array<string> | undefined;
 }) {
@@ -937,5 +922,4 @@ const ActionResult = memo(function ActionResult({
   );
 });
 
-/** What was said without Markdown's signs for bold and code, which an excerpt doesn't draw. */
 const withoutMarks = (piece: string): string => piece.replaceAll(/\*\*|`/g, "");

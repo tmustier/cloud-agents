@@ -32,7 +32,6 @@ function subscribe(tell: () => void) {
   };
 }
 
-/** One clock for words that change by the minute while the page shows. */
 export function useMinute(): number {
   return useSyncExternalStore(subscribe, () => now);
 }

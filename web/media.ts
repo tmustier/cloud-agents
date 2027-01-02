@@ -15,7 +15,6 @@ import {
 } from "./owner.ts";
 export { clearKeptMedia } from "./owner.ts";
 
-/** A picture or a recording that this page has read, backed by memory and an owner-scoped Cache Storage bucket cleared on sign-out. */
 export type Media = { url: string; size: PictureSize | undefined };
 
 // agent-default (not a user rule): 2026-12-30 — how much of what agents sent stays in the page's memory.
@@ -29,7 +28,6 @@ type Kept = {
   media: Media;
   bytes: number;
   users: number;
-  /** What it was read as, to save it without reading it again: the page's policy lets nothing fetch a blob's address. */
   blob?: Blob;
   file?: { name: string; contentType: string };
 };
@@ -48,7 +46,6 @@ function keptOf(src: string): Kept | undefined {
   return alias === undefined ? undefined : held.get(alias);
 }
 
-/** Calls `tell` when another reader joins an in-flight read of `src`. */
 export function hearMediaClaim(tell: (src: string) => void): () => void {
   claimedListeners.add(tell);
   return () => {
@@ -65,7 +62,6 @@ export const blobNow = (src: string): Blob | undefined => keptOf(src)?.blob;
 
 export const mediaNow = (src: string): Media | undefined => keptOf(src)?.media;
 
-/** The address of a recording's still; undefined for a recording that was only just picked on this device. */
 export const stillUrl = (src: string): string | undefined =>
   src.startsWith("blob:") ? undefined : `${src}${src.includes("?") ? "&" : "?"}as=still`;
 
@@ -74,7 +70,6 @@ export type ThumbVariant = "thumb" | "strip";
 const WORKER_IMAGE_PATH =
   /^\/api\/(?:files\/[^/?#]+|agents\/[^/?#]+(?:\/[^/?#]+)*\/images\/[^/?#]+)$/;
 
-/** Whether `src` points at an auth-gated file or agent entry image served by the Worker. */
 export function isWorkerImageUrl(src: string): boolean {
   if (src.startsWith("data:") || src.startsWith("blob:")) {
     return false;
@@ -84,7 +79,6 @@ export function isWorkerImageUrl(src: string): boolean {
   return WORKER_IMAGE_PATH.test(path);
 }
 
-/** The address of a downscaled WebP thumbnail for `/api/files/...` and `/api/agents/.../images/...` URLs. */
 export function thumbUrl(src: string, variant: ThumbVariant = "thumb"): string {
   if (!isWorkerImageUrl(src)) {
     return src;
@@ -139,7 +133,6 @@ function makeRoom(newest?: string): void {
   }
 }
 
-/** Takes ownership of an uploaded picture's preview until it is evicted or the owner signs out. */
 export function keepUpload(
   src: string,
   url: string,
@@ -384,7 +377,6 @@ async function read(src: string, signal: AbortSignal): Promise<Media | undefined
   return media;
 }
 
-/** Shares a read until its last reader leaves, even when several places show the same picture. */
 export function readMedia(src: string, signal?: AbortSignal): Promise<Media | undefined> {
   if (signal?.aborted) {
     return Promise.resolve(undefined);
@@ -429,7 +421,6 @@ export function readMedia(src: string, signal?: AbortSignal): Promise<Media | un
   return pending.result.finally(() => signal?.removeEventListener("abort", leave));
 }
 
-/** Keeps `src` in memory for as long as an element draws it. */
 export function useHeld(src: string, isDrawn: boolean): void {
   useEffect(() => {
     const kept = isDrawn ? keptOf(src) : undefined;
@@ -469,7 +460,6 @@ function watchPage() {
   }
 }
 
-/** Visible through every enclosing scroller, on an uncovered screen of the active page. */
 export function useVisible(box: RefObject<Element | null>): boolean {
   const shown = useContext(MediaShown);
   const [visible, setVisible] = useState(false);
@@ -505,10 +495,8 @@ export function useVisible(box: RefObject<Element | null>): boolean {
 let seen = 0;
 const heard = new Set<() => void>();
 
-/** How many pictures in view are on their way. */
 export const seenComing = (): number => seen;
 
-/** Calls `tell` whenever that number changes. */
 export function hearSeen(tell: () => void): () => void {
   heard.add(tell);
   return () => heard.delete(tell);
@@ -521,7 +509,6 @@ function countSeen(by: 1 | -1): void {
   }
 }
 
-/** The original in this document's memory, undefined while waiting, null after a failed read. */
 export function useMedia(src: string, visible: boolean): Media | undefined | null {
   const [result, setResult] = useState<{ src: string; failed: boolean }>();
   const local = src.startsWith("blob:") || src.startsWith("data:");

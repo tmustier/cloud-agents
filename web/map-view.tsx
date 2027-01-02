@@ -136,7 +136,6 @@ function useUserLocation(onCenter: (coords: UserLocation) => void) {
   return { location, locating, note, locate };
 }
 
-/** A native interactive map, places explorer, or day-by-day itinerary rendered in the conversation. */
 function MapScreen({
   id,
   name,
@@ -146,7 +145,6 @@ function MapScreen({
   id: string;
   name: string;
   shared: string | undefined;
-  /** File id of a newer version of this same view later in the conversation. */
   updatedBy?: string | undefined;
 }) {
   const answers = useContext(LiveAnswersContext);

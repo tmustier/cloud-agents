@@ -204,7 +204,6 @@ const AT_END = 60;
 const nearEnd = (element: Element) =>
   element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
 
-/** Kept while the changes stay open beside whichever chat shows. */
 const BESIDE = "beside";
 // agent-default (not a user rule): 2026-12-27 — a new answer, or questions, longer than the screen open at their start, with this much of what is above it.
 const ABOVE_ANSWER = 44;
@@ -217,7 +216,6 @@ const CATCHES_UP_MS = 10_000;
 const answerIn = (scroller: Element | null, key: string) =>
   scroller?.querySelector<HTMLElement>(`#m${CSS.escape(key)}`) ?? null;
 
-/** Whether the end of a question is in view, where the way to the end would cover its buttons. */
 function showsButtons(card: Element | null, scroller: Element): boolean {
   if (card === null) {
     return false;
@@ -227,7 +225,6 @@ function showsButtons(card: Element | null, scroller: Element): boolean {
   return bottom > view.top && bottom < view.bottom;
 }
 
-/** What to open a conversation at that waits for an answer: the result over its question, or the question where a small screen can't hold both. */
 function askTop(scroller: Element): { top: number; above: number } | undefined {
   const lead = scroller.querySelector(".lead");
   const card = scroller.querySelector(".questions, .approval");
@@ -236,7 +233,6 @@ function askTop(scroller: Element): { top: number; above: number } | undefined {
     const bottom = (card ?? lead).getBoundingClientRect().bottom;
     const room = scroller.clientHeight - underBar(scroller);
     const start = startOfExchange(scroller, lead);
-    // Pictures of the options take the room that is left, so there is none for more above them.
     const fillsRoom = card !== null && card.querySelector(".views") !== null;
     if (!fillsRoom && bottom - start <= room) {
       return { top: start, above: 0 };
@@ -261,7 +257,6 @@ const TO_END_SPACE = 52 + 4;
 const BEHIND_MS = 2000;
 
 type ActivePanel =
-  /** One whose agent is still to be read. */
   | { kind: "pending" }
   | { kind: "changes" }
   | { kind: "desktop" }
@@ -270,7 +265,6 @@ type ActivePanel =
   | { kind: "file"; file: string }
   | { kind: "portal"; port: number; title: string | undefined };
 
-/** Whether what is still to be read of a chat holds the entry `id`. */
 const leadsTo = ({ earlier, prompt, beforePrompt, gaps }: Known, id: number): boolean =>
   (earlier !== undefined && id <= earlier) ||
   (prompt !== undefined && beforePrompt !== undefined && id < prompt.id) ||
@@ -383,7 +377,6 @@ export function Chat({
     viewportRef.current = viewport;
   }, [viewport]);
   const answered = useRef<Answers>({ keys: [], last: undefined });
-  /** The answer that the chat was brought to the start of, or whose end its reader went to. */
   const begun = useRef<{ key: string; offset: number; within?: number }>(undefined);
   const passLast = useCallback(() => {
     const key = answered.current.keys.at(-1);
@@ -458,7 +451,6 @@ export function Chat({
   const asks = rawAsks ?? agent?.asks;
   const isAsked =
     asks !== undefined && asks.length > 0 && access === "owner" && agent?.archivedAt === undefined;
-  /** What the agent sent last, when its one question doesn't say what it is about. */
   const guess = useMemo(
     () =>
       isAsked &&
@@ -476,7 +468,6 @@ export function Chat({
     return guess === undefined ? now : { ...now, files: new Set([...now.files, guess.id]) };
   }, [asks, guess, isAsked, settledRows]);
   const lastRow = rows.at(-1);
-  /** The answer that the open questions belong to: they stand under its first paragraph. */
   const leading =
     isAsked && !isOpen && lastRow?.kind === "answer" && !lastRow.writing ? lastRow : undefined;
   const waiting = useMemo(
@@ -495,7 +486,6 @@ export function Chat({
       }),
     [live?.queued, names, me, agent?.owner],
   );
-  /** What the agent takes once its owner has decided on the call it waits with. */
   const behind = useMemo(
     () =>
       busy && waitingForApproval
@@ -544,7 +534,6 @@ export function Chat({
   const content = useRef<HTMLDivElement>(null);
   const reached = useRef<string>(undefined);
   const scrolledTo = useRef(0);
-  /** Where it was scrolled to before something covered it, such as a file on a phone. */
   const coveredAt = useRef<number>(undefined);
   const end = useRef<HTMLDivElement>(null);
   const displayed = settledEntry(known, live, false);
@@ -588,11 +577,9 @@ export function Chat({
   if (showMore && !narrow) {
     setShowMore(false);
   }
-  /** A press on it that the agent may not have heard of yet. */
   const [compacting, setCompacting] = useState(false);
   const laidOutFor = useRef<number | undefined>(undefined);
   const isPlaced = useRef(target !== undefined);
-  /** When the chat was opened or the page came back to it, until its reader touches it. */
   const openedAt = useRef(0);
   useLayoutEffect(() => {
     openedAt.current = Date.now();
@@ -601,7 +588,6 @@ export function Chat({
     answered.current = answersIn(rows, busy);
     const spoken = answered.current.keys.at(-1);
     const { current: was } = begun;
-    // What is being written gets its own key once it is whole.
     if (
       spoken !== undefined &&
       was?.key.startsWith("live-") === true &&
@@ -638,7 +624,7 @@ export function Chat({
         answer !== null &&
         !(isNew && Date.now() - openedAt.current < CATCHES_UP_MS)
       ) {
-        // The reader scrolled, which the browser has not told of yet: nothing else moved the answer.
+        // The reader scrolled and the browser hasn't fired the scroll event yet: nothing else moved the answer.
         const isScrolled =
           Math.abs(element.scrollTop - scrolledTo.current) > 1 &&
           held.within !== undefined &&
@@ -677,7 +663,6 @@ export function Chat({
       element.scrollTop += ask.top - top - ask.above;
     }
   }, [setViewport]);
-  // It shows at the end, wherever the reader was.
   useEffect(() => {
     if (compacting) {
       setViewport(FOLLOWING_END);
@@ -829,7 +814,6 @@ export function Chat({
       save();
     };
   }, [id]);
-  // The list, which knows what is unread, may be read after the chat.
   const [wasUnread, setWasUnread] = useState(agent && agent.unread === true);
   if (wasUnread === undefined && agent !== undefined) {
     setWasUnread(agent.unread === true);
@@ -998,7 +982,6 @@ export function Chat({
         coveredAt.current = undefined;
         return;
       }
-      // What someone writes in moves its cursor down, not the page up.
       const isWritten =
         document.activeElement?.closest("[contenteditable], textarea") !== null &&
         content.current?.contains(document.activeElement) === true;
@@ -1052,7 +1035,6 @@ export function Chat({
   };
   const act = (work: () => Promise<void>) => void action.run(work);
 
-  /** Ends the run. What the agent had not read comes back to the box. */
   const abort = async (keys?: ReadonlyArray<string>) => {
     for (const unread of (await api.abort(id, keys)).toReversed()) {
       returnToDraft(id, toWrite(unread));
@@ -1107,7 +1089,6 @@ export function Chat({
     />
   );
   const picks = { agents, value: choice, onChange: configure, saving };
-  // A summary starts the context over; its size is known with the next answer.
   const measured = useMemo(
     () =>
       known?.entries.findLast(
@@ -1280,13 +1261,11 @@ export function Chat({
     ...(archived ? [] : [{ name: "archive", label: "Archive", run: archive }]),
   ];
   const items = isMine ? ownItems : [usageItem];
-  // Work of its own is stopped from the message box.
   const stopItem =
     plan === undefined || plan.below === 0
       ? undefined
       : ownItems.find(({ name }) => name === "stop");
   const isRunnerAgent = agent?.target?.startsWith("runner:") === true;
-  /** A sandbox of its own, with a desktop and a shell to open. */
   const hasDesktop = agent !== undefined && isMine && !archived && !isRunnerAgent;
   const commands = items.map((item) => ({
     ...item,
@@ -1347,7 +1326,6 @@ export function Chat({
     setViewport(FOLLOWING_END);
     onLiveBusy?.(true);
     const reply = onReply?.(id);
-    // A yes that could still be taken back counts before the words that follow it.
     const decided = Promise.all(
       asked.waiting
         .map(callOf)
@@ -1482,7 +1460,6 @@ export function Chat({
     busy || agent === undefined || agent.needsYou !== undefined
       ? { watches: [], schedules: [] }
       : awaitedBy({ watches, schedules: once });
-  // On a phone the chat is one of them; beside it, on a wide screen, they are what else there is.
   const hasFiles = !isRunnerAgent || seesChanges;
   const tabs: Array<PanelTab> = [
     ...(isRoomy
@@ -1613,7 +1590,6 @@ export function Chat({
   const renderedPanel = useRetained(activePanel, seesPanel || (isRoomy && panelPresence.mounted));
   const supersededViews = useMemo(() => supersededUiViews(settledRows), [settledRows]);
   const lastDesktop = useMemo(() => newestDesktop(settledRows), [settledRows]);
-  // An open picture of it keeps the machine up, so a chat that rests holds none.
   const liveDesktop = hasDesktop && busy && !seesPanel ? lastDesktop : undefined;
   const goOn =
     access === "view"
@@ -1752,21 +1728,21 @@ export function Chat({
           onKeyDown={leaveAsk}
           onScroll={(event) => {
             const element = event.currentTarget;
-            // Safari tells of a scroll to the top once the view is covered.
+            // Safari fires a scroll to the top once the view is covered.
             if (element.clientHeight === 0 || coveredAt.current !== undefined) {
               return;
             }
-            // iOS tells of the scroll that its own layout made for the keyboard before any observer hears of the new height.
+            // iOS fires the scroll from its own keyboard layout before ResizeObserver reports the new height.
             if (element.clientHeight !== laidOutFor.current && isPinnedMode(viewportRef.current)) {
               scrolledTo.current = element.scrollTop;
-              // No observer hears of a height that is back to what it was before the next frame.
+              // ResizeObserver doesn't report a height that is back to its previous value by the next frame.
               toEnd();
               return;
             }
             if (isHoldingMode(viewportRef.current) && element.scrollTop === scrolledTo.current) {
               return;
             }
-            // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.
+            // Loaded content can push the end away before the browser fires an earlier scroll event; only a scroll upwards leaves the end.
             const wentUp = element.scrollTop < scrolledTo.current;
             scrolledTo.current = element.scrollTop;
             setViewport(
@@ -2495,9 +2471,7 @@ function Working({
   isReplaced,
 }: {
   label: string | undefined;
-  /** Undefined while the agent is at work. */
   pose: Pose | undefined;
-  /** The line that says who stopped it takes its place, just as high. */
   isReplaced: boolean;
 }) {
   const { mounted, shown } = usePresence(label !== undefined, WORKING_EXIT_MS);
@@ -2573,7 +2547,6 @@ function Rename({
   );
 }
 
-/** The project it is in and its repository, unless the project is named after it. */
 function placeOf({ project, repo }: Pick<AgentRow, "project" | "repo">) {
   const isNamedAfter = project !== undefined && repo?.split("/").at(-1) === project.name;
   return {

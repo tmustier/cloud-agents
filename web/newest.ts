@@ -8,7 +8,6 @@ import { scriptIn } from "./page-script.ts";
 
 const mine = document.querySelector('script[src^="/assets/"]')?.getAttribute("src") ?? undefined;
 
-/** The service worker answers this once it has all of a newer page, so that loading that one takes no connection. */
 async function isNewerOut(): Promise<boolean> {
   if (mine === undefined) {
     return false;
@@ -18,7 +17,6 @@ async function isNewerOut(): Promise<boolean> {
     const newest = answer.ok ? scriptIn(await answer.text()) : undefined;
     return newest !== undefined && newest !== mine;
   } catch {
-    // Offline: the next time will do.
     return false;
   }
 }
@@ -28,7 +26,6 @@ function load(): void {
   location.reload();
 }
 
-/** Loads the page again if the Worker has a newer one, as a release takes away the parts an older page still has to load. */
 export async function loadNewest(): Promise<void> {
   if (await isNewerOut()) {
     load();
@@ -42,7 +39,6 @@ const all = <T extends Element>(selector: string): Array<T> => [
   ...document.querySelectorAll<T>(selector),
 ];
 
-/** An email in its card is written in once its owner changed it. */
 const isTheirs = (field: Element): boolean => field.closest("[data-as-asked]") === null;
 
 const isAnyWritten = (): boolean =>
@@ -60,7 +56,6 @@ const isReadHalfway = (scroller: Element): boolean =>
 
 const isPlaying = (media: HTMLMediaElement): boolean => !media.paused;
 
-/** Whether loading the page again would take something from its reader: a call, a form, an app, their place in a text. */
 function isInUse(): boolean {
   return (
     isChanging() ||
@@ -75,10 +70,6 @@ function isInUse(): boolean {
   );
 }
 
-/**
- * Loads a newer page as its reader opens this one or comes back to it, before they do anything and only if they lose
- * nothing. Who presses before the answer is there gets it as they next come back, at once.
- */
 export function useNewest(): void {
   useEffect(() => {
     let back: AbortController | undefined;

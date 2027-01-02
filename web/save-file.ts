@@ -8,12 +8,8 @@ import type { Problem } from "./problem.ts";
 // agent-default (not a user rule): 2026-12-30 — how long the address of a saved file holds; Firefox reads it late.
 const REVOKE_MS = 40_000;
 
-/**
- * Hands `file` to the phone or the computer.
- *
- * On an iPhone, a download in an app on the Home Screen puts a black preview in place of the page, with no way back.
- * The share sheet saves too, and closes again.
- */
+// On an iPhone, a download in a Home Screen web app replaces the page with a black preview that has no way back. The
+// share sheet can save the file too, and closes again.
 async function handOver(file: File): Promise<"done" | "needs another press"> {
   if (!isIPhoneOrIPad) {
     const url = URL.createObjectURL(file);
@@ -32,7 +28,7 @@ async function handOver(file: File): Promise<"done" | "needs another press"> {
     await navigator.share({ files });
   } catch (error) {
     const name = error instanceof Error ? error.name : undefined;
-    // iOS opens the sheet only soon after a press, and a large file can take longer to read.
+    // iOS opens the share sheet only shortly after a press, and reading a large file can take longer.
     if (name === "NotAllowedError") {
       return "needs another press";
     }
@@ -57,13 +53,11 @@ export async function fetchFile(url: string, name: string): Promise<File> {
 }
 
 export type Saving = {
-  /** `ready`: the file is here, and iOS wants one more press for it. */
   state: "rests" | "reads" | "ready";
   problem: Problem | undefined;
   save: () => void;
 };
 
-/** Saves the file that `read` gets. */
 export function useSaving(read: () => Promise<File>): Saving {
   const [state, setState] = useState<Saving["state"]>("rests");
   const [problem, setProblem] = useState<Problem>();

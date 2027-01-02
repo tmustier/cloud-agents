@@ -10,7 +10,6 @@ import { Group } from "./settings-part.tsx";
 import { LANGUAGES, loadVoicePrefs, saveVoicePrefs, VOICES } from "./voice/prefs.ts";
 import type { VoicePrefs } from "./voice/prefs.ts";
 
-/** Voice settings for direct pi-speech voice mode (tap phone in a chat; hold phone for Codex Live). */
 export function VoiceSettings() {
   const [prefs, setPrefs] = useState<VoicePrefs>(loadVoicePrefs);
   const [testing, setTesting] = useState(false);
@@ -138,7 +137,6 @@ function Slider({
   ...range
 }: {
   name: string;
-  /** The value with its unit. */
   shown: string;
   value: number;
   min: number;

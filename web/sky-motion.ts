@@ -4,13 +4,10 @@ type Point = { x: number; y: number };
 type Flyer = {
   element: HTMLElement;
   balls: HTMLElement | null;
-  /** The middle of where it belongs, and how far from there it is. */
   home: Point;
   radius: number;
   at: Point;
-  /** In pixels per second. */
   speed: Point;
-  /** How far its balls are behind it. */
   behind: Point;
   lean: number;
 };
@@ -34,10 +31,6 @@ const LONGEST_STEP_S = 0.032;
 
 const within = (value: number, most: number) => Math.min(most, Math.max(-most, value));
 
-/**
- * Lets the clouds in the sky be picked up and thrown. They bounce off its edges, each other and the big cloud, and float
- * home. It asks for frames only while one of them is in a hand or on its way.
- */
 export class SkyMotion {
   readonly #sky: HTMLElement;
   readonly #big: () => HTMLElement | null;
@@ -65,7 +58,7 @@ export class SkyMotion {
     window.addEventListener("pointercancel", this.#up, { signal });
     sky.addEventListener("lostpointercapture", this.#up, { signal });
     window.addEventListener("blur", this.#blur, { signal });
-    // The click that follows a drag is no tap.
+    // Browsers fire a click after a drag, which isn't a tap.
     sky.addEventListener("click", this.#click, { signal, capture: true });
   }
 
@@ -78,7 +71,6 @@ export class SkyMotion {
     this.#rest();
   }
 
-  /** Scatters the clouds outward from `origin` (in viewport pixels), stronger for larger `power` (0–1). */
   gust(origin: Point, power: number): void {
     this.#measure();
     if (this.#flyers.length === 0) {
@@ -195,7 +187,6 @@ export class SkyMotion {
     }
   };
 
-  /** Reads where all are, so that no frame has to. */
   #measure(): void {
     const { left, top, width, height } = this.#sky.getBoundingClientRect();
     this.#origin = { x: left, y: top };
@@ -381,7 +372,6 @@ export class SkyMotion {
       : { x: (last.x - first.x) / over, y: (last.y - first.y) / over };
   }
 
-  /** Has the big cloud look at the one that is played with. */
   #watch(): void {
     if (!this.#bigAt?.eyes || this.#thrown === undefined) {
       return;
@@ -413,7 +403,6 @@ export class SkyMotion {
   }
 }
 
-/** Flattens a cloud against what it hits, the more the faster it was. */
 function squash(element: HTMLElement, axis: "x" | "y", speed: number): void {
   const flat = 1 - within(Math.abs(speed) / 2600, 0.35);
   const wide = 2 - flat;

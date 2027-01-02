@@ -33,11 +33,9 @@ type Place = {
   row: string | undefined;
   top: number;
   through?: number | undefined;
-  /** When it was left, if that was at its end. */
   endedAt?: number;
 };
 export type KeptChat = { timeline: Timeline; known: Known; place?: Place | undefined };
-/** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
 export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };
 type DeviceChat = Known & {
   live: TimelineLive;
@@ -81,7 +79,6 @@ const ANSWER_PREFIX = `${PREFIX}answer/`;
 const CHAT_INDEX = `${PREFIX}chats/1`;
 const CHAT_PREFIX = `${PREFIX}chat/`;
 
-/** Whether `name` holds what a sign-out takes off the device. */
 export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 
 const chats = new Map<string, KeptChat>();
@@ -142,12 +139,10 @@ function setKnownDrafts(next: Record<string, string>): void {
   }
 }
 
-/** Records the latest remote draft revisions from `#boot` or `GET /api/list`. */
 export function noteRemoteDrafts(drafts: Record<string, string>): void {
   setKnownDrafts(drafts);
 }
 
-/** Remote draft revision for `key` from the server: `undefined` before known, `null` when absent, or its revision string. */
 export function knownRemoteDraft(key: string): string | null | undefined {
   ensureBoot();
   if (knownDrafts === undefined) {
@@ -156,7 +151,6 @@ export function knownRemoteDraft(key: string): string | null | undefined {
   return Object.hasOwn(knownDrafts, key) ? (knownDrafts[key] ?? null) : null;
 }
 
-/** Subscribes to changes in the server's known remote draft map. */
 export function watchKnownDrafts(listener: () => void): () => void {
   draftListeners.add(listener);
   return () => draftListeners.delete(listener);
@@ -188,14 +182,12 @@ function startSession(owner: string | undefined): void {
   resumeDrafts(owner);
 }
 
-/** Reserves the sign-in before the first request, including when there was no bootstrap. */
 function beginListRead(): void {
   if (session === undefined && hasDevice() && stillSignedInHere()) {
     startSession(deviceOwner());
   }
 }
 
-/** A different owner starts with a fresh page, rather than inheriting any of this one's work. */
 export function noteSignedIn(owner?: string): void {
   if (!hasDevice() || !stillSignedInHere(owner)) {
     return;
@@ -258,7 +250,6 @@ function knownOf(source: Known): Known {
   };
 }
 
-/** Keeps older pages alongside the live window, unless a new build has replaced it. */
 export function chatFrom(timeline: Timeline, before?: KeptChat): KeptChat {
   const previous = before?.timeline.revision === timeline.revision ? before : undefined;
   const known =
@@ -272,7 +263,6 @@ export function chatFrom(timeline: Timeline, before?: KeptChat): KeptChat {
   return { timeline, known };
 }
 
-/** The end of a chat that fits on the device, from where earlier messages can be read. */
 export function endOf(known: Known, reserved = 0): Known {
   const { entries, earlier, opening, prompt, beforePrompt, gaps } = known;
   let room = DEVICE_CHAT_CHARS - reserved;
@@ -462,19 +452,16 @@ function ensureBoot(): void {
   }
 }
 
-/** Whether the initial HTML bootstrap delivered fresh data moments ago. */
 export function wasBootedFresh(): boolean {
   ensureBoot();
   return bootedAt !== 0 && Date.now() - bootedAt < BOOT_FRESH_MS;
 }
 
-/** Whether `id` was freshly hydrated from the HTML bootstrap just now. */
 export function isBootedChat(id: string): boolean {
   ensureBoot();
   return bootedChatId === id && wasBootedFresh();
 }
 
-/** The Focus card brief included in the HTML bootstrap, when it matches `id` and `updatedAt`. */
 export function bootedSinceAsked(id: string, updatedAt: number): SinceAsked | undefined {
   ensureBoot();
   return bootedBrief?.id === id && bootedBrief.updatedAt === updatedAt
@@ -482,7 +469,6 @@ export function bootedSinceAsked(id: string, updatedAt: number): SinceAsked | un
     : undefined;
 }
 
-/** A chat as it last showed on this device, or as `fetchAhead` found it. */
 export function kept(id: string): KeptChat | undefined {
   ensureBoot();
   const inMemory = chats.get(id);
@@ -505,7 +491,6 @@ export function kept(id: string): KeptChat | undefined {
   return undefined;
 }
 
-/** Where the person left the chat, against its last entry: newer work opens at its own place. */
 export function setPlace(id: string, place: Omit<Place, "through"> | undefined): void {
   const chat = chats.get(id);
   if (chat !== undefined && (place !== undefined || chat.place !== undefined)) {
@@ -514,7 +499,6 @@ export function setPlace(id: string, place: Omit<Place, "through"> | undefined):
   }
 }
 
-/** Keeps what was on screen, including work in progress, until the live feed takes over. */
 export function keep(
   id: string,
   chat: KeptChat,
@@ -551,11 +535,9 @@ export function keep(
   }
 }
 
-/** Whether what `kept` has of a chat is as new as its agent's `updatedAt`. */
 export const isKeptCurrent = (id: string, updatedAt: number): boolean =>
   kept(id) !== undefined && (chatVersions.get(id) ?? 0) >= updatedAt;
 
-/** Reads a chat snapshot ahead of time when missing or stale relative to `updatedAt`; settles once `kept` has it. */
 export async function fetchAhead(
   id: string,
   updatedAt?: number,
@@ -610,7 +592,6 @@ export async function fetchAhead(
   return read;
 }
 
-/** Fetches these chats ahead a few at a time, in this order, instead of any that were still to come. */
 export function fetchEachAhead(next: ReadonlyArray<Wanted>): void {
   if (prefetch === undefined) {
     return;
@@ -633,7 +614,6 @@ async function fetchNext(batch: Prefetch): Promise<void> {
   batch.fetching -= 1;
 }
 
-/** A live timeline stream started early on touch-down/hover so opening the chat claims it without a second round trip. */
 export type WarmStream = {
   readonly id: string;
   readonly controller: AbortController;
@@ -653,7 +633,6 @@ function dropWarm(): void {
   }
 }
 
-/** Starts opening `/api/agents/:id/stream` on pointer-down/hover so tapping the row has a ~80-150ms head start. */
 export function warmStream(id: string): void {
   if (prefetch === undefined || warm?.id === id) {
     return;
@@ -664,7 +643,6 @@ export function warmStream(id: string): void {
   const controller = new AbortController();
   const base = kept(id)?.timeline;
   const body = api.stream(id, controller.signal, base);
-  // Suppress unhandled rejection if aborted before being claimed.
   void body.catch(() => {});
   const entry = {
     id,
@@ -681,7 +659,6 @@ export function warmStream(id: string): void {
   warm = entry;
 }
 
-/** Claims an in-flight warm stream for `id`, transferring ownership of its AbortController to the caller. */
 export function claimWarmStream(id: string, current?: Timeline): WarmStream | undefined {
   if (warm?.id !== id) {
     return undefined;
@@ -711,7 +688,6 @@ let readDeviceList = false;
 
 let listMiss: { why: string; skipped?: number } | undefined;
 
-/** Opening the list precedes loading the recorder. Only counts and the reason cross that gap. */
 export function takeListMiss() {
   const miss = listMiss;
   listMiss = undefined;
@@ -769,7 +745,6 @@ function readList(): void {
   }
 }
 
-/** The server's snapshot, never the page's optimistic edits. A stored cursor belongs only to the rows beside it. */
 export function storedList(): SavedList | undefined {
   ensureBoot();
   if (!readDeviceList && savedList === undefined && hasDevice()) {
@@ -934,10 +909,8 @@ export function storeWorkspace(workspace: Workspace): void {
 // agent-default (not a user rule): 2026-12-30 — an answer longer than this is not kept on the device, whose room chats need more.
 const DEVICE_ANSWER_CHARS = 300_000;
 
-/** Whether something on screen was drawn from an answer that only the device had. */
 let isFromDevice = false;
 
-/** What the device kept of the answer to the question of this name. */
 export function answerOnDevice<T>(
   name: string,
   parse?: (raw: unknown) => T | undefined,
@@ -971,7 +944,7 @@ export function storeOnDevice(name: string, value: unknown): void {
 const DEVICE_EACH_CHARS = 600_000;
 const DEVICE_EACH = `${PREFIX}each/1`;
 
-/** An index gives the order, not the contents: quota can stop a write between the value and its index. */
+// The storage quota can stop a write between a value and its index, so the index gives only the order.
 function deviceOrder(prefix: string, index: string, newest: string): Array<string> {
   const names = new Set(
     namesIn(localStorage)
@@ -1015,10 +988,6 @@ function makeRoom(name: string): void {
   writeJson(DEVICE_EACH, held.reverse());
 }
 
-/**
- * Drops the answers on the device, and says whether any was in use: an earlier release may have kept one in a shape
- * that this one can't draw.
- */
 export function dropDeviceAnswers(): boolean {
   const wasUsed = isFromDevice;
   isFromDevice = false;
@@ -1061,5 +1030,4 @@ ownerSignal.addEventListener("abort", () => {
   notedAt = 0;
 });
 
-/** Clears cached chats after reading a timeline event when another tab or action needs it. */
 export { readTimelineEvents };

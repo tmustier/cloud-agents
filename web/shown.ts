@@ -6,14 +6,12 @@ import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
 import { answeredIn } from "./answered.ts";
 
-/** Whether its options are looked at one by one, each with what it shows. */
 export const isWeighed = ({ options }: Pick<AgentAsk, "options">): boolean =>
   options.some(({ shows }) => shows !== undefined);
 
 export const hasShown = (ask: Pick<AgentAsk, "options" | "shows">): boolean =>
   ask.shows !== undefined || isWeighed(ask);
 
-/** The option to look at first: the agent's pick. */
 export const firstOf = ({ options, pick }: Pick<AgentAsk, "options" | "pick">): number =>
   Math.max(
     options.findIndex(({ label }) => label === pick),
@@ -22,7 +20,6 @@ export const firstOf = ({ options, pick }: Pick<AgentAsk, "options" | "pick">): 
 
 export type Leaf = { key: string; file: ShownFile | undefined; at: ReadonlyArray<number> };
 
-/** What `options` show, each thing once: neighbours that show the same page share it. */
 export function leavesOf(options: ReadonlyArray<Pick<AskOption, "label" | "shows">>): Array<Leaf> {
   const leaves: Array<{ key: string; file: ShownFile | undefined; at: Array<number> }> = [];
   for (const [index, { label, shows }] of options.entries()) {
@@ -39,10 +36,6 @@ export function leavesOf(options: ReadonlyArray<Pick<AskOption, "label" | "shows
 const isWake = ({ kind }: Shown | Turn): boolean =>
   kind === "message" || kind === "report" || kind === "event";
 
-/**
- * The last picture or page the agent sent since it was last woken: what a question of its is most likely about when it
- * doesn't say.
- */
 export function lastSent(rows: ReadonlyArray<Shown | Turn>): TimelineFile | undefined {
   const made = rows
     .slice(rows.findLastIndex(isWake) + 1)
@@ -56,7 +49,6 @@ export function lastSent(rows: ReadonlyArray<Shown | Turn>): TimelineFile | unde
   );
 }
 
-/** What stood behind `answer`: what the option it begins with showed, or else the whole question. */
 export function shownFor(
   { shows, options }: AskedWith,
   answer: string,
@@ -71,7 +63,6 @@ export function shownFor(
       : { label: answer, file: shows };
 }
 
-/** How `words` go on from the option `label`: also when they name it again, as an answer that is written out does. */
 export function wordsAfter(label: string, words: string): string {
   const said = words.trimStart();
   const rest = said.slice(label.length);
@@ -84,11 +75,9 @@ export function wordsAfter(label: string, words: string): string {
   return /^[\s,]/.test(rest) && rest.trim() !== "" ? `, ${rest.replace(/^[\s,]+/, "")}` : rest;
 }
 
-/** An option and what its owner adds to it, as one answer. */
 export const withWords = (label: string, words: string): string =>
   label + wordsAfter(label, words.trim());
 
-/** What an open question shows, as it is kept once it is closed. */
 export const askedOf = ({ question, shows, options }: AgentAsk): AskedWith => ({
   question,
   shows,
@@ -98,11 +87,8 @@ export const askedOf = ({ question, shows, options }: AgentAsk): AskedWith => ({
 });
 
 export type AskedNow = {
-  /** What the questions answered in each entry showed at the time. */
   byAnswer: ReadonlyMap<number, ReadonlyMap<string, AskedWith>>;
-  /** The questions that show it themselves: they are open, or their answer has it beside it. */
   elsewhere: ReadonlySet<AskedWith>;
-  /** The files that an open question shows. */
   files: ReadonlySet<string>;
 };
 
@@ -147,7 +133,6 @@ export function askedNow(
   };
 }
 
-/** Keeps each interactive file in its own row when a turn folds several groups of results into one. */
 export function previewRows(made: Made): Array<Made> {
   const ordinary: Array<TimelineFile> = [];
   const views: Array<TimelineFile> = [];

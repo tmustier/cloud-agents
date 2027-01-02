@@ -6,7 +6,6 @@ import { laterVersion, modelFamily, providerIn } from "./model-families.ts";
 
 export type Choice = { model: string; thinking: string; speed: Speed };
 
-/** Natural alphabetical order: `GPT-6.1 Terra` before `GPT-6.2 Sol`, `MiniMax M4` before `MiniMax M10`. */
 export function compareNames(a: string, b: string): number {
   return (
     a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }) || a.localeCompare(b)
@@ -22,7 +21,6 @@ export type ModelUse = {
 
 export type UsedAgent = Pick<AgentRow, "model" | "startedIn" | "access" | "createdAt">;
 
-/** Counts the agents the user started in the page themselves, per model and per provider. */
 export function usageFrom(agents: ReadonlyArray<UsedAgent>): ModelUse {
   const models = new Map<string, Use>();
   const providers = new Map<string, Use>();
@@ -47,7 +45,6 @@ function compareUse(a: Use | undefined, b: Use | undefined): number {
   return (b?.count ?? 0) - (a?.count ?? 0) || (b?.lastAt ?? 0) - (a?.lastAt ?? 0);
 }
 
-/** Most used first, then most recently used, then natural alphabetical order. */
 export function byUsageThenName<Item>(
   items: ReadonlyArray<Item>,
   keyOf: (item: Item) => string,
@@ -60,7 +57,6 @@ export function byUsageThenName<Item>(
   );
 }
 
-/** Older models: most used first, then families alphabetically with the newest version of each family first. */
 export function orderOlder<Item>(
   items: ReadonlyArray<Item>,
   idOf: (item: Item) => string,
@@ -85,15 +81,9 @@ export const TOP_PICKS = 5;
 export type MainPick = {
   model: ModelOption | undefined;
   choice: Choice;
-  /** True when the thinking level or speed came from the active selection or a local recent pick. */
   hasSavedMode: boolean;
 };
 
-/**
- * The user's main picks up top: the current-generation models they started most agents with, plus their active model and
- * recent local choices (keeping remembered thinking levels and speeds). Empty when there is at most one distinct pick,
- * unless `includeSingle` is set so the active selection stays visible above a provider directory.
- */
 export function mainPicks({
   models,
   newestIds,
@@ -169,10 +159,6 @@ export type MakerGroup<Item> = {
   items: Array<Item>;
 };
 
-/**
- * Splits a large multi-maker provider's models into maker sub-groups (by usage, then alphabetically, with "Other" last).
- * Returns undefined when the provider is small or single-maker.
- */
 export function groupByMaker<Item>(
   items: ReadonlyArray<Item>,
   idOf: (item: Item) => string,

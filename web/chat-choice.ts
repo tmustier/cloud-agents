@@ -6,13 +6,6 @@ export type ChoiceFailure = {
   readonly problem: Problem;
 };
 
-/**
- * Explicit choice-sync state machine:
- * - `synced`: matches live stream (or awaiting earlier echoes to settle)
- * - `queued`: user picked a new choice; waiting in the serial save queue
- * - `sending`: actively saving `sending` (while `saving` may already hold a newer queued pick)
- * - `failed`: the latest save failed and has not been superseded by a matching live echo
- */
 export type ChatChoice =
   | {
       readonly phase: "synced";

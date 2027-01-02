@@ -7,7 +7,6 @@ import { matches, Picker, PickList, useClosePicker } from "./picker.tsx";
 const NO_REPOSITORY = "No repository";
 export const EVERY_REPOSITORY = "All repositories";
 
-/** A GitHub repository, or none. */
 export function RepositoryPicker({
   repositories,
   value,
@@ -56,7 +55,6 @@ function OneRepository({
   );
 }
 
-/** Several of the reader's repositories, or `null` for all of them. An empty list is one to choose yet. */
 export function RepositoriesPicker({
   value,
   onChange,
@@ -139,7 +137,6 @@ function Repositories({
   onPick,
 }: {
   repositories: ReadonlyArray<string> | undefined;
-  /** What the row above them says, which picks `null`. */
   none: string;
   value: string | ReadonlyArray<string>;
   onPick: (repo: string | null) => void;

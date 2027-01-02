@@ -331,7 +331,6 @@ function FolderForm({
   );
 }
 
-/** Picks an optional working folder on a paired runner. */
 export function RunnerFolderPicker({
   runner,
   value,

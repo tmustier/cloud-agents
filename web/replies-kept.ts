@@ -4,14 +4,10 @@ import { dropUnsent, isStoredObject, putUnsent, unsentAt, unsentOf } from "./uns
 
 export type Reply = { text: string; own: boolean };
 
-/** How far its owner got with the open questions of an agent, each part by the id of the question. */
 export type Replies = {
-  /** The question they are at, of those asked one after another. */
   at?: string;
   picked: Readonly<Record<string, Reply>>;
-  /** Which of the options is looked at. */
   looks: Readonly<Record<string, number>>;
-  /** What is written about that option. */
   words: Readonly<Record<string, string>>;
 };
 
@@ -91,7 +87,6 @@ function applyChanges<T>(
   return Object.fromEntries(merged);
 }
 
-/** Applies only this tab's changes, preserving independent answers written elsewhere. */
 export function changeReplies(agent: string, change: (before: Replies) => Replies): void {
   const before = repliesTo(agent);
   const next = change(before);
@@ -119,7 +114,6 @@ const only = (
   };
 };
 
-/** Forgets the replies to the questions `ids`, which were sent or are closed. */
 export function forgetReplies(agent: string, ids: ReadonlyArray<string>): void {
   store(
     agent,
@@ -127,7 +121,6 @@ export function forgetReplies(agent: string, ids: ReadonlyArray<string>): void {
   );
 }
 
-/** The replies to `agent`, and what changes them, which keeps none to a question that is not among the `open` ones. */
 export function useReplies(agent: string, open: ReadonlyArray<string>) {
   const replies = useSyncExternalStore(listen, () => repliesTo(agent));
   const change = (of: (before: Replies) => Replies) =>

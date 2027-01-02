@@ -2,7 +2,7 @@ import { KEPT, SPEED_MS, STILL, TAP_MS } from "./glide.ts";
 import { note } from "./note.ts";
 import { elementOf, SLOP } from "./swipe.ts";
 
-/** Moves `scroller` by parts of a pixel, which `scrollTop` rounds off, and along with what others scroll meanwhile. */
+// `scrollTop` rounds off fractions of a pixel, so the position is tracked here.
 function movesOf(scroller: HTMLElement): (by: number) => boolean {
   let at = scroller.scrollTop;
   let left = at;
@@ -18,7 +18,6 @@ function movesOf(scroller: HTMLElement): (by: number) => boolean {
   };
 }
 
-/** Presses what lies under `strip`, and leaves a text box as a press elsewhere does. */
 function pressUnder(
   strip: HTMLElement,
   { clientX, clientY }: Pick<Touch, "clientX" | "clientY">,
@@ -35,10 +34,8 @@ function pressUnder(
   );
 }
 
-/**
- * Lets a finger on `strip`, a switch that WebKit scrolls nothing under, scroll `scroller` and press what lies
- * there. Text that is selected gets its handles back: the strip is out of the way as long as it is.
- */
+// WebKit doesn't scroll anything under a switch such as `strip`, so a finger on it scrolls `scroller` and presses what
+// lies under it here. Selected text only gets its handles back while the strip is out of the way.
 export function scrollsFrom(strip: HTMLElement, scroller: HTMLElement): () => void {
   const ended = new AbortController();
   const { signal } = ended;
@@ -146,7 +143,7 @@ export function scrollsFrom(strip: HTMLElement, scroller: HTMLElement): () => vo
     },
     { signal },
   );
-  // iOS at times clicks without saying that the finger left.
+  // iOS sometimes fires click without pointerup.
   scroller.addEventListener(
     "click",
     ({ target }) => {

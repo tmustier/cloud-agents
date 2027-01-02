@@ -26,7 +26,6 @@ const PAST_PX = 72;
 
 type Project = { readonly id: string | undefined; readonly name: string };
 
-/** Explicit gesture phase for `HoldNew`. */
 export type HoldNewPhase = "idle" | "pressing" | "menu" | "pulling";
 
 type ActiveGesture =
@@ -38,7 +37,6 @@ type ActiveGesture =
 const NO_PROJECT: Project = { id: undefined, name: "No project" };
 const ANY_PROJECT = { id: undefined, name: "Choose for me", isAny: true };
 
-/** Where a new agent can start, from the thumb up: `recent`, the other projects this device knows, then none. */
 function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
   const listed = recent.filter(({ id }) => id !== undefined);
   const others = (answers.projects.known().value ?? []).filter(
@@ -48,7 +46,6 @@ function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
   return projects.length === 0 ? [] : [...projects, NO_PROJECT];
 }
 
-/** Which of `menu`'s items is level with a finger, however far beside it. */
 function indexAt(menu: HTMLElement | null, y: number): number | undefined {
   const found = [...(menu?.children ?? [])].findIndex((item) => {
     const { top, bottom } = item.getBoundingClientRect();
@@ -57,10 +54,6 @@ function indexAt(menu: HTMLElement | null, y: number): number | undefined {
   return found === -1 ? undefined : found;
 }
 
-/**
- * A phone's +. A press runs `onPress`. Held, or slid up from, it shows the projects above it, to slide to one and let
- * go; let go on the + itself, they stay for a press. Pulled to the left, it listens to what a new agent is to do.
- */
 export function HoldNew({
   label,
   recent,
@@ -71,13 +64,10 @@ export function HoldNew({
   onStarted,
 }: {
   label: string;
-  /** The projects in the list, the one asked in last first. */
   recent: ReadonlyArray<Project>;
-  /** The project that the list is showing, where it shows one alone. */
   project: Project | undefined;
   models: Models | undefined;
   onPress: () => void;
-  /** Where the list isn't on screen: runs once what was said is on its way. */
   onSaid?: () => void;
   onStarted: () => Promise<void>;
 }) {
@@ -124,7 +114,7 @@ export function HoldNew({
       return undefined;
     }
     haptics.current?.tick();
-    // The finger may lift before React would show them by itself.
+    // The finger may lift before React would render the update.
     flushSync(() => setPlaces(next));
     if (gesture.current.phase === "idle") {
       gesture.current = { phase: "menu" };
@@ -227,7 +217,7 @@ export function HoldNew({
         const isOnPlus = isNear(box, x, y);
         if (isOnPlus && !isHeld && !isPick) {
           haptics.current?.tick();
-          // A browser makes no click of a touch that slid, so a press is told by where it lifts.
+          // Browsers fire no click for a touch that slid, so a press is decided by where it lifts.
           close();
           onPress();
           return;
@@ -252,7 +242,6 @@ export function HoldNew({
         } else if (current.phase === "pressing") {
           gesture.current = { phase: shown !== undefined ? "menu" : "idle" };
         }
-        // The next press may be on one of the projects.
         if (why === "taken") {
           close();
         }
@@ -319,7 +308,7 @@ export function HoldNew({
         onClick={onClick}
         onContextMenu={(event) => {
           event.preventDefault();
-          // A keyboard's menu key, or a right click; a long touch makes one too, while it is held.
+          // contextmenu comes from a keyboard's menu key or a right click, and from a long touch while it is held.
           const isDown =
             (gesture.current.phase === "pressing" || gesture.current.phase === "pulling") &&
             gesture.current.press.isDown();

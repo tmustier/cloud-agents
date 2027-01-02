@@ -20,7 +20,6 @@ import { archivedAtOf, archivedIn } from "./sections.ts";
 // agent-default (not a user rule): 2026-12-29 — how many show before one asks for the rest.
 const FIRST = 60;
 
-/** Every thread that was put away, the last one first, to look up or bring back. */
 function ArchiveViewScreen({
   agents,
   needs,

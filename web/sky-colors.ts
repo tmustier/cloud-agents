@@ -15,7 +15,6 @@ const SKY = [
   { hour: 24, color: NIGHT },
 ] as const;
 
-/** The colour of the sky at a time of day, on the reader's clock. */
 export function skyAt(at: number): string {
   const date = new Date(at);
   const hour = date.getHours() + date.getMinutes() / 60;

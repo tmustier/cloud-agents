@@ -6,7 +6,6 @@ import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
 
-/** How an agent of the reader's own is shared, in the words of the menu that changes it. */
 export function sharingLabel(sharing: Sharing | undefined): string {
   return sharing === "view"
     ? "Shared: workspace can read"
@@ -15,7 +14,6 @@ export function sharingLabel(sharing: Sharing | undefined): string {
       : "Share with the workspace";
 }
 
-/** One of some choices, each with a line about it, as a group of radio buttons. */
 export function Choices<Value extends string>({
   name,
   value,
@@ -24,7 +22,6 @@ export function Choices<Value extends string>({
   disabled = false,
 }: {
   name: string;
-  /** Undefined until it is known. */
   value: Value | undefined;
   options: ReadonlyArray<{ value: Value; label: string; about?: string | undefined }>;
   onChange: (value: Value) => void;
@@ -52,7 +49,6 @@ export function Choices<Value extends string>({
   );
 }
 
-/** Stands in for `Choices` until they are read. */
 export function ChoicesCover({ rows }: { rows: number }) {
   return (
     <div className="choices" role="status" aria-label="Loading…">
@@ -65,7 +61,6 @@ export function ChoicesCover({ rows }: { rows: number }) {
   );
 }
 
-/** One of the ways to share. */
 export function SharingChoice({
   name,
   value,
@@ -77,7 +72,6 @@ export function SharingChoice({
   value: Sharing;
   onChange: (sharing: Sharing) => void;
   disabled?: boolean;
-  /** What stands under "Private", where that is not about the reader's own agent. */
   aboutPrivate?: string;
 }) {
   return (
@@ -95,7 +89,6 @@ export function SharingChoice({
   );
 }
 
-/** Asks its owner who may open an agent, and says what letting others prompt it means before they choose that. */
 export function ShareDialog({
   sharing,
   onShare,
@@ -153,7 +146,6 @@ export function ShareDialog({
   );
 }
 
-/** What stands in place of the message box for a member who may only read. */
 export function ReadOnly({ owner, model }: { owner: string; model: string | undefined }) {
   return (
     <p className="read-only" role="note">

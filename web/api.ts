@@ -70,7 +70,6 @@ import {
 
 // agent-default (not a user rule): 2026-12-23 — a sandbox may have to wake first.
 const DESKTOP_TIMEOUT_MS = 90_000;
-/** The services that can be connected with a press, and those that turn us away. */
 export type Directory = {
   services: Array<{ id: string; name: string; about: string }>;
   closed: Array<ClosedService>;
@@ -79,12 +78,10 @@ export type Directory = {
 // agent-default (not a user rule): 2026-12-26 — a sign-in or a connector may wait for its provider to answer.
 const PROVIDER_TIMEOUT_MS = 60_000;
 
-/** What the page sends without being asked to: what is being written, and how far its reader has read. */
 const BY_ITSELF = /^\/(?:drafts|push|app-events)\b|\/seen$/;
 
 let changes = 0;
 
-/** Whether the server still has to answer something that was sent to it. */
 export const isChanging = (): boolean => changes > 0;
 
 async function reach(path: string, init: RequestInit): Promise<Response> {
@@ -140,7 +137,6 @@ const isForNow = (body: unknown): boolean =>
 const isUnreached = (status: number) =>
   (status >= 502 && status <= 504) || (status >= 520 && status <= 530);
 
-/** `response`, unless it is a refusal. */
 async function accepted(response: Response): Promise<Response> {
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined);
@@ -164,7 +160,7 @@ async function accepted(response: Response): Promise<Response> {
   return response;
 }
 
-/** Sends `body` with an `XMLHttpRequest`, as `fetch` doesn't say how much of one has left. `onSent` hears it in bytes. */
+// XMLHttpRequest because fetch doesn't report upload progress.
 async function sendBody(
   method: "POST" | "PUT",
   path: string,
@@ -211,7 +207,7 @@ async function sendBody(
   if (answer !== undefined) {
     return answer;
   }
-  // It fails the same way when Cloudflare Access redirects to a sign-in, which `call` can tell.
+  // An XMLHttpRequest also fails this way when Cloudflare Access redirects to a sign-in; `call` detects that case.
   await call("/whoami", { signal });
   throw new TypeError("The upload was cut off");
 }
@@ -222,10 +218,9 @@ const LANES = 3;
 const AGAIN_MS = 2000;
 const TRIES = 30;
 
-/** Large files that had not arrived in full: trying one again sends only the parts that are missing. */
 const begunUploads = new WeakMap<File, BegunUpload & { sent: Map<number, UploadedPart> }>();
 
-/** Sends one part, again when the connection goes, as it does when a phone is locked. */
+// Retries when the connection drops, as it does when a phone is locked.
 async function sendPart(
   path: string,
   part: Blob,
@@ -252,7 +247,6 @@ async function sendPart(
   }
 }
 
-/** Sends a file in parts, for one that is too large for a single request. */
 async function sendInParts(
   file: File,
   signal: AbortSignal,
@@ -287,7 +281,6 @@ async function sendInParts(
       [...sent.keys()].reduce((sum, part) => sum + sizeOf(part), 0) +
         [...going.values()].reduce((sum, bytes) => sum + bytes, 0),
     );
-  // One that fails for good ends the others.
   const failed = new AbortController();
   const either = AbortSignal.any([signal, failed.signal]);
   const lane = async () => {
@@ -319,7 +312,6 @@ async function sendInParts(
     return whole;
   } catch (error) {
     failed.abort(error);
-    // A connection that went leaves what arrived for the next try; anything else begins anew.
     if (signal.aborted || !(error instanceof TypeError)) {
       begunUploads.delete(file);
       reach(`/files/${id}/parts?${rest}`, { method: "DELETE" }).catch(() => {});
@@ -328,7 +320,6 @@ async function sendInParts(
   }
 }
 
-/** One Worker serves this page and these answers, so their types are the Worker's own. */
 async function answerOf<T>(response: Response): Promise<T> {
   // oxlint-disable-next-line typescript/no-unsafe-assignment -- The body is what the Worker's typed handler just made.
   const answer: T = await response.json();
@@ -349,7 +340,6 @@ async function write<T>(
   body: unknown = {},
   timeout = TIMEOUT_MS,
   method = "POST",
-  /** Goes on when the page is closed; for a small body. */
   isKept = false,
   signal?: AbortSignal,
 ): Promise<T> {
@@ -364,7 +354,6 @@ async function write<T>(
   return answerOf<T>(response);
 }
 
-/** A tool call that runs once its owner approves these exact arguments. */
 export type Approval = {
   prompts?: Array<ApprovalPrompt>;
   key: string;
@@ -372,7 +361,6 @@ export type Approval = {
   taskId: string;
   tool: string;
   arguments: JsonObject;
-  /** The saved draft the arguments name, as its service last returned it. */
   draft?: JsonObject;
   until: number;
 };
@@ -385,7 +373,6 @@ export type Models = {
 export type ScheduleAction = "run" | "pause" | "resume" | "stop";
 export type ScheduleOutcome = "ok" | "ended" | "running";
 
-/** A call whose answer says nothing more than that it worked. */
 const change = async (path: string, body: unknown = {}, method = "POST"): Promise<void> => {
   await write<object>(path, body, TIMEOUT_MS, method);
 };
@@ -393,14 +380,12 @@ const change = async (path: string, body: unknown = {}, method = "POST"): Promis
 // Browsers refuse a request that outlives its page when it holds more than 64 KiB, of which a letter can take 4 bytes.
 const KEEPALIVE_CHARS = 16_000;
 
-/** A change that goes on when the page is closed. */
 const changeForSure = async (path: string, body: unknown = {}): Promise<void> => {
   await write<object>(path, body, TIMEOUT_MS, "POST", true);
 };
 
 const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
 
-/** Who the page's login is (`GET /whoami`). */
 export type Person = {
   owner: string;
   role: "admin" | "member";
@@ -422,36 +407,27 @@ export function onMapTileAttribution(listener: () => void): () => void {
 
 export type { Member };
 
-/** Who is signed in, the members, and how a new agent is shared (`GET /workspace`). */
 export type Workspace = {
-  /** `recordsUse`: whether the page records what happens in it (`recorder.ts`). */
   me: { owner: string; role: "admin" | "member"; recordsUse?: boolean };
   sharing: Sharing;
   members: Array<Member>;
 };
 
-/** A saved Chrome profile (`GET /profiles`). */
 export type ProfileRow = { name: string };
 
-/** A project of the reader's, with how many agents they started are in it (`GET /projects`). */
 export type ProjectRow = AgentProject & { agents: number };
 
-/** A secret as the list shows it; `how` says in words what `use` does. */
 export type SecretRow = SecretSummary & { how: string };
 
-/** The query of a call about one secret: its repositories, or nothing for every agent's. */
 const ofRepos = (repos: ReadonlyArray<string> | null) =>
   repos === null ? "" : `?${new URLSearchParams(repos.map((repo) => ["repo", repo])).toString()}`;
 
-/** Where a file is read; `agent` is the agent whose conversation has it, when that is another member's. */
 export const fileUrl = (id: string, agent?: string) =>
   `/api/files/${id}${agent === undefined ? "" : `?agent=${agent}`}`;
 
-/** Where a web page an agent sent runs, for a frame (`src/live-page.ts`). */
 export const livePageUrl = (id: string, agent?: string) =>
   `/api/files/${id}?as=page${agent === undefined ? "" : `&agent=${agent}`}`;
 
-/** Signs the browser in to a portal, for a tab of its own. */
 export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${port}`;
 
 export const imageUrl = (agent: string, entry: number, index: number) =>
@@ -562,15 +538,12 @@ export const api = {
     read<Array<ApprovalOutcome>>(`/agents/${id}/entries/${entry}/approvals`),
   entry: (id: string, entry: number) => read<TimelineEntry>(`/agents/${id}/entries/${entry}`),
   files: async (id: string): Promise<Array<string>> => {
-    // No time limit: the agent's machine may have to start.
     return answerOf<Array<string>>(await call(`/agents/${id}/files`));
   },
-  /** The key to subscribe a browser with, and whether the one at `endpoint` is notified. */
   push: (endpoint?: string) =>
     read<{ key: string; on: boolean }>(
       `/push${endpoint === undefined ? "" : `?endpoint=${encodeURIComponent(endpoint)}`}`,
     ),
-  /** Notifies this browser from now on. Fails when the first notification can't be sent. */
   pushOn: (device: { endpoint: string; p256dh: string; auth: string; isQuiet: boolean }) =>
     change("/push", device),
   pushOff: (endpoint: string) => change("/push/remove", { endpoint }),
@@ -581,7 +554,6 @@ export const api = {
     ),
   keepDraft: (
     key: string,
-    /** `replaces`: earlier edits of it whose saves may have arrived without an answer. */
     draft: { message: Message; base: string; revision: string; replaces?: Array<string> },
     outlivesPage: boolean,
     signal?: AbortSignal,
@@ -606,8 +578,6 @@ export const api = {
   bills: (month?: string) => read<Bills>(`/bills${month === undefined ? "" : `?month=${month}`}`),
   billsKept: (month?: string) =>
     read<Bills>(`/bills?kept${month === undefined ? "" : `&month=${month}`}`),
-  /** What a subscription costs a month, in dollars; null takes the price away. */
-  /** Counts a cost that no agent had for a project; null takes that back. */
   setCostProject: (source: CostSource, project: string | null) =>
     write<{ home?: SourceHome }>("/cost-projects", { source, project }, TIMEOUT_MS, "PUT"),
   setCostSettings: (settings: Partial<CostSettings>) => change("/cost-settings", settings, "PUT"),
@@ -620,12 +590,10 @@ export const api = {
       `/search?q=${encodeURIComponent(text)}&tasks=${tasks}`,
       signal,
     ),
-  /** A `SaidPage` as it came, which the page only hands on. */
   saidAfter: async (after: number | undefined, signal: AbortSignal): Promise<string> => {
     const query = after === undefined ? "?compact=1" : `?after=${after}&compact=1`;
     return (await call(`/search/said${query}`, { signal })).text();
   },
-  /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (
     of: {
       task: string;
@@ -634,21 +602,17 @@ export const api = {
       thinking: string;
       speed: Speed;
       requestId: string;
-      /** A project's id. Without `repo` the agent starts in the project's repository. */
       project?: string;
       repo?: string;
       target?: string;
       cwd?: string;
       sandboxProvider?: SandboxProvider;
-      /** Saved Chrome profile name for a sandbox. */
       profile?: string;
-      /** The Worker forgets the draft for a new agent when it takes this. */
       sendsDraft: boolean;
       draftRevision?: string;
     },
     signal?: AbortSignal,
   ) => write<{ id: string }>("/agents", of, TIMEOUT_MS, "POST", false, signal),
-  /** `messageId` makes a retry after a lost answer send the same message. */
   send: (
     id: string,
     of: {
@@ -657,17 +621,14 @@ export const api = {
       steer: boolean;
       id: string;
       suggestedFor?: number;
-      /** The Worker forgets the draft for this agent when it takes the message. */
       sendsDraft?: boolean;
       draftRevision?: string;
     },
     signal?: AbortSignal,
   ): Promise<{ operationId: string }> =>
     write(`/agents/${id}/messages`, of, TIMEOUT_MS, "POST", false, signal),
-  /** Sends each thing in `text` to the thread it is about, or to a new one, which starts with this model. */
   say: (
     of: {
-      /** The same for each try. */
       key: string;
       text: string;
       files: Array<string>;
@@ -679,33 +640,24 @@ export const api = {
     },
     signal?: AbortSignal,
   ): Promise<Array<SentPart>> => write("/said", of, PROVIDER_TIMEOUT_MS, "POST", false, signal),
-  /** Sends the part at `at` of what was said to a thread, or `new`, or `none`, from where it went. */
   sendElsewhere: (
     key: string,
     at: number,
     of: { to: string; from: string | undefined },
   ): Promise<Array<SentPart>> => write(`/said/${key}/${at}`, of, PROVIDER_TIMEOUT_MS),
-  /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
   answer: (agent: string, answers: ReadonlyArray<{ id: string; text: string }>, id: string) =>
     changeForSure(`/agents/${agent}/messages`, { answers, id, steer: true }),
-  /** Hands over what a page wants, for one use by the agent, which gets only the names. */
   give: (agent: string, given: Given) => change(`/agents/${agent}/given`, given),
-  /** Closes questions without an answer; also when the page is closed right after. */
   skip: (agent: string, ids: ReadonlyArray<string>) =>
     changeForSure(`/agents/${agent}/skip`, { ids }),
   models: (signal?: AbortSignal) => read<Models>("/models", signal),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
-  /** What an agent in `repo` gets, or one in none. */
   secrets: (repo: string | null) =>
     read<Array<SecretSummary>>(`/secrets?repo=${encodeURIComponent(repo ?? "none")}`),
   settings: (id: string, of: { model?: string; thinking?: string; speed?: Speed }) =>
     change(`/agents/${id}/settings`, of),
   rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),
   compact: (id: string) => change(`/agents/${id}/compact`),
-  /**
-   * Keeps `file` for a message to bring; one for another member's agent `to` is kept with that agent's owner.
-   * No time limit: a phone's connection may be slow. `onSent` hears how much of it has left, 0 to 1.
-   */
   upload: async (
     file: File,
     signal: AbortSignal,
@@ -732,7 +684,6 @@ export const api = {
       changes -= 1;
     }
   },
-  /** Ends the run. Answers with what the reader had written that the agent had not read. */
   abort: async (id: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> => {
     const { withdrawn } = await write<{ withdrawn?: Array<UnreadMessage> }>(
       `/agents/${id}/abort`,
@@ -743,25 +694,17 @@ export const api = {
     );
     return withdrawn ?? [];
   },
-  /** Asks the model again at once, after a failure or instead of waiting for the next try. */
   retry: (id: string) => change(`/agents/${id}/retry`),
   stopTree: (id: string) =>
     write<{ stopped: Array<string>; ends?: Array<string>; warnings?: Array<string> }>(
       `/agents/${id}/stop`,
       { tree: true },
     ),
-  /** The conversation was seen up to entry `through`; 0 marks it as unread. */
   seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
-  /** The pinned families in this order, top first, by the agent at the head of each. */
   orderPins: (order: ReadonlyArray<string>) => change("/pin-order", { order }, "PUT"),
-  /**
-   * Out of sight until a time, or `news` for when it has some; null takes it back. With `pin` it goes to the top of the
-   * list instead, and out of Focus until it has news. It was asked `heldFor` ms ago.
-   */
   later: (id: string, until: number | "news" | null, pin = false, heldFor = 0) =>
     change(`/agents/${id}/later`, { until, pin, heldFor }),
-  /** `stops` ends the work of it and those it started first, without which a busy one is not archived. */
   archive: (id: string, ends: ReadonlyArray<string>, stops: boolean) =>
     write<{ archived: Array<string>; warnings?: Array<string> }>(
       `/agents/${id}/archive`,
@@ -797,7 +740,6 @@ export const api = {
     await accepted(response);
     return "ok";
   },
-  /** `url` opens the portal once, in this browser; `address` can be kept. */
   openPortal: (id: string, port: number) =>
     write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),
   closePortal: (id: string, port: number) => change(`/agents/${id}/portals`, { close: port }),
@@ -822,10 +764,8 @@ export const api = {
     (await read<{ projects: Array<ProjectRow> }>("/projects")).projects,
   affectedAgents: (id: string) => read<Array<AffectedAgent>>(`/projects/${id}/agents`),
   addProject: (of: ProjectChange & { name: string }) => write<AgentProject>("/projects", of),
-  /** A `sharing` shares the agents in it so at once; null lets new ones follow the workspace. */
   changeProject: (id: string, of: ProjectChange) =>
     write<AgentProject>(`/projects/${id}`, of, TIMEOUT_MS, "PUT"),
-  /** Its agents stay, in no project. */
   removeProject: (id: string) => remove(`/projects/${id}`),
   profiles: () => read<Array<ProfileRow>>("/profiles"),
   runners: () => read<Array<RunnerRecord>>("/runners"),
@@ -835,13 +775,10 @@ export const api = {
   setAgentProfile: (id: string, profile: string | null) =>
     write<{ profile: string | null }>(`/agents/${id}/profile`, { profile }, TIMEOUT_MS, "PUT"),
   stopSandbox: (id: string) => write<{ ok: true; warning?: string }>(`/agents/${id}/stop-sandbox`),
-  /** Puts an agent and the agents it started in a project, or in none with null. */
   move: (id: string, project: string | null) =>
     write<{ agents: Array<string>; sharing: Sharing }>(`/agents/${id}/project`, { project }),
-  /** Shares an agent, and those it started, with the workspace. */
   share: (id: string, sharing: Sharing) =>
     write<{ agents: Array<string> }>(`/agents/${id}/sharing`, { sharing }),
-  /** Adds a member, or changes the one with this id and lets them in again unless keepDisabled. What is left out stays. */
   setMember: (of: {
     owner: string;
     displayName?: string;
@@ -852,14 +789,12 @@ export const api = {
   disableMember: (owner: string) =>
     write<UserRecord>(`/users/${encodeURIComponent(owner)}`, {}, TIMEOUT_MS, "DELETE"),
   signIns: () => read<Array<SignInRow>>("/logins"),
-  /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
   startLogin: (provider: string, method?: string) =>
     write<LoginStep>("/logins", { provider, method }, PROVIDER_TIMEOUT_MS),
   loginStep: (id: string) => read<LoginStep>(`/logins/${id}`),
   answerLogin: (id: string, answer: string) =>
     write<LoginStep>(`/logins/${id}`, { answer }, PROVIDER_TIMEOUT_MS),
   cancelLogin: (id: string) => remove(`/logins/${id}`),
-  /** Adds a model provider that Pi doesn't know, once it has listed its models unless they are named. */
   addProvider: (of: Omit<CustomProvider, "id"> & { key: string }) =>
     write<CustomProvider & { row: SignInRow }>("/providers", of, PROVIDER_TIMEOUT_MS),
   removeProvider: (id: string) => remove(`/providers/${encodeURIComponent(id)}`),
@@ -874,25 +809,21 @@ export const api = {
   removeCredential: (name: string) => remove(`/credentials/${encodeURIComponent(name)}`),
   connectors: () => read<Array<Connection>>("/connectors"),
   directory: () => read<Directory>("/connectors/directory"),
-  /** With `returns`, the sign-in ends on the settings instead of on a page that says how it went. */
   connect: (id: string, of: { key?: string; app?: OwnApp | "other"; returns: boolean }) =>
     write<ConnectResult>(`/connectors/${id}`, of, PROVIDER_TIMEOUT_MS),
   disconnect: (id: string) => remove(`/connectors/${id}`),
-  /** The owner's own sign-in to Gmail, which sends what they approve. */
   connectSender: (id: string, of: { app?: OwnApp; returns: boolean }) =>
     write<{ authUrl?: string; needsApp?: SenderSetup }>(
       `/connectors/${id}/sender`,
       of,
       PROVIDER_TIMEOUT_MS,
     ),
-  /** Starts a sign-in that an agent asked for. */
   signInFor: (id: string, of: { agent: string; for: "agents" | "send"; returns: boolean }) =>
     write<{ authUrl?: string }>(`/connectors/${id}/sign-in`, of, PROVIDER_TIMEOUT_MS),
   disconnectSender: (id: string) => remove(`/connectors/${id}/sender`),
   accounts: (id: string) => read<Array<ConnectorAccount>>(`/connectors/${id}/accounts`),
   addAccount: (id: string) =>
     write<Pick<ConnectResult, "authUrl">>(`/connectors/${id}/accounts`, {}, PROVIDER_TIMEOUT_MS),
-  /** Adds a service of the directory or an MCP server by its address, or changes what agents may do with a connector. */
   addConnector: (
     id: string,
     of:
@@ -901,10 +832,8 @@ export const api = {
       | { access: string },
   ) => write<Connector>(`/connectors/${encodeURIComponent(id)}`, of, TIMEOUT_MS, "PUT"),
   details: () => read<ShownDetails>("/details"),
-  /** Left out, a detail stays as it is; an empty phone or email is taken away. */
   setDetails: (of: Partial<Details>) => write<ShownDetails>("/details", of, TIMEOUT_MS, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
-  /** Sets it for `repos`, or for every agent with `null`. Left out, `value`, `use` and who gets it (`moveTo`) stay. */
   setSecret: (
     name: string,
     repos: ReadonlyArray<string> | null,
@@ -919,7 +848,6 @@ export const api = {
     remove(`/secrets/${name}${ofRepos(repos)}`),
 };
 
-/** The shell in an agent's sandbox, which it starts (`src/terminal.ts`). */
 export function shellSocket(id: string, { cols, rows }: TerminalSize): WebSocket {
   const url = new URL(`/api/agents/${id}/terminal?cols=${cols}&rows=${rows}`, location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -927,7 +855,6 @@ export function shellSocket(id: string, { cols, rows }: TerminalSize): WebSocket
   return new WebSocket(url);
 }
 
-/** Opens a desktop socket. An explicit visit starts the desktop first, a reconnect does not. */
 export async function desktopSocket(
   id: string,
   channel: DesktopChannel,

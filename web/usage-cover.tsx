@@ -8,7 +8,6 @@ import { Figures } from "./usage-table.tsx";
 const NAMES = [38, 56, 44, 50, 32];
 const COLUMNS = [34, 46, 30, 58, 42, 66, 38];
 
-/** Stands in for a table of what was billed or used until it is read. */
 export function TableCover({
   title,
   columns = ["Billed"],
@@ -46,13 +45,11 @@ export function TableCover({
   );
 }
 
-/** Stands in for a total and the columns of its days. */
 function DaysCover({
   says,
   days,
   hasLegend = false,
 }: {
-  /** Undefined where something above says that it loads. */
   says: string | undefined;
   days: ReadonlyArray<string>;
   hasLegend?: boolean;
@@ -90,7 +87,6 @@ function DaysCover({
   );
 }
 
-/** Stands in for the bills of `month` until they are read, laid out as they will be. */
 export function BillsCover({
   month,
   name,
@@ -98,7 +94,6 @@ export function BillsCover({
 }: {
   month: string;
   name: string;
-  /** Whether the months to choose from already stand above. */
   hasMonths: boolean;
 }) {
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
@@ -111,15 +106,7 @@ export function BillsCover({
   );
 }
 
-/** Stands in for what the agents used in the last `count` days until it is read, laid out as it will be. */
-export function UsageCover({
-  count,
-  isWhole = false,
-}: {
-  count: number;
-  /** Whether it stands in for the title and the choice of days too. */
-  isWhole?: boolean;
-}) {
+export function UsageCover({ count, isWhole = false }: { count: number; isWhole?: boolean }) {
   const [now] = useState(Date.now);
   const days = Array.from({ length: count }, (_, index) =>
     new Date(now - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),

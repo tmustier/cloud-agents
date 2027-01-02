@@ -5,7 +5,6 @@ import { useAnswer, useLasting } from "./hooks.ts";
 // agent-default (not a user rule): 2026-12-29 — a read that ends within this delay does not say that it is under way.
 export const SOON_MS = 500;
 
-/** A month's bills, this month's unless another is picked. */
 export function useBills() {
   const [picked, pick] = useState(THIS_MONTH);
   const [today] = useState(() => new Date().toISOString().slice(0, 7));

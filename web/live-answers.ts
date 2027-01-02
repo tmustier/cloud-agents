@@ -1,10 +1,8 @@
 import { CHANNEL } from "../src/live-page.ts";
 import type { Message } from "./draft.ts";
 
-/** What a reader picked in a live page: `text` for the agent, and `state` for the page to draw the picks again. */
 export type LiveAnswer = { text: string; state: unknown };
 
-/** What a live page is told: to draw `state`, or nothing picked when undefined; or that its answer was sent. */
 export type Told = { kind: "restore"; state: unknown } | { kind: "sent" };
 
 // agent-default (not a user rule): 2026-12-27
@@ -19,7 +17,6 @@ const chipFor = (id: string, { text, state }: LiveAnswer) => ({
   state,
 });
 
-/** `message` with the answer from page `id` in place of its last one; without it when undefined. */
 export function withAnswer(message: Message, id: string, answer: LiveAnswer | undefined): Message {
   const isIts = (part: Message[number]) =>
     typeof part !== "string" && part.kind === "answer" && part.page === id;
@@ -74,20 +71,14 @@ const sameAnswer = (one: LiveAnswer | undefined, other: LiveAnswer | undefined) 
     one.text === other.text &&
     (one.state === other.state || JSON.stringify(one.state) === JSON.stringify(other.state)));
 
-/**
- * Keeps a chat's live pages and its message box in step. What is picked in a page shows as a chip in the box, and only
- * its reader sends it. The box is where it is kept, so a page loaded again, here or on another device, gets it back.
- */
 export class LiveAnswers {
   #message: Message = [];
   #chips: ReadonlyArray<MessagePart> = NO_CHIPS;
   #change: ((change: (now: Message) => Message) => void) | undefined;
   readonly #watching = new Set<() => void>();
   readonly #hearing = new Map<string, (told: Told) => void>();
-  /** What each page shows as picked. */
   readonly #shown = new Map<string, LiveAnswer | undefined>();
 
-  /** The message box is there, and `change` changes what it holds. */
   attach(change: (change: (now: Message) => Message) => void): () => void {
     this.#change = change;
     return () => {
@@ -95,7 +86,6 @@ export class LiveAnswers {
     };
   }
 
-  /** What the box holds, for `useSyncExternalStore` with `watch`. */
   readonly message = (): Message => this.#message;
 
   readonly watch = (changed: () => void): (() => void) => {
@@ -103,7 +93,6 @@ export class LiveAnswers {
     return () => this.#watching.delete(changed);
   };
 
-  /** Has the box hold `chip` in place of the one with its id, or no such chip when undefined. */
   replace(id: string, chip: Exclude<Message[number], string> | undefined): void {
     this.#change?.((now) =>
       now.flatMap((part) =>
@@ -112,7 +101,6 @@ export class LiveAnswers {
     );
   }
 
-  /** The box holds `message` now. */
   update(message: Message): void {
     let hasChip = false;
     for (const part of message) {
@@ -142,7 +130,6 @@ export class LiveAnswers {
     }
   }
 
-  /** The box was sent with `message` in it. */
   sent(message: Message): void {
     for (const [id, tell] of this.#hearing) {
       if (answerIn(message, id) !== undefined) {
@@ -152,7 +139,6 @@ export class LiveAnswers {
     }
   }
 
-  /** Has the box hold `chip` before all else, in place of one of its kind. */
   begin(chip: Extract<Message[number], { kind: "reply" }>): void {
     this.#change?.((now) => [
       chip,
@@ -165,7 +151,6 @@ export class LiveAnswers {
     this.#change?.((now) => withAnswer(now, id, answer));
   }
 
-  /** `tell` reaches page `id` from now on; returns how to stop. */
   join(id: string, tell: (told: Told) => void): () => void {
     this.#hearing.set(id, tell);
     this.#shown.set(id, answerIn(this.#message, id));
@@ -176,7 +161,6 @@ export class LiveAnswers {
     };
   }
 
-  /** Page `id` has loaded, with nothing picked. */
   loaded(id: string): void {
     const answer = answerIn(this.#message, id);
     this.#shown.set(id, answer);
@@ -191,7 +175,6 @@ const TALLEST = 8000;
 // agent-default (not a user rule): 2026-12-27 — far above any answer; a draft of 200,000 characters is not kept.
 const LONGEST = 20_000;
 
-/** What the script in the frame said. It is the agent's to write, so nothing in it is trusted. */
 export function said(
   data: unknown,
 ):

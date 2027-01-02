@@ -3,9 +3,7 @@ import { askInNew } from "./ask-in-new.ts";
 import { costText } from "./figure-text.ts";
 
 type Asked = {
-  /** What is on screen, such as "D1 databases"; undefined for all of it. */
   what: string | undefined;
-  /** When, such as "in December so far". */
   when: string;
   cost: number;
 };
@@ -34,7 +32,6 @@ const ASKS: ReadonlyArray<{
 const SOURCE = (): string =>
   `The figures are from my Cost page, ${location.origin}/cost. src/cloudflare-costs.ts and src/github-costs.ts in cloud-agents show where they come from.`;
 
-/** Starts a thread about the cost on screen: the question is written, to change and send as any other. */
 export function CostAsk({ what, when, cost }: Asked) {
   return (
     <section className="cost-ask" aria-label="Ask an agent">

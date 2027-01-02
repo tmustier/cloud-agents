@@ -5,7 +5,6 @@
 const SENTENCE_END = /[.!?…]+["')\]]*(?=\s)/g;
 const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|approx|e\.g\.|i\.e\.|Mr|Mrs|Ms|Dr|No|cf)\.$/i;
 
-/** Strips Markdown syntax into plain speakable text; returns empty string when nothing is worth saying. */
 export function speakable(markdown: string): string {
   let text = markdown.trim();
   if (/^\|/.test(text) || /^[-*_=]{3,}$/.test(text)) {
@@ -29,7 +28,6 @@ export function speakable(markdown: string): string {
   return /[\p{L}\p{N}]/u.test(text) ? text : "";
 }
 
-/** Splits growing Markdown text into completed speakable sentences, skipping fenced code blocks and tables. */
 export class SpeechChunker {
   #position = 0;
   #fence: string | undefined;

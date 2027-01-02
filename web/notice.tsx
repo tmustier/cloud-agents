@@ -5,7 +5,6 @@ import { AlertIcon, WeakSignalIcon } from "./icons.tsx";
 import type { Problem } from "./problem.ts";
 import { signInAgain } from "./shell.ts";
 
-/** A retry clears `problem` or replaces it with the new failure, even when its words are the same. */
 export function Notice({ problem, retry }: { problem: Problem | undefined; retry?: () => void }) {
   if (problem === undefined) {
     return null;
@@ -40,7 +39,6 @@ export function Notice({ problem, retry }: { problem: Problem | undefined; retry
   );
 }
 
-/** Starts a thread about the error. New agent is where one would be written, so there it has no place of its own. */
 function AskWhy({ problem }: { problem: Problem }) {
   const [seen] = useState(() => new Date());
   return location.pathname === "/new" ? null : (

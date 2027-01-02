@@ -41,7 +41,6 @@ const SERVICES = new Map([
 ]);
 const serviceName = (service: string): string => SERVICES.get(service) ?? service;
 
-/** What the owner is charged for a month, by service, agent and project. */
 export function UsageBills({
   agents,
   read: { month, setMonth, months: all, read },
@@ -49,7 +48,6 @@ export function UsageBills({
 }: {
   agents: ReadonlyArray<AgentRow>;
   read: BillsRead;
-  /** Whether `agents` are still to come, without which the figures have no names. */
   isWaiting: boolean;
 }) {
   const months = all.slice(-MONTHS);
@@ -97,7 +95,6 @@ function Report({
   bills: Bills;
   agents: ReadonlyArray<AgentRow>;
   refresh: () => Promise<void>;
-  /** Whether `bills` says which agent each charge is of. */
   byAgent: "read" | "loading" | "missing";
 }) {
   const [span, setSpan] = useState<Span>();
@@ -218,7 +215,6 @@ type Part = { service: string; part: string };
 const isOf = (one: Part, { service, part }: Charge): boolean =>
   service === one.service && part === one.part;
 
-/** What each service charged, and for what. */
 function ServiceTable({
   charges,
   workersPlan,
@@ -296,7 +292,6 @@ function ServiceTable({
   );
 }
 
-/** How much is gone of the Actions that GitHub's plan includes, which stop when they run out. */
 function Allowance({ bills: { month, months, github } }: { bills: Bills }) {
   const included = github?.included;
   if (github === undefined || included === undefined) {
@@ -348,7 +343,6 @@ function ByAgent({
   );
 }
 
-/** What only the owner can add: a key to GitHub's charges, and the prices of subscriptions. */
 function Fixed({ bills, refresh }: { bills: Bills; refresh: () => Promise<void> }) {
   const [keySaved, setKeySaved] = useState(false);
   return (
@@ -465,7 +459,6 @@ function PriceForm({
 const checked = (at: number | undefined): string =>
   at === undefined ? "" : ` Last checked ${ago(at) === "now" ? "now" : `${ago(at)} ago`}.`;
 
-/** Where the figures come from, and what could not be read. */
 function Sources({
   bills: { cloudflare, github, sailbox, since, pushesSince, month },
 }: {

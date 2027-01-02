@@ -25,13 +25,12 @@ const LEAST_IN_FOCUS = 230;
 const NARROWEST = 0.45;
 // agent-default (not a user rule): 2026-12-29 — a picture that would take less than this share of the width when shown whole is scrolled instead.
 const LEAST_WIDTH = 0.55;
-// agent-default (not a user rule): 2026-12-29 — a row that hasn't scrolled for this long has come to rest; not every Safari says so itself.
+// agent-default (not a user rule): 2026-12-29 — a row that hasn't scrolled for this long has come to rest; not every Safari version fires scrollend.
 const REST_MS = 150;
 const GROW = { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 
 const ratioOf = ({ width, height }: PictureSize): number => width / Math.max(height, 1);
 
-/** The shape of a picture before it is drawn, so that nothing moves when it is. */
 function knownRatio(
   file: ShownFile | undefined,
   agent: string | undefined,
@@ -50,7 +49,6 @@ function knownRatio(
 
 type Looked = Pick<AskOption, "label" | "shows">;
 
-/** A picture or a page, as large as it is given room for, and not to be pressed itself. */
 export function Small({
   file,
   label,
@@ -61,7 +59,6 @@ export function Small({
   file: ShownFile;
   label: string;
   agent: string | undefined;
-  /** Whether it is the one in the middle, which is seen first. */
   isLooked?: boolean;
   onRatio?: (ratio: number) => void;
 }) {
@@ -121,13 +118,12 @@ export function Small({
   );
 }
 
-/** Keeps a row that snaps at `index`, whoever moved it: the reader's finger, a press, or its own new size. */
 function useSnapped(
   row: RefObject<HTMLElement | null>,
   index: number,
   onIndex: (index: number) => void,
 ) {
-  /** Where a press sends it, until it rests there: a picture that loads on the way has the browser snap back. */
+  // A picture that loads during a smooth scroll makes the browser snap back to the previous item, so the target is kept until the scroll ends.
   const aim = useRef<number>(undefined);
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [arrive] = useState(() => () => {
@@ -223,9 +219,7 @@ function nearest(row: Element): number {
   return far.indexOf(Math.min(...far));
 }
 
-/** Gives the pictures the height that the rest of their card leaves, so that the question and its buttons are on one screen. */
 function useRoom(row: RefObject<HTMLElement | null>): void {
-  // After each change of the page too: the result over a question can arrive after it.
   useLayoutEffect(() => fit(row.current));
   useLayoutEffect(() => {
     const element = row.current;
@@ -244,7 +238,6 @@ function useRoom(row: RefObject<HTMLElement | null>): void {
   }, [row]);
 }
 
-/** The pictures of a question in Focus that are settled: under its words, or small beside them, which no later change of the screen undoes. */
 const placed = new WeakSet<HTMLElement>();
 
 function fit(element: HTMLElement | null): void {
@@ -281,7 +274,6 @@ function fit(element: HTMLElement | null): void {
   }
 }
 
-/** How far down `what` the last button of the `card` ends: why it is asked and the rest of the answer are under that. */
 function endOf(card: Element, what: Element): number {
   const last = [...card.querySelectorAll("button")].at(-1) ?? card;
   const why = card.querySelector(".question > p:not(.view-note)");
@@ -294,21 +286,14 @@ function endOf(card: Element, what: Element): number {
   );
 }
 
-/** What a card in Focus leaves for the cloud that sits on it. */
 const CLOUD = 84;
-/** The spaces above and below a card in a chat. */
 const SPACES = 44;
 
-/** The height of the result that a question stands under. */
 function aboveOf(card: HTMLElement): number {
   const lead = card.closest(".card-morph")?.previousElementSibling;
   return SPACES + (lead?.matches(".lead") === true ? lead.getBoundingClientRect().height : 0);
 }
 
-/**
- * What the options show, side by side, the one that is looked at in the middle. A press on that one opens it over the
- * whole screen; a press on another brings it to the middle.
- */
 export function Views({
   options,
   look,
@@ -319,12 +304,9 @@ export function Views({
 }: {
   options: ReadonlyArray<Looked>;
   look: number;
-  /** The agent through which another member's files are read. */
   agent?: string | undefined;
   onLook: (index: number) => void;
-  /** Undefined when the picture is about the question and not one of its options. */
   onChoose?: (() => void) | undefined;
-  /** What says something about the picture. */
   children?: ReactNode;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -403,7 +385,6 @@ export function Views({
 // agent-default (not a user rule): 2026-12-29 — how far down its bar is pulled for the view to close.
 const PULLED = 70;
 
-/** Has `view` follow a finger that pulls its `bar` down, and closes it when that went far enough. */
 export function followPull(
   bar: HTMLElement,
   view: HTMLElement | null,
@@ -451,7 +432,6 @@ export function followPull(
   };
 }
 
-/** Lets `element` grow out of where `from` is, or shrink back into it. */
 function grown(
   element: Element | null | undefined,
   from: Element | null | undefined,
@@ -481,7 +461,6 @@ function grown(
   );
 }
 
-/** What the options show, one at a time over the whole screen, where a page can be tried and the choice made. */
 export function Whole({
   options,
   look,
@@ -494,7 +473,6 @@ export function Whole({
   options: ReadonlyArray<Looked>;
   look: number;
   agent?: string | undefined;
-  /** The small one it grows out of. */
   from: () => Element | null | undefined;
   onLook: (index: number) => void;
   onChoose?: (() => void) | undefined;
@@ -651,7 +629,6 @@ export function Whole({
   );
 }
 
-/** The small picture beside a choice that was made, which opens all that could be chosen. */
 export function Thumb({
   options,
   chosen,
@@ -702,7 +679,6 @@ export function Thumb({
 
 type Fit = "whole" | "down" | "across";
 
-/** A picture shown whole, or filling the screen and moved about when it is long; a press changes between the two. */
 function Large({ src, alt }: { src: string; alt: string }) {
   const [{ fit, other }, setFit] = useState<{ fit: Fit; other?: Fit; isPressed?: boolean }>({
     fit: "whole",
@@ -714,7 +690,6 @@ function Large({ src, alt }: { src: string; alt: string }) {
       data-fit={fit}
       aria-disabled={other === undefined}
       onClick={() =>
-        // It may have loaded since this was drawn.
         setFit((now) =>
           now.other === undefined
             ? { fit: now.fit, isPressed: true }
@@ -731,7 +706,6 @@ function Large({ src, alt }: { src: string; alt: string }) {
           const ratio = image.naturalWidth / Math.max(image.naturalHeight, 1);
           const fills = ratio * clientHeight > clientWidth ? "across" : "down";
           const isLong = ratio * clientHeight < clientWidth * LEAST_WIDTH;
-          // It is on screen a moment before this, and may have been pressed by then.
           setFit(({ isPressed }) =>
             isPressed === true || isLong
               ? { fit: fills, other: "whole" }

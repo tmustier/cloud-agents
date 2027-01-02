@@ -30,7 +30,6 @@ type Asked = {
   archive?: ReadonlyArray<ArchivePlan>;
 };
 
-/** What is asked, also while its sheet still goes away. */
 let asked: { what: Asked; time: number; isOpen: boolean } | undefined;
 let times = 0;
 const listeners = new Set<() => void>();
@@ -50,12 +49,10 @@ const forget = () => {
   }
 };
 
-/** Asks until when to hide `agent`; `onDone` runs once that is said. */
 export function askLater(agent: Asked["agent"], onDone?: () => void): void {
   show({ agent, onDone });
 }
 
-/** Only irreversible side effects need a choice; a plain archive already has Undo. */
 export function useAskArchive() {
   const archive = useArchive();
   return useCallback(
@@ -157,7 +154,6 @@ function Sheet({
   ) : null;
 }
 
-/** One thing to choose: a line of the sheet. */
 function Choice({
   icon,
   label,
@@ -267,7 +263,6 @@ function Choices({
   const [now] = useState(Date.now);
   const choices = untilChoices(now);
   const [family] = useState(() => familyIn(agents, agent.id));
-  // An agent at rest has news only once its owner writes to it.
   const hasNewsToCome = family.some(
     ({ status, watches = [], schedules = [] }) =>
       status === "running" || watches.length + schedules.length > 0,
@@ -317,14 +312,13 @@ function focusWithPicker(field: HTMLInputElement): void {
   try {
     field.showPicker();
   } catch (error) {
-    // Browsers refuse a press they don't count as a person's, such as one a script or an extension makes.
+    // Browsers throw NotAllowedError for a press that isn't a user gesture, such as one a script or an extension makes.
     if (!(error instanceof DOMException && error.name === "NotAllowedError")) {
       throw error;
     }
   }
 }
 
-/** A line that turns into a field for a time of one's own, with the device's picker open. */
 function OwnTime({
   now,
   first,

@@ -16,7 +16,6 @@ const TRIGGERS = [{ character: "@" }, { character: "/", position: "start" as con
 // agent-default (not a user rule): 2026-12-22
 const MOST_SHOWN = 30;
 
-/** Files whose path has every part of `query`, those with it in their name first. */
 function filesFor(files: ReadonlyArray<string>, query: string): Array<Item> {
   const wanted = query.toLowerCase();
   const inName: Array<string> = [];
@@ -43,7 +42,6 @@ export type FileSuggestionsPhase =
 const IDLE_FILES: FileSuggestionsPhase = { state: "idle" };
 const LOADING_FILES: FileSuggestionsPhase = { state: "loading" };
 
-/** What `@` and `/` offer while a message is written. */
 export const Suggestions = memo(function Suggestions({
   listFiles,
   commands,

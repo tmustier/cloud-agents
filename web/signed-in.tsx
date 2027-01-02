@@ -8,7 +8,6 @@ import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import type { Shown } from "./work-views.tsx";
 
-/** What a sign-in that an agent asked for allowed, and to whom. */
 export function SignedInShown(shown: Shown) {
   const { value: view, problem } = useAnswer(answers.signedInView(fileUrl(shown.id, shown.shared)));
   if (view === undefined) {

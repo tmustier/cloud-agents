@@ -12,10 +12,6 @@ import { Figures } from "./usage-table.tsx";
 // agent-default (not a user rule): 2026-12-29 — rows before "Show all".
 const DEAREST = 6;
 
-/**
- * What each project cost: billed, and what its models would have cost without the subscriptions that cover them. What
- * has no project yet stands beside them under its own name, to be put in one.
- */
 export function ProjectTable({
   charges,
   covered,
@@ -23,7 +19,6 @@ export function ProjectTable({
   onPick,
 }: {
   charges: ReadonlyArray<Charge>;
-  /** Left out when only a part of the bill is looked at, which models that a subscription covers are not in. */
   covered: ReadonlyArray<Covered> | undefined;
   places: Places;
   onPick: (project: string) => void;
@@ -83,7 +78,6 @@ export function ProjectTable({
   );
 }
 
-/** What no agent had, one by one, each to be put in a project. */
 export function SourceTable({
   charges,
   places,

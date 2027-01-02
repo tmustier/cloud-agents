@@ -23,11 +23,9 @@ const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const calendarDay = new Intl.DateTimeFormat("en-CA", { dateStyle: "short" });
 const fine = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
 
-/** With a decimal, as a percent more or less matters here. */
 const fineShare = (part: number, whole: number): string =>
   whole === 0 ? "–" : fine.format(part / whole);
 
-/** How much of what providers were sent came from their caches, and what they read again and why. */
 export function CacheUse({
   report: { since, alerts, warm },
   missed,
@@ -38,10 +36,8 @@ export function CacheUse({
 }: {
   report: MissReport;
   missed: ReadonlyArray<MissRow>;
-  /** What the same agents used on the same days. */
   used: ReadonlyArray<UsageRow>;
   warmth: ReadonlyArray<WarmRow>;
-  /** Such as "in the last 7 days". */
   period: string;
   projects: WarmProjects | undefined;
 }) {
@@ -133,7 +129,6 @@ export function CacheUse({
           </tbody>
         </Figures>
       )}
-      {/* A report that the device kept from the release before has an amount of dollars in place of the rate. */}
       {Number.isFinite(alerts.below) && <HitAlerts kept={alerts} />}
       {warm !== undefined && (
         <Warming warm={warm} rows={warmth} period={period} projects={projects} />

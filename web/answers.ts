@@ -14,7 +14,6 @@ import { isReadOnce, usageWithoutAgents, withoutAgents } from "./usage-model.ts"
 const whole = <T>(value: T): T => value;
 const missing: Array<() => void> = [];
 
-/** A question whose answer the device keeps, or what `device` leaves of it. */
 function kept<T>(
   name: string,
   read: ConstructorParameters<typeof Question<T>>[1],
@@ -33,7 +32,6 @@ function kept<T>(
   return question;
 }
 
-/** The same question for the same `of`, so that all who ask it share its answer. */
 function each<Of extends string | number, T>(
   ask: (of: Of) => Question<T>,
   asked = new Map<Of, Question<T>>(),
@@ -48,13 +46,11 @@ function each<Of extends string | number, T>(
 // agent-default (not a user rule): 2026-12-30 — the days the Models page opens on, which the device keeps.
 export const FIRST_DAYS = 7;
 
-/** The month the Worker says it is, whichever that is. */
 export const THIS_MONTH = "now";
 
 const months = new Map<string, Question<Bills>>();
 const reports = new Map<number, Question<UsageReport>>();
 
-/** A plan price, project choice or setting holds for all months. */
 export function patchBills(change: (value: Bills) => Bills): void {
   for (const bills of months.values()) {
     bills.patch(change);
@@ -88,7 +84,6 @@ export function keepCostSettings(next: Partial<CostSettings>): void {
   );
 }
 
-/** A month's bills: at once as the Worker has them, then with what Cloudflare and GitHub add by now. */
 async function readBills(month: string, note: (bills: Bills) => void): Promise<Bills> {
   const asked = month === THIS_MONTH ? undefined : month;
   const found = await api.billsKept(asked);
@@ -101,7 +96,6 @@ async function readBills(month: string, note: (bills: Bills) => void): Promise<B
   return api.bills(asked);
 }
 
-/** What agents sent to be drawn in their chats, by the address of the file, which never changes. */
 const viewsAt = <View>(kind: string, parse: (raw: unknown) => View | undefined) =>
   each((url: string) => {
     const read = async (): Promise<View> => {
@@ -118,7 +112,6 @@ const viewsAt = <View>(kind: string, parse: (raw: unknown) => View | undefined) 
 // agent-default (not a user rule): 2027-01-01 — plan limits change slowly; avoid refetching on every minute tick or screen change.
 const LIMITS_STALE_MS = 300_000;
 
-/** Everything screens ask the Worker, each kept so that no screen waits for it twice. */
 export const answers = {
   signIns: kept("sign-ins", api.signIns),
   limits: kept("limits", api.limits, whole, LIMITS_STALE_MS),
@@ -157,7 +150,6 @@ export const answers = {
   agentsOf: each(
     (project: string) => new Question(`agents-of/${project}`, () => api.affectedAgents(project)),
   ),
-  /** Of the message that `at` names: an agent's id and the entry. */
   decisions: each((at: `${string}/${number}`) => {
     const [agent = "", entry = ""] = at.split("/");
     return new Question(`decisions/${at}`, () => api.decisions(agent, Number(entry)));
@@ -181,7 +173,6 @@ export const answers = {
   ),
 };
 
-/** Asks what the device should have and doesn't, so that the screens that need it open with it. */
 export function askAhead(): void {
   answers.usage(FIRST_DAYS);
   answers.bills(THIS_MONTH);
@@ -190,7 +181,6 @@ export function askAhead(): void {
   }
 }
 
-/** Applies the project write to the shared list before fetching the agent counts. */
 export function keepProject(saved: AgentProject): void {
   answers.projects.change((all) => {
     const agents = all.find(({ id }) => id === saved.id)?.agents ?? 0;
@@ -201,7 +191,6 @@ export function keepProject(saved: AgentProject): void {
   void answers.projects.refresh();
 }
 
-/** A read in flight may already have included the new profile. */
 export function keepProfile(saved: ProfileRow): void {
   answers.profiles.change((all) =>
     [...all.filter((one) => one.name.toLowerCase() !== saved.name.toLowerCase()), saved].toSorted(
@@ -211,7 +200,6 @@ export function keepProfile(saved: ProfileRow): void {
   void answers.profiles.refresh();
 }
 
-/** The same name may be used for different values in different repositories. */
 export function changedSecret(
   name: string,
   repos: ReadonlyArray<string> | null,
@@ -234,7 +222,6 @@ export function changedSecret(
   void answers.secrets.refresh();
 }
 
-/** Keeps only the summary returned after the write. */
 export async function saveSecret(
   ...[name, repos, change]: Parameters<typeof api.setSecret>
 ): Promise<void> {

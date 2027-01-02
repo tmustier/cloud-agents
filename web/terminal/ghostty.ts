@@ -17,7 +17,6 @@ export const MODE = {
   bracketedPaste: 2004,
 } as const;
 
-/** What `vt-blood/lib.blood` exports. */
 type Exports = {
   memory: WebAssembly.Memory;
   __wasm_call_ctors?: () => void;
@@ -49,7 +48,6 @@ function isExports(value: WebAssembly.Exports): value is WebAssembly.Exports & E
 
 let compiled: Promise<WebAssembly.Module> | undefined;
 
-/** Reads the terminal's code once, and again after it couldn't be reached. */
 function code(): Promise<WebAssembly.Module> {
   compiled ??= fetch(wasm)
     .then(async (answer) => WebAssembly.compile(await answer.arrayBuffer()))
@@ -63,7 +61,6 @@ function code(): Promise<WebAssembly.Module> {
 export type Frame = {
   cols: number;
   rows: number;
-  /** `CELL_WORDS` for each cell. */
   cells: Uint32Array;
   text: (cell: number) => string;
   background: string;
@@ -78,11 +75,9 @@ export const colorOf = (word: number): string | undefined =>
 
 const colorWord = (color: string): number => Number.parseInt(color.slice(1), 16) | HAS_COLOR;
 
-/** As `.terminal` has them in `terminal.css`. */
 const FOREGROUND = "#dfe1e8";
 const BACKGROUND = "#14151a";
 
-/** A terminal as Ghostty emulates it. */
 export class GhosttyTerminal {
   readonly #of: Exports;
   readonly #rv: number;
@@ -103,7 +98,6 @@ export class GhosttyTerminal {
     this.#scratch = of.ghostty_wasm_alloc(SCRATCH_BYTES);
   }
 
-  /** Starts over, with nothing on screen. */
   blank(cols: number, rows: number): void {
     this.#of.rv_init_blank(this.#rv, cols, rows);
     this.#of.rv_set_theme(this.#rv, colorWord(FOREGROUND), colorWord(BACKGROUND), 0, 0, 0);
@@ -121,24 +115,20 @@ export class GhosttyTerminal {
     this.#of.rv_resize(this.#rv, cols, rows, width, height);
   }
 
-  /** What the terminal answers programs that asked it something, since this was last read. */
   replies(): Uint8Array<ArrayBuffer> {
     const at = this.#of.rv_take_replies(this.#rv, this.#scratch);
     const [length = 0] = new Uint32Array(this.#of.memory.buffer, this.#scratch, 1);
     return new Uint8Array(this.#of.memory.buffer, at, length).slice();
   }
 
-  /** Whether a private mode is on. */
   is(mode: (typeof MODE)[keyof typeof MODE]): boolean {
     return this.#of.rv_mode(this.#rv, mode, false) === 1;
   }
 
-  /** The rows above the screen. */
   get history(): number {
     return this.#of.rv_scrollback_rows(this.#rv);
   }
 
-  /** Shows the rows that end `rows` above the newest. */
   look(rows: number): void {
     this.#of.rv_scroll(this.#rv, 0);
     if (rows > 0) {
@@ -146,7 +136,6 @@ export class GhosttyTerminal {
     }
   }
 
-  /** What to draw, which holds until the terminal is next used. */
   frame(): Frame | undefined {
     const at = this.#of.rv_render(this.#rv);
     if (at === 0) {

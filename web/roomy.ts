@@ -10,7 +10,6 @@ function sizeOf(message: Message): number {
   return total;
 }
 
-/** Marks the message box `data-roomy` while its text doesn't fit on one line beside the buttons. */
 export function useRoomy(
   field: RefObject<HTMLElement | null>,
   message: Message,

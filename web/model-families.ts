@@ -1,7 +1,5 @@
-/** The id of the provider of the model `id`, such as `anthropic`. */
 export const providerIn = (id: string): string => id.split("/")[0] ?? "";
 
-/** Whose models a sign-in is for, where its provider's name doesn't say it. */
 export const FAMILIES: ReadonlyMap<string, string> = new Map([
   ["anthropic", "Claude"],
   ["openai-codex", "GPT"],
@@ -13,7 +11,6 @@ export const FAMILIES: ReadonlyMap<string, string> = new Map([
 
 const lettersOf = (text: string) => text.toLowerCase().replaceAll(/[^a-z\d]/g, "");
 
-/** A model's name without its version, and the version: `GPT-6.3 Astra` is GPT Astra, 6.3. */
 export function modelFamily(name: string) {
   const [, before = name, version = "", after = ""] =
     /^(.*?)(\d+(?:\.\d+)*)(.*)$/.exec(name.replace(/\s*\(latest\)$/, "")) ?? [];
@@ -33,7 +30,6 @@ export function laterVersion(a: ReadonlyArray<number>, b: ReadonlyArray<number>)
   return 0;
 }
 
-/** Parts `models` into the newest of each family, in the order they come, and the older ones, the newest of a family first. */
 export function byAge<Model>(models: ReadonlyArray<Model>, nameOf: (model: Model) => string) {
   const families = Map.groupBy(
     models.map((model) => ({ model, ...modelFamily(nameOf(model)) })),

@@ -14,13 +14,11 @@ export function tokensOf({ input, output, cacheRead, cacheWrite }: ModelUsage): 
   return input + output + cacheRead + cacheWrite;
 }
 
-/** The share of what was sent to the model that its cache held; undefined when nothing was sent. */
 export function cachedShare({ input, cacheRead, cacheWrite }: ModelUsage): number | undefined {
   const sent = input + cacheRead + cacheWrite;
   return sent === 0 ? undefined : cacheRead / sent;
 }
 
-/** `rows` added up by what `keyOf` says of each, the dearest first. */
 export function sharesOf<Row extends ModelUsage>(
   rows: ReadonlyArray<Row>,
   keyOf: (row: Row) => string,
@@ -36,7 +34,6 @@ type Spender = {
   readonly usageCost: number;
 };
 
-/** What the agents below `id` cost together. */
 export function costBelow(agents: ReadonlyArray<Spender>, id: string): number {
   const children = Map.groupBy(agents, ({ parentId }) => parentId);
   const counted = new Set([id]);
@@ -64,22 +61,16 @@ const PRODUCTS: Record<CloudflareProduct, string> = {
   builds: "Workers Builds",
 };
 
-/** What a service charged for one thing on a day. */
 export type Charge = {
   day: string;
-  /** `cloudflare`, `github`, `e2b`, `sailbox` or a model provider. */
   service: string;
-  /** What of it, in words. */
   part: string;
   agentId?: string | undefined;
-  /** What it was for when no agent's. */
   source?: CostSource | undefined;
   cost: number;
-  /** Of GitHub Actions. */
   minutes: number;
 };
 
-/** Every charge of `bills` that grows with use, whoever sends it. */
 export function chargesOf({
   cloudflare,
   github,
@@ -129,7 +120,6 @@ export function chargesOf({
   ];
 }
 
-/** Whether `bills` has figures from every service it has a key to, so that its total means something. */
 export const isReadOnce = ({ cloudflare, github, sailbox }: Bills): boolean =>
   [cloudflare, github, sailbox].every((bill) => bill === undefined || bill.readAt !== undefined);
 
@@ -141,7 +131,6 @@ function merged<Row extends { cost: number }>(
   return [...Map.groupBy(rows, keyOf).values()].map((own) => own.reduce(merge));
 }
 
-/** `bills` without the agents and other sources of its charges, which are most of it. */
 export function withoutAgents({ cloudflare, github, e2b, sailbox, keys, ...rest }: Bills): Bills {
   return {
     ...rest,
@@ -203,7 +192,6 @@ export function withoutAgents({ cloudflare, github, e2b, sailbox, keys, ...rest 
   };
 }
 
-/** `report` without the agents behind it, which are most of it. */
 export const usageWithoutAgents = (report: UsageReport): UsageReport => ({
   ...report,
   projects: [],
@@ -244,7 +232,6 @@ export function totalOf(charges: ReadonlyArray<Pick<Charge, "cost" | "minutes">>
   );
 }
 
-/** `charges` added up by what `keyOf` says of each, the dearest first. */
 export function chargedBy(
   charges: ReadonlyArray<Charge>,
   keyOf: (charge: Charge) => string,
@@ -254,9 +241,7 @@ export function chargedBy(
     .toSorted((a, b) => b.cost - a.cost || b.minutes - a.minutes);
 }
 
-/** The key of the project of a cost that nothing says whose it is. */
 export const ACCOUNT = "";
-/** The key of agents kept in no project. */
 export const NO_PROJECT = "-";
 
 type Placed = {
@@ -266,10 +251,6 @@ type Placed = {
   readonly project?: { readonly id: string; readonly name: string } | undefined;
 };
 
-/**
- * Who each cost belongs to: the agent its owner started, at the top of those that started it, and a project. An agent
- * that another one started in the repository of another project works for that one, wherever the list keeps it.
- */
 export function placesOf(
   agents: ReadonlyArray<Placed>,
   projects: ReadonlyArray<CostProject> = [],
@@ -288,7 +269,6 @@ export function placesOf(
       return paidBy.get(id);
     }
     const { parentId, repo, project } = byId.get(id) ?? {};
-    // Agents that started each other in a circle end here.
     paidBy.set(id, project?.id);
     if (parentId === undefined) {
       return project?.id;
@@ -322,7 +302,6 @@ export function placesOf(
   return {
     topOf,
     homeOf: (source: CostSource): SourceHome | undefined => homes.get(source),
-    /** The id of a project, `NO_PROJECT` for an agent in none, or the source itself while it has no project. */
     projectOf: ({
       agentId,
       source,
@@ -343,7 +322,6 @@ export function placesOf(
   };
 }
 
-/** A source counts for its chosen project; a group choice leaves individual overrides alone. */
 export function withCostProject(
   bills: Bills,
   source: CostSource,
@@ -414,7 +392,6 @@ export type Span = { from: string; to: string };
 export const isIn = (span: Span | undefined, day: string): boolean =>
   span === undefined || (day >= span.from && day <= span.to);
 
-/** The days a press on `day` shows: that day alone, then from it to the next pressed, then all again. */
 export function pressed(span: Span | undefined, day: string): Span | undefined {
   if (span === undefined) {
     return { from: day, to: day };

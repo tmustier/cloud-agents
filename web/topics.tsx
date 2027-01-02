@@ -8,15 +8,7 @@ import { GROUPS, hasTopics, topicsLine } from "./topics-line.ts";
 
 const POPUP_MS = 160;
 
-/** One line on what a conversation is about, which opens over it to where each thing stands. */
-export function Topics({
-  topics,
-  onGoOn,
-}: {
-  topics: AgentRow["topics"];
-  /** Undefined for a reader who can't write here. */
-  onGoOn: GoOn;
-}) {
+export function Topics({ topics, onGoOn }: { topics: AgentRow["topics"]; onGoOn: GoOn }) {
   const [isOpen, setOpen] = useState(false);
   const { mounted, shown } = usePresence(isOpen, POPUP_MS);
   const [now] = useState(Date.now);
@@ -92,7 +84,6 @@ function Groups({ list, onGoOn }: { list: ReadonlyArray<AgentTopic>; onGoOn: GoO
   });
 }
 
-/** All of them with room for each, where a press on one goes on with it. */
 export function TopicPage({ list, onPick }: { list: ReadonlyArray<AgentTopic>; onPick: GoOn }) {
   return GROUPS.map(({ state, heading }) => {
     const inIt = list.filter((topic) => topic.state === state);

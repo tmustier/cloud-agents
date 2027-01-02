@@ -19,7 +19,6 @@ function asElement(target: EventTarget | null): Element | undefined {
 
 const SIGNS = { add: "+", remove: "−", same: "", hunk: "", note: "" };
 
-/** With `onComment`, a press on a line opens a field to comment on it. */
 export const Diff = memo(function Diff({
   patch,
   draft,
@@ -36,14 +35,11 @@ export const Diff = memo(function Diff({
   const asked = writing?.picked;
   const canAsk = onComment !== undefined;
 
-  // Fast path: when no inline comment form is open, render the whole diff directly via Rust/Wasm
-  // as direct children of `.diff` (1 React fiber instead of 6*N fibers).
   const fastHtml = useMemo(
     () => (ready && asked === undefined ? renderDiffHtml(patch, { canAsk }) : undefined),
     [ready, asked, patch, canAsk],
   );
 
-  // Only parse patch rows in JS when a comment form is open or Wasm isn't ready yet.
   const rows = useMemo(
     () => (fastHtml === undefined ? parsePatch(patch).rows : undefined),
     [fastHtml, patch],
@@ -159,7 +155,6 @@ export const Diff = memo(function Diff({
   );
 });
 
-/** Memoized row slice so typing inside `CommentForm` never re-renders the diff lines. */
 const DiffSlice = memo(function DiffSlice({
   rows,
   start,
@@ -222,7 +217,6 @@ function CommentForm({
   onAdd,
   onCancel,
 }: {
-  /** The line it is about, when that is not right above. */
   on: string | undefined;
   text: string;
   onText: (text: string) => void;

@@ -8,12 +8,10 @@ const WORDS = "A B BIG BR CODE DEL EM FONT I INS MARK S SMALL SPAN STRIKE STRONG
 const setOf = (...names: ReadonlyArray<string>) => new Set(names.join(" ").split(" "));
 const WRITABLE = setOf(BLOCKS, TABLES, WORDS);
 const IS_BLOCK = setOf(BLOCKS, TABLES);
-/** What makes a plain text one that has to go out as HTML. */
 const FORMATTED =
   "a, b, blockquote, em, h1, h2, h3, h4, i, li, pre, s, span, strike, strong, table, u";
 const LINK = /^(?:https?:|mailto:|tel:)/i;
 
-/** Where what someone typed or pasted leads, `example.com` too; undefined while it is not an address an email can have. */
 export function linkOf(text: string): string | undefined {
   const typed = text.trim();
   const link = LINK.test(typed)
@@ -24,7 +22,6 @@ export function linkOf(text: string): string | undefined {
   return /\s/.test(typed) || !/[.:]/.test(typed) || !URL.canParse(link) ? undefined : link;
 }
 
-/** Of an element's own style what the editor shows. Colours and sizes stay in the email without being shown. */
 const SHOWN_STYLES = [
   "font-style",
   "font-weight",
@@ -70,11 +67,9 @@ function describeKept(node: Element): string {
     : `[${node.tagName.toLowerCase()}]`;
 }
 
-/** An email's text while it is written over. What its HTML has that the page neither shows nor runs goes back into it. */
 export class LetterHtml {
   readonly #source: Document | undefined;
   readonly #isWhole: boolean;
-  /** Nothing in it is loaded or run. */
   readonly #out = document.implementation.createHTMLDocument();
   readonly #originals: Array<Element> = [];
 
@@ -88,7 +83,6 @@ export class LetterHtml {
     return this.#source === undefined;
   }
 
-  /** The nodes to write in. */
   show(): Array<Node> {
     if (this.#source !== undefined) {
       const headNotices: Array<Node> = [];
@@ -142,7 +136,6 @@ export class LetterHtml {
     return [shown];
   }
 
-  /** What stands in `root` now. */
   read(root: HTMLElement): LetterText {
     const written = [...root.childNodes].flatMap((node) => this.#written(node));
     if (this.#source === undefined) {
@@ -217,7 +210,7 @@ const between = (one: Element, next: Element): Range => {
   return range;
 };
 
-/** Whether `next` goes on with the link of `one`: a link over words of two styles is two elements. */
+// The editor splits a link over words of two styles into two elements.
 const goesOn = (one: Element, next: Element | undefined): boolean => {
   if (next === undefined || next.getAttribute("href") !== one.getAttribute("href")) {
     return false;
@@ -226,7 +219,6 @@ const goesOn = (one: Element, next: Element | undefined): boolean => {
   return gap.toString() === "" && gap.cloneContents().querySelector("br, div, li, p, td") === null;
 };
 
-/** The word that a cursor is in or at an end of; undefined where there is none. */
 export function wordAt({ startContainer: node, startOffset: at }: Range): Range | undefined {
   if (!isText(node)) {
     return undefined;
@@ -244,7 +236,6 @@ export function wordAt({ startContainer: node, startOffset: at }: Range): Range 
 
 const linksIn = (root: Element): Array<Element> => [...root.querySelectorAll("a[href]")];
 
-/** The whole link that `part` is of. */
 export function wholeLink(root: Element, part: Element): Range {
   const links = linksIn(root);
   let first = links.indexOf(part);
@@ -265,7 +256,6 @@ export function wholeLink(root: Element, part: Element): Range {
 // agent-default (not a user rule): 2026-12-29 — a longer address shows by its site alone; the whole one shows with the cursor in the link.
 const SHORT_ADDRESS = 32;
 
-/** Where a link leads, in a few words: its site always, as a browser reads it. */
 export function leadsTo(link: string): string {
   if (!/^https?:/i.test(link) || !URL.canParse(link)) {
     return bareAddress(link);
@@ -275,7 +265,6 @@ export function leadsTo(link: string): string {
   return whole.length > SHORT_ADDRESS ? `${host}/…` : whole;
 }
 
-/** Has each link in `root` say once where it leads, unless its words are the address. What is said is not part of the email. */
 export function tellLinks(root: Element): void {
   const links = linksIn(root);
   let words = "";
@@ -295,7 +284,6 @@ export function tellLinks(root: Element): void {
   });
 }
 
-/** What was copied elsewhere, as far as an email takes it. */
 export function pasted(html: string): string {
   const letter = new LetterHtml({ html });
   const box = document.createElement("div");
@@ -309,7 +297,6 @@ export function pasted(html: string): string {
   return box.innerHTML;
 }
 
-/** The lines of a text whose blocks are lines. */
 export function linesOf(root: Node): Array<string> {
   const lines: Array<string> = [];
   let line: string | undefined;

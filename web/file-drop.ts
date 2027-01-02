@@ -7,7 +7,6 @@ const LEFT_MS = 1000;
 const bringsFiles = ({ dataTransfer }: DragEvent): boolean =>
   dataTransfer?.types.includes("Files") ?? false;
 
-/** Gives `take` the files dropped anywhere on the page. While some are over it, the chat around `box` that they are for. */
 export function useFileDrop(
   box: RefObject<HTMLElement | null>,
   take: (files: Array<File>) => void,

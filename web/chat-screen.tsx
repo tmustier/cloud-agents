@@ -1,7 +1,7 @@
 import { lazy, useState } from "react";
 import type { ComponentType } from "react";
 
-/** A screen whose code comes by itself, drawn at once when that is there: a lazy component shows its fallback first even then. */
+// React.lazy renders its fallback first even when the module has already loaded, so a loaded screen is drawn directly.
 export function screen<Props extends object>(read: () => Promise<ComponentType<Props>>) {
   let loaded: ComponentType<Props> | undefined;
   const load = async () => {

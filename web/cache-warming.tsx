@@ -6,7 +6,6 @@ import { WarmthSetting } from "./cost-settings.tsx";
 import { costText, percentText } from "./figure-text.ts";
 import { Figures } from "./usage-table.tsx";
 
-/** What projects are called, and the one shown alone. */
 export type WarmProjects = {
   nameOf: (row: WarmRow) => string;
   nameOfNone: string;
@@ -26,14 +25,12 @@ const pausesOf = (rules: ReadonlyArray<WarmRule>): number =>
 const returnText = ({ pauses, back }: WarmRule): string =>
   `${percentText(pauses === 0 ? undefined : back / pauses)} came back`;
 
-/** Such as "2–10 h"; an hour is what the cache lasts by itself. */
 function hoursText(rules: ReadonlyArray<WarmRule>): string {
   const hours = rules.flatMap((one) => (one.hours > 1 ? [Math.round(one.hours)] : []));
   const [least, most] = [Math.min(...hours), Math.max(...hours)];
   return hours.length === 0 ? "–" : least === most ? `${most} h` : `${least}–${most} h`;
 }
 
-/** Whether resting agents' chats stay in Claude's cache, what that saved, and for how long it is done where. */
 export function Warming({
   warm: { isOn, rules },
   rows,
@@ -42,9 +39,7 @@ export function Warming({
 }: {
   warm: NonNullable<MissReport["warm"]>;
   rows: ReadonlyArray<WarmRow>;
-  /** Such as "in the last 7 days". */
   period: string;
-  /** Undefined until it is known which agent used what. */
   projects: WarmProjects | undefined;
 }) {
   const spent = costOf(rows, "renewed");

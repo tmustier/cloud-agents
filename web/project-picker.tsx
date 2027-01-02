@@ -15,7 +15,6 @@ import { Notice } from "./notice.tsx";
 import { matches, Picker, PickList, useClosePicker } from "./picker.tsx";
 import type { PickRow } from "./picker.tsx";
 
-/** Where a new agent starts: wherever what it is asked belongs, in a project, in a repository that becomes one, or in neither. */
 export type Place =
   | { kind: "any" }
   | { kind: "none" }
@@ -23,10 +22,8 @@ export type Place =
   | { kind: "repository"; repo: string };
 
 export const NOWHERE: Place = { kind: "none" };
-/** The app sorts what is said into threads there are and new ones. */
 export const ANYWHERE: Place = { kind: "any" };
 
-/** What tells one place from another, for remembering which was picked. */
 export const placeKey = (place: Place): string =>
   place.kind === "none"
     ? ""
@@ -36,7 +33,6 @@ export const placeKey = (place: Place): string =>
         ? place.id
         : place.repo;
 
-/** The places to offer: any, none, the projects, then the repositories that no project starts in. */
 export function placesOf(
   projects: ReadonlyArray<ProjectRow>,
   repositories: ReadonlyArray<string>,
@@ -84,7 +80,6 @@ function rowOf(place: Place): PlaceRow {
   }
 }
 
-/** Picks where a new agent starts, and makes a project to start it in. */
 export function ProjectPicker({
   places,
   value,
@@ -94,16 +89,12 @@ export function ProjectPicker({
   onAdded,
   onNamed,
 }: {
-  /** In the order to offer them. */
   places: ReadonlyArray<Place> | undefined;
   value: Place;
-  /** The one picked last is not known by name yet. */
   isFinding: boolean;
   className: string;
   onChange: (place: Place) => void;
-  /** A project was made here, and is to be picked. */
   onAdded: (project: ProjectRow) => void;
-  /** The question for a new project's name has gone. */
   onNamed: () => void;
 }) {
   const [naming, setNaming] = useState<string>();
@@ -129,7 +120,7 @@ export function ProjectPicker({
           named={naming}
           onAdded={onAdded}
           onClose={() => {
-            // The page behind a dialog takes no focus until that is gone.
+            // The page behind a modal dialog can't take focus until the dialog is removed.
             flushSync(() => setNaming(undefined));
             onNamed();
           }}
@@ -139,7 +130,6 @@ export function ProjectPicker({
   );
 }
 
-/** Closes the picker and asks for a new project, called `name` until that is changed. */
 function NewButton({ name, onName }: { name: string; onName: (name: string) => void }) {
   const close = useClosePicker();
   return (
@@ -193,7 +183,6 @@ function Places({
   );
 }
 
-/** Asks for a name and makes a project of it, which has no repository until one is given in Settings. */
 function NewProject({
   named,
   onAdded,

@@ -41,14 +41,12 @@ type Of<Kind extends Entry["kind"]> = Extract<Entry, { kind: Kind }>;
 const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" });
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-/** What starts by itself: today as it goes, with the cloud where the day has got to, and what comes after it. */
 function ScheduledViewScreen({
   agents,
   needs,
   isShown,
   onMenu,
 }: {
-  /** Undefined until they are read. */
   agents: ReadonlyArray<AgentRow> | undefined;
   needs: number;
   isShown: boolean;
@@ -124,7 +122,6 @@ function ScheduledViewScreen({
   );
 }
 
-/** What runs again and again through the day, above it, each with how long until it runs next. */
 function Often({
   part: { heading, slots },
   agents,
@@ -153,7 +150,6 @@ export const ScheduledView = deferCovered(
   (a, b) => !a.isShown && !b.isShown,
 );
 
-/** The app's one cloud, which flies here from where it was on the screen before. */
 function DayCloud({ isShown }: { isShown: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const mood = use(MenuMoodContext);
@@ -187,7 +183,7 @@ type Sky = CSSProperties & { "--sky": string; "--sky-next"?: string };
 // agent-default (not a user rule): 2026-12-30 — how much of what comes next shows below the present time.
 const ROOM_BELOW = 80;
 
-/** Scrolls the page to an element below its end. `scrollIntoView` would also undo the slide of a screen on its way in. */
+// `scrollIntoView` would also scroll the ancestor that slides a screen in, undoing the slide.
 function bringUp(element: HTMLElement): void {
   const scroller = element.closest(".scroll");
   if (scroller === null) {
@@ -200,7 +196,6 @@ function bringUp(element: HTMLElement): void {
   }
 }
 
-/** Today along a line in the colours that the sky has at each time, and the days after it on the same line. */
 function Day({
   slots,
   line,
@@ -322,11 +317,8 @@ function Row({
   now,
 }: {
   slot: Slot;
-  /** Whether there is room for its time, also when it has none. */
   hasTime?: boolean;
-  /** Whether it says how long until it runs next, after its name, in place of its time. */
   isSoon?: boolean;
-  /** Where it is on the line of the day. */
   sky?: Sky;
   agents: ReadonlyArray<AgentRow>;
   now: number;
@@ -383,7 +375,6 @@ function Row({
   );
 }
 
-/** How long until one that runs again and again runs next, unless it is running or due. */
 function soonWords(entry: Entry, now: number): string | undefined {
   if (entry.kind !== "job" || entry.row.startedAt !== undefined || entry.row.nextAt <= now) {
     return undefined;
@@ -391,7 +382,6 @@ function soonWords(entry: Entry, now: number): string | undefined {
   return `in ${countdown(entry.row.nextAt, now)}`;
 }
 
-/** How an entry stands, at a glance: how far one that runs again and again is on its way to the next time. */
 function Mark({ slot: { entry }, now }: { slot: Slot; now: number }) {
   if (entry.kind === "watch") {
     return (
@@ -442,7 +432,6 @@ function Details({ entry, agents }: { entry: Entry; agents: ReadonlyArray<AgentR
   }
 }
 
-/** A thread its owner put off. */
 function LaterDetails({
   entry: { agent },
   agents,

@@ -1,4 +1,3 @@
-/** Cloudflare Access wants the reader to sign in again, or another tab has replaced this sign-in. */
 export class SignedOut extends Error {
   override name = "SignedOut";
   readonly wasWriting =
@@ -10,7 +9,6 @@ export class SignedOut extends Error {
 }
 
 const lifetime = new AbortController();
-/** One document belongs to one sign-in. Signing back in opens a new document. */
 export const ownerSignal = lifetime.signal;
 export let departure: SignedOut | undefined;
 
@@ -22,10 +20,6 @@ export function onDeparture(notify: () => void) {
 export const SESSION = "kept/list-session";
 export type Session = { id: string; owner?: string };
 
-/**
- * Explicit lifecycle of this document's owner session.
- * `challenged` and `certified` are distinct phases so `challenged && certified` is unrepresentable.
- */
 export type OwnerSession =
   | {
       readonly phase: "unverified";
@@ -62,7 +56,6 @@ let state: OwnerSession = {
 export let session: Session | undefined;
 export let challenged = false;
 
-/** Current owner session state. */
 export const ownerSession = (): OwnerSession => state;
 
 function setState(next: OwnerSession): void {
@@ -76,7 +69,6 @@ function setState(next: OwnerSession): void {
 
 export const MEDIA_CACHE = "kept-media-v1";
 
-/** Deletes the owner-scoped Cache Storage bucket used for media previews. */
 export function clearKeptMedia(): void {
   if (typeof caches === "undefined") {
     return;
@@ -130,7 +122,6 @@ function sessionOf(raw: string | undefined): Session | undefined {
   return undefined;
 }
 
-/** Picks up the sign-in the other tabs know. False for a damaged reservation. */
 export function readDeviceSession(): boolean {
   if (state.phase === "departed") {
     return false;
@@ -142,7 +133,6 @@ export function readDeviceSession(): boolean {
   return nextMarker === undefined || nextOnDevice;
 }
 
-/** Reserves a generation before even the first request, so a late response cannot revive it. */
 export function reserveSession(owner?: string): void {
   if (state.phase === "departed") {
     return;
@@ -161,7 +151,7 @@ export function reserveSession(owner?: string): void {
   }
 }
 
-/** Checks the device too: another tab may have changed it before the storage event was delivered. */
+// Another tab may have changed the stored session before its storage event arrives.
 export function stillSignedInHere(owner?: string): boolean {
   if (state.phase !== "departed" && state.session !== undefined) {
     const now = current();
@@ -225,7 +215,6 @@ export const TIMEOUT_MS = 30_000;
 let confirming: Promise<void> | undefined;
 let requests = new AbortController();
 
-/** Only a live answer identifies the writer. The device tells us whom to expect. */
 export function confirmOwner(owner: string): void {
   if (!isOwner(owner)) {
     throw new TypeError("Couldn't confirm who is signed in.");
@@ -273,7 +262,6 @@ function confirm(): Promise<void> {
   return confirming;
 }
 
-/** An initial write from a cached page or a request after a refusal waits for the current login. */
 export function beforeRequest(writing: boolean): Promise<void> | undefined {
   checkOwner();
   return state.phase === "challenged" ||
@@ -282,7 +270,6 @@ export function beforeRequest(writing: boolean): Promise<void> | undefined {
     : undefined;
 }
 
-/** The Worker compares this with the actual sign-in before acting, even on a retry. */
 export function ownerHeaders(init?: HeadersInit): Headers {
   const headers = new Headers(init);
   if (state.session?.owner !== undefined) {
@@ -291,7 +278,6 @@ export function ownerHeaders(init?: HeadersInit): Headers {
   return headers;
 }
 
-/** A resource may refuse a request without the whole page having lost its sign-in. */
 export async function checkAccess(response: Response, signal: AbortSignal): Promise<void> {
   checkOwner();
   signal.throwIfAborted();

@@ -29,7 +29,6 @@ async function keep(change: Parameters<typeof api.setDetails>[0]): Promise<void>
   answers.details.change(() => saved);
 }
 
-/** The owner's own details, which agents read when a form asks for them. */
 export function YourDetails({ details: read }: { details: Answered<ShownDetails> }) {
   const { value: details } = read;
   const addresses = details?.addresses ?? [];

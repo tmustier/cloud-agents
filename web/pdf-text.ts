@@ -1,4 +1,3 @@
-/** Where a run of text stands on a page. */
 export type Box = { left: number; right: number; top: number; bottom: number };
 
 const heightOf = ({ top, bottom }: Box): number => bottom - top;
@@ -7,7 +6,6 @@ const isOnLine = (one: Box, other: Box): boolean =>
   Math.abs((one.top + one.bottom) / 2 - (other.top + other.bottom) / 2) <
   Math.max(heightOf(one), heightOf(other)) / 2;
 
-/** Whether `next` goes on from `before`, on its line or on the one under it. */
 function goesOn(before: Box, next: Box): boolean {
   const height = Math.max(heightOf(before), heightOf(next));
   if (Math.min(heightOf(before), heightOf(next)) < height * 0.7) {
@@ -20,10 +18,8 @@ function goesOn(before: Box, next: Box): boolean {
   return next.top > before.top && next.top - before.bottom < height;
 }
 
-/**
- * Which of a page's runs of text, in the order they are read, are in one paragraph with the one at `index`. A PDF only
- * says where its text stands: a gap, another size, a short line before or an indented one after ends a paragraph.
- */
+// A PDF has only the positions of its text, so a gap, another size, a short line before or an indented line after
+// ends a paragraph.
 export function paragraphAt(boxes: ReadonlyArray<Box>, index: number) {
   let first = index;
   let last = index;
@@ -41,7 +37,6 @@ export function paragraphAt(boxes: ReadonlyArray<Box>, index: number) {
   const run = boxes.slice(first, last + 1);
   const left = Math.min(...run.map((box) => box.left));
   const right = Math.max(...run.map((box) => box.right));
-  /** Whether a paragraph begins at the one after `at`. */
   const ends = (at: number) => {
     const before = boxes[at];
     const next = boxes[at + 1];
@@ -74,11 +69,9 @@ export function paragraphAt(boxes: ReadonlyArray<Box>, index: number) {
   return { first: start, last: end };
 }
 
-/** How far a point is from a box; 0 within it. */
 export const distanceTo = ({ left, right, top, bottom }: Box, x: number, y: number): number =>
   Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
 
-/** What a paragraph's runs say in one line. */
 export const joined = (runs: ReadonlyArray<{ box: Box; text: string }>): string =>
   runs
     .map(({ box, text }, index) => {

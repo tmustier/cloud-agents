@@ -10,43 +10,32 @@ import { onDeparture } from "./owner.ts";
 import { elementOf } from "./swipe.ts";
 import { isAt } from "./text-place.ts";
 
-/** What a comment is about: letters of the file's text, or of one page of it, or a spot on a page. */
 export type FilePlace = Omit<NonNullable<CommentChip["place"]>, "file">;
 
-/** A file as it is drawn, for comments to find their way in. */
 export type Surface = {
-  /** Its words are sent as a quote rather than as code. */
   isProse: boolean;
-  /** Where the letters are that someone selected. */
   select: (range: Range) => FilePlace | undefined;
-  /** What a press there is about, and how the page writes that. */
   press: (
     target: Element,
     at: { x: number; y: number },
   ) => { place: FilePlace; said: string } | undefined;
-  /** Its pieces of text at a place; none while that part isn't drawn. */
   ranges: (place: FilePlace) => Array<Range>;
   rect: (place: FilePlace) => DOMRect | undefined;
-  /** What a comment on it quotes, and where it is, in words for the agent. */
   about: (place: FilePlace, said: string) => { code: string; on: string };
 };
 
-/** Part of the file that a comment can be about. */
 type Picked = {
   place: FilePlace;
   code: string;
   on: string;
-  /** The phone or the browser shows it as selected. */
   isSelected: boolean;
 };
 
-/** A comment being written; `id` is that of its chip when it is in the message already. */
 type Writing = Omit<Picked, "isSelected"> & { text: string; id?: string };
 
 export type FileComments = {
   message: Pick<LiveAnswers, "message" | "watch" | "replace">;
   add: (chip: CommentChip) => void;
-  /** Undefined where the message box shows beside the file. */
   toMessage: (() => void) | undefined;
 };
 
@@ -57,14 +46,12 @@ const SELECT_MS = 150;
 // agent-default (not a user rule): 2026-12-30 — how much shows between what is commented on and what is below it.
 const ROOM_PX = 24;
 
-/** Comments begun and left, by file, for when it is opened again. */
 const unfinished = new Map<string, Writing>();
 onDeparture(() => unfinished.clear());
 
 const NONE: ReadonlyArray<never> = [];
 const NO_MESSAGE = { message: () => NONE, watch: () => () => {} };
 
-/** The comments on file `id` that the message holds, and the one being written. */
 export function useComments(id: string, surface: Surface, comments: FileComments | undefined) {
   const { message, watch } = comments?.message ?? NO_MESSAGE;
   const written = useSyncExternalStore(watch, message);
@@ -146,7 +133,6 @@ export function useComments(id: string, surface: Surface, comments: FileComments
       setPicked(undefined);
     }
   };
-  /** Opens a comment that is in the message, to change it. */
   const open = ({ place, code, on, text, id: chip }: Made) => {
     if (canPick) {
       write({ place, code, on, text, id: chip });
@@ -184,7 +170,6 @@ export function useComments(id: string, surface: Surface, comments: FileComments
     const text = writing.text.trim();
     const chip: CommentChip = {
       kind: "comment",
-      // Also a new one when it is changed: the message box draws a chip once for its id.
       id: `comment:${crypto.randomUUID()}`,
       label: text.replaceAll(/\s+/g, " ").slice(0, 80),
       on,
@@ -193,7 +178,6 @@ export function useComments(id: string, surface: Surface, comments: FileComments
       place: { ...place, file: id },
       isProse: surface.isProse,
     };
-    // One that was sent or taken out of the message meanwhile is a new one.
     if (old !== undefined && made.some((one) => one.id === old)) {
       comments.message.replace(old, chip);
     } else {
@@ -222,14 +206,12 @@ export function useComments(id: string, surface: Surface, comments: FileComments
   };
 }
 
-/** Whether a second press is on what is picked already; a spot is picked anew. */
 const isSame = (one: FilePlace, other: FilePlace | undefined): boolean =>
   one.spot === undefined &&
   other?.spot === undefined &&
   one.page === other?.page &&
   one.start === other?.start;
 
-/** Scrolls so that what is at `place` shows while a comment on it is written, also once the keyboard is there. */
 export function useKeptInSight(
   element: HTMLElement | null,
   surface: Surface,
@@ -259,7 +241,6 @@ export function useKeptInSight(
   }, [element, surface, place]);
 }
 
-/** What a file is and how to comment on it, in a line above it. */
 export function FileAbout({
   file,
   pages,
@@ -267,7 +248,6 @@ export function FileAbout({
 }: {
   file: { name: string; size: number };
   pages?: number;
-  /** What a press picks to comment on; undefined where nobody can. */
   pressed: string | undefined;
 }) {
   const isTouch = useCoarsePointer();
@@ -281,11 +261,9 @@ export function FileAbout({
   );
 }
 
-/** What `picked` is about, in few words. */
 const saidOf = ({ code, place }: Pick<Picked, "code" | "place">) =>
   code === "" ? <p>This spot on page {place.page}</p> : <q>{code}</q>;
 
-/** What stands under a file: the comment being written, a way to write one, or how many there are. */
 export function CommentDock({
   made,
   picked,

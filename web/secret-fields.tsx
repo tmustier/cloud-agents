@@ -2,7 +2,6 @@ import { Input } from "@earendil-works/elanor-react";
 import { withSlash } from "./card-expiry.ts";
 import { SwitchLine } from "./settings-part.tsx";
 
-/** The ways an agent can use a secret, as the form for a new one offers them. */
 export const KINDS = {
   request: {
     label: "API key",
@@ -40,7 +39,6 @@ export const NO_CARD: CardEntry = { number: "", expiry: "", code: "", name: "" }
 export const isEntered = (card: CardEntry): boolean =>
   Object.values(card).every((part) => part.trim() !== "");
 
-/** The browser offers a card it has saved, as these are named like a payment form's. */
 export function CardFields({
   card,
   onChange,

@@ -4,7 +4,7 @@ type Hear = (kind: string, details?: JsonObject) => void;
 
 let hear: Hear | undefined;
 
-/** Tells the recorder (`recorder.ts`) of something, while it is on. It must not say what anyone wrote. */
+// Recorded details hold no text, labels or names: docs/product-description/global/settings.md.
 export const note: Hear = (kind, details) => hear?.(kind, details);
 
 export function hearNotes(by: Hear | undefined): void {

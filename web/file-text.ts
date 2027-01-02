@@ -1,33 +1,26 @@
-/** One sheet of a spreadsheet. `columns` are the letters of those that hold something. */
 export type SheetLook = {
   name: string;
   columns: ReadonlyArray<string>;
   rows: ReadonlyArray<{
     number: number;
-    /** One for each of the columns. */
     cells: ReadonlyArray<{ text: string; isNumber: boolean } | undefined>;
   }>;
   isCut: boolean;
 };
 
-/** How a file reads: Markdown and tables drawn, and anything else as its lines. */
 export type FileLook =
   | { kind: "markdown"; text: string }
   | { kind: "table"; rows: ReadonlyArray<ReadonlyArray<string>> }
   | { kind: "prose"; text: string }
-  /** What a Word file says, as HTML that is safe to draw. */
   | { kind: "document"; html: string }
   | { kind: "sheets"; sheets: ReadonlyArray<SheetLook> }
-  /** `isAsWritten`: its lines are those of the file, so their numbers mean something to the agent. */
   | { kind: "lines"; text: string; isAsWritten: boolean };
 
 // agent-default (not a user rule): 2026-12-30 — a table of more rows than this shows as lines, which a phone draws faster.
 const MOST_ROWS = 2000;
 
-/** The ending of a file's name, without what only looks like one. */
 export const EXTENSION = /\.([a-z0-9]{1,5})$/i;
 
-/** What kind of file it is, by its name: `PDF`. */
 export const kindText = (name: string): string | undefined =>
   EXTENSION.exec(name)?.[1]?.toUpperCase();
 
@@ -42,7 +35,6 @@ export const extensionOf = (name: string): string =>
 export const typeOf = (contentType: string): string =>
   contentType.split(";")[0]?.trim().toLowerCase() ?? "";
 
-/** What `bytes` say when they are text. `isCut`: they stop somewhere in the file, maybe within a letter. */
 export function textIn(bytes: Uint8Array, isCut: boolean): string | undefined {
   let text: string;
   try {
@@ -78,7 +70,6 @@ export function lookOf(name: string, contentType: string, text: string): FileLoo
     : { kind: "lines", text, isAsWritten: true };
 }
 
-/** `text` with the settings some Markdown starts with, between two `---`, as a block of code: it would be a heading. */
 function withPlainHead(text: string): string {
   const [whole, head] = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text) ?? [];
   return whole === undefined || head === undefined || head.includes("```")
@@ -86,7 +77,6 @@ function withPlainHead(text: string): string {
     : `\`\`\`yaml\n${head}\n\`\`\`\n${text.slice(whole.length)}`;
 }
 
-/** The rows of a CSV file, whose quoted cells may hold separators, line breaks and doubled quotes. */
 export function rowsIn(text: string, separator: string): Array<Array<string>> {
   const rows: Array<Array<string>> = [];
   let row: Array<string> = [];
@@ -128,7 +118,7 @@ export function rowsIn(text: string, separator: string): Array<Array<string>> {
   return rows;
 }
 
-/** JSON on one line, spread over several. Its values stay letter for letter: parsing would round a long number. */
+// Reformatted without JSON.parse, which rounds long numbers.
 export function indentedJson(text: string): string {
   try {
     JSON.parse(text);
@@ -157,7 +147,6 @@ export function indentedJson(text: string): string {
 
 const breaksIn = (text: string): number => text.split("\n").length - 1;
 
-/** Which lines of `text` the letters from `start` to `end` are on, when its first is line `first`. */
 export function linesAt(
   text: string,
   { start, end }: { start: number; end: number },

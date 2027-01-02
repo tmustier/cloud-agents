@@ -20,7 +20,6 @@ function FigureList({ context, size, cached, spent }: FigureValues) {
   );
 }
 
-/** How full the model's context is; a press says what the agent has used. */
 export function Figures(values: FigureValues) {
   const { cached, onUsage } = values;
   const share = shareOf(values);

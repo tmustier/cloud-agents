@@ -20,7 +20,6 @@ const STARTER_PROVIDERS: ReadonlyArray<{
   { provider: "opencode-go", name: "OpenCode Go", detail: "OpenCode Go subscription" },
 ];
 
-/** Shown on `/` and `New agent` when no model providers are configured yet. */
 export function ConnectModelCard({ compact = false }: { compact?: boolean }) {
   if (compact) {
     return (

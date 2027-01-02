@@ -9,10 +9,8 @@ import { startCall } from "./voice-call.ts";
 import type { Captions } from "./voice-call.ts";
 import { VoiceReplies } from "./voice-replies.ts";
 
-/** Delivers a spoken task. `hear` has the agent's answer to the message named `key` read to the call. */
 export type SpokenTask = (text: string, hear: (key: string) => () => void) => Promise<void>;
 
-/** The message box on the screen, which shows the call and takes its tasks. */
 type Box = RefObject<{
   own: ReturnType<typeof useMicrophoneOwner>;
   task: SpokenTask;
@@ -59,7 +57,6 @@ function micAnalyser(signal: AbortSignal) {
   }
 }
 
-/** The page's voice call. It outlives the message box it began in, so that it can go on in the chat it starts. */
 class LiveCall {
   #state: LiveCallState = { phase: "idle" };
   readonly #listeners = new Set<() => void>();
@@ -89,7 +86,6 @@ class LiveCall {
       : undefined;
   }
 
-  /** Follows into the chat we are starting, unless another call has taken this one's place. */
   handoff() {
     const call = this.#state.phase === "idle" ? undefined : this.#state.call;
     return (agent: string) => {
@@ -121,7 +117,6 @@ class LiveCall {
     this.#tell();
   }
 
-  /** A missing or read-only destination has no controls to take the call. */
   arrived() {
     if (this.#state.phase === "handing_off") {
       this.hangUp();

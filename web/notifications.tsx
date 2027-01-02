@@ -9,7 +9,6 @@ import { closeSearch } from "./palette.tsx";
 import { Notice } from "./notice.tsx";
 import { Group } from "./settings-part.tsx";
 
-/** Whether this device is told, and if it can't be, why. */
 type State = "on" | "off" | "blocked" | "install" | "none";
 
 const WORDS: Record<State, string> = {
@@ -32,7 +31,6 @@ function keyBytes(key: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(plain, (letter) => letter.codePointAt(0) ?? 0);
 }
 
-/** What the browser says without a wait; undefined where it may notify, as only its subscription tells whether it does. */
 function stateAtOnce(): State | undefined {
   if (!isSupported()) {
     return isIPhoneOrIPad ? "install" : "none";
@@ -64,7 +62,6 @@ async function stateNow(signal?: AbortSignal): Promise<State> {
   return (await api.push(subscription.endpoint)).on ? "on" : "off";
 }
 
-/** Subscribes this browser with the Worker's key; one made with an older key is replaced. */
 async function subscribed(signal?: AbortSignal): Promise<PushSubscription> {
   const [registration, { key }] = await Promise.all([worker(), api.push()]);
   signal?.throwIfAborted();
@@ -95,7 +92,6 @@ async function subscribe(isQuiet: boolean, signal?: AbortSignal): Promise<void> 
   });
 }
 
-/** Set where its person chose to go without notifications, so that the page doesn't offer them again. */
 const DECLINED = "notifications-declined";
 
 export type OfferPhase = "hidden" | "offered" | "declined" | "departed";
@@ -138,7 +134,7 @@ function decline(): void {
   setOfferPhase("declined");
 }
 
-/** An app added to a home screen starts without notifications, also where the one it replaces had them. */
+// A web app added to the home screen starts without notification permission, even where the one it replaces had it.
 async function lookWhetherToOffer(signal?: AbortSignal): Promise<void> {
   if (signal?.aborted || ownerSignal.aborted || offerPhase === "departed") {
     return;
@@ -162,15 +158,15 @@ let needingNow: number | undefined;
 
 function showBadge(): void {
   if (needingNow !== undefined && "setAppBadge" in navigator) {
-    // Refused while the app is not installed.
+    // setAppBadge rejects while the app is not installed.
     navigator.setAppBadge(needingNow).catch(() => {});
   }
 }
 
 async function turnOn(): Promise<void> {
-  // Safari asks only while it still knows that a press led here, so this comes before anything else.
+  // Safari shows the permission prompt only while the call still counts as part of the press, so this comes first.
   if ((await Notification.requestPermission()) === "granted") {
-    // iOS shows no number that was set before it was allowed to: https://webkit.org/blog/14112/badging-for-home-screen-web-apps/
+    // iOS ignores a badge that was set before permission was granted: https://webkit.org/blog/14112/badging-for-home-screen-web-apps/
     showBadge();
     await subscribe(false);
     localStorage.removeItem(DECLINED);
@@ -190,7 +186,6 @@ async function turnOff(): Promise<void> {
   }
 }
 
-/** Takes away the notifications that show: they say what agents said, which a device that is signed out no longer may. */
 async function clear(): Promise<void> {
   if (!isSupported()) {
     return;
@@ -225,7 +220,6 @@ onDeparture(() => {
   clear().catch(() => {});
 });
 
-/** Tells the Worker that a device with notifications is signed in: it says what waits only to those that are. */
 async function renew(signal: AbortSignal): Promise<void> {
   if (
     signal.aborted ||
@@ -255,10 +249,6 @@ async function renew(signal: AbortSignal): Promise<void> {
   }
 }
 
-/**
- * Keeps what notifications say to the sign-in: those that show go when it has ended, and the Worker hears of each
- * new one, without which it tells this device only that something waits.
- */
 export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: boolean): void {
   useEffect(() => {
     if (isSignedOut || ownerSignal.aborted) {
@@ -303,7 +293,6 @@ export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: 
   }, [isSignedOut, isSignedIn]);
 }
 
-/** Keeps on the app's icon how many agents need its person; undefined while that is not known. */
 export function useBadge(needing: number | undefined, listVersion?: number): void {
   const dirty = useRef(true);
   useEffect(() => {
@@ -317,7 +306,6 @@ export function useBadge(needing: number | undefined, listVersion?: number): voi
     }
   }, [needing, listVersion]);
   useEffect(() => {
-    // A push may change the installed app's badge while away, even if our count is the same on the next read.
     const leaving = () => {
       if (document.visibilityState === "hidden") {
         showBadge();
@@ -329,7 +317,6 @@ export function useBadge(needing: number | undefined, listVersion?: number): voi
   }, []);
 }
 
-/** Opens the agent a pressed notification is about, in the page that already shows. */
 export function useNotificationPresses(): void {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) {
@@ -340,7 +327,6 @@ export function useNotificationPresses(): void {
         typeof data === "object" && data !== null && "open" in data ? data.open : undefined;
       if (typeof path === "string" && /^\/(?:a\/[\w-]+)?$/.test(path)) {
         closeSearch();
-        // What is about several agents leads to the list, or here to all that they need.
         const to = path === "/" ? "/focus" : path;
         if (location.pathname !== to) {
           go(to);
@@ -352,7 +338,6 @@ export function useNotificationPresses(): void {
   }, []);
 }
 
-/** Offers to turn notifications on, in an app on a home screen that has none. */
 export function NotificationsOffer() {
   const phase = useSyncExternalStore(listen, notificationOfferPhase);
   const { pending, problem, run } = useAction();
@@ -376,17 +361,11 @@ export function NotificationsOffer() {
   );
 }
 
-/** Whether this device is notified, what of, and the way to change that. */
 export function Notifications() {
   const [state, setState] = useState(stateAtOnce);
   const shown = state ?? (localStorage.getItem(DECLINED) === null ? "on" : "off");
   const { pending, problem, run } = useAction();
-  const look = useCallback(
-    () =>
-      // Turning it on says what is wrong.
-      stateNow().then(setState, () => setState("off")),
-    [],
-  );
+  const look = useCallback(() => stateNow().then(setState, () => setState("off")), []);
   useEffect(() => {
     void look();
   }, [look]);

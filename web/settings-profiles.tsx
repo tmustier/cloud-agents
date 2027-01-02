@@ -11,7 +11,6 @@ import type { Answered } from "./question.ts";
 const PROFILE_NAME = /^[a-zA-Z0-9-]{3,32}$/;
 const NAME_HINT = "3 to 32 letters, digits or hyphens, e.g. claude";
 
-/** Saved sandbox Chrome profiles (cookies and site data encrypted in R2). */
 export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<ProfileRow>> }) {
   const { value: profiles, problem } = read;
   if (problem?.text === PROFILES_DISABLED) {

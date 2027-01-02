@@ -4,10 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 const MOST = 6;
 
 type Point = { x: number; y: number };
-/** What stays under the fingers: a point of the content, in parts of its size, and where on the screen it is to be. */
 type Anchor = { across: number; down: number; at: Point };
 
-/** Explicit gesture phase for `usePinch`. */
 export type PinchPhase = "idle" | "pinching";
 
 type PinchState =
@@ -31,10 +29,6 @@ const spreadOf = ([one, other]: TouchList): number =>
     : Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
 const within = (zoom: number): number => Math.min(Math.max(zoom, 1), MOST);
 
-/**
- * How much larger two fingers, or a trackpad, have made `element` in `view`, from 1. It is as large as that with the next draw:
- * meanwhile it is only stretched, which a phone does at once.
- */
 export function usePinch(view: HTMLElement | null, element: HTMLElement | null): number {
   const [zoom, setZoom] = useState(1);
   const now = useRef(zoom);
@@ -92,7 +86,7 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
       state = { phase: "pinching", spread: spreadOf(event.touches), ...origin, last: undefined };
       // Without this, Safari draws all of `element` anew for each step.
       element.style.willChange = "transform";
-      // The first finger may have begun to scroll, which a second one can't call off.
+      // The first finger may have started a scroll, which a second finger can't cancel.
       view.style.overflow = "hidden";
       element.style.transformOrigin = `${origin.across * 100}% ${origin.down * 100}%`;
     };
@@ -120,7 +114,7 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
       });
     };
     const wheel = (event: WheelEvent) => {
-      // A trackpad's pinch comes as a turn of the wheel with Ctrl held.
+      // Browsers report a trackpad pinch as a wheel event with ctrlKey set.
       if (event.ctrlKey) {
         event.preventDefault();
         const next = within(now.current * Math.exp(-event.deltaY / 100));

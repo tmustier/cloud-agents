@@ -10,11 +10,6 @@ import type { beginStart } from "./starting.ts";
 type Asked = Parameters<typeof api.start>[0];
 type Started = Extract<Posted, { kind: "start" }>;
 
-/**
- * Starts the agent that the list already shows as `shown`, and takes it off the list if that fails. What is `held` waits
- * for a connection, also after the app was closed, and stays in the list when it is refused. Undefined then, and when
- * another tab started or took back what was held.
- */
 export async function startAgent(
   shown: ReturnType<typeof beginStart>,
   asked: () => Promise<Asked>,
@@ -25,7 +20,6 @@ export async function startAgent(
   }: {
     held?: { key: string; now: () => Pick<Started, "row" | "written"> };
     brings?: Sending["brings"];
-    /** Hears that it is not on its way yet. */
     waited?: () => void;
   },
 ): Promise<string | undefined> {

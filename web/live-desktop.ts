@@ -1,7 +1,6 @@
 import { createContext } from "react";
 import { DESKTOP_VIEW_TYPE } from "../src/work-views.ts";
 
-/** The view of the desktop that shows it live: the newest in the conversation, while its agent works. */
 export const LiveDesktopContext = createContext<string | undefined>(undefined);
 
 type Rows = ReadonlyArray<
@@ -10,7 +9,6 @@ type Rows = ReadonlyArray<
   | { readonly kind: string }
 >;
 
-/** The newest view of the desktop among `rows`. */
 export function newestDesktop(rows: Rows): string | undefined {
   for (const row of rows.toReversed()) {
     const found =

@@ -98,7 +98,6 @@ const [ScheduledView, loadScheduled] = screen(
   async () => (await import("./scheduled-view.tsx")).ScheduledView,
 );
 
-/** The code of the screen the page is opened on, which is drawn once that is there. */
 const first = {
   chat: loadChat,
   new: loadNewAgent,
@@ -144,7 +143,7 @@ function LoadingView({
   );
 }
 
-/** Goes to Focus as the page is opened on the list while something needs its owner. The answer he picked: "Focus if needed". */
+// agent-rule (not a user rule): 2026-12-29 — Thomas picked "Focus if needed": the page opens on Focus when something needs him.
 function useOpensOnFocus(
   isHome: boolean,
   items: ReadonlyArray<Item>,
@@ -181,7 +180,6 @@ function useOpensOnFocus(
     if (!isArmed) {
       return undefined;
     }
-    // Once its owner does something, the page stays where they are, however late the list comes.
     const stay = (event: Event) => {
       const onOpening = elementOf(event.target)?.closest("#opening") ?? null;
       if (onOpening === null) {
@@ -212,7 +210,6 @@ function useOpensOnFocus(
 
 const NOTHING: ReadonlySet<string> = new Set();
 
-/** An agent the Worker has not started yet, with what it is to do. */
 function StartingView({ id, task }: { id: string; task: string | undefined }) {
   const waits = useStartWaits(id);
   return (
@@ -554,7 +551,7 @@ function Page() {
           data-place={under}
           data-menu={menu.isOpen ? "open" : undefined}
           data-menu-cut={menu.isAtOnce ? "" : undefined}
-          // A jump to a heading also scrolls what hides its overflow, and nobody could scroll that back.
+          // Jumping to a heading also scrolls an ancestor with hidden overflow, which the user can't scroll back.
           onScroll={({ currentTarget }) => currentTarget.scrollTo({ behavior: "instant", top: 0 })}
         >
           <Palette agents={agents ?? []} selected={route.id} />
@@ -584,7 +581,7 @@ function Page() {
           {under !== "threads" && (
             <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
               <MediaShown value={!isOver}>
-                {/* React keeps the last screen of a Suspense, hidden with its open dialog, while the next one loads. */}
+                {/* React keeps the previous screen of a Suspense boundary, hidden with its open dialog, while the next one loads. */}
                 <Suspense
                   key={under}
                   fallback={<LoadingView title={title} isSky={under === "focus"} />}
@@ -756,7 +753,6 @@ if (root !== null) {
       }
     },
   });
-  // Until then the cloud of index.html is there; without the code the page draws what it can, and why.
   await Promise.race([
     Promise.allSettled([first, fastRenderReady]),
     new Promise((resolve) => {

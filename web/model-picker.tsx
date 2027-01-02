@@ -39,7 +39,6 @@ const modeOf = ({ thinking, speed }: Choice) =>
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const NO_AGENTS: ReadonlyArray<UsedAgent> = [];
 
-/** `level`, or the nearest one below it that `model` takes. */
 export function fittingLevel(model: ModelOption | undefined, level: string): string {
   if (model === undefined || model.thinking.includes(level)) {
     return level;
@@ -65,12 +64,10 @@ export type Picks = {
   onChange: (choice: Choice) => void;
 };
 
-/** Picks a model, its thinking level and, where it has several, its speed. */
 export function ModelPicker({
   inCard = false,
   ...picks
 }: Picks & {
-  /** Fills lines of a card (`.setup`), with every level and speed one press away. */
   inCard?: boolean;
 }) {
   const { models, value } = picks;
@@ -124,7 +121,6 @@ export function ModelPicker({
 
 type Listed = PickRow & { choice: Choice };
 
-/** Your main picks up top and a provider directory below; tapping a provider drills into its models with Older folded. */
 function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
   const close = useClosePicker();
   const [query, setQuery] = useState("");
@@ -388,7 +384,6 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
   );
 }
 
-/** The thinking level and the speed of what is picked, where there is more than one. */
 function Modes({
   chosen,
   value,

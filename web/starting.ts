@@ -3,10 +3,8 @@ import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { withoutMarks } from "../src/image-marks.ts";
 import { onDeparture } from "./owner.ts";
 
-/** Why a start is not on its way, and by which key it can be taken back. One that `isRefused` goes again only when its owner says so. */
 export type Waits = { readonly why: string; readonly key: string; readonly isRefused?: true };
 
-/** `requestId` is what the list will have the agent under, once the page has made it. */
 export type Start = {
   readonly row: AgentRow;
   readonly requestId?: string;
@@ -38,9 +36,7 @@ export type StartPhase =
 
 const PREFIX = "starting-";
 
-/** Provisional start records in newest-first order. */
 let entries = new Map<string, StartPhase>();
-/** By the id the Worker gave an agent, the one its row had before. */
 const firstIds = new Map<string, string>();
 let starts: ReadonlyArray<Start> = [];
 const changes = new EventTarget();
@@ -80,19 +76,15 @@ onDeparture(() => {
   publish();
 });
 
-/** Whether `id` stands for an agent that the Worker has not confirmed yet. */
 export const isStarting = (id: string): boolean => id.startsWith(PREFIX);
 
-/** The same for an agent's row before and after the Worker named it. */
 export const rowIdOf = (id: string): string => firstIds.get(id) ?? id;
 
-/** Whether the cloud took this agent's task to the list. */
 export const isSpoken = (id: string): boolean => {
   const entry = entries.get(rowIdOf(id));
   return entry !== undefined && entry.state !== "failed" && entry.spoken;
 };
 
-/** The current lifecycle phase of a provisional start. */
 export const startPhaseOf = (id: string): StartPhase | undefined => entries.get(id);
 
 function updatePending(
@@ -109,7 +101,6 @@ function updatePending(
 
 let started: (key: string) => void = () => {};
 
-/** Has `hear` told of what was refused and is in the list all the same, as when only the answer failed. */
 export function hearStarted(hear: (key: string) => void): void {
   started = hear;
 }
@@ -147,7 +138,6 @@ function fail(startingId: string): void {
   publish();
 }
 
-/** Shows an agent in the list before the Worker has answered. */
 export function beginStart(
   { task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo" | "target">,
   bySpeech = false,
@@ -180,7 +170,6 @@ export function beginStart(
       updatePending(id, ({ waits: _, ...one }) =>
         why === undefined ? one : { ...one, waits: { why, key } },
       ),
-    /** It needs its owner from now on, as an agent does that failed. */
     refused: (why: string, key: string) =>
       updatePending(id, (one) => ({
         ...one,
@@ -200,7 +189,6 @@ export function beginStart(
       }),
     confirm: (agent: string) => confirm(id, agent),
     fail: () => fail(id),
-    /** The agent, once the Worker's answer or the list has named it. */
     agent: (): string | undefined => {
       const current = entries.get(id);
       return current?.state === "confirmed" ? current.agentId : undefined;
@@ -218,7 +206,6 @@ const listedAs = (
 
 const unnamed = (row: AgentRow) => row.name.trim() === "";
 
-/** The rows to show, including agents still starting, with a label for any blank names. */
 export function withStarting(
   listed: ReadonlyArray<AgentRow>,
   starting: ReadonlyArray<Start>,
@@ -230,7 +217,6 @@ export function withStarting(
     : rows;
 }
 
-/** The starts that the list shows by now. */
 export const visibleStarts = (): ReadonlyArray<Start> => starts;
 
 export function useWithStarting(
@@ -267,14 +253,12 @@ export function useWithStarting(
   );
 }
 
-/** Why the agent under `id` waits to be started, if it does. */
 export const useStartWaits = (id: string): Start["waits"] =>
   useSyncExternalStore(listen, () => {
     const entry = entries.get(id);
     return entry?.state === "pending" ? entry.waits : undefined;
   });
 
-/** Where the address of a chat that was still starting leads by now; undefined while it starts, and for any other chat. */
 export function useStartedPath(id: string | undefined): string | undefined {
   return useSyncExternalStore(listen, () => {
     if (id === undefined || !isStarting(id)) {

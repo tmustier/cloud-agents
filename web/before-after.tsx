@@ -12,17 +12,12 @@ const STRIP = 3;
 const shapeOf = ({ width, height }: PictureSize) =>
   width >= STRIP * height ? "strip" : width > height ? "wide" : "tall";
 
-/** What the Worker says of its size. */
 export const sizeIn = ({
   width,
   height,
 }: Pick<TimelineFile, "width" | "height">): PictureSize | undefined =>
   width === undefined || height === undefined ? undefined : { width, height };
 
-/**
- * The same thing before and after the agent's work, next to each other. One is above the other when they are strips,
- * and on a narrow screen when they are wider than tall. A picture opens with the other one to step to.
- */
 export function BeforeAfter({
   change,
   urlOf,

@@ -21,7 +21,6 @@ const THERE: Record<Sharing, string> = {
   prompt: "The workspace will be able to prompt it there.",
 };
 
-/** How an agent put in `project`, or in none, is shared; nothing while there is nobody to share with. */
 function sharedAs(
   workspace: Workspace | undefined,
   project: ProjectRow | undefined,
@@ -30,7 +29,6 @@ function sharedAs(
   return !hasOthers(workspace) || sharing === undefined ? undefined : THERE[sharing];
 }
 
-/** Asks which project an agent goes to. */
 export function MoveDialog({
   agent,
   current,
@@ -38,7 +36,6 @@ export function MoveDialog({
   onClose,
 }: {
   agent: string;
-  /** The id of the project it is in. */
   current: string | undefined;
   workspace: Workspace | undefined;
   onClose: () => void;
@@ -63,7 +60,6 @@ export function MoveDialog({
   );
 }
 
-/** Asks for a project, and makes one when asked. */
 export function ProjectDialog({
   title,
   act,
@@ -74,7 +70,6 @@ export function ProjectDialog({
 }: {
   title: string;
   act: "Move" | "Save";
-  /** The id of the project it is in. */
   current: string | undefined;
   save: (project: Pick<ProjectRow, "id" | "name"> | undefined) => Promise<void>;
   note: (target: ProjectRow | undefined, isChanged: boolean) => ReactNode;

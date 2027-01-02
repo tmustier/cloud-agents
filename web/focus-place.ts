@@ -1,6 +1,5 @@
 import type { Looked } from "./focus.ts";
 
-/** Which card of Focus is looked at, and which were flipped past. */
 export type FocusPlace = { looked: Looked | undefined; passed: ReadonlyArray<string> };
 
 const KEPT = "focus-place";
@@ -36,16 +35,13 @@ let now: FocusPlace | undefined;
 let kept = placeIn(sessionStorage.getItem(KEPT));
 sessionStorage.removeItem(KEPT);
 
-/** Where the page before this one left Focus, if that page gave way to a newer one. */
 export const keptPlace = (): FocusPlace | undefined => kept;
 
-/** Told of each change while Focus is there, and of its end. */
 export function focusIsAt(place: FocusPlace | undefined): void {
   now = place;
   kept = undefined;
 }
 
-/** For the page that takes the place of this one. */
 export function keepPlace(): void {
   if (now?.looked !== undefined) {
     sessionStorage.setItem(KEPT, JSON.stringify(now));

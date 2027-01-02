@@ -13,7 +13,6 @@ const NONE = "none";
 const NEW = "new";
 const PROFILE_NAME = /^[a-zA-Z0-9-]{3,32}$/;
 
-/** Chooses or clears a sandbox agent's saved Chrome profile, stopping the sandbox first if needed. */
 export function ProfileDialog({
   agent,
   onChanged,

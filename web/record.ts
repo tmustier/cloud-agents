@@ -2,7 +2,6 @@ import { openMicrophone } from "./open-microphone.ts";
 
 export const RATE = 24_000;
 
-/** A mono, 24 kHz PCM16 recording for the voice input. */
 export function wav(samples: Float32Array): File {
   if (!samples.length) {
     throw new Error("No audio recorded. Try again.");
@@ -80,13 +79,12 @@ export async function record(
   signal: AbortSignal,
   ready: (finish: () => void) => void,
   listen?: (stream: MediaStream) => void,
-  /** Runs while the microphone is asked for, and is waited for before the recording begins. */
   prepare?: () => Promise<void>,
 ): Promise<Blob> {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     throw new Error("This browser can’t record audio here.");
   }
-  // Asked for first: what comes after an `await` is no longer part of the press.
+  // Requested first: after an `await` the call no longer counts as part of the press.
   const asked = openMicrophone({ channelCount: 1 });
   const prepared = prepare?.();
   const stream = await asked;

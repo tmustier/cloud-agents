@@ -16,7 +16,6 @@ import { Figures, UsageTable } from "./usage-table.tsx";
 // agent-default (not a user rule): 2026-12-26 — a usual rough measure of English and code.
 const CHARACTERS_PER_TOKEN = 4;
 
-/** All an agent has used, by model and tool. */
 export function AgentUsageDialog({
   id,
   agents,
@@ -67,7 +66,6 @@ const measuredFacts = ({ context, size, cached }: Omit<Measures, "spent">): Fact
   ["From cache", percentText(cached)],
 ];
 
-/** What GitHub and Cloudflare charge for it, which its models' prices are not part of. */
 function billedFacts({ cloudflare, github }: Billed): Facts {
   const below = (cloudflare?.below ?? 0) + (github?.below ?? 0);
   return [

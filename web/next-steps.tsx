@@ -5,7 +5,6 @@ import { useAction } from "./hooks.ts";
 import { SendIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
-/** A model wrote the replies after reading what may come from anywhere; only these are sent as they are. */
 const AT_ONCE: ReadonlySet<string> = new Set(["Yes", "No"]);
 
 const EXIT_MS = 200;
@@ -16,7 +15,6 @@ type StepsSnapshot = {
   hasArchive: boolean;
 };
 
-/** What the person is likely to do next, one press away. */
 export function NextSteps({
   replies,
   about,
@@ -28,17 +26,12 @@ export function NextSteps({
   send,
 }: {
   replies: ReadonlyArray<string>;
-  /** The entry they answer, which tells one question from the next. */
   about: number | undefined;
-  /** The live feed confirms that this is still the end. */
   ready: boolean;
   catchingUp: boolean;
   busy: boolean;
-  /** Offered once all the agent committed is as far as it can get; it also moves on. */
   onArchive: (() => Promise<void>) | undefined;
-  /** Puts a reply in the message box, to change or send. */
   onEdit: (text: string) => void;
-  /** The same `key` counts once. */
   send: (text: string, key: string) => Promise<void>;
 }) {
   const { pending, problem, run } = useAction();
@@ -57,7 +50,6 @@ export function NextSteps({
       setAnswered(undefined);
     }
   };
-  // Once something is sent, nothing that sends takes its place under the same finger.
   const isAnswered = about !== undefined && answered === about;
   const offered = busy || isAnswered ? NO_REPLIES : replies;
   const archive = busy || isAnswered ? undefined : onArchive;

@@ -60,7 +60,6 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
   platform: PlatformIcon,
 };
 
-/** What belongs together in the index, apart from the rest. */
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["connections", "secrets", "details"],
   ["projects", "sandbox", "profiles", "members"],
@@ -81,7 +80,6 @@ const COVER_ROWS: Record<SettingsPart, number> = {
   voice: 3,
   platform: 3,
 };
-/** What is kept on the device, and so can be changed without a connection. */
 const ON_DEVICE: ReadonlySet<SettingsPart> = new Set(["appearance", "voice"]);
 
 // agent-default (not a user rule): 2026-12-28 — how far below the top of what scrolls a part counts as read.
@@ -97,7 +95,6 @@ function headingsOf(scroller: HTMLElement): Array<Heading> {
   });
 }
 
-/** Which part is being read. Towards the end the line it is read at moves down, as the last parts never reach the top. */
 function partAt(scroller: HTMLElement, headings: ReadonlyArray<Heading>): SettingsPart | undefined {
   const { clientHeight: height, scrollHeight, scrollTop } = scroller;
   const left = Math.max(scrollHeight - height - scrollTop, 0);
@@ -106,7 +103,6 @@ function partAt(scroller: HTMLElement, headings: ReadonlyArray<Heading>): Settin
   return headings.findLast(({ top }) => top <= line)?.part;
 }
 
-/** The part being read, and the way to go to another. One gone to stays in place while what is above it loads. */
 function useReading(asked: SettingsPart | undefined) {
   const scroller = useRef<HTMLDivElement>(null);
   const aim = useRef(asked);
@@ -171,10 +167,6 @@ function useReading(asked: SettingsPart | undefined) {
   return { scroller, part, goTo };
 }
 
-/**
- * Your sign-ins, keys, connections and secrets, whose values go in here and are never shown again. All parts are on
- * one page, with an index that follows along: across the top of a phone, and beside them on a wider screen.
- */
 export function Settings({
   part: asked,
   agents,
@@ -438,7 +430,6 @@ function Indexed({
   );
 }
 
-/** The index on a phone, which keeps the part being read in view. */
 function Strip({
   part,
   linkTo,
