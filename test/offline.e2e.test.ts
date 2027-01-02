@@ -8767,6 +8767,64 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("takes an answer in the owner's own words where a form's options allow another", async () => {
+    const id = await start(
+      ask({
+        question: "What goes on the booking?",
+        fill: {
+          site: "walks.example.com",
+          fields: [
+            { label: "Diet", kind: "select", options: ["Vegan", "None"], other: true },
+            {
+              label: "Country",
+              kind: "select",
+              options: ["A", "B", "C", "D", "E", "F", "G"],
+              other: true,
+            },
+            { label: "Conditions", kind: "multi_select", options: ["Asthma", "Knee"], other: true },
+          ],
+        },
+      }),
+    );
+    const { page, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      const card = question("What goes on the booking?");
+      await until(`(${card})?.innerText.includes("Conditions")`);
+      const press = async (group: string, option: string) => {
+        await page.run(
+          `[...[...(${card}).querySelectorAll("fieldset")].find((one) => one.innerText.startsWith("${group}")).querySelectorAll("label")].find((one) => one.innerText.trim() === "${option}").control.click()`,
+        );
+      };
+      const write = async (label: string, words: string) => {
+        await until(`document.activeElement.ariaLabel === "Other answer: ${label}"`);
+        await page.type(words);
+      };
+      const isSendable = `!(${card}).querySelector('button[type="submit"]').disabled`;
+      await press("Diet", "Other…");
+      await write("Diet", "Vegan");
+      await until(`(${card}).querySelectorAll(":checked:not(option)").length === 1`);
+      await press("Conditions", "Knee");
+      await press("Conditions", "Other…");
+      await page.run(`(() => {
+        const menu = (${card}).querySelector("select");
+        menu.selectedIndex = menu.options.length - 1;
+        menu.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await write("Country", "Liechtenstein");
+      expect((await page.run(isSendable)).value).toBe(false);
+      await page.run(`(${card}).querySelector('[aria-label="Other answer: Conditions"]').focus()`);
+      await write("Conditions", "Vertigo");
+      await until(isSendable);
+      await page.run(`(${card}).querySelector('button[type="submit"]').click()`);
+      await says(
+        id,
+        "user",
+        "What goes on the booking?\n→ Diet: other: Vegan\nCountry: other: Liechtenstein\nConditions: Knee; other: Vertigo",
+      );
+      await until(`${card} === undefined`);
+    });
+  });
+
   it("takes a secret an agent asks for from a form that lacks only its value, which the agent never sees", async () => {
     const value = `limrun-${crypto.randomUUID()}`;
     const id = await start(

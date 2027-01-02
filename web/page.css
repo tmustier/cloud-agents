@@ -6257,6 +6257,10 @@ img[data-awaited] {
   padding: 0;
 }
 
+.chosen-from > input {
+  margin-block-start: 8px;
+}
+
 .chosen-from > div {
   display: flex;
   flex-wrap: wrap;
@@ -6287,7 +6291,7 @@ img[data-awaited] {
   text-align: center;
 }
 
-.chosen-from input {
+.chosen-from label > input {
   position: absolute;
   inset: 0;
   inline-size: 100%;

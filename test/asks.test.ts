@@ -172,6 +172,15 @@ describe("questions to an agent's owner", () => {
       { ...ills, values: ["Asthma", "Knee"] },
     ]);
     expect(read(age, { ...ills, values: [] })).toEqual([age, ills]);
+    expect(
+      read(
+        { ...age, other: true, options: [...age.options, "Other (please specify)"] },
+        { ...ills, other: false, options: [...ills.options, "Other"] },
+      ),
+    ).toEqual([
+      { ...age, other: true },
+      { ...ills, options: [...ills.options, "Other"] },
+    ]);
     const countries = Array.from({ length: 250 }, (_, index) => `The Republic of ${index}`);
     expect(read({ ...age, options: countries })).toHaveLength(1);
     const wrong: Array<[JsonObject, string]> = [
@@ -185,6 +194,9 @@ describe("questions to an agent's owner", () => {
       [{ ...ills, values: ["Hip"] }, "one of its options"],
       [{ ...ills, options: countries }, "has to fit 4000"],
       [{ ...age, kind: "text" }, "has options"],
+      [{ label: "Name", kind: "text", other: true }, "has options"],
+      [{ ...age, other: "Yes" }, "true or false"],
+      [{ ...age, other: true, options: ["Other"] }, "needs options"],
       [{ ...age, kind: "password" }, "has options"],
     ];
     for (const [field, says] of wrong) {

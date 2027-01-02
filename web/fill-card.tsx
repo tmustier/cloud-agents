@@ -3,6 +3,7 @@ import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentAsk, AskedField, AskedFill } from "../clients/pi-roam/shared/agent-row.ts";
 import { filledLine, isFilled, isHidden, onceName, suggestedIn } from "../src/fill-ask.ts";
+import type { Entered } from "../src/fill-ask.ts";
 import { api } from "./api.ts";
 import { AskCard, useAnswered } from "./ask-card.tsx";
 import type { AskCardOf } from "./ask-card.tsx";
@@ -24,10 +25,15 @@ const PLAIN = {
 // agent-default (not a user rule): 2027-01-02 — as many as are quicker to read beside each other than in a menu.
 const MOST_IN_SIGHT = 6;
 
-const isSame = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) =>
-  one.length === other.length && one.every((text, index) => text === other[index]);
+// No option starts with a space, so none is taken for this one.
+const OTHER = " other";
 
-type Entered = ReadonlyArray<string>;
+const NOTHING: Entered = { chosen: [] };
+
+const isSame = (one: Entered, other: Entered) =>
+  one.other === other.other &&
+  one.chosen.length === other.chosen.length &&
+  one.chosen.every((text, index) => text === other.chosen[index]);
 
 type FieldOf<Kind extends AskedField["kind"]> = {
   field: Extract<AskedField, { kind: Kind }>;
@@ -39,7 +45,9 @@ type FieldOf<Kind extends AskedField["kind"]> = {
 function Written({
   field: { kind },
   name,
-  entered: [value = ""],
+  entered: {
+    chosen: [value = ""],
+  },
   onChange,
 }: FieldOf<"password" | "code" | "text">) {
   return (
@@ -59,64 +67,111 @@ function Written({
             kind === "password" ? "current-password" : kind === "code" ? "one-time-code" : "off"
           }
           value={value}
-          onChange={(event) => onChange([event.target.value])}
+          onChange={(event) => onChange({ chosen: [event.target.value] })}
         />
       </label>
     </>
   );
 }
 
-function Menu({ field: { options }, name, entered: [value = ""], onChange }: FieldOf<"select">) {
+const focusOnce = (field: HTMLElement | null) => field?.focus();
+
+function InOwnWords({
+  label,
+  entered,
+  onChange,
+}: {
+  label: string;
+  entered: Entered;
+  onChange: (entered: Entered) => void;
+}) {
+  return entered.other === undefined ? null : (
+    <Input
+      ref={focusOnce}
+      type="text"
+      autoComplete="off"
+      aria-label={`Other answer: ${label}`}
+      placeholder="In your own words"
+      value={entered.other}
+      onChange={(event) => onChange({ ...entered, other: event.target.value })}
+    />
+  );
+}
+
+function Menu({ field: { label, options, other }, name, entered, onChange }: FieldOf<"select">) {
   return (
-    <label>
-      <span>{name}</span>
-      <select value={value} onChange={(event) => onChange([event.target.value])}>
-        <option value="" disabled>
-          Choose…
-        </option>
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
+    <>
+      <label>
+        <span>{name}</span>
+        <select
+          value={entered.other === undefined ? (entered.chosen[0] ?? "") : OTHER}
+          onChange={({ target }) =>
+            onChange(
+              target.value === OTHER ? { chosen: [], other: "" } : { chosen: [target.value] },
+            )
+          }
+        >
+          <option value="" disabled>
+            Choose…
           </option>
-        ))}
-      </select>
-    </label>
+          {options.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+          {other && <option value={OTHER}>Other…</option>}
+        </select>
+      </label>
+      <InOwnWords label={label} entered={entered} onChange={onChange} />
+    </>
   );
 }
 
 function Chosen({
-  field: { kind, options },
+  field: { kind, label, options, other },
   name,
   entered,
   onChange,
 }: FieldOf<"select" | "multi_select">) {
   const group = useId();
   const isOne = kind === "select";
+  const pick = (option: string, isOn: boolean) =>
+    onChange(
+      isOne
+        ? { chosen: [option] }
+        : {
+            ...entered,
+            chosen: options.filter((one) => (one === option ? isOn : entered.chosen.includes(one))),
+          },
+    );
+  const choice = (key: string, words: string, isOn: boolean, onPress: (isOn: boolean) => void) => (
+    <label key={key}>
+      <input
+        type={isOne ? "radio" : "checkbox"}
+        name={group}
+        checked={isOn}
+        onChange={({ target }) => onPress(target.checked)}
+      />
+      {!isOne && (isOn ? <TickedBoxIcon /> : <BoxIcon />)}
+      <span>{words}</span>
+    </label>
+  );
   return (
     <fieldset className="chosen-from">
       <legend>{name}</legend>
       <div>
-        {options.map((option) => (
-          <label key={option}>
-            <input
-              type={isOne ? "radio" : "checkbox"}
-              name={group}
-              checked={entered.includes(option)}
-              onChange={({ target }) =>
-                onChange(
-                  isOne
-                    ? [option]
-                    : options.filter((one) =>
-                        one === option ? target.checked : entered.includes(one),
-                      ),
-                )
-              }
-            />
-            {!isOne && (entered.includes(option) ? <TickedBoxIcon /> : <BoxIcon />)}
-            <span>{option}</span>
-          </label>
-        ))}
+        {options.map((option) =>
+          choice(option, option, entered.chosen.includes(option), (isOn) => pick(option, isOn)),
+        )}
+        {other &&
+          choice(OTHER, "Other…", entered.other !== undefined, (isOn) =>
+            onChange({
+              chosen: isOne ? [] : entered.chosen,
+              ...(isOn && { other: "" }),
+            }),
+          )}
       </div>
+      <InOwnWords label={label} entered={entered} onChange={onChange} />
     </fieldset>
   );
 }
@@ -134,7 +189,7 @@ function Field({
   const name = (
     <>
       {field.label}
-      {suggested.length > 0 ? (
+      {suggested.chosen.length > 0 ? (
         <span
           className="quiet"
           style={{ visibility: isSame(entered, suggested) ? "visible" : "hidden" }}
@@ -173,7 +228,7 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
   const save = async () => {
     const hidden = fields.flatMap((field, index) =>
       isHidden(field)
-        ? [{ name: onceName(field.label), value: entered[index]?.join("") ?? "" }]
+        ? [{ name: onceName(field.label), value: entered[index]?.chosen.join("") ?? "" }]
         : [],
     );
     const all = JSON.stringify(hidden);
@@ -181,9 +236,11 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
       await api.give(agent.id, { site, values: hidden });
       given.current = all;
     }
-    const text = fields.map((field, index) => filledLine(field, entered[index] ?? [])).join("\n");
+    const text = fields
+      .map((field, index) => filledLine(field, entered[index] ?? NOTHING))
+      .join("\n");
     await api.answer(agent.id, [{ id: ask.id, text }], once);
-    setEntered(fields.map(() => []));
+    setEntered(fields.map(() => NOTHING));
   };
   return (
     <AskCard {...props} label="Fill in">
@@ -198,7 +255,7 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
           )}
           <SaveForm
             label="Fill in"
-            isReady={fields.every((field, index) => isFilled(field, entered[index] ?? []))}
+            isReady={fields.every((field, index) => isFilled(field, entered[index] ?? NOTHING))}
             save={save}
             onSaved={onSaved}
             beside={skip}
@@ -207,7 +264,7 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
               <Field
                 key={field.label}
                 field={field}
-                entered={entered[index] ?? []}
+                entered={entered[index] ?? NOTHING}
                 onChange={(next) =>
                   setEntered((before) => before.map((one, at) => (at === index ? next : one)))
                 }

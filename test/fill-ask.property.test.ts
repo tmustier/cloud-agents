@@ -17,6 +17,7 @@ const field = fc.oneof(
         kind: fc.constant("select"),
         options: fc.constant(options),
         value: fc.constantFrom(...options),
+        other: fc.boolean(),
       },
       { requiredKeys: ["kind", "options"] },
     ),
@@ -27,6 +28,7 @@ const field = fc.oneof(
         kind: fc.constant("multi_select"),
         options: fc.constant(options),
         values: fc.subarray(options),
+        other: fc.boolean(),
       },
       { requiredKeys: ["kind", "options"] },
     ),
@@ -48,11 +50,21 @@ it("takes back any answer to a form it let an agent ask, whatever is chosen", as
       }
       for (const one of asked.fields) {
         if (one.kind === "select" || one.kind === "multi_select") {
-          expect(one.options).toEqual(expect.arrayContaining([...suggestedIn(one)]));
+          expect(one.options).toEqual(expect.arrayContaining([...suggestedIn(one).chosen]));
         }
       }
       const text = asked.fields
-        .map((one) => filledLine(one, one.kind === "multi_select" ? one.options : suggestedIn(one)))
+        .map((one) =>
+          filledLine(one, {
+            chosen:
+              one.kind === "multi_select"
+                ? one.options
+                : one.kind === "select" && one.other
+                  ? []
+                  : suggestedIn(one).chosen,
+            ...("other" in one && one.other && { other: "x".repeat(300) }),
+          }),
+        )
         .join("\n");
       expect(readAnswers([{ id: "a", text }])).toEqual([{ id: "a", text: text.trim() }]);
     }),

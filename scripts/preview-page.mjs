@@ -417,6 +417,7 @@ const agents = [
               label: "Medical conditions or injuries",
               kind: "multi_select",
               options: ["Asthma", "Heart condition", "Back or joint injury", "Allergies"],
+              other: true,
             },
             {
               label: "Country of residence",
@@ -431,6 +432,7 @@ const agents = [
                 "United Kingdom",
                 "United States",
               ],
+              other: true,
             },
           ],
         },

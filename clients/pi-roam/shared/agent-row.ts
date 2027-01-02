@@ -64,7 +64,7 @@ export type AskedSignIn = {
 	readonly client?: string | undefined;
 };
 
-/** `value` and `values` are what the agent would put there. */
+/** `value` and `values` are what the agent would put there; `other` also takes an answer in words. */
 export type AskedField =
 	| { readonly label: string; readonly kind: "password" | "code" }
 	| { readonly label: string; readonly kind: "text"; readonly value?: string | undefined }
@@ -72,12 +72,14 @@ export type AskedField =
 			readonly label: string;
 			readonly kind: "select";
 			readonly options: readonly string[];
+			readonly other?: boolean | undefined;
 			readonly value?: string | undefined;
 	  }
 	| {
 			readonly label: string;
 			readonly kind: "multi_select";
 			readonly options: readonly string[];
+			readonly other?: boolean | undefined;
 			readonly values?: readonly string[] | undefined;
 	  };
 

@@ -100,6 +100,12 @@ export const OPENED: ReadonlyArray<Written> = [
   { name: "Agents to search", path: "/a/century/agents", shows: ".started-row" },
   { name: "Chat with a form", path: "/a/fill", shows: ".questions" },
   { name: "Chat with choices in a form", path: "/a/waiver", shows: ".chosen-from" },
+  {
+    name: "Other answer in a form",
+    path: "/a/waiver",
+    open: press("Other"),
+    shows: ".chosen-from > input",
+  },
 ];
 
 /** Every screen that stands by itself, and all that opens on one to be written in. */

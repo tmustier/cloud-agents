@@ -807,6 +807,8 @@ This sheet is empty.
 Fill in
 For ….… … Use the desktop instead
 Hidden fields are typed in once and deleted after 15 minutes. The agent can’t see them.
+In your own words
+Other answer: …
 
 ## web/focus-view.tsx
 
