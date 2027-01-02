@@ -61,7 +61,16 @@ import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { useCrossing } from "./crossing.ts";
 import type { Crossing } from "./crossing.ts";
-import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
+import {
+  Menu,
+  MenuCloud,
+  MenuContext,
+  MenuMoodContext,
+  PlaceBar,
+  PlaceShade,
+  PlainMenuButton,
+  useMenu,
+} from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
@@ -115,18 +124,10 @@ const first = {
   cost: loadCost,
 }[pageAt(location.pathname)?.screen ?? "threads"]();
 
-function LoadingView({
-  title,
-  isSky = false,
-  children,
-}: {
-  title: string;
-  isSky?: boolean;
-  children?: ReactNode;
-}) {
+function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <section
-      className={isSky ? "chat focus" : "chat"}
+      className="chat"
       aria-label={title}
       data-loading-screen={children === undefined ? "" : undefined}
     >
@@ -147,6 +148,41 @@ function LoadingView({
             <Loading />
           </div>
         )}
+      </div>
+    </section>
+  );
+}
+
+const PLACE_TITLES = { focus: "Focus", scheduled: "Scheduled", archive: "Archive" };
+
+function LoadingPlace({
+  place,
+  needs,
+  onMenu,
+}: {
+  place: keyof typeof PLACE_TITLES;
+  needs: number;
+  onMenu: () => void;
+}) {
+  const title = PLACE_TITLES[place];
+  return (
+    <section
+      className={place === "focus" ? "chat focus" : "chat"}
+      aria-label={title}
+      data-loading-screen=""
+    >
+      {place === "focus" ? (
+        <header className="bar">
+          <PlainMenuButton onPress={onMenu} />
+          <h1>{title}</h1>
+        </header>
+      ) : (
+        <PlaceBar title={title} needs={needs} isShown={false} hasCloudElsewhere onMenu={onMenu} />
+      )}
+      <div className="scroll">
+        <div className="pad">
+          <Loading />
+        </div>
       </div>
     </section>
   );
@@ -448,9 +484,7 @@ function Page() {
         ? "Cost"
         : route.settings
           ? "Settings"
-          : { focus: "Focus", scheduled: "Scheduled", archive: "Archive", threads: "Threads" }[
-              route.place ?? "threads"
-            ]);
+          : { ...PLACE_TITLES, threads: "Threads" }[route.place ?? "threads"]);
   useEffect(() => {
     document.title = title;
   }, [title]);
@@ -659,7 +693,7 @@ function Page() {
               {/* React keeps the previous screen of a Suspense boundary, hidden with its open dialog, while the next one loads. */}
               <Suspense
                 key={upper}
-                fallback={<LoadingView title={title} isSky={upper === "focus"} />}
+                fallback={<LoadingPlace place={upper} needs={items.length} onMenu={onMenu} />}
               >
                 {placeShown()}
               </Suspense>

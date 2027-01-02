@@ -221,3 +221,42 @@ export async function backWhileLoading(url: string): Promise<string> {
     await page.close();
   }
 }
+
+/** The code of a place can take long to arrive; its loading screen still leads to the menu and from there elsewhere. */
+export async function menuWhileLoading(url: string): Promise<string> {
+  // Opening Threads also loads the code of Focus.
+  const places = [
+    { place: "focus", from: "/scheduled" },
+    { place: "scheduled", from: "/" },
+    { place: "archive", from: "/" },
+  ];
+  for (const { place, from } of places) {
+    const page = await openInChrome(
+      `${url}${from}`,
+      { width: 402, height: 812 },
+      `Object.defineProperty(navigator.serviceWorker, "controller", {value: null})`,
+      false,
+    );
+    const until = waitFor(page);
+    try {
+      await until(`document.querySelector('main > :is(.list, .place) [data-menu-button]')`);
+      const release = await page.holdScripts();
+      await page.run(`{
+        history.pushState({ inside: true, from: '${from}' }, '', '/${place}');
+        dispatchEvent(new PopStateEvent('popstate'));
+      }`);
+      const loading = `document.querySelector('.place [data-loading-screen]')`;
+      await until(`${loading}?.checkVisibility()`);
+      await page.pressAt(".place .bar button", 12);
+      await until(`document.querySelector('main[data-menu="open"]') && ${loading}`);
+      await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
+      await until(`location.pathname === '/' && !document.querySelector('main[data-menu]')`);
+      await release();
+    } catch (error) {
+      throw new Error(`The menu while /${place} loads`, { cause: error });
+    } finally {
+      await page.close();
+    }
+  }
+  return `The menu opens and leads to Threads while ${places.map(({ place }) => place).join(", ")} load`;
+}
