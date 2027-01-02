@@ -579,9 +579,7 @@ export type Tally = {
   aloneObjected: number;
 };
 
-const times = (count: number) => (count === 1 ? "once" : `${count} times`);
-
-/** What a new agent is told of how its owner decided before, or nothing while there is too little to tell. */
+/** What a new agent is told of how its owner decided before, or nothing while there is nothing to count. */
 export function trackRecord(tallies: ReadonlyArray<Tally>): string | undefined {
   const lines = Object.entries(KINDS).flatMap(([kind, [label]]) => {
     const tally = tallies.find((one) => one.kind === kind);
@@ -590,26 +588,18 @@ export function trackRecord(tallies: ReadonlyArray<Tally>): string | undefined {
     }
     const parts = [
       ...(tally.asked > 0
-        ? [
-            `asked ${times(tally.asked)} with a recommendation: ${tally.askedStood} taken as it was, ${tally.askedChanged} changed, ${tally.askedQuestioned} came back as a question`,
-          ]
+        ? [`asked ${tally.askedStood} / ${tally.askedChanged} / ${tally.askedQuestioned}`]
         : []),
-      ...(tally.cards > 0
-        ? [
-            `${tally.cards} on an approval card: ${tally.cardsStood} approved as shown, ${tally.cards - tally.cardsStood} changed or sent back`,
-          ]
-        : []),
-      ...(tally.alone > 0
-        ? [`decided without asking ${times(tally.alone)}: ${tally.aloneObjected} objected to`]
-        : []),
+      ...(tally.cards > 0 ? [`cards ${tally.cardsStood} / ${tally.cards - tally.cardsStood}`] : []),
+      ...(tally.alone > 0 ? [`alone ${tally.alone} / ${tally.aloneObjected}`] : []),
     ];
-    return parts.length === 0 ? [] : [`- ${label}: ${parts.join("; ")}.`];
+    return parts.length === 0 ? [] : [`- ${label}: ${parts.join("; ")}`];
   });
   if (lines.length === 0) {
     return undefined;
   }
-  return [
-    "How your owner decided in the four weeks before you started, counted from the transcripts of all their agents, by what the decision was about. The table `decisions` of sessions_sql has each one, with their words.",
-    ...lines,
-  ].join("\n");
+  return [TRACK_RECORD, ...lines].join("\n");
 }
+
+const TRACK_RECORD =
+  "How your owner decided in the four weeks before you started, counted from the transcripts of all their agents, by what the decision was about. Asked: questions that came with a recommended option, as taken as it was / changed / came back as a question. Cards: calls on an approval card, as approved as shown / changed or sent back. Alone: what agents decided without asking and said so afterwards, as how many / how many of those your owner objected to. The table `decisions` of sessions_sql has each one, with their words.";

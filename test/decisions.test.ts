@@ -396,9 +396,9 @@ describe("what a new agent is told of earlier decisions", () => {
       "test/model",
     );
     const text = trackRecord(store.decisions.tally(0));
-    expect(text).toContain(
-      "- Releasing or deploying: asked once with a recommendation: 1 taken as it was, 0 changed, 0 came back as a question; decided without asking once: 0 objected to.",
-    );
+    expect(text?.split("\n").slice(1)).toEqual([
+      "- Releasing or deploying: asked 1 / 0 / 0; alone 1 / 0",
+    ]);
     expect(trackRecord(store.decisions.tally(50))).toBeUndefined();
     expect(trackRecord([])).toBeUndefined();
   });

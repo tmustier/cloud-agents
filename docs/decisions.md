@@ -39,9 +39,12 @@ counts of the four weeks before, in its instructions:
 
 ```
 How your owner decided in the four weeks before you started, counted from the transcripts of all their agents, by what
-the decision was about. The table `decisions` of sessions_sql has each one, with their words.
-- Releasing or deploying: asked 11 times with a recommendation: 10 taken as it was, 0 changed, 1 came back as a
-  question; decided without asking 90 times: 1 objected to.
+the decision was about. Asked: questions that came with a recommended option, as taken as it was / changed / came back
+as a question. Cards: calls on an approval card, as approved as shown / changed or sent back. Alone: what agents
+decided without asking and said so afterwards, as how many / how many of those your owner objected to. The table
+`decisions` of sessions_sql has each one, with their words.
+- Releasing or deploying: asked 10 / 0 / 1; alone 90 / 1
+- Contact with other people, and anything public: asked 13 / 9 / 2; cards 45 / 17; alone 27 / 1
 ```
 
 These are counts, and what to make of them is the agent's to judge. They stay as they were when it started, so that
