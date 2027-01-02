@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect, createServer } from "node:net";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
@@ -20,18 +20,6 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function freePort(): Promise<number> {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  server.close();
-  await once(server, "close");
-  if (address === null || typeof address === "string") {
-    throw new Error("No port");
-  }
-  return address.port;
-}
-
 const LEFT = 1024 * 1024;
 
 /** The guest's proxy with its relay, over a wire that for `ms` after each `every` bytes keeps only the last 1 MiB. */
@@ -41,14 +29,19 @@ async function network(
   wait: number,
   respond: (hash: Promise<string>) => Promise<Response> = async (hash) => new Response(await hash),
 ) {
-  const port = await freePort();
   const source = proxySource
     .replace("/etc/cloudflare/certs/cloudflare-containers-ca.crt", join(root, "ca.crt"))
     .replace("/var/lib/guest-proxy", join(root, "private"))
-    .replace("proxy, 18443", `proxy, ${port}`)
+    .replace("proxy, 18443)", "proxy, 0) as server")
     .replace("WAIT_SECONDS = 60", `WAIT_SECONDS = ${wait}`)
-    .replace("browser=True), 18444", `browser=True), ${await freePort()}`);
-  const guest = spawn("python3", ["-I", "-c", source, KEEP_OUTPUT]);
+    .replace("browser=True), 18444", "browser=True), 0")
+    .replace(
+      "await send(0, b'Y')",
+      "(PRIVATE / 'port').write_text(str(server.sockets[0].getsockname()[1]))\n            await send(0, b'Y')",
+    );
+  const guest = spawn("python3", ["-I", "-c", source, KEEP_OUTPUT], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
   let passed = 0;
   let held: Array<Buffer> | undefined;
   let isCut = false;
@@ -101,6 +94,7 @@ async function network(
   );
   const closed = tunnel.closed.catch(() => {});
   await tunnel.ready;
+  const port = Number(readFileSync(join(root, "private", "port"), "utf8"));
   return {
     lost,
     port,
