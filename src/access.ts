@@ -6,7 +6,6 @@ import { formatError } from "./parse.ts";
 export type AccessSettings = {
   teamDomain: string;
   audience: string;
-  /** Lower case. Who signs in with one of these and is no member is the deployment's owner. */
   emails: ReadonlySet<string>;
 };
 
@@ -21,7 +20,6 @@ function accessKeys(teamDomain: string): JWTVerifyGetKey {
   return keys;
 }
 
-/** Strips an accidental scheme or trailing slash from an Access team domain. */
 export function normalizeAccessTeamDomain(raw: string): string {
   return raw
     .trim()
@@ -29,7 +27,6 @@ export function normalizeAccessTeamDomain(raw: string): string {
     .replace(/\/+$/, "");
 }
 
-/** Undefined unless every setting is there, so a half-configured Worker lets nobody in. */
 export function accessSettings(of: {
   teamDomain: string;
   audience: string;
@@ -48,10 +45,6 @@ export function accessSettings(of: {
     : { teamDomain, audience, emails };
 }
 
-/**
- * When the sign-in that `request` comes with ends, in milliseconds; undefined for one that comes with a token
- * instead. Read only after the request was let in, as this doesn't check who signed it.
- */
 export function signedInUntil(request: Request): number | undefined {
   const token = request.headers.get("cf-access-jwt-assertion");
   if (token === null) {
@@ -65,7 +58,6 @@ export function signedInUntil(request: Request): number | undefined {
   }
 }
 
-/** The email, in lower case, of whom Cloudflare Access signed in for `request`, by the token it signed. */
 export async function accessEmail(
   request: Request,
   settings: AccessSettings,
@@ -90,10 +82,6 @@ export async function accessEmail(
   }
 }
 
-/**
- * Who the person signed in as `email` is on the page: the member with that email, or the deployment's owner for an
- * allowed email no member has. Nobody for a disabled member and for any other email.
- */
 export function pagePrincipal(
   email: string,
   member: Pick<UserRecord, "owner" | "role" | "disabledAt"> | undefined,

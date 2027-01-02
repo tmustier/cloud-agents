@@ -70,12 +70,10 @@ export type TimelineEntry = {
   clipped?: boolean;
 };
 
-/** Whether `entry` is a message from a person (or from the parent agent for a helper). */
 export const isPersonEntry = (entry: TimelineEntry, isHelper: boolean): boolean =>
   entry.role === "user" &&
   (entry.source === undefined || entry.source === "user" || (isHelper && entry.source === "agent"));
 
-/** Whether `entry` begins a standalone turn, so nothing before it prompted the work that follows. */
 export const startsCleanTurn = (entry: TimelineEntry): boolean =>
   isPersonEntry(entry, true) ||
   (entry.role === "user" && (entry.source === "schedule" || entry.source === "webhook"));
@@ -190,7 +188,6 @@ export type Known = {
   readonly gaps?: ReadonlyArray<TimelineGap> | undefined;
 };
 
-/** Keeps connected history even when the snapshot's cursor points at an omitted bookkeeping entry. */
 export function joinKnown(known: Known | undefined, feed: Known, coveredThrough?: number): Known {
   const through = feed.earlier;
   if (
@@ -219,7 +216,6 @@ export function joinKnown(known: Known | undefined, feed: Known, coveredThrough?
   };
 }
 
-/** Applies one event. A snapshot after a reconnect keeps older entries it connects to. */
 export function applyTimelineEvent(
   current: Timeline | undefined,
   event: TimelineEvent,
@@ -299,7 +295,6 @@ function appendToLive(live: TimelineLive, append: TimelineAppend): TimelineLive 
   };
 }
 
-/** Reads a server-sent event stream of timeline events until it ends. */
 export async function* readTimelineEvents(
   body: ReadableStream<Uint8Array>,
 ): AsyncGenerator<TimelineEvent, void, undefined> {

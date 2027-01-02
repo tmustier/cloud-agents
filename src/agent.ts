@@ -441,13 +441,11 @@ import { parseTerminalSize } from "./terminal";
 
 registerLazyBedrockProvider();
 
-/** The name and task of an agent until its first message in Pi. */
 export const PI_SESSION_NAME = "Pi session";
 const SIGN_IN_NAME = "Antigravity sign-in";
 
-// agent-default (not a user rule): 2026-12-28 — waits after each failed try to read the connectors' tools.
-/** A test copy's sandboxes find no knowledge base published, and so load none. */
 const NO_KNOWLEDGE_BASE: KnowledgeBase = { head: async () => null, get: async () => null };
+// agent-default (not a user rule): 2026-12-28 — waits after each failed try to read the connectors' tools.
 const CATALOG_RETRY_MS = [250, 1000, 3000];
 // agent-default (not a user rule): 2026-12-09 — max wait when a parent parks on wait:true for a child operation.
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -479,7 +477,6 @@ const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
-/** The most bytes that many characters take in UTF-8. */
 const MAX_INLINE_FILE_BYTES = 3 * MAX_INLINE_FILE_CHARS;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
 const STREAM_PING_MS = 15_000;
@@ -666,13 +663,12 @@ export function parseModel(model: string): ModelRef {
   return { provider: model.slice(0, slash), modelId: model.slice(slash + 1) };
 }
 
-/** Kept once a secret was typed into a page of this agent's Chrome: from then on what its tools print is searched for it. */
 const TYPED = "typedSecrets";
 
 const WITHHELD =
   "This output is withheld: it could not be searched for the secrets that were typed into a page. Run it again.";
 
-/** Slack's own limit for such a message is 12,000. */
+// Slack's own limit for such a message is 12,000.
 const MAX_ALERT = 3000; // agent-default (not a user rule): 2026-12-24
 
 function spawnInputOf(record: AgentRecord): SpawnAgentInput {
@@ -803,15 +799,10 @@ export type AgentStatus = {
   usage: { input: number; output: number; cost: number };
 };
 
-/**
- * Coalesced Lifecycle capability that reports fleet state to Control and durably delivers settled child replies.
- */
 class AgentSyncCapability extends LifecycleCapability {
   readonly #reconcile: () => Promise<number | undefined>;
-  /** Whether this object pushed a sync that hasn't begun yet, which will read whatever changed meanwhile. */
   #isPushed = false;
 
-  /** `reconcile` answers in how many milliseconds it has to run again, if at all. */
   constructor(reconcile: () => Promise<number | undefined>) {
     super("cloud-agent-sync");
     this.#reconcile = reconcile;
@@ -850,11 +841,9 @@ class AgentSyncCapability extends LifecycleCapability {
   }
 }
 
-/**
- * Cloudflare ends a chain of calls between Workers and Durable Objects at 16. A run goes on after the call that started
- * it was answered, and its calls then continue the chain of whichever call reached the agent last: one from another
- * agent's run, or its own ping. An alarm starts a new chain, so a busy agent has one often.
- */
+// Cloudflare ends a chain of calls between Workers and Durable Objects at 16. A run goes on after the call that started
+// it was answered, and its calls then continue the chain of whichever call reached the agent last: one from another
+// agent's run, or its own ping. An alarm starts a new chain.
 class ShortCallChain extends LifecycleCapability {
   readonly #isBusy: () => Promise<boolean>;
 
@@ -879,13 +868,11 @@ class ShortCallChain extends LifecycleCapability {
   }
 }
 
-/** The id of the file that a tool call makes, the same when the call runs again. */
 const fileIdOf = (
   api: Parameters<ToolRegistration["execute"]>[1],
   context: Parameters<ToolRegistration["execute"]>[2],
 ): Promise<string> => api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
 
-/** What an agent does first where a service lets nobody in without an app of their own. */
 const appSteps = (
   { name, redirectUri, setup }: { name: string; redirectUri: string; setup: string },
   connector: string,
@@ -910,10 +897,6 @@ type Connections = {
   problems: ReadonlyArray<ConnectionProblem>;
 };
 
-/**
- * One durable cloud agent backed by SQLite storage, PiHarness, a per-agent container sandbox, and stateless Egress
- * proxies for GitHub and MCP connectors.
- */
 export class Agent extends DurableObject<Env> {
   readonly registry = createRegistry();
   readonly #makeSandbox: (record: AgentRecord | undefined) => Sandbox;
@@ -931,7 +914,6 @@ export class Agent extends DurableObject<Env> {
     return sandbox;
   }
   readonly connectors: ConnectorProxyPool;
-  /** Reads the owner's connections anew, once the agent has read them. */
   #connectAgain: (() => Promise<void>) | undefined;
   readonly harness: PiHarness;
   readonly sync: AgentSyncCapability;
@@ -945,7 +927,6 @@ export class Agent extends DurableObject<Env> {
   #wasActive = false;
   readonly #models = createModels({ credentials: this.#credentials() });
   #compaction: CompactionSettings = {};
-  /** Has a provider of models heed what is this conversation's. */
   #wrapProvider: (provider: Provider) => Provider = (provider) => provider;
   readonly #piConnections = new PiConnections();
   #tellPiChoice: (() => void) | undefined;
@@ -959,10 +940,8 @@ export class Agent extends DurableObject<Env> {
   readonly #overtakes: ReturnType<typeof overtakeQueue>;
   readonly #judging = new Judging();
   readonly #suggesting = new Judging();
-  /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
   readonly #antigravity: BridgeMachine;
   readonly #watchdog: Watchdog<TaskId>;
-  /** What the run does now, for a report that reaches the list after the step itself did. */
   #step: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
   readonly #attachments = new Attachments();
@@ -1071,7 +1050,6 @@ export class Agent extends DurableObject<Env> {
               const hint = await (
                 await this.#control()
               ).sandboxSize(project.repo, of?.parentId !== undefined, "all sizes");
-              // A busy Control on the previous Worker returns just the size during rollout.
               return {
                 own,
                 measured,
@@ -1159,7 +1137,6 @@ export class Agent extends DurableObject<Env> {
         loose: {
           get: () => {
             const loose = ctx.storage.kv.get<Array<Loose>>("workspaceLoose") ?? [];
-            // Where releases of 30 December 2026 noted an unfinished upload.
             const upload = ctx.storage.kv.get<Required<Loose>>("workspaceUpload");
             return upload === undefined ? loose : [...loose, upload];
           },
@@ -1266,7 +1243,6 @@ export class Agent extends DurableObject<Env> {
         }),
       async (connectorId) => (await this.#control()).connector(connectorId),
       new DraftFiles(this.env.FILES, () => this.#owner()),
-      // A Control from before the last release tells only that there is one.
       async (connectorId) => {
         const control = await this.#control();
         return control
@@ -1373,7 +1349,7 @@ export class Agent extends DurableObject<Env> {
         this.registry.install(
           unusedToolsExtension({
             pi: () => this.harness.pi(),
-            // The CLI was told once what a search loaded, and remembers it past a compaction here.
+            // The Antigravity CLI received what a search loaded once and keeps it in its own memory past a compaction.
             keepsAll: (provider) => provider === ANTIGRAVITY,
             takenOut: {
               get: (id) =>
@@ -1568,7 +1544,7 @@ export class Agent extends DurableObject<Env> {
                       });
                   }
                 } catch {
-                  // Invalid targets are rejected by agent_start itself without an approval card.
+                  // agent_start itself rejects an invalid target, without an approval card.
                 }
               }
               return false;
@@ -1708,7 +1684,6 @@ export class Agent extends DurableObject<Env> {
                 },
               }),
               hook(ToolTask, {
-                // A call that a tool made is read by code, which needs the output as it is.
                 afterTool: (call, result) =>
                   call.parent === undefined && result.output !== undefined
                     ? {
@@ -1722,7 +1697,7 @@ export class Agent extends DurableObject<Env> {
                     : undefined,
               }),
               hook(CompactionTask, {
-                // The CLI keeps its own memory, and must not be asked to write a summary of Pi's.
+                // The Antigravity CLI keeps its own memory, so it isn't asked to summarise Pi's.
                 beforeCompact: async ({ messages, reason }, api, context) => {
                   if ((await api.agent(context)).model?.provider !== ANTIGRAVITY) {
                     return undefined;
@@ -1841,7 +1816,6 @@ export class Agent extends DurableObject<Env> {
         const baseOnWake = instrumented.onWake;
         const pi = await Harness.open(
           withStoredImages(storage, images, {
-            // Agents created after externalized images shipped (22 Dec 2026) store only small `stored:` refs in SQLite.
             fastScan: () => {
               const record = this.ctx.storage.kv.get<AgentRecord>("record");
               return record === undefined || record.createdAt >= Date.UTC(2026, 11, 24);
@@ -1963,7 +1937,6 @@ export class Agent extends DurableObject<Env> {
         kill: (id) => this.sandbox.killScript(id),
         rest: async () => {
           await this.sandbox.restAfterScripts();
-          // Saves what a script changed in a sandbox that stays up.
           this.sync.trigger();
         },
       },
@@ -2108,7 +2081,6 @@ export class Agent extends DurableObject<Env> {
     return own;
   }
 
-  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
   async #learnProviders(known?: OwnProviders): Promise<void> {
     const providers = await withOwn(modelProviders(), known ?? (await this.#ownProviders()));
     for (const provider of providers) {
@@ -2160,7 +2132,6 @@ export class Agent extends DurableObject<Env> {
     });
   }
 
-  /** Keeps what became of the CLI's session and of its count of tokens, once for each place in its bridge's events. */
   #keepAgyNote(note: AntigravityNote): void {
     const { kv } = this.ctx.storage;
     const last = kv.get<AntigravityNote["place"]>("agyNoted");
@@ -2217,7 +2188,6 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Has the CLI say how much of its plan is left, which takes it seconds and no model. */
   async #askAgyLimits(): Promise<void> {
     const now = Date.now();
     if (now - this.#askedAgyAt < AGY_LIMITS_MS) {
@@ -2251,7 +2221,6 @@ export class Agent extends DurableObject<Env> {
       this.#ownerCache = record.owner;
       return record.owner;
     }
-    // Without one, it is unknown whose secrets and logins it may use.
     throw new Error("This agent was not set up, as starting it was cut off. Start a new one.");
   }
 
@@ -2259,7 +2228,6 @@ export class Agent extends DurableObject<Env> {
     return exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
   }
 
-  /** The connectors and what they offer. A release restarts Control too, so it may not answer at once. */
   async #readConnections(owner: string): Promise<Connections | undefined> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
@@ -2268,7 +2236,6 @@ export class Agent extends DurableObject<Env> {
           const [fallbackTools, fallbackConnectors, fallbackProblems] = await Promise.all([
             control.connectorCatalog(),
             control.connectorList(),
-            // A Control from before 30 December 2026 can't say.
             control.connectorProblems().catch(() => []),
           ]);
           return {
@@ -2328,14 +2295,12 @@ export class Agent extends DurableObject<Env> {
     return target;
   }
 
-  /** Tools wait for a long setup here: waiting in a connection would use up a command's time. */
   async #sandboxReady(refreshSecrets = true): Promise<void> {
     if (this.#runnerTarget === undefined) {
       await this.sandbox.ready({ refreshSecrets });
     }
   }
 
-  /** Copies the attached files whose paths `text` names to the sandbox, before something there looks for them. */
   async #bringAttachments(
     text: string,
     context: Parameters<ToolRegistration["execute"]>[2],
@@ -2434,7 +2399,6 @@ export class Agent extends DurableObject<Env> {
     return notice;
   }
 
-  /** Tells the owner once when the agent's files can't be restored, as it can't work until they are. */
   async #filesRestored(problem: string | undefined): Promise<void> {
     const { kv } = this.ctx.storage;
     if (problem === undefined) {
@@ -2454,10 +2418,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /**
-   * Runs `query` on the archive's months that `spec` names, in a SQLite file on this agent's machine: files of those
-   * months not yet there are downloaded and loaded, and the tables the database keeps whole are copied afresh.
-   */
   async #queryArchive(
     query: string,
     spec: string,
@@ -2607,7 +2567,6 @@ export class Agent extends DurableObject<Env> {
     return `${text}\n${where}`;
   }
 
-  /** Writes the owner's sessions database to `path` on this agent's machine, with compressed text opened. */
   async #exportSessions(
     path: string,
     context: Parameters<ToolRegistration["execute"]>[2],
@@ -2755,7 +2714,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** The file at `path` on the agent's machine, or why there is none to send. */
   async #fileAt(
     path: string,
     context: Parameters<ToolRegistration["execute"]>[2],
@@ -2787,7 +2745,6 @@ export class Agent extends DurableObject<Env> {
     return undefined;
   }
 
-  /** Keeps a file of this agent's for its owner. A call that runs again must give the `id` it had. */
   async #keepFile(
     self: string,
     id: string,
@@ -2820,7 +2777,6 @@ export class Agent extends DurableObject<Env> {
     return { ...record, ...pictureSize(bytes, file.contentType) };
   }
 
-  /** The files that the arguments of `ask_owner` name, by those names; the same file keeps its id when it is asked again. */
   async #shownFiles(
     self: string,
     args: unknown,
@@ -2905,7 +2861,6 @@ export class Agent extends DurableObject<Env> {
     return formatSentFile(record);
   }
 
-  /** Shows the owner this agent's screen in the conversation. */
   async #showDesktop(
     data: JsonObject,
     viewId: string | undefined,
@@ -2942,7 +2897,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** Shows the owner a file of this agent's workspace in the conversation, or what changed in it. */
   async #showFile(
     data: JsonObject,
     viewId: string | undefined,
@@ -2997,10 +2951,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /**
-   * Resolves sandbox paths, mirrors public `photoUrl`s into R2, optionally enriches missing photos and
-   * Google Maps links via `Egress` (Google Places), validates the map spec, and saves it as a native view.
-   */
   async #renderMapView(
     data: JsonObject,
     explicitViewId: string | undefined,
@@ -3417,7 +3367,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** What a call of `type_secret` asks for, once it names a secret of the agent's that is typed into pages. */
   async #typing(
     args: unknown,
   ): Promise<
@@ -3597,7 +3546,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** Fills in what each sign-in that is asked for is about; an Error when there can't be one yet. */
   async #withServices(asks: Array<Ask> | Error): Promise<Array<Ask> | Error> {
     if (asks instanceof Error) {
       return asks;
@@ -3618,7 +3566,6 @@ export class Agent extends DurableObject<Env> {
     return filled;
   }
 
-  /** How a sign-in went that this agent asked for. Its owner sees what was allowed, and the question for it closes. */
   async hearSignIn(news: SignInNews): Promise<void> {
     const id = crypto.randomUUID();
     const from = { id, author: news.service, source: "webhook" as const };
@@ -3703,7 +3650,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** The size that this agent picked, or else its project. */
   async #pickedSize(): Promise<SizeChoice | undefined> {
     const own = this.ctx.storage.kv.get<SandboxSize>("sandboxSize");
     if (own !== undefined) {
@@ -3784,7 +3730,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** Public sandbox declarations for fictional choice tests, independent of this agent's owner and session. */
   choiceSurface(): ChoiceSurface {
     const images = imagesExtension({
       save() {},
@@ -5399,9 +5344,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /**
-   * Idempotently initializes the agent's root session and delivers its initial task through the unified delivery path.
-   */
   async start(
     record: AgentRecord,
     replyTo?: ReplyTarget,
@@ -5454,7 +5396,6 @@ export class Agent extends DurableObject<Env> {
     return { operationId: receipt.operationId };
   }
 
-  /** Has the machine get ready while the agent reads its task. */
   #takeProject(project: Project | undefined): void {
     if (project === undefined) {
       return;
@@ -5462,14 +5403,12 @@ export class Agent extends DurableObject<Env> {
     this.ctx.storage.kv.put("project", project);
     this.ctx.waitUntil(
       this.sandbox.prepare().catch((error: unknown) => {
-        // The agent's first command starts it again, and tells it what is wrong.
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
         console.log(JSON.stringify({ event: "prepare_failed", error: formatError(error) }));
       }),
     );
   }
 
-  /** Makes a new agent that waits for a Pi session to give it its task. */
   async startIdle(
     record: AgentRecord,
     project: Project,
@@ -5497,7 +5436,6 @@ export class Agent extends DurableObject<Env> {
     this.#takeProject(project);
   }
 
-  /** Gives a new agent the instructions as they are now, which it keeps. */
   async #takeInstructions(owner: string, target: AgentTarget["kind"]): Promise<void> {
     if ((await this.ctx.storage.get("record")) !== undefined) {
       return;
@@ -5508,7 +5446,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Prepares this agent for a Pi session, which sends its own messages. Undefined if it is someone else's. */
   async open(of: { id: string; owner: string }): Promise<SpawnAgentInput | undefined> {
     await this.#takeInstructions(of.owner, "sandbox");
     const existing = await this.ctx.storage.get<AgentRecord>("record");
@@ -5538,10 +5475,6 @@ export class Agent extends DurableObject<Env> {
     return spawnInputOf(record);
   }
 
-  /**
-   * Runs bash on the machine `owner` signs in to Antigravity on, and gives what it printed. This object is then that
-   * machine and no agent: it has no conversation, and Control lists it nowhere.
-   */
   async runSignIn(owner: string, script: string, env: Record<string, string>): Promise<string> {
     if (this.#selfId() !== signInMachine(owner)) {
       throw new Error("Not the machine of this owner's sign-in");
@@ -5569,7 +5502,6 @@ export class Agent extends DurableObject<Env> {
     return this.sandbox.run(script, env);
   }
 
-  /** Prepares an agent started elsewhere for a Pi session. Undefined if there is none of this owner's in a sandbox. */
   async adopt(of: { id: string; owner: string }): Promise<SpawnAgentInput | undefined> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record?.owner !== of.owner || this.#configureTarget(record).kind === "runner") {
@@ -5593,9 +5525,6 @@ export class Agent extends DurableObject<Env> {
     }, work);
   }
 
-  /**
-   * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
-   */
   deliver(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
     return this.#settleInOrder(() => this.#submit(sent));
   }
@@ -5772,10 +5701,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /**
-   * Closes questions without an answer. It doesn't wake the agent, which has gone on or waits for nothing else: their
-   * next message tells it.
-   */
   skipAsks(ids: ReadonlyArray<string>): Promise<void> {
     return this.#settleInOrder(() => this.#skipAsks(ids));
   }
@@ -5845,7 +5770,6 @@ export class Agent extends DurableObject<Env> {
     return images.length === 0 ? text : [{ type: "text", text }, ...images];
   }
 
-  /** Changes what the next model request uses. */
   async configure(change: AgentSettings): Promise<void> {
     if (change.model !== undefined && parseModel(change.model).provider === ANTIGRAVITY) {
       await this.#requireCloudflare("antigravity");
@@ -5886,7 +5810,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Keeps the model in use for Pi to show, whose own setting differs. */
   async #keepChoice(): Promise<void> {
     const pi = await this.harness.pi();
     const conversation = await pi.root(BACKGROUND_CONTEXT);
@@ -5913,10 +5836,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /**
-   * Has the model summarize the older part of the conversation to make room in its context, which the timeline then
-   * shows. False when there is no older part yet.
-   */
   async compact(): Promise<boolean> {
     const pi = await this.harness.pi();
     const conversation = await pi.root(BACKGROUND_CONTEXT);
@@ -5934,7 +5853,6 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Has the CLI shorten its own memory. Without it the chat is shortened all the same. */
   async #compactAgy(): Promise<void> {
     if (this.ctx.storage.kv.get<KeptBridge>("antigravityBridge") === undefined) {
       return;
@@ -5947,7 +5865,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** News of something it watches. The same `id` counts once. */
   async hear(author: "GitHub" | "Cloudflare" | "Runner", id: string, text: string): Promise<void> {
     await this.#hear({ id, text, author, source: "webhook" });
   }
@@ -5979,7 +5896,6 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.pause(id, isPaused);
   }
 
-  /** True once it has none, as when its start was cut off before it could have a machine. */
   async deleteBackups(): Promise<boolean> {
     const isSetUp = (await this.ctx.storage.get<AgentRecord>("record")) !== undefined;
     return !isSetUp || (await this.sandbox.deleteBackups());
@@ -5993,7 +5909,6 @@ export class Agent extends DurableObject<Env> {
     return (await this.portals.close(port)).length;
   }
 
-  /** Backwards-compatible wrapper for simple CLI/user sends. */
   async send(text: string, steer: boolean): Promise<{ operationId: string }> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     const owner = record?.owner ?? this.env.OWNER;
@@ -6054,7 +5969,6 @@ export class Agent extends DurableObject<Env> {
     });
   }
 
-  /** Has the agent read what its owner just wrote, instead of waiting for their yes to a call. */
   async #overtakeApprovals(owner: string): Promise<boolean> {
     const calls = this.#overtakes.list();
     if (calls === undefined) {
@@ -6115,7 +6029,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Answers with what `person` had written that the agent had not read. */
   async abort(person: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> {
     const unread = await this.#settleInOrder(() => this.#abortRun(person, onlyPending));
     this.sync.trigger();
@@ -6126,10 +6039,6 @@ export class Agent extends DurableObject<Env> {
     return unread;
   }
 
-  /**
-   * Asks the model again at once: after a run that failed, or instead of waiting for the next try. False when there is
-   * nothing to try again.
-   */
   retry(): Promise<boolean> {
     return this.#settleInOrder(() => this.#askAgain());
   }
@@ -6219,12 +6128,10 @@ export class Agent extends DurableObject<Env> {
     return warning;
   }
 
-  /** What this agent changed in its workspace. Reads a running sandbox; never wakes one. */
   async files(): Promise<Array<string>> {
     return this.#runnerTarget === undefined ? this.sandbox.listFiles() : [];
   }
 
-  /** Keeps the changes for when the sandbox sleeps, and tells Control the branches for the list. */
   async #saveChanges(changes: WorkspaceChanges): Promise<void> {
     await this.ctx.storage.put("changes", changes);
     const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -6253,7 +6160,6 @@ export class Agent extends DurableObject<Env> {
     return saved === undefined ? { state: "none" } : { state: "saved", ...saved };
   }
 
-  /** Serves a terminal or Pi's session protocol over a WebSocket. The Worker has checked the caller. */
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (insidePort(url) !== undefined) {
@@ -6309,10 +6215,6 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /**
-   * One Pi at a time: a new connection replaces the last one. It closes once nothing of Pi's has used it and the agent
-   * has not worked for `idleMs`, as Pi's own session workers stop; Pi connects again when it next needs the session.
-   */
   async #connectPi(session: string, idleMs: number): Promise<Response> {
     const { connectSession } = await import("./pi-session/session-host");
     const durable = await this.harness.pi();
@@ -6367,10 +6269,8 @@ export class Agent extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /**
-   * Whether a Pi session has work running. Pi's chat starts work on the harness directly, so PiHarness schedules no
-   * alarm for it, and without one Cloudflare evicts the object soon after Pi disconnects, cutting the work off.
-   */
+  // Pi's chat starts work on the harness directly, so PiHarness schedules no alarm for it, and without an alarm
+  // Cloudflare evicts the object soon after Pi disconnects, which cuts the work off.
   async #piSessionWorks(): Promise<boolean> {
     return (
       this.ctx.storage.kv.get<boolean>("piSession") === true &&
@@ -6463,7 +6363,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** A session starts without a task, so its first message names it. */
   async #nameFromMessage(text: string): Promise<void> {
     this.#runControl.applyStorage({ kind: "clearStopped" });
     this.#applyTurn({ kind: "selfArchiveCancelled" });
@@ -6480,7 +6379,6 @@ export class Agent extends DurableObject<Env> {
     await this.#nameByModel(named);
   }
 
-  /** Has a small model name the agent as its work begins. Without a name from it, the one that judges the run gives one. */
   async #nameByModel(record: AgentRecord): Promise<void> {
     const context = isUnnamed(record) ? nameContext(record.task) : undefined;
     if (context === undefined) {
@@ -6508,7 +6406,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Names the agent `title`, unless it has a name by now. */
   async #takeTitle(title: string | undefined): Promise<void> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (title !== undefined && record !== undefined && isUnnamed(record)) {
@@ -6516,7 +6413,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Opens a terminal in this agent's sandbox, waking it. */
   async #openTerminal(searchParams: URLSearchParams, sessionId?: string): Promise<Response> {
     const size = parseTerminalSize(
       Number(searchParams.get("cols")),
@@ -6585,7 +6481,6 @@ export class Agent extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Gives Pi the files, commands and terminals of this agent's sandbox, waking it. */
   async #openMachine(token: string, sessionId?: string): Promise<Response> {
     if (!isDaemonToken(token)) {
       return Response.json({ error: "a daemon token is required" }, { status: 400 });
@@ -6651,7 +6546,6 @@ export class Agent extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Marks whether a live voice conversation is open on this agent. */
   setVoiceMode(active: boolean, language?: string): void {
     if (!active) {
       this.#voiceMode = undefined;
@@ -6669,7 +6563,6 @@ export class Agent extends DurableObject<Env> {
     return this.ctx.storage.kv.get<SandboxSleep>("sandboxSleep") ?? USUAL_SLEEP;
   }
 
-  /** When the owner has sandboxes stop, which this agent's follows from now on. */
   async #readSandboxSleep(): Promise<SandboxSleep> {
     const known = this.#sandboxSleep();
     try {
@@ -6698,7 +6591,6 @@ export class Agent extends DurableObject<Env> {
     return voiceSectionText(mode.language);
   }
 
-  /** Starts this agent's desktop, waking its sandbox. */
   async startDesktop(): Promise<{ error?: string }> {
     const target = this.#configureTarget(await this.ctx.storage.get<AgentRecord>("record"));
     if (target.kind === "runner") {
@@ -6728,7 +6620,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Connects a viewer to this agent's desktop. */
   async #openDesktop(
     channel: DesktopChannel,
     resume: boolean,
@@ -6763,7 +6654,6 @@ export class Agent extends DurableObject<Env> {
       return Response.json({ error: "session revoked" }, { status: 401 });
     }
     if (channel === "stream" && sessionId === undefined) {
-      // Passed on as it is, so a slow viewer holds the gateway back, which then skips frames.
       return gateway;
     }
     const { 0: client, 1: server } = new WebSocketPair();
@@ -6869,7 +6759,6 @@ export class Agent extends DurableObject<Env> {
     return warning;
   }
 
-  /** Whether archiving would interrupt work, even before the run has been reported. */
   async isWorking(): Promise<boolean> {
     return (await this.#live()).live?.run !== undefined;
   }
@@ -6920,7 +6809,6 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  /** Sends what was said since the last time to the index that searches read, once a run is over. */
   async #indexSaid(): Promise<void> {
     const { kv } = this.ctx.storage;
     try {
@@ -6997,7 +6885,6 @@ export class Agent extends DurableObject<Env> {
     return this.#entriesBackFrom(this.#sessionEntries, from);
   }
 
-  /** Transcript entries after entry `after`, or all, oldest first in pages. */
   #history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
     return this.#historyFrom(this.#sessionEntries, after);
   }
@@ -7100,15 +6987,10 @@ export class Agent extends DurableObject<Env> {
     return (await this.harness.messages()).flatMap(render);
   }
 
-  /** Keeps some of the image pieces this agent stored as base64 text as bytes instead; see `SqlImageStore.pack`. */
   packImages(limit: number, after: ChunkKey | null): ChunkKey | null {
     return this.#images().pack(limit, after ?? undefined) ?? null;
   }
 
-  /**
-   * Moves a batch of the images that no request of this agent will send again to R2, all of them with `all`; first
-   * notes the order of those kept from before. Answers whether there are more to move.
-   */
   async coolImages(all: boolean): Promise<boolean> {
     const images = this.#images();
     await images.register(this.#entriesBack(), KEPT_IMAGES);
@@ -7121,7 +7003,6 @@ export class Agent extends DurableObject<Env> {
     return await images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES, true);
   }
 
-  /** The stored images this agent's next model request would carry; `undefined` when it has no model yet. */
   async #carriedNext(): Promise<Array<string> | undefined> {
     if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
       return undefined;
@@ -7137,7 +7018,6 @@ export class Agent extends DurableObject<Env> {
     return carriedBy(model, messages);
   }
 
-  /** This agent's images, of which those no request will send again are kept in R2. */
   #images(): SqlImageStore {
     this.#imageStore ??= new SqlImageStore(
       this.ctx.storage,
@@ -7148,7 +7028,6 @@ export class Agent extends DurableObject<Env> {
     return this.#imageStore;
   }
 
-  /** The sessions database's rows for a page of this agent's transcript after entry `after`; none for one never set up. */
   async sessionRows(after: number): Promise<SessionPage> {
     if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
       return { messages: [], toolCalls: [], through: after, complete: true };
@@ -7173,7 +7052,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** The whole text of each message at `refs` in this transcript, as the sessions database had it; null where none is. */
   async sessionTexts(
     refs: ReadonlyArray<{ entry: number; seq: number }>,
     expectedOwner?: string,
@@ -7235,7 +7113,6 @@ export class Agent extends DurableObject<Env> {
     return { ...event, ...context, revision: REVISION, live };
   }
 
-  /** The newest entries and live state as a single snapshot, without holding a stream open. */
   async timelineSnapshot(
     cursor?: TimelineCursor,
   ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
@@ -7279,7 +7156,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** What was last asked of this agent, however long ago, and what came of it. */
   sinceAsked(): Promise<SinceAsked> {
     return this.#sinceAsked.get();
   }
@@ -7323,7 +7199,6 @@ export class Agent extends DurableObject<Env> {
     return value;
   });
 
-  /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
   async timelineStream(
     argumentDeltas = false,
     cursor?: TimelineCursor,
@@ -7352,7 +7227,6 @@ export class Agent extends DurableObject<Env> {
       }
       return active;
     };
-    /** Keeps the order of events, some of which wait for the times of their calls. */
     const send = (event: TimelineEvent): Promise<void> => {
       sent = sent
         .then(async () => {
@@ -7398,7 +7272,6 @@ export class Agent extends DurableObject<Env> {
     return readable;
   }
 
-  /** `live` with when its running calls began and last printed something. */
   async #withTimes(live: TimelineLive): Promise<TimelineLive> {
     if (!live.tools.some(({ status }) => status === "running")) {
       return live;
@@ -7423,7 +7296,6 @@ export class Agent extends DurableObject<Env> {
     return { ...live, tools };
   }
 
-  /** A page of transcript entries, oldest first, ending at entry `through`. */
   async timelinePage(through: number): Promise<TimelinePage> {
     const cold = await this.#withColdStorage(async ({ entries }) => {
       const { items } = await entries(
@@ -7446,7 +7318,6 @@ export class Agent extends DurableObject<Env> {
     return { ...page, ...(await this.#earlierContext(page.entries, page.earlier)) };
   }
 
-  /** The durable task whose settled result the reader opened. */
   async resultTaskId(id: number): Promise<string | undefined> {
     const entry = await this.#entry(id);
     return entry?.byTaskId !== undefined &&
@@ -7455,7 +7326,6 @@ export class Agent extends DurableObject<Env> {
       : undefined;
   }
 
-  /** One entry with nothing left out. */
   async timelineEntry(id: number): Promise<TimelineEntry | undefined> {
     const cold = await this.#withColdStorage(async ({ storage }) => {
       if (!Number.isSafeInteger(id) || id < 1) {
@@ -7472,7 +7342,6 @@ export class Agent extends DurableObject<Env> {
     return entry === undefined ? undefined : toTimelineEntry(entry, true);
   }
 
-  /** The image at `index` among those of entry `id`, as its timeline counts them. */
   async entryImage(id: number, index: number): Promise<Response> {
     const entry = await this.#entryForImage(id);
     const image = entry === undefined ? undefined : imagesOf(entry)[index];
@@ -7537,7 +7406,7 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Logs a run its host kept stopping, once: the memory alert counts these, as Cloudflare does not log every reset. */
+  // Cloudflare doesn't log every reset, so the memory alert counts these.
   #logOutOfMemory(failure: { taskId: string | number; reason: string; detail?: string }): void {
     const { kv } = this.ctx.storage;
     if (!hostKeptStopping(failure.reason) || kv.get("outOfMemoryLogged") === failure.taskId) {
@@ -7574,10 +7443,6 @@ export class Agent extends DurableObject<Env> {
     return { state, effects, changed };
   }
 
-  /**
-   * Notes that a run has work to do, and for whom. What the last one came to is over once a person wrote; until then its
-   * question stays open.
-   */
   #runAsked(text: string, owed: boolean, byOwner: boolean, source?: string): void {
     this.#applyTurn({
       kind: "runStarted",
@@ -7589,13 +7454,11 @@ export class Agent extends DurableObject<Env> {
     });
   }
 
-  /** The agents below this one that are still at work, and those with it that wait, which keep it from being archived. */
   async #archiveOnceDone(owner: string): Promise<{ busy: Array<string>; waiting: Array<string> }> {
     const ctrl = this.#controlFor(owner);
     const self = this.#selfId();
     const plan = await ctrl.archivePlan(owner, self);
     const busy = plan.members.filter((member) => member.id !== self && member.busy);
-    // Control from before the rollout returns only members and ends.
     const waiting = "waiting" in plan ? plan.waiting : await ctrl.waitingIn(owner, self);
     if (busy.length + waiting.length === 0) {
       this.#applyTurn({ kind: "selfArchiveRequested" });
@@ -7603,7 +7466,6 @@ export class Agent extends DurableObject<Env> {
     return { busy: busy.map(({ name }) => name), waiting };
   }
 
-  /** Archives this agent if it asked for that and its run left nothing for its owner to answer. */
   async #archiveIfAsked(
     record: AgentRecord,
     end: "answered" | "failed" | "aborted",
@@ -7620,25 +7482,21 @@ export class Agent extends DurableObject<Env> {
     this.#applyTurn({ kind: "selfArchiveCompleted" });
   }
 
-  /** The answer to the last message, and when the conversation last grew. */
   readonly #lastSaid = new EntryView(async () => {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
     return lastSaid(items);
   });
 
-  /** What it last told its owner, for what answers their questions about their threads. */
   async lastAnswer(): Promise<string | undefined> {
     return (await this.#lastSaid.get()).answer?.text;
   }
 
-  /** Keeps which inputs' answers reached the Slack thread that asked. */
   #noteThreadReply(inputs: ReadonlyArray<SubmissionId>): void {
     const { kv } = this.ctx.storage;
     const known = kv.get<Array<SubmissionId>>("toldInputs") ?? [];
     kv.put("toldInputs", [...known, ...inputs].slice(-MAX_TOLD_INPUTS));
   }
 
-  /** The model and the thinking level of the chat's next request. */
   async #chatModel() {
     const pi = await this.harness.pi();
     const agent = await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
@@ -7662,7 +7520,6 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Has Claude read the chat from its cache, which then lasts another hour. */
   async #renewCache(): Promise<boolean> {
     const chat = await this.#chatModel();
     if (chat === undefined) {
@@ -7711,7 +7568,6 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** What the agent does right now, for the watchdog. */
   async #work(): Promise<Work<TaskId> | undefined> {
     const { pi, live } = await this.#live();
     if (live?.run?.first === undefined) {
@@ -7759,7 +7615,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** Resume a connector's challenge with its answer, not by attempting the original write again. */
   async #saveAttachments(
     connector: string,
     args: JsonObject,
@@ -7906,7 +7761,7 @@ export class Agent extends DurableObject<Env> {
           return notRun(`This email can’t be edited. Nothing sent. ${editedNote(card.edit, true)}`);
         }
         edited = { ...edited, ...card.edit };
-        // What the service asked was about the email as it was.
+        // The service's confirmation was for the email before it was edited.
         answer = undefined;
         const shownDraft = draft;
         const files =
@@ -7948,7 +7803,7 @@ export class Agent extends DurableObject<Env> {
     if (isOwnSend && draft !== undefined && previous !== undefined) {
       return this.#sendAsOwner(tool, args, draft, { taskId, key: previous }, edited);
     }
-    // The service takes the answer to its question only with the very call it asked about.
+    // The service accepts the answer to its confirmation only with the same call that asked for it.
     const sending =
       (answer === undefined ? undefined : answered) ??
       (draft === undefined ? args : mailArguments(tool, args, draft));
@@ -7980,7 +7835,6 @@ export class Agent extends DurableObject<Env> {
           try {
             draft = await mailSnapshot(this.connectors, tool, args);
           } catch {
-            // What the service asks shows the email too, though not to be changed.
             const { mail: _mail, ...unread } = tool;
             tool = unread;
           }
@@ -8002,10 +7856,6 @@ export class Agent extends DurableObject<Env> {
         };
   }
 
-  /**
-   * Sends an email as its owner approved it, through their own sign-in to Gmail. It goes out as a draft that Google's
-   * server for agents saved, so one that is no draft yet is saved first.
-   */
   async #sendAsOwner(
     tool: CatalogTool,
     args: JsonObject,
@@ -8086,7 +7936,6 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  /** The draft that a call of `tool` names by its number, as the same service last returned it to this agent. */
   async #draftOf(tool: string, args: JsonObject): Promise<JsonObject | undefined> {
     const id = args["draft_id"];
     const service = tool.slice(0, tool.indexOf("__") + 2);
@@ -8119,10 +7968,6 @@ export class Agent extends DurableObject<Env> {
 
   readonly #watchedCall = watchedCalls((entry) => this.#entry(entry));
 
-  /**
-   * Asks GPT-6 Luna, or without a ChatGPT sign-in the small model of the agent's own maker. The Antigravity CLI is no
-   * model to ask, so an agent on it then has no watchdog.
-   */
   async #askObserver(context: PiContext, signal: AbortSignal): Promise<string> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined) {
@@ -8151,7 +7996,6 @@ export class Agent extends DurableObject<Env> {
     return answerText(message);
   }
 
-  /** The model that says what `answer` came to: its maker's small one, or where none is known, as for the Antigravity CLI, the watchdog's. */
   async #judgeOf(
     answer: Pick<AssistantMessage, "provider" | "model">,
     record: AgentRecord,
@@ -8164,7 +8008,6 @@ export class Agent extends DurableObject<Env> {
     return signIn === undefined ? undefined : LUNA;
   }
 
-  /** The `answer` of `run` when it is nothing to read, and the run asked nothing either. */
   #quietIn(answer: ReturnType<typeof lastSaid>["answer"], run: ActiveRun): string | undefined {
     const isNothing =
       answer !== undefined &&
@@ -8174,7 +8017,6 @@ export class Agent extends DurableObject<Env> {
     return isNothing ? answer.text : undefined;
   }
 
-  /** Decides once what an ended run came to, unless the agent is at work again by then. */
   async #judgeRun(run: ActiveRun, ended: Ended, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
     const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -8431,7 +8273,6 @@ export class Agent extends DurableObject<Env> {
 
   #helperRests = 0;
 
-  /** Asks again when a helper came to rest meanwhile, as the answer may be from before that. */
   async #hasWorkBelow(record: AgentRecord): Promise<boolean> {
     let asked: number;
     let isWorkBelow: boolean;
@@ -8442,7 +8283,6 @@ export class Agent extends DurableObject<Env> {
     return isWorkBelow;
   }
 
-  /** An agent below this one came to rest, and has handed over what it owed. */
   async helperRested(): Promise<void> {
     this.#helperRests += 1;
     const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -8456,7 +8296,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** A helper can end without a word, which wakes nobody: what was said while it worked is then the last there is. */
   async #tellIfOver(record: AgentRecord): Promise<void> {
     const through = settledOutcomeOf(this.#turn())?.through;
     const control = this.#controlFor(record.owner);
@@ -8473,7 +8312,6 @@ export class Agent extends DurableObject<Env> {
     await control.markSeen(record.owner, record.id, 0);
   }
 
-  /** Has the agent's own model write what its owner may want to send next, where the answer to them leaves that open. */
   async #suggestNext(record: AgentRecord, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
     const isOpen = (turn: TurnState): number | undefined =>
@@ -8531,7 +8369,6 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** In how many milliseconds to look again at a run that ended, if it is not dealt with yet. */
   async #settleRun(
     record: AgentRecord,
     end: "answered" | "failed" | "aborted",
@@ -8581,7 +8418,6 @@ export class Agent extends DurableObject<Env> {
     return undefined;
   }
 
-  /** Tells the owner of a run that waits for them, once, unless they saw it or were told another way. */
   async #tellOwner(
     record: AgentRecord,
     failure: LiveFailure | undefined,
@@ -8629,7 +8465,6 @@ export class Agent extends DurableObject<Env> {
     return next === undefined ? undefined : next.at - Date.now();
   }
 
-  /** Whether a Slack thread got this run's answer. */
   async #repliedInSlack(run: RunEnd): Promise<boolean> {
     for (const id of this.ctx.storage.kv.get<Array<SubmissionId>>("toldInputs") ?? []) {
       const input = await this.#submissions?.submission(id, BACKGROUND_CONTEXT);
@@ -8645,7 +8480,6 @@ export class Agent extends DurableObject<Env> {
     return { pi, live: await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT) };
   }
 
-  /** How the agent is now, for itself and for the list. */
   async #state() {
     const { pi, live } = await this.#live();
     const stopped = this.#runControl.stopped;
@@ -8753,7 +8587,6 @@ export class Agent extends DurableObject<Env> {
 
   readonly #flushReplies = replyQueue();
 
-  /** Answers in how many milliseconds to run again, if at all. */
   async #reconcile(): Promise<number | undefined> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined || this.#runControl.suppressesReconcile) {

@@ -67,42 +67,29 @@ export type AntigravityHost = {
     "bridge" | "opened" | "ended" | "stopTurn" | "signInAgain" | "failed" | "failure"
   >;
   models: () => ReadonlyArray<Model<string>>;
-  /** Hears what the CLI offers, which only a session of it says. */
   offered: (options: ReadonlyArray<BridgeOption>) => void;
-  /** Why this agent can't use the CLI, if it can't. */
   refusal: () => Promise<"signed-out" | "runner" | undefined>;
-  /** What the agent has to be told of its machine. */
   notice: () => string | undefined;
-  /** Brings the attached files that a message names to the machine. */
   bring?: (text: string) => Promise<void>;
-  /** An image's base64 data, which the conversation may only refer to. */
   dataOf: (image: ImageContent) => Promise<string>;
-  /** The CLI has finished a turn, and its machine is still awake. */
   turnEnded?: () => void;
-  /** Hears the real context window size reported by `usage_update` for `model`. */
   contextWindow?: (model: string, size: number) => void;
-  /** Hears what became of the CLI's session and its count of tokens, to keep. */
   noted?: (note: AntigravityNote) => void;
 };
 
-/** One model request of the CLI, as a message keeps it among its `diagnostics`. */
 export type RequestUsage = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cost"> & {
   reasoning?: number;
-  /** The CLI's session was opened anew before it, which lost its cache. */
   cause?: "restarted" | "instructions" | "tools";
 };
 
-/** The diagnostic of a message that holds the model requests it took, as the CLI takes several for some answers. */
 export const REQUESTS = "requests";
 
-/** Where in a bridge's events a note comes from: a request that is read again notes nothing twice. */
 export type NotePlace = { epoch: string; seq: number };
 
 export type AntigravityNote = { place: NotePlace } & (
   | {
       kind: "session";
       event: Omit<SessionEvent, "type" | "seq" | "turn">;
-      /** The request after it, which read what the session had anew, or told it the conversation. */
       first?: RequestUsage;
       model: string;
     }
@@ -113,7 +100,6 @@ export type AntigravityNote = { place: NotePlace } & (
 // agent-default (not a user rule): 2026-12-26 — how long after the CLI's turn an abort of the agent's run may show.
 const ABORT_MS = 1000;
 
-/** An error that ends the run: asking again would only hear of it again. */
 class Final extends Error {
   override readonly name = "Final";
 }
@@ -129,7 +115,6 @@ const NO_USAGE: Usage = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-/** The CLI's count in Pi's terms, where cached tokens are not among the input. */
 export function usageOf(given: { [field: string]: number }): Usage {
   const { inputTokens = 0, outputTokens = 0, cachedReadTokens = 0, cachedWriteTokens = 0 } = given;
   const { totalTokens, thoughtTokens } = given;
@@ -179,7 +164,6 @@ const causeOf = ({ session, changed }: SessionEvent): RequestUsage["cause"] | un
   return "restarted";
 };
 
-/** What a stretch of the CLI's turn used: each model request it took, and what else it was told. */
 class Stretch {
   readonly #model: Model<string>;
   readonly #host: AntigravityHost;
@@ -255,7 +239,6 @@ class Stretch {
     }
   }
 
-  /** Puts what the stretch used on the message that ends it. */
   apply(message: AssistantMessage): void {
     this.#note();
     if (this.#usage === undefined && this.context === undefined) {
@@ -281,14 +264,12 @@ class Stretch {
   }
 }
 
-/** What the CLI is told beside its own system prompt. */
 function instructionsOf(prompt: string): string {
   return `You run inside a cloud agent platform, which gives you what follows. Where it names the tools read, write, edit and bash, use your own tools for files and commands: they work on the same machine. The other tools it names are those of the MCP server "cloud" (exposed as mcp_cloud_<name>); those that tool_search loads are called with its tool call_tool (mcp_cloud_call_tool).
 
 ${prompt}`;
 }
 
-/** Builds the assistant's message piece by piece. */
 class Answer {
   readonly message: AssistantMessage;
   readonly #stream: AssistantMessageEventStream;
@@ -367,7 +348,7 @@ class Answer {
     this.#stream.push({ type: "done", reason, message: this.message });
   }
 
-  /** Pi asks again only after an "error" whose text tells of a passing fault, never after an "aborted". */
+  // Pi retries only after an "error" whose text names a transient fault, never after an "aborted".
   fail(reason: "error" | "aborted", text: string): void {
     this.#close();
     this.message.stopReason = reason;
@@ -376,12 +357,10 @@ class Answer {
   }
 }
 
-/** Reads the bridge's events one at a time. */
 class Reader {
   readonly #bridge: Bridge;
   readonly #signal: AbortSignal | undefined;
   #ahead: Array<BridgeEvent> = [];
-  /** The last event taken. */
   seq: number;
 
   constructor(bridge: Bridge, seq: number, signal: AbortSignal | undefined) {
@@ -390,7 +369,6 @@ class Reader {
     this.seq = seq;
   }
 
-  /** The next event without taking it, waiting `wait` for it, or as long as `turn` may still have one. */
   async peek(wait: { ms: number } | { turn: string }): Promise<BridgeEvent | undefined> {
     while (this.#ahead.length === 0) {
       if ("ms" in wait) {
@@ -416,7 +394,6 @@ class Reader {
 const isWhole = (one: ToolEvent | CallEvent): boolean =>
   one.type === "call" || one.status !== "running" || Object.keys(one.input).length > 0;
 
-/** Takes the steps and calls the CLI makes at the same time, so that none of them waits for another. */
 async function takeTogether(
   reader: Reader,
   names: ReadonlySet<string>,
@@ -451,7 +428,6 @@ function whyEnded({ stop, error, code }: EndEvent): string {
   return `The Antigravity CLI ended its turn: ${error ?? stop}`;
 }
 
-/** Posts what the CLI has not heard yet. Repeating it changes nothing, as each message has its own id. */
 async function post(
   bridge: Bridge,
   standing: Standing,
@@ -507,7 +483,6 @@ async function post(
     return posted;
   };
 
-  /** Has the CLI take up again what `after` cut off. */
   const goOn = (after: string, why: string) =>
     send(`on-${bridge.epoch}-${after}`, [{ type: "text", text: `${why} Go on from there.` }]);
 
@@ -531,7 +506,6 @@ async function post(
   if (turn === undefined || first === undefined) {
     throw new Final("There is nothing here for the Antigravity CLI to answer.");
   }
-  // Asked again after a failure the chat has shown: the turn is over, and its events would only say so again.
   const shown = host.machine.failure ?? 0;
   for (;;) {
     const over = (await bridge.events(first, options?.signal, 0)).find(
@@ -550,7 +524,6 @@ async function post(
   }
   let seq = first;
   if (last !== undefined) {
-    // What a turn that was stopped or failed had left to say is not a part of the next one's answer.
     for (const event of await bridge.events(seq, options?.signal, 0)) {
       if (event.seq <= last.from && event.type === "end" && event.stop !== "end") {
         ({ seq } = event);
@@ -705,16 +678,13 @@ function stream(
   return events;
 }
 
-/**
- * The Antigravity CLI as a model of Pi: each request gives the next stretch of the CLI's own turn, up to the next tool
- * it runs, read from the bridge on the agent's machine (docs/antigravity/README.md).
- */
+// docs/antigravity/README.md
 export function antigravityProvider(host: AntigravityHost): Provider {
   return {
     id: ANTIGRAVITY,
     name: ANTIGRAVITY_SIGN_IN.name,
     auth: {
-      // The CLI signs in by itself, with files only its machine gets.
+      // The Antigravity CLI signs in with its own files, which only its machine has.
       apiKey: { name: ANTIGRAVITY_SIGN_IN.name, resolve: async () => ({ auth: {} }) },
     },
     getModels: () => host.models(),
@@ -724,7 +694,6 @@ export function antigravityProvider(host: AntigravityHost): Provider {
   };
 }
 
-/** `provider`, which is not told of the tool that only shows the Antigravity CLI's steps. */
 export function providerWithoutSteps(provider: Provider): Provider {
   return {
     ...provider,

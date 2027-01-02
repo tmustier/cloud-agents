@@ -6,34 +6,25 @@ import type { AskGitHub } from "./project";
 import type { Push } from "./pushes";
 import type { Sql } from "./sql";
 
-/** What GitHub charged for one of its products on a day (UTC). */
 export type GitHubRow = {
   day: string;
-  /** As GitHub names it, such as `Actions`. */
   product: string;
-  /** The owner's agent whose push started it. */
   agentId?: string;
-  /** Whose it was, `owner/name`, as far as GitHub says. */
   repo?: string;
-  /** After what the plan includes. */
   cost: number;
-  /** Of Actions, included ones too. */
   minutes?: number;
-  /** What those minutes come to at list price, which the plan's allowance is counted in. */
   worth?: number;
 };
 
-/** What GitHub charges for a calendar month. */
 export type GitHubBill = {
   readAt?: number;
   problem?: string;
-  /** The dollars of Actions the plan includes each month, when GitHub says which plan it is. */
   included?: number;
   rows: Array<GitHubRow>;
 };
 
 const ACTIONS = "actions";
-/** From GitHub's page "About billing for GitHub Actions" on 28 December 2026. */
+// From GitHub's page "About billing for GitHub Actions" on 28 December 2026.
 const INCLUDED = new Map([
   ["free", 12],
   ["pro", 18],
@@ -53,7 +44,6 @@ const AT_ONCE = 6;
 
 const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
-/** GitHub's answer; undefined when it has no such thing, or none that the token may see. */
 async function answerTo(ask: AskGitHub, path: string): Promise<JsonObject | undefined> {
   const response = await ask(path);
   if (response.status === 404 || response.status === 422) {
@@ -75,7 +65,6 @@ const objects = (value: unknown): Array<JsonObject> =>
 
 type Check = { id: number; kind: "build" | "action"; run: string; start: number; end?: number };
 
-/** Those of a commit's check runs that cost something: Cloudflare's builds, and the jobs of GitHub Actions. */
 function checksIn(answer: JsonObject | undefined): Array<Check> {
   return objects(answer?.["check_runs"]).flatMap((run): Array<Check> => {
     const app = isJsonObject(run["app"]) ? run["app"]["slug"] : undefined;
@@ -111,7 +100,6 @@ type ReadRow = {
 
 const NOT_READ: ReadRow = { read_at: null, good_at: null, problem: null, plan: null };
 
-/** Control's record of what agents pushed to GitHub, the checks that ran on it, and what GitHub charged. */
 export class GitHubLedger {
   readonly #sql: Sql;
   #version = 0;
@@ -136,7 +124,6 @@ export class GitHubLedger {
       part TEXT PRIMARY KEY, read_at INTEGER, good_at INTEGER, problem TEXT, plan TEXT)`);
   }
 
-  /** Monotonic counter bumped whenever checks or usage change, for memoizing derived totals. */
   get version(): number {
     return this.#version;
   }
@@ -158,7 +145,6 @@ export class GitHubLedger {
     }
   }
 
-  /** When the first push was noted. */
   pushesSince(): number | undefined {
     return (
       this.#sql
@@ -167,23 +153,19 @@ export class GitHubLedger {
     );
   }
 
-  /** When `part` was last read, whether or not it worked. */
   readAt(part: "checks" | "usage"): number | undefined {
     return this.#read(part)?.read_at ?? undefined;
   }
 
-  /** Why `part` could not be read the last time. */
   problemOf(part: "checks" | "usage"): string | undefined {
     return this.#read(part)?.problem ?? undefined;
   }
 
-  /** Has GitHub's charges read again, from the start, as after a new key. */
   invalidate(): void {
     this.#sql.exec("DELETE FROM github_reads WHERE part = 'usage'");
     this.#bump();
   }
 
-  /** Reads the checks that ran on what agents pushed, until each commit's are finished. */
   readChecks(ask: AskGitHub, now: number): Promise<void> {
     return this.#noting("checks", now, async () => {
       const open = this.#sql
@@ -228,7 +210,6 @@ export class GitHubLedger {
     });
   }
 
-  /** Reads what GitHub charged since it was last read well, or since the start of last month. */
   readUsage(ask: AskGitHub, now: number): Promise<void> {
     return this.#noting("usage", now, async () => {
       const user = await answerTo(ask, "/user");
@@ -261,7 +242,6 @@ export class GitHubLedger {
     });
   }
 
-  /** What `month` (`YYYY-MM`) costs, its Actions given to the agents whose pushes started them. */
   bill(owner: string, month: string): GitHubBill {
     const mine = this.#agentsOf(owner);
     const { read_at: readAt, problem, plan } = this.#read("usage") ?? NOT_READ;
@@ -276,7 +256,6 @@ export class GitHubLedger {
     };
   }
 
-  /** What each agent's pushes have cost at GitHub, by its id. */
   spentByAgent(): Map<string, { cost: number; minutes: number }> {
     if (this.#spent?.version === this.#version) {
       return new Map(this.#spent.map);
@@ -305,7 +284,6 @@ export class GitHubLedger {
     return new Map(spent);
   }
 
-  /** The minutes Cloudflare built what agents pushed, in `month`. */
   builds(month: string): BuildMinutes {
     return new Map(
       Array.from(
@@ -365,7 +343,6 @@ export class GitHubLedger {
       .toArray();
   }
 
-  /** A check is for the last push of its commit before it began. */
   #keepCheck(repo: string, sha: string, { id, kind, start, end }: Check): void {
     if (end === undefined) {
       return;
@@ -456,7 +433,6 @@ export class GitHubLedger {
   }
 }
 
-/** The ids of the workflow runs a timetable started, for which no push is answerable. */
 function scheduledIn(answer: JsonObject | undefined): Set<string> {
   return new Set(
     objects(answer?.["workflow_runs"]).flatMap((run) =>

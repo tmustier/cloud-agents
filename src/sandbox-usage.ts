@@ -3,7 +3,6 @@ import type { SandboxProvider } from "./sandbox-provider";
 import type { TrialFeature } from "./sandbox-trial";
 import type { Cause, PreferredSize, Size } from "./sandbox-size";
 
-/** What started a sandbox. */
 export type WakeReason =
   | "tools"
   | "script"
@@ -16,16 +15,10 @@ export type WakeReason =
 export const OFFLINE_HINT = "/run/sandbox-offline";
 const PEAK = "/run/sandbox-peak-anon";
 const STAT = "/sys/fs/cgroup/memory.stat";
-/** Seconds that commands kept every CPU busy, then over half of them; removed when the machine gets more. */
 export const CPU_BUSY = "/run/sandbox-cpu-busy";
 const CPU_TIMES = "/proc/stat";
 const COMMANDS = "/run/commands/*/pid /run/schedules/*/command";
 
-/**
- * Keeps the highest memory that programs held, without the file cache that fills the rest and that the kernel gives
- * back when they need it: the memory a smaller machine would have to have. Also counts how long commands that an agent
- * waits for kept the CPUs busy. Part of the container's entrypoint.
- */
 // agent-default (not a user rule): 2026-12-27 — every 5 seconds; a briefer peak goes unseen.
 // agent-default (not a user rule): 2026-12-31 — CPUs are busy from 90%, and only spells of a minute or more count.
 export const sampleUsage = ({
@@ -41,7 +34,6 @@ if [ $l -ge 60 ]; then for f in ${commands}; do if [ -e "$f" ] && [ ! -e "\${f%/
 sleep ${seconds}; done) >/dev/null 2>&1 &`;
 export const SAMPLE_USAGE = sampleUsage();
 
-/** Prints `key value` lines that `parseUsage` reads. */
 export const READ_USAGE = [
   `echo "peak $(cat ${PEAK} 2>/dev/null || echo 0)"`,
   `sed -n 's/^\\(anon\\|file\\) /\\1 /p' ${STAT}`,
@@ -58,7 +50,6 @@ export type SandboxUsage = {
   file: number;
   oomKills: number;
   diskUsed: number;
-  /** How long commands kept every CPU busy, and over half of them, in spells of a minute or more. */
   cpuFullSeconds?: number;
   cpuHalfSeconds?: number;
 };
@@ -87,7 +78,6 @@ export function parseUsage(output: string): SandboxUsage {
   };
 }
 
-/** The processor and, on Cloudflare, the place of a machine, as `key value` lines that `parseHardware` reads. */
 export const READ_HARDWARE = [
   "sed -n '/^model name/{s/^[^:]*: */cpu /p;q;}' /proc/cpuinfo",
   // https://developers.cloudflare.com/containers/platform-details/environment-variables/
@@ -112,7 +102,6 @@ export type StartStage =
   | "launch"
   | "project";
 
-/** What is kept of a sandbox's life, to choose its size and how long it stays up by. */
 export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvider } & (
   | { event: "sandbox_assigned"; instance: string }
   | { event: "sandbox_fallback"; instance: string; feature: TrialFeature }
@@ -126,7 +115,6 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
     } & Attempt)
   | ({ event: "sandbox_started" } & SandboxStart)
   | ({
-      /** A new machine whose requests reached no Egress for as long as it waited, which is put away for another. */
       event: "sandbox_no_network";
       from?: SandboxStart["from"];
       machineId?: string;
@@ -134,18 +122,13 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       networkFails?: string;
     } & Attempt)
   | ({
-      /** How long after a start its project was set up. */
       event: "sandbox_ready";
       from: SandboxStart["from"];
       machineId?: string;
       totalMs: number;
-      /** How long the machine waited for its requests to reach Egress before it let anything run. */
       networkMs: number | undefined;
-      /** Whether a request got through in the end; missing from machines started before it was said. */
       network?: "got" | "none";
-      /** It replaced a machine that got no network. */
       replaced?: boolean;
-      /** What its failed attempts met meanwhile: curl's exit code, the HTTP status and how often, as `6:000x12`. */
       networkFails?: string;
       projectMs: number | undefined;
     } & Attempt)
@@ -153,24 +136,17 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       event: "sandbox_kb";
       instance: string;
       kbMs: number;
-      /** What the knowledge base's load downloaded: 0 when the machine had the published image. */
       kbBytes: number | undefined;
     }
   | {
-      /** What an agent's prepared workspace came to as an image for others. */
       event: "sandbox_image";
       instance: string;
       imageMs: number;
       imageBytes: number;
       isKept: boolean;
-      /** A file that setup wrote outside the workspace, for which it runs on every machine. */
       outside?: string;
     }
   | ({
-      /**
-       * What became of the Antigravity CLI's session as a turn began (`SessionEvent` of its bridge), with what the
-       * request after it read: all of the conversation anew unless changes were only told.
-       */
       event: "sandbox_agy_session";
       instance: string;
       model: string;
@@ -180,13 +156,11 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       cost?: number;
     } & Omit<SessionEvent, "type" | "seq" | "turn">)
   | ({
-      /** How the usage a turn of the Antigravity CLI counted compares with what it wrote down in its own database. */
       event: "sandbox_agy_usage";
       instance: string;
       model: string;
     } & UsageCheck)
   | {
-      /** A count of the Antigravity CLI that can't be true, such as a request larger than its context window. */
       event: "sandbox_agy_impossible";
       instance: string;
       model: string;
@@ -210,7 +184,6 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       why: "idle" | "scripts" | "asked";
     } & Allocation)
   | ({
-      /** It ended without being asked to, for the reason that Cloudflare gives. */
       event: "sandbox_stopped";
       instance: string;
       why: "lost";
@@ -224,17 +197,12 @@ export type SandboxStart = Attempt & {
   memoryMib?: number;
   diskMb?: number;
   vcpu?: number;
-  /** The processor's name, and where Cloudflare placed the machine. */
   cpu?: string;
   location?: string;
-  /** What the machine started from: its own snapshot, its memory, or the bare image. */
   from: "snapshot" | "image" | "memory";
   hasBackup: boolean;
-  /** Whether its workspace is on a project image: a new agent's, or one that came back with its layer. */
   projectImage?: "new" | "layer" | "failed";
-  /** Why a start with a backup didn't begin from its container snapshot: none was kept, it was of another image, … */
   snapshotUnused?: "unsupported" | "none" | "image" | "moves" | "profile";
-  /** Why starting from the snapshot failed, so that it began from the image instead. */
   snapshotFailure?: string;
   totalMs: number;
   restoreMs: number;

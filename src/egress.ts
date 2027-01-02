@@ -91,12 +91,6 @@ const CREDENTIAL_HOST_SET = new Set<string>(CREDENTIAL_HOSTS);
 const SECRET_HOSTS_MS = 5000;
 const secretHostsOf = new Map<string, { until: number; hosts: ReadonlyArray<string> }>();
 
-/**
- * Stateless credential-injecting and logging egress proxy for sandboxes (`target: "sandbox"` / `"github"`)
- * and agent MCP clients (`target: <connector>`).
- * Credentials stay in Control and are injected only for HTTPS requests to matching credential hosts or connector origins.
- */
-/** Cloudflare's GraphQL analytics, which every agent may read with the owner's read-only key. */
 const CLOUDFLARE_ANALYTICS_PATH = "/client/v4/graphql";
 
 export class Egress extends WorkerEntrypoint<Env, EgressProps> {
@@ -179,7 +173,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return this.#signedIn(connector, url, request);
   }
 
-  /** Sends a request with a connection's sign-in, renewed when it is refused. */
   async #signedIn(connector: Connector, url: URL, request: Request): Promise<Response> {
     const control = this.#control();
     const token = await control.connectorBearer(this.ctx.props.owner, connector.id);
@@ -394,7 +387,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         forwarded = checked;
       }
 
-      // Another port may be another service, so only the usual one gets credentials.
       const needsCredentials =
         credential === undefined &&
         url.protocol === "https:" &&
@@ -490,7 +482,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
   }
 
-  /** Tells Control which commits the agent put on GitHub, so that their checks and builds count as its own. */
   async #recordPushes(
     agentId: string,
     found: Promise<Array<Push | Merge>>,
@@ -510,7 +501,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
   }
 
-  /** Tells Control who deployed a test copy, so that what it costs counts as that agent's. */
   async #recordTestCopy(agentId: string, worker: string): Promise<void> {
     try {
       await this.#control().recordTestCopy(agentId, worker);
@@ -520,7 +510,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
   }
 
-  /** Tells Control that a test copy is gone, whose name another Worker could take. */
   async #revokeLentLogin(worker: string): Promise<void> {
     try {
       await this.#control().revokeLentLogin(worker);
@@ -534,7 +523,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return exports.Control.getByName(controlNameForOwner(this.ctx.props.owner, this.env.OWNER));
   }
 
-  /** What the sandbox puts in its environment, and secrets on their way into a page or off one. Pages in its Chrome must not reach this. */
   async #environment(url: URL, request: Request, agentId: string): Promise<Response> {
     if (url.protocol !== "https:" || isFromBrowser(request.headers)) {
       return new Response("Forbidden", { status: 403 });
@@ -660,7 +648,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     });
   }
 
-  /** The files the Antigravity CLI is signed in by: put by the machine of a sign-in, fetched by a sandbox that runs it. */
   async #antigravitySignIn(request: Request, agentId: string): Promise<Response> {
     const { owner } = this.ctx.props;
     const ticket = request.headers.get(SIGN_IN_HEADER);
@@ -690,7 +677,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       : new Response(files, { headers: { "cache-control": "no-store" } });
   }
 
-  /** What the Antigravity CLI remembers of the agent's conversation, which only that agent's own machine can reach. */
   async #antigravityMemory(request: Request, agentId: string): Promise<Response> {
     const { owner } = this.ctx.props;
     const key = memoryKey(owner, agentId);
@@ -857,7 +843,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return fetch(request, { redirect: "manual" });
   }
 
-  /** Fetches a public https image for native UI views while enforcing egress host boundaries. */
   async fetchPublicImage(url: string): Promise<MirroredImage | { error: string }> {
     return fetchPublicImage(url, {
       blockedHosts: [this.env.CLOUD_AGENTS_DOMAIN, this.env.ACCESS_TEAM_DOMAIN],
@@ -865,7 +850,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     });
   }
 
-  /** Fetches a venue page's OpenGraph/Twitter preview image when a map place has no explicit photo. */
   async fetchPagePreviewImage(url: string): Promise<MirroredImage | undefined> {
     return fetchPagePreviewImage(url, {
       blockedHosts: [this.env.CLOUD_AGENTS_DOMAIN, this.env.ACCESS_TEAM_DOMAIN],
@@ -873,10 +857,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     });
   }
 
-  /**
-   * Optional Google Places enrichment for map views. Reads `GOOGLE_PLACES_API_KEY` from `Control`
-   * inside stateless `Egress` so the key never enters `Agent` or sandboxes.
-   */
   async enrichPlaces(
     queries: ReadonlyArray<PlaceEnrichQuery>,
   ): Promise<Array<PlaceEnrichResult | undefined>> {
@@ -917,7 +897,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return results;
   }
 
-  /** Asks Gmail itself with the sign-in that agents read email through, as Google's server for them hands out no files. */
+  // Google's MCP server for Gmail doesn't return attachments, so they come from Gmail's own API.
   async #readGmail(url: URL): Promise<Response> {
     const { target = "" } = this.ctx.props;
     const connector = await this.#control().connector(target);
@@ -927,7 +907,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return this.#signedIn(connector, url, new Request(url));
   }
 
-  /** The files of an email, for an agent whose `target` is a connection to Gmail. */
   async gmailFiles(messageId: string): Promise<MailFiles> {
     const response = await this.#readGmail(messageAddress(messageId));
     return response.ok
@@ -935,7 +914,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       : { problem: await googleProblem(response) };
   }
 
-  /** What is in one of them, or an answer that isn't ok and says why. */
   async gmailFile(messageId: string, attachmentId: string): Promise<Response> {
     const response = await this.#readGmail(attachmentAddress(messageId, attachmentId));
     return response.ok
@@ -943,7 +921,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       : new Response(await googleProblem(response), { status: response.status });
   }
 
-  /** Sends a draft through the owner's own sign-in to Gmail, once, and only when they approved it. */
   async sendDraft(draft: DraftToSend, { taskId, key }: Omit<ApprovedCall, "agentId">) {
     const { agentId, target } = this.ctx.props;
     if (agentId === undefined || target === undefined) {
@@ -971,7 +948,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
   }
 
-  /** Runs a native Claude artifact API call with the owner's Anthropic OAuth login. */
   async claudeArtifact(call: ClaudeArtifactRpcCall): Promise<ArtifactRpcResult> {
     const control = this.#control();
     let token: string | undefined;
@@ -1004,7 +980,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       : result;
   }
 
-  /** Runs a native Radius artifact API call with the owner's Radius login or API key. */
   async radiusArtifact(call: RadiusArtifactCall): Promise<ArtifactRpcResult> {
     const token = await this.#control().renewedSecret(this.ctx.props.owner, "radius");
     if (token === undefined) {
@@ -1029,7 +1004,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 }
 
-/** The commit a pull request was merged as; none while it only waits to be. */
 async function mergedCommit(
   { pullRequest }: Merge,
   authorization: string,
@@ -1046,7 +1020,7 @@ async function mergedCommit(
   return mergedIn(await response.text());
 }
 
-/** Cloudflare adds these headers on the way into a container; with both twice, Node refuses the WebSocket. */
+// Cloudflare adds these headers on the way into a container; with both twice, Node refuses the WebSocket.
 function upgraded(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.delete("connection");

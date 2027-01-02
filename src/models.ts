@@ -41,10 +41,7 @@ export const LEVELS: ReadonlyArray<ModelThinkingLevel> = [
   "max",
 ];
 
-/**
- * `provider`, asking over server-sent events. Its other transport is a WebSocket opened with request headers, which a
- * Worker's `WebSocket` does not take.
- */
+// The provider's other transport is a WebSocket opened with request headers, which a Worker's `WebSocket` doesn't support.
 function overEvents<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
   return {
     ...provider,
@@ -53,10 +50,8 @@ function overEvents<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> 
   };
 }
 
-/**
- * `provider`, whose prompt cache lasts an hour rather than 5 minutes. Writing it costs 2 times the input price rather
- * than 1.25, but an agent often goes on later than that: once a long command ends, or something wakes it.
- */
+// An hour's prompt cache costs 2 times the input price to write rather than 1.25 for 5 minutes, but an agent often
+// goes on later than 5 minutes: once a long command ends, or something wakes it.
 function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
   return {
     ...provider,
@@ -68,7 +63,6 @@ function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<T
   };
 }
 
-/** `provider`, which a test copy asks through the service that lent it its sign-in (`model-proxy.ts`). */
 function throughLender<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
   const { oauth } = provider.auth;
   if (oauth === undefined) {
@@ -81,7 +75,6 @@ function throughLender<TApi extends Api>(provider: Provider<TApi>): Provider<TAp
   return { ...provider, auth: { ...provider.auth, oauth: { ...oauth, toAuth } } };
 }
 
-/** Pi's model providers, some asked in a way of our own. Those without chat models are left out. */
 export function modelProviders(): Array<Provider> {
   return builtinProviders()
     .filter((provider) => provider.getModels().length > 0)
@@ -108,7 +101,6 @@ const COMPACT_AT = 500_000;
 
 type Sized = Pick<Model<Api>, "provider" | "id" | "contextWindow">;
 
-/** Where a conversation on `model` is compacted, if that is well before its window is full. The Antigravity CLI compacts its own. */
 function compactsAt({ provider, contextWindow }: Sized): number | undefined {
   return provider !== ANTIGRAVITY_SIGN_IN.provider &&
     contextWindow - COMPACT_AT > DEFAULT_COMPACTION_POLICY.reserveTokens
@@ -129,16 +121,12 @@ export function compactionSettings(models: ReadonlyArray<Sized>): CompactionSett
   };
 }
 
-/** A provider a person can sign in to, and how (`GET /logins`). */
 export type SignIn = {
   provider: string;
   name: string;
-  /** The subscription its sign-in uses, when it has one. */
   subscription?: string;
-  /** Whether it has a sign-in, to a subscription or to an account that pays by use. */
   signsIn: boolean;
   takesKey: boolean;
-  /** Described by the owner. */
   isCustom?: true;
 };
 
@@ -175,7 +163,6 @@ const optionOf = (provider: string, model: Model<Api>): ModelOption => ({
   compactsAt: compactsAt(model),
 });
 
-/** The models of those `providers` that are in `signedIn`, and of the owner's Antigravity `plan` if they are signed in to that. */
 export function modelOptions(
   signedIn: ReadonlySet<string>,
   plan?: PlanModels,
@@ -191,7 +178,6 @@ export function modelOptions(
   ];
 }
 
-/** What `control` says its owner can choose from. */
 export async function modelsOf(
   control: {
     credentialInfo: (owner: string) => Promise<Array<CredentialSummary>>;
@@ -212,10 +198,6 @@ export async function modelsOf(
   );
 }
 
-/**
- * Picks the default model among `models`: `DEFAULT_MODEL` when offered, else the first configured
- * provider's preferred flagship model, else the first offered model. Undefined when 0 models exist.
- */
 export function defaultModelOf(
   models: ReadonlyArray<ModelOption>,
   preferred = DEFAULT_MODEL,
@@ -241,7 +223,6 @@ export function defaultModelOf(
   return { model: picked.id, thinking };
 }
 
-/** Resolves the owner's default model from configured providers, or undefined when none are configured. */
 export async function resolveDefaultModel(
   control: Parameters<typeof modelsOf>[0],
   owner: string,
@@ -310,7 +291,6 @@ export function parseModes(
   return modes;
 }
 
-/** Reads a change of settings for an agent that uses `current`, among the models it can have. */
 export function readSettings(
   given: JsonObject,
   current: string,
@@ -324,7 +304,7 @@ export function readSettings(
   return "error" in modes ? modes : { ...modes, ...(given["model"] !== undefined && { model }) };
 }
 
-/** Pi copies the whole model reference into the rewindable pi.agent document. */
+// Pi copies the whole model reference into the rewindable pi.agent document.
 export type SelectedModel = {
   provider: string;
   modelId: string;
@@ -350,7 +330,6 @@ export function selectModel(
   };
 }
 
-/** A conversation's selected speed and effort; compaction keeps speed, not Persistent effort. */
 export function providerWithModes<TApi extends Api>(
   provider: Provider<TApi>,
   selected: (sessionId: string) => Promise<SelectedModel | undefined>,

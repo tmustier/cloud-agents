@@ -15,10 +15,6 @@ import type { Schedule } from "./schedule";
 import type { MissesByModel } from "./cache-misses";
 import type { UsageByModel } from "./usage";
 import type { SharedAccess, Sharing } from "./sharing";
-/**
- * Pure runtime-free protocol types and formatting helpers for unified message delivery,
- * parent/child orchestration, R2 file hand-offs, and fleet status.
- */
 
 export const MESSAGE_SOURCES = [
   "user",
@@ -31,7 +27,6 @@ export const MESSAGE_SOURCES = [
   "check",
 ] as const;
 
-/** The id of the message that gives the agent `id` its first task. */
 export const taskMessageId = (id: string) => `task:${id}`;
 
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];
@@ -45,7 +40,6 @@ export type FileRef = {
   size: number;
   fromAgent?: string;
   note?: string;
-  /** Of a picture or a recording, in pixels. */
   width?: number;
   height?: number;
 };
@@ -61,7 +55,6 @@ export type FileRecord = {
   size: number;
   r2Key: string;
   note?: string;
-  /** The file it was made for, such as the map that a photo is on, and which is the one its owner was sent. */
   partOf?: string;
   createdAt: number;
 };
@@ -89,55 +82,40 @@ export type MessageEnvelope = {
   keepOnAbort?: boolean;
   replyTo?: ReplyTarget;
   files?: Array<FileRef>;
-  /** Answers to its open questions, which then make up the text. */
   answers?: Array<AskAnswer>;
-  /** The outcome that offered this one-press reply. */
   suggestedFor?: number;
 };
 
-/** A model an agent can use (`GET /models`). */
 export type ModelOption = {
-  /** `provider/model`, as agents name it. */
   id: string;
   name: string;
   provider: string;
-  /** The levels it takes; only `off` for one that does not reason. */
   thinking: Array<string>;
   speeds: Array<Speed>;
   contextWindow: number;
-  /** Where its conversations are compacted, when that is well before the window is full. */
   compactsAt?: number | undefined;
 };
 
 export type Speed = "standard" | "fast" | "ultrafast";
 
-/** What `POST /agents/:id/settings` changes, from the next model request on. */
 export type AgentSettings = {
   model?: string;
   thinking?: ModelThinkingLevel | "persistent";
   speed?: Speed;
 };
 
-/** What the first message of a new agent brings besides its task. */
 export type FirstMessage = Omit<AgentSettings, "model"> & {
-  /** The incoming post, which may differ from the task that registered the agent if two posts raced. */
   message?: Required<Pick<MessageEnvelope, "id" | "author" | "text" | "steer">>;
   usesSandboxSettings?: boolean;
   files?: Array<FileRef>;
-  /** Where the agent starts. */
   project?: Project;
-  /** The size picked for its sandbox, or `auto` for what it needs, whatever its project picked. */
   sandboxSize?: SandboxSize;
 };
 
 export type AgentFleetReport = {
-  /** All it has used so far; missing from an agent that still runs the release before this field. */
   models?: UsageByModel;
-  /** What its providers read again so far, as their caches no longer had it. */
   misses?: MissesByModel;
-  /** The Claude subscription's, from an agent that still runs the release before `plans`. */
   limits?: PlanLimits;
-  /** What it heard of each subscription, by provider. */
   plans?: { [provider: string]: PlanLimits };
   status: AgentRunState;
   activity?: string;
@@ -146,29 +124,20 @@ export type AgentFleetReport = {
   usageInput: number;
   usageOutput: number;
   usageCost: number;
-  /** When it last did something, whoever looked at it since. */
   updatedAt: number;
-  /** The newest entry of its last run, once that ended. */
   saidThrough?: number;
-  /** Whether its owner is the one to hear about that run. */
   owed?: boolean;
   needsAnswer?: boolean;
-  /** It said nothing after this entry, so an owner who had seen that has seen all. */
   quietSince?: number;
   replies?: Array<string>;
-  /** What it asks its owner and has no answer to yet. */
   asks?: Array<Ask>;
-  /** What its conversation is about, and where each of it stands. */
   topics?: Topics;
-  /** The steps of what it is doing. */
   plan?: Plan;
   retry?: ModelRetry;
 };
 
-/** The model failed to answer, and the run goes on by asking it again. */
 export type ModelRetry = { at: number; why: string };
 
-/** Why an agent waits for its owner. */
 export type NeedsYou = "approval" | "question" | "failure";
 
 export type AgentRecord = {
@@ -177,7 +146,6 @@ export type AgentRecord = {
   requester: string;
   parentId?: string;
   requestId?: string;
-  /** `page` when a person started it in the page; left out when a token, another agent or the Worker did. */
   startedIn?: "page";
   name: string;
   task: string;
@@ -198,55 +166,33 @@ export type AgentRecord = {
   usageCost: number;
   updatedAt: number;
   archivedAt?: number;
-  /** The addresses on GitHub whose news wakes it. */
   watches?: Array<string>;
   schedules?: Array<Schedule>;
   portals?: Array<PortalRow>;
-  /** The GitHub repository it started in, `owner/name`. */
   repo?: string;
-  /** The project its owner keeps it in. */
   project?: { id: string; name: string };
-  /** Its last run ended after its owner last looked. */
   unread?: boolean;
-  /** The newest entry of its last run, which `needsYou` and `replies` are about. */
   saidThrough?: number;
   needsYou?: NeedsYou;
-  /** Answers its owner is likely to give, the likeliest first. */
   replies?: Array<string>;
-  /** What it asks its owner and has no answer to yet. */
   asks?: Array<Ask>;
-  /** What its conversation is about, and where each of it stands. */
   topics?: Topics;
-  /** The steps of what it is doing. */
   plan?: Plan;
   retry?: ModelRetry;
   pinned?: boolean;
-  /** Where its owner put it among the pinned ones: the lower, the higher up. */
   pinOrder?: number;
-  /**
-   * Its owner put it out of sight `at` this time, `until` that one or until it has something new. With `pin` it stays in
-   * sight among the pinned ones instead, and asks for no attention until it has something new.
-   */
   later?: { at: number; until?: number; pin?: boolean };
-  /** When it last came to need its owner. */
   needsAt?: number;
-  /** When it last said something its owner was to hear. */
   saidAt?: number;
-  /** When its owner last had its newest answer on screen. */
   seenAt?: number;
-  /** When a person last wrote to it; missing until they do after it started. */
   askedAt?: number;
-  /** How far each branch it committed to has got; left out when it committed to none. */
   landings?: Array<Landing>;
-  /** Left out when it is private. */
   sharing?: Sharing;
-  /** What the reader may do with it, on another member's agent only. */
   access?: SharedAccess;
 };
 
 export type RepositoryOption = { repo: string; private: boolean };
 
-/** A stored credential without its value (`GET /credentials`). */
 export type CredentialSummary = {
   provider: string;
   type: "api_key" | "oauth";
@@ -315,7 +261,6 @@ function peerText(text: string): string {
 
 const oneLine = (name: string): string => name.replaceAll(/[\r\n\u2028\u2029]/g, " ");
 
-/** What an agent reads of a message. One in a sandbox finds the attached files at their paths there. */
 export function formatDeliveredMessage(
   envelope: MessageEnvelope,
   machine: "sandbox" | "other" = "other",
@@ -332,7 +277,6 @@ export function formatDeliveredMessage(
   }
   parts.push(envelope.source === "agent" ? peerText(envelope.text) : envelope.text);
   if (envelope.files !== undefined && envelope.files.length > 0) {
-    // `withoutFileList` takes this block off again for display.
     const fileLines = envelope.files.map((file) => {
       const note = file.note ? ` — ${file.note}` : "";
       const about = oneLine(`(${file.contentType}, ${file.size} bytes)${note}`);
@@ -345,7 +289,6 @@ export function formatDeliveredMessage(
   return parts.join("\n\n");
 }
 
-/** Also applies to replies saved before the bridge separated a generated user turn from a silence marker. */
 export function childAnswer(result: ChildResultPayload): ChildResultPayload {
   return result.status === "done" &&
     /^\s*NO_REPLY\s+user\s+<USER_REQUEST>\s*\[source=/.test(result.text ?? "")
@@ -369,7 +312,7 @@ export function formatChildResultMessage(
   return `Child agent "${oneLine(result.childName)}" (${result.childId}) ended unanswered (${reason}) on operation ${ids.length > 1 ? "IDs " : ""}${ids.join(", ")}.${delivery} Use agent_transcript for details.`;
 }
 
-/** `send_file`'s answer. Clients read the file from it, so old transcripts keep this form. */
+// Clients read the file from this answer, and old transcripts keep this form.
 export function formatSentFile(file: FileRef, toAgent?: string): string {
   const told = toAgent === undefined ? "" : ` (notified agent ${toAgent})`;
   const across =
@@ -377,13 +320,8 @@ export function formatSentFile(file: FileRef, toAgent?: string): string {
   return `Uploaded file "${file.name}" (${file.size} bytes, ${file.contentType}). fileId=${file.id}${across}${told}`;
 }
 
-/** Whether a file of `type` is a picture or a recording; undefined for anything else. */
 const kind = (type: string) => /^(?:image|video)(?=\/)/.exec(type)?.[0];
 
-/**
- * What `send_file` shows before a file of `contentType`, under `note`: the type of the file at `path`, or why the two
- * can't be shown as before and after.
- */
 export function parseBefore(
   path: string,
   note: string | undefined,
@@ -406,7 +344,7 @@ export function parseBefore(
   return { what, contentType: before };
 }
 
-/** What `send_file` adds to its answer for a file it shows after `before`. Clients read both from it, so old transcripts keep this form. */
+// Clients read both files from this answer, and old transcripts keep this form.
 export function formatSentBefore(what: string, before: FileRef): string {
   return `Before it: ${formatSentFile(before)}\nShown before and after: ${what}`;
 }
@@ -419,7 +357,6 @@ export type FleetTreeEntry = {
 type Kept = FleetTreeEntry & { finished: number };
 export type ShortFleet = { shown: Array<Kept>; finished: number };
 
-/** Whether an agent works, waits for its owner, or will be woken. */
 function isUnderWay(
   agent: Pick<AgentRecord, "status" | "pendingApprovals" | "needsYou" | "watches" | "schedules">,
 ): boolean {
@@ -431,10 +368,6 @@ function isUnderWay(
   );
 }
 
-/**
- * What `self` likely looks for in `tree`: itself, those above it, those it started, and any that are under way with
- * those above them. `finished` says how many went below each of them, and in all families that are left out whole.
- */
 export function withoutFinished(tree: ReadonlyArray<FleetTreeEntry>, self: string): ShortFleet {
   const shown: Array<Kept> = [];
   const kept = new Set<string>();
@@ -458,10 +391,6 @@ export function withoutFinished(tree: ReadonlyArray<FleetTreeEntry>, self: strin
   return { shown: shown.reverse(), finished: whole };
 }
 
-/**
- * Orders agents into a parent/child forest (newest roots first; children oldest-first under each parent).
- * Cycle-safe: any agent whose parent is absent or forms a cycle is promoted to a root.
- */
 export function formatFleetTree(agents: ReadonlyArray<AgentRecord>): Array<FleetTreeEntry> {
   const byId = new Map(agents.map((a) => [a.id, a]));
   const childrenByParent = new Map<string, Array<AgentRecord>>();
@@ -502,9 +431,6 @@ export function formatFleetTree(agents: ReadonlyArray<AgentRecord>): Array<Fleet
   return out;
 }
 
-/**
- * Collects all descendants of `rootId` plus `rootId` itself, deepest children first (post-order), cycle-safe.
- */
 export function collectDescendants(
   agents: ReadonlyArray<Pick<AgentRecord, "id" | "parentId">>,
   rootId: string,
@@ -512,7 +438,6 @@ export function collectDescendants(
   return familiesOf(agents)(rootId);
 }
 
-/** Index the parent links once for any number of post-order family walks. */
 export function familiesOf(agents: ReadonlyArray<Pick<AgentRecord, "id" | "parentId">>) {
   const childrenByParent = new Map<string, Array<string>>();
   for (const agent of agents) {
@@ -545,17 +470,15 @@ export type RunFailure = { reason: string; detail?: string };
 const OUT_OF_MEMORY =
   "probably out of memory; the agent was shut down on every try, and going over its 128 MB limit is the usual cause";
 
-/** pi-durable's reasons for a run it gave up on after its host kept stopping under it. */
+// pi-durable's reasons for ending a run after its host stopped it on every try.
 const HOST_STOPPED: ReadonlySet<string> = new Set(["interrupted", "restart_limit"]);
 
 export function hostKeptStopping(reason: string): boolean {
   return HOST_STOPPED.has(reason);
 }
 
-/**
- * Names the likely cause of a run that ended because its host kept stopping. Cloudflare does not say why it stops an
- * object, and logs nothing in some cases; a deploy or a move stops it once, not on every try.
- */
+// Cloudflare doesn't report why it stops an object, and logs nothing in some cases; a deploy or a move stops it once,
+// not on every try.
 export function explainReason(reason: string): string {
   return hostKeptStopping(reason) ? `${reason}: ${OUT_OF_MEMORY}` : reason;
 }

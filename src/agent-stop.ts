@@ -28,7 +28,6 @@ const Stopping = defineDoc<Stop>({
   checkpointWhen: () => true,
 });
 
-/** Saves what a Stop could withdraw. A catch-up that names only settled submissions has no effect. */
 export function prepareStop(
   pi: Harness,
   by: string,
@@ -84,7 +83,6 @@ export function prepareStop(
   }, context);
 }
 
-/** Finishes a Stop, also on reopen. A queued input Pi placed before the abort is not a withdrawal. */
 export async function recordStop(pi: Harness): Promise<Array<UnreadMessage>> {
   const stop = await pi.snapshot(Stopping, context);
   if (!stop) {

@@ -6,22 +6,16 @@ import type { Sql } from "./sql.ts";
 import { isSizeChoice } from "./sandbox-size.ts";
 import type { SizeChoice } from "./sandbox-size.ts";
 
-/** A named group of one member's agents. */
 export type AgentProject = {
   id: string;
   name: string;
-  /** The GitHub repository a new agent in it starts in, `owner/name`. */
   repo?: string;
-  /** How its agents are shared; left out when they follow the workspace. */
   sharing?: Sharing;
-  /** The size of its agents' sandboxes; left out when it follows what they need. */
   sandboxSize?: SizeChoice;
 };
 
-/** One agent that removing the project or changing its sharing affects. */
 export type AffectedAgent = { name: string; child: boolean; archived: boolean };
 
-/** What `PUT /projects/:id` changes. `null` takes the repository away, or lets the agents follow the workspace. */
 export type ProjectChange = {
   name?: string;
   repo?: string | null;
@@ -51,7 +45,6 @@ function projectOf({ id, name, repo, sharing, sandbox_size: size }: Row): AgentP
   };
 }
 
-/** A name as it is kept. Throws an Error saying what is wrong with it. */
 export function projectName(given: unknown): string {
   const name = typeof given === "string" ? given.trim().replaceAll(/\s+/g, " ") : "";
   if (name === "" || name.length > MAX_NAME) {
@@ -60,7 +53,6 @@ export function projectName(given: unknown): string {
   return name;
 }
 
-/** One member's projects, kept in their `Control` beside its `agents` table, whose `project` column names one. */
 export class AgentProjects {
   readonly #sql: Sql;
 
@@ -86,7 +78,6 @@ export class AgentProjects {
       .map(projectOf);
   }
 
-  /** By name, each with how many agents no other agent started are in it. */
   all(): Array<AgentProject & { agents: number }> {
     return this.#sql
       .exec<Row & { agents: number }>(
@@ -106,7 +97,6 @@ export class AgentProjects {
     return row === undefined ? undefined : projectOf(row);
   }
 
-  /** The project an agent that starts in `repo` goes to: the oldest with that repository, or a new one named after it. */
   ofRepo(repo: string): AgentProject {
     const [row] = this.#sql
       .exec<Row>(
@@ -124,7 +114,6 @@ export class AgentProjects {
     return this.add({ name: free ?? `${repo} ${crypto.randomUUID()}`, repo });
   }
 
-  /** Throws an Error when the name is taken or is none. */
   add({ name: given, repo, sharing, sandboxSize }: Omit<AgentProject, "id">): AgentProject {
     const name = projectName(given);
     if (this.#isTaken(name)) {
@@ -149,7 +138,6 @@ export class AgentProjects {
     };
   }
 
-  /** Undefined when there is no such project. Throws an Error when the new name is taken or is none. */
   change(id: string, change: ProjectChange): AgentProject | undefined {
     const before = this.get(id);
     if (before === undefined) {
@@ -173,7 +161,6 @@ export class AgentProjects {
     return this.get(id);
   }
 
-  /** Its agents stay, in no project. */
   remove(id: string): boolean {
     if (this.get(id) === undefined) {
       return false;
@@ -184,7 +171,6 @@ export class AgentProjects {
     return true;
   }
 
-  /** Includes archived agents and children. Undefined if this owner has no such project. */
   affected(id: string): Array<AffectedAgent> | undefined {
     if (this.get(id) === undefined) {
       return undefined;
@@ -199,7 +185,6 @@ export class AgentProjects {
       .map(({ name, child, archived }) => ({ name, child: child === 1, archived: archived === 1 }));
   }
 
-  /** The agents in it. */
   agents(id: string): Array<string> {
     return this.#sql
       .exec<{ id: string }>("SELECT id FROM agents WHERE project = ?", id)
@@ -213,7 +198,6 @@ export class AgentProjects {
     }
   }
 
-  /** Where the cost of each of `sources` counts: where its owner said, or in the project it is named after. */
   homesOf(sources: Iterable<CostSource>): Array<SourceHome> {
     const projects = this.catalog();
     const chosen = new Map(
@@ -231,7 +215,6 @@ export class AgentProjects {
     });
   }
 
-  /** Counts `source` for a project from now on, its past cost too; undefined takes the choice back. */
   chooseHome(source: CostSource, project: string | undefined): boolean {
     if (project === undefined) {
       this.#sql.exec("DELETE FROM cost_projects WHERE source = ?", source);
@@ -248,10 +231,6 @@ export class AgentProjects {
     return true;
   }
 
-  /**
-   * Makes a project of each repository that agents started in while a project was a repository, with the sharing its
-   * owner had set for it. An agent that another one started goes where that one is.
-   */
   adoptRepositories(): void {
     const had =
       this.#sql

@@ -1,23 +1,14 @@
-/** What a scheduled job is, and when it runs. Pure, so the CLI and tests can use it. */
 import { normalizeAllowedDomains } from "./egress-policy";
 import { isJsonObject } from "./parse";
 
 export type JobSchedule =
   | { everyMinutes: number; offsetMinutes: number }
-  /** Local wall-clock time; `weekday` is 0 for Sunday. */
   | { at: string; timeZone: string; weekday?: number };
 
-/**
- * A credential the job's egress adds to requests for one HTTPS host. The container never holds it.
- * `s3` signs the request again with the stored key, given as `<access key id>:<secret>`.
- * `chatgpt` sends a stored ChatGPT sign-in, which Control renews, with its account.
- */
 export type JobCredential = {
   host: string;
-  /** Requests outside this path are refused, such as `/owner/repo.git/` or `/bucket/`. */
   pathPrefix: string;
   auth: "basic-token" | "bearer" | "s3" | "chatgpt";
-  /** The provider name it is stored under in Control. */
   credential: string;
 };
 
@@ -35,14 +26,11 @@ export type JobSpec = {
   schedule: JobSchedule;
   enabled: boolean;
   size: JobSize;
-  /** A run is stopped after this long. */
   maxMinutes: number;
-  /** No run starts once this month's runs have taken this long together. */
   maxHoursPerMonth: number;
   env: Record<string, string>;
   allowedDomains: Array<string>;
   credentials: Array<JobCredential>;
-  /** A file the job leaves for new sandboxes to load as their knowledge base. */
   knowledgeBase?: string;
   /**
    * Start each run with the disk the last successful one left. The disk is empty again after a failed run, a week,
@@ -56,7 +44,6 @@ const MINUTE_MS = 60_000;
 // Cloudflare's largest instance.
 const LARGEST: JobSize = { vcpu: 4, memoryMib: 12_288, diskMb: 20_000 };
 
-/** Reads a job from untrusted JSON. Throws an Error saying what is wrong. */
 export function parseJobSpec(name: string, value: unknown): JobSpec {
   if (!JOB_NAME.test(name)) {
     throw new Error("a job name has lowercase letters, digits and hyphens");
@@ -179,7 +166,6 @@ function parseCredentials(value: unknown): Array<JobCredential> {
   });
 }
 
-/** The ChatGPT account an access token is for, or undefined if it is not a ChatGPT token. */
 export function chatgptAccount(accessToken: string): string | undefined {
   const payload = accessToken.split(".")[1];
   if (payload === undefined) {
@@ -195,7 +181,6 @@ export function chatgptAccount(accessToken: string): string | undefined {
   }
 }
 
-/** Whether every server reads `path` as the same folders: a decoded slash, dot or percent sign could make it another. */
 export function isUnambiguous(path: string): boolean {
   try {
     return path.split("/").every((part) => {
@@ -207,16 +192,13 @@ export function isUnambiguous(path: string): boolean {
   }
 }
 
-/** Whether `path` is the folder `prefix` or lies under it. Everything is under the root, however servers read it. */
 export function isUnderPrefix(path: string, prefix: string): boolean {
   return prefix === "/" || (`${path}/`.startsWith(prefix) && isUnambiguous(path));
 }
 
 const LAST_RETRY = Date.parse("9999-12-31T23:59:59.999Z");
-/** Allow a trailing newline and read one more byte to detect an oversized marker. */
 export const RETRY_READ_BYTES = String(LAST_RETRY).length + 2;
 
-/** The retry must be a decimal Unix timestamp in milliseconds after the command started. */
 export function retryTime(marker: string, startedAt: number): number | undefined {
   if (!/^[1-9]\d*\n?$/.test(marker)) {
     return undefined;
@@ -225,7 +207,6 @@ export function retryTime(marker: string, startedAt: number): number | undefined
   return at > startedAt && at <= LAST_RETRY ? at : undefined;
 }
 
-/** The first time after `after` that the job is due. */
 export function nextRun(schedule: JobSchedule, after: number): number {
   if ("everyMinutes" in schedule) {
     const every = schedule.everyMinutes * MINUTE_MS;
@@ -250,7 +231,6 @@ export function nextRun(schedule: JobSchedule, after: number): number {
 }
 
 // agent-default (not a user rule): 2026-12-28 — Temporal’s compatible handling of changes to the clock.
-/** The first occurrence of a repeated wall time, or shifted forward by the gap if the clocks skip it. */
 export function instantOf(date: Temporal.PlainDate, at: string, timeZone: string): number {
   return date.toZonedDateTime({ timeZone, plainTime: at }).epochMilliseconds;
 }

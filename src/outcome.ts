@@ -13,7 +13,6 @@ import { isJsonObject } from "./parse.ts";
 import type { AgentRecord } from "./protocol.ts";
 import { pushedWords } from "./web-push.ts";
 
-/** An earlier finished run whose verdict had not been stored before a wake arrived. */
 export type Unjudged = {
   asked: string;
   source?: string;
@@ -24,81 +23,58 @@ export type Unjudged = {
   alert?: AlertReceipt;
 };
 
-/** News that nobody waits for an answer to. */
 const EVENTS: ReadonlySet<string> = new Set(["schedule", "webhook", "watchdog", "child_result"]);
 
 export const isEvent = (source: string): boolean => EVENTS.has(source);
 
-/** The source in the line that heads a message to the model, unless a person in the page wrote it. */
 export const headedSource = (text: string): string | undefined =>
   /^\[source=([\w-]+) /.exec(text)?.[1];
 
-/** `text` unless an event brought it: a model that reads both takes the event for what the answer says. */
 export const askedOf = (
   text: string,
   source: string | undefined = headedSource(text),
 ): string | undefined => (source !== undefined && isEvent(source) ? undefined : text);
 
-/** What the last message to an agent asked, kept until its run has ended and been judged. */
 export type Asked = {
   text: string;
   at: number;
-  /** False when another agent asked: that one gets the answer, so it is no news to the owner. */
   owed: boolean;
-  /** An owner who addresses a child directly can need its reply even though it has a parent. */
   byOwner?: boolean;
   source?: string;
   alert?: AlertReceipt;
-  /** Set once its run ended: until it is judged, that is all there is to say. */
   ended?: Ended;
-  /** What the run before came to, when no person wrote since: it stands if this one has nothing to say. */
   before?: Outcome;
-  /** A prior run that ended before it was judged; recovered if this wake ends quietly. */
   unjudged?: Unjudged;
 };
 
-/** A question to the owner that stays until they write, or until the agent has what it asked for. */
 export type OpenQuestion = Pick<Outcome, "line" | "replies">;
 
-/** All that an agent says when it was woken and has nothing to tell its owner. `chat-model.ts` shows none of it. */
 export const NO_REPLY = "NO_REPLY";
 
 export type Ended = {
   at: number;
-  /** The newest entry of the run, which a client must show before the owner has seen it. */
   through: number;
 };
 
-/** How an agent's last run ended, as its owner's list shows it. */
 export type Outcome = Ended & {
   owed: boolean;
   line?: string;
   needsAnswer: boolean;
-  /** No model could judge the run, so `needsAnswer` is a precaution. */
   unsure?: boolean;
-  /** What the owner is likely to answer. */
   replies: Array<string>;
-  /** The agent said nothing since this entry: an owner who had seen that has seen all there is. */
   quietSince?: number;
-  /** When to tell the owner in Slack; absent when there is nothing to tell, or it is told. */
   tellAt?: number;
   tellTries?: number;
 };
 
 export type Verdict = Pick<Outcome, "line" | "needsAnswer" | "unsure" | "replies"> & {
   title?: string;
-  /** Whether the question that was open before the run still is. */
   isStillOpen?: boolean;
-  /** Whether it only says how far work is that the agent goes on with by itself. */
   isMidway?: boolean;
 };
 
 type ModelName = { provider: string; id: string };
 
-/**
- * The small model of the maker an agent's owner chose, at the same provider, so its conversation goes to nobody new.
- * `of` begins the names of that maker's models.
- */
 // agent-default (not a user rule): 2026-12-26 — which model counts as the small one.
 export const SMALL_MODELS: ReadonlyArray<ModelName & { of: string }> = [
   { provider: "anthropic", of: "claude-", id: "claude-haiku-5-5" },
@@ -133,7 +109,6 @@ export const SMALL_MODELS: ReadonlyArray<ModelName & { of: string }> = [
   { provider: "opencode-go", of: "minimax-", id: "minimax-m3.1-flash" },
 ];
 
-/** For the message that gave the answer: the agent's settings may name another model by now. */
 export function judgeModelFor({
   provider,
   model,
@@ -142,7 +117,6 @@ export function judgeModelFor({
   return small === undefined ? undefined : { provider, id: small.id };
 }
 
-/** The user's choice for the watchdog. */
 export const LUNA: ModelName = { provider: "openai-codex", id: "gpt-6-luna" };
 
 // agent-default (not a user rule): 2026-12-26 — a verdict takes about 100 tokens; some models think first.
@@ -180,21 +154,17 @@ stillOpen: only when you get an open_question, which the agent asked its owner e
 // agent-default (not a user rule): 2027-01-02 — of 100 answers given while work went on, those longer than this were nearly all reports with something to read, some of which a small model took for a note on the way.
 const MAX_NOTE = 700;
 
-/** Added for a short answer to an event, without the parts of a report, of an agent that something will wake by itself. */
 const JUDGE_MIDWAY = `
 midway: whether the answer is only a note on the way, which its owner can skip because the agent goes on by itself and will write again. True if all it says is how far the work is: what runs, what it waits for, what it restarted, and results so far, such as how many tests pass or a fault it reported or mended on the way. False if it holds anything else that its owner would want to have read: something that is now live, confirmed, sent or booked, even if a last check is still to come; what finished research found; something to look at; anything listed for them to do or still open for them, also if it was listed before. If unsure, false.`;
 
-/** Whether an agent still has the name it was started with, which nobody chose. */
 export const isUnnamed = ({ name, task }: Pick<AgentRecord, "name" | "task">): boolean =>
   name === automaticName(task);
 
-/** Keeps what a conversation says from closing the tag it stands in. */
 const quoted = (text: string) => text.replaceAll("<", "&lt;");
 
 const firstMessage = (text: string) =>
   `<first_message>\n${quoted(head(text, MAX_JUDGED))}\n</first_message>`;
 
-/** What a model gets to name an agent as it starts. Undefined when `first` is only files, which it doesn't see. */
 export function nameContext(first: string): Context | undefined {
   return withoutLeadingMarks(first) === ""
     ? undefined
@@ -205,9 +175,7 @@ export function nameContext(first: string): Context | undefined {
 }
 
 export function judgeContext(
-  /** The conversation's first message, while the agent still has to be named after it. */
   first: string | undefined,
-  /** Undefined when nobody asked anything, as the answer is to an event. */
   asked: string | undefined,
   answer: string,
   open?: OpenQuestion,
@@ -232,7 +200,6 @@ export function judgeContext(
   };
 }
 
-/** Control characters and invisible ones, some of which make text read differently from what it is. */
 export const HIDDEN = /[\p{Cc}\p{Cf}]/gu;
 
 export function oneLine(value: unknown, most: number): string | undefined {
@@ -262,11 +229,9 @@ export function objectIn(text: string): JsonObject | undefined {
   }
 }
 
-/** The name a model gave, or undefined when it gave none. */
 export const parseTitle = (text: string): string | undefined =>
   oneLine(objectIn(text)?.["title"], NAME_LENGTH);
 
-/** Undefined when `text` is not what was asked for. */
 export function parseVerdict(text: string): Verdict | undefined {
   const value = objectIn(text);
   if (value === undefined || typeof value["needsAnswer"] !== "boolean") {
@@ -293,12 +258,10 @@ export function parseVerdict(text: string): Verdict | undefined {
   return verdict;
 }
 
-/** What the list says of an agent with open questions. */
 export function questionOf(asks: ReadonlyArray<Ask>): OpenQuestion & { unsure: boolean } {
   return { line: asksLine(asks), replies: [], unsure: false };
 }
 
-/** `outcome` with the question that was `open` before its run, unless it asks one of its own. */
 export function withOpenQuestion(outcome: Outcome, open: OpenQuestion | undefined): Outcome {
   const asks = outcome.needsAnswer && outcome.unsure !== true;
   if (open === undefined || asks) {
@@ -314,12 +277,10 @@ export function withOpenQuestion(outcome: Outcome, open: OpenQuestion | undefine
   };
 }
 
-/** Whether `answer` gives its owner nothing to read: it is `NO_REPLY`, or one emoji that shows on their message. */
 export function isQuiet(answer: string): boolean {
   return answer === NO_REPLY || reactionOf(answer) !== undefined;
 }
 
-/** What a run that `ended` came to when its `answer` was quiet: what the one before it did, or else the emoji. */
 export function quietOutcome(
   ended: Ended,
   before: Outcome | undefined,
@@ -340,7 +301,6 @@ export function quietOutcome(
       };
 }
 
-/** What to show when no model could say: the answer's own first line, and that the owner had better look. */
 export function unsureVerdict(answer: string): Verdict {
   const first = answer
     .split("\n")
@@ -356,17 +316,14 @@ export function unsureVerdict(answer: string): Verdict {
   return { needsAnswer: true, unsure: true, replies: [], ...(line !== undefined && { line }) };
 }
 
-/** Has one run judged at a time, the newest: a run that starts to be judged ends the judging of the one before. */
 export class Judging {
   #current: { askedAt: number; ended: AbortController } | undefined;
 
-  /** Stops any in-flight judgement so its completion will not trigger `done`. */
   cancel(): void {
     this.#current?.ended.abort();
     this.#current = undefined;
   }
 
-  /** False when this run is being judged already. */
   start(askedAt: number, work: (signal: AbortSignal) => Promise<void>, done: () => void): boolean {
     if (this.#current?.askedAt === askedAt) {
       return false;
@@ -393,7 +350,6 @@ const TELL_AGAIN_MS = { first: 60_000, last: 60 * 60_000 };
 
 export type AlertReceipt = { message: string; questions: Array<string> };
 
-/** The open questions a successful direct alert actually repeated, identified before sending. */
 export function alertReceipt(
   message: string,
   open: ReadonlyArray<Ask>,
@@ -411,7 +367,6 @@ export function alertReceipt(
   return { message, questions };
 }
 
-/** A different question, even one with the same headline and different options, needs its own alert. */
 export function alreadyAlerted(
   receipt: AlertReceipt | undefined,
   answer: string,
@@ -425,7 +380,6 @@ export function alreadyAlerted(
     : answer !== "" && answer === receipt.message;
 }
 
-/** When to tell the owner about a run judged `now`; undefined for one that need not reach them. */
 export function tellAt(
   run: Pick<Outcome, "owed" | "needsAnswer" | "unsure"> & {
     failed: boolean;
@@ -440,10 +394,8 @@ export function tellAt(
     : undefined;
 }
 
-/** What an ended run came to: its answer, or the inputs that got none. */
 export type RunEnd = { answer?: number; failed: ReadonlyArray<number> };
 
-/** Whether `input` was settled by this very run, rather than by one before it. */
 export function isInputOf(
   { answer, failed }: RunEnd,
   input: { id: number; status: string; answer?: number },
@@ -453,12 +405,10 @@ export function isInputOf(
     : failed.includes(input.id);
 }
 
-/** The next attempt after a transient notification failure. */
 export function retryTellAt(tries: number, now: number): number {
   return now + Math.min(TELL_AGAIN_MS.first * 2 ** tries, TELL_AGAIN_MS.last);
 }
 
-/** `outcome` after it was told, or after a try that failed. */
 export function afterTelling(outcome: Outcome, delivered: boolean, now: number): Outcome {
   const { tellAt: _, tellTries = 0, ...rest } = outcome;
   if (delivered) {
@@ -553,7 +503,6 @@ const STEPS = new Map([
   ["write", "Writing"],
 ]);
 
-/** What a tool call does, for the list while it runs. */
 export function stepOf(name: string, args: JsonObject): string {
   const given = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
   const doing = name === "bash" ? oneLine(given("doing"), MAX_LINE) : undefined;
@@ -583,20 +532,13 @@ export function stepOf(name: string, args: JsonObject): string {
 
 type Attention = Pick<AgentRecord, "status" | "pendingApprovals"> & {
   saidThrough?: number;
-  /** 0 after the owner marked it as unread. */
   seenThrough?: number;
   owed: boolean;
   needsAnswer: boolean;
-  /** It has open questions, which wait for an answer also while it works on. */
   asks: boolean;
   archived: boolean;
 };
 
-/**
- * Whether an agent said something its owner hasn't seen, and whether it waits for them. What it put to them to press
- * waits until it is settled. That its answer needs them is a model's guess, and that it failed is news: both are over
- * once they have read it, as there may be nothing they can do.
- */
 export function attentionOf({
   status,
   pendingApprovals,
@@ -629,7 +571,6 @@ export function attentionOf({
 // Slack takes 12,000 characters in such a message; a question stands at the end of a long answer.
 export const MAX_TOLD = 2500; // agent-default (not a user rule): 2026-12-26
 
-/** Why a run failed, without the JSON a model's provider wraps it in. */
 export function failureLine(text: string): string {
   const said = /"message"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text)?.[1];
   let inner: unknown = text;
@@ -641,7 +582,6 @@ export function failureLine(text: string): string {
   return oneLine(inner, MAX_LINE) ?? "for an unknown reason";
 }
 
-/** The message to the owner about a run that waits for them. */
 export function outcomeAlert(
   line: string | undefined,
   answer: string,

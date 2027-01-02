@@ -1,45 +1,34 @@
 import { jwtVerify, SignJWT } from "jose";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
-/** A port of an agent's sandbox its owner may open. */
 export type PortalRow = {
   port: number;
   title: string;
-  /** Where it opens, from `/` on. */
   path: string;
 };
 
 export type Portal = PortalRow & {
-  /** Starts the server, now and whenever it is opened while nothing listens. */
   command: string;
 };
 
 export type PortalSettings = {
-  /** Every name under it is a portal. */
   domain: string;
-  /** Where the page is, whose sign-in portals use. */
   page: string;
-  /** Signs tickets and sessions. */
   key: Uint8Array;
-  /** The service's own, which no app may be sent. */
   token: string;
 };
 
 export type PortalPlace = { agent: string; port: number };
 
-/**
- * The one name under the domain where no app ever answers. It takes tickets, as an app's service worker would see the
- * address of every page opened on the app's own name.
- */
+// No app is served on this name, so it takes the tickets: an app's service worker can read the address of every page
+// opened on the app's own name.
 const SIGN_IN = "signin";
-/** Sent to every portal, as only the domain is common to them and `SIGN_IN`; each takes its own and no app gets any. */
 const COOKIE = "__Secure-portal-";
 // agent-default (not a user rule): 2026-12-26 — how long the browser may take to follow the redirect.
 const TICKET_SECONDS = 60;
 // agent-default (not a user rule): 2026-12-26 — after it the browser goes through the page's sign-in again.
 const SESSION_SECONDS = 24 * 60 * 60;
 
-/** Undefined unless every setting is there, so that a half-configured Worker opens nothing. */
 export async function portalSettings(env: {
   PORTAL_DOMAIN: string;
   DOMAIN: string;
@@ -57,7 +46,6 @@ export async function portalSettings(env: {
   };
 }
 
-/** Whether `host` belongs to portals, so that nothing else may answer there. */
 export function isPortalHost(host: string, domain: string): boolean {
   const name = host.toLowerCase().replace(/\.$/, "");
   const parent = domain.toLowerCase();
@@ -87,7 +75,6 @@ export function portalOrigin(place: PortalPlace, domain: string): string {
   return `https://${hostOf(place, domain)}`;
 }
 
-/** `path` as a place on `origin`; its start page when it leads elsewhere. */
 function within(origin: string, path: string): URL {
   const url = URL.canParse(path, origin) ? new URL(path, origin) : undefined;
   return url?.origin === origin ? url : new URL(origin);
@@ -120,7 +107,6 @@ function sign(
 
 const cookieOf = ({ agent, port }: PortalPlace) => `${COOKIE}${agent}-${port}`;
 
-/** Trades a ticket for the session of the portal it names. */
 async function enter(
   url: URL,
   { domain, key }: PortalSettings,
@@ -192,7 +178,6 @@ async function verifyPortalToken(
   }
 }
 
-/** An address that opens the portal at `path` within a minute, for the owner's browser alone. */
 export async function entrance(
   place: PortalPlace,
   path: string,
@@ -211,7 +196,6 @@ export async function entrance(
   return url.href;
 }
 
-/** Where a browser opens one of `agent`'s portals now, and the address that asks for a sign-in. */
 export async function portalEntrance(
   agent: { id: string; portals?: Array<PortalRow> } | undefined,
   port: number,
@@ -232,14 +216,12 @@ export async function portalEntrance(
   };
 }
 
-/** `GET` on the page's host: signs the owner in to a portal and opens it. */
 export function portalSignIn(place: PortalPlace, path: string, page: string): string {
   const url = new URL(`/portal/${place.agent}/${place.port}`, page);
   url.searchParams.set("to", path);
   return url.href;
 }
 
-/** Whether a person opens or reloads a page, instead of a page asking for something. */
 export function isNavigation(request: Request): boolean {
   const mode = request.headers.get("sec-fetch-mode");
   return (
@@ -251,7 +233,7 @@ export function isNavigation(request: Request): boolean {
   );
 }
 
-/** The browser sends the session with every request, so those another site makes are refused. */
+// Browsers send the session cookie with requests that other sites make too, so those are refused.
 function isForeign(request: Request, origin: string): boolean {
   const from = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
@@ -265,10 +247,6 @@ function cookiesOf(request: Request): Array<string> {
   return (request.headers.get("cookie") ?? "").split(/;\s*/).filter((cookie) => cookie !== "");
 }
 
-/**
- * Answers a request to a portal's host: signs the browser in, or passes the owner's request to `ask`, which gets it
- * without the session and without anything about the person.
- */
 export async function answerPortal(
   request: Request,
   settings: PortalSettings | undefined,
@@ -341,20 +319,18 @@ export async function answerPortal(
   );
 }
 
-/** What the sandbox's object reads the port from; the app never sees this name. */
 const INSIDE = "http://portal.internal";
 
 export function insidePort(url: URL): number | undefined {
   return url.hostname === new URL(INSIDE).hostname ? Number(url.port || 80) : undefined;
 }
 
-/** Development servers answer to this name alone, so an app sees requests as if made on its own machine. */
+// Development servers accept requests for this host name alone.
 export const localOrigin = (port: number) => new URL(`http://localhost:${port}`).origin;
 
 const ABOUT_THE_PERSON =
   /^(?:cf-|x-forwarded-|x-real-ip$|true-client-ip$|cdn-loop$|forwarded$|proxy-authorization$)/;
 
-/** Whether an `authorization` is for this service, unlike the logins apps have themselves. */
 function isOurs(authorization: string, token: string): boolean {
   const [, given] = /^\s*bearer\s+(.*?)\s*$/i.exec(authorization) ?? [];
   return given !== undefined && (given === token || /^(?:ca|rnr|gh)_[0-9a-f]{48}$/.test(given));
@@ -391,7 +367,6 @@ function toApp(request: Request, port: number, token: string): Request {
   return new Request(new Request(inside, request), { headers, redirect: "manual" });
 }
 
-/** Lets the page, and nobody else, show the app beside the chat, with the cookies the app sets. */
 function toVisitor(response: Response, port: number, origin: string, page: string): Response {
   if (response.webSocket) {
     return response;
@@ -447,7 +422,6 @@ function leadTo(location: string, session?: string): Response {
 const escaped = (text: string) =>
   text.replaceAll(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
-/** What a portal shows when the app itself can't. */
 export function notePage(
   status: number,
   text: string,
@@ -473,7 +447,6 @@ export function notePage(
   });
 }
 
-/** What the agent asked for, or why that can't be. */
 export function parsePortal(args: JsonObject): Portal | string {
   const text = (name: string) => (typeof args[name] === "string" ? args[name].trim() : "");
   const port = typeof args["port"] === "number" ? args["port"] : Number.NaN;
