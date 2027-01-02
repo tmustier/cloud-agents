@@ -5981,6 +5981,102 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("flies the opening cloud to its home on Focus and expands through when a page has no cloud home", async () => {
+    const id = await start(ask({ question: "Ship it?" }));
+    await vi.waitFor(async () => expect((await agent(id))?.["needsYou"]).toBe("question"), WAIT);
+    const holdList = `(() => {
+      try { localStorage.clear(); } catch {}
+      new MutationObserver((_, o) => {
+        const boot = document.getElementById("boot");
+        if (boot) { boot.remove(); o.disconnect(); }
+      }).observe(document, { childList: true, subtree: true });
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
+      const original = window.fetch.bind(window);
+      window.releaseList = undefined;
+      window.fetch = (url, init) => {
+        if (String(url).split("?")[0] === "/api/list") {
+          return new Promise((resolve) => {
+            window.releaseList = () => resolve(original(url, init));
+          });
+        }
+        return original(url, init);
+      };
+    })()`;
+    const showOpening = `(() => {
+      const opening = document.getElementById("opening");
+      if (opening) {
+        opening.style.cssText = "position:fixed;inset:0;z-index:10;display:grid;place-items:center";
+        const backdrop = opening.querySelector(".opening-backdrop");
+        if (backdrop) backdrop.style.cssText = "position:fixed;inset:0;background:#171930;pointer-events:none";
+        const cloud = opening.querySelector("div");
+        if (cloud) cloud.style.cssText = "position:relative;display:grid;inline-size:132px;pointer-events:auto";
+      }
+    })()`;
+
+    // 1. Focus (with a card) + mid-squish handoff: holds off while finger is down, then flies to .hero clipped behind .focus-card.
+    const focus = await openPage("/", { width: 402, height: 780 }, holdList);
+    await focus.during(async () => {
+      await focus.page.enableTouch();
+      await focus.until(`document.querySelector("#opening path.fluff") !== null`);
+      await focus.page.run(showOpening);
+      const { value: spot } = await focus.page.run(`(() => {
+        const { left, top, width, height } = document.querySelector("#opening > div").getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(spot)) {
+        throw new Error("No opening cloud");
+      }
+      await focus.page.touch("touchStart", Number(spot["x"]), Number(spot["y"]));
+      await focus.until(`document.getElementById("opening")?.dataset.holding === ""`);
+      await focus.until(`window.releaseList !== undefined`);
+      await focus.page.run(`window.releaseList()`);
+      await focus.until(
+        `document.querySelector('.focus .hero[data-cloud-home="behind"]') !== null`,
+      );
+      expect(
+        (await focus.page.run(`"off" in (document.getElementById("opening")?.dataset ?? {})`))
+          .value,
+      ).toBe(false);
+      await focus.page.run(`(() => {
+        window.__seenOpeningFlight = { landing: false, clipped: false };
+        const obs = new MutationObserver(() => {
+          const hero = document.querySelector('.focus .hero[data-cloud-home="behind"]');
+          if (hero?.hasAttribute("data-opening-landing")) window.__seenOpeningFlight.landing = true;
+          const cloud = document.querySelector("#opening > div");
+          if (cloud?.getAnimations().some((a) => a.effect?.getKeyframes().some((k) => "clipPath" in k))) {
+            window.__seenOpeningFlight.clipped = true;
+          }
+        });
+        obs.observe(document.body, { attributes: true, subtree: true, childList: true });
+      })()`);
+      await focus.page.touch("touchEnd");
+      await focus.until(`document.getElementById("opening") === null`);
+      const seen = await focus.page.run(`window.__seenOpeningFlight`);
+      expect(seen.value).toEqual({ landing: true, clipped: true });
+    });
+
+    // 2. Settings (no cloud home): swaps backdrop for evenodd cutout SVG and expands through.
+    const settings = await openPage("/settings", { width: 402, height: 780 }, holdList);
+    await settings.during(async () => {
+      await settings.until(`document.querySelector("#opening path.fluff") !== null`);
+      await settings.page.run(showOpening);
+      await settings.page.run(`(() => {
+        window.__seenCutout = false;
+        const obs = new MutationObserver(() => {
+          if (document.querySelector('#opening path[fill-rule="evenodd"]') !== null) {
+            window.__seenCutout = true;
+          }
+        });
+        obs.observe(document.getElementById("opening"), { childList: true, subtree: true });
+      })()`);
+      await settings.until(`window.releaseList !== undefined`);
+      await settings.page.run(`window.releaseList()`);
+      await settings.until(`document.getElementById("opening") === null`);
+      expect((await settings.page.run(`window.__seenCutout`)).value).toBe(true);
+    });
+  });
+
   it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {

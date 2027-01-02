@@ -166,6 +166,14 @@ main > .place {
   border-radius: var(--round-full);
   background: var(--asks);
   box-sizing: content-box;
+  transition:
+    opacity 180ms ease-out,
+    scale 180ms ease-out;
+}
+
+.cloud-button:has([data-opening-landing]) > i {
+  opacity: 0;
+  scale: 0.3;
 }
 
 .archive {

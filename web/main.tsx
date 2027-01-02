@@ -31,8 +31,9 @@ import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
 import type { SignedOut } from "./owner.ts";
 import { Notice } from "./notice.tsx";
 import { startClouds } from "./cloud-acts.ts";
-import { ChatCover, Loading, useOpening } from "./cloud.tsx";
+import { ChatCover, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
+import { useOpening } from "./opening.ts";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { ListWrites } from "./list-writes.ts";
 import { LaterDialog } from "./later-dialog.tsx";
@@ -122,7 +123,11 @@ function LoadingView({
   children?: ReactNode;
 }) {
   return (
-    <section className={isSky ? "chat focus" : "chat"} aria-label={title}>
+    <section
+      className={isSky ? "chat focus" : "chat"}
+      aria-label={title}
+      data-loading-screen={children === undefined ? "" : undefined}
+    >
       <header className="bar">
         <button
           type="button"
@@ -515,11 +520,14 @@ function Page() {
   if (under !== "focus" && focusAt !== undefined) {
     setFocusAt(undefined);
   }
+  const [isFocusOpen, setFocusOpen] = useState(false);
+  const markFocusOpen = useCallback(() => setFocusOpen(true), []);
   const isReady = agents !== undefined || problem !== undefined;
   const keepList = useListNeeded(!narrow || (under === "threads" && isReady));
   const isOver = shown === undefined;
   const isInside = shown !== "threads";
-  useOpening(isReady);
+  const waitingForFocus = under === "focus" && !isOver && agents !== undefined && !isFocusOpen;
+  useOpening(isReady && !waitingForFocus);
   const hasAgents = agents !== undefined;
   useEffect(() => {
     if (hasAgents && navigator.serviceWorker?.controller !== null) {
@@ -578,6 +586,7 @@ function Page() {
             problem={problem}
             isShown={!isOver}
             isReady={agents !== undefined}
+            onOpen={markFocusOpen}
             onLook={setFocusAt}
             dismiss={dismiss}
             beginReply={beginReply}

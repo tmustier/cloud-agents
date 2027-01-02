@@ -13,7 +13,7 @@ test("the line around the cloud ends where the cloud does, however wide it is", 
 });
 
 test("the picture that opens the app is the same cloud", () => {
-  const picture = readFileSync(join(import.meta.dirname, "../web/opening.svg"), "utf8");
-  expect(picture).toContain(`d="${fluffOf(EDGE)}"`);
-  expect(picture).toContain(`stroke-width="${EDGE}"`);
+  const html = readFileSync(join(import.meta.dirname, "../index.html"), "utf8");
+  expect(html).toContain(`d="${fluffOf(EDGE)}"`);
+  expect(html).toContain(`stroke-width="${EDGE}"`);
 });

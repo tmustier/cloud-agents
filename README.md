@@ -263,6 +263,7 @@ Read [SECURITY.md](SECURITY.md) and [docs/guide/credentials-and-egress.md](docs/
 
 - **[Sven Schnieders](https://github.com/svensvx)** ([`pi-roam-modern-design`](https://github.com/svensvx/pi-roam-modern-design), [`pi-roam-plugins`](https://github.com/svensvx/pi-roam-plugins)) — inspiration for the calmer single-line agent list, lettered/numbered interactive question cards with Skip, and live ticked-off agent plans.
 - **[Steve Ruiz](https://gist.github.com/steveruizok/83ae5c53f2784ebf8f5fe0a3fb94480f)** — the outside-in `product-description` specification and bug-triage method used under `docs/product-description/`.
+- **[Rex](https://www.superlogical.com/rex)** by **[Superlogical](https://www.superlogical.com)** — inspiration for the launch-screen punch-through reveal when opening directly onto a page with no cloud home.
 - **Amp**, **Capy**, **Grok Bot**, **Linear**, **Superhuman**, and **Things** — inspiration across single-decision Focus triage, concise turn summaries, keyboard-first inbox flows, snoozing ("Later"), and cloud-agent workflows.
 - **Dex Horthy, Vaibhav Gupta & Oskar Wickström** (property-based UI testing with Bombadil) and **Gregg Berry** (structured agent self-reporting for bugs and missing capabilities).
 

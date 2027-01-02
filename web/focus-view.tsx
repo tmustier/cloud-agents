@@ -149,6 +149,7 @@ function FocusViewScreen({
   problem,
   isShown,
   isReady,
+  onOpen,
   onLook,
   dismiss,
   beginReply,
@@ -164,6 +165,7 @@ function FocusViewScreen({
   problem: Problem | undefined;
   isShown: boolean;
   isReady: boolean;
+  onOpen?: () => void;
   onLook: (key: string | undefined) => void;
   dismiss: (key: string, isGone?: boolean) => void;
   beginReply: BeginReply;
@@ -198,6 +200,11 @@ function FocusViewScreen({
     item !== undefined && hasBrief(item) ? item.agent : undefined,
     isReady,
   );
+  useEffect(() => {
+    if (isOpen) {
+      onOpen?.();
+    }
+  }, [isOpen, onOpen]);
   const cards = useCards(isOpen ? item : undefined);
   const going = useRef<Way>(undefined);
   const hasBefore = at > 0;

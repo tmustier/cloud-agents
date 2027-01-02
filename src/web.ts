@@ -51,7 +51,7 @@ const cacheOf = (path: string): string =>
       ? LOGO_CACHE
       : "no-store";
 
-export const FIRST_SCRIPT = "sha256-UOVfaDsYiAlIBvYYj2aFQOxRdqMTJo+8+JOm28Wmqj4=";
+export const FIRST_SCRIPT = "sha256-IaSqKITpTev+cL24SjO41aY948S6yLfr94Bpi54TUus=";
 
 const PAGE_HEADERS = {
   "content-security-policy": [

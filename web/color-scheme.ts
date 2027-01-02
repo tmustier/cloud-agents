@@ -12,7 +12,7 @@ export function appearanceNow(): Appearance {
   return kept === "light" || kept === "dark" ? kept : "system";
 }
 
-function colorSchemeNow(): ColorScheme {
+export function colorSchemeNow(): ColorScheme {
   const appearance = appearanceNow();
   return appearance === "system" ? (darkDevice.matches ? "dark" : "light") : appearance;
 }

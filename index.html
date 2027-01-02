@@ -164,6 +164,8 @@
           press = undefined;
           cur.over.abort();
           const p = parts();
+          if (p) delete p.opening.dataset.holding;
+          document.dispatchEvent(new Event("opening-release"));
           if (!p || "off" in p.opening.dataset) {
             stop(true);
             return;
@@ -229,6 +231,7 @@
           };
           charge = Math.max(charge, 0.04);
           p.opening.dataset.squish = "";
+          p.opening.dataset.holding = "";
           window.addEventListener("pointermove", onMove, { signal: over.signal, passive: true });
           window.addEventListener("pointerup", onUp, { signal: over.signal });
           window.addEventListener("pointercancel", onUp, { signal: over.signal });
@@ -238,11 +241,18 @@
           press?.over.abort();
           press = undefined;
           clearTimeout(gladTimer);
+          if (frame !== undefined) {
+            cancelAnimationFrame(frame);
+            frame = undefined;
+          }
           for (const ring of rings) ring.remove();
           rings.clear();
           const p = parts();
-          rest(keepGlad && active);
-          if (keepGlad && active && p) setMood(p.cloud, "glad");
+          if (p) {
+            delete p.opening.dataset.squish;
+            delete p.opening.dataset.holding;
+            if (keepGlad && active) setMood(p.cloud, "glad");
+          }
           document.removeEventListener("pointerdown", onDown);
           document.removeEventListener("opening-off", onOff);
         };
@@ -284,11 +294,17 @@
           inset: 0;
           display: grid;
           place-items: center;
-          background: #171930;
           color-scheme: dark;
           pointer-events: none;
         }
+        #opening > .opening-backdrop {
+          position: fixed;
+          inset: 0;
+          background: #171930;
+          pointer-events: none;
+        }
         #opening > div {
+          position: relative;
           grid-area: 1 / 1;
           display: grid;
           inline-size: 132px;
@@ -301,11 +317,15 @@
           cursor: pointer;
           -webkit-tap-highlight-color: transparent;
         }
-        #opening :is(img, svg) {
+        #opening svg {
           grid-area: 1 / 1;
           inline-size: 100%;
           block-size: auto;
+          overflow: visible;
           pointer-events: none;
+        }
+        #opening .look {
+          translate: 6px -2px;
         }
       }
     </style>
@@ -313,15 +333,25 @@
   <body data-text-context="ui">
     <div id="root"></div>
     <div id="opening" aria-hidden="true">
+      <span class="opening-backdrop"></span>
       <div>
-        <img src="/web/opening.svg?inline" width="132" height="112" decoding="sync" alt="" />
-        <svg viewBox="15 19 71 60">
-          <g class="blink" fill="var(--cloud-eyes)">
-            <ellipse cx="46" cy="46" rx="5.6" ry="6.8" />
-            <ellipse cx="66" cy="46" rx="5.6" ry="6.8" />
-            <g fill="var(--cloud)">
-              <circle cx="47.8" cy="43.5" r="2" />
-              <circle cx="67.8" cy="43.5" r="2" />
+        <svg viewBox="15 19 71 60" width="132" height="112">
+          <path
+            class="fluff"
+            fill="#f6d9c9"
+            stroke="#f6d9c9"
+            stroke-width="5"
+            paint-order="stroke"
+            d="M50 51m-18.50 0a18.50 18.50 0 1 0 37 0a18.50 18.50 0 1 0 -37 0ZM57 33m-11.50 0a11.50 11.50 0 1 0 23 0a11.50 11.50 0 1 0 -23 0ZM73 46m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM66 63m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM43 66m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM28 53m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM37 36m-11.00 0a11.00 11.00 0 1 0 22 0a11.00 11.00 0 1 0 -22 0Z"
+          />
+          <g class="look">
+            <g class="blink" fill="var(--cloud-eyes)">
+              <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
+              <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
+              <g fill="var(--cloud)">
+                <circle cx="41.8" cy="45.5" r="2" />
+                <circle cx="61.8" cy="45.5" r="2" />
+              </g>
             </g>
           </g>
           <path

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
-import { EDGE, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
+import { EDGE, OUTLINE, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { useJustCounted, useReducedMotion } from "./hooks.ts";
@@ -84,8 +84,6 @@ const FACES: Record<Exclude<Pose, "asks">, string> = {
   retrying: "M33 49h12M55 49h12",
   waiting: "M32 47q7 9 14 0M54 47q7 9 14 0",
 };
-const OUTLINE =
-  "M45.3 25.3A14 14 0 0 1 71.0 33.2A13 13 0 0 1 78.0 58.0A13 13 0 0 1 55.3 70.3A13 13 0 0 1 30.0 65.8A13 13 0 0 1 24.3 40.5A13.5 13.5 0 0 1 45.3 25.3Z";
 
 export function PosingCloud({ pose }: { pose: Pose }) {
   if (pose === "compacting") {
@@ -546,22 +544,4 @@ export function SunnyCloud() {
       <Cloud mood="glad" />
     </div>
   );
-}
-
-export function useOpening(isReady: boolean): void {
-  useEffect(() => {
-    const opening = document.querySelector<HTMLElement>("#opening");
-    if (!isReady || opening === null) {
-      return;
-    }
-    document.dispatchEvent(new Event("opening-off"));
-    opening.dataset["off"] = "";
-    void Promise.allSettled(
-      opening
-        .getAnimations({ subtree: true })
-        .flatMap((one) =>
-          one.effect?.getComputedTiming().iterations === Infinity ? [] : [one.finished],
-        ),
-    ).then(() => opening.remove());
-  }, [isReady]);
 }

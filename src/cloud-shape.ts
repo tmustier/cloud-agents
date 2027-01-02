@@ -11,6 +11,9 @@ export const PUFFS_OF_CLOUD = [HEART, ...PUFFS];
 export const EDGE = 5;
 export const SMALL_EDGE = 9;
 export const FOOT_Y = 79;
+/** Single-contour perimeter around the cloud puffs, for outlines and cutouts. */
+export const OUTLINE =
+  "M45.3 25.3A14 14 0 0 1 71.0 33.2A13 13 0 0 1 78.0 58.0A13 13 0 0 1 55.3 70.3A13 13 0 0 1 30.0 65.8A13 13 0 0 1 24.3 40.5A13.5 13.5 0 0 1 45.3 25.3Z";
 
 export function fluffOf(
   edge: number,
