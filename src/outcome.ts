@@ -8,6 +8,7 @@ import { reactionOf } from "../clients/pi-roam/shared/reaction.ts";
 import { asksLine } from "../clients/pi-roam/shared/whose-move.ts";
 import { asksText } from "./asks.ts";
 import type { Ask } from "./asks.ts";
+import { handBackOf } from "../clients/pi-roam/shared/hand-back.ts";
 import { isJsonObject } from "./parse.ts";
 import type { AgentRecord } from "./protocol.ts";
 import { pushedWords } from "./web-push.ts";
@@ -179,9 +180,9 @@ stillOpen: only when you get an open_question, which the agent asked its owner e
 // agent-default (not a user rule): 2027-01-02 — of 100 answers given while work went on, those longer than this were nearly all reports with something to read, some of which a small model took for a note on the way.
 const MAX_NOTE = 700;
 
-/** Added for a short answer of an agent that something will wake by itself. */
+/** Added for a short answer to an event, without the parts of a report, of an agent that something will wake by itself. */
 const JUDGE_MIDWAY = `
-midway: whether the answer is only a note on the way, which its owner can skip because the agent goes on by itself and will write again. True if all it says is how far the work is: what runs, what it waits for, what it restarted, and results so far, such as how many tests pass or a fault it reported or mended on the way. False if it holds anything its owner would miss without it: the account of a change, a decision or research that is finished, even when its release or a last check still runs; something that is live, confirmed, sent or booked; something to look at; something left for them to do, also when they were told before. False as well if it answers a last_message: it says what was changed, decided or handed on as they asked, or whether something they did has worked. An answer with parts such as "Chose for you", "Checked" or "Left open" is such an account. If unsure, false.`;
+midway: whether the answer is only a note on the way, which its owner can skip because the agent goes on by itself and will write again. True if all it says is how far the work is: what runs, what it waits for, what it restarted, and results so far, such as how many tests pass or a fault it reported or mended on the way. False if it holds anything else that its owner would want to have read: something that is now live, confirmed, sent or booked, even if a last check is still to come; what finished research found; something to look at; anything listed for them to do or still open for them, also if it was listed before. If unsure, false.`;
 
 /** Whether an agent still has the name it was started with, which nobody chose. */
 export const isUnnamed = ({ name, task }: Pick<AgentRecord, "name" | "task">): boolean =>
@@ -531,7 +532,11 @@ export async function judge(
   if (complete === undefined) {
     return unsureVerdict(answer);
   }
-  const mayBeNote = goesOn === true && answer.length <= MAX_NOTE;
+  const mayBeNote =
+    goesOn === true &&
+    asked === undefined &&
+    answer.length <= MAX_NOTE &&
+    (handBackOf(answer)?.proof ?? []).length === 0;
   try {
     const verdict = parseVerdict(
       textOf(await complete(judgeContext(first, asked, answer, open, mayBeNote))),

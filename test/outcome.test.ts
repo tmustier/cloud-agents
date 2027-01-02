@@ -126,26 +126,29 @@ describe("judging a run", () => {
     expect(verdictWith({ replies: ["Yes, I'll release it"] })?.replies).toEqual([]);
   });
 
-  it("asks whether a short answer is only a note on the way, of an agent that goes on by itself", async () => {
-    const asked: Array<string> = [];
-    const verdict = async (answer: string, goesOn: boolean, needsAnswer = false) =>
-      await judge(
+  it("asks whether an answer is only a note on the way when an event woke an agent that goes on by itself", async () => {
+    const note = "S3 is still running.";
+    const judged = async (
+      answer: string,
+      more: { goesOn?: boolean; asked?: string; needsAnswer?: boolean } = {},
+    ) => {
+      const { goesOn = true, asked, needsAnswer = false } = more;
+      let prompt = "";
+      const { isMidway } = await judge(
         async (context) => {
-          asked.push(context.systemPrompt ?? "");
+          prompt = context.systemPrompt ?? "";
           return said(JSON.stringify({ needsAnswer, status: "Tests run", midway: true }));
         },
-        { ...EXCHANGE, answer, goesOn },
+        { asked, answer, goesOn },
       );
-    expect((await verdict("S3 is still running.", true)).isMidway).toBe(true);
-    expect((await verdict("S3 is still running. Merge?", true, true)).isMidway).toBeUndefined();
-    await verdict("S3 is still running.", false);
-    await verdict("What I changed. ".repeat(100), true);
-    expect(asked.map((prompt) => prompt.includes('"midway": boolean'))).toEqual([
-      true,
-      true,
-      false,
-      false,
-    ]);
+      return { isAsked: prompt.includes('"midway": boolean'), isMidway };
+    };
+    expect(await judged(note)).toEqual({ isAsked: true, isMidway: true });
+    expect((await judged(`${note} Merge?`, { needsAnswer: true })).isMidway).toBeUndefined();
+    expect((await judged(note, { goesOn: false })).isAsked).toBe(false);
+    expect((await judged(note, { asked: "Is it done?" })).isAsked).toBe(false);
+    expect((await judged("What I changed. ".repeat(100))).isAsked).toBe(false);
+    expect((await judged("It is live.\n\n**Checked:** every suite")).isAsked).toBe(false);
   });
 
   it("keeps the status on one short line", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { handBackOf, leadOf } from "../web/hand-back.ts";
+import { handBackOf, leadOf } from "../clients/pi-roam/shared/hand-back.ts";
 
 describe("an answer that hands back work", () => {
   it("is its result, the proof line by line, and the rest under its parts' names", () => {

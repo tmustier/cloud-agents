@@ -37,7 +37,7 @@ The reader’s own messages need no name. The other person’s name appears even
 
 **Agent mentions in prose.** In rendered answers, agent IDs (full UUIDs or 8-character prefixes) appearing in prose, inline code or `/a/<id>` links are recognised and turned into clickable agent chips showing that agent’s name and status without altering Markdown links or code blocks (`web/agent-mentions.tsx`). Links pointing to local files on the agent’s machine render as plain text with the tooltip `"A file on the agent’s own machine"`.
 
-Source: `web/chat-rows.tsx` (`ChatRow`, `Said`, `AnswerRow`, `HandBackAnswer`), `web/agent-mentions.tsx`, `web/hand-back.ts`, `web/read-aloud.tsx`, `clients/pi-roam/shared/chat-model.ts`, `web/chat.tsx`.
+Source: `web/chat-rows.tsx` (`ChatRow`, `Said`, `AnswerRow`, `HandBackAnswer`), `web/agent-mentions.tsx`, `clients/pi-roam/shared/hand-back.ts`, `web/read-aloud.tsx`, `clients/pi-roam/shared/chat-model.ts`, `web/chat.tsx`.
 
 ### A call's eight statuses
 
