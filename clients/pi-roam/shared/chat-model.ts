@@ -493,7 +493,8 @@ function withLive(rows: Row[], waiting: ReadonlyMap<string, string>, live: Timel
 		for (const [index, row] of rows.entries()) {
 			if (row.kind !== "call" || waiting.get(row.callId) !== row.key) continue;
 			const tool = tools.get(row.callId);
-			if (tool) rows[index] = callRow(row.key, row, row.arguments, undefined, tool, row.clippedIn, row.briefIn ?? []);
+			if (tool)
+				rows[index] = callRow(row.key, row, row.arguments, undefined, tool, row.clippedIn, row.briefIn ?? []);
 		}
 	}
 	live.partial.forEach((part, index) => {

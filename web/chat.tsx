@@ -155,6 +155,8 @@ import {
   onViewportJumpSettled,
   onViewportLeadingAsk,
   onViewportLeaveAsk,
+  onViewportClosed,
+  onViewportOpened,
   onViewportResizeNearEnd,
   onViewportScroll,
   sameViewportMode,
@@ -190,6 +192,7 @@ import { lastPlace } from "./places.ts";
 import { PinnedPlan } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
+import { elementOf } from "./swipe.ts";
 import { StepDetails, StepDetailsContext } from "./step-details.ts";
 import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
@@ -1757,6 +1760,12 @@ export function Chat({
           <div
             ref={content}
             className="rows"
+            onClick={(event) => {
+              const fold = elementOf(event.target)?.closest("summary")?.closest("details");
+              if (fold && !event.defaultPrevented) {
+                setViewport((fold.open ? onViewportClosed : onViewportOpened)(viewportRef.current));
+              }
+            }}
             data-cover={isCovered ? "" : undefined}
             data-sizing={sizing && !isCovered ? "" : undefined}
             inert={sizing && !isCovered}

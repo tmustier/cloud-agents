@@ -5,6 +5,8 @@ export type Screen = {
   from?: string;
   /** Run in the page once there, to open what lies over it. */
   open?: string;
+  /** What `open` opens takes room in the page, and moves what is below it. */
+  isInPage?: true;
   /** What must actually be in view once it has settled. */
   shows?: string;
   /** Written in it once it was seen empty, as it then goes away when it is left. */
@@ -69,6 +71,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
     name: "Chat with its steps shown",
     path: "/a/pull",
     open: press("Worked for"),
+    isInPage: true,
     shows: ".step-fold",
   },
   { name: "Chat with a long history", path: "/a/long", shows: "#m600-0" },

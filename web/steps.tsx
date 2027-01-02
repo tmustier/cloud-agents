@@ -54,14 +54,25 @@ export function didWords(steps: ReadonlyArray<Step>): string {
   return said === "" ? "Thought" : said.charAt(0).toUpperCase() + said.slice(1);
 }
 
-/** What steps came to, for the line that sums them up. */
-export function Landed({ steps, leads = false }: { steps: ReadonlyArray<Step>; leads?: boolean }) {
+/** What steps came to, after the time they took. */
+export function Landed({ steps }: { steps: ReadonlyArray<Step> }) {
   const landed = useMemo(() => landedIn(steps), [steps]);
   return landed === undefined ? null : (
     <>
-      {!leads && " · "}
-      <Outcomes outcomes={[landed]} leads={leads} />
-      {leads && " · "}
+      {" · "}
+      <Outcomes outcomes={[landed]} />
+    </>
+  );
+}
+
+function Summary({ steps }: { steps: ReadonlyArray<Step> }) {
+  const landed = useMemo(() => landedIn(steps), [steps]);
+  const did = didWords(steps);
+  return landed === undefined ? (
+    did
+  ) : (
+    <>
+      <Outcomes outcomes={[landed]} leads /> · {did.charAt(0).toLowerCase() + did.slice(1)}
     </>
   );
 }
@@ -99,12 +110,7 @@ export function StepsRow({
       <div className="steps-row">
         {isSummed && (
           <Fold
-            title={
-              <>
-                <Landed steps={steps} leads />
-                {didWords(steps)}
-              </>
-            }
+            title={<Summary steps={steps} />}
             note={failed > 0 && <span className="failed">{failed} failed</span>}
           >
             <Trace agent={agent} lines={lines} readsAhead={!going} />
@@ -218,6 +224,7 @@ const Line = memo(function Line({
       state={stateOf(first)}
       isBusy={isNow && first.status !== "parked" && isGoing(first)}
       words={line.kind === "reads" ? <ReadsWords calls={calls} /> : <CallWords call={first} />}
+      opened={line.kind === "reads" ? undefined : <CallWords call={first} linked />}
       note={isOne ? <CallNote call={first} isNow={isNow} /> : <ManyNote line={line} />}
     >
       {isOne ? (

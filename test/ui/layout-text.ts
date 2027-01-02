@@ -109,6 +109,10 @@ export function checkText(): Array<string> {
             left = Math.max(left, b.left);
             right = Math.min(right, b.right);
           }
+          // What a step has no room for wraps to a second row, which is out of sight.
+          if (box.matches(".step-fold > summary > .words") && top >= b.bottom - MARGIN) {
+            break;
+          }
           if (
             !yFree &&
             !down &&

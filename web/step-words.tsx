@@ -43,13 +43,15 @@ function connectorTool(name: string): { connector: string; tool: string } | unde
 
 const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 
-/** What steps provably did. `leads` when a line begins with it. */
+/** What steps provably did. `leads` when a line begins with it, `linked` when a press on it opens what it names. */
 export const Outcomes = ({
   outcomes,
   leads = false,
+  linked = false,
 }: {
   outcomes: ReadonlyArray<StepOutcome>;
   leads?: boolean;
+  linked?: boolean;
 }) =>
   outcomes.map(({ verb, data, tone }, index) => (
     <b key={index} className="outcome" data-tone={tone}>
@@ -58,7 +60,7 @@ export const Outcomes = ({
       {data.map(({ text, href }, at) => (
         <span key={at}>
           {at > 0 && ", "}
-          {href === undefined ? (
+          {href === undefined || !linked ? (
             text
           ) : (
             <a href={href} target="_blank" rel="noreferrer">
@@ -120,14 +122,31 @@ function special(call: Call): string | undefined {
   return undefined;
 }
 
-export function CallWords({ call }: { call: Call }) {
+/** Several values, such as the recipients of an email, come as a JSON list. */
+function unlisted(text: string): string {
+  if (!text.startsWith("[")) {
+    return text;
+  }
+  try {
+    const list: unknown = JSON.parse(text);
+    return Array.isArray(list) && list.every((one) => typeof one === "string")
+      ? list.join(", ")
+      : text;
+  } catch {
+    return text;
+  }
+}
+
+export function CallWords({ call, linked = false }: { call: Call; linked?: boolean }) {
   const { name, arguments: args, facts } = call;
   if (name === "bash") {
     const command = args["command"] ?? "";
     const { doing } = args;
     return (
       <>
-        {facts?.outcomes !== undefined && <Outcomes outcomes={facts.outcomes} leads />}
+        {facts?.outcomes !== undefined && (
+          <Outcomes outcomes={facts.outcomes} leads linked={linked} />
+        )}
         {doing !== undefined && doing !== "" && <b className="doing">{doing}</b>}
         {command !== "" && <Command command={command} />}
       </>
@@ -140,8 +159,9 @@ export function CallWords({ call }: { call: Call }) {
   const verb = TOOLS.get(name)?.[isGoing(call) ? 0 : 1];
   const path = pathOf(call);
   const from = connectorTool(name);
-  const about =
-    name === "agent_start" || name === "send_file" ? args["name"] || gist(args) : gist(args);
+  const about = unlisted(
+    name === "agent_start" || name === "send_file" ? args["name"] || gist(args) : gist(args),
+  );
   return (
     <>
       <b>

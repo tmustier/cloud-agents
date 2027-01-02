@@ -51,7 +51,7 @@ import { ours } from "../scripts/shard.ts";
 import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { chromeAddress, closeChrome, closeChromePages, openInChrome } from "./chrome.ts";
-import type { PageSetup } from "./chrome.ts";
+import type { ChromePage, PageSetup } from "./chrome.ts";
 import { SLACK_SECRET, slackMention } from "./slack-event.ts";
 import { parseQueryResult } from "../src/session-query.ts";
 import { assertConforms } from "./conform.ts";
@@ -60,6 +60,15 @@ const objectsIn = (json: unknown, name: string): Array<JsonObject> => {
   const list = isJsonObject(json) ? json[name] : undefined;
   return Array.isArray(list) ? list.filter(isJsonObject) : [];
 };
+
+const topOf = async (page: Pick<ChromePage, "run">, selector: string): Promise<number> =>
+  Number(
+    (
+      await page.run(
+        `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top`,
+      )
+    ).value,
+  );
 
 const resultIn = (snapshot: unknown): JsonObject | undefined =>
   objectsIn(snapshot, "entries")
@@ -9619,16 +9628,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(resultIn(full)?.["text"]).toContain("the end");
       expect(JSON.stringify(brief).length).toBeLessThan(JSON.stringify(full).length - 7000);
 
-      const chat = await openPage(`/a/${id}`, { width: 402, height: 780 });
+      const chat = await openPage(`/a/${id}`, { width: 402, height: 500 });
       await chat.during(async () => {
         const step = `document.querySelector(".step-fold")`;
-        await chat.until(`document.querySelector(".fold > summary") !== null`);
-        await chat.press(".fold > summary");
-        await chat.until(`${step}?.innerText.includes("Counting a long way") === true`);
-        await chat.press(".step-fold > summary");
-        await chat.until(
-          `${step}.querySelector(".output")?.textContent.includes("the end") === true`,
-        );
+        for (const [pressed, shown] of [
+          [".fold > summary", `${step}?.innerText.includes("Counting a long way") === true`],
+          [
+            ".step-fold > summary",
+            `${step}.querySelector(".output")?.textContent.includes("the end") === true`,
+          ],
+        ] as const) {
+          await chat.until(`document.querySelector(${JSON.stringify(pressed)}) !== null`);
+          const before = await topOf(chat.page, pressed);
+          await chat.press(pressed);
+          await chat.until(shown);
+          expect(Math.abs((await topOf(chat.page, pressed)) - before)).toBeLessThanOrEqual(1);
+        }
       });
     });
   });
@@ -10762,7 +10777,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await until("window.links.length >= 2");
       expect((await page.run("window.links[1]")).value).toEqual(
-        (await page.run("({deltas:'1',...window.expected})")).value,
+        (await page.run("({deltas:'1',steps:'brief',...window.expected})")).value,
       );
       await until(
         `document.querySelector(".chat")?.innerText.split(${JSON.stringify(answer)}).length === 2`,
@@ -11244,7 +11259,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         false,
       ]);
       const cursor = await page.run(`({
-        deltas: "1", after: String(before.entries.at(-1).id), revision: before.revision
+        deltas: "1", steps: "brief", after: String(before.entries.at(-1).id), revision: before.revision
       })`);
       expect((await page.run("streams[1].cursor")).value).toEqual(cursor.value);
       expect((await page.run(`keptAnswer.isConnected && drafts.length === 1`)).value).toBe(true);

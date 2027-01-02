@@ -3,8 +3,8 @@ import { openInChrome } from "../chrome.ts";
 import { fc } from "../property.ts";
 import { SCREENS } from "./screens.ts";
 
-const dialogs = SCREENS.flatMap(({ name, path, open, shows }) =>
-  open === undefined || shows === undefined ? [] : [{ name, path, open, shows }],
+const dialogs = SCREENS.flatMap(({ name, path, open, shows, isInPage }) =>
+  open === undefined || shows === undefined || isInPage ? [] : [{ name, path, open, shows }],
 );
 const trip = fc.record({
   // agent-default (not a user rule): 2026-12-30 — start partway down a phone's schedule, return with room for two panes.

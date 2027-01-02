@@ -6701,6 +6701,11 @@ img[data-awaited] {
   text-overflow: ellipsis;
 }
 
+/* The typewriter face sits lower in its line, which would push the words beside it below the time at the end. */
+.step-fold .words > :is(.command, .place, .places) {
+  margin-block-start: -3px;
+}
+
 .step-fold .words > :is(.command, .place, .outcome ~ .doing) {
   flex: 1 1 12ch;
   max-inline-size: max-content;
@@ -12317,6 +12322,14 @@ fieldset.does {
     content: "";
   }
 
+  .step-fold > summary {
+    padding-block: 6px;
+  }
+
+  .fold[open] > summary {
+    padding-block-end: 12px;
+  }
+
   .fold > summary,
   .aside.opens,
   .notifications-offer button[data-hierarchy],
@@ -12335,6 +12348,10 @@ fieldset.does {
     position: absolute;
     inset: -6px 0;
     content: "";
+  }
+
+  .fold[open] > summary::after {
+    inset-block-end: 0;
   }
 
   .approval-rest > a::after,

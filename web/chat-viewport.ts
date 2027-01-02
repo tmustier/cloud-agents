@@ -1,7 +1,7 @@
 export type ChatViewportMode =
   | { readonly kind: "following"; readonly atAsk: boolean }
   | { readonly kind: "holding"; readonly showToEnd: boolean }
-  | { readonly kind: "reading"; readonly showToEnd: boolean }
+  | { readonly kind: "reading"; readonly showToEnd: boolean; readonly opened?: true }
   | { readonly kind: "jumping"; readonly target: string };
 
 export const FOLLOWING_END: ChatViewportMode = { kind: "following", atAsk: false };
@@ -49,7 +49,7 @@ export function sameViewportMode(a: ChatViewportMode, b: ChatViewportMode): bool
     case "holding":
       return b.kind === "holding" && a.showToEnd === b.showToEnd;
     case "reading":
-      return b.kind === "reading" && a.showToEnd === b.showToEnd;
+      return b.kind === "reading" && a.showToEnd === b.showToEnd && a.opened === b.opened;
     case "jumping":
       return b.kind === "jumping" && a.target === b.target;
   }
@@ -96,6 +96,9 @@ export function onViewportResizeNearEnd(
   mode: ChatViewportMode,
   nearEnd: boolean,
 ): ChatViewportMode {
+  if (mode.kind === "reading" && mode.opened) {
+    return { ...mode, showToEnd: !nearEnd };
+  }
   if (mode.kind === "reading" && nearEnd) {
     return FOLLOWING_END;
   }
@@ -104,6 +107,16 @@ export function onViewportResizeNearEnd(
 
 export function onViewportJumpSettled(found: boolean): ChatViewportMode {
   return found ? { kind: "reading", showToEnd: false } : FOLLOWING_END;
+}
+
+/** What was pressed to open it stays under the finger, however much appears below it and when. */
+export function onViewportOpened(mode: ChatViewportMode): ChatViewportMode {
+  return { kind: "reading", showToEnd: isAwayMode(mode), opened: true };
+}
+
+/** What closes can bring the end back into view, which is followed again then. */
+export function onViewportClosed(mode: ChatViewportMode): ChatViewportMode {
+  return mode.kind === "reading" ? detachViewport(mode.showToEnd) : mode;
 }
 
 export function detachViewport(showToEnd = false): ChatViewportMode {

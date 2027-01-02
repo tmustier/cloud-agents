@@ -23,6 +23,8 @@ import {
   onViewportJumpSettled,
   onViewportLeadingAsk,
   onViewportLeaveAsk,
+  onViewportClosed,
+  onViewportOpened,
   onViewportResizeNearEnd,
   onViewportScroll,
 } from "../web/chat-viewport.ts";
@@ -349,6 +351,7 @@ describe("ChatViewportMode", () => {
       fc.record({ op: fc.constant("jumpSettled" as const), found: fc.boolean() }),
       fc.record({ op: fc.constant("detach" as const), showToEnd: fc.boolean() }),
       fc.record({ op: fc.constant("toEnd" as const) }),
+      fc.record({ op: fc.constantFrom("opened" as const, "closed" as const) }),
       fc.record({ op: fc.constant("hold" as const), showToEnd: fc.boolean() }),
     );
 
@@ -394,6 +397,12 @@ describe("ChatViewportMode", () => {
               case "detach":
                 mode = detachViewport(ev.showToEnd);
                 break;
+              case "opened":
+                mode = onViewportOpened(mode);
+                break;
+              case "closed":
+                mode = onViewportClosed(mode);
+                break;
               case "toEnd":
                 mode = FOLLOWING_END;
                 break;
@@ -412,6 +421,16 @@ describe("ChatViewportMode", () => {
     expect(onViewportScroll(held, { ...scrolled, nearEnd: true })).toEqual(FOLLOWING_END);
     expect(onViewportLeaveAsk(held, false)).toBe(held);
     expect(onViewportResizeNearEnd(held, true)).toBe(held);
+  });
+
+  it("stays at what was opened while it grows, until its reader scrolls to the end or closes it", () => {
+    const opened = onViewportOpened(FOLLOWING_END);
+    const grown = onViewportResizeNearEnd(onViewportResizeNearEnd(opened, true), false);
+    expect(opened).toMatchObject({ kind: "reading", showToEnd: false });
+    expect(grown).toMatchObject({ kind: "reading", showToEnd: true });
+    const atEnd = { nearEnd: true, wentUp: false, showsQuestionButtons: false };
+    expect(onViewportScroll(grown, atEnd)).toEqual(FOLLOWING_END);
+    expect(onViewportResizeNearEnd(onViewportClosed(grown), true)).toEqual(FOLLOWING_END);
   });
 
   it("detaches from ask-framing cleanly on user interaction", () => {

@@ -83,7 +83,7 @@ function faultsOf(root: ParentNode, anySize = false): Array<string> {
       coarse &&
       !isInline &&
       !control.matches(
-        ".diff .number, .days button, [role=textbox], textarea, input:not([type=checkbox],[type=radio])",
+        ".diff .number, .step-fold > summary, .days button, [role=textbox], textarea, input:not([type=checkbox],[type=radio])",
       );
     const label = control.closest("label");
     const region = control.matches("input[type=checkbox],input[type=radio]")

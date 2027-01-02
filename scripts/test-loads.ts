@@ -29,7 +29,7 @@ const goTo = (page: ChromePage, path: string) =>
 type Visit = "first" | "again" | "reopened";
 
 async function visits(
-  { from = "/archive", path, open, shows: expected }: Screen,
+  { from = "/archive", path, open, isInPage, shows: expected }: Screen,
   size: typeof PHONE,
   order: number,
 ): Promise<Array<[Visit, Seen]>> {
@@ -42,7 +42,11 @@ async function visits(
   const shows = async (): Promise<Seen> => {
     if (open !== undefined) {
       await seen(page);
-      await page.run(`window.watching.begin(); ${open}`);
+      await page.run(
+        isInPage
+          ? `(async () => { await ${open}; window.watching.begin(); })()`
+          : `window.watching.begin(); ${open}`,
+      );
     }
     return seen(page, expected);
   };

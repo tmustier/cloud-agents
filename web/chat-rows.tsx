@@ -389,7 +389,7 @@ function WorkedFor({ turn }: { turn: Turn }) {
         ? didWords(steps)
         : `Worked for ${spanWords(turn.ms)}`}
       <Landed steps={steps} />
-      {failed > 0 && ` · ${failed} failed`}
+      {failed > 0 && ` · ${failed}\u00A0failed`}
       {isSentBack && " · sent back once"}
     </>
   );

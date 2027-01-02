@@ -64,7 +64,7 @@ it("ends the stream and rejects a late body when another read finds the owner si
   const slow = Promise.withResolvers<Response>();
   let stream: AbortSignal | null | undefined;
   const ask = vi.fn(async (path: string, init: RequestInit) => {
-    if (path.endsWith("/snapshot")) {
+    if (path.includes("/snapshot")) {
       return slow.promise;
     }
     if (path.includes("/stream")) {
