@@ -67,6 +67,7 @@ dialog.share .quiet {
 }
 
 dialog.share-chat[open] {
+  outline: none;
   display: flex;
   flex-direction: column;
   gap: 12px;

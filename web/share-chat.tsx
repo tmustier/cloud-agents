@@ -196,8 +196,10 @@ export function ShareChat({
       ref={(element) => {
         if (element?.open === false) {
           element.showModal();
+          element.focus();
         }
       }}
+      tabIndex={-1}
       className="share share-chat"
       aria-label="Share chat"
       onClose={onClose}
