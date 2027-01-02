@@ -7843,6 +7843,12 @@ dialog.later h2 {
 }
 
 @media (pointer: coarse) {
+  .answer [data-elanor="copy-button"]::after {
+    position: absolute;
+    inset: -10px;
+    content: "";
+  }
+
   .acts [data-icon-button]::after {
     position: absolute;
     inset: -10px -2px;
