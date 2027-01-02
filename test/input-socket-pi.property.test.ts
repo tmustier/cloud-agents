@@ -44,7 +44,7 @@ it("Pi accepts a complete greeting once, answers heartbeats, and closes on bad o
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only wake is read while the Pi host starts.
           durable: { wake: () => ({ active: false }) } as Harness,
           idleMs: 60_000,
-          hasProvider: () => false,
+          hasProvider: async () => false,
           model: () => undefined,
           env: () => {
             throw new Error("unexpected execution");

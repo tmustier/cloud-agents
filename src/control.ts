@@ -237,6 +237,7 @@ import {
   DEFAULT_THINKING,
   defaultModelOf,
   modelOptions,
+  modelProvider,
   modelProviders,
   signIns,
 } from "./models";
@@ -1134,7 +1135,7 @@ export class Control extends DurableObject<Env> {
         if (provider === ANTIGRAVITY) {
           await this.#signInToAntigravity(owner, interaction);
         } else {
-          const known = this.#provider(provider);
+          const known = await this.#provider(provider);
           if (known === undefined) {
             throw new Error(`There is no model provider ${provider}`);
           }
@@ -1222,11 +1223,9 @@ export class Control extends DurableObject<Env> {
     return this.ctx.storage.kv.get<Array<CustomProvider>>("customProviders") ?? [];
   }
 
-  #provider(id: string): Provider | undefined {
+  async #provider(id: string): Promise<Provider | undefined> {
     const custom = this.#customProviders().find((one) => one.id === id);
-    return custom === undefined
-      ? modelProviders().find((one) => one.id === id)
-      : customProvider(custom);
+    return custom === undefined ? modelProvider(id) : customProvider(custom);
   }
 
   #catalogues(): ModelsStore {
@@ -1239,11 +1238,11 @@ export class Control extends DurableObject<Env> {
   }
 
   async #listModels(owner: string, provider: string): Promise<void> {
-    const known = this.#provider(provider);
+    this.#askedForModels.set(provider, Date.now());
+    const known = await this.#provider(provider);
     if (known?.refreshModels === undefined) {
       return;
     }
-    this.#askedForModels.set(provider, Date.now());
     const models = createModels({
       credentials: this.#store(owner),
       modelsStore: this.#catalogues(),
@@ -1258,10 +1257,15 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  ownProviders(owner: string): OwnProviders {
-    const own: OwnProviders = { custom: this.#customProviders(), catalogues: {}, allowed: {} };
+  async ownProviders(owner: string): Promise<OwnProviders> {
     const signedIn = new Set(this.credentialInfo(owner).map(({ provider }) => provider));
-    for (const known of [...modelProviders(), ...own.custom.map(customProvider)]) {
+    const own: OwnProviders = {
+      custom: this.#customProviders(),
+      catalogues: {},
+      allowed: {},
+      signedIn: [...signedIn],
+    };
+    for (const known of [...(await modelProviders(signedIn)), ...own.custom.map(customProvider)]) {
       const { id } = known;
       if (!signedIn.has(id)) {
         continue;
@@ -1351,7 +1355,7 @@ export class Control extends DurableObject<Env> {
       return undefined;
     }
     const models = createModels({ credentials: this.#store(owner) });
-    const known = this.#provider(provider);
+    const known = await this.#provider(provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
@@ -4936,11 +4940,12 @@ export class Control extends DurableObject<Env> {
       undefined,
       compact,
     );
-    const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
+    const own = await this.ownProviders(owner);
+    const signedIn = new Set(own.signedIn);
     const offered = modelOptions(
-      new Set(signedIn),
+      signedIn,
       this.antigravityPlan(owner),
-      await withOwn(modelProviders(), this.ownProviders(owner)),
+      await withOwn(await modelProviders(signedIn), own),
     );
     const models = {
       default: defaultModelOf(offered) ?? { model: "", thinking: DEFAULT_THINKING },

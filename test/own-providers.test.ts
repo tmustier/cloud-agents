@@ -1,6 +1,12 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { compactionSettings, modelOptions, modelProviders, modelsOf } from "../src/models.ts";
+import {
+  compactionSettings,
+  modelOptions,
+  modelProvider,
+  modelsOf,
+  signIns,
+} from "../src/models.ts";
 import { customProvider, NO_PROVIDERS, readCustomProvider, withOwn } from "../src/own-providers.ts";
 
 const HOUSE = {
@@ -41,7 +47,7 @@ describe("a model provider of the owner's own", () => {
       baseUrl: "https://models.example.test/v1",
       api: "openai-completions",
     });
-    expect(modelProviders().filter(({ id }) => id.startsWith("custom-"))).toEqual([]);
+    expect(signIns().filter(({ provider }) => provider.startsWith("custom-"))).toEqual([]);
   });
 
   it("is refused without a name, a safe address or an API that Pi speaks", () => {
@@ -105,10 +111,7 @@ describe("a model provider of the owner's own", () => {
 });
 
 it("offers only what a sign-in may use, and Pi's models while Control can't say", async () => {
-  const [first] =
-    modelProviders()
-      .find(({ id }) => id === "github-copilot")
-      ?.getModels() ?? [];
+  const [first] = (await modelProvider("github-copilot"))?.getModels() ?? [];
   const control = {
     credentialInfo: async () => [
       { provider: "github-copilot", type: "oauth" as const, updatedAt: 0 },

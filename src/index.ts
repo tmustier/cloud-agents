@@ -2055,7 +2055,7 @@ async function answerApi(
         return json({ error: NO_MODELS_CONFIGURED }, 400);
       }
       const model = resolvedModel;
-      const modes = parseModes(model, body["thinking"], body["speed"]);
+      const modes = await parseModes(model, body["thinking"], body["speed"]);
       if ("error" in modes) {
         return json(modes, 400);
       }
@@ -2287,7 +2287,7 @@ async function answerApi(
         if (files.length > 0) {
           first.files = files;
         }
-        const modes = parseModes(spawnInput.model, body["thinking"], body["speed"]);
+        const modes = await parseModes(spawnInput.model, body["thinking"], body["speed"]);
         if ("error" in modes) {
           return json(modes, 400);
         }
@@ -2741,7 +2741,7 @@ async function answerApi(
       if (request.method === "POST" && action === "settings") {
         const body = await readJsonObject(request);
         const offered = body["model"] !== undefined ? await modelsOf(control, owner) : [];
-        const change = readSettings(body, agentRecord.model, offered);
+        const change = await readSettings(body, agentRecord.model, offered);
         if ("error" in change) {
           return json(change, 400);
         }

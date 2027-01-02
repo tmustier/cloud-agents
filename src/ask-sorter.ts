@@ -1,6 +1,6 @@
 import { createModels } from "@earendil-works/pi-ai";
 import type { Context, Credential } from "@earendil-works/pi-ai";
-import { modelProviders } from "./models.ts";
+import { modelProvider } from "./models.ts";
 import { textOf } from "./outcome.ts";
 import { formatError } from "./parse.ts";
 
@@ -21,11 +21,10 @@ export async function askModels(
   credential: (provider: string) => Promise<Credential | undefined>,
   { maxTokens, ms }: Limits,
 ): Promise<{ text: string; model: string } | undefined> {
-  const providers = modelProviders();
   for (const name of new Set(names)) {
     const [id = ""] = name.split("/");
     const modelId = name.slice(id.length + 1);
-    const provider = providers.find((one) => one.id === id);
+    const provider = await modelProvider(id);
     const signIn = provider === undefined ? undefined : await credential(id);
     if (provider === undefined || signIn === undefined) {
       continue;

@@ -1,12 +1,11 @@
 import { getSupportedThinkingLevels, lazyStream } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, Provider } from "@earendil-works/pi-ai";
-import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { BUILTIN_PROVIDERS, BUILTIN_SIGN_INS } from "./builtin-providers.ts";
 import { planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
 import { isSummaryRequest } from "./brief-summaries.ts";
-import { azureByKey, bedrockByKey, vertexByKey } from "./cloud-providers.ts";
-import { providerWithLimitReasons } from "./chatgpt-limits.ts";
+import { adapted } from "./provider-adapters.ts";
 import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
 import type { CompactionSettings, JsonObject } from "@earendil-works/pi-durable";
 import { ownProvidersFrom, withOwn } from "./own-providers.ts";
@@ -41,59 +40,23 @@ export const LEVELS: ReadonlyArray<ModelThinkingLevel> = [
   "max",
 ];
 
-// The provider's other transport is a WebSocket opened with request headers, which a Worker's `WebSocket` doesn't support.
-function overEvents<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
-  return {
-    ...provider,
-    streamSimple: (model, context, options) =>
-      provider.streamSimple(model, context, { ...options, transport: "sse" }),
-  };
+export const isModelProvider = (id: string): id is keyof typeof BUILTIN_PROVIDERS =>
+  Object.hasOwn(BUILTIN_PROVIDERS, id);
+
+/** One of Pi's providers with its list of models, loaded when first asked for. */
+export async function modelProvider(id: string): Promise<Provider | undefined> {
+  return isModelProvider(id) ? adapted(await BUILTIN_PROVIDERS[id]()) : undefined;
 }
 
-// An hour's prompt cache costs 2 times the input price to write rather than 1.25 for 5 minutes, but an agent often
-// goes on later than 5 minutes: once a long command ends, or something wakes it.
-function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
-  return {
-    ...provider,
-    streamSimple: (model, context, options) =>
-      provider.streamSimple(model, context, {
-        ...options,
-        cacheRetention: options?.cacheRetention ?? "long",
-      }),
-  };
-}
-
-function throughLender<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
-  const { oauth } = provider.auth;
-  if (oauth === undefined) {
-    return provider;
-  }
-  const toAuth: typeof oauth.toAuth = async (credential) => {
-    const { baseUrl } = credential;
-    return { ...(await oauth.toAuth(credential)), ...(typeof baseUrl === "string" && { baseUrl }) };
-  };
-  return { ...provider, auth: { ...provider.auth, oauth: { ...oauth, toAuth } } };
-}
-
-export function modelProviders(): Array<Provider> {
-  return builtinProviders()
-    .filter((provider) => provider.getModels().length > 0)
-    .map((provider) => {
-      switch (provider.id) {
-        case "anthropic":
-          return throughLender(cachedForAnHour(provider));
-        case "openai-codex":
-          return providerWithLimitReasons(overEvents(provider));
-        case "azure":
-          return azureByKey(provider);
-        case "amazon-bedrock":
-          return bedrockByKey(provider);
-        case "google-vertex":
-          return vertexByKey(provider);
-        default:
-          return provider;
-      }
-    });
+/** Those of Pi's providers that are named, or all of them, in Pi's order. */
+export async function modelProviders(ids?: Iterable<string>): Promise<Array<Provider>> {
+  const wanted = ids === undefined ? undefined : new Set(ids);
+  const found = await Promise.all(
+    Object.keys(BUILTIN_PROVIDERS)
+      .filter((id) => wanted === undefined || wanted.has(id))
+      .map(modelProvider),
+  );
+  return found.filter((provider) => provider !== undefined);
 }
 
 // agent-default (not a user rule): 2026-12-28 — Thomas proposed 500k and left the choice between that and 400k to the agent.
@@ -137,17 +100,7 @@ export function customSignIn({ id, name }: CustomProvider): SignIn {
 }
 
 export function signIns(custom: ReadonlyArray<CustomProvider> = []): Array<SignIn> {
-  return [
-    ...modelProviders().map(({ id, name, auth }) => ({
-      provider: id,
-      name,
-      ...(auth.oauth?.isSubscription === true && { subscription: auth.oauth.name }),
-      signsIn: auth.oauth !== undefined,
-      takesKey: auth.apiKey?.login !== undefined,
-    })),
-    ANTIGRAVITY_SIGN_IN,
-    ...custom.map(customSignIn),
-  ];
+  return [...BUILTIN_SIGN_INS, ANTIGRAVITY_SIGN_IN, ...custom.map(customSignIn)];
 }
 
 const optionOf = (provider: string, model: Model<Api>): ModelOption => ({
@@ -165,8 +118,8 @@ const optionOf = (provider: string, model: Model<Api>): ModelOption => ({
 
 export function modelOptions(
   signedIn: ReadonlySet<string>,
-  plan?: PlanModels,
-  providers: ReadonlyArray<Provider> = modelProviders(),
+  plan: PlanModels | undefined,
+  providers: ReadonlyArray<Provider>,
 ): Array<ModelOption> {
   return [
     ...providers
@@ -191,11 +144,8 @@ export async function modelsOf(
     control.antigravityPlan(owner),
     ownProvidersFrom(() => control.ownProviders(owner)),
   ]);
-  return modelOptions(
-    new Set(signedIn.map(({ provider }) => provider)),
-    plan,
-    await withOwn(modelProviders(), own),
-  );
+  const ids = new Set(signedIn.map(({ provider }) => provider));
+  return modelOptions(ids, plan, await withOwn(await modelProviders(ids), own));
 }
 
 export function defaultModelOf(
@@ -258,11 +208,11 @@ function supportsPersistent(model: Model<Api>): boolean {
   );
 }
 
-export function parseModes(
+export async function parseModes(
   model: string,
   thinking: unknown,
   speed: unknown,
-): AgentSettings | { error: string } {
+): Promise<AgentSettings | { error: string }> {
   const modes: AgentSettings = {};
   if (thinking !== undefined) {
     const level = thinking === "persistent" ? thinking : parseThinking(thinking);
@@ -278,9 +228,11 @@ export function parseModes(
     modes.speed = speed;
   }
   if (thinking === "persistent" || speed === "fast" || speed === "ultrafast") {
-    const supported = modelOptions(new Set([model.split("/")[0] ?? ""])).find(
-      (one) => one.id === model,
-    );
+    const provider = await modelProvider(model.split("/")[0] ?? "");
+    const supported = provider
+      ?.getModels()
+      .map((one) => optionOf(provider.name, one))
+      .find((one) => one.id === model);
     if (thinking === "persistent" && !supported?.thinking.includes(thinking)) {
       return { error: `${model} does not support Persistent` };
     }
@@ -291,16 +243,16 @@ export function parseModes(
   return modes;
 }
 
-export function readSettings(
+export async function readSettings(
   given: JsonObject,
   current: string,
   models: ReadonlyArray<ModelOption>,
-): AgentSettings | { error: string } {
+): Promise<AgentSettings | { error: string }> {
   const { model = current, thinking, speed } = given;
   if (typeof model !== "string" || !(model === current || models.some(({ id }) => id === model))) {
     return { error: "no such model" };
   }
-  const modes = parseModes(model, thinking, speed);
+  const modes = await parseModes(model, thinking, speed);
   return "error" in modes ? modes : { ...modes, ...(given["model"] !== undefined && { model }) };
 }
 

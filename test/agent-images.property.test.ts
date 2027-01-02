@@ -19,7 +19,7 @@ import {
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { carriedBy, fitImages, providerWithImages, storedBlock, uncompressed } from "../src/images";
 import type { ImageStore } from "../src/images";
-import { compactionSettings, modelProviders } from "../src/models";
+import { compactionSettings, modelProvider } from "../src/models";
 import { chatGptSignIn } from "./chatgpt";
 import { fc } from "./property";
 
@@ -90,7 +90,7 @@ it("keeps the cache prefix until overflow and remembers exactly which images wer
   );
 });
 
-const codex = modelProviders().find((p) => p.id === "openai-codex");
+const codex = await modelProvider("openai-codex");
 const astra = codex?.getModels().find((m) => m.id === "gpt-6.3-astra");
 if (!codex || !astra) {
   throw new Error("Missing Codex audio model");
