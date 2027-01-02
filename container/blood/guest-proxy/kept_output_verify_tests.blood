@@ -1,0 +1,398 @@
+namespace guest_proxy
+
+priv const V_WINDOW: u8 = 2u8
+priv const V_KEEP: u8 = 4u8
+priv const V_MAX_END: u8 = 6u8
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum LossState {
+    None,
+    Pending { at: u8 },
+    Evicted,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv struct KoState {
+    priv start: u8
+    priv end: u8
+    priv room_open: bool
+    priv overdue: bool
+    priv acked: u8
+    priv loss: LossState
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum KoAct {
+    Write,
+    AckStep,
+    Timeout,
+    Lose,
+    Resend,
+    Idle,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum KoPred {
+    Blocked,
+    RoomOpen,
+    LossPending,
+    RecoveredOrEvicted,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum KoLaw {
+    Timeout,
+    Resend,
+}
+
+@derive(Eq, Copy)
+priv enum KoBug {
+    None,
+    MissingCap,
+    MissingOverdue,
+}
+
+@derive(Copy)
+priv struct KoModel {
+    priv bug: KoBug
+}
+
+priv fn ko_init() -> KoState {
+    KoState {
+        start: 0u8,
+        end: 0u8,
+        room_open: true,
+        overdue: false,
+        acked: 0u8,
+        loss: .None,
+    }
+}
+
+priv fn ko_can_idle(s: KoState) -> bool {
+    (s.loss is .Evicted) || (s.room_open && !(s.loss is .Pending { .. }) && s.end == V_MAX_END)
+}
+
+priv fn ko_step(m: KoModel, s: KoState, a: KoAct) -> Option<KoState> {
+    let n = s
+    match a {
+        .Write => {
+            if !s.room_open || s.end >= V_MAX_END || s.loss is .Evicted { return .None }
+            n.end = s.end + 1u8
+            let kept = n.end - n.start
+            if !(m.bug is .MissingCap) && kept > V_KEEP {
+                n.start = n.end - V_KEEP
+            }
+            if (n.end - n.start) > V_WINDOW && !n.overdue {
+                n.room_open = false
+            }
+            .Some(n)
+        }
+        .AckStep => {
+            if s.acked >= s.end || !(s.loss is .None) { return .None }
+            n.acked = s.acked + 1u8
+            if n.acked > n.start {
+                n.start = n.acked
+            }
+            n.overdue = false
+            if (n.end - n.start) <= V_WINDOW {
+                n.room_open = true
+            }
+            .Some(n)
+        }
+        .Timeout => {
+            if s.room_open || s.loss is .Evicted || m.bug is .MissingOverdue { return .None }
+            n.overdue = true
+            n.room_open = true
+            .Some(n)
+        }
+        .Lose => {
+            if !(s.loss is .None) || s.end <= s.acked { return .None }
+            n.loss = .Pending { at: s.acked }
+            .Some(n)
+        }
+        .Resend => {
+            let .Pending { at } = s.loss else { return .None }
+            if s.start <= at && at <= s.end {
+                n.loss = .None
+            } else {
+                n.loss = .Evicted
+            }
+            .Some(n)
+        }
+        .Idle => {
+            if ko_can_idle(s) { .Some(s) } else { .None }
+        }
+    }
+}
+
+impl verify.Model<KoState, KoAct> for KoModel {
+    fn init(_m: Self, mut out: Vec<KoState>) {
+        out.push(ko_init())
+    }
+
+    fn actions(m: Self, s: KoState, mut out: Vec<KoAct>) {
+        if ko_step(m, s, .Write) is .Some(_) { out.push(.Write) }
+        if ko_step(m, s, .AckStep) is .Some(_) { out.push(.AckStep) }
+        if ko_step(m, s, .Timeout) is .Some(_) { out.push(.Timeout) }
+        if ko_step(m, s, .Lose) is .Some(_) { out.push(.Lose) }
+        if ko_step(m, s, .Resend) is .Some(_) { out.push(.Resend) }
+        if ko_can_idle(s) { out.push(.Idle) }
+    }
+
+    fn step(m: Self, s: KoState, a: KoAct) -> Option<KoState> {
+        ko_step(m, s, a)
+    }
+
+    fn check(_m: Self, s: KoState, mut broken: Vec<verify.FailureId>) {
+        if s.start > s.end {
+            broken.push(verify.FailureId.invariant("bounds", .Custom("start-gt-end")))
+        }
+        if s.acked > s.end {
+            broken.push(verify.FailureId.invariant("bounds", .Custom("acked-gt-end")))
+        }
+        if s.end >= s.start && (s.end - s.start) > V_KEEP {
+            broken.push(verify.FailureId.invariant("cap", .Custom("kept-over-cap")))
+        }
+        if s.end >= s.start && (s.end - s.start) <= V_WINDOW && !s.room_open {
+            broken.push(verify.FailureId.invariant("room", .Custom("blocked-under-window")))
+        }
+        if !s.room_open && (s.overdue || (s.end - s.start) <= V_WINDOW) {
+            broken.push(verify.FailureId.invariant("room", .Custom("invalid-blocked")))
+        }
+    }
+}
+
+impl verify.Named<KoAct> for KoModel {
+    fn action_name(_m: Self, a: KoAct) -> str {
+        match a {
+            .Write => "write"
+            .AckStep => "ack"
+            .Timeout => "timeout"
+            .Lose => "lose"
+            .Resend => "resend"
+            .Idle => "idle"
+        }
+    }
+}
+
+impl verify.Temporal<KoState, KoAct, KoPred, KoLaw> for KoModel {
+    fn holds(_m: Self, p: KoPred, s: KoState) -> bool {
+        match p {
+            .Blocked => !s.room_open && !(s.loss is .Evicted)
+            .RoomOpen => s.room_open || (s.loss is .Evicted)
+            .LossPending => s.loss is .Pending { .. }
+            .RecoveredOrEvicted => !(s.loss is .Pending { .. })
+        }
+    }
+
+    fn law(_m: Self, a: KoAct) -> Option<KoLaw> {
+        match a {
+            .Timeout => .Some(.Timeout)
+            .Resend => .Some(.Resend)
+            .Write | .AckStep | .Lose | .Idle => .None
+        }
+    }
+
+    fn law_bit(_m: Self, law: KoLaw) -> u8 {
+        match law {
+            .Timeout => 0u8
+            .Resend => 1u8
+        }
+    }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<KoPred>>, mut fair: Vec<verify.Fairness<KoLaw>>) {
+        props.push(.LeadsTo { trigger: .Blocked, response: .RoomOpen })
+        props.push(.LeadsTo { trigger: .LossPending, response: .RecoveredOrEvicted })
+        fair.push(.Weak { law: .Timeout })
+        fair.push(.Weak { law: .Resend })
+    }
+}
+
+@derive(Eq)
+priv enum LastResendOut {
+    None,
+    Sent { bytes: Vec<u8> },
+    Evicted,
+}
+
+priv struct KoSut {
+    priv ko: KeptOutput
+    priv acked: u8
+    priv loss: LossState
+    priv last_out: LastResendOut
+}
+
+@derive(Eq)
+priv struct KoSnap {
+    priv start: u64
+    priv buf: Vec<u8>
+    priv overdue: bool
+    priv room_open: bool
+    priv acked: u8
+    priv loss: LossState
+}
+
+priv fn ko_sut_new() -> KoSut {
+    KoSut {
+        ko: KeptOutput.new(V_WINDOW.to_u64(), V_KEEP.to_u64()),
+        acked: 0u8,
+        loss: .None,
+        last_out: .None,
+    }
+}
+
+priv fn byte_for_offset(off: u8) -> u8 {
+    0x41u8 + off
+}
+
+priv const RESEND_MARK: [u8; 4] = [0xde, 0xad, 0xbe, 0xef]
+
+impl verify.Sut<KoState, KoAct> for KoSut {
+    fn reset(mut sut: Self) {
+        sut.ko = KeptOutput.new(V_WINDOW.to_u64(), V_KEEP.to_u64())
+        sut.acked = 0u8
+        sut.loss = .None
+        sut.last_out = .None
+    }
+
+    fn apply(mut sut: Self, a: KoAct) fails { verify.Refused } {
+        sut.last_out = .None
+        match a {
+            .Write => {
+                let end = sut.ko.end().to_u8()
+                if !sut.ko.room_open || end >= V_MAX_END || sut.loss is .Evicted {
+                    fail verify.Refused {}
+                }
+                let b: [u8; 1] = [byte_for_offset(end)]
+                sut.ko.write(b)
+            }
+            .AckStep => {
+                let end = sut.ko.end().to_u8()
+                if sut.acked >= end || !(sut.loss is .None) {
+                    fail verify.Refused {}
+                }
+                sut.acked += 1u8
+                sut.ko.acknowledge(sut.acked.to_u64())
+            }
+            .Timeout => {
+                if sut.ko.room_open || sut.loss is .Evicted {
+                    fail verify.Refused {}
+                }
+                sut.ko.wait_timeout()
+            }
+            .Lose => {
+                let end = sut.ko.end().to_u8()
+                if !(sut.loss is .None) || end <= sut.acked {
+                    fail verify.Refused {}
+                }
+                sut.loss = .Pending { at: sut.acked }
+            }
+            .Resend => {
+                let .Pending { at } = sut.loss else { fail verify.Refused {} }
+                let out: Vec<u8> = []
+                if sut.ko.resend_into(at.to_u64(), RESEND_MARK, mut out) {
+                    sut.loss = .None
+                    sut.last_out = .Sent { bytes: move out }
+                } else {
+                    sut.loss = .Evicted
+                    sut.last_out = .Evicted
+                }
+            }
+            .Idle => {
+                let s = verify.Sut.observe(sut)
+                if !ko_can_idle(s) { fail verify.Refused {} }
+            }
+        }
+    }
+
+    fn observe(sut: Self) -> KoState {
+        KoState {
+            start: sut.ko.start.to_u8(),
+            end: sut.ko.end().to_u8(),
+            room_open: sut.ko.room_open,
+            overdue: sut.ko.overdue,
+            acked: sut.acked,
+            loss: sut.loss,
+        }
+    }
+}
+
+impl verify.Snapshot<KoSnap> for KoSut {
+    fn save(sut: Self) -> KoSnap {
+        let kept = sut.ko.clone_state()
+        KoSnap {
+            start: kept.start,
+            buf: move kept.buf,
+            overdue: kept.overdue,
+            room_open: kept.room_open,
+            acked: sut.acked,
+            loss: sut.loss,
+        }
+    }
+
+    fn restore(mut sut: Self, move snap: KoSnap) {
+        sut.ko = KeptOutput {
+            window: V_WINDOW.to_u64(),
+            keep: V_KEEP.to_u64(),
+            start: snap.start,
+            head: 0u64,
+            buf: move snap.buf,
+            overdue: snap.overdue,
+            room_open: snap.room_open,
+        }
+        sut.acked = snap.acked
+        sut.loss = snap.loss
+        sut.last_out = .None
+    }
+}
+
+priv fn check_resend_output(s: KoState, a: KoAct, sut: KoSut) -> bool {
+    match a {
+        .Resend => {
+            let .Pending { at } = s.loss else { return false }
+            if s.start <= at && at <= s.end {
+                let .Sent { bytes } = sut.last_out else { return false }
+                let expected_len = RESEND_MARK.len + (s.end - at).to_u64()
+                if bytes.len() != expected_len { return false }
+                for i in 0..RESEND_MARK.len {
+                    if bytes[i] != RESEND_MARK[i] { return false }
+                }
+                for off in at..s.end {
+                    let idx = RESEND_MARK.len + (off - at).to_u64()
+                    if bytes[idx] != byte_for_offset(off) { return false }
+                }
+                true
+            } else {
+                sut.last_out is .Evicted
+            }
+        }
+        .Write | .AckStep | .Timeout | .Lose | .Idle => sut.last_out is .None,
+    }
+}
+
+test "KeptOutput safety, liveness, refinement, and mutation proofs" {
+    let sp = verify.spec<KoModel, KoState, KoAct>(KoModel { bug: .None })
+    let space = sp.explore(.{ name: "kept_output", deadlock: true })
+    sp.liveness(space, .{ name: "kept_output" })
+
+    let sut = ko_sut_new()
+    sp.refine_out(
+        space,
+        mut sut,
+        .{ name: "kept_output" },
+        { st: KoState => st },
+        { s: KoState, a: KoAct, code: KoSut => check_resend_output(s, a, code) },
+    )
+
+    let missing_cap = verify.spec<KoModel, KoState, KoAct>(KoModel { bug: .MissingCap })
+        .try_explore(.{ name: "kept_output", deadlock: true }).verdict
+
+    let no_overdue_sp = verify.spec<KoModel, KoState, KoAct>(KoModel { bug: .MissingOverdue })
+    let no_overdue_space = no_overdue_sp.try_explore(.{ name: "kept_output", deadlock: false })
+    let missing_overdue = no_overdue_sp.try_liveness(no_overdue_space.space, .{ name: "kept_output" })
+
+    verify.assert_all_break([
+        verify.breaks("missing_keep_cap", missing_cap, .{ op: .Some("cap"), kind: .Some(.Custom("kept-over-cap")) }),
+        verify.breaks("missing_overdue_timeout", missing_overdue, .{ kind: .Some(.Liveness) }),
+    ])
+}

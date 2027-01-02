@@ -1,0 +1,214 @@
+namespace guest_proxy
+
+pub const CERT_CACHE_CAP: u64 = 128u64
+
+pub struct CaState {
+    pub ca_der: Vec<u8>
+    pub ca_key: [u8; 32]
+}
+
+pub fn CaState.wipe(mut ca: CaState) {
+    std.mem.volatile_zero(mut ca.ca_key)
+}
+
+pub enum CaError {
+    Io { code: i32 }
+    Crypto
+    BadHost
+}
+
+priv fn random_bytes_32() -> [u8; 32] needs { std.sys.Random } fails { CaError } {
+    let raw: Vec<u8> = try { std.sys.Random.bytes(32u64)? } catch { std.os.Errno { code } => fail CaError.Io { code } }
+    if raw.len() != 32u64 { fail CaError.Crypto }
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0u64..32u64 { out[i] = raw[i] }
+    out
+}
+
+priv fn random_serial_16() -> [u8; 16] needs { std.sys.Random } fails { CaError } {
+    let raw: Vec<u8> = try { std.sys.Random.bytes(16u64)? } catch { std.os.Errno { code } => fail CaError.Io { code } }
+    if raw.len() != 16u64 { fail CaError.Crypto }
+    let out: [u8; 16] = [0u8; 16]
+    for i in 0u64..16u64 { out[i] = raw[i] }
+    out[0] = out[0] & 0x7fu8
+    out[15] = out[15] | 0x01u8
+    out
+}
+
+priv fn random_p256_key() -> [u8; 32] needs { std.sys.Random } fails { CaError } {
+    for _ in 0u64..16u64 {
+        let candidate: [u8; 32] = random_bytes_32()?
+        let check: Result<tls.ServerKey, tls.ServerConfigError> = try tls.ServerKey.p256(candidate)
+        match check {
+            .Ok(k) => {
+                k.wipe()
+                return candidate
+            }
+            .Err(_) => std.mem.volatile_zero(mut candidate)
+        }
+    }
+    fail CaError.Crypto
+}
+
+priv fn try_load_existing_ca(cert_path: str, key_path: str) -> Option<CaState> needs { ProxySys } {
+    let .Some(cert_pem) = read_file_if_exists(cert_path) else { return .None }
+    let .Some(key_pem) = read_file_if_exists(key_path) else { return .None }
+    defer std.mem.volatile_zero(mut key_pem)
+    let chain: Vec<Vec<u8>> = match try tls.cfg_chain_pem(cert_pem.view_of()) {
+        .Ok(c) => c
+        .Err(_) => return .None
+    }
+    if chain.len() == 0u64 { return .None }
+    let key: tls.ServerKey = match try tls.ServerKey.from_pem(key_pem.view_of()) {
+        .Ok(k) => k
+        .Err(_) => return .None
+    }
+    let secret: tls.Secret32 = match try key.into_p256_secret() {
+        .Ok(s) => s
+        .Err(_) => return .None
+    }
+    let scalar: [u8; 32] = secret.expose()
+    secret.wipe()
+    let ca_der: Vec<u8> = chain[0].clone()
+    .Some(CaState { ca_der: move ca_der, ca_key: scalar })
+}
+
+pub fn ensure_ca(cert_path: str, private_dir: str) -> CaState needs { ProxySys, std.sys.Clock, std.sys.Random } fails { CaError } {
+    let key_path: str = "${private_dir}/ca.key"
+    let private_cert_path: str = "${private_dir}/ca.crt"
+    if try_load_existing_ca(cert_path, key_path) is .Some(existing) {
+        return existing
+    }
+    let cert_parent: str = parent_dir(cert_path)
+    if cert_parent.len() > 0u64 {
+        try { mkdir_p(cert_parent, 0o755u32)? } catch { std.os.Errno { code } => fail CaError.Io { code } }
+    }
+    try { mkdir_p(private_dir, 0o700u32)? } catch { std.os.Errno { code } => fail CaError.Io { code } }
+    // agent-default (not a user rule): 2026-12-30 — keep the trust anchor across pauses.
+    let ca_key: [u8; 32] = random_p256_key()?
+    let serial: [u8; 16] = random_serial_16()?
+    let now: std.time.Timestamp = std.sys.Clock.wall()
+    let validity = tls.CertValidity {
+        not_before: std.time.Timestamp { ns: now.ns - 3600i64 * 1_000_000_000i64 },
+        not_after: std.time.Timestamp { ns: now.ns + 3650i64 * 86400i64 * 1_000_000_000i64 },
+    }
+    let ca_der: Vec<u8> = try {
+        tls.cert_ca_p256(tls.CertAuthority {
+            common_name: "Guest proxy",
+            key: ca_key,
+            serial,
+            validity,
+        })?
+    } catch {
+        _ => {
+            std.mem.volatile_zero(mut ca_key)
+            fail CaError.Crypto
+        }
+    }
+    let key_pem: Vec<u8> = try {
+        tls.p256_pkcs8_pem(ca_key)?
+    } catch {
+        _ => {
+            std.mem.volatile_zero(mut ca_key)
+            fail CaError.Crypto
+        }
+    }
+    defer std.mem.volatile_zero(mut key_pem)
+    let cert_pem_bytes: Vec<u8> = tls.cert_pem(ca_der.view_of())
+    try {
+        write_file_mode(key_path, key_pem.view_of(), 0o600u32)?
+        write_file_mode(private_cert_path, cert_pem_bytes.view_of(), 0o644u32)?
+        write_file_mode(cert_path, cert_pem_bytes.view_of(), 0o644u32)?
+    } catch {
+        std.os.Errno { code } => {
+            std.mem.volatile_zero(mut ca_key)
+            fail CaError.Io { code }
+        }
+    }
+    CaState { ca_der: move ca_der, ca_key }
+}
+
+pub linear struct CertCacheEntry {
+    pub host: str
+    pub server: tls.TlsServer
+    pub last_used: u64
+}
+
+pub linear struct CertCache {
+    pub ca: CaState
+    pub entries: Vec<CertCacheEntry>
+    pub tick: u64
+}
+
+pub fn CertCache.new(move ca: CaState) -> CertCache {
+    CertCache { ca: move ca, entries: [], tick: 0u64 }
+}
+
+pub fn CertCache.close(move cache: CertCache) {
+    let CertCache { ca, entries, .. } = move cache
+    for entry in move entries {
+        let CertCacheEntry { server, .. } = move entry
+        server.close()
+    }
+    ca.wipe()
+}
+
+pub fn CertCache.handshake_for(mut cache: CertCache, host: str) -> tls.ServerHandshake needs { std.sys.Clock, std.sys.Random } fails { CaError } {
+    cache.tick += 1u64
+    let now_tick: u64 = cache.tick
+    let seed: [u8; 32] = random_bytes_32()?
+    for i in 0u64..cache.entries.len() {
+        if cache.entries[i].host == host {
+            cache.entries[i].last_used = now_tick
+            return cache.entries[i].server.handshake(seed)
+        }
+    }
+    let leaf_key: [u8; 32] = random_p256_key()?
+    defer std.mem.volatile_zero(mut leaf_key)
+    let serial: [u8; 16] = random_serial_16()?
+    let now: std.time.Timestamp = std.sys.Clock.wall()
+    let validity = tls.CertValidity {
+        not_before: std.time.Timestamp { ns: now.ns - 3600i64 * 1_000_000_000i64 },
+        not_after: std.time.Timestamp { ns: now.ns + 365i64 * 86400i64 * 1_000_000_000i64 },
+    }
+    let leaf_der: Vec<u8> = try {
+        tls.cert_leaf_p256(host, validity, cache.ca.ca_der.view_of(), cache.ca.ca_key, leaf_key, serial)?
+    } catch {
+        tls.CertWriteError.BadHost => fail CaError.BadHost
+        _ => fail CaError.Crypto
+    }
+    let srv_key: tls.ServerKey = try {
+        tls.ServerKey.p256(leaf_key)?
+    } catch {
+        _ => fail CaError.Crypto
+    }
+    let server: tls.TlsServer = try {
+        tls.TlsServer.from_config(tls.ServerConfig {
+            identities: [tls.ServerIdentity { chain: [move leaf_der], key: move srv_key, names: [] }],
+            fallback: .Some(0u64),
+            alpn: [],
+            suites: [],
+            groups: [],
+        })?
+    } catch {
+        _ => fail CaError.Crypto
+    }
+    let hs: tls.ServerHandshake = server.handshake(seed)
+    if cache.entries.len() >= CERT_CACHE_CAP {
+        let evict_idx: u64 = 0u64
+        let min_tick: u64 = cache.entries[0].last_used
+        for i in 1u64..cache.entries.len() {
+            if cache.entries[i].last_used < min_tick {
+                min_tick = cache.entries[i].last_used
+                evict_idx = i
+            }
+        }
+        let replacement = CertCacheEntry { host: host.clone(), server: move server, last_used: now_tick }
+        let old: CertCacheEntry = std.mem.replace<CertCacheEntry>(mut cache.entries[evict_idx], move replacement)
+        let CertCacheEntry { server: old_srv, .. } = move old
+        old_srv.close()
+    } else {
+        cache.entries.push(CertCacheEntry { host: host.clone(), server: move server, last_used: now_tick })
+    }
+    hs
+}

@@ -18,7 +18,7 @@ RUN git clone --depth 1 --branch 0.9.8 https://github.com/labwc/labwc.git /src/l
 
 FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS blood
 RUN apt-get update \
- && apt-get install -y --no-install-recommends binutils ca-certificates clang curl git lld \
+ && apt-get install -y --no-install-recommends binutils ca-certificates clang curl git lld musl-dev musl-tools \
  && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /opt/blood \
  && curl -fsSL -o /tmp/blood.tar.gz \
@@ -34,7 +34,9 @@ RUN git clone --depth 1 --branch v0.0.30 https://github.com/anomalyco/blood.git 
  && BLOOD_TOOLCHAIN=local BLOOD_CPU=generic /opt/blood/blood build browser_proxy.main --opt 2 -o /out/browser-proxy \
  && strip /out/browser-proxy \
  && BLOOD_TOOLCHAIN=local BLOOD_CPU=generic /opt/blood/blood build cloud_agent_guest.main --opt 2 -o /out/cloud-agent-guest \
- && strip /out/cloud-agent-guest
+ && strip /out/cloud-agent-guest \
+ && BLOOD_TOOLCHAIN=local BLOOD_CPU=generic /opt/blood/blood build guest_proxy.main --target x86_64-unknown-linux-musl --opt 2 -o /out/guest-proxy \
+ && strip /out/guest-proxy
 
 FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
 RUN apt-get update \
@@ -100,9 +102,16 @@ RUN curl -fsSL -o /tmp/waymote.tar.gz \
 COPY --from=compositor /src/labwc/build/labwc /usr/local/bin/labwc
 COPY --from=blood /out/browser-proxy /usr/local/sbin/browser-proxy
 COPY --from=blood /out/cloud-agent-guest /usr/local/bin/cloud-agent-guest
+COPY --from=blood /out/guest-proxy /usr/local/bin/guest-proxy
 RUN ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/workspace-files \
  && ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/read-image \
- && ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd /usr/local/sbin/browser-proxy /usr/local/bin/cloud-agent-guest | grep 'not found'
+ && ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/desktop-fields \
+ && ln -s /usr/local/bin/cloud-agent-guest /usr/local/bin/track-command \
+ && ln -s /usr/local/bin/cloud-agent-guest /usr/local/sbin/desktop-ready \
+ && ln -s /usr/local/bin/cloud-agent-guest /usr/local/sbin/desktop-chrome \
+ && ln -s /usr/local/bin/cloud-agent-guest /usr/local/sbin/desktop-session \
+ && ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd /usr/local/sbin/browser-proxy /usr/local/bin/cloud-agent-guest | grep 'not found' \
+ && ! ldd /usr/local/bin/guest-proxy 2>/dev/null
 COPY desktop/labwc /etc/xdg/labwc
 # Without it, a sign-in at Google in a page also signs in Chrome, and its owner's extensions, proxies and logins come along.
 COPY desktop/chrome-policy.json /etc/opt/chrome/policies/managed/cloud-agents.json

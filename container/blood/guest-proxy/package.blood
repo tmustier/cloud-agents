@@ -1,0 +1,31 @@
+Package {
+    name: "guest-proxy"
+    src: "."
+    entry: "guest_proxy.main"
+    deps: [Dep { name: "tls", caps: [.Fs] }]
+    test_deps: [Dep { name: "verify", caps: [] }]
+    caps: [.Fs, .Env, .Stdio, .Process, .Clock, .Random, .Net]
+    test_caps: [.Fs, .Env, .Stdio, .Process, .Clock, .Random, .Net]
+    ffi: Ffi {
+        symbols: [
+            "open",
+            "close",
+            "read",
+            "write",
+            "fcntl",
+            "ftruncate",
+            "lseek",
+            "fchmod",
+            "chmod",
+            "mkdir",
+            "getpid",
+            "kill",
+            "socket",
+            "setsockopt",
+            "bind",
+            "listen",
+            "accept4",
+            "shutdown",
+        ]
+    }
+}

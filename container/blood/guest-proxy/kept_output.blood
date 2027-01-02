@@ -1,0 +1,128 @@
+namespace guest_proxy
+
+/// agent-default (not a user rule): 2027-01-01 — what may be on its way to the relay unacknowledged
+/// before senders wait, how long they wait, and what is kept after that.
+pub const DEFAULT_WINDOW: u64 = 32u64 * 1024u64 * 1024u64
+pub const DEFAULT_KEEP: u64 = 64u64 * 1024u64 * 1024u64
+pub const DEFAULT_WAIT_MS: u64 = 60_000u64
+
+/// Keeps what the proxy writes to stdout until the relay acknowledges it, so lost output can be
+/// resent from the requested byte offset without losing framing.
+pub struct KeptOutput {
+    pub window: u64
+    pub keep: u64
+    pub start: u64
+    pub head: u64
+    pub buf: Vec<u8>
+    pub overdue: bool
+    pub room_open: bool
+}
+
+pub fn KeptOutput.new(window: u64, keep: u64) -> KeptOutput {
+    KeptOutput {
+        window,
+        keep,
+        start: 0u64,
+        head: 0u64,
+        buf: [],
+        overdue: false,
+        room_open: true,
+    }
+}
+
+pub fn KeptOutput.len(ko: KeptOutput) -> u64 {
+    ko.buf.len() - ko.head
+}
+
+pub fn KeptOutput.end(ko: KeptOutput) -> u64 {
+    ko.start + (ko.buf.len() - ko.head)
+}
+
+pub fn KeptOutput.compact(mut ko: KeptOutput) {
+    if ko.head == 0u64 { return }
+    let rem = ko.buf.len() - ko.head
+    if rem == 0u64 {
+        ko.buf.clear()
+        ko.head = 0u64
+        return
+    }
+    if ko.head >= 4096u64 && ko.head * 2u64 >= ko.buf.len() {
+        let next: Vec<u8> = Vec.with_capacity<u8>(rem)
+        next.push_bytes(ko.buf.view_of()[ko.head..ko.buf.len()])
+        ko.buf = move next
+        ko.head = 0u64
+    }
+}
+
+pub fn KeptOutput.forget(mut ko: KeptOutput, until: u64) {
+    if until <= ko.start { return }
+    let delta = until - ko.start
+    let cur = ko.buf.len() - ko.head
+    if delta >= cur {
+        ko.buf.clear()
+        ko.head = 0u64
+    } else {
+        ko.head += delta
+        ko.compact()
+    }
+    ko.start = until
+}
+
+pub fn KeptOutput.write(mut ko: KeptOutput, data: [u8]) {
+    if data.len > 0u64 {
+        ko.buf.push_bytes(data)
+    }
+    let kept_len = ko.buf.len() - ko.head
+    if kept_len > ko.keep {
+        let until = ko.start + kept_len - ko.keep
+        ko.forget(until)
+    }
+    if (ko.buf.len() - ko.head) > ko.window && !ko.overdue {
+        ko.room_open = false
+    }
+}
+
+pub fn KeptOutput.acknowledge(mut ko: KeptOutput, until: u64) {
+    ko.forget(until)
+    ko.overdue = false
+    if (ko.buf.len() - ko.head) <= ko.window {
+        ko.room_open = true
+    }
+}
+
+pub fn KeptOutput.wait_timeout(mut ko: KeptOutput) {
+    ko.overdue = true
+    ko.room_open = true
+}
+
+pub fn KeptOutput.can_resend(ko: KeptOutput, from: u64) -> bool {
+    from >= ko.start && from <= ko.end()
+}
+
+pub fn KeptOutput.resend_into(ko: KeptOutput, from: u64, mark: [u8], mut out: Vec<u8>) -> bool {
+    if !ko.can_resend(from) {
+        return false
+    }
+    out.push_bytes(mark)
+    let off = ko.head + (from - ko.start)
+    if off < ko.buf.len() {
+        out.push_bytes(ko.buf.view_of()[off..ko.buf.len()])
+    }
+    true
+}
+
+pub fn KeptOutput.clone_state(ko: KeptOutput) -> KeptOutput {
+    let copy_buf: Vec<u8> = Vec.with_capacity<u8>(ko.buf.len() - ko.head)
+    if ko.head < ko.buf.len() {
+        copy_buf.push_bytes(ko.buf.view_of()[ko.head..ko.buf.len()])
+    }
+    KeptOutput {
+        window: ko.window,
+        keep: ko.keep,
+        start: ko.start,
+        head: 0u64,
+        buf: move copy_buf,
+        overdue: ko.overdue,
+        room_open: ko.room_open,
+    }
+}

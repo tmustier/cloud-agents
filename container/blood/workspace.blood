@@ -1,3 +1,10 @@
 Workspace {
-    members: ["browser-proxy", "guest", "blood-repo/pkg/image", "blood-repo/pkg/verify"]
+    members: [
+        "browser-proxy",
+        "guest",
+        "guest-proxy",
+        "blood-repo/pkg/image",
+        "blood-repo/pkg/tls",
+        "blood-repo/pkg/verify",
+    ]
 }

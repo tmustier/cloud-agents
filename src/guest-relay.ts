@@ -120,7 +120,13 @@ export class GuestRelay extends DurableObject<Env> {
       });
     const run = provider === "sailbox" ? sailboxExec : e2bExec;
     await ensureGuestRuntime((argv, options) => run(request, argv, options));
-    const argv = ["python3", "-I", "-c", guestProxy];
+    const argv = [
+      "sh",
+      "-c",
+      'script=$1; shift; if [ -x /usr/local/bin/guest-proxy ]; then exec /usr/local/bin/guest-proxy "$@"; fi; exec python3 -I -c "$script" "$@"',
+      "guest-proxy",
+      guestProxy,
+    ];
     const options = { cwd: "/", stdin: "pipe" } as const;
     const process =
       provider === "sailbox"

@@ -371,6 +371,20 @@ function buildContainerBinaries(bloodBin, bloodRepo, outDir) {
       ["build", "cloud_agent_guest.main", "--opt", "2", "-o", join(outDir, "cloud-agent-guest")],
       { cwd: tmpDir, env },
     );
+    run(
+      bloodBin,
+      [
+        "build",
+        "guest_proxy.main",
+        "--target",
+        "x86_64-unknown-linux-musl",
+        "--opt",
+        "2",
+        "-o",
+        join(outDir, "guest-proxy"),
+      ],
+      { cwd: tmpDir, env },
+    );
   });
 }
 
@@ -482,7 +496,7 @@ async function cmdBuild(options = {}) {
   });
 
   buildContainerBinaries(bloodBin, bloodRepo, CONTAINER_OUT_DIR);
-  for (const name of ["browser-proxy", "cloud-agent-guest"]) {
+  for (const name of ["browser-proxy", "cloud-agent-guest", "guest-proxy"]) {
     const p = join(CONTAINER_OUT_DIR, name);
     console.log(
       `built .wrangler/blood/out/${name} (${statSync(p).size} bytes, sha256=${sha256File(p)})`,
@@ -560,6 +574,20 @@ async function cmdCheck(options = {}) {
     run(
       bloodBin,
       ["build", "cloud_agent_guest.main", "--opt", "2", "-o", join(cbOut, "cloud-agent-guest")],
+      { cwd: cbWork, env: cbEnv },
+    );
+    run(
+      bloodBin,
+      [
+        "build",
+        "guest_proxy.main",
+        "--target",
+        "x86_64-unknown-linux-musl",
+        "--opt",
+        "2",
+        "-o",
+        join(cbOut, "guest-proxy"),
+      ],
       { cwd: cbWork, env: cbEnv },
     );
   });

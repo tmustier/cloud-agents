@@ -1,0 +1,301 @@
+namespace guest_proxy
+
+@repr(C)
+@derive(Copy)
+pub struct Flock {
+    pub l_type: i16
+    pub l_whence: i16
+    pub pad0: i32
+    pub l_start: i64
+    pub l_len: i64
+    pub l_pid: i32
+    pub pad1: i32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct SockAddrIn4 {
+    pub family: u16
+    pub port: u16
+    pub addr: u32
+    pub zero: [u8; 8]
+}
+
+pub const F_GETFL: i32 = 3i32
+pub const F_SETFL: i32 = 4i32
+pub const F_SETLK: i32 = 6i32
+pub const F_SETLKW: i32 = 7i32
+pub const F_WRLCK: i16 = 1i16
+pub const SEEK_SET: i32 = 0i32
+pub const O_RDONLY_PX: i32 = 0i32
+pub const O_WRONLY_PX: i32 = 1i32
+pub const O_RDWR_PX: i32 = 2i32
+pub const O_CREAT_PX: i32 = 64i32
+pub const O_TRUNC_PX: i32 = 512i32
+pub const O_NONBLOCK_PX: i32 = 2048i32
+pub const O_CLOEXEC_PX: i32 = 524288i32
+pub const SOCK_NONBLOCK_PX: i32 = 2048i32
+pub const SOCK_CLOEXEC_PX: i32 = 524288i32
+pub const IPPROTO_TCP_PX: i32 = 6i32
+pub const TCP_NODELAY_PX: i32 = 1i32
+pub const TCP_QUICKACK_PX: i32 = 12i32
+pub const SHUT_WR_PX: i32 = 1i32
+
+pub shareable extern service ProxySys {
+    fn open_path(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open"
+    fn close_fd(fd: i32) -> i32 fails { std.os.Errno } = "close"
+    fn read_fd(fd: i32, mut buf: [u8]) -> i64 fails { std.os.Errno } = "read"
+    fn write_fd(fd: i32, buf: [u8]) -> i64 fails { std.os.Errno } = "write"
+    fn fcntl_get(fd: i32, cmd: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn fcntl_set(fd: i32, cmd: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn fcntl_lock(fd: i32, cmd: i32, ...mut fl: Flock) -> i32 fails { std.os.Errno } = "fcntl"
+    fn ftruncate_fd(fd: i32, len: i64) -> i32 fails { std.os.Errno } = "ftruncate"
+    fn lseek_fd(fd: i32, offset: i64, whence: i32) -> i64 fails { std.os.Errno } = "lseek"
+    fn fchmod_fd(fd: i32, mode: u32) -> i32 fails { std.os.Errno } = "fchmod"
+    fn chmod_path(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+    fn mkdir_path(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "mkdir"
+    fn getpid_raw() -> i32 = "getpid"
+    fn kill_pid(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill"
+    fn socket_raw(domain: i32, ty: i32, proto: i32) -> i32 fails { std.os.Errno } = "socket"
+    fn setsockopt_int(fd: i32, level: i32, opt: i32, mut val: i32, len: u32) -> i32 fails { std.os.Errno } = "setsockopt"
+    fn bind_in4(fd: i32, addr: SockAddrIn4, len: u32) -> i32 fails { std.os.Errno } = "bind"
+    fn listen_fd(fd: i32, backlog: i32) -> i32 fails { std.os.Errno } = "listen"
+    fn accept4_null(fd: i32, addr: u64, addrlen: u64, flags: i32) -> i32 fails { std.os.Errno } = "accept4"
+    fn shutdown_fd(fd: i32, how: i32) -> i32 fails { std.os.Errno } = "shutdown"
+}
+
+pub fn set_nonblocking(fd: i32) needs { ProxySys } fails { std.os.Errno } {
+    let flags: i32 = ProxySys.fcntl_get(fd, F_GETFL)?
+    let _ = ProxySys.fcntl_set(fd, F_SETFL, flags | O_NONBLOCK_PX)?
+}
+
+pub fn set_tcp_nodelay(fd: i32) needs { ProxySys } {
+    let one: i32 = 1i32
+    let _ = try ProxySys.setsockopt_int(fd, IPPROTO_TCP_PX, TCP_NODELAY_PX, mut one, 4u32)
+}
+
+pub fn set_tcp_quickack(fd: i32) needs { ProxySys } {
+    let one: i32 = 1i32
+    let _ = try ProxySys.setsockopt_int(fd, IPPROTO_TCP_PX, TCP_QUICKACK_PX, mut one, 4u32)
+}
+
+pub fn mkdir_p(path: str, mode: u32) needs { ProxySys } fails { std.os.Errno } {
+    if path.len() == 0u64 { return }
+    let i: u64 = if path.byte(0u64) == 47u8 { 1u64 } else { 0u64 }
+    while i <= path.len() {
+        if i == path.len() || path.byte(i) == 47u8 {
+            if i > 0u64 {
+                let sub: str = path[0u64..i].clone()
+                let is_leaf: bool = i == path.len()
+                let dir_mode: u32 = if is_leaf { mode } else { 0o755u32 }
+                let res: Result<i32, std.os.Errno> = provide { std.mem.Arena } {
+                    let cpath = try { std.ffi.CStr.from_str(sub)? } catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+                    try ProxySys.mkdir_path(cpath, dir_mode)
+                }
+                match res {
+                    .Ok(_) => ()
+                    .Err(std.os.Errno { code }) => {
+                        if code != std.os.EEXIST {
+                            fail std.os.Errno { code }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+pub fn parent_dir(path: str) -> str {
+    let last: Option<u64> = .None
+    for i in 0u64..path.len() {
+        if path.byte(i) == 47u8 { last = .Some(i) }
+    }
+    match last {
+        .Some(0u64) => "/"
+        .Some(pos) => path[0u64..pos].clone()
+        .None => ""
+    }
+}
+
+pub fn read_file_if_exists(path: str) -> Option<Vec<u8>> needs { ProxySys } {
+    let fd: i32 = provide { std.mem.Arena } {
+        let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return .None }
+        match try ProxySys.open_path(cpath, O_RDONLY_PX | O_CLOEXEC_PX, 0u32) {
+            .Ok(f) => f
+            .Err(_) => return .None
+        }
+    }
+    defer { let _ = try ProxySys.close_fd(fd) }
+    let out: Vec<u8> = []
+    let tmp: [u8; 8192] = [0u8; 8192]
+    while true {
+        match try ProxySys.read_fd(fd, mut tmp) {
+            .Ok(n) => {
+                if n <= 0i64 { break }
+                out.push_bytes(tmp[0u64..n.to_u64()])
+            }
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                return .None
+            }
+        }
+    }
+    .Some(move out)
+}
+
+pub fn write_file_mode(path: str, data: [u8], mode: u32) needs { ProxySys } fails { std.os.Errno } {
+    let fd: i32 = provide { std.mem.Arena } {
+        let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+        ProxySys.open_path(cpath, O_WRONLY_PX | O_CREAT_PX | O_TRUNC_PX | O_CLOEXEC_PX, mode)?
+    }
+    defer { let _ = try ProxySys.close_fd(fd) }
+    let _ = ProxySys.fchmod_fd(fd, mode)?
+    let off: u64 = 0u64
+    while off < data.len {
+        match try ProxySys.write_fd(fd, data[off..data.len]) {
+            .Ok(n) => {
+                if n <= 0i64 { fail std.os.Errno { code: std.os.EIO } }
+                off += n.to_u64()
+            }
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                fail std.os.Errno { code }
+            }
+        }
+    }
+}
+
+priv fn parse_i32_ascii(bytes: [u8]) -> Option<i32> {
+    let i: u64 = 0u64
+    while i < bytes.len && (bytes[i] == 32u8 || bytes[i] == 9u8 || bytes[i] == 10u8 || bytes[i] == 13u8) {
+        i += 1u64
+    }
+    if i >= bytes.len { return .None }
+    let v: i64 = 0i64
+    let digits: u64 = 0u64
+    while i < bytes.len && bytes[i] >= 48u8 && bytes[i] <= 57u8 {
+        v = v * 10i64 + (bytes[i] - 48u8).to_i64()
+        if v > 2_147_483_647i64 { return .None }
+        digits += 1u64
+        i += 1u64
+    }
+    if digits == 0u64 { return .None }
+    .Some(v.to_i32())
+}
+
+pub fn take_over(private_dir: str) -> i32 needs { ProxySys } fails { std.os.Errno } {
+    mkdir_p(private_dir, 0o700u32)?
+    let _ = provide { std.mem.Arena } {
+        if (try std.ffi.CStr.from_str(private_dir)) is .Ok(cdir) {
+            let _ = try ProxySys.chmod_path(cdir, 0o700u32)
+        }
+    }
+    let pid_path: str = "${private_dir}/pid"
+    let fd: i32 = provide { std.mem.Arena } {
+        let cpath = try { std.ffi.CStr.from_str(pid_path)? } catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+        ProxySys.open_path(cpath, O_RDWR_PX | O_CREAT_PX | O_CLOEXEC_PX, 0o600u32)?
+    }
+    let fl = Flock {
+        l_type: F_WRLCK,
+        l_whence: 0i16,
+        pad0: 0i32,
+        l_start: 0i64,
+        l_len: 0i64,
+        l_pid: 0i32,
+        pad1: 0i32,
+    }
+    let got_lock: bool = match try ProxySys.fcntl_lock(fd, F_SETLK, mut fl) {
+        .Ok(_) => true
+        .Err(std.os.Errno { code }) => {
+            if code == std.os.EAGAIN || code == std.os.EACCES {
+                false
+            } else {
+                let _ = try ProxySys.close_fd(fd)
+                fail std.os.Errno { code }
+            }
+        }
+    }
+    if !got_lock {
+        let _ = try ProxySys.lseek_fd(fd, 0i64, SEEK_SET)
+        let buf: [u8; 32] = [0u8; 32]
+        if (try ProxySys.read_fd(fd, mut buf)) is .Ok(n) && n > 0i64 {
+            if parse_i32_ascii(buf[0u64..n.to_u64()]) is .Some(old_pid) && old_pid > 0i32 {
+                let _ = try ProxySys.kill_pid(old_pid, std.os.SIGTERM)
+            }
+        }
+        while true {
+            match try ProxySys.fcntl_lock(fd, F_SETLKW, mut fl) {
+                .Ok(_) => break
+                .Err(std.os.Errno { code }) => {
+                    if code == std.os.EINTR { continue }
+                    let _ = try ProxySys.close_fd(fd)
+                    fail std.os.Errno { code }
+                }
+            }
+        }
+    }
+    let _ = ProxySys.ftruncate_fd(fd, 0i64)?
+    let _ = ProxySys.lseek_fd(fd, 0i64, SEEK_SET)?
+    let pid_str: str = "${ProxySys.getpid_raw()}"
+    let pid_bytes: [u8] = pid_str
+    let off: u64 = 0u64
+    while off < pid_bytes.len {
+        match try ProxySys.write_fd(fd, pid_bytes[off..pid_bytes.len]) {
+            .Ok(n) => {
+                if n <= 0i64 { break }
+                off += n.to_u64()
+            }
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue }
+                break
+            }
+        }
+    }
+    fd
+}
+
+priv fn htons_u16(p: u16) -> u16 {
+    ((p & 0xffu16) << 8u16) | ((p >> 8u16) & 0xffu16)
+}
+
+pub fn listen_loopback(port: u16, inherited_fd: i32) -> i32 needs { ProxySys, std.sys.Clock } fails { std.os.Errno } {
+    if inherited_fd >= 0i32 {
+        set_nonblocking(inherited_fd)?
+        let _ = ProxySys.listen_fd(inherited_fd, 128i32)?
+        return inherited_fd
+    }
+    // agent-default (not a user rule): 2027-01-01 — a proxy that ends lets go of its lock before its ports.
+    let deadline: u64 = std.sys.Clock.now() + 10_000_000_000u64
+    while true {
+        let fd: i32 = ProxySys.socket_raw(std.os.AF_INET, std.os.SOCK_STREAM | SOCK_NONBLOCK_PX | SOCK_CLOEXEC_PX, 0i32)?
+        let one: i32 = 1i32
+        let _ = try ProxySys.setsockopt_int(fd, std.os.SOL_SOCKET, std.os.SO_REUSEADDR, mut one, 4u32)
+        // 127.0.0.1 in network byte order on little-endian x86_64 is 0x0100007f
+        let addr = SockAddrIn4 {
+            family: std.os.AF_INET.to_u16(),
+            port: htons_u16(port),
+            addr: 0x0100007fu32,
+            zero: [0u8; 8],
+        }
+        match try ProxySys.bind_in4(fd, addr, 16u32) {
+            .Ok(_) => {
+                match try ProxySys.listen_fd(fd, 128i32) {
+                    .Ok(_) => return fd
+                    .Err(err) => {
+                        let _ = try ProxySys.close_fd(fd)
+                        fail err
+                    }
+                }
+            }
+            .Err(std.os.Errno { code }) => {
+                let _ = try ProxySys.close_fd(fd)
+                if code != std.os.EADDRINUSE || std.sys.Clock.now() > deadline {
+                    fail std.os.Errno { code }
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000i64 })
+            }
+        }
+    }
+    -1i32
+}
