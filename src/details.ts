@@ -26,7 +26,18 @@ function parseSaved(value: unknown): SavedAddress {
   return { id, name, address };
 }
 
-export function changedDetails(before: Details, change: unknown): Details {
+/** The phone number that a change sets, in the one form that is kept, or an error for one that can't be a number. */
+export async function phoneIn(change: unknown): Promise<string | undefined> {
+  const phone = isJsonObject(change) ? change["phone"] : undefined;
+  return typeof phone === "string" && phone !== "" ? (await phoneForms(phone)).number : undefined;
+}
+
+export async function changedDetails(before: Details, change: unknown): Promise<Details> {
+  return appliedDetails(before, change, await phoneIn(change));
+}
+
+/** `before` after a change, whose phone number is kept as `phoneIn` read it. */
+export function appliedDetails(before: Details, change: unknown, read?: string): Details {
   if (!isJsonObject(change)) {
     throw new Error("expected a JSON object");
   }
@@ -51,7 +62,7 @@ export function changedDetails(before: Details, change: unknown): Details {
     if (typeof phone !== "string") {
       throw new Error("phone is a phone number");
     }
-    after.phone = phoneForms(phone).number;
+    after.phone = read ?? phone;
   }
   if (email === "") {
     delete after.email;
@@ -65,8 +76,8 @@ export function changedDetails(before: Details, change: unknown): Details {
   return after;
 }
 
-export function shownDetails({ phone, ...details }: Details): ShownDetails {
-  return { ...details, ...(phone !== undefined && { phone: phoneForms(phone) }) };
+export async function shownDetails({ phone, ...details }: Details): Promise<ShownDetails> {
+  return { ...details, ...(phone !== undefined && { phone: await phoneForms(phone) }) };
 }
 
 const ADDED_IN = "Your details in the page's Settings";
@@ -81,11 +92,11 @@ function phoneText(phone: PhoneForms): string {
   ].join("\n");
 }
 
-export function detailsText(
+export async function detailsText(
   details: Details,
   cards: ReadonlyArray<{ name: string; billing?: string }>,
-): string {
-  const { addresses, phone, email } = shownDetails(details);
+): Promise<string> {
+  const { addresses, phone, email } = await shownDetails(details);
   const saved = addresses.map(({ id, name, address }, at) => {
     const billed = cards.flatMap((card) =>
       billedTo(card.billing, addresses)?.id === id ? [card.name] : [],

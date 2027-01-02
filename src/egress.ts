@@ -8,10 +8,8 @@ import { relayedHere } from "./relayed-here";
 import type { E2bCall } from "./e2b-api";
 import { connect } from "cloudflare:sockets";
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
-import { choiceRequest } from "./choices/route";
 import { controlNameForOwner } from "./auth";
 import { missingMethod } from "./session-queries";
-import { cloudflareRequest, deployedTestCopy } from "./cloudflare-deploy";
 import { notSignedIn } from "./connection-problems";
 import { connectorById } from "./connectors";
 import type { Connector } from "./connectors";
@@ -338,6 +336,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     try {
       if (hasCloudflarePlaceholder(request)) {
         const token = await this.#control().secret(owner, "cloudflare-deploy");
+        const { cloudflareRequest } = await import("./cloudflare-deploy");
         const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token, {
           agentId,
           testCopyOwner: (worker) =>
@@ -420,9 +419,12 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       const pushes = credential === undefined ? undefined : pushesIn(forwarded);
       const token = forwarded.headers.get("authorization");
       const response = await this.#forward(forwarded, route, runners, credential);
-      const copy = deployedTestCopy(forwarded);
-      if (credential === "cloudflare-deploy" && copy !== undefined && response.ok) {
-        this.ctx.waitUntil(this.#recordTestCopy(agentId, copy));
+      if (credential === "cloudflare-deploy" && response.ok) {
+        const { deployedTestCopy } = await import("./cloudflare-deploy");
+        const copy = deployedTestCopy(forwarded);
+        if (copy !== undefined) {
+          this.ctx.waitUntil(this.#recordTestCopy(agentId, copy));
+        }
       }
       if (deletedCopy !== undefined && response.ok) {
         this.ctx.waitUntil(this.#revokeLentLogin(deletedCopy));
@@ -610,6 +612,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       if (target !== "sandbox" || !caller || url.port || url.search) {
         return new Response("Forbidden", { status: 403 });
       }
+      const { choiceRequest } = await import("./choices/route");
       return choiceRequest(
         request,
         () => exports.Agent.getByName("choice").choiceSurface(),

@@ -1,7 +1,6 @@
 import { formatError } from "../parse";
 import { CA, ENVIRONMENT_HOST } from "../sandbox";
 import { Bridge, BRIDGE_PORT } from "./bridge-client";
-import source from "./bridge.mjs?raw";
 import { AGY, failureIn, MEMORY_PATH, PROXY, takeSignIn, WITH_AGY } from "./sign-in";
 
 const DIR = "/root/.antigravity-bridge";
@@ -84,6 +83,19 @@ async function versionOf(code: string): Promise<string> {
   return Buffer.from(digest).toString("hex").slice(0, 16);
 }
 
+type BridgeSource = { code: string; version: string };
+
+let source: Promise<BridgeSource> | undefined;
+
+/** The bridge's code, 63 KB of it, which is loaded when an agent first runs Antigravity. */
+async function bridgeSource(): Promise<BridgeSource> {
+  source ??= import("./bridge.mjs?raw").then(async ({ default: code }) => ({
+    code,
+    version: await versionOf(code),
+  }));
+  return source;
+}
+
 export type BridgeMachinePhase =
   | { readonly kind: "idle" }
   | { readonly kind: "booting" }
@@ -149,15 +161,14 @@ export class BridgeMachine {
     return this.#boot?.ready;
   }
 
-  #sourceVersion: Promise<string> | undefined;
-
   async bridge(): Promise<Bridge> {
     await this.#waitForStop();
     const firstBoot = this.#inFlightBoot();
     if (firstBoot !== undefined) {
       return firstBoot;
     }
-    const version = await (this.#sourceVersion ??= versionOf(source));
+    const source = await bridgeSource();
+    const { version } = source;
     const kept = this.#host.kept.get();
     let because = kept === undefined ? "the agent had no bridge yet" : "agy had to sign in again";
     if (kept !== undefined && kept.isStale !== true) {
@@ -168,7 +179,7 @@ export class BridgeMachine {
         health !== undefined &&
         (kept.version === version ||
           health.turn !== undefined ||
-          (health.protocol === protocolOf(source) && health.isWarm === true))
+          (health.protocol === protocolOf(source.code) && health.isWarm === true))
       ) {
         return bridge;
       }
@@ -183,7 +194,7 @@ export class BridgeMachine {
     const boot: BootState = { ticket: crypto.randomUUID() };
     const deferred = Promise.withResolvers<Bridge>();
     this.#boot = { state: boot, ready: deferred.promise };
-    void this.#start(kept, version, boot, because)
+    void this.#start(kept, source, boot, because)
       .then(deferred.resolve, deferred.reject)
       .finally(() => {
         boot.ticket = undefined;
@@ -204,7 +215,7 @@ export class BridgeMachine {
 
   async #start(
     before: KeptBridge | undefined,
-    version: string,
+    { code, version }: BridgeSource,
     boot: BootState,
     because: string,
   ): Promise<Bridge> {
@@ -220,7 +231,7 @@ export class BridgeMachine {
       BRIDGE_TOKEN: next.token,
       BRIDGE_EPOCH: next.epoch,
       BRIDGE_KEPT: isReplaced ? "" : before.token,
-      BRIDGE_SOURCE: source,
+      BRIDGE_SOURCE: code,
       BRIDGE_STARTED_BECAUSE: because,
     });
     if (before !== undefined && /^RUNNING$/m.test(said)) {

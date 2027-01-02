@@ -15,8 +15,8 @@ function fake<T>(parts: unknown): T {
 }
 
 describe("a phone number", () => {
-  it("is given in each form a website may want", () => {
-    expect(phoneForms(" +44 (0)20 7946 0123 ")).toEqual({
+  it("is given in each form a website may want", async () => {
+    expect(await phoneForms(" +44 (0)20 7946 0123 ")).toEqual({
       number: "+442079460123",
       international: "+44 20 7946 0123",
       code: "+44",
@@ -24,39 +24,41 @@ describe("a phone number", () => {
       national: "020 7946 0123",
       country: { code: "GB", name: "United Kingdom" },
     });
-    expect(phoneForms("001 213-373-4253")).toMatchObject({
+    expect(await phoneForms("001 213-373-4253")).toMatchObject({
       code: "+1",
       withoutCode: "2133734253",
       national: "(213) 373-4253",
       country: { code: "US" },
     });
     // An Italian number keeps its zero after the country code.
-    expect(phoneForms("+39 06 1234 5678")).toMatchObject({ withoutCode: "0612345678" });
+    expect(await phoneForms("+39 06 1234 5678")).toMatchObject({ withoutCode: "0612345678" });
   });
 
-  it("needs its country code and a length its country has, and a refusal does not repeat it", () => {
-    expect(() => phoneForms("07700 900123")).toThrow("country code");
-    expect(() => phoneForms("+44 123")).toThrow(/^the phone number has too few or too many digits/);
-    expect(() => phoneForms("+44 7700 900123 456789")).toThrow("too many digits");
+  it("needs its country code and a length its country has, and a refusal does not repeat it", async () => {
+    await expect(phoneForms("07700 900123")).rejects.toThrow("country code");
+    await expect(phoneForms("+44 123")).rejects.toThrow(
+      /^the phone number has too few or too many digits/,
+    );
+    await expect(phoneForms("+44 7700 900123 456789")).rejects.toThrow("too many digits");
   });
 });
 
 describe("an owner's details", () => {
-  it("change one at a time, and an empty one goes", () => {
-    let details = changedDetails({ addresses: [] }, { phone: "+1 213 373 4253" });
-    details = changedDetails(details, { email: " ada@example.com " });
-    details = changedDetails(details, { addresses: [HOME, OFFICE] });
+  it("change one at a time, and an empty one goes", async () => {
+    let details = await changedDetails({ addresses: [] }, { phone: "+1 213 373 4253" });
+    details = await changedDetails(details, { email: " ada@example.com " });
+    details = await changedDetails(details, { addresses: [HOME, OFFICE] });
     expect(details).toEqual({
       phone: "+12133734253",
       email: "ada@example.com",
       addresses: [HOME, OFFICE],
     });
-    expect(changedDetails(details, { phone: "", email: "" })).toEqual({
+    expect(await changedDetails(details, { phone: "", email: "" })).toEqual({
       addresses: [HOME, OFFICE],
     });
   });
 
-  it("are refused when they could not be used", () => {
+  it("are refused when they could not be used", async () => {
     for (const [change, problem] of [
       [{ email: "ada" }, "mistyped"],
       [{ phone: 44 }, "phone number"],
@@ -66,12 +68,12 @@ describe("an owner's details", () => {
       [{ addresses: [{ ...HOME, address: { town: "York" } }] }, "street, unit, city"],
       [{ addresses: [{ address: HOME.address }] }, "a name"],
     ] as const) {
-      expect(() => changedDetails({ addresses: [] }, change)).toThrow(problem);
+      await expect(changedDetails({ addresses: [] }, change)).rejects.toThrow(problem);
     }
   });
 
-  it("tell an agent the default address, and what each card is billed to", () => {
-    const told = detailsText({ addresses: [HOME, OFFICE], phone: "+442079460123" }, [
+  it("tell an agent the default address, and what each card is billed to", async () => {
+    const told = await detailsText({ addresses: [HOME, OFFICE], phone: "+442079460123" }, [
       { name: "VISA" },
       { name: "WORK", billing: "o" },
       { name: "OLD", billing: "gone" },
@@ -82,7 +84,7 @@ describe("an owner's details", () => {
     expect(told).toContain("- Office (billing address of WORK): street: 2 High St");
     expect(told).toContain("country United Kingdom (GB); country code +44; without");
     expect(told).toContain("stored no email address");
-    expect(detailsText({ addresses: [] }, [])).toContain(
+    expect(await detailsText({ addresses: [] }, [])).toContain(
       "no address, no phone number, no email address",
     );
   });

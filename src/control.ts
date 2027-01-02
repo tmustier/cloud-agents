@@ -1550,19 +1550,19 @@ export class Control extends DurableObject<Env> {
     this.#sayings.change(saying);
   }
 
-  details(): ShownDetails {
+  async details(): Promise<ShownDetails> {
     return shownDetails(this.#details.get());
   }
 
-  changeDetails(change: JsonObject): { details: ShownDetails } | { error: string } {
+  async changeDetails(change: JsonObject): Promise<{ details: ShownDetails } | { error: string }> {
     try {
-      return { details: shownDetails(this.#details.change(change)) };
+      return { details: await shownDetails(await this.#details.change(change)) };
     } catch (error) {
       return { error: formatError(error) };
     }
   }
 
-  agentDetails(agentId: string): string {
+  async agentDetails(agentId: string): Promise<string> {
     const cards = this.#secrets
       .forAgent(agentId)
       .flatMap(({ name, use }) =>
