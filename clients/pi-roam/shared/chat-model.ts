@@ -573,8 +573,7 @@ function reacts(rows: Row[], said: Row): boolean {
 const lasting = (text: string): string => text.replace(/ in about \d+ \w+\.$/, "");
 
 /** A failure's text while its retry says when it tries again. */
-export const withoutTimeLeft = (text: string): string =>
-	text.replace(/ It resets in about \d+ \w+\.$/, "");
+export const withoutTimeLeft = (text: string): string => text.replace(/ It resets in about \d+ \w+\.$/, "");
 
 const goesOn = (next: Row | undefined): boolean =>
 	next !== undefined && next.kind !== "error" && next.kind !== "marker" && !wakes(next);
