@@ -56,7 +56,7 @@ it("an unrecognised subpath is not a command, even on an agent the caller owns",
   }
   expect(stop).not.toHaveBeenCalled();
   expect((await api("POST", "/agents/one/stop")).ok).toBe(true);
-  expect(stop).toHaveBeenCalledExactlyOnceWith(env.OWNER);
+  expect(stop).toHaveBeenCalledExactlyOnceWith(env.OWNER, env.OWNER, ["one"]);
 });
 
 it("a session with a bad idle period never opens, adopts or registers an agent", async () => {

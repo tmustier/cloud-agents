@@ -4872,6 +4872,39 @@ await tools.bash({ command: "touch never.txt" });`),
     });
   });
 
+  /** https://github.com/tmustier/cloud-agents/issues/30 */
+  it.each([
+    ["archived", "archive", { stops: true, ends: [] }, { status: "idle" }],
+    ["stopped", "stop", { tree: true }, { status: "stopped" }],
+  ])(
+    "leaves an agent at rest that is %s along with one it started, whose end it is not told",
+    async (_how, action, body, rested) => {
+      const parent = await start(
+        `/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`,
+      );
+      const helper = await vi.waitFor(async () => {
+        const all = await rows("/agents");
+        expect(all.find((row) => row["id"] === parent)).toMatchObject({ status: "idle" });
+        const found = all.find((row) => row["parentId"] === parent);
+        expect(found).toMatchObject({ status: "waiting_approval" });
+        return String(found?.["id"]);
+      }, WAIT);
+      const { json } = await worker.api("POST", `/agents/${parent}/${action}`, body);
+      expect(json).toMatchObject({
+        [action === "stop" ? "stopped" : "archived"]: expect.arrayContaining([parent, helper]),
+      });
+      expect((await worker.api("GET", `/agents/${helper}`)).json).toMatchObject({
+        status: "stopped",
+      });
+      expect((await worker.api("GET", `/agents/${parent}`)).json).toMatchObject(rested);
+      // The answer to a message comes after all that reached the agent before it.
+      await worker.api("POST", `/agents/${parent}/messages`, { text: "Hello" });
+      await says(parent, "assistant", "You said: Hello");
+      const told = (await rows(`/agents/${parent}/transcript`)).map((row) => String(row["role"]));
+      expect(told.filter((role) => role.startsWith("message (child_result"))).toEqual([]);
+    },
+  );
+
   it("signs in, stores a key and sets a secret on the page", async () => {
     const { page, until } = await openPage("/settings/models", { width: 390, height: 844 });
     const shows = (text: string) =>

@@ -5115,7 +5115,7 @@ export class Agent extends DurableObject<Env> {
           const ids = args["tree"] === true ? await ctrl.agentTree(owner, id) : [id];
           const stopped = ids.filter((targetId) => targetId !== self);
           await Promise.all(
-            stopped.map((targetId) => exports.Agent.getByName(targetId).stop(self, owner)),
+            stopped.map((targetId) => exports.Agent.getByName(targetId).stop(self, owner, stopped)),
           );
           return {
             output: [
@@ -6309,7 +6309,12 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  async stop(by: string, owner = by): Promise<string | undefined> {
+  /** Those in `along` are stopped or archived with it, and its result would set them to work again. */
+  async stop(
+    by: string,
+    owner = by,
+    along: ReadonlyArray<string> = [],
+  ): Promise<string | undefined> {
     const warning = await this.#settleInOrder(async () => {
       if (!this.ctx.storage.kv.get("record")) {
         await this.#controlFor(owner).reportAgentState(owner, this.#selfId(), {
@@ -6324,6 +6329,12 @@ export class Agent extends DurableObject<Env> {
         return undefined;
       }
       this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec(
+          `UPDATE pending_replies SET delivered_at = ?
+           WHERE delivered_at IS NULL AND parent_id IN (SELECT value FROM json_each(?))`,
+          Date.now(),
+          JSON.stringify(along),
+        );
         this.#runControl.applyStorage({ kind: "markStopped" });
         this.#applyTurn({ kind: "selfArchiveCancelled" });
       });

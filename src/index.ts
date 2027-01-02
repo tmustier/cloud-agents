@@ -3065,7 +3065,7 @@ async function answerApi(
         const namesById = new Map(plan?.members.map((member) => [member.id, member.name]));
         const results = await Promise.all(
           ids.map(async (targetId) => {
-            const warning = await exports.Agent.getByName(targetId).stop(owner);
+            const warning = await exports.Agent.getByName(targetId).stop(owner, owner, ids);
             return warning ? `${namesById.get(targetId) ?? targetId}: ${warning}` : undefined;
           }),
         );
@@ -3120,9 +3120,10 @@ async function answerApi(
             if (stops !== true) {
               return stillBusy([firstActive.name]);
             }
+            const ids = plan.members.map((member) => member.id);
             const stoppedWarnings = await Promise.all(
               active.map(async (member) => {
-                const warning = await exports.Agent.getByName(member.id).stop(owner);
+                const warning = await exports.Agent.getByName(member.id).stop(owner, owner, ids);
                 return warning ? `${member.name}: ${warning}` : undefined;
               }),
             );
@@ -3427,7 +3428,7 @@ async function dispatchSlackMessage(
     }
     const ids = command.tree ? await control.agentTree(owner, boundAgentId) : [boundAgentId];
     await Promise.all(
-      ids.map((targetId) => exports.Agent.getByName(targetId).stop("Slack", owner)),
+      ids.map((targetId) => exports.Agent.getByName(targetId).stop("Slack", owner, ids)),
     );
     await reply(
       `Stopped ${ids.length} agent(s): ${ids.map((i) => `\`${i.slice(0, 8)}\``).join(", ")}`,
