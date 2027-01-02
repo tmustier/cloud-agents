@@ -1517,6 +1517,11 @@ describe("workspace backups", () => {
             durationMs: expect.any(Number),
           });
         });
+        for (let look = 0; look < 2; look++) {
+          vi.setSystemTime(after.restsAt + 30 * 60_000);
+          expect(await after.rest()).toBeGreaterThan(Date.now());
+        }
+        expect(state.running).toBe(true);
         await after.startScript("check.next", "true", 10);
         await vi.waitFor(async () =>
           expect(await after.lookAtScript("check.next")).toMatchObject({ exitCode: 0 }),

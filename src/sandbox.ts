@@ -572,13 +572,19 @@ type SizeMemory = {
   remember: (sample: SizeSample) => Promise<void>;
 };
 
+const STILL_IN_USE =
+  "Sandbox still in use, so it was not stopped: a command, file call or background command still runs, or files changed while they were saved. A call made alongside this one counts too, so make this one alone once the others have ended.";
+
 const DESKTOP_PROGRAMS =
   "^(chrome|chrome_crashpad|agent-browser|labwc|waymote|cua-driver|at-spi|dbus-daemon|dconf-service|Xvfb|Xwayland)";
+// The end of a background command stays on the machine until its agent is told of it, and only then is its folder deleted.
+// agent-default (not a user rule): 2027-01-02 — a machine stops also with an end that could not be told for this long.
+const UNREAD_MINUTES = 10;
 // Chrome with a page open uses a fifth to a third of a vCPU by itself.
 const READ_LEFT = [
   `for d in /run/commands/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ! flock -n "$d/lock" true && { echo working; exit 0; }; done`,
   `for d in /run/schedules/*; do
-    if [ -e "$d/command" ]; then ! flock -n "$d/command" true; else ${scriptRunning("$d")}; fi && { echo working; exit 0; }
+    if [ -e "$d/command" ]; then ! flock -n "$d/command" true || [ -n "$(find "$d/exit" -mmin -${UNREAD_MINUTES} 2>/dev/null)" ]; else ${scriptRunning("$d")}; fi && { echo working; exit 0; }
   done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
   `awk '$1 == "oom_kill" || $1 == "workingset_refault_file" || $1 == "pgscan_direct" {print $1, $2}' /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat 2>/dev/null || :`,
@@ -1645,7 +1651,7 @@ fi`,
       this.#marks !== marks ||
       seen !== this.#seenAt;
     if (busy()) {
-      throw new Error("Sandbox still in use. Try again when the other work finishes.");
+      throw new Error(STILL_IN_USE);
     }
     const [warning, saved] = await Promise.all([
       this.#profile.saveWithWarning(true),
@@ -1655,7 +1661,7 @@ fi`,
       throw new Error("No stable workspace backup. Try again once files stop changing.");
     }
     if ((await this.#read(READ_LEFT)).split("\n").includes("working") || busy() || this.dirty) {
-      throw new Error("Sandbox still in use. Try again when the other work finishes.");
+      throw new Error(STILL_IN_USE);
     }
     await this.#destroy("stopped by agent", "asked");
     return warning && `Sandbox stopped. ${warning}`;
