@@ -6351,8 +6351,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const obs = new MutationObserver(() => {
           const hero = document.querySelector('.focus .hero[data-cloud-home="behind"]');
           if (hero?.hasAttribute("data-opening-landing")) window.__seenOpeningFlight.landing = true;
-          const cloud = document.querySelector("#opening > div");
-          if (cloud?.getAnimations().some((a) => a.effect?.getKeyframes().some((k) => "clipPath" in k))) {
+          const opening = document.getElementById("opening");
+          if (opening?.style.overflow === "hidden" && opening.style.height !== "") {
             window.__seenOpeningFlight.clipped = true;
           }
         });

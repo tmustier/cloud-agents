@@ -10,6 +10,8 @@ const DUSK = "#171930";
 
 // agent-default (not a user rule): 2027-01-02 — flight and punch-through timings from the prototype Thomas approved, plus a 1 s cap waiting for a lazy screen.
 const FLIGHT_MS = 440;
+const BEHIND_RISE_MS = 320;
+const BEHIND_TUCK_MS = 180;
 const FLIGHT_EASING = "cubic-bezier(0.34, 1.32, 0.64, 1)";
 const BACKDROP_DUSK_MS = 260;
 const BACKDROP_LIGHT_MS = 280;
@@ -21,6 +23,8 @@ const EXPAND_CUTOUT_MS = 400;
 const EXPAND_RIM_MS = 360;
 const REDUCED_MS = 220;
 const LOADING_WAIT_MS = 1000;
+
+type Look = { lookX: number; lookY: number };
 
 type OpeningHome = {
   hideEl: HTMLElement;
@@ -69,8 +73,6 @@ function targetStrokeOf(element: Element): string | null {
   }
   return stroke;
 }
-
-type Look = { lookX: number; lookY: number };
 
 function targetLookOf(element: HTMLElement): Look {
   const style = getComputedStyle(element);
@@ -130,13 +132,15 @@ function findHome(): OpeningHome | null {
 function pinCloud(cloud: HTMLElement, fromRect: DOMRect, origin: string): void {
   cloud.style.removeProperty("transform");
   Object.assign(cloud.style, {
-    position: "fixed",
+    position: "absolute",
+    zIndex: "1",
     left: `${fromRect.left}px`,
     top: `${fromRect.top}px`,
     inlineSize: `${fromRect.width}px`,
     blockSize: `${fromRect.height}px`,
     margin: "0",
     transformOrigin: origin,
+    pointerEvents: "none",
   });
 }
 
@@ -148,6 +152,9 @@ function flyToHome(
   home: OpeningHome,
 ): void {
   home.hideEl.dataset["openingLanding"] = "";
+  if (backdrop !== null) {
+    backdrop.style.zIndex = "0";
+  }
   pinCloud(cloud, fromRect, "0 0");
 
   backdrop?.animate([{ opacity: 1 }, { opacity: 0 }], {
@@ -175,24 +182,56 @@ function flyToHome(
       fill: "forwards",
     });
 
-  if (home.behindEl !== null) {
-    const cardRect = home.behindEl.getBoundingClientRect();
-    const visibleHeight = Math.max(0, cardRect.top - home.rect.top);
-    const pct = Math.min(100, (visibleHeight / home.rect.height) * 100);
-    cloud.animate(
-      [
-        { clipPath: "inset(-20% -20% -20% -20%)", offset: 0 },
-        { clipPath: "inset(-20% -20% -20% -20%)", offset: 0.55 },
-        { clipPath: `inset(-20% -20% ${100 - pct}% -20%)`, offset: 1 },
-      ],
-      { duration: FLIGHT_MS, easing: "ease-out", fill: "forwards" },
-    );
-  }
-
   const dx = home.rect.left - fromRect.left;
   const dy = home.rect.top - fromRect.top;
   const sx = home.rect.width / fromRect.width;
   const sy = home.rect.height / fromRect.height;
+
+  const done = () => {
+    delete home.hideEl.dataset["openingLanding"];
+    opening.remove();
+  };
+
+  if (home.behindEl !== null) {
+    const cardRect = home.behindEl.getBoundingClientRect();
+    const tucked = Math.max(0, home.rect.bottom - cardRect.top);
+    const lift = Math.min(tucked + 6, Math.max(0, home.rect.top - 8));
+
+    // Phase 1: glide up to just above the card's top edge while the backdrop clears.
+    const rise = cloud.animate(
+      [
+        { transform: "translate(0px, 0px) scale(1, 1)" },
+        { transform: `translate(${dx}px, ${dy - lift}px) scale(${sx}, ${sy})` },
+      ],
+      { duration: BEHIND_RISE_MS, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
+    );
+
+    // Phase 2: clip #opening at the card's top edge with native overflow:hidden, then tuck behind it.
+    rise.finished.then(() => {
+      if (!opening.isConnected) {
+        done();
+        return;
+      }
+      if (backdrop !== null) {
+        backdrop.style.display = "none";
+      }
+      const liveCardTop = home.behindEl?.getBoundingClientRect().top ?? cardRect.top;
+      Object.assign(opening.style, {
+        bottom: "auto",
+        height: `${Math.max(0, liveCardTop)}px`,
+        overflow: "hidden",
+      });
+      const tuck = cloud.animate(
+        [
+          { transform: `translate(${dx}px, ${dy - lift}px) scale(${sx}, ${sy})` },
+          { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+        ],
+        { duration: BEHIND_TUCK_MS, easing: "cubic-bezier(0.34, 1.2, 0.64, 1)", fill: "forwards" },
+      );
+      tuck.finished.then(done, done);
+    }, done);
+    return;
+  }
 
   const flight = cloud.animate(
     [
@@ -201,18 +240,14 @@ function flyToHome(
     ],
     { duration: FLIGHT_MS, easing: FLIGHT_EASING, fill: "forwards" },
   );
-
-  const done = () => {
-    delete home.hideEl.dataset["openingLanding"];
-    opening.remove();
-  };
   flight.finished.then(done, done);
 }
 
 function buildCutout(fromRect: DOMRect, isDark: boolean): HTMLElement {
-  const cutout = document.createElement("div");
+  const cutout = document.createElement("span");
   Object.assign(cutout.style, {
     position: "fixed",
+    display: "block",
     left: `${fromRect.left}px`,
     top: `${fromRect.top}px`,
     inlineSize: `${fromRect.width}px`,
@@ -361,6 +396,8 @@ export function useOpening(isReady: boolean): void {
     let cancelled = false;
     let observer: MutationObserver | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame1 = 0;
+    let frame2 = 0;
 
     const cleanup = () => {
       cancelled = true;
@@ -369,6 +406,30 @@ export function useOpening(isReady: boolean): void {
       if (timer !== undefined) {
         clearTimeout(timer);
       }
+      cancelAnimationFrame(frame1);
+      cancelAnimationFrame(frame2);
+    };
+
+    // Wait two frames with a non-opaque backdrop so WebKit rasterizes the destination screen before animations start.
+    const launchAfterPaint = () => {
+      cancelAnimationFrame(frame1);
+      cancelAnimationFrame(frame2);
+      const backdrop = opening.querySelector<HTMLElement>(":scope > .opening-backdrop");
+      if (backdrop !== null) {
+        backdrop.style.opacity = "0.999";
+      }
+      frame1 = requestAnimationFrame(() => {
+        frame2 = requestAnimationFrame(() => {
+          if (cancelled || "off" in opening.dataset) {
+            return;
+          }
+          if ("holding" in opening.dataset) {
+            document.addEventListener("opening-release", proceed, { once: true });
+            return;
+          }
+          launch(opening);
+        });
+      });
     };
 
     const proceed = () => {
@@ -401,12 +462,12 @@ export function useOpening(isReady: boolean): void {
           observer?.disconnect();
           timer = undefined;
           if (!cancelled && !("holding" in opening.dataset)) {
-            launch(opening);
+            launchAfterPaint();
           }
         }, LOADING_WAIT_MS);
         return;
       }
-      launch(opening);
+      launchAfterPaint();
     };
 
     proceed();
