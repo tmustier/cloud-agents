@@ -75,6 +75,7 @@ npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run test:e2e:delete # deletes the test copy the live tests kept in this checkout
 npm run fmt         # formats code with oxfmt via Vite+
 npm run copy        # writes docs/copy.txt, every string a person may read, after a change to copy
+npm run context     # what this checkout sends every new agent, in tokens by part and tool; `-- main` adds what changed since (docs/starting-context.md)
 npm run providers   # writes src/builtin-providers.ts, Pi's model providers, after an update of Pi
 ```
 

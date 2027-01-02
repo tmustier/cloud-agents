@@ -2,6 +2,7 @@ import type { SessionEvent, UsageCheck } from "./antigravity/bridge-client";
 import type { SandboxProvider } from "./sandbox-provider";
 import type { TrialFeature } from "./sandbox-trial";
 import type { Cause, PreferredSize, Size } from "./sandbox-size";
+import type { StartingContext } from "./context-parts";
 
 export type WakeReason =
   | "tools"
@@ -155,6 +156,7 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       output?: number;
       cost?: number;
     } & Omit<SessionEvent, "type" | "seq" | "turn">)
+  | ({ event: "sandbox_starting_context"; instance: string } & Omit<StartingContext, "at">)
   | ({
       event: "sandbox_agy_usage";
       instance: string;

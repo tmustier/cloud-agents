@@ -3089,8 +3089,47 @@ function indexOfSaid() {
 }
 const search = (query, mayCorrect) => indexOfSaid().search(query, undefined, mayCorrect);
 
+const STARTED_WITH = [
+  ["platform", "preamble", 15_570, 5988],
+  ["platform", "working-ahead", 1010, 389],
+  ["owner", "owner-instructions", 5560, 2139],
+  ["project", "project", 520, 200],
+  ["project", "AGENTS.md", 21_400, 8231],
+  ["skills", "skills", 4218, 1623],
+  ["connections", "added-connectors", 640, 247],
+  ["secrets", "secrets", 1890, 727],
+  ["tools", "ask_owner", 6115, 2352],
+  ["tools", "sessions_sql", 4920, 1893],
+  ["tools", "tool_search", 2508, 965],
+  ["tools", "send_file", 2495, 960],
+  ["tools", "agent_start", 2334, 898],
+  ["tools", "schedule", 1762, 678],
+  ["tools", "bash", 912, 351],
+  ["connection tools", "gmail__search_threads", 1480, 570],
+  ["message", "first message", 2210, 850],
+].map(([kind, name, chars, tokens]) => ({ kind, name, chars, tokens }));
+
+function startOf({ model, createdAt }) {
+  const isCli = model.startsWith("antigravity/");
+  const sum = STARTED_WITH.reduce((total, { tokens }) => total + tokens, 0);
+  return {
+    at: createdAt,
+    model,
+    counted: isCli ? "Gemini heuristic, tools ÷ 3.1" : "Claude 4.7+ heuristic",
+    pictures: 0,
+    measured: isCli ? sum + 11_420 : sum + 612,
+    parts: [
+      ...STARTED_WITH,
+      ...(isCli
+        ? [{ kind: "cli", name: "Antigravity CLI", chars: 0, tokens: 11_420, byDifference: true }]
+        : []),
+    ],
+  };
+}
+
 const READS = {
   usage: (one) => ({
+    start: startOf(one),
     billed: {
       cloudflare: { own: 2.41, below: 0.73 },
       github: { own: 0, below: 0, minutes: 34 },

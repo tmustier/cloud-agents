@@ -295,6 +295,7 @@ import { blockingCompaction, providerWithBriefSummaries } from "./brief-summarie
 import { shareOf } from "./keep-warm";
 import { KeepWarm } from "./keep-warm-jobs";
 import { CacheMisses, RENEWAL } from "./miss-counter";
+import { StartingContexts } from "./starting-context";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
@@ -445,7 +446,7 @@ import { offeredIn, planModels, withContextWindow } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { NO_PROVIDERS, ownProvidersFrom, withOwn } from "./own-providers";
 import type { OwnProviders } from "./own-providers";
-import { antigravityProvider, providerWithoutSteps } from "./antigravity/provider";
+import { antigravityProvider, givenToCli, providerWithoutSteps } from "./antigravity/provider";
 import type { AntigravityNote, ReachedLimit } from "./antigravity/provider";
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
@@ -966,6 +967,7 @@ export class Agent extends DurableObject<Env> {
   #askedAgyAt = 0;
   readonly #retries: ModelRetries;
   readonly #cacheMisses: CacheMisses;
+  readonly #startingContexts: StartingContexts;
   readonly #afterFailedRun = new AfterFailedRun();
   readonly #runControl: RunControl;
   #networkChange = Promise.resolve();
@@ -990,6 +992,15 @@ export class Agent extends DurableObject<Env> {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
         console.log(JSON.stringify({ event: "keep_warm_unarmed", error: formatError(error) }));
       });
+    });
+    this.#startingContexts = new StartingContexts(ctx.storage.kv, ({ at: _at, ...start }) => {
+      this.ctx.waitUntil(
+        this.#keepSandboxEvent({
+          event: "sandbox_starting_context",
+          instance: "context",
+          ...start,
+        }),
+      );
     });
     this.keepWarm = new KeepWarm({
       last: () => this.#cacheMisses.last,
@@ -1781,7 +1792,9 @@ export class Agent extends DurableObject<Env> {
         this.#models.setProvider(
           providerWithOwnContext(
             providerWithoutRambling(
-              this.#retries.wrap(this.#antigravityProvider(images)),
+              this.#retries.wrap(
+                this.#startingContexts.wrap(this.#antigravityProvider(images), givenToCli),
+              ),
               sourceOfRun,
             ),
             images,
@@ -1808,7 +1821,9 @@ export class Agent extends DurableObject<Env> {
                     providerWithoutRambling(
                       this.#retries.wrap(
                         this.#cacheMisses.wrap(
-                          providerWithModes(providerWithSummaryCache(provider), selected),
+                          this.#startingContexts.wrap(
+                            providerWithModes(providerWithSummaryCache(provider), selected),
+                          ),
                         ),
                       ),
                       sourceOfRun,
@@ -7096,6 +7111,7 @@ export class Agent extends DurableObject<Env> {
 
   async usage(): Promise<AgentUsage> {
     const recordPromise = this.ctx.storage.get<AgentRecord>("record");
+    const { start } = this.#startingContexts;
     const [{ models }, { requests, tools }, billed] = await Promise.all([
       this.harness.pi().then((pi) => pi.usage(BACKGROUND_CONTEXT)),
       historyCounts(this.ctx.storage.kv, (after) => this.#history(after)),
@@ -7113,6 +7129,7 @@ export class Agent extends DurableObject<Env> {
       })),
       tools: [...tools.values()],
       ...(billed !== undefined && { billed }),
+      ...(start !== undefined && { start }),
     };
     return usage;
   }

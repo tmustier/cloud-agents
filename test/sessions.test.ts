@@ -494,6 +494,38 @@ it("counts only new E2B allocation per run across daily and monthly boundaries",
   expect(store.e2bCosts("2027-02").rows).toEqual([]);
 });
 
+it("lists what an agent's first request held, a row for each part with the provider's count", () => {
+  const sql = nodeSql();
+  const store = new SessionStore(sql);
+  store.addSandboxEvent("a1", 10, {
+    event: "sandbox_starting_context",
+    instance: "context",
+    model: "antigravity/gemini-4-neon",
+    counted: "Gemini heuristic, tools ÷ 3.1",
+    pictures: 0,
+    measured: 5000,
+    parts: [
+      { kind: "platform", name: "preamble", chars: 4000, tokens: 1000 },
+      { kind: "tools", name: "mcp_cloud_plan", chars: 620, tokens: 200 },
+      { kind: "cli", name: "Antigravity CLI", chars: 0, tokens: 3800, byDifference: true },
+    ],
+  });
+  store.addSandboxEvent("a1", 20, { event: "sandbox_stopped", instance: "small", why: "idle" });
+  expect(sql.exec("SELECT * FROM context_parts ORDER BY tokens").toArray()).toEqual(
+    [
+      { kind: "tools", name: "mcp_cloud_plan", chars: 620, tokens: 200, by_difference: 0 },
+      { kind: "platform", name: "preamble", chars: 4000, tokens: 1000, by_difference: 0 },
+      { kind: "cli", name: "Antigravity CLI", chars: 0, tokens: 3800, by_difference: 1 },
+    ].map((part) => ({
+      agent_id: "a1",
+      at: 10,
+      model: "antigravity/gemini-4-neon",
+      ...part,
+      measured: 5000,
+    })),
+  );
+});
+
 it("carries busy agents and failed copies across empty deltas and retries the last page after a restart", () => {
   const sql = nodeSql();
   const store = new SessionStore(sql);

@@ -1116,8 +1116,13 @@ p.under {
 }
 
 .usage section + :is(section, .used),
-.used + .used {
+.used + :is(.used, section) {
   margin-block-start: 16px;
+}
+
+.usage section > .used + p {
+  margin: 8px 0 0;
+  font-size: var(--text-dense);
 }
 
 .used a {

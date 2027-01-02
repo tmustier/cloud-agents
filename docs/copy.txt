@@ -1605,6 +1605,28 @@ Search these agents
 
 Needs you
 
+## web/starting-context.tsx
+
+… Figures with ~ are estimated from each part’s length. …
+… in the first message
+Antigravity CLI’s own prompt and tools
+Connection tools
+First message
+First request
+How the platform works
+Not estimated
+Note to the Antigravity CLI
+note to the CLI
+Persistent mode
+Platform instructions
+Repository and setup
+Starting context
+The Antigravity CLI’s share is the total minus the other parts.
+The total is the provider’s count of the first request.
+Who writes in this chat
+Working ahead
+Your instructions
+
 ## web/starting.ts
 
 Unnamed agent

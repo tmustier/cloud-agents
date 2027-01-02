@@ -3,6 +3,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { Billed, CostProject } from "./bills";
 import type { MissReport } from "./cache-misses";
 import type { Sql } from "./sql";
+import type { StartingContext } from "./context-parts";
 
 export type ModelUsage = {
   input: number;
@@ -27,6 +28,7 @@ export type UsageReport = {
 
 export type AgentUsage = {
   billed?: Billed;
+  start?: StartingContext;
   models: Array<ModelUsage & { model: string; requests: number }>;
   tools: Array<{
     name: string;

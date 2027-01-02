@@ -398,6 +398,14 @@ const SCHEMA = [
       json_extract(e.value, '$[2]') AS path, json_extract(e.value, '$[3]') AS details,
       b.visit, b.device, b.build, b.release, b.received_at
     FROM app_batches b JOIN json_each(b.events) e`,
+  `CREATE VIEW IF NOT EXISTS context_parts AS
+    SELECT e.agent_id, e.at, json_extract(e.details, '$.model') AS model,
+      json_extract(p.value, '$.kind') AS kind, json_extract(p.value, '$.name') AS name,
+      json_extract(p.value, '$.chars') AS chars, json_extract(p.value, '$.tokens') AS tokens,
+      COALESCE(json_extract(p.value, '$.byDifference'), 0) AS by_difference,
+      json_extract(e.details, '$.measured') AS measured
+    FROM sandbox_events e JOIN json_each(e.details, '$.parts') p
+    WHERE e.event = 'starting_context'`,
   `CREATE TABLE IF NOT EXISTS sync (
     agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL, turns_through INTEGER,
     decisions_through INTEGER)`,

@@ -11,6 +11,7 @@ import { answers } from "./answers.ts";
 import { useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { cachedShare, costBelow, sharesOf, tokensOf } from "./usage-model.ts";
+import { StartingContextFigures } from "./starting-context.tsx";
 import { Figures, UsageTable } from "./usage-table.tsx";
 
 // agent-default (not a user rule): 2026-12-26 — a usual rough measure of English and code.
@@ -148,6 +149,7 @@ function Used({ usage, family }: { usage: AgentUsage; family: number }) {
           requestsOf={(model) => requests.get(model) ?? 0}
         />
       )}
+      {usage.start !== undefined && <StartingContextFigures start={usage.start} />}
       {usage.tools.length > 0 && (
         <Figures>
           <thead>

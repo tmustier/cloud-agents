@@ -15,6 +15,7 @@ import type {
   Usage,
 } from "@earendil-works/pi-ai";
 import { formatError } from "../parse";
+import type { Shaping } from "../context-parts";
 import { BridgeUnreachable } from "./bridge-client";
 import type {
   Bridge,
@@ -269,10 +270,26 @@ class Stretch {
   }
 }
 
+const TO_THE_CLI = `You run inside a cloud agent platform, which gives you what follows. Where it names the tools read, write, edit and bash, use your own tools for files and commands: they work on the same machine. The other tools it names are those of the MCP server "cloud" (exposed as mcp_cloud_<name>); those that tool_search loads are called with its tool call_tool (mcp_cloud_call_tool).`;
+
 function instructionsOf(prompt: string): string {
-  return `You run inside a cloud agent platform, which gives you what follows. Where it names the tools read, write, edit and bash, use your own tools for files and commands: they work on the same machine. The other tools it names are those of the MCP server "cloud" (exposed as mcp_cloud_<name>); those that tool_search loads are called with its tool call_tool (mcp_cloud_call_tool).
+  return `${TO_THE_CLI}
 
 ${prompt}`;
+}
+
+/** What the CLI is given beside the platform's instructions, and the tools as it is offered them. */
+export function givenToCli({ messages }: Pick<TranscriptContext, "messages">): Shaping {
+  return {
+    lead: TO_THE_CLI,
+    tools: offeredTools(getCurrentTools(messages), loadedBySearch(messages)).map(
+      ({ name, description, inputSchema }) => ({
+        name: `mcp_cloud_${name}`,
+        description,
+        parameters: inputSchema,
+      }),
+    ),
+  };
 }
 
 class Answer {

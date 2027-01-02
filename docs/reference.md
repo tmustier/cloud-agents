@@ -115,6 +115,10 @@ An agent that creates a secret on a website keeps it with `keep_secret`, without
 
 `cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`).
 
+### Starting context
+
+What an agent's first model request holds, by part, is under **Tokens and cost** in a chat's menu and in the `context_parts` view of these tables: the platform's instructions, yours, the project's AGENTS.md, skills, each tool, the first message, and for an Antigravity model what Google's CLI adds by itself. The total is the provider's count and the parts are estimates; [`docs/starting-context.md`](starting-context.md) says how they are made and how far off they can be. `npm run context` counts the same for a checkout, before and after a change.
+
 ### Feedback
 
 Agents report snags, blockers, or missing capabilities with the `feedback` tool. Reports stay in your `Sessions` database after their agent is archived and never leave your deployment:

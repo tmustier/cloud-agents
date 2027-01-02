@@ -695,6 +695,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(json).toMatchObject({ entries: timeline?.entries });
   });
 
+  it("keeps what an agent's first request held, for its Tokens and cost and for queries", async () => {
+    const id = await start("Say hello.");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    const { json } = await worker.api("GET", `/agents/${id}/usage`);
+    expect(json).toMatchObject({
+      start: {
+        measured: 10,
+        pictures: 0,
+        parts: expect.arrayContaining([
+          expect.objectContaining({ kind: "platform", name: "preamble" }),
+          expect.objectContaining({ kind: "tools", name: "bash" }),
+          expect.objectContaining({ kind: "message", name: "first message" }),
+        ]),
+      },
+    });
+    expect(
+      await found(
+        `SELECT kind, measured, tokens > 1000 FROM context_parts WHERE agent_id = '${id}' AND name = 'preamble'`,
+      ),
+    ).toEqual([["platform", 10, 1]]);
+  });
+
   it("resumes a stored snapshot over the live stream and sends a full page on a stale cursor", async () => {
     const id = await start("Open the blue door");
     await worker.api("GET", `/agents/${id}/wait/task:${id}`);
