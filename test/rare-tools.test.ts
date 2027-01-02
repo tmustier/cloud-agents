@@ -97,7 +97,7 @@ it("loads a deferred tool that is called by its name, and runs it when it is cal
   expect(requests[0]).toEqual(["tool_search", "bash"]);
   expect(requests[1]).toEqual(["tool_search", "bash", "agent_stop"]);
   expect(await results()).toEqual([
-    "agent_stop failed: agent_stop wasn't loaded, so this call didn't run. It is loaded now: call it again, with the arguments its schema asks for.",
+    "agent_stop failed: agent_stop wasn't loaded, so this call didn't run and nothing happened. It is loaded now: make this call again, with the arguments its schema asks for, before going on.",
     "agent_stop ran: Stopped a1",
   ]);
   expect(ran).toEqual(["agent_stop a1"]);

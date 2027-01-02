@@ -32,7 +32,7 @@ export function rareToolsText(tools: ReadonlyArray<Pick<Tool, "name" | "descript
 
 /** What a call to a deferred tool gets instead of "not available". */
 export const loadedText = (name: string): string =>
-  `${name} wasn't loaded, so this call didn't run. It is loaded now: call it again, with the arguments its schema asks for.`;
+  `${name} wasn't loaded, so this call didn't run and nothing happened. It is loaded now: make this call again, with the arguments its schema asks for, before going on.`;
 
 const isUnavailable = (result: ToolExecutionResult): boolean =>
   result.isError === true &&
