@@ -9592,6 +9592,20 @@ button.number {
     grid-row: 1;
   }
 
+  .palette:not([data-upwards]) .palette-results {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .palette:not([data-upwards]) .palette-results::before {
+    margin-block-start: auto;
+    content: "";
+  }
+
+  .palette:not([data-upwards]) .palette-results > * {
+    flex: none;
+  }
+
   .palette[data-upwards] :is(.palette-results, .palette-list, .found) {
     display: flex;
     flex-direction: column-reverse;
