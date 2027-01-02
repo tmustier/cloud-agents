@@ -203,7 +203,10 @@ it("runs suites many times over with the workflow of main, also on a commit from
   expect(stdout).toContain("npm run ci -- result 7");
   const asked = readFileSync(join(dir, "asked"), "utf8");
   expect(asked).toContain("workflows/repeats.yml/dispatches");
-  expect(asked).toContain("ref=main\n");
+  // What comes of it must not show as a check of a commit that somebody watches.
+  const [, from = ""] = /^ref=agent-ci\/(\w+)$/m.exec(asked) ?? [];
+  expect([first, git("rev-parse", "HEAD"), git("rev-parse", "origin/main")]).not.toContain(from);
+  expect(git("rev-parse", `${from}^`)).toBe(git("rev-parse", "origin/main"));
   expect(asked).toContain(`inputs[sha]=${first}`);
   expect(asked).toContain("inputs[times]=[1,2,3]");
   expect(readFileSync(join(dir, "tested"), "utf8")).toContain(first);

@@ -40,22 +40,24 @@ export type Started = { id: number; url: string };
 async function withBranch(
   remote: string,
   sha: string,
-  start: (branch: string) => Promise<string>,
+  start: (branch: string) => Promise<Started>,
 ): Promise<Started> {
   const branch = `agent-ci/${sha}`;
   await command("git", "push", "--quiet", "--force", remote, `${sha}:refs/heads/${branch}`);
-  let answer: string;
   try {
-    answer = await start(branch);
+    return await start(branch);
   } finally {
     await command("git", "push", "--quiet", remote, "--delete", branch);
   }
-  const { workflow_run_id: id, html_url: url } = parseJsonObject(answer);
-  return { id: Number(id), url: String(url) };
 }
 
-const dispatch = (repo: string, workflow: string, ref: string, inputs: Record<string, string>) =>
-  github(
+async function dispatch(
+  repo: string,
+  workflow: string,
+  ref: string,
+  inputs: Record<string, string>,
+): Promise<Started> {
+  const answer = await github(
     `repos/${repo}/actions/workflows/${workflow}/dispatches`,
     "-H",
     "X-GitHub-Api-Version: 2026-03-10",
@@ -63,6 +65,9 @@ const dispatch = (repo: string, workflow: string, ref: string, inputs: Record<st
     `ref=${ref}`,
     ...Object.entries(inputs).flatMap(([name, value]) => ["-f", `inputs[${name}]=${value}`]),
   );
+  const { workflow_run_id: id, html_url: url } = parseJsonObject(answer);
+  return { id: Number(id), url: String(url) };
+}
 
 /** Starts the suites on `sha`, which `repo` needn't have on a branch yet. */
 export const startRun = (of: {
@@ -80,22 +85,33 @@ export const startRun = (of: {
     }),
   );
 
-/** Runs the suites on `sha` so many times over, with the workflow of main, so that commits older than it can be asked. */
-export const startRepeats = (of: {
+/**
+ * Runs the suites on `sha` so many times over, with the workflow of main, so that commits older than it can be asked.
+ * GitHub adds what comes of a run to the checks of the commit that it was started from, where agents that watch that
+ * commit would take it for news of theirs. So that is a commit of its own, with the files of main.
+ */
+export async function startRepeats(of: {
   repo: string;
   remote: string;
   sha: string;
   suites: ReadonlyArray<Suite>;
   times: number;
-}): Promise<Started> =>
-  withBranch(of.remote, of.sha, () =>
-    dispatch(of.repo, REPEATS, "main", {
-      name: `${of.suites.join(" ")} · ${of.times} times on ${of.sha.slice(0, 8)}`,
-      sha: of.sha,
-      jobs: JSON.stringify(jobsFor(of.suites)),
-      times: JSON.stringify(Array.from({ length: of.times }, (_, at) => at + 1)),
-    }),
+}): Promise<Started> {
+  const name = `${of.suites.join(" ")} · ${of.times} times on ${of.sha.slice(0, 8)}`;
+  await command("git", "fetch", "--quiet", of.remote, "main");
+  const main = await command("git", "rev-parse", "FETCH_HEAD");
+  const from = await command("git", "commit-tree", `${main}^{tree}`, "-p", main, "-m", name);
+  return await withBranch(of.remote, of.sha, () =>
+    withBranch(of.remote, from, (branch) =>
+      dispatch(of.repo, REPEATS, branch, {
+        name,
+        sha: of.sha,
+        jobs: JSON.stringify(jobsFor(of.suites)),
+        times: JSON.stringify(Array.from({ length: of.times }, (_, at) => at + 1)),
+      }),
+    ),
   );
+}
 
 /** The latest run on each commit that was asked for these suites, whether it has ended or not. */
 export async function runsOf(repo: string, sha: string): Promise<Array<Started>> {
