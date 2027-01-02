@@ -156,7 +156,9 @@ export function linkIn(said: string): { url: string } | { error: string } {
   if (url !== undefined) {
     return { url };
   }
-  return { error: failureIn(said) ?? lastLine(said) ?? "The Antigravity CLI gave no link." };
+  return {
+    error: failureIn(said) ?? lastLine(said) ?? "The Antigravity CLI didn’t return a sign-in link.",
+  };
 }
 
 /** Why the last step failed, when it says so. */

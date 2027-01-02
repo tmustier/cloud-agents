@@ -85,7 +85,7 @@ export async function deliverToOwner({
   try {
     sent = await post();
   } catch (error) {
-    return { kind: "failed", why: `Slack did not answer: ${formatError(error)}` };
+    return { kind: "failed", why: `Slack didn’t respond: ${formatError(error)}` };
   }
   if (sent === undefined) {
     return { kind: "unavailable", why: "Slack is not set up" };
@@ -94,7 +94,7 @@ export async function deliverToOwner({
     const error = sent.error ?? "unknown";
     return {
       kind: transientSlackError(error) ? "failed" : "unavailable",
-      why: `Slack answered: ${error}`,
+      why: `Slack returned an error: ${error}`,
     };
   }
   keep(sent);

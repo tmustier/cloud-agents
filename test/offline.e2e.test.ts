@@ -11287,7 +11287,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
-      await shows("Your task wasn’t sent: No room. It waits in Threads.");
+      await shows("Your task wasn’t sent: No room. It’s saved in Threads.");
       await until(`${rowNamed("Mend the roof")}?.innerText.includes("Not sent No room.")`);
       await isGone();
       await page.run(`document.querySelector(".hold-new .new").click()`);
@@ -11697,7 +11697,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `[...document.querySelectorAll(".not-sent button")].some((one) => one.textContent === "${label}" && (one.click(), true))`,
         );
       await refuse("Refused one");
-      await shows("Your task wasn’t sent: No room. It waits in Threads.");
+      await shows("Your task wasn’t sent: No room. It’s saved in Threads.");
       await open();
       await until(`document.querySelector(".toast [role=alert]") === null`);
       await press('button[aria-label="Back"]');

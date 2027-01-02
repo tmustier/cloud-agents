@@ -325,7 +325,7 @@ it("keeps each refused new agent in the list, also after the app was closed, and
   ];
   expect(await waitingIn()).toEqual(both);
   expect(reported.mock.calls[0]?.[0].text).toBe(
-    "Your task wasn’t sent: No room. It waits in Threads.",
+    "Your task wasn’t sent: No room. It’s saved in Threads.",
   );
   expect(first.drafts.storedDraft("new")).toEqual([]);
 

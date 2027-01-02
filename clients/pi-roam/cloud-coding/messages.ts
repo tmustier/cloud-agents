@@ -14,7 +14,7 @@ export const messages = lookPlugin.messages({
 		agentPick: "agent pick",
 		sendAnswer: "Send",
 		cardAsked: "Asked you",
-		cardAskedNothing: "Took back its questions",
+		cardAskedNothing: "Withdrew its questions",
 		cardAskedTimes: (count: number, place: "first" | "later") =>
 			`${place === "first" ? "Asked" : "asked"} you ${count === 1 ? "a question" : `${count} times`}`,
 		cardPlan: (done: number, total: number) => `Plan, ${done} of ${total} done`,

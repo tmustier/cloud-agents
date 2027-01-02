@@ -155,7 +155,7 @@ async function accepted(response: Response): Promise<Response> {
     if (typeof why === "string" && isForNow(body)) {
       throw new ForNow(why);
     }
-    const said = `The server answered ${response.status}`;
+    const said = `The server returned ${response.status}`;
     if (typeof why !== "string" && isUnreached(response.status)) {
       throw new TypeError(said);
     }

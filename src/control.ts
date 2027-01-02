@@ -375,7 +375,7 @@ async function askCloudflare(key: string, query: AnalyticsQuery): Promise<JsonOb
   try {
     return parseJsonObject(body);
   } catch {
-    throw new Error(`Cloudflare answered ${response.status}: ${body.slice(0, 200)}`);
+    throw new Error(`Cloudflare returned ${response.status}: ${body.slice(0, 200)}`);
   }
 }
 
@@ -386,7 +386,7 @@ async function readCloudflareApi(token: string, account: string, path: string) {
   });
   const body = await response.text();
   if (!response.ok) {
-    throw new Error(`Cloudflare answered ${response.status} to ${path}: ${body.slice(0, 200)}`);
+    throw new Error(`Cloudflare returned ${response.status} to ${path}: ${body.slice(0, 200)}`);
   }
   const { result = null, result_info: info } = parseJsonObject(body);
   const total = isJsonObject(info) ? info["total_count"] : undefined;
@@ -5917,7 +5917,7 @@ export class Control extends DurableObject<Env> {
       { headers: { authorization: `Bearer ${key}` } },
     );
     if (!response.ok) {
-      const text = `Cloudflare answered ${response.status}: ${(await response.text()).slice(0, 500)}`;
+      const text = `Cloudflare returned ${response.status}: ${(await response.text()).slice(0, 500)}`;
       return { text, isError: true };
     }
     return { text: failuresText(query, parseJsonObject(await response.text())), isError: false };

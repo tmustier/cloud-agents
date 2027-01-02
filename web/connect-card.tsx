@@ -53,7 +53,7 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
                     return;
                   }
                   if (authUrl === undefined) {
-                    throw new Error(`${service} gave no page to sign in on.`);
+                    throw new Error(`${service} didn’t return a sign-in page.`);
                   }
                   location.assign(authUrl);
                 })

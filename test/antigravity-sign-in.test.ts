@@ -114,7 +114,7 @@ describe("signing in to Antigravity", () => {
   it("reads a step's output", () => {
     expect(linkIn(ASKS)).toEqual({ url: LINK });
     expect(linkIn("something else\nError: no network\n")).toEqual({ error: "Error: no network" });
-    expect(linkIn("")).toEqual({ error: "The Antigravity CLI gave no link." });
+    expect(linkIn("")).toEqual({ error: "The Antigravity CLI didn’t return a sign-in link." });
     expect(failureIn("OK\nGemini")).toBeUndefined();
     expect(modelsIn("OK\n")).toBeUndefined();
     expect(signInMachine("thomas")).toBe("antigravity-sign-in:thomas");

@@ -226,7 +226,7 @@ function ProjectForm({
       {shares && (
         <>
           <Choices
-            name={`Who sees the agents of ${project?.name ?? "the new project"}`}
+            name={`Who can see the agents in ${project?.name ?? "the new project"}`}
             value={sharing}
             onChange={setSharing}
             options={[

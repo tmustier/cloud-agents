@@ -467,7 +467,7 @@ export function setAside(key: string, error: unknown, shown: Shown): boolean {
   aside.set(key, { kept, one, shown });
   shown.refused(why, key);
   refused({
-    text: `Your task wasn’t sent: ${why} It waits in Threads.`,
+    text: `Your task wasn’t sent: ${why} It’s saved in Threads.`,
     signedOut,
     opens: `/a/${shown.id}`,
   });

@@ -545,7 +545,7 @@ function Accounts({ id, title }: { id: string; title: string }) {
             run={async () => {
               const { authUrl } = await api.addAccount(id);
               if (authUrl === undefined) {
-                throw new Error(`${title} gave no link to sign in with`);
+                throw new Error(`${title} didn’t return a sign-in link`);
               }
               setAddPhase({
                 phase: "awaiting_oauth",

@@ -23,12 +23,12 @@ export function problemOf(error: unknown): Problem {
     return { text: error.message, signedOut: true };
   }
   if (error instanceof Error && error.name === "TimeoutError") {
-    return { text: "The server didn’t answer in time.", signedOut: false, isConnection: true };
+    return { text: "The server didn’t respond in time.", signedOut: false, isConnection: true };
   }
   // WebKit ends a fetch with this when iOS puts the page away before the answer comes.
   if (error instanceof Error && error.name === "AbortError") {
     return {
-      text: "The connection was cut off before the server answered.",
+      text: "The connection was cut off before the server responded.",
       signedOut: false,
       isConnection: true,
       detail: String(error),

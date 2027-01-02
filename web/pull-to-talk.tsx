@@ -410,7 +410,7 @@ async function understand(hearing: Hearing, signal: AbortSignal): Promise<string
     leaveRecording(wav(samples));
     const { text, signedOut } = problemOf(error);
     const problem = new Error(
-      `Couldn’t turn what you said into words: ${text} The recording is in New agent.`,
+      `Couldn’t transcribe what you said: ${text} The recording is in New agent.`,
       { cause: error },
     );
     if (signedOut) {

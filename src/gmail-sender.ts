@@ -74,7 +74,7 @@ const said = async (response: Response) => {
 const problemIn = (body: Awaited<ReturnType<typeof said>>, status: number): string => {
   const { error, error_description: description } = body;
   const message = isJsonObject(error) ? error["message"] : (description ?? error);
-  return typeof message === "string" ? message : `Google answered ${status}`;
+  return typeof message === "string" ? message : `Google returned ${status}`;
 };
 
 async function tokens(

@@ -87,7 +87,7 @@ export async function googleProblem(response: Response): Promise<string> {
   } catch {
     // Google's own servers answer in HTML when they are overloaded.
   }
-  return `Google answered ${response.status}`;
+  return `Google returned ${response.status}`;
 }
 
 const START = /"data"\s*:\s*"/;
