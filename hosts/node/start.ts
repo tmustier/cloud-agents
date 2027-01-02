@@ -25,7 +25,8 @@ let upgrade: (incoming: IncomingMessage, socket: Duplex, first: Buffer) => void 
 // It listens first, on any free port for 0, so that the others can be told where it is.
 const http = createServer({ keepAliveTimeout: 30_000, maxHeaderSize: 2 ** 20 }, (incoming, outgoing) => handle(incoming, outgoing));
 http.on("upgrade", (incoming, socket, first) => upgrade(incoming, socket, first));
-await new Promise<void>((resolve) => void http.listen(Number(port), "127.0.0.1", resolve));
+// agent-default (not a user rule): 2027-01-02 — on this machine alone unless `HOST_LISTEN` names another address, such as `::`.
+await new Promise<void>((resolve) => void http.listen(Number(port), process.env["HOST_LISTEN"] ?? "127.0.0.1", resolve));
 const listening = (http.address() as AddressInfo).port;
 const { objects, blobs, key, leave } = await place(data, process.env, process.env["HOST_ADDRESS"] ?? `http://127.0.0.1:${listening}`);
 const env: Record<string, unknown> = {};
