@@ -191,7 +191,7 @@ export function watchDotFlights(window: Window): Set<string> {
   };
   new MutationObserver(look).observe(document, {
     subtree: true,
-    attributeFilter: ["data-menu", "data-menu-peek", "data-cloud-out", "data-over"],
+    attributeFilter: ["data-menu", "data-menu-peek", "data-cloud-out", "data-dot-out", "data-over"],
   });
   return found;
 }

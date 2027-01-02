@@ -99,6 +99,21 @@ export async function dragMenu(url: string, seed: number): Promise<string> {
       await page.touch("touchEnd");
       await page.paceAnimations(1);
       await until(page, `${MAIN}.dataset.menu === "open" && ${isStill}`);
+      if (place === "/") {
+        await page.paceAnimations(SLOWLY);
+        await page.run(`document.querySelector(".place-shade").click()`);
+        const { value: wasClosing } = await page.run(`(() => {
+          const { menu, cloudOut, dotOut } = ${MAIN}.dataset;
+          document.querySelector('.list .place-switch a[href="/focus"]').click();
+          return menu === undefined && cloudOut !== undefined && dotOut !== undefined;
+        })()`);
+        if (wasClosing !== true) {
+          throw new Error("Focus was pressed once the menu had closed");
+        }
+        await until(page, `${MAIN}.dataset.place === "focus"`);
+        await page.paceAnimations(1);
+        await until(page, `${MAIN}.dataset.cloudOut === undefined && ${isStill}`);
+      }
       const { value } = await page.run(`[...window.lostDots]`);
       if (!Array.isArray(value) || value.length > 0) {
         throw new Error(JSON.stringify(value));
