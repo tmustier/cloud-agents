@@ -22,23 +22,17 @@ const PACKED: ReadonlyMap<string, PackedFormat> = new Map([
   ["zip", "zip"],
 ]);
 
-/** A file as its screen shows it. */
 export type OpenedFile = { name: string; contentType: string; size: number } & (
   | {
       kind: "text";
-      /** What it says, to copy; undefined for a file of another format than text. */
       text: string | undefined;
       look: FileLook;
-      /** The number of its first line, from 1. */
       first: number;
-      /** There is more of it than shows. */
       isCut: boolean;
-      /** It is all that is kept, rather than what a download would bring. */
       isExcerpt: boolean;
     }
   | { kind: "picture" | "recording" | "sound" | "page" }
   | { kind: "pdf"; parts: FileParts }
-  /** `why` it doesn't show, where that isn't plain from its kind. */
   | { kind: "other"; why?: string }
 );
 
@@ -85,7 +79,7 @@ async function read(
     return { ...kept, kind: "picture" };
   }
   const part = await fetchForOwner(url, { signal, headers: { range: `bytes=0-${STARTED - 1}` } });
-  // An empty file has no first byte to ask for.
+  // An empty file answers a range request with 416.
   const response = part.status === 416 ? await fetchForOwner(url, { signal }) : part;
   if (!response.ok) {
     throw new Error(
@@ -116,7 +110,7 @@ async function read(
     void import("./pdf-code.ts").then(({ startReader }) => startReader(), reportError);
     const start = response.arrayBuffer().then((bytes) => new Uint8Array(bytes));
     const parts = partsOf(url, head.size, start);
-    // Its end says where everything in it is, so that is what the reader asks for first.
+    // A zip's central directory is at its end, so that part is read first.
     parts.read(Math.max(head.size - 1, 0), head.size, ownerSignal).catch(() => {});
     parts.readAhead(ownerSignal).catch(() => {});
     return { ...head, kind, parts };
@@ -164,7 +158,6 @@ async function read(
   };
 }
 
-/** A Word file, a spreadsheet or a zip, whose parts are packed together; any other file is for another app. */
 async function packed(
   head: Pick<OpenedFile, "name" | "contentType" | "size">,
   whole: () => Promise<Uint8Array>,
@@ -192,7 +185,6 @@ async function packed(
   }
 }
 
-/** The file opened last: what an agent sent never changes, so coming back to it needs no reading. */
 let last: { id: string; file: OpenedFile } | undefined;
 onForget(() => {
   last = undefined;

@@ -33,7 +33,6 @@ export type SearchQueryState =
 
 export const IDLE_SEARCH: SearchQueryState = { phase: "idle" };
 
-/** Resolves the active search state scoped to `key`, preventing stale excerpts or errors from leaking across queries. */
 export function resolveSearchState(
   state: SearchQueryState,
   key: SearchQueryKey | undefined,
@@ -184,7 +183,6 @@ export function useMatching(agents: ReadonlyArray<AgentRow>, query: string, with
     matches,
     pending: state.phase === "loading",
     problem: state.phase === "failed" ? state.problem : undefined,
-    /** What was searched for instead of a query that nothing has. */
     corrected: ready?.corrected,
     found: ready?.found ?? NOTHING,
   };

@@ -15,7 +15,6 @@ export type MicLeaseState<T = Place> =
   | { readonly phase: "idle" }
   | { readonly phase: "owned"; readonly token: number; readonly owner: MicLeaseOwner<T> };
 
-/** Generation-tagged microphone lease that handles re-entrant acquisition without leaking observers. */
 export class MicLease<T = Place> {
   #state: MicLeaseState<T> = { phase: "idle" };
   #nextToken = 0;
@@ -87,7 +86,6 @@ export class MicLease<T = Place> {
 const lease = new MicLease<Place>();
 ownerSignal.addEventListener("abort", () => lease.stopCurrent());
 
-/** Owns capture while `place` shows its controls. Calls can also continue in another tab. */
 export function useMicrophoneOwner(place: Place) {
   useLayoutEffect(() => () => lease.stopIfPlace(place), [place]);
   return useCallback((when: When, lost: () => void) => own(place, when, lost), [place]);

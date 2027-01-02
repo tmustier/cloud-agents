@@ -8,10 +8,6 @@ const AWAY_MS = HABITS.lookedAwayMs;
 // agent-default (not a user rule): 2026-12-30 — until a phone has drawn the page it goes back to, so that rows are seen to leave.
 const DRAWN_MS = 400;
 
-/**
- * Calls `onAway` once the person looked away for a while: where they can still see the page, beside the window they
- * work in, or else as they come back.
- */
 function whenAway(onAway: () => void): () => void {
   const over = new AbortController();
   const { signal } = over;
@@ -27,7 +23,7 @@ function whenAway(onAway: () => void): () => void {
       return;
     }
     if (document.hasFocus()) {
-      // A frame in the page has the focus, whose window doesn't say when it loses it.
+      // An iframe in the page has the focus, and its window fires no blur when the page loses it.
       since = Date.now();
       wait(AWAY_MS, look);
     } else {
@@ -75,10 +71,6 @@ function whenAway(onAway: () => void): () => void {
   };
 }
 
-/**
- * The families the person opened before they were done, which stay in Threads until the person looks away: goes to
- * another place that covers the list, or leaves the page for a while. The chat on screen then stays all the same.
- */
 export function useOpened(
   agents: ReadonlyArray<AgentRow> | undefined,
   id: string | undefined,

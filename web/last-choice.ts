@@ -3,14 +3,12 @@ import type { Models } from "./api.ts";
 import { fittingLevel, fittingSpeed } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 
-/** What was picked on this device, one to a line, the last first. */
 const LAST = "last-choice";
 // agent-default (not a user rule): 2026-12-28 — how many models picked before stay one press away.
 const KEPT = 5;
 
 const wordsOf = ({ model, thinking, speed }: Choice) => `${model} ${thinking} ${speed}`;
 
-/** What was picked on this device for a new agent or in a chat and is still offered, the last first. */
 export function recentChoices(models: ReadonlyArray<ModelOption>): Array<Choice> {
   return (localStorage.getItem(LAST) ?? "").split("\n").flatMap((line) => {
     const [id, thinking, speed] = line.split(" ");
@@ -25,7 +23,6 @@ export function recentChoices(models: ReadonlyArray<ModelOption>): Array<Choice>
   });
 }
 
-/** What a new agent starts with: what was picked last, or the usual while that is offered. Undefined when 0 models exist. */
 export function lastChoice({ default: usual, models }: Models): Choice | undefined {
   if (models.length === 0) {
     return undefined;
@@ -45,7 +42,6 @@ export function lastChoice({ default: usual, models }: Models): Choice | undefin
   };
 }
 
-/** Has the next new agent start with `next`, but not with Persistent, which is for one conversation. */
 export function rememberChoice(all: Models, next: Choice): void {
   const thinking =
     next.thinking === "persistent" ? (lastChoice(all)?.thinking ?? "medium") : next.thinking;

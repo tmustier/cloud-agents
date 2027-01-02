@@ -1,12 +1,9 @@
 import type { PatchRow } from "../clients/pi-roam/shared/patch-model.ts";
 
-/** `isStale`: the file changed since, and the line is no longer in its patch or not the only one like it. */
 export type LineComment = { row: PatchRow; text: string; isStale: boolean };
 
-/** A line, and the patch it was picked in. */
 export type Picked = { row: PatchRow; among: ReadonlyArray<PatchRow> };
 
-/** Where a picked line is in the newest patch of its file; undefined when that isn't certain. */
 export function placeOf(rows: ReadonlyArray<PatchRow>, { row, among }: Picked): number | undefined {
   const same = rows.indexOf(row);
   if (same !== -1) {
@@ -38,7 +35,6 @@ function only(rows: ReadonlyArray<PatchRow>, row: PatchRow): number | undefined 
   return alike.length === 1 ? alike[0] : undefined;
 }
 
-/** The line a comment is about, in words for the agent. */
 export function lineWords(path: string, { row, isStale }: Omit<LineComment, "text">): string {
   const isGone = row.kind === "remove";
   const when = isStale ? ", which has changed since" : isGone ? " before the change" : "";

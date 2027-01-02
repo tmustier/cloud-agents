@@ -2,20 +2,15 @@
 const TAP_MS = 10;
 
 const touch = window.matchMedia("(pointer: coarse)");
-/** What `ticksDrags` was given. */
 export const DRAG_SURFACE = ".drag-surface";
 const canVibrate = "vibrate" in navigator;
 const hasSwitch = "switch" in HTMLInputElement.prototype;
 
-/**
- * A `ref` that lets a phone tick when a button or its tappable part is pressed.
- *
- * iOS has no vibration for pages, only the tick of its own switch, and that only for a finger's tap on the switch
- * or its label: https://bugs.webkit.org/show_bug.cgi?id=309082. So a clear label with a hidden switch covers the
- * button. The switch's click is the one that presses the button: the label's own comes first and does not get
- * there, as a button that goes away with it would take the tick along. Either is a click the browser has already
- * acted on, so a button that submits a form goes without.
- */
+// iOS gives web pages no vibration, only the haptic tick of its own switch, and that only for a tap on the switch or
+// its label: https://bugs.webkit.org/show_bug.cgi?id=309082. So a clear label with a hidden switch covers the button.
+// The switch's click presses the button: the label's own click comes first and doesn't reach it, as a button that is
+// removed with it would lose the tick. Either click has already had its default action, so a button that submits a
+// form gets no tick.
 export function ticks(surface: HTMLElement | null): (() => void) | undefined {
   if (surface === null || !touch.matches) {
     return undefined;
@@ -48,21 +43,16 @@ export function ticks(surface: HTMLElement | null): (() => void) | undefined {
   return () => label.remove();
 }
 
-// WebKit's switch follows a finger from 200 ms after it landed; asked to flip before, it doesn't tick.
+// WebKit's switch follows a finger from 200 ms after it lands; flipped before that, it doesn't tick.
 const FOLLOWED_MS = 225;
-// Wide enough that either half of it reaches past a finger anywhere on a button.
 const TRACK_PX = 224;
 
 export type HeldTicks = { readonly tick: () => void; readonly stop: () => void };
 
-/**
- * Lets a phone tick while a finger that landed on `button` is held or slides, at each `tick`, and for a tap.
- *
- * iOS ticks when a finger pushes its switch over, as often as that happens in one touch. So the finger lands on a
- * clear switch over the button, which is moved along to keep the finger on the half it has, and at a `tick` moved to
- * have it on the other. WebKit looks where the finger is only when it moves, so the tick of a finger that lies still
- * waits until it stirs: https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/CheckboxSwitch.cpp
- */
+// iOS ticks each time a finger pushes its switch over, as often as that happens in one touch. So the finger lands on
+// a clear switch over the button, which is moved along to keep the finger on one half, and at each `tick` moved to
+// put it on the other. WebKit checks where the finger is only when it moves, so the tick of a finger that lies still
+// comes when it next moves: https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/CheckboxSwitch.cpp
 export function ticksWhileHeld(button: HTMLButtonElement): HeldTicks {
   if (canVibrate) {
     return { tick: () => navigator.vibrate(TAP_MS), stop: () => {} };
@@ -84,7 +74,7 @@ export function ticksWhileHeld(button: HTMLButtonElement): HeldTicks {
     const { left, width } = button.getBoundingClientRect();
     const x = (clientX - left) * (button.offsetWidth / width);
     knob.style.left = `${x - TRACK_PX * (isOn ? 0.85 : 0.15)}px`;
-    // WebKit goes by the layout it has.
+    // WebKit reads the switch position from layout, so force one first.
     knob.getBoundingClientRect();
   };
   const land = ({ touches: [finger] }: TouchEvent) => {
@@ -116,7 +106,6 @@ export function ticksWhileHeld(button: HTMLButtonElement): HeldTicks {
   };
 }
 
-/** Whether a drag ticks only when it starts on what `ticksDrags` was given, as on iOS. */
 export const needsDragStrip = touch.matches && hasSwitch && !canVibrate;
 
 type DragHandle = { readonly trigger: () => void; readonly destroy: () => void };
@@ -365,16 +354,12 @@ export function dragHandle<S extends DragSurface, W extends DragWrapper, I exten
   return handle;
 }
 
-/**
- * A `ref` for what lies over the place where a drag that ticks starts. On iOS it holds a switch that the finger is
- * on all along, so WebKit scrolls nothing for a drag that starts there (`scrollsFrom` does), and does not tick in the
- * first quarter of a second, nor as the finger lets go.
- */
+// On iOS the finger is on a switch from the start of the drag, so WebKit scrolls nothing for a drag that starts there
+// (`scrollsFrom` does), and the switch doesn't tick in the first quarter of a second or as the finger lifts.
 export function ticksDrags(surface: HTMLElement | null): (() => void) | undefined {
   return surface === null || !needsDragStrip ? undefined : dragHandle(surface, browserHost).destroy;
 }
 
-/** Ticks while a finger drags that went down on `target`. */
 export function tickDrag(target: Element): void {
   if (canVibrate) {
     navigator.vibrate(TAP_MS);

@@ -47,11 +47,9 @@ import { afterSwipe } from "./swipe-back.ts";
 import { namesIn } from "./unsent.ts";
 import { withArrived } from "./uploads.ts";
 
-/** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
 const lastMark = (key: string) => `last-project/${markOf(key)}`;
 
-/** Whether `place` was picked last: itself, or as a repository before it became this project. */
 function wasLast(place: Place): boolean {
   const repo = place.kind === "none" || place.kind === "any" ? undefined : place.repo;
   return (
@@ -71,7 +69,6 @@ function rememberPlace(place: Place): void {
   localStorage.setItem(lastMark(placeKey(place)), "");
 }
 
-/** `places` with the projects of the newest agents first. */
 function byUse(places: ReadonlyArray<Place>, agents: ReadonlyArray<AgentRow>): Array<Place> {
   const order = new Map<string, number>();
   for (const { project } of agents) {
@@ -91,7 +88,6 @@ function byUse(places: ReadonlyArray<Place>, agents: ReadonlyArray<AgentRow>): A
   return places.toSorted((a, b) => rank(a) - rank(b));
 }
 
-/** The place `asked` names: a project's id, or `none`. Undefined while the places load, or when it names none of them. */
 function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Place | undefined {
   return asked === "none"
     ? NOWHERE
@@ -101,10 +97,9 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
 // agent-default (not a user rule): 2026-12-30 — how long the choices for a new agent wait for each other, so that none moves the others.
 const PENDING_MS = 1500;
 
-/** Pressed on the way to another app or tab too. */
+// Also pressed to switch to another app or tab.
 const MODIFIERS: ReadonlySet<string> = new Set(["Alt", "Control", "Meta", "Shift"]);
 
-/** Why the places to start in are not all here, in words that say which are missing. */
 function missingList(
   projects: Problem | undefined,
   repositories: Problem | undefined,
@@ -124,10 +119,8 @@ export function NewAgent({
   onStarted,
 }: {
   models: Models | undefined;
-  /** Newest first. */
   agents: ReadonlyArray<AgentRow>;
   checkedStarts: boolean;
-  /** Where the address asks it to start, instead of where one was started last: a project's id, or `none`. */
   project?: string | undefined;
   onStarted: () => Promise<void>;
 }) {
@@ -168,7 +161,6 @@ export function NewAgent({
         : byUse(placesOf(projects ?? [], repositories ?? []), agents),
     [projects, repositories, agents, problem],
   );
-  // The device knows the place picked last only by its mark, so its name waits for the lists.
   const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
   const named = asked === undefined ? undefined : askedPlace(asked, places);
   const last = useMemo(
@@ -252,7 +244,6 @@ export function NewAgent({
         go(`/a/${id}`, true);
       }
     });
-  /** Sends each thing in the message where it belongs; gives the one agent it went to, if it is one. */
   const sayIt = async (
     { text, files, key, ready, written }: Sent,
     waited: () => void,

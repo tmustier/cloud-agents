@@ -102,12 +102,9 @@ export type SendMenuPhase =
 export type Sent = {
   text: string;
   key: string;
-  /** What it brings, to show meanwhile, by the ids of the chips. */
   brings?: ReadonlyArray<TimelineFile>;
-  /** The ids of its files, once they are all uploaded. */
   files?: (waits?: HearWaits) => Promise<Array<string>>;
   ready?: Promise<void>;
-  /** What was in the box. Without it nothing keeps the message for when there is a connection. */
   written?: Message;
 };
 
@@ -127,7 +124,6 @@ const toText = (value: Message) => toSend(value).text;
 const saidIn = (message: Message): string =>
   JSON.stringify([toSend(message).text, fileChipsOf(message).map(({ id }) => id)]);
 
-/** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
 export function MessageBox({
   draft,
   received,
@@ -150,32 +146,23 @@ export function MessageBox({
   answers,
 }: {
   draft: string;
-  /** The Worker’s receipts, null while a chat waits for an up-to-date timeline. */
   received?: ReadonlySet<string> | null | undefined;
   model: string | undefined;
   onTask: SpokenTask;
   speech?: SpeechChat;
   placeholder: string;
   send: (message: Sent) => Promise<void>;
-  /** Sends after the running turn finishes instead of steering it; offered on press-and-hold, right-click and Alt+Enter. */
   queue?: ((message: Sent) => Promise<void>) | undefined;
   onStop?: (() => Promise<void>) | undefined;
   footer?: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
-  /** Set when it opens to dictate. */
   talkRef?: RefObject<boolean>;
-  /** Something lies over it, which may have a box of its own for the same draft: what this one holds isn't kept meanwhile. */
   isCovered?: boolean;
-  /** Empties the box when a message is sent, and writes it back if `send` fails. */
   sendsAtOnce?: boolean;
-  /** The agent's files, for `@`. */
   files?: () => Promise<Array<string>>;
-  /** What `/` offers at the start of a message. */
   commands?: ReadonlyArray<Command>;
-  /** Another member's agent, whose owner keeps what is attached. */
   uploadTo?: string | undefined;
-  /** What is picked in the chat's live pages goes in the box. */
   answers?: LiveAnswers;
 }) {
   const [written, setMessage] = useState<Message>(() => storedDraft(draft));
@@ -311,7 +298,7 @@ export function MessageBox({
   const field = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prompt = field.current?.querySelector('[role="textbox"]');
-    // One that a press focused has its caret where that was, and `focus` would put it at the end.
+    // A box focused by a press has its caret where the press was, and `focus()` would move it to the end.
     if (!focused || prompt === document.activeElement) {
       return undefined;
     }
@@ -320,7 +307,7 @@ export function MessageBox({
       actionsRef.current?.focus();
       return undefined;
     }
-    // Turning an iPad makes the box anew behind Search, which is still written in.
+    // Turning an iPad remounts the box behind Search, which still has the focus.
     let soon = 0;
     const closing = new MutationObserver(() => {
       if (!over.isConnected) {
@@ -678,7 +665,6 @@ export function MessageBox({
                 },
                 lifted: ({ x, y, isHeld }) => {
                   if (!isHeld) {
-                    // The click that follows sends.
                     transitionSendPhase({ state: "idle" });
                     return;
                   }

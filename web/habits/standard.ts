@@ -1,6 +1,5 @@
 import type { Habits } from "./habits.ts";
 
-/** The habits cloud-agents comes with. */
 export const STANDARD: Habits = {
   // Its owner's pick on being asked where the page opens: "Focus if needed".
   opensOnFocus: true,

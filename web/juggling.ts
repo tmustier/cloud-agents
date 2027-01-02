@@ -1,16 +1,10 @@
-/**
- * What a cloud at work does with its three balls: it lowers them, throws them up, juggles some rounds, sends the last
- * one high, catches it on its head and shows all three, which is how it then stays. Thomas, 31 December 2026: "cloud
- * actually catches the balls, pauses naturally, and then throws them back up", and of the stop: "should not cut to
- * it; and maybe the cloud should more obviously pose in a tada sort of manner which would justify the stop".
- *
- * Times are in twelfths of a round, places in shares of what moves: a ball, a paw, the eyes or the cloud.
- */
+// user-rule: 2026-12-31 — "cloud actually catches the balls, pauses naturally, and then throws them back up", and of
+// the stop: "should not cut to it; and maybe the cloud should more obviously pose in a tada sort of manner which
+// would justify the stop"
 
 type Place = readonly [x: number, y: number];
 type Step = readonly [at: number, place: Place, easing?: string];
 
-/** A round: from the left paw high over to the right one, and back low over its head. */
 export const ROUND: ReadonlyArray<Place> = [
   [-230.8, 61.5],
   [-169.2, -69.2],
@@ -29,16 +23,13 @@ const IN_LEFT = 0;
 const IN_RIGHT = 8;
 const ON_HEAD = 10;
 
-/** How far a paw lifts what it holds for all to see. `page.css` has a cloud that rests hold them so. */
 export const SHOWN: Place = [22, -72];
-/** A paw is that much wider than a ball, which so moves that much further in shares of itself. */
 const PAW_TO_BALL = 22.54 / 18.31;
 const BOUNCE = "cubic-bezier(0.34, 1.56, 0.64, 1)";
 
 const LOWERS = 2;
 const THROWS = 4;
 const ENDS = 12;
-/** When, in the end, the last ball lands on its head and it shows them. */
 const LANDS = 9;
 const SETTLED = 11.5;
 
@@ -49,7 +40,6 @@ const held = (at: number, side: -1 | 1): Place => {
   return [x + side * SHOWN[0] * PAW_TO_BALL, y + SHOWN[1] * PAW_TO_BALL];
 };
 
-/** The last ball's way from the right paw up over its head and down onto it. */
 const HIGH: ReadonlyArray<Place> = [
   [195, -75],
   [160, -180],
@@ -61,7 +51,6 @@ const HIGH: ReadonlyArray<Place> = [
   [12, -200],
 ];
 
-/** Where the eyes of a cloud in the sky look as a round goes by. */
 const WATCHES: ReadonlyArray<Step> = [
   [0, [1.4, -8.3]],
   [2, [8.5, -3.3]],
@@ -71,7 +60,6 @@ const WATCHES: ReadonlyArray<Step> = [
   [10, [-5.6, -5]],
 ];
 
-/** A keyframe of the Web Animations API. */
 export type Frame = {
   offset: number;
   easing?: string;
@@ -81,9 +69,7 @@ export type Frame = {
 };
 
 export type Act = {
-  /** How many twelfths of a round it takes. */
   long: number;
-  /** When it shows its balls. */
   shows: number;
   balls: readonly [Array<Frame>, Array<Frame>, Array<Frame>];
   paws: readonly [Array<Frame>, Array<Frame>];
@@ -91,7 +77,6 @@ export type Act = {
   body: Array<Frame>;
 };
 
-/** The way of each part through an act of so many rounds. */
 export function actOf(rounds: number): Act {
   const juggles = LOWERS + THROWS;
   const ends = juggles + 12 * rounds;
@@ -220,7 +205,6 @@ export function actOf(rounds: number): Act {
   };
 }
 
-/** Where the balls of a cloud that rests are, in the order of `actOf`'s. */
 export const RESTING: readonly [Place, Place, Place] = [
   held(IN_LEFT, -1),
   held(IN_RIGHT, 1),

@@ -8,7 +8,6 @@ import type { beginStart } from "./starting.ts";
 
 export type Saying = {
   key: string;
-  /** The row that stands for all of it until it is sorted. */
   rowId: string;
   parts: ReadonlyArray<SentPart>;
 };
@@ -39,7 +38,6 @@ const SHOWN_MS = 10 * 60_000;
 
 let nextGeneration = 0;
 const dispatches = new Map<number, SayDispatchPhase>();
-/** The latest active thing said without choosing where it goes. */
 let last: Saying | undefined;
 let shownGeneration: number | undefined;
 const changes = new EventTarget();
@@ -92,10 +90,8 @@ function listen(notify: () => void) {
   return () => changes.removeEventListener("change", notify);
 }
 
-/** What was sent and is still to be seen in the list. */
 export const useJustSent = (): Saying | undefined => useSyncExternalStore(listen, () => last);
 
-/** The current tracked phase of a `say` dispatch by its provisional row id. */
 export function sayDispatchOf(rowId: string): SayDispatchPhase | undefined {
   for (const entry of dispatches.values()) {
     if (entry.rowId === rowId) {
@@ -105,7 +101,6 @@ export function sayDispatchOf(rowId: string): SayDispatchPhase | undefined {
   return undefined;
 }
 
-/** The agents that `saying` went to, each with the words it got; none for the row that waits to be sorted. */
 export function useWordsSent(
   saying: Saying | undefined,
 ): ReadonlyMap<string, SentPart | undefined> {
@@ -125,10 +120,6 @@ export function useWordsSent(
 
 type Shown = ReturnType<typeof beginStart>;
 
-/**
- * Has `ask` send what is under `key`, which the list shows as `shown` until the threads it went to are there.
- * `refresh` reads the list anew.
- */
 export async function sendSaying(
   key: string,
   shown: Shown,
@@ -183,7 +174,6 @@ export async function sendSaying(
   return parts;
 }
 
-/** Sends the part at `at` to the thread `to`, to a new one, or nowhere. */
 export async function sendPartElsewhere(
   { key }: Saying,
   at: number,
@@ -201,7 +191,6 @@ export async function sendPartElsewhere(
   }
 }
 
-/** Puts an answer away. */
 export function closeAnswer(at: number): void {
   if (shownGeneration === undefined) {
     return;

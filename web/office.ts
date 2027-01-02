@@ -17,12 +17,11 @@ const MOST_COLUMNS = 100;
 
 declare global {
   interface Window {
-    /** Its build for browsers puts itself there. */
+    // mammoth's browser build sets `window.mammoth`.
     mammoth?: { convertToHtml: typeof convertToHtml };
   }
 }
 
-/** Reads a file whose parts are packed together. */
 export async function lookOfPacked(format: PackedFormat, bytes: Uint8Array): Promise<Unpacked> {
   if (format === "word") {
     return { look: { kind: "document", html: await wordHtml(bytes) }, isCut: false };
@@ -32,7 +31,6 @@ export async function lookOfPacked(format: PackedFormat, bytes: Uint8Array): Pro
     : listed(bytes);
 }
 
-/** The names and sizes of what is in a zip. */
 function listed(bytes: Uint8Array): Unpacked {
   const files: Array<UnzipFileInfo> = [];
   unzipSync(bytes, {
@@ -74,7 +72,6 @@ async function wordHtml(bytes: Uint8Array): Promise<string> {
   return body.innerHTML;
 }
 
-/** Leaves of `element` what is there to read: no script, address or style of the file's own gets into the page. */
 function clean(element: Element): void {
   if (!KEPT.has(element.tagName)) {
     element.remove();
@@ -112,7 +109,7 @@ const named = (root: Document | Element, name: string): Array<Element> => [
 
 const wordsIn = (root: Element): string =>
   named(root, "t")
-    // How a word is pronounced stands beside it as text of its own.
+    // `rPh` holds a word's phonetic reading as separate text.
     .filter((one) => one.parentElement?.localName !== "rPh")
     .map((one) => one.textContent ?? "")
     .join("");
@@ -159,7 +156,6 @@ function sheetsIn(bytes: Uint8Array): Array<SheetLook> {
     });
 }
 
-/** How the cells of each style write their numbers. */
 function codesIn(styles: Document | undefined): Array<string | number> {
   if (styles === undefined) {
     return [];
@@ -220,7 +216,7 @@ function shownIn(cell: Element, shared: ReadonlyArray<string>, { codes, date1904
     return { text: wordsIn(cell), isNumber: false };
   }
   if (value === "") {
-    // A program other than a spreadsheet may leave a formula without what it comes to.
+    // Programs other than spreadsheets may write a formula without its cached value.
     const formula = named(cell, "f")[0]?.textContent ?? "";
     return { text: formula === "" ? "" : `=${formula}`, isNumber: false };
   }

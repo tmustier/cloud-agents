@@ -6,7 +6,6 @@ import { go, newIn } from "./hooks.ts";
 import { dropRefused, placeOfRefused, sendRefused, takeBack } from "./outbox.ts";
 import { useStartWaits } from "./starting.ts";
 
-/** Why the new agent in the row `id` wasn’t sent, with what its owner can do about it. */
 export function NotSent({ id, task, leaves }: { id: string; task: string; leaves?: () => void }) {
   const waits = useStartWaits(id);
   const { press } = useHeld();

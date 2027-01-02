@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { ChevronIcon, ShareIcon } from "./icons.tsx";
 
-/** What Chromium browsers hand a page that can be installed; TypeScript's DOM types lack it. */
+// Chromium's `beforeinstallprompt` event, which TypeScript's DOM types lack.
 type Offer = Event & { prompt: () => Promise<{ outcome: "accepted" | "dismissed" }> };
 
 const isOffer = (event: Event): event is Offer =>
@@ -17,7 +17,7 @@ function setOffer(now: Offer | undefined): void {
   }
 }
 
-// Browsers may send it once, before anything is drawn.
+// Browsers may fire it once, before anything is drawn.
 window.addEventListener("beforeinstallprompt", (event) => {
   if (isOffer(event)) {
     setOffer(event);
@@ -30,30 +30,26 @@ const listen = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-/** An offer can be taken once; the browser sends another if its person turns it down. */
+// Each event's `prompt()` works once; the browser fires another event if the person dismisses it.
 function takeOffer(taken: Offer): void {
   setOffer(undefined);
-  // A press the browser doesn't take for a person's own leaves the offer unused.
+  // `prompt()` rejects without user activation, which leaves the offer unused.
   taken.prompt().catch(() => setOffer(taken));
 }
 
-/** Whether the page runs as an app of its own, as from a phone's home screen. */
 export const isOnHomeScreen = window.matchMedia("(display-mode: standalone)").matches;
 
-// An iPad's Safari says it is a Mac, but no Mac has a touch screen.
+// An iPad's Safari reports itself as a Mac, but no Mac has a touch screen.
 export const isIPhoneOrIPad =
   /iPhone|iPad/.test(navigator.userAgent) ||
   (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
 const isAndroid = navigator.userAgent.includes("Android");
 
-/**
- * Whether a sign-in at another site can end back on the page. An iPhone's home screen opens it over the page, in a
- * browser that may not be signed in to it. Android's shares its sign-ins with the browser, and is whole again once the
- * address is ours.
- */
+// An app from an iPhone's Home Screen opens another site's sign-in in a separate browser that may not be signed in to
+// the page. On Android it shares its sign-ins with the browser and returns to the app once the address is ours again.
 export const canComeBack = !isOnHomeScreen || isAndroid;
 
-/** Safari's own scheme, which opens it from another app's browser too. */
+// Safari's URL scheme, which also opens the page from another app's browser.
 const inSafari = () => `x-safari-${location.origin}/`;
 
 function Steps() {
@@ -73,10 +69,6 @@ function Steps() {
   );
 }
 
-/**
- * Puts the page on the home screen, or among a computer's apps: with one press where the browser lets a page ask for
- * it, else by saying how. Shows nothing where it is there already or can't be done.
- */
 export function AddToHomeScreen({ isInMenu = false }: { isInMenu?: boolean }) {
   const offered = useSyncExternalStore(listen, () => offer);
   const [isOpen, setOpen] = useState(false);

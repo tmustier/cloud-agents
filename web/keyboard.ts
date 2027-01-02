@@ -18,11 +18,9 @@ const RETURN_MS = 1000;
 const { documentElement: root } = document;
 const TOUCH = window.matchMedia("(pointer: coarse)");
 
-/**
- * Has a browser lay all of the page out above its keyboard. Not on iOS, which since 27.3 can do so too: it now and then
- * takes a keyboard that is gone for one as high as the screen, and a page laid out in no height hears no touch at all.
- * https://bugs.webkit.org/show_bug.cgi?id=323322
- */
+// Not on iOS, which can do this too since 27.3: it sometimes treats a closed keyboard as one as high as the screen,
+// and a page laid out with no height receives no touches at all.
+// https://bugs.webkit.org/show_bug.cgi?id=323322
 export function resizeAboveKeyboard(): void {
   const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
   if (viewport !== null && !isIPhoneOrIPad) {
@@ -30,14 +28,11 @@ export function resizeAboveKeyboard(): void {
   }
 }
 
-/** The hidden field that has the keyboard, and the screen whose box it is kept for. */
 let held: { stand: HTMLInputElement; path: string } | undefined;
 
-/**
- * A phone opens its keyboard only for a field focused during a press, and the next screen focuses its box after the
- * press, once it has slid in. A hidden field takes the focus during the press; the box then takes it over with the
- * keyboard already open.
- */
+// A phone opens its keyboard only for a field focused during a press, but the next screen focuses its box after the
+// press, once it has slid in. So a hidden field takes the focus during the press, and the box then takes it over with
+// the keyboard already open.
 export function holdKeyboard(): void {
   if (!TOUCH.matches || !canWrite()) {
     return;
@@ -53,7 +48,6 @@ export function holdKeyboard(): void {
   setTimeout(() => stand.blur(), HOLD_MS);
 }
 
-/** Lets go of a keyboard held for the box of a screen that no longer shows. */
 export function releaseKeyboard(): void {
   if (held !== undefined && held.path !== location.pathname) {
     held.stand.blur();
@@ -61,12 +55,10 @@ export function releaseKeyboard(): void {
   }
 }
 
-/** What a phone opens its keyboard for. */
 export const WRITTEN =
   "textarea, [contenteditable]:not([contenteditable='false']), input:not([type='button'], [type='checkbox'], [type='color'], [type='file'], [type='radio'], [type='range'], [type='reset'], [type='submit'])";
 
 const MESSAGE_BOX = ".field [contenteditable]";
-/** What takes the focus without iOS moving the page for it. An email has its own way to keep its line in sight. */
 const IN_PLACE = `${MESSAGE_BOX}, textarea, input`;
 const boxOf = (target: EventTarget | null): HTMLElement | null => {
   const box = elementOf(target)?.closest<HTMLElement>(IN_PLACE) ?? null;
@@ -77,7 +69,6 @@ const isTextControl = (
 ): element is HTMLInputElement | HTMLTextAreaElement =>
   element !== null && /^(?:input|textarea)$/.test(element.localName);
 
-/** What the keyboard is or was last there for, until it has gone: what lies over the page ends above it meanwhile. */
 const WRITTEN_IN = "data-written";
 let markedWritten: Element | null = null;
 function markWritten(field: Element | null): void {
@@ -91,7 +82,6 @@ function markWritten(field: Element | null): void {
   }
 }
 
-/** Whether the keyboard is there for something in `element`, which then stays where it is in sight. */
 export const isWrittenIn = (element: Element): boolean =>
   element.querySelector(`[${WRITTEN_IN}]`) !== null;
 
@@ -99,12 +89,10 @@ export const isWrittenIn = (element: Element): boolean =>
 const AROUND_PX = 24;
 
 type Span = { top: number; bottom: number };
-/** Where a live page has the field that is written in, in the frame of that page, which is as tall as the page. */
 const inFrames = new WeakMap<Element, Span>();
 const isWritten = (focused: Element | null): boolean =>
   focused !== null && (focused.matches(WRITTEN) || inFrames.has(focused));
 
-/** Of a field that grows with what is in it, the line of the caret. */
 function spanOf(field: Element): Span {
   const { top, bottom } = field.getBoundingClientRect();
   const inFrame = inFrames.get(field);
@@ -120,14 +108,13 @@ function spanOf(field: Element): Span {
   if (line.height > 0) {
     return line;
   }
-  // An empty line has no box of its own, nor has the caret that a tap below the text puts after the last line.
+  // An empty line has no rectangle of its own, nor has the caret that a tap below the text puts after the last line.
   const { startContainer, startOffset } = caret;
   const { childNodes } = startContainer;
   const at = childNodes[Math.min(startOffset, childNodes.length - 1)] ?? startContainer;
   return elementOf(at)?.getBoundingClientRect() ?? { top, bottom };
 }
 
-/** Scrolls `field` between the edges of all it scrolls in, and leaves the page as a whole where it is. */
 function bringInSight(field: Element): void {
   for (let up = field.parentElement; up !== null && up !== root; up = up.parentElement) {
     const style = getComputedStyle(up);
@@ -149,7 +136,6 @@ function bringInSight(field: Element): void {
 }
 
 let heedFocus = () => {};
-/** A live page says where in its `frame` something is written, or that nothing is any more. */
 export function writeInFrame(frame: Element, at: Span | undefined): void {
   if (at === undefined) {
     inFrames.delete(frame);
@@ -159,16 +145,12 @@ export function writeInFrame(frame: Element, at: Span | undefined): void {
   heedFocus();
 }
 
-/** An iPhone on its side, whose keyboard leaves room for what is written and no more. */
 export const isIPhoneOnItsSide = (): boolean => isIPhoneOrIPad && root.clientHeight < LOW;
 
-/** A key was pressed that no keyboard on the glass has, or as only a real one can be. */
 let pressedRealKey = false;
-/** Kept between visits: whether the last key pressed on this device was a real one. */
 const REAL = "keyboard/real";
-/** An iPad has nothing that hovers but a mouse or a trackpad, as of a keyboard it is attached to. */
+// On an iPad only a mouse or trackpad hovers, as of an attached keyboard.
 const HOVERS = window.matchMedia("(any-hover: hover)");
-/** A phone is mostly written on without one, and its keyboard on the glass covers far more. It has to show one each time. */
 function hasRealKeys(): boolean {
   if (pressedRealKey || Math.min(root.clientWidth, root.clientHeight) < LOW) {
     return pressedRealKey;
@@ -182,31 +164,26 @@ function keepRealKeys(areReal: boolean): void {
     localStorage.setItem(REAL, String(areReal));
   }
 }
-/** What a browser takes of the height of an iPhone's screen on its side. iOS gives the screen as it is upright. */
+// iOS reports the screen's size as it is upright.
 const browserBars = (): number =>
   isIPhoneOnItsSide() ? Math.max(0, Math.min(screen.width, screen.height) - root.clientHeight) : 0;
-/** Not in a browser on an iPhone on its side, where nothing is left between its bars and the keyboard. */
 const canWrite = (): boolean =>
   !isIPhoneOnItsSide() || hasRealKeys() || isRoomToWrite(root.clientHeight, browserBars());
 
-/** Where the height of this device's keyboard is kept, for a page as large as now: a turned phone has another one. */
 const KEPT = "keyboard/";
 const keptAs = () => `${KEPT}${root.clientWidth}x${root.clientHeight}`;
 
-/** How high the keyboard was when iOS last said so for a second, in a visit in which the device had not been turned. */
 export function keptHeight(): number | undefined {
   const kept = Number(localStorage.getItem(keptAs()));
   return kept > 0 && kept < root.clientHeight ? kept : undefined;
 }
 
-/** Kept for as long as iOS keeps what it counts: over a reload, not over the end of the app. */
+// In sessionStorage, as iOS keeps the wrong keyboard height across a reload but not after the app is closed.
 const TURNED = "keyboard/turned";
-/** Whether the device was turned on its side or back since the app began. */
 export const wasTurned = (): boolean => sessionStorage.getItem(TURNED) !== null;
 
-/** Keys that no keyboard on the glass has. */
 const REAL_KEY = /^(?:Escape|Meta|Control|Alt|F\d)/;
-/** Of these a keyboard on the glass says at odd times that they were pressed. */
+// An on-screen keyboard reports these as pressed at odd times.
 const SHIFTS = /^(?:Shift|CapsLock)/;
 // agent-default (not a user rule): 2027-01-01 — how long a key is down that is a real one. On the glass of an iPad simulator it was 0 ms, however long a finger held it.
 const REAL_MS = 20;
@@ -239,7 +216,6 @@ function press(event: MouseEvent): void {
   box.focus({ preventScroll: true });
 }
 
-/** Focuses a message box again once what focused it has placed the caret. */
 function settle({ target }: FocusEvent): void {
   const box = boxOf(target);
   queueMicrotask(() => {
@@ -249,12 +225,10 @@ function settle({ target }: FocusEvent): void {
   });
 }
 
-/**
- * Has iOS leave the page where it is when a message box or a text field takes the focus. It would move all of it, to have the box in
- * the middle of what its keyboard leaves, and back once the page is laid out above that. It only spares a page whose
- * focus asks for no scrolling, and not if a press or a caret follows: `press` takes the place of the one, `settle`
- * comes after the other.
- */
+// When a message box or a text field takes the focus, iOS scrolls the whole page to put it in the middle of what the
+// keyboard leaves, and back once the page is laid out above the keyboard. It only leaves alone a page whose focus
+// asks for no scrolling and isn't followed by a press or a caret: `press` replaces the one, and `settle` comes after
+// the other.
 export function focusInPlace(): void {
   if (isIPhoneOrIPad) {
     document.addEventListener("mousedown", press, { capture: true });
@@ -262,9 +236,7 @@ export function focusInPlace(): void {
   }
 }
 
-/** Whether a finger on `target` has something else than the page to move that way. */
 function movesOwn(target: Element, isSideways: boolean): boolean {
-  // Its ticks end with a move that the page takes from it.
   if (target.closest(DRAG_SURFACE) !== null && isSideways) {
     return true;
   }
@@ -286,12 +258,10 @@ function movesOwn(target: Element, isSideways: boolean): boolean {
 // agent-default (not a user rule): 2026-12-30 — how far a finger goes before it is no press but a swipe. iOS takes 10.
 export const SWIPED = 6;
 
-/** Two fingers were on the page since it last had its own size. An iPhone also gives a scale of 1.18 for a while once it was turned, when nothing is larger. */
+// An iPhone also reports a scale of 1.18 for a while after it was turned, when nothing is zoomed.
 let hasPinched = false;
-/** A finger moves the part that shows of a page that was pinched larger. */
 export const isZoomed = (): boolean => hasPinched && (window.visualViewport?.scale ?? 1) > 1;
 
-/** Where a finger landed, and whether the page keeps still under it once it is clear which way it goes. */
 let finger: { x: number; y: number; isHeld?: boolean } | undefined;
 
 function land({ touches }: TouchEvent): void {
@@ -307,11 +277,8 @@ function lift({ touches }: TouchEvent): void {
   }
 }
 
-/**
- * Has a finger scroll what it is on, and never the page as a whole. With a keyboard over the page iOS lets a finger push
- * all of it, and it goes on for a second after the finger has let go. Scrolling back meanwhile doesn't end that: the
- * page shakes between the two.
- */
+// With a keyboard over the page, iOS lets a finger push the whole page, and it keeps moving for a second after the
+// finger lifts. Scrolling back meanwhile doesn't stop it, and the page shakes between the two.
 function holdStill(event: TouchEvent): void {
   const [touch] = event.touches;
   const target = elementOf(event.target);
@@ -320,7 +287,7 @@ function holdStill(event: TouchEvent): void {
   }
   const across = Math.abs(touch.clientX - finger.x);
   const down = Math.abs(touch.clientY - finger.y);
-  // iOS hears no press once a move was kept from it, and no finger rests quite still.
+  // iOS fires no click after a `touchmove` was prevented, and no finger rests quite still.
   if (finger.isHeld === undefined && Math.max(across, down) <= SWIPED) {
     return;
   }
@@ -331,11 +298,11 @@ function holdStill(event: TouchEvent): void {
 }
 
 let said: (() => number) | undefined;
-/** What iOS says the keyboard leaves. `visualViewport.height` says what the page takes for true once it follows the keyboard. */
 export const saidHeight = (): number =>
   said?.() ?? window.visualViewport?.height ?? root.clientHeight;
 
-/** The menus of our components are laid out by `visualViewport` too, so they get the height that the page goes by. */
+// Elanor lays out its menus by `visualViewport` too, so its height getter is replaced to give them the corrected
+// height.
 function correct(viewport: VisualViewport, believed: () => number | undefined): void {
   const ofAll = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height");
   const ask = () => Number(ofAll?.get?.call(viewport));
@@ -346,16 +313,15 @@ function correct(viewport: VisualViewport, believed: () => number | undefined): 
   });
 }
 
-/** Keeps the page above a phone's keyboard, as far as `roomAbove` believes what iOS says of it. */
 export function followKeyboard(viewport: VisualViewport): void {
   let believed: number | undefined;
   if (isIPhoneOrIPad) {
     correct(viewport, () => believed);
   }
-  /** What was left above a keyboard that was open as the app was put away: iOS opens it again once the app is back. */
+  // iOS opens the keyboard again when the app comes back.
   let awaited: { height: number; until: number } | undefined;
   let resting: { as: string; taken: number; since: number } | undefined;
-  /** iOS says other heights on the way, as the keyboard comes, goes or turns. */
+  // iOS reports other heights on the way, as the keyboard opens, closes or turns.
   const keepOnceItRests = (taken: number) => {
     const as = keptAs();
     const now = performance.now();
@@ -365,7 +331,6 @@ export function followKeyboard(viewport: VisualViewport): void {
       localStorage.setItem(as, String(taken));
     }
   };
-  /** What is written in has the focus, and may not be in sight yet. */
   let isToShow = false;
   const show = () => {
     isToShow = false;
@@ -374,7 +339,6 @@ export function followKeyboard(viewport: VisualViewport): void {
       bringInSight(activeElement);
     }
   };
-  /** The height left above the keyboard, or undefined for all of it. */
   const room = (): number | undefined => {
     const focused = document.activeElement;
     const isWriting = isWritten(focused);
@@ -409,7 +373,6 @@ export function followKeyboard(viewport: VisualViewport): void {
   };
   const fit = () => {
     const height = room();
-    // From the caret on, as a finger can be on its way when the keyboard comes.
     if (height !== undefined || isWritten(document.activeElement)) {
       document.addEventListener("touchmove", holdStill, { passive: false });
     } else {
@@ -445,7 +408,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     }
     const { activeElement } = document;
     if (isWritten(activeElement) && !canWrite()) {
-      // A frame that holds the focus is no `:focus`.
+      // A focused iframe doesn't match `:focus`.
       const frame = [...document.querySelectorAll("iframe")].find((one) => one === activeElement);
       (frame ?? document.querySelector<HTMLElement>(":focus"))?.blur();
       sayToTurn();
@@ -468,13 +431,11 @@ export function followKeyboard(viewport: VisualViewport): void {
     movesUntil = performance.now() + MOVING_MS;
     measure();
   };
-  /**
-   * iOS takes the focus from the box in the middle of a press: a page that grew at once would move what is pressed
-   * from under the finger before its click. The viewport says when the keyboard goes, or else a later measure finds it.
-   */
+  // iOS takes the focus from the box in the middle of a press: a page that grew at once would move what is pressed
+  // from under the finger before its click. The viewport reports when the keyboard closes, or else a later measure
+  // finds it.
   const refocus = () => {
     if (isWritten(document.activeElement)) {
-      // Scrolled only by a later measure: the press that gave it the focus may still be on its way to a click.
       isToShow = true;
       follow();
       return;
@@ -484,13 +445,8 @@ export function followKeyboard(viewport: VisualViewport): void {
     timer = setTimeout(measure, MOVING_EVERY_MS);
   };
   heedFocus = refocus;
-  /**
-   * With what was written in gone from the page, as after an answer or on the way to another screen, the bars that waited
-   * for it are back, and would cover the rest in the little room above a keyboard that is leaving.
-   */
   const removed = new MutationObserver(() => {
     if (markedWritten?.isConnected === false) {
-      // A press that takes the focus from it may remove it before its click.
       requestAnimationFrame(() => {
         if (!isWritten(document.activeElement)) {
           follow();
@@ -558,7 +514,7 @@ export function followKeyboard(viewport: VisualViewport): void {
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", refocus);
   document.addEventListener("focusout", refocus);
-  // An iPhone Duo that is opened or closed takes the focus from the app, not from the field in it.
+  // Opening or closing an iPhone Duo takes the focus from the app, not from the field in it.
   window.addEventListener("focus", refocus);
   window.addEventListener("blur", refocus);
   document.addEventListener("visibilitychange", comeOrGo);

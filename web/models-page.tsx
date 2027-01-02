@@ -11,7 +11,6 @@ import { ModelSignIns, SignInsCover } from "./settings-models.tsx";
 import { UsageCover } from "./usage-cover.tsx";
 import { ModelUse, useModelUse } from "./usage-models.tsx";
 
-/** The model providers, with what is left of each subscription, and what the agents used of their models. */
 export function ModelsPage({
   list,
 }: {

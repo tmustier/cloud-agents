@@ -1,9 +1,7 @@
 import type { PendingAnswer } from "./list-motion.ts";
 
-/** Until when an agent can wait: a time, when it has `news`, or as long as that among the pinned ones. */
 export type LaterUntil = number | "news" | "pin";
 
-/** Typed target for held actions so consumers never parse space-delimited keys. */
 export type HeldTarget =
   | { readonly kind: "archive"; readonly ids: ReadonlyArray<string> }
   | { readonly kind: "later"; readonly agentId: string; readonly until: LaterUntil }
@@ -12,7 +10,6 @@ export type HeldTarget =
 
 export const OTHER_TARGET: HeldTarget = { kind: "other" };
 
-/** A press that has not been sent yet. */
 export type Press = {
   readonly said: string;
   readonly about?: string | undefined;
@@ -22,7 +19,6 @@ export type Press = {
   readonly target: HeldTarget;
 };
 
-/** Explicit lifecycle of a held action on the undo bus. */
 export type HeldAction =
   | {
       readonly phase: "holding";
@@ -85,7 +81,6 @@ function retainedAt(action: HeldAction): number | undefined {
   return undefined;
 }
 
-/** Evicts expired or excess settled/undone entries while never dropping holding or committing actions. */
 export function pruneHeldActions(
   actions: ReadonlyMap<string, HeldAction>,
   now: number,

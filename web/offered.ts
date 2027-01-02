@@ -21,10 +21,8 @@ function offer(by: string, commands: ReadonlyArray<Command>): void {
 
 export const offeredNow = (): ReadonlyArray<Command> => offered;
 
-/** Whether what a part of the page offers counts; not while something lies over that part. */
 export const OffersContext = createContext(true);
 
-/** Lets the palette and the shortcuts run `commands` while the part of the page that offers them shows. */
 export function useOffered(commands: ReadonlyArray<Command>): void {
   const by = useId();
   const counts = useContext(OffersContext);

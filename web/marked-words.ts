@@ -3,7 +3,6 @@ import type { TimelineFile } from "../src/timeline.ts";
 
 export type FileMarks = ReadonlyMap<string, ReadonlyArray<TimelineFile>>;
 
-/** The marks that `toSend` left in a message's text for the files it brought. */
 export function marksOf(files: ReadonlyArray<TimelineFile>): FileMarks {
   let pictures = 0;
   return Map.groupBy(files, (file) => {
@@ -15,7 +14,6 @@ export function marksOf(files: ReadonlyArray<TimelineFile>): FileMarks {
   });
 }
 
-/** `text`, or none when it is only marks: their files show above it. */
 export function withoutLoneMarks(text: string, marks: FileMarks): string {
   const isLone = piecesOf(text, marks).every(
     (piece) => typeof piece !== "string" || piece.trim() === "",
@@ -23,7 +21,6 @@ export function withoutLoneMarks(text: string, marks: FileMarks): string {
   return isLone ? "" : text;
 }
 
-/** `words` in turns of text and the files that stand in it. Share `seen` across paragraphs of the same message. */
 export function piecesOf(
   words: string,
   marks: FileMarks,

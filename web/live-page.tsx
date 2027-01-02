@@ -7,7 +7,6 @@ import { writeInFrame } from "./keyboard.ts";
 import { said } from "./live-answers.ts";
 import type { LiveAnswers, Told } from "./live-answers.ts";
 
-/** Undefined where nobody can answer: a chat that is only read. */
 export const LiveAnswersContext = createContext<LiveAnswers | undefined>(undefined);
 
 export type LivePagePhase =
@@ -16,7 +15,6 @@ export type LivePagePhase =
   | { readonly phase: "failed" }
   | { readonly phase: "stopped" };
 
-/** A web page the agent sent, running in the chat. With an `option`, it is told to draw that one. */
 export function LivePage({
   id,
   src,
@@ -54,7 +52,7 @@ export function LivePage({
       (
         message: Told | { kind: "show"; option: string } | { kind: "scheme"; scheme: ColorScheme },
       ) =>
-        // The frame's origin is opaque, so there is none to name; `frame` is the only one to hear it.
+        // The frame's origin is opaque, so there is none to name; only this frame receives the message.
         frame.current?.contentWindow?.postMessage({ channel: CHANNEL, ...message }, "*"),
   );
   useEffect(() => {
@@ -73,7 +71,7 @@ export function LivePage({
     },
     [],
   );
-  // Not once painted: a frame that loads fast would speak before anyone listens.
+  // Before paint: a frame that loads quickly could post its first message before a passive effect adds the listener.
   useLayoutEffect(() => {
     const noteFocus = () => {
       if (document.activeElement === frame.current) {
@@ -86,7 +84,8 @@ export function LivePage({
       }
       const message = said(event.data);
       if (message?.kind === "height" && phaseRef.current.phase === "ready") {
-        // DOMContentLoaded can still measure a frame at zero width. Its ResizeObserver speaks after ready.
+        // At DOMContentLoaded a frame can still measure zero width; its ResizeObserver reports the real height after
+        // ready.
         const next: LivePagePhase = { phase: "ready", height: message.height };
         phaseRef.current = next;
         setPage(next);

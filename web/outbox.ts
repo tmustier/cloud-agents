@@ -57,7 +57,6 @@ export type Posted = { key: string; written: Message } & (
       row: Pick<AgentRow, "task" | "model">;
     }
 );
-/** `refused` says why the Worker turned a new agent away, which then waits for its owner. */
 type Kept = Posted & Stamp & { owner?: string; refused?: string };
 type Shown = ReturnType<typeof beginStart>;
 
@@ -115,7 +114,7 @@ function isPosted(value: unknown, key: string): value is Kept {
   );
 }
 
-// agent-default (not a user rule): 2026-12-29 — a message on its way for longer than this is said to wait.
+// agent-default (not a user rule): 2026-12-29 — a message on its way for longer than this is shown as waiting.
 const SLOW_MS = 6000;
 
 export type OutboxPhase =
@@ -136,12 +135,10 @@ type Attempt = Stamp & {
   phase: OutboxPhase;
   kept?: Kept;
   releaseUpload?: () => void;
-  /** What became of the second copy, which one change at a time is made to; none for what an earlier page left. */
   copy?: Promise<Stored>;
   isNoted?: true;
 };
 const going = new Map<string, Attempt>();
-/** New agents that were refused, each with its row in the list. */
 const aside = new Map<string, { kept: Kept; one: Attempt; shown: Shown }>();
 ownerSignal.addEventListener(
   "abort",
@@ -155,13 +152,11 @@ ownerSignal.addEventListener(
   { once: true },
 );
 
-/** The current submission phase for a held outbox key. */
 export const outboxPhaseOf = (key: string): OutboxPhase | undefined => going.get(key)?.phase;
 
 const named = (error: unknown, name: string): boolean =>
   error instanceof Error && error.name === name;
 
-/** Whether the person took the message back, which is no failure. */
 export const wasTakenBack = (error: unknown): boolean => named(error, "TakenBack");
 
 const isReplaced = (key: string, stamp: Stamp): boolean => {
@@ -169,11 +164,9 @@ const isReplaced = (key: string, stamp: Stamp): boolean => {
   return here !== undefined && !isSameStamp(here, stamp);
 };
 
-/**
- * Whether `one` is still to be sent, rather than sent or taken back in another tab. That it is missing from
- * `localStorage` doesn't tell: when WebKit can't save a value it takes it back a moment later, without an error
- * (`didSetItem`, https://github.com/WebKit/WebKit/blob/main/Source/WebKit/WebProcess/WebStorage/StorageAreaMap.cpp).
- */
+// A value missing from `localStorage` doesn't prove that another tab sent it: when WebKit can't save a value it
+// removes it a moment later, without an error (`didSetItem`,
+// https://github.com/WebKit/WebKit/blob/main/Source/WebKit/WebProcess/WebStorage/StorageAreaMap.cpp).
 async function isHeld(key: string, one: Attempt): Promise<boolean> {
   const here = unsentAt(nameOf(key));
   if (here !== undefined) {
@@ -204,7 +197,6 @@ function dropHeld(key: string, one: Attempt): void {
   })();
 }
 
-/** Forgets what `hold` has under `key`, unless the error is from an attempt already taken back. */
 export function letGo(key: string, error?: unknown): void {
   if (wasTakenBack(error) || !stillSignedInHere()) {
     return;
@@ -217,7 +209,6 @@ export function letGo(key: string, error?: unknown): void {
   going.delete(key);
 }
 
-/** What was refused under `key`, unless another tab sent or took it since. */
 async function takeAside(key: string) {
   const found = aside.get(key);
   if (found === undefined) {
@@ -231,7 +222,6 @@ async function takeAside(key: string) {
   return undefined;
 }
 
-/** Where the new agent that was refused under `key` was to work: a project's id, or `none`. Undefined when New agent is to say. */
 export function placeOfRefused(key: string): string | undefined {
   const kept = aside.get(key)?.kept;
   return kept?.kind !== "start" || (kept.row.project === undefined && kept.row.repo !== undefined)
@@ -239,7 +229,6 @@ export function placeOfRefused(key: string): string | undefined {
     : (kept.row.project?.id ?? "none");
 }
 
-/** Forgets a new agent that was refused, and gives what was written for it. */
 export async function dropRefused(key: string): Promise<Message | undefined> {
   const found = await takeAside(key);
   if (found === undefined) {
@@ -258,7 +247,6 @@ hearStarted((key) => {
   }
 });
 
-/** Gives up on a message that waits; what sent it puts its text back in the box. */
 export function takeBack(key: string): void {
   if (aside.has(key)) {
     void dropRefused(key).then((written) => {
@@ -278,7 +266,6 @@ export function takeBack(key: string): void {
   taken?.undo.abort(reason);
 }
 
-/** One page at a time tries a message. No page holds the lock while waiting for a connection. */
 const alone = <T>(key: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> =>
   "locks" in navigator ? navigator.locks.request(nameOf(key), { signal }, work) : work();
 
@@ -320,7 +307,6 @@ function attempt(key: string, replaying?: Kept): Attempt {
 
 const currentOwner = () => session?.owner ?? storedWorkspace()?.me.owner;
 
-/** Writes both copies of `value`. One that is missing was lost by the device or sent by another tab, and stays away. */
 function store(value: Kept, one: Attempt, isMissing: boolean): void {
   one.kept = value;
   if (!isMissing) {
@@ -333,7 +319,6 @@ function store(value: Kept, one: Attempt, isMissing: boolean): void {
   })();
 }
 
-/** Keeps `posted` on the device until it is sent, and gives what tells that it was taken back. */
 export function hold(posted: Posted): AbortSignal {
   const existing = going.get(posted.key);
   if (existing && isReplaced(posted.key, existing)) {
@@ -365,10 +350,6 @@ export function hold(posted: Posted): AbortSignal {
   return signal;
 }
 
-/**
- * Sends what `hold` has under `key` until the Worker takes or refuses it, however long there is no connection. Tries
- * carry the same id, so one whose answer was lost is not sent twice. Undefined when another page sent it.
- */
 export async function sendHeld<T>(
   key: string,
   ask: (signal: AbortSignal) => Promise<T>,
@@ -442,10 +423,6 @@ export async function sendHeld<T>(
 
 const isStart = ({ kept }: Attempt): boolean => kept !== undefined && kept.kind !== "message";
 
-/**
- * Keeps a new agent that `error` stopped in the list as `shown`, until its owner sends it again, edits it or deletes
- * it: back in the one box of New agent it would be in the way of the next. Whether it did.
- */
 export function setAside(key: string, error: unknown, shown: Shown): boolean {
   const one = going.get(key);
   if (
@@ -474,7 +451,6 @@ export function setAside(key: string, error: unknown, shown: Shown): boolean {
   return true;
 }
 
-/** Sends a new agent that was refused once more, as the same one. */
 export async function sendRefused(key: string): Promise<void> {
   aside.get(key)?.shown.again();
   const found = await takeAside(key);
@@ -516,10 +492,8 @@ async function replay<T>(
   return ask();
 }
 
-/** Another page sent it or took it back, which leaves nothing to do here. */
 const gone = () => Object.assign(new Error("Sent from another tab"), { name: "Gone" });
 
-/** `kept` with its files, which go up from the device's copies where they have not arrived. */
 async function withFiles(
   kept: Kept,
   written: Message,
@@ -529,7 +503,6 @@ async function withFiles(
 ): Promise<Kept> {
   const { key } = kept;
   const { signal } = current;
-  // The page that it was written in holds this lock while it uploads.
   return alone(key, signal, async () => {
     if (!(await isHeld(key, current))) {
       throw gone();
@@ -560,7 +533,6 @@ async function withFiles(
   });
 }
 
-/** Sends what an earlier page left, once `prepare` has all of it. */
 async function deliverAgain(
   kept: Kept,
   current: Attempt,
@@ -625,7 +597,6 @@ async function deliverAgain(
 
 let refused: (problem: Problem) => void = () => {};
 
-/** Has `report` say what the Worker refused of `sendWhatWaits`. */
 export function hearRefusals(report: (problem: Problem) => void): void {
   refused = report;
 }
@@ -712,7 +683,6 @@ async function sendAgain(kept: Kept, shown?: Shown): Promise<void> {
   }
 }
 
-/** Shows a new agent that an earlier page was refused, for its owner to decide on. */
 function showRefused(kept: Kept, why: string): void {
   const { key } = kept;
   if (kept.kind === "message" || aside.has(key)) {
@@ -749,7 +719,6 @@ function sendEachAgain(found: Iterable<Kept>): void {
 // agent-default (not a user rule): 2027-01-01 — how long a file that was picked and never sent stays on the device, as long as the rest it keeps (`SIGNED_IN_MS`).
 const FILE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Sends what only the second copy still has. */
 async function sendFromCopies(): Promise<void> {
   const owner = currentOwner();
   if (!keepsFiles()) {
@@ -775,10 +744,8 @@ async function sendFromCopies(): Promise<void> {
 
 let reading = Promise.resolve();
 
-/** Once all that waits to be sent is known, so that none of it is taken for a send that was cut off. */
 export const outboxRead = (): Promise<void> => reading;
 
-/** Goes on with what the last page here could not send. Call it before any message box shows. */
 export function sendWhatWaits(): void {
   if (!stillSignedInHere()) {
     return;

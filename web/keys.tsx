@@ -14,7 +14,6 @@ export function KeysView({ keys }: { keys: Keys }) {
   );
 }
 
-/** The key alone that runs the command `name`, beside its button. */
 export function KeyHint({ name }: { name: string }) {
   const key = SINGLE.get(name);
   return key === undefined ? null : <KeysView keys={{ key }} />;
@@ -66,7 +65,6 @@ const GROUPS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [strin
   },
 ];
 
-/** Every key, shown by "?". They work while nothing is being written. */
 export function AllKeys() {
   useClosedByBack(hideKeys);
   const shows = useSyncExternalStore(

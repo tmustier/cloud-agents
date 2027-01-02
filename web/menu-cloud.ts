@@ -14,7 +14,6 @@ const EARLY_MS = 60;
 // agent-default (not a user rule): 2026-12-31 — how far its eyes go after the screen that leaves, in the units of its drawing, and how long after it is there it blinks.
 const GLANCE = 3;
 const BLINKS_AFTER_MS = 160;
-/** Nearer than this, its eyes turn less far towards what a finger is on. */
 const NEAR_PX = 90;
 const FOOT = "50% 82%";
 
@@ -37,7 +36,6 @@ const screenOf = (main: HTMLElement) =>
   main.querySelector<HTMLElement>(":scope > .place:not([data-under])") ??
   main.querySelector<HTMLElement>(":scope > .list");
 
-/** Ends the way in of a screen that still slides, for the menu or a finger to move it on from there. */
 export function catchScreen(main: HTMLElement): void {
   const screen = screenOf(main);
   const isEntering = document.documentElement.dataset["nav"] !== undefined;
@@ -45,7 +43,7 @@ export function catchScreen(main: HTMLElement): void {
   if (screen === null || !isEntering) {
     return;
   }
-  // Chrome begins no transition from a property that an animation held until then, so the screen is seen without one first.
+  // Chrome starts no transition from a value an animation held until then, so the screen is shown without one first.
   screen.style.transition = "none";
   screen.style.translate = "0px 0";
   void getComputedStyle(screen).translate;
@@ -62,10 +60,6 @@ const transitionOf = (element: HTMLElement, property: string): CSSTransition | u
 const isOfKeyframes = (effect: AnimationEffect | null): effect is KeyframeEffect =>
   effect !== null && "getKeyframes" in effect;
 
-/**
- * Has a screen that takes the place of another beside the menu be where that one was, and go on with the menu from there:
- * at its edge once it is open, and part of the way while it still opens or closes.
- */
 export function goOnWithMenu(main: HTMLElement): void {
   const screen = screenOf(main);
   const menu = main.querySelector<HTMLElement>(":scope > .place-menu");
@@ -88,16 +82,11 @@ export function goOnWithMenu(main: HTMLElement): void {
     // Chrome can take some frames to begin the motion of a screen that it just drew for the first time.
     way.ready.then(
       () => startWith(way, [move]),
-      // Turned or taken by a finger before it began, which has the screen begin anew too.
       () => undefined,
     );
   }
 }
 
-/**
- * Tells the menu's dot where the count of Focus waits, and where it leaves the menu button of the screen on top. Focus
- * has none on its button, so there the count comes and goes without it.
- */
 function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
   const dot = dotOf(main);
   if (dot === null) {
@@ -127,10 +116,6 @@ function placeDot(main: HTMLElement, screen: HTMLElement | null): void {
   dot.style.setProperty("--dot-ring", `${ring}px`);
 }
 
-/**
- * Tells the menu's cloud where the screen on top has its own. One that looks over a card stays there: the menu's then
- * waits under the screen.
- */
 function findHome(main: HTMLElement): void {
   const cloud = cloudOf(main);
   const screen = screenOf(main);
@@ -173,10 +158,6 @@ function findHome(main: HTMLElement): void {
   }
 }
 
-/**
- * Tells it again in every frame of the cloud's way to the menu or back, as the card of Focus can move meanwhile: once a
- * reply is left, the page's height, the bars that made way for it and the line that opens it each come back in their own time.
- */
 function followCard(main: HTMLElement): void {
   const generation = cloudGeneration.get(main);
   const isOnItsWay = () =>
@@ -189,7 +170,6 @@ function followCard(main: HTMLElement): void {
     if (screen === null || !isBehind || !isOnItsWay()) {
       return;
     }
-    // Told of a size only once the frame is laid out, and after Focus, which then has the card set off from where it was.
     const laidOut = new ResizeObserver(() => {
       laidOut.disconnect();
       if (main.dataset["cloudOut"] === "over" && isOnItsWay()) {
@@ -205,7 +185,6 @@ function followCard(main: HTMLElement): void {
 const framesOf = (scales: ReadonlyArray<string>, origin?: string): Array<Keyframe> =>
   scales.map((scale) => ({ scale, ...(origin !== undefined && { transformOrigin: origin }) }));
 
-/** Has the menu's cloud swell past its size and settle as it gets to the menu, glance after the screen that leaves and blink. */
 export function puffUp(main: HTMLElement): void {
   const cloud = cloudOf(main);
   const drawing = cloud?.querySelector("svg");
@@ -238,7 +217,6 @@ export function puffUp(main: HTMLElement): void {
     ?.animate(BLINK, { duration: BLINK_MS, delay: way + BLINKS_AFTER_MS });
 }
 
-/** Turns the eyes of the menu's cloud to the entry a finger is on, and back when it is on none. */
 export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined): void {
   const cloud = main === null ? null : cloudOf(main);
   if (cloud === null) {
@@ -260,12 +238,10 @@ export function lookAt(main: HTMLElement | null, entry: HTMLElement | undefined)
   cloud.style.setProperty("--look-y", (by.y / far).toFixed(2));
 }
 
-/**
- * Has all that moves with the screen set off at the same time as it does. Chrome turns what its compositor moves, such as
- * the screen, back at once, but begins the turn of a custom property, such as the dot's, only after the next frame it
- * draws, which on a busy phone can be half the way later. What its compositor has yet to begin can also start a frame after
- * the custom properties do, such as when the page gets its height back meanwhile. A turn on the way would keep that lead.
- */
+// Chrome reverses what its compositor moves, such as the screen, at once, but starts reversing a custom property,
+// such as the dot's, only after the next frame it draws, which on a busy phone can be half the way later. What the
+// compositor has yet to start can also begin a frame after the custom properties, such as when the page gets its
+// height back meanwhile. Reversing mid-way would keep that lead.
 function moveTogether(main: HTMLElement): void {
   const screen = screenOf(main);
   takeAsLong(screen, main.querySelector<HTMLElement>(":scope > .place-menu"));
@@ -284,15 +260,12 @@ function moveTogether(main: HTMLElement): void {
   const lead = screen?.getAnimations().find(({ pending }) => pending);
   lead?.ready.then(
     () => startWith(lead, waiting),
-    // Turned or taken by a finger before it began, which has the others begin anew too.
     () => undefined,
   );
 }
 
-/**
- * Has a screen that came on the menu's way take as long as the menu. Chrome shortens a turn by how far the element itself
- * had come, which for such a screen is another way than the menu's.
- */
+// Chrome shortens a reversed transition by how far the element itself had come, which for such a screen differs from
+// the menu's.
 function takeAsLong(screen: HTMLElement | null, menu: HTMLElement | null): void {
   const move = screen === null ? undefined : transitionOf(screen, "translate");
   const way = menu === null ? undefined : transitionOf(menu, MENU_OUT);
@@ -307,21 +280,19 @@ function startWith({ startTime }: Animation, moves: ReadonlyArray<Animation>): v
     return;
   }
   for (const move of moves) {
-    // A start time would have one that was cancelled run again.
+    // Setting `startTime` on a cancelled animation would play it again.
     if (move.playState !== "idle" && move.startTime !== startTime) {
       move.startTime = startTime;
     }
   }
 }
 
-/** Has the menu's cloud stand in for that of the screen that moves aside, from the very place that has. */
 export function letCloudOut(main: HTMLElement): void {
   const cloud = cloudOf(main);
   if (cloud === null) {
     return;
   }
   if (main.dataset["cloudOut"] !== undefined) {
-    // What needs its owner may have come since the menu opened.
     placeDot(main, screenOf(main));
     moveTogether(main);
     return;
@@ -329,7 +300,6 @@ export function letCloudOut(main: HTMLElement): void {
   nextGeneration(main);
   const dot = dotOf(main);
   const both = [cloud, dot].filter((one) => one !== null);
-  // Not `transition: none` for the cloud, which would also have it take presses at once, on its way over the menu's rows.
   cloud.style.transitionDuration = "0s";
   dot?.style.setProperty("transition", "none");
   for (const one of both) {
@@ -337,7 +307,7 @@ export function letCloudOut(main: HTMLElement): void {
   }
   findHome(main);
   for (const one of both) {
-    // Read, so that the browser has it start from there.
+    // Reading the style makes the browser start the transition from here.
     void getComputedStyle(one).translate;
     one.style.removeProperty("--menu-out");
     one.style.removeProperty("transition");
@@ -347,7 +317,6 @@ export function letCloudOut(main: HTMLElement): void {
   followCard(main);
 }
 
-/** Has it go to where the screen now on top has its cloud, which is itself again once it is there. */
 export async function takeCloudBack(main: HTMLElement): Promise<void> {
   if (main.dataset["cloudOut"] === undefined) {
     return;
@@ -377,7 +346,6 @@ export async function takeCloudBack(main: HTMLElement): Promise<void> {
   }
 }
 
-/** Has it be in its place without a flight there, as another screen lies over the one it was flying to. */
 export function putCloudBack(main: HTMLElement): void {
   nextGeneration(main);
   delete main.dataset["cloudOut"];

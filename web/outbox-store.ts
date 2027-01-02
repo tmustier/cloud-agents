@@ -1,15 +1,12 @@
 import { isStoredObject } from "./unsent.ts";
 
-/**
- * The device's second copy of what waits to be sent, and the only one of the files it brings. `localStorage` is written
- * at once but says nothing when the device could not keep a value; IndexedDB confirms each write.
- */
+// `localStorage` is written at once but doesn't report when the device couldn't keep a value; IndexedDB confirms each
+// write.
 const NAME = "outbox";
 const SENDS = "sends";
 const FILES = "files";
 
 export type Stamp = { at: number; generation?: string };
-/** `gone`: what was there has been sent or taken back since. `failed`: the device can't keep it. */
 export type Stored = "kept" | "gone" | "failed";
 export type StoredFile = {
   file: File;
@@ -19,7 +16,6 @@ export type StoredFile = {
   at: number;
 };
 
-/** Whether files outlast the page here. */
 export const keepsFiles = (): boolean => typeof indexedDB !== "undefined";
 
 let opening: Promise<IDBDatabase> | undefined;
@@ -67,7 +63,6 @@ async function attempt<T>(name: string, mode: IDBTransactionMode, work: Work<T>,
   });
 }
 
-/** What `work` gives, once the device has all of it. Undefined when it can't. */
 async function within<T>(
   name: string,
   mode: IDBTransactionMode,
@@ -80,7 +75,7 @@ async function within<T>(
   try {
     return { value: await attempt(name, mode, work, none) };
   } catch {
-    // iOS can end the connection to its storage while the app is in the background; only a new one works after that.
+    // iOS can close the IndexedDB connection while the app is in the background; only a new one works after that.
     opening = undefined;
   }
   try {
@@ -91,14 +86,12 @@ async function within<T>(
   }
 }
 
-/** Whether `value` may be `owner`'s. Either is unnamed until the Worker has said who is signed in. */
 export const isFor = (value: { owner?: unknown }, owner: string | undefined): boolean =>
   value.owner === undefined || owner === undefined || value.owner === owner;
 
 export const isSameStamp = (one: unknown, other: Stamp): boolean =>
   isStoredObject(one) && one.at === other.at && one.generation === other.generation;
 
-/** Keeps `value` for `key`. With `isUpdate`, only while its earlier copy is still there. */
 export async function keepSend(
   key: string,
   value: Stamp & { owner?: string },
@@ -128,7 +121,6 @@ export async function keepSend(
   return result?.value ?? "failed";
 }
 
-/** The copy under `key`, or that there is none; undefined when the device doesn't say. */
 export const sendAt = (key: string): Promise<{ value: unknown } | undefined> =>
   within<unknown>(
     SENDS,
@@ -179,7 +171,6 @@ export async function sendsKept(): Promise<Map<string, unknown>> {
   return found?.value ?? new Map<string, unknown>();
 }
 
-/** Files that came from here, and so are here already. */
 const fromHere = new WeakSet<File>();
 
 export async function keepFile(id: string, stored: StoredFile): Promise<void> {
@@ -200,7 +191,6 @@ const isStoredFile = (value: unknown): value is StoredFile =>
   typeof value.draft === "string" &&
   (!("owner" in value) || typeof value.owner === "string");
 
-/** The file that was picked for the chip `id`, if the device still has it for `owner`. */
 export async function fileAt(
   id: string,
   owner: string | undefined,
@@ -218,7 +208,8 @@ export async function fileAt(
   if (!isStoredFile(stored) || !isFor(stored, owner)) {
     return undefined;
   }
-  // WebKit's File reads from the record, and an upload of one whose record was replaced or dropped hangs without an error.
+  // WebKit's File reads from the IndexedDB record, and uploading one whose record was replaced or deleted hangs
+  // without an error.
   const { name, type, lastModified } = stored.file;
   const bytes = await stored.file.arrayBuffer().catch(() => undefined);
   if (bytes === undefined) {
@@ -233,7 +224,6 @@ export async function dropFile(id: string): Promise<void> {
   await within<void>(FILES, "readwrite", (store) => void store.delete(id), undefined);
 }
 
-/** Takes off the device what is not `owner`'s, and files picked before `since`. */
 export async function tidyStore(owner: string, since: number): Promise<void> {
   const isOld = (value: unknown, dated: boolean) =>
     !isStoredObject(value) ||
@@ -260,7 +250,6 @@ export async function tidyStore(owner: string, since: number): Promise<void> {
   }
 }
 
-/** Takes all of it off the device, as the sign-in ends. */
 export async function forgetStore(): Promise<void> {
   for (const name of [SENDS, FILES]) {
     await within<void>(name, "readwrite", (store) => void store.clear(), undefined);

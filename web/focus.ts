@@ -13,15 +13,12 @@ import { isStarting } from "./starting.ts";
 type What =
   | { kind: "approval"; approval: Approval }
   | { kind: "questions" }
-  /** It said something that waits for an answer, without a question to press. */
   | { kind: "said" }
   | { kind: "failure" }
-  /** A new agent that was refused, and so has no thread yet. */
   | { kind: "unsent" }
   | { kind: "missed"; row: ScheduleRow }
   | { kind: "result" };
 
-/** One thing for its owner to look at: from `agent`, in the family of `head`. */
 export type Item = { key: string; head: AgentRow; agent: AgentRow } & What;
 
 function asksOf(
@@ -94,10 +91,8 @@ function resultsIn(node: AgentNode): ReadonlyArray<Item> {
   }));
 }
 
-/** Whether its thread says more about it than it does itself. */
 export const hasBrief = ({ kind }: Item): boolean => kind !== "missed" && kind !== "unsent";
 
-/** Since when there is this to look at. */
 export function sinceOf({ kind, agent }: Item): number {
   switch (kind) {
     case "said":
@@ -108,10 +103,8 @@ export function sinceOf({ kind, agent }: Item): number {
   }
 }
 
-/** The card on screen, which stays with its agent when that has something else to show. */
 export type Looked = Pick<Item, "key"> & { readonly agentId: string };
 
-/** Drops keys that are no longer present in `active`, returning the same Set reference when unchanged. */
 export function pruneKeys(
   keys: ReadonlySet<string>,
   active: ReadonlySet<string>,
@@ -138,10 +131,6 @@ export function pruneKeys(
   return next;
 }
 
-/**
- * The card to show: `left` when it was taken back, or else the one looked at, or what its agent has instead of it, and
- * only without either the first that was not `passed`.
- */
 export function cardOf(
   items: ReadonlyArray<Item>,
   looked: Looked | undefined,
@@ -158,10 +147,6 @@ export function cardOf(
   );
 }
 
-/**
- * All that its owner has to look at, one thing at a time: first what waits for them, then what came of the rest. The
- * result with the key `looked` is on screen, and stays while its family goes on with something else.
- */
 export function focusOf(
   sections: ReadonlyArray<Section>,
   approvals: ReadonlyArray<Approval>,

@@ -52,20 +52,14 @@ type Failed = Problem & { retry?: { work: () => Promise<void>; target: HeldTarge
 type Held = {
   actions: ReadonlyMap<string, HeldAction>;
   presses: ReadonlyMap<string, Press>;
-  /** Sent, and maybe not in the list yet. */
   sent: ReadonlySet<string>;
   problems: ReadonlyMap<string, Problem>;
   sending: ReadonlySet<string>;
   answered: (key: string, answer?: PendingAnswer) => void;
-  /** Answers held in their undo window or in flight to the Worker. */
   answers: ReadonlyArray<PendingAnswer>;
-  /** Sends once `ms` are over in which it can be taken back. With `about`, a line on the page says so meanwhile. */
   press: (key: string, of: ToPress) => void;
-  /** Sends what is as final as any message, with no time to take it back. */
   sendAtOnce: (key: string, work: () => Promise<void>) => Promise<void>;
-  /** Whether this cancelled a press before dispatch. */
   undo: (key: string) => boolean;
-  /** Sends it now, without the rest of the time in which it could be taken back. */
   sendNow: (key: string) => Promise<void>;
   report: (result: string | Problem) => void;
 };
@@ -78,7 +72,6 @@ const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 export const prefersReducedMotion = (): boolean => REDUCED_MOTION.matches;
 
-/** Keeps an element mounted for `ms` after `open` turns false so exit CSS transitions can run. */
 export function usePresence(open: boolean, ms: number) {
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(open);
@@ -94,11 +87,11 @@ export function usePresence(open: boolean, ms: number) {
       setShown(true);
     }
   }
-  // The timer of a close can fire before an opening is drawn.
   if (open && !mounted) {
     setMounted(true);
   }
-  // React may let a frame come between a commit and the cleanup of its passive effects, but none before that of these.
+  // React may let a frame pass between a commit and the cleanup of its passive effects, but not before the cleanup of
+  // layout effects.
   useLayoutEffect(() => {
     if (open) {
       if (shown) {
@@ -126,7 +119,6 @@ const scrollerOf = (element: HTMLElement): HTMLElement | undefined => {
   return around ?? undefined;
 };
 
-/** Glides an element's block size via WAAPI whenever `state` flips between layouts of different height. */
 export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknown): void {
   const last = useRef<{ state: unknown; height: number }>({ state, height: 0 });
   const active = useRef<Animation | undefined>(undefined);
@@ -177,7 +169,8 @@ export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknow
       return;
     }
     const scroller = scrollerOf(element);
-    // To measure the smaller one pulls a page that is at its end up at once; it is to follow as the card shrinks.
+    // Measuring the smaller layout scrolls a page that is at its end up at once; it should follow as the card
+    // shrinks.
     const wasPulled =
       scroller !== undefined &&
       nextHeight < fromHeight &&
@@ -258,15 +251,10 @@ function without<T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<strin
   return new Map([...map].filter(([other]) => other !== key));
 }
 
-/**
- * Whether the place that the problem names is on screen, which has it from there. New agent covers the list, which
- * keeps a task that wasn’t sent: the next one is written there, and nothing is to lie over it.
- */
 const isOpen = ({ opens }: Failed): boolean =>
   opens === location.pathname ||
   (location.pathname === "/new" && opens !== undefined && isStarting(opens.replace("/a/", "")));
 
-/** Holds presses for the whole page, so that one outlasts the view it was made in. */
 export function HeldPresses({ children }: { children: React.ReactNode }) {
   const [actions, setActions] = useState<ReadonlyMap<string, HeldAction>>(() => new Map());
   const [problems, setProblems] = useState<ReadonlyMap<string, Failed>>(() => new Map());
@@ -398,7 +386,6 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       const timer = setTimeout(() => void send(key), ms);
       timed.current.set(key, { ...entry, send: work, timer });
       setActions((before) => holdAction(before, key, entry, now));
-      // The page went out of sight before the press was held, which `sendAll` has missed.
       if (document.visibilityState === "hidden") {
         void send(key);
       }
@@ -412,7 +399,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    // A page out of sight may never run again, and a press must not be lost with it.
+    // A hidden page may be discarded without running again, so presses are sent before that.
     const sendAll = () => {
       if (document.visibilityState === "hidden") {
         for (const key of timed.current.keys()) {
@@ -565,7 +552,6 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
 // agent-default (not a user rule): 2026-12-27 — how far a finger pushes a line before it goes.
 const PUSH = 40;
 
-/** A line about what was just done, which goes by itself, by its button, or with a push to any side. */
 function Toast({
   ms,
   until,
@@ -649,7 +635,6 @@ export function useHeld(): Held {
   return held;
 }
 
-/** What was pressed, until it is sent: with the seconds left to take it back. */
 export function HeldPress({
   press: { said, ms, until },
   about,
@@ -659,10 +644,8 @@ export function HeldPress({
 }: {
   press: Press;
   about: string;
-  /** What the answer sets off once it is sent. */
   then?: string | undefined;
   onUndo: () => void;
-  /** What it looks like. */
   children?: ReactNode;
 }) {
   const now = useNow();

@@ -38,10 +38,6 @@ const REST_ENERGY = 0.35;
 
 const clamp = (value: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, value));
 
-/**
- * Lets the big cloud on Focus be pressed down to squash wider and flatter, then released to pop back with a gust.
- * Moves only GPU-composited transforms on its button, and asks for frames only while pressed or springing back.
- */
 export class HeroPuff {
   readonly #hero: HTMLElement;
   readonly #isBehindCard: () => boolean;
@@ -84,7 +80,6 @@ export class HeroPuff {
     this.#target = target;
     const { signal } = this.#over;
     hero.addEventListener("pointerdown", this.#down, { signal });
-    // The click after a squished press is no tap.
     hero.addEventListener("click", this.#click, { signal, capture: true });
   }
 
@@ -99,7 +94,6 @@ export class HeroPuff {
     this.#rest();
   }
 
-  /** Puts the cloud down when its screen leaves from under the finger. */
   letGo(): void {
     if (this.#press !== undefined) {
       this.#press.over.abort();
@@ -120,7 +114,7 @@ export class HeroPuff {
   }
 
   readonly #click = (event: MouseEvent) => {
-    // iOS at times clicks without saying that the finger left.
+    // iOS sometimes fires a click without a `pointerup`.
     if (this.#press !== undefined && event.detail !== 0) {
       note("lost lift", { by: "click" });
       this.#lift(this.#press, false);
@@ -136,7 +130,7 @@ export class HeroPuff {
     if (event.button !== 0 || !event.isPrimary) {
       return;
     }
-    // The first finger of a new touch says that the one before has left, though iOS may not have.
+    // The first finger of a new touch means the previous one has lifted, even when iOS didn't fire its `pointerup`.
     this.#press?.over.abort();
     const { left, top, width, height } = this.#hero.getBoundingClientRect();
     const over = new AbortController();

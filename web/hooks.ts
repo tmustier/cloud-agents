@@ -61,7 +61,7 @@ const WS_SAFETY_LIST_MS = 60_000;
 const WS_RETRY_MIN_MS = 2000;
 const WS_RETRY_MAX_MS = 30_000;
 const LIST_WS_EXPIRED_CODE = 4401;
-// agent-default (not a user rule): 2026-12-29 — a list that takes longer than this says that the connection is slow.
+// agent-default (not a user rule): 2026-12-29 — a list that takes longer than this shows the connection as slow.
 const SLOW_MS = 6000;
 // agent-default (not a user rule): 2026-12-22 — how often a streaming answer is drawn.
 const DRAW_MS = 80;
@@ -78,21 +78,15 @@ export type Route = {
   changes: boolean;
   desktop: boolean;
   terminal: boolean;
-  /** The agents it started. */
   started: boolean;
-  /** The port of the portal shown. */
   portal?: number;
-  /** The id of the file shown. */
   file?: string;
   fresh: boolean;
-  /** One of the places the menu leads to; undefined for what opens over them. */
   place?: Place;
   models: boolean;
   cost: boolean;
   settings: boolean;
-  /** The part of the settings to open at, by the end of its address. */
   settingsPart?: string;
-  /** Where `/new?project=` starts the agent: a project's id, or `none`. */
   project?: string;
 };
 
@@ -113,21 +107,19 @@ function useMedia(media: MediaQueryList): boolean {
   );
 }
 
-/** Whether one screen shows at a time, as on a phone. */
 export const useNarrow = (): boolean => useMedia(NARROW);
 export const isNarrow = (): boolean => NARROW.matches;
 export const useCoarsePointer = (): boolean => useMedia(COARSE);
 
-/** Whether an agent's work fits beside its chat. */
 export const useRoomy = (): boolean => useMedia(ROOMY);
 
-/** Whether `isOn` has lasted for `ms`. */
 export function useLasting(isOn: boolean, ms: number): boolean {
   const [hasLasted, setLasted] = useState(false);
   if (hasLasted && !isOn) {
     setLasted(false);
   }
-  // React may let timers run between a commit and the cleanup of its passive effects, but none before that of these.
+  // React may let timers run between a commit and the cleanup of its passive effects, but not before the cleanup of
+  // layout effects.
   useLayoutEffect(() => {
     if (!isOn) {
       return undefined;
@@ -143,7 +135,6 @@ export function useLasting(isOn: boolean, ms: number): boolean {
   return isOn && hasLasted;
 }
 
-/** Whether `count` went up in the last `ms`. */
 export function useJustCounted(count: number, ms: number): boolean {
   const [over, setOver] = useState(count);
   useEffect(() => {
@@ -156,16 +147,13 @@ export function useJustCounted(count: number, ms: number): boolean {
   return over !== count;
 }
 
-/** Whether the reader asks for reduced motion. */
 export const useReducedMotion = (): boolean => useMedia(STILL);
 
-/** Hears of every change of the address; returns the way to stop. */
 export function onMoved(heard: () => void): () => void {
   moved.addEventListener("move", heard);
   return () => moved.removeEventListener("move", heard);
 }
 
-/** Calls `close` on a press outside `root`, once the focus goes there, and on Escape, while `isOpen`. `close` stays the same between renders. */
 export function useDismissal(
   isOpen: boolean,
   root: RefObject<Element | null>,
@@ -192,7 +180,6 @@ export function useDismissal(
   }, [isOpen, root, close]);
 }
 
-/** Closes what lies over every screen, such as Search, when the browser goes back or forward to another one. */
 export function useClosedByBack(close: () => void): void {
   useEffect(() => {
     moved.addEventListener("back", close);
@@ -213,7 +200,6 @@ const SHOWN_COALESCE_MS = 150;
 // agent-default (not a user rule): 2026-12-27 — avoid aborting a timeline stream that just started opening.
 const REOPEN_GUARD_MS = 500;
 
-/** Ends the slide, returning the distance still to go if a finger took hold of `screen`. */
 export function endSlide(screen?: HTMLElement): number {
   if (slideFrame === undefined) {
     return 0;
@@ -253,7 +239,6 @@ function startSlide(): void {
   void entering.finished.then(done, done);
 }
 
-/** Tells the page that the address changed; on a phone the next screen slides in `towards` it, unless it `isShown`. */
 function tell(towards: "forward" | "back", isShown = false, fromList = false): void {
   endSlide();
   if (isShown || !NARROW.matches || STILL.matches) {
@@ -274,7 +259,6 @@ function tell(towards: "forward" | "back", isShown = false, fromList = false): v
 export function go(path: string, replace = false): void {
   const before = location.pathname;
   const next = new URL(path, location.href).pathname;
-  // Another way to what is open already would take two swipes to leave.
   if (replace || next === before) {
     history.replaceState(history.state, "", path);
   } else {
@@ -290,24 +274,20 @@ export function go(path: string, replace = false): void {
   );
 }
 
-/** Has the screen that shows go on at `path`, without a slide. */
 export function showInstead(path: string): void {
   endSlide();
   history.replaceState(history.state, "", path);
   told();
 }
 
-/** To the list of agents: back, when the page came from it. */
 export function toList(): void {
   backTo("/");
 }
 
-/** To the place that lies under what is open: Focus goes on after a chat that was opened from it. */
 export function toPlace(): void {
   backTo(placePath());
 }
 
-/** Go to this destination even if the previous page was a different one. */
 export function backTo(path: string): void {
   const state: unknown = history.state;
   if (state !== null && typeof state === "object" && "from" in state && state.from === path) {
@@ -319,7 +299,6 @@ export function backTo(path: string): void {
 
 let goingBack: { path: string; slides: boolean; left: string } | undefined;
 
-/** Back to where the page came from, or to `path` when it was opened here. Without `slides` when a swipe already moved the screen away. */
 export function back(path: string, slides = true): void {
   const state: unknown = history.state;
   if (state !== null && typeof state === "object" && "inside" in state) {
@@ -331,7 +310,7 @@ export function back(path: string, slides = true): void {
   }
 }
 
-// A phone's browser slides the page itself when a swipe goes back, so only the page's own way back slides here.
+// A phone's browser animates its own swipe back, so only the page's own Back slides here.
 window.addEventListener("popstate", (event) => {
   const way = goingBack;
   goingBack = undefined;
@@ -357,7 +336,6 @@ function onMove(listener: () => void) {
   };
 }
 
-/** Whether an action may still open a page: the screen that began it is mounted and the reader hasn't left it. */
 export function useStillHere(): () => boolean {
   const address = useSyncExternalStore(onMove, () => location.href);
   const visit = useMemo(() => ({ address }), [address]);
@@ -398,11 +376,9 @@ export function useRoute(): Route {
   };
 }
 
-/** Where a new agent starts in `project`, or in none. */
 export const newIn = (project: string | undefined): string =>
   `/new?project=${encodeURIComponent(project ?? "none")}`;
 
-/** The message the address names. */
 export function useTarget(): string | undefined {
   const hash = useSyncExternalStore(onMove, () => location.hash);
   return /^#m(\d+(?:-\d+)?)$/.exec(hash)?.[1];
@@ -459,13 +435,11 @@ export function useShown(onShown: (() => void) | undefined): void {
   }, [listening]);
 }
 
-/** Remote draft revision for `key` from the latest list or bootstrap payload. */
 export function useKnownRemoteDraft(key: string): string | null | undefined {
   const get = useCallback(() => knownRemoteDraft(key), [key]);
   return useSyncExternalStore(watchKnownDrafts, get);
 }
 
-/** What the Worker answers to `question`: what is known already at once, and what is so now as soon as it says. */
 export function useAnswer<T>(question: Question<T>): Answered<T> {
   const known = useSyncExternalStore(question.listen, question.known);
   useShown(question.isFinal && known.problem === undefined ? undefined : question.again);
@@ -480,7 +454,6 @@ export function useAnswer<T>(question: Question<T>): Answered<T> {
   return { ...known, refresh: question.refresh };
 }
 
-/** Reads again when the resource `key` changes. An immutable resource only needs a retry after a failed read. */
 export function useReadFor<T>(
   key: string | number | undefined,
   read: (signal: AbortSignal) => Promise<T>,
@@ -542,9 +515,7 @@ export function useReadFor<T>(
 }
 
 export type ReplyHandle = {
-  /** Keeps the optimistic working state until a fresh list poll lands after the send succeeded. */
   delivered: () => void;
-  /** Reverts the optimistic working state when the send fails. */
   failed: () => void;
 };
 
@@ -570,7 +541,6 @@ export type ListPollState =
       readonly problem: Problem;
     };
 
-/** Every agent, read again while the page shows, with pending approvals fetched in the same pass. */
 export function useAgents() {
   const known = storedList();
   const confirmed = useRef(known);
@@ -608,7 +578,6 @@ export function useAgents() {
       lastRead === 0 ? "Showing the saved list" : `Last updated ${timeOf(lastRead)}`,
     );
   }, []);
-  /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
   const read = useCallback(
     async (isAwaited: boolean) => {
       for (let awaited = isAwaited; ; awaited = false) {
@@ -984,7 +953,6 @@ export function useAgents() {
   };
 }
 
-/** Explicit lifecycle of a chat's live timeline stream. `fresh && isFromBefore` is unrepresentable. */
 export type TimelineStreamPhase =
   | { readonly phase: "empty" }
   | { readonly phase: "cached" }
@@ -1094,10 +1062,6 @@ export function timelineFlags(state: TimelineStreamPhase) {
   };
 }
 
-/**
- * An agent's chat as it happens; opened again whenever the link is lost, and `fresh` while it is not. A chat seen
- * before shows at once as it was then, and `isFromBefore` until it is read again.
- */
 export function useTimeline(id: string) {
   const [chat, setChat] = useState(() => kept(id));
   const currentTimeline = useEffectEvent(() => chat?.timeline);
@@ -1315,10 +1279,6 @@ export function useTimeline(id: string) {
   };
 }
 
-/**
- * Whether the person saw `end`, which stands after the chat's last message, since that has been entry `newest`. Seen
- * once is enough: the reply buttons that then appear may push it off the screen.
- */
 export function useEndSeen(end: RefObject<Element | null>, newest: number | undefined): boolean {
   const [seen, setSeen] = useState<number>();
   useEffect(() => {
@@ -1346,7 +1306,6 @@ export function useEndSeen(end: RefObject<Element | null>, newest: number | unde
   return newest !== undefined && seen === newest;
 }
 
-/** Tells the Worker that the person saw the chat up to entry `through`, also when it is `unread` all the same. */
 export function useSeen(
   id: string,
   through: number | undefined,
@@ -1387,10 +1346,8 @@ export function useSeen(
   }, [id, through, unread, onSeen, tries]);
 }
 
-/** The models agents can use; undefined until they are read. */
 const signIns = new EventTarget();
 
-/** Tells the page that its person signed in to a model provider or out of one, so other models are on offer. */
 export const signInsChanged = (): void => {
   signIns.dispatchEvent(new Event("change"));
 };
@@ -1442,7 +1399,6 @@ export function useModels(): Models | undefined {
 // agent-default (not a user rule): 2026-12-22 — a sign-in that did not help is not tried again for this long.
 const SIGN_IN_AGAIN_MS = 60_000;
 
-/** Goes through the sign-in again when it ran out, unless someone is writing: with Google still signed in nobody notices. */
 export function useSignInAgain(signedOut: boolean): void {
   useEffect(() => {
     const tried = Number(sessionStorage.getItem("signed-in-at") ?? 0);
@@ -1454,7 +1410,6 @@ export function useSignInAgain(signedOut: boolean): void {
   }, [signedOut]);
 }
 
-/** Runs one thing at a time and keeps why the last one failed. */
 export function useAction(report?: (problem: Problem) => void) {
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem>();
@@ -1486,7 +1441,6 @@ export function useAction(report?: (problem: Problem) => void) {
   return { pending, problem, run };
 }
 
-/** The time, told each second. */
 export function useNow(): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => onSecond(setNow), []);
