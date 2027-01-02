@@ -9158,10 +9158,15 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 
 .file-text > [data-line] {
+  --hang: calc((var(--in) + 2) * 1ch);
+
   position: relative;
-  padding-inline: 52px 12px;
+  padding-inline: calc(52px + var(--hang)) 12px;
+  color: var(--semantic-color-text-code);
   font: var(--text-label) / 1.55 var(--mono);
+  text-indent: calc(-1 * var(--hang));
   white-space: pre-wrap;
+  tab-size: 2;
   content-visibility: auto;
   contain-intrinsic-block-size: auto 1.55em;
 }
@@ -9173,6 +9178,24 @@ button.setup-line:is(:active, [data-popup-open]) {
   color: var(--quiet);
   content: attr(data-line);
   text-align: end;
+  text-indent: 0;
+}
+
+.kept-together {
+  white-space: pre;
+}
+
+.file-text > [data-kind="file"] {
+  margin-block-start: 1.55em;
+  font-weight: var(--strong);
+}
+
+.file-text > [data-kind="file"]:first-child {
+  margin-block-start: 0;
+}
+
+.file-text > :is([data-kind="hunk"], [data-kind="note"]) {
+  color: var(--quiet);
 }
 
 .file-table {
@@ -9381,11 +9404,11 @@ form.file-dock > q {
   contain-intrinsic-block-size: auto 1.5em;
 }
 
-.diff > [data-kind="add"] {
+:is(.diff, .file-text) > [data-kind="add"] {
   background: var(--semantic-color-background-fill-ghost-positive-active);
 }
 
-.diff > [data-kind="remove"] {
+:is(.diff, .file-text) > [data-kind="remove"] {
   background: var(--semantic-color-background-fill-ghost-negative-active);
 }
 
@@ -12135,9 +12158,12 @@ fieldset.does {
   .all-clear button,
   .list .bar .search,
   .settings-index .item-head,
-  .letter-line .plain,
-  .made > article[data-status] {
+  .letter-line .plain {
     min-block-size: 44px;
+  }
+
+  .made > article[data-status] {
+    --semantic-dimension-size-medium: 44px;
   }
 
   .setup > .levels {

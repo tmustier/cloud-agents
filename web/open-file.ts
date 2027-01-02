@@ -2,8 +2,10 @@ import { checkOwner, ownerSignal, fetchForOwner } from "./owner.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { FILE_VIEW_TYPE, parseFileView } from "../src/work-views.ts";
 import { fileUrl } from "./api.ts";
+import { loadColors } from "./code-lines.tsx";
 import { extensionOf, lookOf, textIn, typeOf } from "./file-text.ts";
 import type { FileLook } from "./file-text.ts";
+import { layOut } from "./lay-out.ts";
 import { keepUpload, keptPicture } from "./media.ts";
 import { onForget } from "./kept.ts";
 import { partsOf, STARTED } from "./file-parts.ts";
@@ -138,7 +140,7 @@ async function read(
         size: new TextEncoder().encode(view.text).length,
         kind: "text",
         text: view.text,
-        look: lookOf(view.path, "", view.text),
+        look: await readable(view.path, lookOf(view.path, "", view.text), signal),
         first: view.from,
         isCut: view.isCut === true || view.text.split("\n").length < view.lines,
         isExcerpt: true,
@@ -151,11 +153,29 @@ async function read(
     size,
     kind: "text",
     text,
-    look: lookOf(name, contentType, text),
+    look: await readable(name, lookOf(name, contentType, text), signal),
     first: 1,
     isCut,
     isExcerpt: false,
   };
+}
+
+// agent-default (not a user rule): 2027-01-02 — code that takes longer to color and lay out shows as it is.
+const READABLE_MS = 3000;
+
+async function readable(name: string, look: FileLook, signal: AbortSignal): Promise<FileLook> {
+  if (look.kind !== "lines") {
+    return look;
+  }
+  const late = AbortSignal.any([signal, AbortSignal.timeout(READABLE_MS)]);
+  const colors = Promise.race([
+    loadColors(),
+    new Promise<void>((resolve) => {
+      late.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  ]);
+  const [shown] = await Promise.all([layOut(name, look.text, late), colors]);
+  return shown === undefined ? look : { ...look, shown };
 }
 
 async function packed(

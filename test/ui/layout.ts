@@ -1,5 +1,6 @@
 import { TWO_PANES } from "../../web/panes.ts";
 import { checkControls } from "./layout-controls.ts";
+import { checkMiddle } from "./layout-middle.ts";
 import { checkRows } from "./layout-rows.ts";
 import { checkText } from "./layout-text.ts";
 import { checkContrast } from "./layout-contrast.ts";
@@ -32,8 +33,16 @@ function openFromHomeScreen() {
   Object.defineProperty(Notification, "permission", { get: () => "default" });
 }
 
+/** Chrome lays out the lines of code below the screen only as they come near, and guesses their height until then. */
+function layAllLinesOut() {
+  const style = document.createElement("style");
+  style.textContent = ".file-text > [data-line] { content-visibility: visible !important; }";
+  document.head.append(style);
+}
+
 function start(example: Example) {
   one = example;
+  document.addEventListener("DOMContentLoaded", layAllLinesOut);
   hearFrames();
   localStorage.setItem("appearance", one.scheme);
   if (one.answers === "signed-out") {
@@ -224,6 +233,7 @@ function check() {
   found.push(
     ...checkText(),
     ...checkRows(),
+    ...checkMiddle(),
     ...checkContrast(),
     ...checkNames(),
     ...checkCorners(),
@@ -283,6 +293,7 @@ function checkOn(device: Device): Array<string> {
     ...checkInsets(device.insets),
     ...checkText(),
     ...checkRows(),
+    ...checkMiddle(),
     ...controls(),
   ];
 }

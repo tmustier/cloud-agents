@@ -542,6 +542,10 @@ Your message to … wasn’t sent: … It’s back in that chat’s message box.
 Show all
 Show less
 
+## web/code-colors.ts
+
+highlights.wasm HTTP …
+
 ## web/connect-card.tsx
 
 … didn’t return a sign-in page.
@@ -735,6 +739,8 @@ Only the beginning is shown. Save the file to read the rest.
 Only the beginning is shown. Save the file to see the rest.
 Open or save…
 Share or save
+Show formatted
+Show original
 The file is ready. Press Share again.
 This file is empty.
 This is the excerpt the agent showed.

@@ -36,7 +36,7 @@ it("draws a file by its name, or by its type when the name says nothing", () => 
   expect(lookOf("a.ts", "", "let a;")).toEqual({
     kind: "lines",
     text: "let a;",
-    isAsWritten: true,
+    shown: "let a;",
   });
   expect(lookOf("a.csv", "text/csv", "1\n".repeat(3000)).kind).toBe("lines");
 });

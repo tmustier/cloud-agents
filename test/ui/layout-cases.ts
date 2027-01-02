@@ -85,6 +85,8 @@ const more: Array<Screen> = [
   { name: "Chat with before and after", path: "/a/merged" },
   { name: "Files sent by an agent", path: "/a/parish/changes", shows: ".files .sent" },
   { name: "File reader", path: "/a/parish/file/sent-notes", shows: ".file-page" },
+  { name: "Code reader", path: "/a/parish/file/sent-search", shows: ".file-text > [data-line]" },
+  { name: "Patch reader", path: "/a/parish/file/sent-patch", shows: '[data-kind="add"]' },
   { name: "Preview", path: "/a/pull/portal/5173", shows: ".portal iframe" },
   { name: "Hundreds of agents", path: "/a/century/agents", shows: ".started-row" },
   {

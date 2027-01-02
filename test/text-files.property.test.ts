@@ -59,9 +59,7 @@ it("reads CSV and TSV back as written, including quotes, embedded breaks and tra
         const text = textIn(encode(windows ? csv.replaceAll("\n", "\r\n") : csv), false);
         const shown = rows.filter((row) => row.some((value) => value !== ""));
         expect(lookOf(separator === "," ? "rates.CSV" : "rates.tsv", "", text ?? "")).toEqual(
-          shown.length
-            ? { kind: "table", rows: shown }
-            : { kind: "lines", text, isAsWritten: true },
+          shown.length ? { kind: "table", rows: shown } : { kind: "lines", text, shown: text },
         );
       },
     ),

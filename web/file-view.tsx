@@ -8,6 +8,8 @@ import { AGENT_PATH } from "./agent-ids.ts";
 import { answerComponents } from "./agent-mentions.tsx";
 import { fileUrl, livePageUrl } from "./api.ts";
 import { Loading } from "./cloud.tsx";
+import { samePlaces } from "./code-layout.ts";
+import { CodeLines } from "./code-lines.tsx";
 import { CommentDock, FileAbout, useComments, useKeptInSight } from "./file-comments.tsx";
 import type { FileComments, FilePlace, Surface } from "./file-comments.tsx";
 import { kindText, linesAt, sizeText } from "./file-text.ts";
@@ -195,7 +197,11 @@ function TextView({
 }) {
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const surface = useMemo(() => surfaceOf(file, body), [file, body]);
+  const [isOriginal, setOriginal] = useState(false);
+  const { look } = file;
+  const canFormat = look.kind === "lines" && look.shown !== look.text;
+  const shown = look.kind !== "lines" ? undefined : isOriginal ? look.text : look.shown;
+  const surface = useMemo(() => surfaceOf(file, body, shown), [file, body, shown]);
   const state = useComments(id, surface, comments);
   useKeptInSight(scroller, surface, state.writing?.place);
   const isEmpty = file.text === "";
@@ -204,17 +210,33 @@ function TextView({
       <div ref={setScroller} className="scroll">
         <FileAbout
           file={file}
-          pressed={comments === undefined || isEmpty ? undefined : PRESSED[file.look.kind]}
-        />
+          pressed={comments === undefined || isEmpty ? undefined : PRESSED[look.kind]}
+        >
+          {canFormat && " "}
+          {canFormat && (
+            <button type="button" className="link" onClick={() => setOriginal(!isOriginal)}>
+              {isOriginal ? "Show formatted" : "Show original"}
+            </button>
+          )}
+        </FileAbout>
         {isEmpty && <p className="quiet file-about">This file is empty.</p>}
         <div
           ref={setBody}
           className="file-text"
-          data-look={file.look.kind}
+          data-look={look.kind}
           data-asks={comments === undefined ? undefined : ""}
           onClick={state.press}
         >
-          <Look look={file.look} first={file.first} />
+          {look.kind === "lines" ? (
+            <CodeLines
+              name={file.name}
+              written={look.text}
+              shown={shown ?? look.text}
+              first={file.first}
+            />
+          ) : (
+            <Look look={look} />
+          )}
         </div>
         {file.isCut && (
           <p className="quiet file-about">
@@ -229,21 +251,32 @@ function TextView({
   );
 }
 
-function surfaceOf(file: TextFile, body: HTMLElement | null): Surface {
-  const ranges = (place: FilePlace) => (body === null ? [] : rangesOf(body, place));
+function surfaceOf(file: TextFile, body: HTMLElement | null, shown: string | undefined): Surface {
+  const { look } = file;
+  const places =
+    look.kind === "lines" && shown !== undefined && shown !== look.text
+      ? samePlaces(look.text, shown)
+      : undefined;
+  const inPage = (place: FilePlace) => places?.toOther(place) ?? place;
+  const inFile = (range: Range) => {
+    const place = body === null ? undefined : placeIn(body, range);
+    return place && (places?.toOne(place) ?? place);
+  };
+  const ranges = (place: FilePlace) => (body === null ? [] : rangesOf(body, inPage(place)));
   return {
-    isProse: file.look.kind !== "lines",
-    select: (range) => (body === null ? undefined : placeIn(body, range)),
+    isProse: look.kind !== "lines",
+    select: inFile,
     press: (target) => {
       const block = target.closest<HTMLElement>(BLOCKS);
       if (body === null || block === null || !body.contains(block)) {
         return undefined;
       }
-      const place = placeIn(body, whole(block));
+      const place = inFile(whole(block));
       return place && { place, said: block.innerText.trim() };
     },
     ranges,
-    rect: (place) => (body === null ? undefined : rangeOf(body, place)?.getBoundingClientRect()),
+    rect: (place) =>
+      body === null ? undefined : rangeOf(body, inPage(place))?.getBoundingClientRect(),
     about: (place, said) =>
       body === null ? { code: said, on: `\`${file.name}\`` } : aboutPlace(file, body, place, said),
   };
@@ -268,7 +301,7 @@ function aboutPlace(
     const lines = from === to ? `line ${from}` : `lines ${from}–${to}`;
     return {
       code: look.text.slice(isFromStart ? start : place.start, place.end),
-      on: look.isAsWritten ? `\`${name}\` ${lines}` : `\`${name}\``,
+      on: `\`${name}\` ${lines}`,
     };
   }
   return { code: said, on: `\`${name}\`${locationIn(body, place)}` };
@@ -288,7 +321,7 @@ function Link(props: MarkdownLinkProps) {
 
 const COMPONENTS: Partial<MarkdownComponents> = { ...answerComponents, link: Link };
 
-const Look = memo(function Look({ look, first }: { look: FileLook; first: number }) {
+const Look = memo(function Look({ look }: { look: Exclude<FileLook, { kind: "lines" }> }) {
   if (look.kind === "markdown") {
     return (
       <div className="answer" data-text-context="prose">
@@ -310,37 +343,29 @@ const Look = memo(function Look({ look, first }: { look: FileLook; first: number
   if (look.kind === "sheets") {
     return look.sheets.map((sheet, index) => <Sheet key={index} sheet={sheet} />);
   }
-  if (look.kind === "table") {
-    const [head = [], ...rows] = look.rows;
-    return (
-      <div className="file-table">
-        <table>
-          <thead>
-            <tr>
-              {head.map((cell, index) => (
-                <th key={index}>{cell}</th>
+  const [head = [], ...rows] = look.rows;
+  return (
+    <div className="file-table">
+      <table>
+        <thead>
+          <tr>
+            {head.map((cell, index) => (
+              <th key={index}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={index}>
+              {row.map((cell, at) => (
+                <td key={at}>{cell}</td>
               ))}
             </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, index) => (
-              <tr key={index}>
-                {row.map((cell, at) => (
-                  <td key={at}>{cell}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-  const lines = look.text.replace(/\n$/, "").split("\n");
-  return lines.map((line, index) => (
-    <div key={index} data-line={first + index}>
-      {`${line}\n`}
+          ))}
+        </tbody>
+      </table>
     </div>
-  ));
+  );
 });
 
 function Document({ html }: { html: string }) {

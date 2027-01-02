@@ -1,7 +1,7 @@
 import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { Button, TextArea } from "@earendil-works/elanor-react";
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { CommentChip } from "./draft.ts";
 import { kindText, sizeText } from "./file-text.ts";
 import { useCoarsePointer } from "./hooks.ts";
@@ -245,10 +245,12 @@ export function FileAbout({
   file,
   pages,
   pressed,
+  children,
 }: {
   file: { name: string; size: number };
   pages?: number;
   pressed: string | undefined;
+  children?: ReactNode;
 }) {
   const isTouch = useCoarsePointer();
   const counted = pages === undefined ? undefined : `${pages} ${pages === 1 ? "page" : "pages"}`;
@@ -257,6 +259,7 @@ export function FileAbout({
       {[kindText(file.name), counted, sizeText(file.size)].filter(Boolean).join(" · ")}
       {pressed !== undefined &&
         `. ${isTouch ? "Tap" : "Click"} ${pressed} or select words to comment.`}
+      {children}
     </p>
   );
 }

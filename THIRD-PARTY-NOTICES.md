@@ -115,6 +115,10 @@ The built web application also serves a plain-text copy of the browser notices a
 - **Mammoth (`mammoth`)**: BSD-2-Clause License (Copyright (c) 2013 Michael Williamson,
   https://github.com/mwilliamson/mammoth.js) — shipped as static web assets under `assets/word-*/` (bundles `jszip`,
   `underscore`, `xmlbuilder`, `@xmldom/xmldom`, `base64-js`, `dingbat-to-unicode`, and `lop`).
+- **Prettier (`prettier`)**: MIT License (Copyright © James Long and contributors, https://github.com/prettier/prettier) —
+  shipped as static web assets under `assets/prettier-*/`.
+- **Highlights (`@pierre/highlights`)**: Apache License 2.0 (https://diffs.com/docs#highlights).
+- **Elanor Code Themes** (`@earendil-works/elanor-code-themes`): MIT License (Copyright (c) 2026 Earendil Inc.).
 - **SheetJS `ssf`**: Apache License 2.0 (https://github.com/SheetJS/ssf).
 - **fflate**: MIT License (Copyright (c) 2023 Arjun Barrett, https://github.com/101arrowz/fflate).
 - **Marked (`marked`)**: MIT License (Copyright (c) Christopher Jeffrey, https://github.com/markedjs/marked).

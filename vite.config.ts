@@ -122,10 +122,11 @@ const versionOf = (name: string): string =>
 const READERS = {
   pdf: `assets/pdf-${versionOf("pdfjs-dist")}`,
   word: `assets/word-${versionOf("mammoth")}`,
+  prettier: `assets/prettier-${versionOf("prettier")}`,
 };
 
 /**
- * The libraries that draw PDFs and Word files, as they come, under their own versions: a page from before a release still
+ * The libraries that draw PDFs, Word files and crammed code, as they come, under their own versions: a page from before a release still
  * finds them, and devices need not keep them.
  */
 const fileReaders: Plugin = {
@@ -158,6 +159,8 @@ const fileReaders: Plugin = {
       );
     }
     emit(READERS.word, "mammoth", ["mammoth.browser.min.js"]);
+    emit(READERS.prettier, "prettier", ["standalone.mjs"]);
+    emit(READERS.prettier, "prettier/plugins", ["babel.mjs", "estree.mjs", "postcss.mjs"]);
   },
 };
 
@@ -275,6 +278,7 @@ export default defineConfig((run) => ({
   define: {
     WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local"),
     PDF_READER: JSON.stringify(`/${READERS.pdf}/`),
+    PRETTIER: JSON.stringify(`/${READERS.prettier}/`),
     WORD_READER: JSON.stringify(`/${READERS.word}/mammoth.browser.min.js`),
   },
   resolve: {

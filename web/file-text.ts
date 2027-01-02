@@ -14,7 +14,7 @@ export type FileLook =
   | { kind: "prose"; text: string }
   | { kind: "document"; html: string }
   | { kind: "sheets"; sheets: ReadonlyArray<SheetLook> }
-  | { kind: "lines"; text: string; isAsWritten: boolean };
+  | { kind: "lines"; text: string; shown: string };
 
 // agent-default (not a user rule): 2026-12-30 — a table of more rows than this shows as lines, which a phone draws faster.
 const MOST_ROWS = 2000;
@@ -62,12 +62,11 @@ export function lookOf(name: string, contentType: string, text: string): FileLoo
     }
   }
   if ((extension === "json" || type === "application/json") && !text.trim().includes("\n")) {
-    const indented = indentedJson(text);
-    return { kind: "lines", text: indented, isAsWritten: indented === text };
+    return { kind: "lines", text, shown: indentedJson(text) };
   }
   return extension === "txt" || (extension === "" && type === "text/plain")
     ? { kind: "prose", text }
-    : { kind: "lines", text, isAsWritten: true };
+    : { kind: "lines", text, shown: text };
 }
 
 function withPlainHead(text: string): string {

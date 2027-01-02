@@ -9,6 +9,7 @@ import { desktopSocket, fileUrl } from "./api.ts";
 import { measureView, ViewCover } from "./view-cover.tsx";
 import { whileReading } from "./reading.ts";
 import { timeOf } from "./days.ts";
+import { Colored, useColored } from "./code-lines.tsx";
 import { Diff } from "./diff.tsx";
 import { FileLink } from "./file-link.tsx";
 import { go, useAnswer } from "./hooks.ts";
@@ -187,7 +188,7 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
             <FastMarkdown text={lines.slice(0, count).join("\n")} writing={false} mode="answer" />
           </div>
         ) : (
-          <Numbered lines={lines.slice(0, count)} from={view.from} />
+          <Numbered name={view.path} lines={lines.slice(0, count)} from={view.from} />
         )}
       </div>
       {isLong && (
@@ -216,13 +217,24 @@ function FileMeasure({ view, shown }: { view: FileView; shown: number }) {
   );
 }
 
-function Numbered({ lines, from }: { lines: ReadonlyArray<string>; from: number }) {
+function Numbered({
+  name,
+  lines,
+  from,
+}: {
+  name: string;
+  lines: ReadonlyArray<string>;
+  from: number;
+}) {
+  const runs = useColored(name, lines.join("\n"));
   return (
     <div className="diff">
       {lines.map((line, index) => (
         <div key={index}>
           <span className="number">{from + index}</span>
-          <span className="line">{line}</span>
+          <span className="line">
+            <Colored line={line} runs={runs?.[index]} />
+          </span>
         </div>
       ))}
     </div>
