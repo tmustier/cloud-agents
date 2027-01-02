@@ -30,9 +30,11 @@ export function rareToolsText(tools: ReadonlyArray<Pick<Tool, "name" | "descript
     : `\n\nThe platform's own tools that aren't loaded upfront, as few agents use them. Load one by its name, or call it, which loads it for the next call:\n${tools.map(lineOf).join("\n")}`;
 }
 
+export const NOT_LOADED = "wasn't loaded, so this call didn't run";
+
 /** What a call to a deferred tool gets instead of "not available". */
 export const loadedText = (name: string): string =>
-  `${name} wasn't loaded, so this call didn't run and nothing happened. It is loaded now: make this call again, with the arguments its schema asks for, before going on.`;
+  `${name} ${NOT_LOADED} and nothing happened. It is loaded now: make this call again, with the arguments its schema asks for, before going on.`;
 
 const isUnavailable = (result: ToolExecutionResult): boolean =>
   result.isError === true &&

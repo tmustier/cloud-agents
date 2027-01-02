@@ -1,5 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
+import { NOT_LOADED } from "../src/rare-tools.ts";
 
 type Turn = { text?: string; call?: { name: string; input: JsonObject }; stopReason?: string };
 
@@ -262,6 +263,9 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
         called++;
       } else if (block["type"] === "tool_result") {
         returned = blocks(block).map(textOf).join("\n");
+        if (returned.includes(NOT_LOADED)) {
+          called--;
+        }
       } else if (isUser && textOf(block) !== "") {
         asked = textOf(block);
         if (fresh) {
