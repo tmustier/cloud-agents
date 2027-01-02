@@ -222,7 +222,8 @@ function measureDot(
           size: count.offsetHeight,
         }
       : undefined;
-  const fromElement = screen?.querySelector("[data-menu-button] > :is(i, .dot)") ?? null;
+  const fromElement =
+    screen?.querySelector<HTMLElement>("[data-menu-button] > :is(i, .dot)") ?? null;
   if (screen === null || screenRect === undefined || fromElement === null) {
     return { dot, ...(to !== undefined && { to }) };
   }
@@ -230,7 +231,6 @@ function measureDot(
   if (fromRect.width === 0) {
     return { dot, ...(to !== undefined && { to }) };
   }
-  const ring = Number.parseFloat(getComputedStyle(fromElement).borderTopWidth) || 0;
   return {
     dot,
     ...(to !== undefined && { to }),
@@ -238,8 +238,8 @@ function measureDot(
       element: fromElement,
       x: screen.offsetLeft + (fromRect.left - screenRect.left) + fromRect.width / 2,
       y: screen.offsetTop + (fromRect.top - screenRect.top) + fromRect.width / 2,
-      size: fromRect.width - 2 * ring,
-      ring,
+      size: fromElement.clientWidth,
+      ring: fromElement.clientLeft,
     },
   };
 }

@@ -113,6 +113,17 @@ export async function dragMenu(url: string, seed: number): Promise<string> {
         await until(page, `${MAIN}.dataset.place === "focus"`);
         await page.paceAnimations(1);
         await until(page, `${MAIN}.dataset.cloudOut === undefined && ${isStill}`);
+        // A finger that opens the menu while Focus still crosses over to Threads, whose dot is small until then.
+        await page.paceAnimations(SLOWLY);
+        await page.run(`document.querySelector('.place .place-switch a[href="/"]').click()`);
+        await until(
+          page,
+          `(() => { const dot = document.querySelector(".list [data-menu-button] > i"); return ${MAIN}.dataset.crossing === "threads" && dot.getBoundingClientRect().width < dot.offsetWidth / 2; })()`,
+        );
+        await drag(page, 120, 120 + menu * 0.6, 0);
+        await page.touch("touchEnd");
+        await page.paceAnimations(1);
+        await until(page, `${MAIN}.dataset.menu === "open" && ${isStill}`);
       }
       const { value } = await page.run(`[...window.lostDots]`);
       if (!Array.isArray(value) || value.length > 0) {

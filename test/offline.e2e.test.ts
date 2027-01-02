@@ -6941,6 +6941,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the menu's dot at its full size when the menu opens while Focus crosses over to Threads", async () => {
+    const id = await start(ask({ question: "Proceed?" }));
+    await vi.waitFor(async () => expect((await agent(id))?.["needsYou"]).toBe("question"), WAIT);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 812 });
+    await during(async () => {
+      await until(`document.querySelector(".place-menu .count[data-asks]") !== null`);
+      await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
+      await until(`document.querySelector(".list [data-menu-button] > i") !== null`);
+      await page.run(`document.querySelector('.list .place-switch a[href="/focus"]').click()`);
+      await until(
+        `document.querySelector("main").dataset.crossing === undefined && document.querySelector(".focus .hero") !== null && document.querySelector("main").dataset.place === "focus"`,
+      );
+      const { value } = await page.run(`(async () => {
+        const main = document.querySelector("main");
+        const frame = () => new Promise(requestAnimationFrame);
+        document.querySelector('.focus .place-switch a[href="/"]').click();
+        while (main.dataset.crossing !== "threads") {
+          await frame();
+        }
+        const own = document.querySelector(".list [data-menu-button] > i");
+        const isSmall = () => own.getBoundingClientRect().width < own.offsetWidth / 2;
+        while (!isSmall() && main.dataset.crossing === "threads") {
+          await frame();
+        }
+        const wasSmall = isSmall();
+        document.querySelector(".list [data-menu-button]").click();
+        while (main.dataset.cloudOut === undefined) {
+          await frame();
+        }
+        const size = () => Number(document.querySelector(".menu-dot").style.getPropertyValue("--dot-from-size"));
+        return { wasSmall, size: size(), full: own.clientWidth };
+      })()`);
+      expect(value).toEqual({ wasSmall: true, size: 10, full: 10 });
+    });
+  });
+
   it("crosses between Focus and Threads with one cloud that is never cut off or gone, also when pressed again on the way", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 812 });
     await during(async () => {
