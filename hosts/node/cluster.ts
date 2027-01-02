@@ -20,7 +20,7 @@ type Seen = { address: string; beat: number; at: number; isLeaving: boolean };
  * Who is there. Each server writes a sign of life to one log, and takes for silent whoever it saw none from for a
  * while, by its own clock. Being wrong about that costs a moment and no data: what an object stores decides who has it.
  */
-export async function servers(log: Log, self: Peer, ended: (why: Error) => void, reaches: (peer: Peer) => Promise<boolean>) {
+export async function servers(log: Log, self: Peer, ended: (why: Error) => void, isGone: (peer: Peer, signal: AbortSignal) => Promise<boolean>) {
   const seen = new Map<string, Seen>();
   const gone = new Set<string>();
   const suspects = new Set<string>();
@@ -93,7 +93,7 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
   // Those that ended before this one started are found out now, and not by their silence.
   await Promise.all(
     [...seen].map(async ([id, { address }]) => {
-      if (id !== self.id && !(await reaches({ id, address }))) {
+      if (id !== self.id && (await isGone({ id, address }, AbortSignal.timeout(SILENT_MS)))) {
         suspects.add(id);
       }
     }),
@@ -117,7 +117,7 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
         : one.address === self.address
           ? "it had this server's address"
           : suspects.has(id)
-            ? "it didn't answer"
+            ? "nobody listens at its address any more"
             : `no sign of life for ${Math.round(performance.now() - one.at)} ms`;
   };
   const peers = (silent: boolean) =>
@@ -135,19 +135,23 @@ export async function servers(log: Log, self: Peer, ended: (why: Error) => void,
       const one = seen.get(id);
       return id === self.id || (one !== undefined && !isSilent(id, one));
     },
-    /** It didn't answer, which is sooner news than its silence. */
+    /** Nobody listens where it was, which is sooner news than its silence. */
     suspect: (id: string) => void suspects.add(id),
-    /** Whether it is there, by asking it: for a decision that its signs of life are too old for. */
+    /**
+     * Whether it is there, as far as can be known: its signs of life are recent, and asking it doesn't prove it gone.
+     * One that gives no answer counts as there until its signs of life stop.
+     */
     answers: async (peer: Peer) => {
       const one = seen.get(peer.id);
       if (peer.id === self.id || one === undefined || isSilent(peer.id, one)) {
         return peer.id === self.id;
       }
-      if (await reaches(peer)) {
-        return true;
+      if (await isGone(peer, AbortSignal.timeout(SILENT_MS))) {
+        suspects.add(peer.id);
+        return false;
       }
-      suspects.add(peer.id);
-      return false;
+      const now = seen.get(peer.id);
+      return now !== undefined && !isSilent(peer.id, now);
     },
     gone: (id: string) => inTurn(() => tell({ gone: id })),
     leave: () => {

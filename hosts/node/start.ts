@@ -97,7 +97,7 @@ handle = async (incoming, outgoing) => {
   outgoing.once("close", () => outgoing.writableFinished || gone.abort());
   try {
     if (incoming.url === "/__host/alive" && isFromPeer(incoming)) {
-      outgoing.writeHead(204).end();
+      outgoing.writeHead(204, { "x-host-id": objects.others?.self.id ?? "" }).end();
       return;
     }
     const response: Response =

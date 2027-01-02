@@ -50,8 +50,8 @@ export const errorToWire = (error: Any) =>
     ? { ...error, name: error.name, message: error.message, stack: error.stack }
     : { message: String(error), name: "Error" };
 export const errorFromWire = (of: Any) => Object.assign(new Error(of.message), of);
-export const isRefused = (error: Any) =>
-  ["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"].includes(error?.cause?.code ?? error?.code);
+/** Nobody listens there, or the name is no more. A connection that takes too long proves nothing of the kind. */
+export const isRefused = (error: Any) => ["ECONNREFUSED", "ENOTFOUND"].includes(error?.cause?.code ?? error?.code);
 export const lostOnTheWay = (why: unknown) =>
   Object.assign(new Error("The object's server ended during the call", { cause: why }), { retryable: true });
 
@@ -61,14 +61,14 @@ export const decoded = (bytes: Uint8Array): Call => {
   return { ...call, args: call.args.map(fromWire) };
 };
 
-// agent-default (not a user rule): 2027-01-02
-const REACHED_WITHIN_MS = 2000;
-
-/** Whether `peer` answers at all. Asked before an object is taken from a server that gave a sign of life not long ago. */
-export const reaches = (peer: Peer, key: string): Promise<boolean> =>
-  plainFetch(`${peer.address}/__host/alive`, { headers: { [KEY]: key }, signal: AbortSignal.timeout(REACHED_WITHIN_MS) }).then(
-    (answer) => answer.status === 204,
-    () => false,
+/**
+ * Whether `peer` is gone for certain: nobody listens at its address, or a server that came after it does. No answer in
+ * time is no proof of that, as a busy server and one that is still starting give none either.
+ */
+export const isGone = (peer: Peer, key: string, signal: AbortSignal): Promise<boolean> =>
+  plainFetch(`${peer.address}/__host/alive`, { headers: { [KEY]: key }, signal }).then(
+    (answer) => answer.status === 204 && answer.headers.get("x-host-id") !== peer.id,
+    (error) => isRefused(error),
   );
 
 /** How many calls went to other servers, and how long they took together. */
