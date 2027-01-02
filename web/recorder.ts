@@ -480,6 +480,7 @@ export function record(): () => void {
     let frames = 0;
     let slow = 0;
     let most = 0;
+    const pulls: Record<string, { frames: number; slow: number; most: number }> = {};
     const step = (now: number) => {
       if (last === 0) {
         from = now;
@@ -488,6 +489,13 @@ export function record(): () => void {
         frames += 1;
         slow += took > SLOW_FRAME_MS ? 1 : 0;
         most = Math.max(most, took);
+        const where = document.querySelector("[data-pulled]")?.getAttribute("data-pulled");
+        if (where) {
+          const pull = (pulls[where] ??= { frames: 0, slow: 0, most: 0 });
+          pull.frames += 1;
+          pull.slow += took > SLOW_FRAME_MS ? 1 : 0;
+          pull.most = Math.max(pull.most, whole(took));
+        }
       }
       last = now;
       if (now < framesUntil && document.visibilityState === "visible" && !signal.aborted) {
@@ -496,7 +504,14 @@ export function record(): () => void {
       }
       isWatching = false;
       if (slow > 0) {
-        add("slow frames", { why, ms: whole(now - from), frames, slow, most: whole(most) });
+        add("slow frames", {
+          why,
+          ms: whole(now - from),
+          frames,
+          slow,
+          most: whole(most),
+          ...(Object.keys(pulls).length > 0 && { pulls }),
+        });
       }
     };
     requestAnimationFrame(step);
