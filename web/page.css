@@ -8042,26 +8042,6 @@ dialog.later h2 {
   scale: 1;
 }
 
-.sweat > i {
-  position: absolute;
-  inset: 8px auto auto 84px;
-  inline-size: 9px;
-  block-size: 9px;
-  border-radius: 0 var(--round-full) var(--round-full);
-  background: light-dark(#7fa3e6, #9aa0d6);
-  opacity: 0;
-}
-
-.sweat > :nth-child(n + 3) {
-  inset-inline-start: 4px;
-}
-
-.sweat > :nth-child(even) {
-  inline-size: 7px;
-  block-size: 7px;
-  margin-block-start: 15px;
-}
-
 @media (display-mode: standalone) {
   #opening > .puff-ring {
     position: static;

@@ -69,7 +69,6 @@ describe("the pull of the cloud that holds a heading", () => {
       expect(numbersIn(round.at(0)), part).toEqual(numbersIn(startOf(part).at(-1)));
       expect(numbersIn(round.at(-1)), part).toEqual(numbersIn(round.at(0)));
     }
-    expect(moves.filter(({ part }) => part.matches(".sweat > i"))).toHaveLength(4);
   });
 
   // Thomas, 30 December 2026: "should be tugging constantly"; 1 January 2027: "it should be consrantly pulling, here you have it pulling then pausing".
@@ -97,19 +96,6 @@ describe("the pull of the cloud that holds a heading", () => {
   it("leaves an iPhone few keyframes to work out", () => {
     // agent-default (not a user rule): 2027-01-02 — about twice what the pull has.
     expect(moves.flatMap(({ frames }) => frames).length).toBeLessThan(200);
-  });
-
-  it("has each drop fly off without turning over, and begin anew unseen", () => {
-    for (const { frames } of moves.filter(({ part }) => part.matches(".sweat > i"))) {
-      const turns = frames.map((frame) => numbersIn(frame)[2] ?? 0);
-      for (const [which, turned] of turns.slice(1).entries()) {
-        expect(Math.abs(turned - (turns[which] ?? 0))).toBeLessThan(90);
-      }
-      expect(numbersIn(frames.at(0))[3]).toBe(0);
-      expect(frames.at(-1)?.opacity).toBe(0);
-      const offsets = frames.map(({ offset }) => Number(offset));
-      expect(offsets).toEqual(offsets.toSorted((one, other) => one - other));
-    }
   });
 
   it("shows one pair of eyes at a time", () => {

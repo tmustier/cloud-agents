@@ -94,12 +94,6 @@ export function TuggingCloud() {
           <i />
           <i />
         </span>
-        <span className="sweat">
-          <i />
-          <i />
-          <i />
-          <i />
-        </span>
       </div>
     </div>
   );
