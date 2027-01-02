@@ -7842,6 +7842,11 @@ dialog.later h2 {
   }
 }
 
+/* With `nowrap` alone, iOS 27 lets these last two words stick out by up to 4 px before it wraps them. */
+[class*="markdown-module_together__"] {
+  display: inline-block;
+}
+
 @media (pointer: coarse) {
   .answer [data-elanor="copy-button"]::after {
     position: absolute;
