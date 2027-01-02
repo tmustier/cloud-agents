@@ -17,6 +17,9 @@ const trial = fc.record({
   caughtAfter: fc.integer({ min: 30, max: 150 }),
 });
 const FRAME_MS = 16;
+// agent-default (not a user rule): 2027-01-02 — the menu opens this much slower while a finger catches it, so that it is caught in its first half on a machine that takes 50 ms for each touch, and the finger rests for longer than the 50 ms a swipe takes its speed from.
+const SLOWLY = 0.1;
+const RESTS_MS = 80;
 const STEP_PX = 9;
 const Y = 620;
 
@@ -84,14 +87,17 @@ export async function dragMenu(url: string, seed: number): Promise<string> {
         await page.touch("touchEnd");
       }
       await until(page, `${MAIN}.dataset.cloudOut === undefined && ${isStill}`);
-      // A finger that takes hold of it on its way.
+      // A finger that takes hold of it on its way: early, whatever the machine's speed, and lifted without a flick.
+      await page.paceAnimations(SLOWLY);
       await page.run(
         `document.querySelector("main > :is(.list, .place:not([data-under])) [data-menu-button]").click()`,
       );
       await wait(one.caughtAfter);
       await drag(page, 120, 80, 3);
       await page.touch("touchMove", 130, Y);
+      await wait(RESTS_MS);
       await page.touch("touchEnd");
+      await page.paceAnimations(1);
       await until(page, `${MAIN}.dataset.menu === "open" && ${isStill}`);
       const { value } = await page.run(`[...window.lostDots]`);
       if (!Array.isArray(value) || value.length > 0) {

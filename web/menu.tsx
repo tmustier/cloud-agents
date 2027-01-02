@@ -803,7 +803,9 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         const opens =
           point === undefined
             ? latest.current || swipe.isPicking
-            : lands > width * (swipe.wasOpen ? 1 - FAR : FAR);
+            : swipe.wasOpen
+              ? lands >= Math.min(width * (1 - FAR), swipe.from)
+              : lands > width * FAR;
         // When pointerup arrives late, the finger counts as having rested, so the swipe only opens the menu.
         const rested = (point?.at ?? 0) - (swipe.holdFrom?.at ?? 0);
         const picks =

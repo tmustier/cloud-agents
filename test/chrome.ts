@@ -31,6 +31,8 @@ export type ChromePage = {
   hide: () => Promise<void>;
   /** Keeps what moves where it is, as while Chrome draws nothing. */
   holdAnimations: () => Promise<void>;
+  /** Animations and transitions take 1 / rate as long from now on. */
+  paceAnimations: (rate: number) => Promise<void>;
   /** Pauses new script requests until the returned function lets them through. */
   holdScripts: () => Promise<() => Promise<void>>;
   /** Has the page's scripts, styles and layout take this many times as long. */
@@ -363,6 +365,10 @@ export async function openInChrome(
     holdAnimations: async () => {
       await send("Animation.enable");
       await send("Animation.setPlaybackRate", { playbackRate: 0 });
+    },
+    paceAnimations: async (rate) => {
+      await send("Animation.enable");
+      await send("Animation.setPlaybackRate", { playbackRate: rate });
     },
     holdScripts: async () => {
       await send("Network.setBypassServiceWorker", { bypass: true });
